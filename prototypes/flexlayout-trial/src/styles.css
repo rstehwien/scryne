@@ -1,0 +1,29 @@
+html, body, #root { margin: 0; height: 100%; font: 13px system-ui, sans-serif; background: #fff; color: #222; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.toolbar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid #ddd; flex-wrap: wrap; }
+.toolbar button { font: inherit; }
+.layout-host { position: relative; flex: 1; }
+.muted { color: #888; }
+.terminal-panel, .terminal-host { width: 100%; height: 100%; background: #000; }
+.terminal-host { padding: 2px 4px; box-sizing: border-box; }
+.editor-panel { display: flex; flex-direction: column; height: 100%; }
+.editor-header { display: flex; gap: 12px; padding: 2px 8px; font-size: 11px; color: #666; border-bottom: 1px solid #eee; white-space: nowrap; overflow: hidden; }
+.editor-header .dirty { color: #b55; }
+.editor-body { flex: 1; min-height: 0; }
+.probe { padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.explorer { display: flex; flex-direction: column; height: 100%; }
+.tree-filter, .tree-hint { margin: 4px; font: inherit; }
+.tree-box { flex: 1; min-height: 0; outline: none; }
+.tree-row { white-space: nowrap; cursor: default; line-height: 22px; box-sizing: border-box; }
+.tree-row.selected { background: #dbe8ff; }
+.tree-row.focused { outline: 1px solid #7aa7ff; outline-offset: -1px; }
+.twisty { display: inline-block; width: 14px; color: #777; }
+.tab-repo { color: #888; font-size: 11px; }
+.attn-badge { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 8px; background: #d33; color: #fff; font-size: 10px; line-height: 15px; cursor: pointer; }
+.picker-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.2); display: flex; justify-content: center; align-items: flex-start; padding-top: 80px; z-index: 1000; }
+.picker { width: 640px; max-width: calc(100% - 32px); background: #fff; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.3); overflow: hidden; }
+.picker input { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; border: 0; border-bottom: 1px solid #ddd; outline: none; }
+.picker ul { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
+.picker li { padding: 5px 10px; display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
+.picker li.active { background: #e8f0ff; }
+.picker-loc { margin-left: auto; font-size: 11px; }

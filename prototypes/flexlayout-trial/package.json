@@ -1,0 +1,39 @@
+{
+  "name": "scryne-flexlayout-trial",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated component trial: Electron + FlexLayout + xterm/node-pty + Monaco + two tree candidates.",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "fixture": "node scripts/make-fixture.mjs",
+    "build": "vite build",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit -p .",
+    "trial": "npm run build && node scripts/run-trial.mjs"
+  },
+  "dependencies": {
+    "@headless-tree/core": "1.8.0",
+    "@headless-tree/react": "1.8.0",
+    "@tanstack/react-virtual": "3.14.24",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "flexlayout-react": "0.11.1",
+    "monaco-editor": "0.57.0",
+    "node-pty": "1.1.0",
+    "react": "19.3.1",
+    "react-arborist": "4.0.1",
+    "react-dnd": "16.0.1",
+    "react-dnd-html5-backend": "16.0.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "45.2.0",
+    "playwright": "1.64.1",
+    "typescript": "5.9.3",
+    "vite": "8.3.5"
+  }
+}
