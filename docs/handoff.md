@@ -11,10 +11,19 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
   Tree. It has been run headlessly on Linux only. See the
   [trial results](trials/flexlayout-trial.md), which separate observed results
   from documentation claims.
+- A second trial repeats those checks in Rust at
+  [prototypes/gpui-trial](../prototypes/gpui-trial/README.md): GPUI Kit 0.8.1
+  (dock, editor, Markdown preview, diff) on Zed's GPUI, with a custom
+  `alacritty_terminal` element and a lazy explorer. Markdown is source plus a
+  rendered preview, since the owner relaxed WYSIWYG for this trial. It ran
+  headlessly with screenshots, and as a real window on Wayland and X11 for
+  footprint measurements; nobody has looked at that window yet. See the
+  [GPUI trial results](trials/gpui-trial.md).
 - Dashfoo remains documentation research only; it has not been tried.
-- No component has been selected as a result of the trial.
-- The notes, README changes, and the trial are committed on the local branch
-  `flexlayout-trial`; nothing has been pushed or merged into `main`.
+- No component or platform has been selected as a result of either trial.
+- The FlexLayout trial is committed on the local branch `flexlayout-trial`. The
+  GPUI trial is on `gpui-trial`, branched from it. Nothing has been pushed or
+  merged into `main`.
 - MIT license is already present from the owner's initial repository creation.
 - No formal implementation spec or plan has been approved. Proposed trials
   below describe the next work, not work already performed.
@@ -29,6 +38,8 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
 6. [Research](research.md) and [open questions](open-questions.md).
 7. [FlexLayout trial results](trials/flexlayout-trial.md) and the
    [prototype README](../prototypes/flexlayout-trial/README.md).
+8. [GPUI trial results](trials/gpui-trial.md) and the
+   [prototype README](../prototypes/gpui-trial/README.md).
 
 ## Essential context
 

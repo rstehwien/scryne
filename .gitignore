@@ -1,0 +1,39 @@
+# Repository-wide ignores. Each prototype has its own .gitignore for its build
+# outputs; this file covers editor, OS, and local-environment noise.
+
+# OS
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+*~
+
+# Editors and IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.iml
+.zed/
+*.swp
+*.swo
+.*.sw?
+\#*\#
+.\#*
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Personal Claude Code settings (shared .claude/settings.json stays tracked)
+.claude/settings.local.json
+
+# Logs and crash output
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+core.[0-9]*

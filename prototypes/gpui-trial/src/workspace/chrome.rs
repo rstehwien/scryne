@@ -1,0 +1,234 @@
+//! Window chrome: the title bar and the status bar.
+
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    dock::DockPlacement,
+    h_flex,
+    kbd::Kbd,
+    status_bar::StatusBar,
+    TitleBar,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{PanelInfo, Workspace, area_name, skin::{kind_icon, relative_detail}};
+use crate::actions::{NextAttention, OpenPicker, ToggleExplorer, ToggleTheme, ToggleUtilities};
+
+pub(super) fn title_bar(
+    workspace: &Workspace,
+    _panels: &[PanelInfo],
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let folder = workspace
+        .root()
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| workspace.root().display().to_string());
+    // Only entries the person can get to: a stale one would leave the badge
+    // lit with nothing for NextAttention to show.
+    let attention = workspace.reachable_attention(cx).len();
+    // The picker shortcut that works where focus is: ctrl-k, or in a
+    // terminal (which keeps ctrl-k for the shell) ctrl-shift-k. Focus outside
+    // the workspace (a dialog) shows the workspace's own.
+    let shortcut = window
+        .focused(cx)
+        .and_then(|focus| Kbd::binding_for_action_in(&OpenPicker, &focus, window))
+        .or_else(|| Kbd::binding_for_action_in(&OpenPicker, &workspace.focus_handle, window));
+
+    let brand = h_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_2()
+        .child(
+            div()
+                .size(px(16.))
+                .rounded(px(5.))
+                .bg(theme.primary)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().size(px(6.)).rounded_full().bg(theme.primary_foreground)),
+        )
+        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Scryne"))
+        .child(div().text_sm().text_color(theme.muted_foreground).child("/"))
+        .child(div().text_sm().text_color(theme.muted_foreground).truncate().child(folder));
+
+    let search = h_flex()
+        .id("open-picker")
+        .w(px(420.))
+        .flex_shrink(1.)
+        .h(px(24.))
+        .px_2()
+        .gap_2()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background.opacity(0.6))
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .cursor_pointer()
+        .hover(|this| this.border_color(theme.input).text_color(theme.foreground))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPicker), cx))
+        .child(Icon::new(IconName::Search).size_3p5())
+        .child(div().flex_1().truncate().child("Go to panel or file"))
+        .children(shortcut.map(|kbd| kbd.outline()));
+
+    let attention_button = Button::new("next-attention")
+        .icon(IconName::Bell)
+        .small()
+        .tooltip_with_action(
+            if attention == 0 { "Nothing needs you" } else { "Show the next panel that needs you" },
+            &NextAttention,
+            Some(super::KEY_CONTEXT),
+        )
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(NextAttention), cx))
+        .map(|button| {
+            if attention == 0 {
+                button.ghost()
+            } else {
+                button.label(attention.to_string()).custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(theme.warning.opacity(0.16))
+                        .foreground(theme.warning)
+                        .hover(theme.warning.opacity(0.24))
+                        .active(theme.warning.opacity(0.3)),
+                )
+            }
+        });
+
+    let theme_button = Button::new("toggle-theme")
+        .icon(if theme.is_dark() { IconName::Sun } else { IconName::Moon })
+        .small()
+        .ghost()
+        .tooltip(if theme.is_dark() { "Light theme" } else { "Dark theme" })
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx));
+
+    // Linux draws its own close button, which removes the window without the
+    // platform's should-close check; ask about unsaved documents here too.
+    let workspace_entity = cx.weak_entity();
+    TitleBar::new()
+        .on_close_window(move |_, window, cx| {
+            let close = workspace_entity
+                .update(cx, |workspace, cx| workspace.should_close_window(window, cx))
+                .unwrap_or(true);
+            if close {
+                window.remove_window();
+            }
+        })
+        .child(brand)
+        .child(search)
+        .child(
+            h_flex()
+                .flex_1()
+                .justify_end()
+                .gap_1()
+                .pr_2()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(attention_button)
+                .child(theme_button),
+        )
+}
+
+pub(super) fn status_bar(
+    workspace: &Workspace,
+    panels: &[PanelInfo],
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let dock_open = |placement| workspace.is_dock_open(placement, cx);
+    let hidden_attention = |placement| {
+        panels
+            .iter()
+            .filter(|info| info.placement == placement && info.attention.is_some() && !info.visible)
+            .count()
+    };
+
+    let active = workspace.active_panel(window, cx);
+    let active_element = active.map(|info| {
+        let detail = relative_detail(&info.detail, Some(workspace.root()));
+        h_flex()
+            .gap_1p5()
+            .min_w_0()
+            .max_w(px(720.))
+            .child(Icon::new(kind_icon(Some(info.kind))).size_3().flex_none())
+            .child(div().flex_none().text_color(theme.foreground).child(info.label.clone()))
+            .when(detail != info.label, |this| this.child(div().min_w_0().truncate().child(detail)))
+            .child(
+                div()
+                    .flex_none()
+                    .ml_1()
+                    .px_1p5()
+                    .rounded(theme.radius)
+                    .bg(theme.secondary)
+                    .text_color(theme.muted_foreground)
+                    .child(area_name(info.placement)),
+            )
+    });
+
+    StatusBar::new()
+        .left(dock_toggle(
+            "toggle-explorer",
+            IconName::PanelLeft,
+            "Explorer",
+            dock_open(DockPlacement::Left),
+            hidden_attention(DockPlacement::Left),
+            Box::new(ToggleExplorer),
+            cx,
+        ))
+        .left(dock_toggle(
+            "toggle-utilities",
+            IconName::PanelBottom,
+            "Utilities",
+            dock_open(DockPlacement::Bottom),
+            hidden_attention(DockPlacement::Bottom),
+            Box::new(ToggleUtilities),
+            cx,
+        ))
+        .right(h_flex().min_w_0().children(active_element))
+}
+
+/// A status bar toggle for one dock, with a count of panels inside it that
+/// need attention but are not on screen.
+fn dock_toggle(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    open: bool,
+    attention: usize,
+    action: Box<dyn Action>,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    h_flex()
+        .id(id)
+        .h(px(20.))
+        .px_1p5()
+        .gap_1p5()
+        .rounded(theme.radius)
+        .cursor_pointer()
+        .text_color(if open { theme.foreground } else { theme.muted_foreground })
+        .hover(|this| this.bg(theme.secondary_hover))
+        .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+        .child(Icon::new(icon).size_3p5())
+        .child(label)
+        .when(attention > 0, |this| {
+            this.child(
+                h_flex()
+                    .h(px(15.))
+                    .min_w(px(15.))
+                    .px_1()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme.warning)
+                    .text_color(theme.warning_foreground)
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(attention.to_string()),
+            )
+        })
+}

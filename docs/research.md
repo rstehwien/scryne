@@ -11,7 +11,8 @@ the updated comparison. The Dockview section below preserves the earlier finding
 The owner also requested explicit tree alternatives and a stronger component
 evaluation process. See [tree comparison](tree-alternatives.md) and
 [selection criteria](component-selection.md). A first component trial now exists;
-see [trial results](trials/flexlayout-trial.md).
+see [trial results](trials/flexlayout-trial.md). A second trial in Rust with
+GPUI is described in [GPUI trial results](trials/gpui-trial.md).
 
 ## Proposed component stack
 
@@ -167,7 +168,11 @@ tested compatibility:
 
 ## Other frameworks considered
 
-GPUI Kit provides editor, diff, and docking controls. An embedded `gpui-ghostty`
+GPUI Kit (gpui-kit.com) is Longbridge's gpui-component, renamed. It builds on
+`gpui-pre`, a weekly crates.io snapshot of Zed's GPUI, and is not compatible
+with the gpui-ce community fork. It provides editor, diff, and docking controls,
+and was used for the [GPUI trial](trials/gpui-trial.md), which chose it over
+gpui-ce and the year-old crates.io `gpui` for activity and packaging. An embedded `gpui-ghostty`
 project combines Ghostty VT parsing/state with a custom GPUI renderer; it does
 not reuse Ghostty's renderer and should not be assumed to inherit the complete
 Ghostty application's capabilities. Comparable editable Markdown integration

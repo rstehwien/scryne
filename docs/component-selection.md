@@ -43,5 +43,12 @@ Only the first component trial has run, headlessly on Linux; no row is complete
 and nothing has been selected. Electron is an owner
 choice; it does not remove the need to test OS-specific behavior.
 
+A [GPUI trial](trials/gpui-trial.md) ran the same checks on a different
+platform: GPUI Kit's dock, editor, Markdown preview and diff, an
+`alacritty_terminal`-based terminal, and a custom lazy explorer. It passed 61 of
+64 checks headlessly and used about a third of Electron's memory in a real
+window. It compares platforms rather than filling a row above, and the owner
+has not yet used it.
+
 See [research](research.md), [layout comparison](layout-alternatives.md),
 [tree comparison](tree-alternatives.md), and [prototype checks](open-questions.md).

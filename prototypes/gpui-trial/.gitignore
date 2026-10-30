@@ -1,0 +1,11 @@
+# Cargo build output. Cargo.lock is committed: gpui-kit's own dependencies use
+# caret ranges, so only the lockfile pins the exact stack this trial measured.
+/target/
+
+# Generated fixture, saved layout, and trial results
+/.fixture/
+/trial-output/
+/layout.json
+
+# rustfmt backups
+**/*.rs.bk

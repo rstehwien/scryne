@@ -36,6 +36,11 @@ GPUI/Rust was considered but terminal and editable Markdown integration would
 add substantial work. Rust remains possible for a later backend need; it is
 not an initial requirement.
 
+Update: the owner is now trialing GPUI after all, accepting source plus
+rendered preview instead of WYSIWYG Markdown, for speed and styling. The
+[GPUI trial](trials/gpui-trial.md) is research, not a decision; Electron
+remains the earlier choice until the owner compares the two by hand.
+
 ### Existing agents and user choice
 
 Run existing harnesses rather than create a new one. Preserve their own login,

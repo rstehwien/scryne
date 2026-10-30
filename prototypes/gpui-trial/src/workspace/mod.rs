@@ -1,0 +1,1231 @@
+//! The workspace window: title bar, dock area, status bar, and the actions
+//! that move between panels.
+//!
+//! The dock area is the only record of which panels exist and where.
+//! [`Workspace::panels`] walks it on demand instead of mirroring it in a
+//! second registry, so closing a tab, dragging it to another dock, or loading
+//! a layout can never leave a stale entry behind.
+
+mod chrome;
+mod layout;
+mod skin;
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
+
+use gpui_kit::component::{
+    ActiveTheme as _, Placement, WindowExt as _,
+    dock::{
+        BasePanelView, ClosePanel, DockArea, DockEvent, DockPlacement, DockSkin, InsertTarget,
+        NodeId, PaneNode, PaneRef, PanelId, ToggleZoom, panel_handle,
+    },
+};
+use gpui_kit::*;
+
+use crate::{
+    actions::{
+        NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ResetLayout, SaveLayout,
+        ToggleExplorer, ToggleTheme, ToggleUtilities,
+    },
+    attention::{Attention, AttentionEntry},
+    panels::{ExplorerPanel, FilePanel, PanelKind, ScrynePanel, TerminalPanel},
+    picker::Picker,
+    sessions::{Sessions, ShellSpec, TerminalSession},
+};
+
+pub use layout::{LAYOUT_VERSION, default_layout_path};
+
+/// `cmd-` on macOS, `ctrl-` elsewhere. `KeyBinding::new` does not resolve
+/// GPUI's `secondary-` modifier (only `KeyBinding::load` with an OS does).
+#[cfg(target_os = "macos")]
+macro_rules! primary {
+    ($keys:literal) => {
+        concat!("cmd-", $keys)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! primary {
+    ($keys:literal) => {
+        concat!("ctrl-", $keys)
+    };
+}
+
+/// Key context of the workspace root element; every workspace binding is
+/// scoped to it.
+pub const KEY_CONTEXT: &str = "Workspace";
+
+/// Workspace key bindings.
+///
+/// GPUI picks among the bindings for a keystroke by the depth of the context
+/// that matched, deepest first (`Keymap::resolve_bindings_for_input` in
+/// gpui-pre 0.3.10). A binding with no context counts as the deepest, so it
+/// beats every panel; that is why these are scoped to "Workspace", which
+/// sits above every panel. At equal depth the binding added later wins. A
+/// `NoAction` binding hides every binding it out-ranks for that keystroke, so
+/// the terminal's `NoAction` overrides for ctrl-w, ctrl-k, ctrl-b and ctrl-q
+/// in "ScryneTerminal" (deeper than "Workspace") hand those keys to the shell
+/// whatever the registration order. Actions are dispatched before
+/// `on_key_down`, so without them the terminal would never see the keys.
+///
+/// On Linux and Windows each ctrl-letter shortcut that a shell or TUI needs
+/// has a ctrl-shift alternate that works in terminals too. On macOS the
+/// shortcuts use cmd, which terminals do not take, so no alternates. The
+/// plain shortcut is added last so that it is the one hints show wherever it
+/// works (see `chrome::title_bar`).
+pub fn init(cx: &mut App) {
+    layout::register_panels(cx);
+    let ctx = Some(KEY_CONTEXT);
+    cx.bind_keys([
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-k", OpenPicker, ctx),
+        KeyBinding::new(primary!("k"), OpenPicker, ctx),
+        KeyBinding::new("ctrl-`", ToggleUtilities, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-b", ToggleExplorer, ctx),
+        KeyBinding::new(primary!("b"), ToggleExplorer, ctx),
+        KeyBinding::new(primary!("shift-a"), NextAttention, ctx),
+        KeyBinding::new(primary!("shift-t"), NewTerminal, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-q", Quit, ctx),
+        KeyBinding::new(primary!("q"), Quit, ctx),
+        // From the Kit dock; handled by the focused tab group.
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-w", ClosePanel, ctx),
+        KeyBinding::new(primary!("w"), ClosePanel, ctx),
+        KeyBinding::new("shift-escape", ToggleZoom, ctx),
+    ]);
+    // Reached when Quit is dispatched where no workspace handles it (from an
+    // element outside the workspace, or with nothing focused): route it to a
+    // workspace so dirty documents are confirmed. Deferred, because the
+    // window that dispatched it is still being updated.
+    cx.on_action(|_: &Quit, cx| {
+        cx.defer(|cx| match workspaces(cx).into_iter().next() {
+            Some((window, workspace)) => {
+                let quit = window.update(cx, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| workspace.request_quit(window, cx))
+                });
+                if quit.is_err() {
+                    cx.quit();
+                }
+            }
+            None => cx.quit(),
+        });
+    });
+}
+
+/// Every workspace still open, with its window.
+struct OpenWorkspaces(Vec<(AnyWindowHandle, WeakEntity<Workspace>)>);
+impl Global for OpenWorkspaces {}
+
+/// The open workspaces, oldest first, with their windows.
+pub fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
+    let Some(open) = cx.try_global::<OpenWorkspaces>() else {
+        return Vec::new();
+    };
+    let live: Vec<_> = open
+        .0
+        .iter()
+        .filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?)))
+        .collect();
+    cx.set_global(OpenWorkspaces(live.iter().map(|(w, e)| (*w, e.downgrade())).collect()));
+    live
+}
+
+/// Save every workspace's layout and quit without asking: for SIGTERM and
+/// SIGINT, where nobody may be there to answer. The app-quit hook names any
+/// unsaved documents on stderr.
+pub fn quit_without_prompt(cx: &mut App) {
+    for (_, workspace) in workspaces(cx) {
+        workspace.update(cx, |workspace, cx| workspace.quit_cleanup(cx));
+    }
+    cx.quit();
+}
+
+/// Human name of a dock region, as the picker and status bar show it.
+pub fn area_name(placement: DockPlacement) -> &'static str {
+    match placement {
+        DockPlacement::Center => "Main",
+        DockPlacement::Left => "Explorer",
+        DockPlacement::Bottom => "Utilities",
+        DockPlacement::Right => "Side",
+    }
+}
+
+/// `detail` relative to `root` when it is a path under it.
+pub fn relative_to_root(detail: &str, root: &Path) -> SharedString {
+    skin::relative_detail(detail, Some(root))
+}
+
+/// A typed handle to one of the Scryne panels the dock holds.
+#[derive(Clone)]
+pub enum PanelEntity {
+    Terminal(Entity<TerminalPanel>),
+    File(Entity<FilePanel>),
+    Explorer(Entity<ExplorerPanel>),
+}
+
+impl std::fmt::Debug for PanelEntity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (kind, id) = match self {
+            Self::Terminal(e) => ("Terminal", e.entity_id()),
+            Self::File(e) => ("File", e.entity_id()),
+            Self::Explorer(e) => ("Explorer", e.entity_id()),
+        };
+        write!(f, "{kind}({id:?})")
+    }
+}
+
+impl PanelEntity {
+    /// Recover the typed panel behind a dock view, or `None` for a view that
+    /// is not one of ours (a placeholder, say).
+    pub fn from_view(view: AnyView) -> Option<Self> {
+        let view = match view.downcast::<TerminalPanel>() {
+            Ok(panel) => return Some(Self::Terminal(panel)),
+            Err(view) => view,
+        };
+        let view = match view.downcast::<FilePanel>() {
+            Ok(panel) => return Some(Self::File(panel)),
+            Err(view) => view,
+        };
+        view.downcast::<ExplorerPanel>().ok().map(Self::Explorer)
+    }
+
+    fn with<R>(&self, cx: &App, f: impl FnOnce(&dyn ScrynePanel) -> R) -> R {
+        match self {
+            Self::Terminal(panel) => f(panel.read(cx)),
+            Self::File(panel) => f(panel.read(cx)),
+            Self::Explorer(panel) => f(panel.read(cx)),
+        }
+    }
+
+    pub fn key(&self, cx: &App) -> SharedString {
+        self.with(cx, |panel| panel.key())
+    }
+
+    pub fn kind(&self) -> PanelKind {
+        match self {
+            Self::Terminal(_) => PanelKind::Terminal,
+            Self::File(_) => PanelKind::File,
+            Self::Explorer(_) => PanelKind::Explorer,
+        }
+    }
+
+    /// The name the workspace shows for the panel. Terminals use the name
+    /// they were given (`ShellSpec::title`) before the title the program set,
+    /// so "tunnel" stays "tunnel" once the shell prompt sets `user@host: cwd`.
+    pub fn label(&self, cx: &App) -> SharedString {
+        if let Self::Terminal(panel) = self {
+            let session = panel.read(cx).session().read(cx);
+            if !session.spec.title.is_empty() {
+                return session.spec.title.clone();
+            }
+        }
+        self.with(cx, |panel| panel.label(cx))
+    }
+
+    /// The panel's detail. A named terminal whose program set a title shows
+    /// that title (usually `user@host: cwd`), which says more than the spec.
+    pub fn detail(&self, cx: &App) -> SharedString {
+        if let Self::Terminal(panel) = self {
+            let session = panel.read(cx).session().read(cx);
+            let title = session.title();
+            if !session.spec.title.is_empty() && title != session.spec.title {
+                return title;
+            }
+        }
+        self.with(cx, |panel| panel.detail(cx))
+    }
+
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Terminal(panel) => panel.read(cx).focus_handle(cx),
+            Self::File(panel) => panel.read(cx).focus_handle(cx),
+            Self::Explorer(panel) => panel.read(cx).focus_handle(cx),
+        }
+    }
+
+    /// The dock handle for this panel, as the dock area stores it.
+    pub fn dock_handle(&self) -> Arc<dyn BasePanelView> {
+        match self {
+            Self::Terminal(panel) => panel_handle(panel.clone()),
+            Self::File(panel) => panel_handle(panel.clone()),
+            Self::Explorer(panel) => panel_handle(panel.clone()),
+        }
+    }
+}
+
+/// One panel as the workspace sees it: identity, where it lives, and whether
+/// the person can currently see it.
+#[derive(Clone, Debug)]
+pub struct PanelInfo {
+    pub key: SharedString,
+    pub kind: PanelKind,
+    pub label: SharedString,
+    pub detail: SharedString,
+    pub placement: DockPlacement,
+    pub panel_id: PanelId,
+    /// The tab group holding the panel.
+    pub group: NodeId,
+    /// The displayed tab of its group.
+    pub selected: bool,
+    /// Selected, and its region is open.
+    pub visible: bool,
+    pub attention: Option<AttentionEntry>,
+    pub entity: PanelEntity,
+}
+
+/// Where [`Workspace::move_panel_to`] puts a panel.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MoveTarget {
+    /// The first tab group of a region (created if the region is empty).
+    Region(DockPlacement),
+    /// A new tab group to the right of the group holding this panel key.
+    SplitRightOf(SharedString),
+    /// A new tab group below the group holding this panel key.
+    SplitBelow(SharedString),
+}
+
+pub struct Workspace {
+    root: PathBuf,
+    dock_area: Entity<DockArea>,
+    skin: Rc<DockSkin>,
+    focus_handle: FocusHandle,
+    picker: Entity<Picker>,
+    /// Where the layout is persisted; `None` disables persistence.
+    layout_path: Option<PathBuf>,
+    last_saved: Option<String>,
+    save_task: Option<Task<()>>,
+    /// The last panel that held focus, for the status bar and for choosing
+    /// the tab group a newly opened file joins.
+    last_active: Option<SharedString>,
+    /// Sessions the default layout started, reused by [`Self::reset_layout`]
+    /// so resetting never orphans a running shell.
+    default_sessions: Vec<(SharedString, Entity<TerminalSession>)>,
+    new_terminal_count: usize,
+    /// Sessions some panel showed after the last layout change, to notice a
+    /// closed tab (see [`Self::on_layout_changed`]).
+    shown_sessions: BTreeSet<u64>,
+    /// The "quit with unsaved changes?" prompt, while it is open.
+    quit_prompt: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Workspace {
+    /// `root` is the directory the explorer shows and shells start in. The
+    /// layout is restored from `$SCRYNE_LAYOUT` or `./layout.json` when it
+    /// matches this root, else the default layout is built.
+    pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_layout_path(root, Some(default_layout_path()), window, cx)
+    }
+
+    /// Like [`Self::new`] with an explicit layout file; `None` neither loads
+    /// nor saves a layout.
+    pub fn with_layout_path(
+        root: PathBuf,
+        layout_path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let root = root.canonicalize().unwrap_or(root);
+        layout::set_workspace_root(&root, cx);
+        let (dock_area, skin) = skin::dock_area(window, cx);
+        let picker = {
+            let workspace = cx.weak_entity();
+            cx.new(|cx| Picker::new(workspace, window, cx))
+        };
+
+        let subscriptions = vec![
+            cx.subscribe_in(&dock_area, window, |this, _, event: &DockEvent, window, cx| {
+                if let DockEvent::LayoutChanged = event {
+                    this.on_layout_changed(cx);
+                    this.schedule_save(window, cx);
+                    cx.notify();
+                }
+            }),
+            cx.observe(&Attention::global(cx), |this, _, cx| {
+                this.prune_attention(cx);
+                cx.notify();
+            }),
+        ];
+
+        let mut this = Self {
+            root,
+            dock_area,
+            skin,
+            focus_handle: cx.focus_handle(),
+            picker,
+            layout_path,
+            last_saved: None,
+            save_task: None,
+            last_active: None,
+            default_sessions: Vec::new(),
+            new_terminal_count: 0,
+            shown_sessions: BTreeSet::new(),
+            quit_prompt: None,
+            _subscriptions: subscriptions,
+        };
+
+        let restored = match this.layout_path.clone() {
+            Some(path) if path.exists() => match std::fs::read_to_string(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|json| this.load_layout_json(&json, window, cx))
+            {
+                Ok(()) => true,
+                Err(err) => {
+                    eprintln!("scryne: ignoring saved layout {}: {err:#}", path.display());
+                    false
+                }
+            },
+            _ => false,
+        };
+        if !restored {
+            this.build_default_layout(window, cx);
+        }
+
+        this.shown_sessions = this.shown_session_ids(cx);
+
+        // Quitting cannot be refused from here; the Quit action and closing
+        // the window ask about unsaved documents before it gets this far.
+        cx.on_app_quit(|this, cx| {
+            this.quit_cleanup(cx);
+            let dirty = crate::documents::Documents::global(cx).read(cx).dirty_paths(cx);
+            for path in dirty {
+                eprintln!("scryne: quitting with unsaved changes to {}", path.display());
+            }
+            async {}
+        })
+        .detach();
+        let workspace = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| workspace.should_close_window(window, cx))
+                .unwrap_or(true)
+        });
+        let entry = (window.window_handle(), cx.weak_entity());
+        match cx.try_global::<OpenWorkspaces>() {
+            Some(_) => cx.global_mut::<OpenWorkspaces>().0.push(entry),
+            None => cx.set_global(OpenWorkspaces(vec![entry])),
+        }
+        cx.defer_in(window, |this, window, cx| this.focus_initial(window, cx));
+        this
+    }
+
+    pub fn root(&self) -> &PathBuf {
+        &self.root
+    }
+
+    pub fn dock_area(&self) -> &Entity<DockArea> {
+        &self.dock_area
+    }
+
+    /// The Kit skin, for changing dock appearance settings.
+    pub fn skin(&self) -> &Rc<DockSkin> {
+        &self.skin
+    }
+
+    pub fn picker(&self) -> &Entity<Picker> {
+        &self.picker
+    }
+
+    // MARK: Panel enumeration
+
+    /// Every Scryne panel in the dock, in layout order (center, left, bottom,
+    /// right; depth-first within a region).
+    pub fn panels(&self, cx: &App) -> Vec<PanelInfo> {
+        let area = self.dock_area.read(cx);
+        let attention = Attention::global(cx).read(cx);
+        let mut out = Vec::new();
+        for placement in [
+            DockPlacement::Center,
+            DockPlacement::Left,
+            DockPlacement::Bottom,
+            DockPlacement::Right,
+        ] {
+            let Some(tree) = area.layout(placement) else {
+                continue;
+            };
+            let open = placement == DockPlacement::Center || area.is_dock_open(placement);
+            tree.root().walk(&mut |node: &PaneNode| {
+                let PaneRef::Tabs { panels, active_ix } = node.kind() else {
+                    return;
+                };
+                for (ix, panel_id) in panels.iter().enumerate() {
+                    let Some(view) = area.panel(*panel_id) else {
+                        continue;
+                    };
+                    let Some(entity) = PanelEntity::from_view(view.view()) else {
+                        continue;
+                    };
+                    let key = entity.key(cx);
+                    let selected = ix == active_ix;
+                    out.push(PanelInfo {
+                        attention: attention.get(&key).cloned(),
+                        key,
+                        kind: entity.kind(),
+                        label: entity.label(cx),
+                        detail: entity.detail(cx),
+                        placement,
+                        panel_id: *panel_id,
+                        group: node.id(),
+                        selected,
+                        visible: selected && open,
+                        entity,
+                    });
+                }
+            });
+        }
+        out
+    }
+
+    pub fn panel(&self, key: &str, cx: &App) -> Option<PanelInfo> {
+        self.panels(cx).into_iter().find(|info| info.key == key)
+    }
+
+    /// The panel that holds keyboard focus, if any.
+    pub fn focused_panel(&self, window: &Window, cx: &App) -> Option<PanelInfo> {
+        self.panels(cx)
+            .into_iter()
+            .find(|info| info.entity.focus_handle(cx).contains_focused(window, cx))
+    }
+
+    /// The focused panel, or the one that last had focus.
+    pub fn active_panel(&self, window: &Window, cx: &App) -> Option<PanelInfo> {
+        self.focused_panel(window, cx).or_else(|| {
+            let key = self.last_active.as_ref()?;
+            self.panel(key, cx)
+        })
+    }
+
+    // MARK: Docks
+
+    pub fn is_dock_open(&self, placement: DockPlacement, cx: &App) -> bool {
+        placement == DockPlacement::Center || self.dock_area.read(cx).is_dock_open(placement)
+    }
+
+    pub fn toggle_dock(&mut self, placement: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
+        let had_focus = self
+            .focused_panel(window, cx)
+            .is_some_and(|info| info.placement == placement);
+        self.dock_area
+            .update(cx, |area, cx| area.toggle_dock(placement, window, cx));
+        if self.is_dock_open(placement, cx) {
+            // Opening a dock is a request to work in it.
+            if let Some(info) = self.panels(cx).into_iter().find(|i| i.placement == placement && i.selected) {
+                info.entity.focus_handle(cx).focus(window, cx);
+            }
+        } else if had_focus {
+            self.focus_center(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn set_dock_open(&mut self, placement: DockPlacement, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if placement != DockPlacement::Center && self.is_dock_open(placement, cx) != open {
+            self.dock_area
+                .update(cx, |area, cx| area.toggle_dock(placement, window, cx));
+        }
+    }
+
+    fn focus_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self
+            .panels(cx)
+            .into_iter()
+            .find(|info| info.placement == DockPlacement::Center && info.selected);
+        match target {
+            Some(info) => info.entity.focus_handle(cx).focus(window, cx),
+            None => self.focus_handle.focus(window, cx),
+        }
+    }
+
+    /// The agent terminal if there is one, else the first visible panel.
+    fn focus_initial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some() {
+            return;
+        }
+        let panels = self.panels(cx);
+        let target = panels
+            .iter()
+            .find(|info| info.kind == PanelKind::Terminal && info.placement == DockPlacement::Center && info.selected)
+            .or_else(|| panels.iter().find(|info| info.visible));
+        match target {
+            Some(info) => {
+                info.entity.focus_handle(cx).focus(window, cx);
+                self.last_active = Some(info.key.clone());
+            }
+            None => self.focus_handle.focus(window, cx),
+        }
+    }
+
+    // MARK: Navigation
+
+    /// Show the panel with this key and give it focus: reveal its dock if
+    /// collapsed, leave a zoom that hides it, select its tab. Clears its
+    /// attention entry, since the person is now looking at it.
+    pub fn focus_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(info) = self.panel(key, cx) else {
+            return false;
+        };
+        self.set_dock_open(info.placement, true, window, cx);
+        self.dock_area.update(cx, |area, cx| {
+            if area.zoomed_group().is_some_and(|group| group != info.group) {
+                area.set_zoomed_out(window, cx);
+            }
+            area.select_panel(info.panel_id, window, cx);
+        });
+        info.entity.focus_handle(cx).focus(window, cx);
+        self.last_active = Some(info.key.clone());
+        Attention::global(cx).update(cx, |attention, cx| attention.clear(&info.key, cx));
+        cx.notify();
+        true
+    }
+
+    /// Focus the panel behind the oldest attention entry. An entry for a
+    /// session whose tab was closed shows that session again in Utilities.
+    pub fn next_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.prune_attention(cx);
+        let ordered = self.reachable_attention(cx);
+        ordered.into_iter().any(|(key, _)| {
+            if self.focus_key(&key, window, cx) {
+                return true;
+            }
+            let session = self
+                .detached_sessions(cx)
+                .into_iter()
+                .find(|session| session.read(cx).key() == key);
+            match session {
+                Some(session) => {
+                    let id = session.read(cx).id;
+                    self.reattach_session(id, window, cx)
+                }
+                None => false,
+            }
+        })
+    }
+
+    /// Attention entries the person can get to, oldest first: those of a
+    /// panel in the dock, or of a session no panel shows (which
+    /// [`Self::next_attention`] and the picker show again).
+    pub fn reachable_attention(&self, cx: &App) -> Vec<(SharedString, AttentionEntry)> {
+        let mut keys: BTreeSet<SharedString> = self.panels(cx).into_iter().map(|info| info.key).collect();
+        keys.extend(self.detached_sessions(cx).iter().map(|session| session.read(cx).key()));
+        Attention::global(cx)
+            .read(cx)
+            .ordered()
+            .into_iter()
+            .filter(|(key, _)| keys.contains(key))
+            .collect()
+    }
+
+    /// Drop attention entries that nothing can show any more: no panel has
+    /// the key and no session in [`Sessions`] does.
+    fn prune_attention(&mut self, cx: &mut Context<Self>) {
+        let mut keys: BTreeSet<SharedString> = self.panels(cx).into_iter().map(|info| info.key).collect();
+        keys.extend(Sessions::global(cx).read(cx).all().iter().map(|session| session.read(cx).key()));
+        let attention = Attention::global(cx);
+        let stale: Vec<SharedString> = attention
+            .read(cx)
+            .ordered()
+            .into_iter()
+            .map(|(key, _)| key)
+            .filter(|key| !keys.contains(key))
+            .collect();
+        if !stale.is_empty() {
+            attention.update(cx, |attention, cx| {
+                for key in &stale {
+                    attention.clear(key, cx);
+                }
+            });
+        }
+    }
+
+    fn shown_session_ids(&self, cx: &App) -> BTreeSet<u64> {
+        self.panels(cx)
+            .into_iter()
+            .filter_map(|info| match &info.entity {
+                PanelEntity::Terminal(panel) => Some(panel.read(cx).session().read(cx).id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A tab closed on a session whose process has exited: nothing can show
+    /// that session again, so forget it (and its scrollback and attention).
+    /// A running session keeps running without a panel; see
+    /// [`Self::detached_sessions`].
+    fn on_layout_changed(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown_session_ids(cx);
+        let gone: Vec<u64> = self.shown_sessions.difference(&shown).copied().collect();
+        self.shown_sessions = shown;
+        for id in gone {
+            let exited = Sessions::global(cx)
+                .read(cx)
+                .get(id)
+                .is_some_and(|session| !session.read(cx).is_alive());
+            if exited {
+                Sessions::close(id, cx);
+            }
+        }
+        self.prune_attention(cx);
+    }
+
+    /// Open `path` in a file panel, or focus the panel that already shows it.
+    /// A new panel joins the center tab group that last had focus.
+    pub fn open_file(
+        &mut self,
+        path: impl AsRef<Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<FilePanel>> {
+        let path = self.absolute(path.as_ref());
+        let existing = self.panels(cx).into_iter().find_map(|info| match &info.entity {
+            PanelEntity::File(panel) if panel.read(cx).path() == &path => Some((info.key.clone(), panel.clone())),
+            _ => None,
+        });
+        if let Some((key, panel)) = existing {
+            self.focus_key(&key, window, cx);
+            return Some(panel);
+        }
+
+        let panel = match FilePanel::open(path.clone(), window, cx) {
+            Ok(panel) => panel,
+            Err(err) => {
+                eprintln!("scryne: cannot open {}: {err:#}", path.display());
+                window.push_notification(format!("Cannot open {}: {err}", path.display()), cx);
+                return None;
+            }
+        };
+        let target = self.center_target_group(window, cx);
+        self.place(PanelEntity::File(panel.clone()), DockPlacement::Center, target, window, cx);
+        Some(panel)
+    }
+
+    fn absolute(&self, path: &Path) -> PathBuf {
+        let path = if path.is_absolute() { path.to_path_buf() } else { self.root.join(path) };
+        path.canonicalize().unwrap_or(path)
+    }
+
+    /// The center group holding the focused (or last active) panel.
+    fn center_target_group(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        self.active_panel(window, cx)
+            .filter(|info| info.placement == DockPlacement::Center)
+            .map(|info| info.group)
+    }
+
+    /// Add a new panel to a region (into `group` when given), select and
+    /// focus it.
+    fn place(
+        &mut self,
+        panel: PanelEntity,
+        placement: DockPlacement,
+        group: Option<NodeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = panel.dock_handle();
+        let panel_id = PanelId::from(match &panel {
+            PanelEntity::Terminal(p) => p.entity_id(),
+            PanelEntity::File(p) => p.entity_id(),
+            PanelEntity::Explorer(p) => p.entity_id(),
+        });
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(handle, placement, None, window, cx);
+            // `add_panel_view` joins the region's first group; move it to the
+            // requested one when that is a different group.
+            if let Some(group) = group {
+                let current = area.layout(placement).and_then(|tree| tree.find_panel_node(panel_id));
+                if current != Some(group) {
+                    area.move_panel(panel_id, InsertTarget::Tabs { node: group, ix: None, activate: true }, window, cx);
+                }
+            }
+            area.select_panel(panel_id, window, cx);
+        });
+        if placement != DockPlacement::Center {
+            self.dock_area
+                .update(cx, |area, cx| area.set_dock_collapsible(placement, true, window, cx));
+        }
+        self.set_dock_open(placement, true, window, cx);
+        panel.focus_handle(cx).focus(window, cx);
+        self.last_active = Some(panel.key(cx));
+        cx.notify();
+    }
+
+    /// Start a session and show it in a new terminal panel in `placement`.
+    pub fn try_new_terminal(
+        &mut self,
+        spec: ShellSpec,
+        placement: DockPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Entity<TerminalPanel>> {
+        let session = Sessions::spawn(spec, cx)?;
+        let panel = TerminalPanel::new(session, window, cx);
+        self.place(PanelEntity::Terminal(panel.clone()), placement, None, window, cx);
+        Ok(panel)
+    }
+
+    /// [`Self::try_new_terminal`] for the automated trial. Panics if the PTY
+    /// cannot be started.
+    pub fn new_terminal(
+        &mut self,
+        spec: ShellSpec,
+        placement: DockPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TerminalPanel> {
+        self.try_new_terminal(spec, placement, window, cx)
+            .expect("start terminal session")
+    }
+
+    /// Show a session that no panel shows any more (its tab was closed; the
+    /// process kept running) in the Utilities area.
+    pub fn reattach_session(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(session) = Sessions::global(cx).read(cx).get(id) else {
+            return false;
+        };
+        let key = session.read(cx).key();
+        if self.focus_key(&key, window, cx) {
+            return true;
+        }
+        let panel = TerminalPanel::new(session, window, cx);
+        self.place(PanelEntity::Terminal(panel), DockPlacement::Bottom, None, window, cx);
+        // Shown and focused, as `focus_key` leaves a panel.
+        Attention::global(cx).update(cx, |attention, cx| attention.clear(&key, cx));
+        true
+    }
+
+    /// Sessions that no panel in the dock shows: running ones, and exited
+    /// ones that still need attention (they exited after their tab closed).
+    pub fn detached_sessions(&self, cx: &App) -> Vec<Entity<TerminalSession>> {
+        let shown: Vec<SharedString> = self.panels(cx).into_iter().map(|info| info.key).collect();
+        let attention = Attention::global(cx).read(cx);
+        Sessions::global(cx)
+            .read(cx)
+            .all()
+            .into_iter()
+            .filter(|session| {
+                let session = session.read(cx);
+                let key = session.key();
+                (session.is_alive() || attention.get(&key).is_some()) && !shown.contains(&key)
+            })
+            .collect()
+    }
+
+    /// Move a panel without rebuilding it. Returns whether it ended up there.
+    pub fn move_panel_to(
+        &mut self,
+        key: &str,
+        target: MoveTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(info) = self.panel(key, cx) else {
+            return false;
+        };
+        let (insert, placement) = match &target {
+            MoveTarget::Region(placement) => {
+                let area = self.dock_area.read(cx);
+                let Some(tree) = area.layout(*placement) else {
+                    return self.move_into_new_dock(info, *placement, window, cx);
+                };
+                let insert = match first_tab_group(tree.root()) {
+                    Some(node) => InsertTarget::Tabs { node, ix: None, activate: true },
+                    // An empty region has no group to join; a split beside its
+                    // root makes one, the same way `add_panel` does.
+                    None => InsertTarget::Split { node: tree.root().id(), placement: Placement::Right, size: None },
+                };
+                (insert, *placement)
+            }
+            MoveTarget::SplitRightOf(other) | MoveTarget::SplitBelow(other) => {
+                let Some(other) = self.panel(other, cx) else {
+                    return false;
+                };
+                let side = match target {
+                    MoveTarget::SplitBelow(_) => Placement::Bottom,
+                    _ => Placement::Right,
+                };
+                (InsertTarget::Split { node: other.group, placement: side, size: None }, other.placement)
+            }
+        };
+        self.dock_area.update(cx, |area, cx| {
+            area.move_panel(info.panel_id, insert, window, cx);
+            area.select_panel(info.panel_id, window, cx);
+        });
+        self.set_dock_open(placement, true, window, cx);
+        info.entity.focus_handle(cx).focus(window, cx);
+        cx.notify();
+        let moved = self.panel(key, cx);
+        match target {
+            MoveTarget::Region(placement) => moved.is_some_and(|m| m.placement == placement),
+            _ => moved.is_some_and(|m| m.group != info.group && m.placement == placement),
+        }
+    }
+
+    /// A move into a dock the area does not have yet. Base can only move a
+    /// panel to an existing node, so this removes and re-adds it; the panel
+    /// entity (and whatever it borrows) is the same afterwards.
+    fn move_into_new_dock(
+        &mut self,
+        info: PanelInfo,
+        placement: DockPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let handle = info.entity.dock_handle();
+        self.dock_area.update(cx, |area, cx| {
+            match &info.entity {
+                PanelEntity::Terminal(p) => area.remove_panel(p.clone(), window, cx),
+                PanelEntity::File(p) => area.remove_panel(p.clone(), window, cx),
+                PanelEntity::Explorer(p) => area.remove_panel(p.clone(), window, cx),
+            }
+            area.add_panel_view(handle, placement, Some(px(280.)), window, cx);
+        });
+        self.place(info.entity, placement, None, window, cx);
+        self.panel(&info.key, cx).is_some_and(|m| m.placement == placement)
+    }
+
+    // MARK: Layout
+
+    /// The current layout as versioned JSON (see [`LAYOUT_VERSION`]).
+    pub fn layout_json(&self, cx: &App) -> String {
+        layout::to_json(&self.root, &self.dock_area.read(cx).dump(cx))
+    }
+
+    /// Replace the layout with one from [`Self::layout_json`]. Panels are
+    /// rebuilt through their `restore` constructors; terminals reattach to
+    /// their sessions, so no process is restarted.
+    pub fn load_layout_json(&mut self, json: &str, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let state = layout::from_json(json, &self.root)?;
+        self.dock_area.update(cx, |area, cx| {
+            area.load(state, window, cx)?;
+            for placement in [DockPlacement::Left, DockPlacement::Bottom, DockPlacement::Right] {
+                area.set_dock_collapsible(placement, true, window, cx);
+            }
+            anyhow::Ok(())
+        })?;
+        self.last_saved = Some(self.layout_json(cx));
+        cx.notify();
+        Ok(())
+    }
+
+    /// Rebuild the default layout. Sessions the previous default layout
+    /// started are reused, so no shell is restarted.
+    pub fn reset_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_area.update(cx, |area, cx| area.set_zoomed_out(window, cx));
+        self.build_default_layout(window, cx);
+        self.focus_initial_forced(window, cx);
+    }
+
+    fn focus_initial_forced(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
+        self.focus_initial(window, cx);
+    }
+
+    fn build_default_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        let shell = |title: &str, watch: &[&str]| ShellSpec {
+            title: SharedString::from(title.to_string()),
+            cwd: Some(root.clone()),
+            watch: watch.iter().map(|w| w.to_string()).collect(),
+            ..Default::default()
+        };
+        let agent = self.default_session(shell("agent", &[]), cx);
+        let utility_shell = self.default_session(shell("shell", &[]), cx);
+        let tunnel = self.default_session(shell("tunnel", &["NEEDS_INPUT", "[Pp]assword:"]), cx);
+        let logs = self.default_session(shell("logs", &[]), cx);
+        let readme = root.join("README.md");
+        let readme = readme
+            .is_file()
+            .then(|| FilePanel::open(readme.clone(), window, cx))
+            .and_then(|opened| opened.map_err(|err| eprintln!("scryne: cannot open README: {err:#}")).ok());
+        let explorer = ExplorerPanel::new(root.clone(), window, cx);
+
+        let terminal = |session: Option<Entity<TerminalSession>>, window: &mut Window, cx: &mut App| {
+            session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)))
+        };
+        let agent = terminal(agent, window, cx);
+        let utility_shell = terminal(utility_shell, window, cx);
+        let tunnel = terminal(tunnel, window, cx);
+        let logs = terminal(logs, window, cx);
+
+        let center = layout::tabs(
+            [agent, readme.map(panel_handle)].into_iter().flatten(),
+            cx,
+        );
+        let left = layout::tabs([panel_handle(explorer)], cx);
+        let bottom = gpui_kit::component::dock::DockLayout::h_split()
+            .child(layout::tabs(utility_shell, cx), None)
+            .child(layout::tabs([tunnel, logs].into_iter().flatten(), cx), None);
+
+        self.dock_area.update(cx, |area, cx| {
+            area.set_center(gpui_kit::component::dock::DockLayout::v_split().child(center, None), window, cx);
+            area.set_dock(DockPlacement::Left, gpui_kit::component::dock::DockLayout::v_split().child(left, None), window, cx);
+            area.set_dock(DockPlacement::Bottom, bottom, window, cx);
+            area.remove_dock(DockPlacement::Right, window, cx);
+            area.set_dock_size(DockPlacement::Left, px(272.), window, cx);
+            area.set_dock_size(DockPlacement::Bottom, px(248.), window, cx);
+            for placement in [DockPlacement::Left, DockPlacement::Bottom] {
+                area.set_dock_collapsible(placement, true, window, cx);
+                if !area.is_dock_open(placement) {
+                    area.toggle_dock(placement, window, cx);
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn default_session(&mut self, spec: ShellSpec, cx: &mut App) -> Option<Entity<TerminalSession>> {
+        let title = spec.title.clone();
+        if let Some((_, session)) = self.default_sessions.iter().find(|(t, _)| *t == title)
+            && session.read(cx).is_alive()
+        {
+            return Some(session.clone());
+        }
+        match Sessions::spawn(spec, cx) {
+            Ok(session) => {
+                self.default_sessions.retain(|(t, _)| *t != title);
+                self.default_sessions.push((title, session.clone()));
+                Some(session)
+            }
+            Err(err) => {
+                eprintln!("scryne: cannot start the {title} shell: {err:#}");
+                None
+            }
+        }
+    }
+
+    /// Write the layout now if it changed since the last write.
+    pub fn save_layout(&mut self, cx: &App) -> anyhow::Result<()> {
+        let Some(path) = self.layout_path.clone() else {
+            return Ok(());
+        };
+        let json = self.layout_json(cx);
+        if self.last_saved.as_deref() == Some(json.as_str()) {
+            return Ok(());
+        }
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, &json)?;
+        self.last_saved = Some(json);
+        Ok(())
+    }
+
+    /// `LayoutChanged` fires on every tab switch and drag step, so writes
+    /// are debounced.
+    fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_path.is_none() {
+            return;
+        }
+        self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            _ = this.update(cx, |this, cx| {
+                if let Err(err) = this.save_layout(cx) {
+                    eprintln!("scryne: could not save layout: {err:#}");
+                }
+            });
+        }));
+    }
+
+    // MARK: Actions
+
+    pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(info) = self.focused_panel(window, cx) {
+            self.last_active = Some(info.key);
+        }
+        let panels = self.panels(cx);
+        let detached = self.detached_sessions(cx);
+        let root = self.root.clone();
+        self.picker
+            .update(cx, |picker, cx| picker.open(panels, detached, root, window, cx));
+    }
+
+    fn on_open_file(&mut self, action: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file(&action.path, window, cx);
+    }
+
+    fn on_open_picker(&mut self, _: &OpenPicker, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            self.open_picker(window, cx);
+        }
+    }
+
+    fn on_toggle_utilities(&mut self, _: &ToggleUtilities, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_dock(DockPlacement::Bottom, window, cx);
+    }
+
+    fn on_toggle_explorer(&mut self, _: &ToggleExplorer, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_dock(DockPlacement::Left, window, cx);
+    }
+
+    fn on_next_attention(&mut self, _: &NextAttention, window: &mut Window, cx: &mut Context<Self>) {
+        self.next_attention(window, cx);
+    }
+
+    fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_terminal_count += 1;
+        let spec = ShellSpec {
+            title: format!("shell {}", self.new_terminal_count + 1).into(),
+            cwd: Some(self.root.clone()),
+            ..Default::default()
+        };
+        if let Err(err) = self.try_new_terminal(spec, DockPlacement::Bottom, window, cx) {
+            eprintln!("scryne: cannot start a terminal: {err:#}");
+            window.push_notification(format!("Cannot start a terminal: {err}"), cx);
+        }
+    }
+
+    fn on_save_layout(&mut self, _: &SaveLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_saved = None;
+        if let Err(err) = self.save_layout(cx) {
+            window.push_notification(format!("Could not save the layout: {err}"), cx);
+        }
+    }
+
+    fn on_reset_layout(&mut self, _: &ResetLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_layout(window, cx);
+    }
+
+    fn on_toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
+        crate::theme::toggle(cx);
+    }
+
+    fn on_quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_quit(window, cx);
+    }
+
+    /// Quit, first asking when documents have unsaved changes. Returns
+    /// whether the app is quitting now (false while the prompt is open).
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.ask_before_quitting(window, cx) {
+            return false;
+        }
+        self.quit_now(cx);
+        true
+    }
+
+    /// Closing the window quits the app (see `main.rs`), so it asks first in
+    /// the same way. Returns whether the window may close now.
+    fn should_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        !self.ask_before_quitting(window, cx)
+    }
+
+    /// When documents are dirty, ask whether to discard them and quit (which
+    /// the answer then does). Returns false when nothing is dirty, so
+    /// nothing was asked.
+    fn ask_before_quitting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let dirty = crate::documents::Documents::global(cx).read(cx).dirty_paths(cx);
+        if dirty.is_empty() {
+            return false;
+        }
+        if self.quit_prompt.is_some() {
+            return true;
+        }
+        const SHOWN: usize = 12;
+        let mut detail: Vec<String> = dirty
+            .iter()
+            .take(SHOWN)
+            .map(|path| path.strip_prefix(&self.root).unwrap_or(path).display().to_string())
+            .collect();
+        if dirty.len() > SHOWN {
+            detail.push(format!("and {} more", dirty.len() - SHOWN));
+        }
+        let message = match dirty.len() {
+            1 => "Quit and discard unsaved changes to 1 file?".to_string(),
+            n => format!("Quit and discard unsaved changes to {n} files?"),
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &message,
+            Some(&detail.join("\n")),
+            &["Discard and Quit", "Cancel"],
+            cx,
+        );
+        self.quit_prompt = Some(cx.spawn(async move |this, cx| {
+            let discard = answer.await == Ok(0);
+            _ = this.update(cx, |this, cx| {
+                this.quit_prompt = None;
+                if discard {
+                    this.quit_now(cx);
+                }
+            });
+        }));
+        true
+    }
+
+    /// Whether the "quit with unsaved changes?" prompt is open.
+    pub fn is_quit_prompt_open(&self) -> bool {
+        self.quit_prompt.is_some()
+    }
+
+    fn quit_now(&mut self, cx: &mut Context<Self>) {
+        self.quit_cleanup(cx);
+        cx.quit();
+    }
+
+    /// What every way of quitting does first: save the layout. (The
+    /// app-quit hook runs it again, which writes nothing when unchanged.)
+    pub fn quit_cleanup(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.save_layout(cx) {
+            eprintln!("scryne: could not save layout: {err:#}");
+        }
+    }
+
+    /// Per-dock attention: entries whose panel sits in `placement` and is not
+    /// on screen (dock collapsed, or a background tab).
+    pub fn hidden_attention(&self, placement: DockPlacement, cx: &App) -> usize {
+        self.panels(cx)
+            .iter()
+            .filter(|info| info.placement == placement && info.attention.is_some() && !info.visible)
+            .count()
+    }
+}
+
+fn first_tab_group(node: &PaneNode) -> Option<NodeId> {
+    match node.kind() {
+        PaneRef::Tabs { .. } => Some(node.id()),
+        PaneRef::Split { children, .. } => children.iter().find_map(first_tab_group),
+    }
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(info) = self.focused_panel(window, cx) {
+            self.last_active = Some(info.key);
+        }
+        let panels = self.panels(cx);
+
+        div()
+            .id("scryne-workspace")
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_open_file))
+            .on_action(cx.listener(Self::on_open_picker))
+            .on_action(cx.listener(Self::on_toggle_utilities))
+            .on_action(cx.listener(Self::on_toggle_explorer))
+            .on_action(cx.listener(Self::on_next_attention))
+            .on_action(cx.listener(Self::on_new_terminal))
+            .on_action(cx.listener(Self::on_save_layout))
+            .on_action(cx.listener(Self::on_reset_layout))
+            .on_action(cx.listener(Self::on_toggle_theme))
+            .on_action(cx.listener(Self::on_quit))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(chrome::title_bar(self, &panels, window, cx))
+            .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
+            .child(chrome::status_bar(self, &panels, window, cx))
+    }
+}

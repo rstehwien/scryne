@@ -4,8 +4,9 @@ A flexible development workspace for working with AI agents, reviewing changes,
 and editing code and documents.
 
 Scryne is in the brainstorming and design stage. There is no application yet;
-an isolated [component trial](prototypes/flexlayout-trial/README.md) exists to
-evaluate layout, terminal, editor, and tree candidates.
+isolated component trials evaluate layout, terminal, editor, and tree
+candidates: an Electron [FlexLayout trial](prototypes/flexlayout-trial/README.md)
+and a Rust [GPUI trial](prototypes/gpui-trial/README.md).
 
 The starting idea is a cross-platform desktop workspace that brings existing
 agent CLIs, Markdown documents, Git reviews, and host terminals together in a
@@ -28,6 +29,7 @@ implementation specification or a promise of the final feature set.
 - [Tree alternatives: Arborist, RCT, react-vtree, and Headless Tree](docs/tree-alternatives.md)
 - [Open questions and prototype checks](docs/open-questions.md)
 - [FlexLayout integration trial results](docs/trials/flexlayout-trial.md)
+- [GPUI integration trial results](docs/trials/gpui-trial.md)
 
 ## License
 
