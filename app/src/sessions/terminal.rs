@@ -10,7 +10,7 @@
 //! bytes or matching lines cannot grow the queue; exits are never dropped.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{self, Read},
     path::PathBuf,
     sync::{
@@ -37,6 +37,7 @@ use uuid::Uuid;
 use super::{
     identity,
     launch::{self, SessionProfile},
+    restore,
 };
 use crate::attention::{Attention, AttentionKind};
 use crate::platform::{self, child_pid, login_shell};
@@ -85,6 +86,9 @@ pub struct ShellSpec {
     /// [`launch::wait_before_typing`]). Not persisted: what a restored
     /// session types is decided when it is restored.
     pub command: Option<String>,
+    /// When the session was last focused, as a count shared by all
+    /// sessions (see [`Sessions::next_focus`]); 0 if never.
+    pub last_focused: u64,
 }
 
 impl Default for ShellSpec {
@@ -101,6 +105,7 @@ impl Default for ShellSpec {
             profile: None,
             agent_session: None,
             command: None,
+            last_focused: 0,
         }
     }
 }
@@ -123,6 +128,7 @@ impl ShellSpec {
             "watch": self.watch,
             "profile": self.profile,
             "agent_session": self.agent_session,
+            "last_focused": self.last_focused,
         })
     }
 
@@ -145,6 +151,7 @@ impl ShellSpec {
             watch: field(info, "watch").unwrap_or_default(),
             profile: field(info, "profile"),
             agent_session: field(info, "agent_session"),
+            last_focused: field(info, "last_focused").unwrap_or_default(),
             ..Self::default()
         };
         if let Some(id) = field(info, "session_id") {
@@ -174,6 +181,8 @@ pub struct TerminalSession {
     /// Title set by the program (OSC 0/2), if any.
     osc_title: Option<SharedString>,
     repo: Option<String>,
+    /// "agent not running", shown until used or typed over (spec R5).
+    banner: Option<restore::Banner>,
     exit: Option<ExitInfo>,
     size: WindowSize,
     /// Colors answered to OSC 4/10/11 queries: from the theme at spawn and
@@ -192,6 +201,18 @@ impl TerminalSession {
     /// Attention and panel key: `terminal:<id>`.
     pub fn key(&self) -> SharedString {
         key_for(self.id)
+    }
+
+    /// The relaunch banner, while it shows.
+    pub fn banner(&self) -> Option<&restore::Banner> {
+        self.banner.as_ref()
+    }
+
+    pub fn set_banner(&mut self, banner: Option<restore::Banner>, cx: &mut Context<Self>) {
+        if self.banner != banner {
+            self.banner = banner;
+            cx.notify();
+        }
     }
 
     /// The tab label (see [`identity::label`]).
@@ -764,6 +785,11 @@ impl LineWatcher {
 pub struct Sessions {
     next_id: u64,
     sessions: BTreeMap<u64, Entity<TerminalSession>>,
+    /// The last value [`Self::next_focus`] gave out.
+    focus_count: u64,
+    /// The sessions of the layout being restored that resume with a
+    /// `resume_latest` command (see [`restore::latest_sessions`]).
+    latest: HashSet<Uuid>,
 }
 
 struct GlobalSessions(Entity<Sessions>);
@@ -874,6 +900,7 @@ impl Sessions {
                 pty_tx,
                 pid,
                 osc_title: None,
+                banner: None,
                 exit: None,
                 size,
                 palette: initial_palette,
@@ -897,6 +924,27 @@ impl Sessions {
         }
         sessions.update(cx, |s, _| s.next_id = s.next_id.max(id));
         Self::spawn_with_id(id, spec, cx)
+    }
+
+    /// Note a saved layout about to be restored: which of its sessions are
+    /// the latest per cwd and profile (`cwd` maps a saved directory to the
+    /// one it restores in), and focus counts to continue from.
+    pub fn note_layout(&mut self, layout: &serde_json::Value, cwd: impl Fn(&str) -> String) {
+        self.latest = restore::latest_sessions(layout, cwd);
+        let mut max = 0;
+        restore::for_each_spec(layout, |info| max = max.max(info.get("last_focused").and_then(|v| v.as_u64()).unwrap_or(0)));
+        self.focus_count = self.focus_count.max(max);
+    }
+
+    /// Whether a restored session is the latest of its cwd and profile.
+    pub fn is_latest(&self, session_id: &Uuid) -> bool {
+        self.latest.contains(session_id)
+    }
+
+    /// A focus count higher than any given before.
+    pub fn next_focus(&mut self) -> u64 {
+        self.focus_count += 1;
+        self.focus_count
     }
 
     pub fn get(&self, id: u64) -> Option<Entity<TerminalSession>> {

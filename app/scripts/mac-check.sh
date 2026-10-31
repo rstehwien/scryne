@@ -45,7 +45,7 @@ cat <<'CHECKLIST'
 == By hand (note any that fail)
 [ ] The window opens with the title Scryne and an Explorer that offers
     Open folder… (no folder is open on a first run without `folders` in
-    settings.jsonc), and Cmd+Q quits (asking about unsaved files).
+    settings.jsonc), and Cmd+Q quits (asking about unsaved files and running agents).
 [ ] In a new terminal, `command -v claude` finds claude (the Dock start has
     launchd's PATH; the login shell must fix it), and exiting claude leaves a
     live shell in the tab.
@@ -66,6 +66,11 @@ cat <<'CHECKLIST'
     profiles…; choosing claude asks for a directory and opens Claude in the
     center. Edit profiles…, change a label and save with Cmd+S: the next
     Cmd+Shift+N shows the new label.
+[ ] Resume: with two Claude sessions, a devbox Claude session and a Codex
+    session running, Cmd+Q lists all four with their icons and labels. Quit
+    and relaunch: each Claude session is back in its own conversation and
+    Codex in its most recent one; a second Codex tab in the same directory
+    shows "agent not running" with Resume, which opens Codex's picker.
 [ ] None of Cmd+Shift+3, 4, 5 (screenshots) or Cmd+Shift+/ (Help) is taken by Scryne.
 [ ] In a terminal: Cmd+C copies a selection, Cmd+V pastes, Ctrl+C interrupts,
     Option+letter types its character, and Shift+Enter starts a new line in

@@ -20,6 +20,7 @@ use alacritty_terminal::{
 };
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable,
+    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -32,7 +33,7 @@ use gpui_kit::*;
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
 use crate::attention::{Attention, AttentionKind};
 use crate::platform::{self, primary};
-use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch};
+use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch, restore};
 use element::{GridLayout, TerminalElement};
 pub use palette::Palette as TerminalPalette;
 
@@ -118,7 +119,7 @@ impl IconCache {
 
 /// What tells this session's tab from others with the same label (see
 /// [`identity::suffixes`]).
-fn label_suffix(session: &Entity<TerminalSession>, label: &SharedString, cx: &App) -> Option<String> {
+pub fn label_suffix(session: &Entity<TerminalSession>, label: &SharedString, cx: &App) -> Option<String> {
     let all = Sessions::global(cx).read(cx).all();
     let entries: Vec<_> = all
         .iter()
@@ -192,8 +193,14 @@ impl TerminalPanel {
         if let Some(session) = Sessions::global(cx).read(cx).get(id) {
             return Some(Self::new(session, window, cx));
         }
-        match Sessions::spawn_as(id, ShellSpec::from_layout(info), cx) {
-            Ok(session) => Some(Self::new(session, window, cx)),
+        let mut spec = ShellSpec::from_layout(info);
+        let latest = Sessions::global(cx).read(cx).is_latest(&spec.session_id);
+        let banner = restore::apply(&mut spec, latest);
+        match Sessions::spawn_as(id, spec, cx) {
+            Ok(session) => {
+                session.update(cx, |session, cx| session.set_banner(banner, cx));
+                Some(Self::new(session, window, cx))
+            }
             Err(err) => {
                 eprintln!("scryne: cannot restore terminal {id}: {err:#}");
                 None
@@ -227,8 +234,55 @@ impl TerminalPanel {
         }
     }
 
+    /// Press the relaunch banner's button: type its line and drop the banner.
+    pub fn press_banner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.session.read(cx).banner().and_then(|banner| banner.line.clone());
+        match line {
+            Some(line) => self.write(format!("{line}\r").as_bytes(), cx),
+            None => self.session.update(cx, |session, cx| session.set_banner(None, cx)),
+        }
+        window.focus(&self.focus, cx);
+    }
+
+    /// The banner at the top of a relaunched agent session that is not
+    /// running: its icon, "agent not running", and Resume or Restart.
+    fn render_banner(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.session.read(cx);
+        let banner = session.banner()?.clone();
+        let tint = identity::tint(&session.spec);
+        let icon = self.icon.svg(identity::icon(&session.spec));
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .flex_none()
+                .h(px(30.))
+                .px(element::PAD_X)
+                .gap_2()
+                .items_center()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.muted)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(Icon::default().data(&icon).xsmall().when_some(tint, |icon, tint| icon.text_color(tint)))
+                .child("agent not running")
+                .when(banner.line.is_some(), |this| {
+                    this.child(
+                        Button::new(SharedString::from(format!("banner-{}", self.key)))
+                            .xsmall()
+                            .primary()
+                            .label(banner.button.label())
+                            .tooltip(banner.line.clone().unwrap_or_default())
+                            .on_click(cx.listener(|this, _, window, cx| this.press_banner(window, cx))),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     /// Typing returns the view to the live screen and drops the selection.
     fn before_input(&mut self, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.set_banner(None, cx));
         let session = self.session.read(cx);
         let mut term = session.term().lock();
         term.scroll_display(Scroll::Bottom);
@@ -614,6 +668,7 @@ impl EntityInputHandler for TerminalPanel {
 
 impl Render for TerminalPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let relaunch = self.render_banner(cx);
         let theme = cx.theme();
         let exit = self.session.read(cx).exit_info();
         let banner = exit.map(|exit| {
@@ -648,6 +703,7 @@ impl Render for TerminalPanel {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_scroll(cx.listener(Self::handle_scroll))
             .cursor(CursorStyle::IBeam)
+            .children(relaunch)
             .child(div().flex_1().min_h_0().size_full().child(TerminalElement::new(cx.entity())))
             .children(banner)
     }

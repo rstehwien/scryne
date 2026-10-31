@@ -2,6 +2,7 @@
 
 pub mod identity;
 pub mod launch;
+pub mod restore;
 pub mod terminal;
 
 pub use launch::SessionProfile;

@@ -85,6 +85,20 @@ The layout is saved to `layout.json` in the state directory (or to
 `$SCRYNE_LAYOUT`) and restored on the next start, whichever folders are open. Terminals restored after a
 restart are new processes.
 
+Quitting asks first when files have unsaved changes or agent sessions are
+running, listing both; an agent session is one started from an agent profile
+whose shell is still running. On the next start each agent session follows its
+profile's `restore`: `resume` (the default when the profile has a `resume`)
+types `<resume> || <resume_fallback>` in bash, zsh and fish and the resume
+alone in other shells, or the fallback when `{agent_session}` is unknown;
+`ask` shows an "agent not running" banner whose Resume button types
+`resume_pick` (else `resume`, else `command`); `shell` is a plain shell. An
+agent profile without `resume` gets the banner with Restart, which types
+`command` with a new `{agent_session}`. Typing in the session removes the
+banner. With `resume_latest`, only the session focused last among those with
+the same profile and directory resumes; the others get the Resume banner.
+Terminal and program sessions start again from their profiles.
+
 ### Settings and state
 
 | File | Linux | macOS | Override |
@@ -152,7 +166,7 @@ alternates; Ctrl+\` and Shift+Esc are the same on every OS.
 | New terminal (`default_profile`) | | Ctrl+Shift+T |
 | Close tab | Ctrl+W | Ctrl+Shift+W |
 | Zoom / restore group | | Shift+Esc |
-| Quit (asks about unsaved files) | Ctrl+Q | Ctrl+Shift+Q |
+| Quit (asks about unsaved files and running agents) | Ctrl+Q | Ctrl+Shift+Q |
 | File panel: Source / Preview / Diff | Ctrl+1 / 2 / 3 | |
 | Save | Ctrl+S | |
 | Terminal copy / paste | | Ctrl+Shift+C / Ctrl+Shift+V |

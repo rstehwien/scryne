@@ -75,6 +75,16 @@ pub fn start_dir(cx: &App) -> PathBuf {
     WorkspaceFolders::current(cx).into_iter().find(|folder| folder.is_dir()).unwrap_or_else(crate::paths::home)
 }
 
+/// Where a terminal saved in `cwd` restores: there, or the start
+/// directory when `cwd` no longer exists (a removed worktree; the PTY would
+/// ignore the failed chdir and start wherever Scryne was launched).
+pub(super) fn restored_cwd(cwd: &str, cx: &App) -> Option<String> {
+    if Path::new(cwd).is_dir() {
+        return Some(cwd.to_string());
+    }
+    start_dir(cx).to_str().map(str::to_string)
+}
+
 fn panel_json(context: &PanelBuildContext) -> serde_json::Value {
     match context.info() {
         DockPanelInfo::Panel(value) => value.clone(),
@@ -85,13 +95,13 @@ fn panel_json(context: &PanelBuildContext) -> serde_json::Value {
 pub(super) fn register_panels(cx: &mut App) {
     register_panel(cx, TERMINAL_PANEL, |context, window, cx| {
         let mut info = panel_json(&context);
-        // A saved directory that no longer exists (a removed worktree): the
-        // PTY ignores a failed chdir, so the shell would start wherever
-        // Scryne was launched and the bad path would be saved again. Start
-        // in the first workspace folder instead.
-        let cwd_gone = info.get("cwd").and_then(|v| v.as_str()).is_some_and(|cwd| !Path::new(cwd).is_dir());
-        if cwd_gone && let Some(object) = info.as_object_mut() {
-            match start_dir(cx).to_str() {
+        // A saved directory that no longer exists starts in the first
+        // workspace folder, so the bad path is not saved again.
+        let saved = info.get("cwd").and_then(|v| v.as_str()).map(str::to_string);
+        if let Some(saved) = saved
+            && let Some(object) = info.as_object_mut()
+        {
+            match restored_cwd(&saved, cx) {
                 Some(dir) => object.insert("cwd".into(), dir.into()),
                 None => object.remove("cwd"),
             };

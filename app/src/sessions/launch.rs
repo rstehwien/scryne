@@ -63,7 +63,7 @@ pub fn default_spec(settings: &config::Settings, cwd: PathBuf) -> ShellSpec {
 
 impl ShellSpec {
     /// A placeholder's value for this session, if it has one.
-    fn placeholder(&self, name: &str) -> Option<String> {
+    pub(crate) fn placeholder(&self, name: &str) -> Option<String> {
         match name {
             "agent_session" => self.agent_session.clone(),
             "cwd" => Some(self.cwd.as_ref()?.to_string_lossy().into_owned()),

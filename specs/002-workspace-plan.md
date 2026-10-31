@@ -101,14 +101,21 @@ Goal: New session, New terminal and Edit profiles (spec R2).
 Goal: quitting lists agents, and relaunching resumes them (spec R5).
 
 ### Tasks
-- [ ] Unit test the restore decision first: `resume`, `ask`, `shell`, `resume_latest`, an unknown `{agent_session}`, and no fallback.
-- [ ] Persist the last-focused counter.
-- [ ] The quit prompt lists agent sessions.
-- [ ] On relaunch, type the resume line, falling back by shell.
-- [ ] The banner with Resume or Restart.
+- [x] Unit test the restore decision first: `resume`, `ask`, `shell`, `resume_latest`, an unknown `{agent_session}`, and no fallback.
+- [x] Persist the last-focused counter.
+- [x] The quit prompt lists agent sessions.
+- [x] On relaunch, type the resume line, falling back by shell.
+- [x] The banner with Resume or Restart.
 
 ### Acceptance criteria
 - A trial check quits with fake agent profiles, restarts, and verifies the typed resume lines and the banners.
 
 ### Notes
-- Fake agents are shell scripts in the trial fixture, so no real agent is launched.
+- Fake agents are `echo` commands in `bash --norc`, so no real agent is launched.
+- `sessions::restore` holds the decision and the scan for the latest session per cwd and profile. The workspace notes the whole layout before restoring it.
+- A line that starts the agent afresh from `command` (Restart, or Resume with nothing to resume) gets a new `{agent_session}`, so Claude's `--session-id` is not reused.
+- An agent profile without `resume` always gets the Restart banner, whatever its `restore`.
+- An agent run as `program` restarts on its own, with no line typed and no banner.
+- The focus counter is taken in the workspace's render when a terminal newly holds focus; focus Scryne gives on its own does not count. A gone cwd counts as the folder the session restores in.
+- The quit prompt is a Kit dialog instead of the native one, with the tabs' label suffixes. Asking again replaces it.
+- Evidence: `cargo build` clean; `cargo test --lib` 118 passed; `cargo clippy` adds no warnings in changed files; `dev_shell` and `dev_explorer` ok; the trial 84 passed, 3 failed (the expected three), 0 blocked of 87, the same in both runs; `sessions.quit-prompt` and the three `restore.resume-*` checks pass.

@@ -10,6 +10,7 @@ mod chrome;
 pub mod folders;
 mod layout;
 pub mod new_session;
+pub mod quit;
 mod skin;
 
 use std::{
@@ -321,7 +322,11 @@ pub struct Workspace {
     /// closed tab (see [`Self::on_layout_changed`]).
     shown_sessions: BTreeSet<u64>,
     /// The "quit with unsaved changes?" prompt, while it is open.
-    quit_prompt: Option<Task<()>>,
+    /// The terminal that last got a focus count, so that it gets one only
+    /// when focus arrives.
+    focus_counted: Option<SharedString>,
+    /// The open quit prompt, cleared when it closes.
+    quit_prompt: Option<quit::QuitPrompt>,
     /// The "close folder?" prompts, while one is open.
     folder_prompt: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -403,6 +408,7 @@ impl Workspace {
             default_session: None,
             last_agent_group: None,
             shown_sessions: BTreeSet::new(),
+            focus_counted: None,
             quit_prompt: None,
             folder_prompt: None,
             _subscriptions: subscriptions,
@@ -611,6 +617,8 @@ impl Workspace {
             Some(info) => {
                 info.entity.focus_handle(cx).focus(window, cx);
                 self.last_active = Some(info.key.clone());
+                // Focus Scryne gives on its own gets no focus count.
+                self.focus_counted = Some(info.key.clone());
             }
             None => self.focus_handle.focus(window, cx),
         }
@@ -957,6 +965,13 @@ impl Workspace {
     /// their sessions, so no process is restarted.
     pub fn load_layout_json(&mut self, json: &str, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let state = layout::from_json(json)?;
+        // Restored agents need the whole layout to tell which resumes with
+        // a `resume_latest` command (spec R5.3).
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
+            let start = layout::start_dir(cx).to_string_lossy().into_owned();
+            let cwd = |cwd: &str| if Path::new(cwd).is_dir() { cwd.to_string() } else { start.clone() };
+            Sessions::global(cx).update(cx, |sessions, _| sessions.note_layout(&value, cwd));
+        }
         self.dock_area.update(cx, |area, cx| {
             area.load(state, window, cx)?;
             for placement in [DockPlacement::Left, DockPlacement::Bottom, DockPlacement::Right] {
@@ -1494,52 +1509,41 @@ impl Workspace {
         !self.ask_before_quitting(window, cx)
     }
 
-    /// When documents are dirty, ask whether to discard them and quit (which
-    /// the answer then does). Returns false when nothing is dirty, so
-    /// nothing was asked.
+    /// When documents are dirty or agents are running, ask before quitting
+    /// (Quit then quits). Returns false when there is nothing to ask about.
     fn ask_before_quitting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let dirty = crate::documents::Documents::global(cx).read(cx).dirty_paths(cx);
-        if dirty.is_empty() {
+        let agents = quit::running_agents(cx);
+        let folders = self.folders(cx);
+        let prompt = quit::QuitPrompt {
+            files: dirty.iter().map(|path| display_path(path, &folders)).collect(),
+            agents: agents.iter().map(|session| quit::shown_label(session, cx)).collect(),
+        };
+        if prompt.is_empty() {
             return false;
         }
+        // Asking again replaces the prompt and any dialog over it, so a
+        // prompt closed without its callback (by another dialog's Escape)
+        // cannot leave Quit doing nothing.
         if self.quit_prompt.is_some() {
-            return true;
+            window.close_all_dialogs(cx);
         }
-        const SHOWN: usize = 12;
-        let folders = self.folders(cx);
-        let mut detail: Vec<String> = dirty.iter().take(SHOWN).map(|path| display_path(path, &folders)).collect();
-        if dirty.len() > SHOWN {
-            detail.push(format!("and {} more", dirty.len() - SHOWN));
-        }
-        let message = match dirty.len() {
-            1 => "Quit and discard unsaved changes to 1 file?".to_string(),
-            n => format!("Quit and discard unsaved changes to {n} files?"),
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &message,
-            Some(&detail.join("\n")),
-            &["Discard and Quit", "Cancel"],
-            cx,
-        );
-        self.quit_prompt = Some(cx.spawn(async move |this, cx| {
-            let discard = answer.await == Ok(0);
-            _ = this.update(cx, |this, cx| {
-                this.quit_prompt = None;
-                if discard {
-                    this.quit_now(cx);
-                }
-            });
-        }));
+        quit::open(&prompt, &agents, cx.entity().downgrade(), window, cx);
+        self.quit_prompt = Some(prompt);
         true
     }
 
-    /// Whether the "quit with unsaved changes?" prompt is open.
+    /// Whether the quit prompt is open.
     pub fn is_quit_prompt_open(&self) -> bool {
         self.quit_prompt.is_some()
     }
 
-    fn quit_now(&mut self, cx: &mut Context<Self>) {
+    /// What the open quit prompt lists.
+    pub fn quit_prompt(&self) -> Option<&quit::QuitPrompt> {
+        self.quit_prompt.as_ref()
+    }
+
+    pub(super) fn quit_now(&mut self, cx: &mut Context<Self>) {
         self.quit_cleanup(cx);
         cx.quit();
     }
@@ -1595,7 +1599,7 @@ fn folder_name(folder: &Path) -> String {
 
 /// An agent session counts as running if it was started from an agent
 /// profile and has not exited.
-fn is_running_agent(session: &TerminalSession) -> bool {
+pub(super) fn is_running_agent(session: &TerminalSession) -> bool {
     session.is_alive() && session.spec.profile.as_ref().is_some_and(|profile| profile.profile.agent)
 }
 
@@ -1620,6 +1624,15 @@ impl Render for Workspace {
                 && panel.read(cx).session().read(cx).spec.profile.as_ref().is_some_and(|p| p.profile.kind() == crate::config::ProfileKind::Agent)
             {
                 self.last_agent_group = Some(info.group);
+            }
+            // A terminal newly focused gets the next focus count (spec R5.3).
+            if let PanelEntity::Terminal(panel) = &info.entity
+                && self.focus_counted.as_ref() != Some(&info.key)
+            {
+                self.focus_counted = Some(info.key.clone());
+                let session = panel.read(cx).session().clone();
+                let count = Sessions::global(cx).update(cx, |sessions, _| sessions.next_focus());
+                session.update(cx, |session, _| session.spec.last_focused = count);
             }
             self.last_active = Some(info.key);
         }
