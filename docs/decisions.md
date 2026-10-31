@@ -35,8 +35,9 @@ The owner does not want to modify Zed itself: Scryne is a reimagining centred on
 managing attention. No Zed crates are used: "Since we don't need any zed crates
 now, we don't need to include it." This keeps a later closed-source option open.
 
-Target platforms: Linux (the home machine, Ubuntu) and macOS (the work machine,
-and a Mac at home), both from the first phase. Windows is a later test target.
+Target platforms: Linux (the home machine, Ubuntu) first, then macOS (the work
+machine; a Mac mini at home for testing) as soon as possible: development runs
+on Ubuntu and the owner pulls on a Mac to test. Windows is a later test target.
 
 History: Electron was the earlier choice, for component availability and a
 consistent rendering engine; the [FlexLayout trial](trials/flexlayout-trial.md)
@@ -65,6 +66,20 @@ exact words. In short:
 - The user picks the folders Scryne opens, possibly several.
 - Projects stay undecided. The whole Inbox is always visible; projects, if
   added, group items in a tree rather than filter them.
+
+A second round the same day added:
+
+- Launch profiles are configurable, never hardcoded: any user defines their own
+  for a plain terminal, an agent, or a script or program.
+- A folder can be closed when it is no longer relevant, just as it can be
+  opened.
+- Sandbox paths match the host's: the work devbox mounts the Mac's `~/src` at
+  `~/src`. The sandbox exists to keep agents away from credentials (which
+  supports the existing rule that a failed sandbox launch never falls back to
+  the host).
+- Antigravity runs as `agy` and resumes with `agy --conversation <id>`.
+- Development starts on the Ubuntu machine; the owner pulls on a Mac (a
+  personal Mac mini for testing) to test and debug, as soon as possible.
 
 ### Existing agents and user choice
 
@@ -132,8 +147,8 @@ The [design](design.md) holds the current proposals; these are its headlines.
   `git status` with porcelain v2, list only repositories with something to
   review; poll Git metadata rather than watch worktrees. Git CLI for status and
   diffs; the owner commits.
-- Declarative JSONC configuration, including launch profiles; scripting later
-  if needed.
+- Declarative JSONC configuration, including the user's own launch profiles
+  (a first run writes a starter file); scripting later if needed.
 - A document/session model whose lifetime does not depend on a mounted panel
   (already in the prototype).
 

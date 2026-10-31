@@ -17,8 +17,11 @@ This is a design proposal. The owner's decisions are listed under Status and rec
 - **Hook installation:** Scryne may offer to edit each agent's settings file, showing the diff first. Section 3.
 - **No Zed crates.** None is needed now. Section 8.
 - **Projects** stay undecided. The whole Inbox stays visible at all times; a project, if added, groups items in a tree rather than hiding them. Section 1.
-- **Every terminal and agent shows an icon and a label**, and launch profiles define how a session starts (`claude`, `devbox claude`, `tunnel-bastion.sh`). Section 3.
-- **The owner picks the folders** Scryne opens, possibly several. Nothing assumes `~/src`. Section 1.
+- **Every terminal and agent shows an icon and a label**, and launch profiles define how a session starts (`claude`, `devbox claude`, `tunnel-bastion.sh`). **Profiles are configurable, not hardcoded**: any user defines their own for a plain terminal, an agent, or a script or program. Section 3.
+- **The owner picks the folders** Scryne opens, possibly several, and **closes** one when it is no longer relevant. Nothing assumes `~/src`. Section 1.
+- **Sandbox paths match the host's.** The work devbox mounts the Mac's `~/src` at `~/src`, so no path mapping is needed. Section 3.
+- **Antigravity** runs as `agy` and resumes with `agy --conversation <id>`. Section 3.
+- **Ubuntu first, the Mac as soon as possible.** Sessions run on the Ubuntu machine; the owner pulls on a Mac, the personal Mac mini for testing, to test and debug. Section 10.
 
 ### What the owner asked for
 
@@ -27,7 +30,8 @@ This is a design proposal. The owner's decisions are listed under Status and rec
 | Speed | "something ready quickly so I can start using it and refine it as I go" | Section 10: small phases, each usable daily |
 | Attention | "I need to see everything that needs attention in one place and make it clear when looking at individual panels that a tab need attention or had some change" | Sections 2 and 5: one Inbox panel and tab indicators |
 | Identity | "I imagine a sea of terminals without any identifier being confusing." | Section 3: profiles, icons and labels |
-| Folders | "we should let the user pick the directory, maybe multiple directories" | Section 1: workspace folders |
+| Own profiles | "it needs to be configurable as I (or another user) adds their own shells for just a terminal, running an agent, or running a script/program" | Section 3: profiles are user data |
+| Folders | "we should let the user pick the directory, maybe multiple directories"; "should be able to close one when no longer relevant" | Section 1: workspace folders |
 | Projects | "I really don't know what I want from projects." | Section 1: not built now; grouping, never hiding |
 | Configuration | "gpui-shell from the kit might let us do wezterm like customizations with code. But I'm also good with declarative json config." | Section 9 |
 
@@ -85,8 +89,10 @@ Taken from the Inbox design: one Inbox panel, read vs resolved, stable ordering,
 The owner picks which folders Scryne opens, possibly several; nothing assumes `~/src` [proposal].
 
 - **First run** with no saved folders shows an empty Explorer with an **Open folder…** button, which uses GPUI's native folder picker (`App::prompt_for_paths` [read: gpui-pre `app.rs`]). The picker allows several folders at once.
-- **Add folder…** and **Remove folder** live in the Explorer's header and context menu. The list persists in `workspace.json` (app state, beside `layout.json`). A folder passed on the command line is added for that run only.
-- The **Explorer** shows each folder as a top-level node. **Git discovery** (section 4) walks each folder. Removing a folder drops its repositories from the Inbox but never touches sessions running in it.
+- **Open folder…** (also Add folder) and **Close folder** live in the Explorer's header, its context menu on a top-level node, and the command palette. The list persists in `workspace.json` (app state, beside `layout.json`). A folder passed on the command line is added for that run only.
+- **Close folder** takes a folder out of the workspace when it is no longer relevant. Nothing on disk changes. Its Explorer node goes and Git discovery stops walking it. Repositories found only by walking it leave the Inbox and `repos.json`; one still holding an open tab or session stays until that tab closes. If open files or sessions are under it, a prompt lists them and offers **Close folder only** (the default: tabs stay open, and their rows group under "No repo" or their own repository) or **Close folder and its tabs**. The second goes through the usual unsaved-file and running-agent warnings.
+- **Open recent** lists closed folders, newest first, from `workspace.json`. Reopening one brings back its review marks: `review.json` is keyed by repository path, and entries untouched for 90 days are pruned.
+- The **Explorer** shows each folder as a top-level node. **Git discovery** (section 4) walks each folder.
 - **A session's cwd is its own business.** A new session starts in the folder or repository selected in the Explorer, or in the focused session's cwd; after that the shell or agent moves wherever it likes, and Scryne follows the reported cwd. A session's cwd does not have to be inside a workspace folder; such a session groups under "No repo" or its own repository.
 
 **Singleton keys.** The Explorer is keyed `explorer:<root>`, and `LayoutFile` stores one `root` and drops a layout saved for another [read]. With several folders: one Explorer keyed `explorer`, each folder a top-level node; a layout file not keyed by folder; Inbox instances keyed `inbox` and `inbox:<filter-name>`.
@@ -233,13 +239,29 @@ All bindings are configurable. Ctrl+Shift chords work everywhere, including insi
 
 ### Agents in scope
 
-The owner uses **Claude Code, Codex, Copilot, pi and Antigravity**. By the owner's account, all except Copilot support OSC 7501, and the owner thinks Copilot can be used through pi. Only Claude Code (2.1.314) and Codex (0.147.0) are installed on the home machine [ran: `command -v`], so everything below about Copilot, pi and Antigravity is [unverified] until Phase 0 runs each one's `--help` on the work Mac.
+The owner uses **Claude Code, Codex, Copilot, pi and Antigravity**. By the owner's account, all except Copilot support OSC 7501, and the owner thinks Copilot can be used through pi. Only Claude Code (2.1.314) and Codex (0.147.0) are installed on the home machine [ran: `command -v`], so everything below about Copilot, pi and Antigravity is [unverified] until Phase 0 runs each one's `--help` on the work Mac. Antigravity's terminal command is `agy` (owner's answer).
 
 ### Launch profiles, icons and labels (Phase 0)
 
 A sea of identical terminals is the problem the owner named. Two separate things solve it [proposal]:
 
-**A launch profile says how a session starts.** It is a named entry in config: a command, an icon, a default label, where it opens, and how it resumes. Examples: `claude` runs Claude on this machine; `claude-devbox` runs `devbox claude`, the Claude in the owner's work Docker sandbox; `tunnel` runs `tunnel-bastion.sh` straight away. New session (Ctrl+Shift+N) asks for a profile, then a directory.
+**A launch profile says how a session starts.** It is a named entry in the user's config: what to run, an icon, a default label, where it opens, and how it resumes. Examples: `claude` runs Claude on this machine; `claude-devbox` runs `devbox claude`, the Claude in the owner's work Docker sandbox; `tunnel` runs `tunnel-bastion.sh` straight away. New session (Ctrl+Shift+N) asks for a profile, then a directory.
+
+**Profiles are the user's data, never code** (owner's request: "Make sure the launch profile isn't hardcoded"). Outside the starter-file template, a JSONC data file (`assets/starter-settings.jsonc`, embedded with `include_str!`), Scryne's code names no profile and no agent command. Any user can add, change or delete profiles in `settings.jsonc`, and the New session picker lists them in file order [proposal]:
+
+| Kind | What it runs | Fields |
+| --- | --- | --- |
+| **Terminal** | just a shell | no `command` or `program`; optional `shell` |
+| **Agent** | a command typed into the shell, watched as an agent | `command`, `agent: true`, optional `shell`, `resume`, `resume_fallback`, `resume_latest`, `resume_pick`, `restore` |
+| **Program** | a script or program, typed into the shell (`command`) or replacing it (`program`) | `command` (optional `shell`) or `program`, optional `monitor`, `watch` |
+
+Every kind also takes `icon`, `label`, `color`, `area` and `shift_enter`.
+
+- **`shell`** picks the shell: `$SHELL` by default, or any program with arguments (`["fish", "-l"]`, `nu`, `bash`). Scryne's shell integration covers zsh and bash. For those two, recognised by the program's basename, Scryne builds the arguments itself (section 3, Shell integration on macOS); user arguments other than `-l` and `-i` are appended, and bash's `-l` is emulated by the rcfile. Other shells get the user's arguments as given and run without integration; their cwd comes from process info (Phase 2) until they report OSC 7 themselves. A profile with `program` has no shell, so `shell` there is rejected on load.
+- **First run** with no `settings.jsonc` writes a commented starter file and never touches it again. It holds a `terminal` profile plus one agent profile for each of `claude`, `codex`, `copilot`, `pi` and `agy` that the login shell finds on PATH. The templates come from section 3's resume table and are ordinary config the user can edit or delete.
+- **Editing.** The New session picker ends with **Edit profiles…**, which opens `settings.jsonc` in a Scryne file panel. On save from Scryne, or on **Reload settings**, the new profiles apply to new sessions; running sessions keep the profile they started with. Watching the file for outside edits is Phase 3g. Scryne never rewrites the file: a profile editor UI would have to rewrite it and preserve the user's comments, which is not worth it yet.
+- **`default_profile`** names the profile for New terminal (Ctrl+Shift+T); it defaults to the first Terminal-kind profile in file order. With none, or with no valid config, New terminal opens a nameless built-in `$SHELL` session. That fallback is not a profile: it has no command, icon or label of its own.
+- **What is code:** knowledge of agent *formats*, not of profiles. That covers the hook parsers (`scryne hook claude`, `codex`, …, Phase 3), the bundled icon glyphs, and the map from a 7501 `app=` name to a glyph. A profile picks any icon by name or SVG path, whatever it runs.
 
 **Every session has an icon and a label**, shown on its tab, its Inbox row, the status bar and notifications. The profile only supplies defaults:
 
@@ -258,11 +280,15 @@ A sea of identical terminals is the problem the owner named. Two separate things
 
 **Run agent profiles inside the owner's shell**, not as the PTY child. With `program: "claude"` as the child, there is no shell to return to when Claude exits, no cwd or command reports from the shell, and, when Scryne starts from the GNOME launcher or the macOS Dock, possibly no PATH entries from the shell's startup files, where `claude` and `codex` often live. On macOS this is certain for apps started from Finder or the Dock, which get launchd's minimal PATH [docs: standard macOS behaviour].
 
-Proposal: spawn the owner's shell as a login, interactive shell (for bash, the `--rcfile` form below, which sources the login files itself), wait for the first prompt (an OSC 3008 `type=shell` or OSC 133 `A` report is the readiness signal; otherwise 1 s of quiet), then write the profile's `command` line to the PTY. If that proves fragile, use `$SHELL -l -i -c '<cmd>; exec $SHELL -l -i'`. Profiles keep `program` for things that should replace the shell.
+Proposal: spawn the owner's shell as a login, interactive shell (for bash, the `--rcfile` form below, which sources the login files itself), wait for the first prompt (an OSC 3008 `type=shell` or OSC 133 `A` report is the readiness signal once Phase 1a parses them; in Phase 0, 1 s of quiet), then write the profile's `command` line to the PTY. If that proves fragile, use `$SHELL -l -i -c '<cmd>; exec $SHELL -l -i'`. Profiles keep `program` for things that should replace the shell.
 
-**Launchers** such as `devbox claude` work the same way, since the command is just typed into the shell. OSC 7501 should pass through the container's PTY [unverified; checked in the Phase 0 devbox probe], including Scryne's reply to the `7501;?` query. Scryne's environment variables (`SCRYNE_SESSION_ID` and the rest) do not cross into the container unless devbox forwards them, so Phase 3 hooks inside devbox need it to pass them through. Two things change inside a container: the shell integration below does not run there, and paths the agent reports are the container's. The [handoff](handoff.md) records that sandbox source paths are often identical to the host's, so by default reported paths are used as they are; a profile whose sandbox mounts elsewhere sets `path_map` (container prefix to host prefix). Question 14.1 asks the owner to confirm for devbox.
+**Launchers** such as `devbox claude` work the same way, since the command is just typed into the shell. OSC 7501 should pass through the container's PTY [unverified; checked in the Phase 0 devbox probe], including Scryne's reply to the `7501;?` query. The shell integration below does not run inside a container.
 
-**A failed sandbox launch never falls back to the host** ([handoff](handoff.md)). If `devbox claude` exits non-zero, the session shows the error and stays in the host shell; Scryne does not retry with plain `claude`.
+**Paths inside the sandbox are the host's** (owner's answer, section 13): the work devbox mounts the Mac's `~/src` at `~/src`, and a home sandbox would be set up the same way. So paths an agent reports are used as they are, and the MVP has no path mapping. It would come back only for a Windows host (an Ubuntu Docker sandbox, or WSL), where the owner expects mounts to differ; that setup is undecided.
+
+**The sandbox exists to keep the agent away from credentials and tools** that could do damage at work (owner's answer). That supports two rules:
+- **A failed sandbox launch never falls back to the host** (an earlier owner rule, from the [handoff](handoff.md)). If `devbox claude` exits non-zero, the session shows the error and stays in the host shell; Scryne does not retry with plain `claude`.
+- **Scryne adds nothing to the container** [proposal]. Scryne's environment variables (`SCRYNE_SESSION_ID` and the rest) cross in only if devbox forwards them, and Scryne does not mount its socket. Inside devbox, status comes from in-band OSC 7501, which needs neither. Phase 3 hooks inside devbox would need the ingest-only socket mounted, a narrow hole in the sandbox; question 14.2 asks the owner.
 
 ### Shell integration on macOS
 
@@ -369,23 +395,26 @@ Snippets for pi, Copilot and Antigravity are added in Phase 3 once their setting
 
 **Decided:** warn on quit, then resume each agent's conversation when Scryne starts again. Agents do not keep running while Scryne is closed.
 
-- **Quit prompt** lists running agent sessions as well as unsaved documents, with each session's icon, label and status. A session that is working or needs the owner is called out.
+- **Quit prompt** lists running agent sessions as well as unsaved documents, with each session's icon and label. In Phase 0, "running" means started from an agent profile and not known to have exited, since Scryne cannot yet see the shell's prompt return. From Phase 1a the prompt adds each session's status and calls out one that is working or needs the owner.
 - **Each profile carries two command templates**, `command` and `resume`. `{agent_session}` expands to the agent's conversation id as Scryne knows it, and `{cwd}` to the last known cwd. `{session}` is Scryne's own session UUID, used for read marks and `SCRYNE_SESSION_ID`, never as a conversation id: one Scryne session can hold several conversations over its life (a restart, Claude's `/clear`).
-- **Where `{agent_session}` comes from.** For Claude, Scryne makes a fresh UUID at each launch and passes it with `--session-id`, so it knows the id before Claude starts. From Phase 3, the `SessionStart` hook's `session_id` replaces it, which follows `/clear` and `/resume` inside the tab. For Codex, only a hook can report it (Phase 3).
-- On relaunch every agent session whose profile has `resume` runs it in a fresh shell in its last cwd. `restore: "ask"` shows a "Resume" button instead, and `"shell"` gives a plain shell. If the resume command exits non-zero, the profile's `resume_fallback` runs, if set (for Claude, `claude --continue`, the most recent conversation in that cwd).
+- **Where `{agent_session}` comes from.** This is generic, not per agent. If a profile's `command` contains `{agent_session}`, Scryne makes a fresh UUID at each launch and substitutes it, so it knows the id before the agent starts; Claude's `--session-id` works this way. Otherwise only a hook can report the id (Phase 3). For Claude, the `SessionStart` hook's `session_id` then replaces the launch UUID, which follows `/clear` and `/resume` inside the tab.
+- **`restore`** is `"resume"` (the default when `resume` is set), `"ask"` or `"shell"`. On relaunch, `"resume"` runs the resume command in a fresh shell in the session's last known cwd (in Phase 0, its start directory; the live cwd arrives in Phase 1a). `"ask"` shows a "Resume" button, and `"shell"` gives a plain shell.
+- **`resume_fallback`** runs if the resume command fails (for Claude, `claude --continue`, the most recent conversation in that cwd). In Phase 0 Scryne types one line, `<resume> || <resume_fallback>`, which bash, zsh and fish accept (another shell, such as nu, gets the resume alone, with no fallback); a non-zero exit after real use, such as quitting with Ctrl+C, also triggers it. From Phase 1a, in a shell that reports command ends (bash, zsh, or Ubuntu's 3008), the exit report replaces this, and the fallback runs only if the resume exits within 10 s; other shells keep the Phase 0 behaviour. If the resume needs `{agent_session}` and no id is known, the fallback runs directly; with no fallback, the session restores as `"ask"`. A fallback that opens the latest conversation could, in theory, open the same one in two tabs, but only after both tabs' exact-id resumes fail; Phase 0 accepts that.
+- **`resume_pick`** is the command the Resume button runs. It defaults to `resume` when every placeholder in it can be filled, and otherwise to `command`, a fresh start. For Codex it is `codex resume`, the cwd-filtered picker.
+- **`resume_latest: true`** marks a resume command that reopens the most recent conversation in the cwd rather than a named one, such as `codex resume --last`. Only one session per cwd and profile may use it on relaunch, the most recently focused (Phase 0) or most recently active (Phase 1a on); the rest restore as `"ask"` (below).
 
 | Agent | Launch | Resume | Evidence |
 | --- | --- | --- | --- |
 | Claude Code | `claude --session-id {agent_session}` | `claude --resume {agent_session}`; fallback `claude --continue` | Flags exist [ran: `claude --help`, 2.1.314]. Behaviour after `/clear`, on a reused id and with no prompt sent is [unverified] until the Phase 0 probe |
 | Claude Code in devbox | `devbox claude --session-id {agent_session}` | `devbox claude --resume {agent_session}` | [unverified]: assumes devbox passes arguments through and keeps Claude's sessions between runs; checked in the Phase 0 devbox probe |
-| Codex | `codex` | `codex resume {agent_session}` once hooks report the id; until then see below | [ran: `codex resume --help`, 0.147.0: takes a session UUID or name, `--last`, or no argument for a picker filtered to the cwd] |
+| Codex | `codex` | `codex resume --last` with `resume_latest: true`; `codex resume {agent_session}` once hooks report the id | [ran: `codex resume --help`, 0.147.0: takes a session UUID or name, `--last`, or no argument for a picker filtered to the cwd] |
 | pi | `pi` | likely a continue or session flag | [unverified] |
 | Copilot CLI | `copilot` | likely `--resume` or `--continue` | [unverified] |
-| Antigravity | not known which command runs it in a terminal | — | question 14.2 |
+| Antigravity | `agy` | `agy --conversation {agent_session}` | Owner's answer (section 13). Where the id comes from is [unverified]: if `agy` accepts an id at launch, the generic launch UUID works; if not, until a hook or report gives it, Antigravity restores as `"ask"` |
 
-**Codex before hooks.** `codex resume --last` picks the single most recent session in the cwd, so with two Codex tabs in one directory both would reopen the same conversation and the older one would not come back. Until Phase 3 records ids, only the most recently active Codex session per cwd gets `--last`; the others restore as `restore: "ask"`, whose button runs `codex resume`, the cwd-filtered picker.
+These are the starter file's agent templates, not code; section 9 shows a fuller example config. **Codex before hooks** shows why `resume_latest` exists: `codex resume --last` picks the single most recent session in the cwd, so two Codex tabs in one directory would both reopen the same conversation. Until Phase 3 records ids, only one gets `--last`; the other restores as `"ask"`, whose button runs `resume_pick`.
 
-Phase 0 checks each installed agent's `--help` on the work Mac and fills in the table. The defaults ship in the profile examples (section 9), so a wrong guess is a config edit.
+Phase 0 checks each installed agent's `--help` on the work Mac and fills in the table. A wrong guess is a config edit.
 
 ## 4. Git review monitor
 
@@ -397,7 +426,7 @@ Phase 0 checks each installed agent's `--help` on the work Mac and fills in the 
 - **Budget:** 20,000 directories or 2 s. Past either, stop and name the heavy plain subtree so the owner can exclude it.
 - **Cost** [measured]: on the 200-repo fixture, stopping at `.git` read 819 directories in 2.0 ms on one thread; a full walk read 12,729 in 100 ms. On the real `~/src` (ext4/NVMe), the validated stop walk took 0.26 ms; a partly cold full walk took 2.3 s for 23,795 directories.
 - **Re-run the walk on every full sweep** (every 60 s while focused). It needs no watches, so a new clone in `~/src/team-a/new-svc` appears within a minute.
-- **Repositories the walk cannot reach** (the full walk of `~/src` found five nested clones in ignored directories [ran]) come from `git worktree list --porcelain` per repository (3 ms; finds `.claude/worktrees/agent-x`), open files, directories the Explorer expands, and session cwds. The registry persists in `repos.json` in the state directory.
+- **Repositories the walk cannot reach** (the full walk of `~/src` found five nested clones in ignored directories [ran]) come from `git worktree list --porcelain` per repository (3 ms; finds `.claude/worktrees/agent-x`), open files, directories the Explorer expands, and session cwds. The registry persists in `repos.json` in the state directory. Closing a workspace folder drops the repositories found only by walking it; one still holding an open tab or session stays until that tab closes (section 1).
 
 ### Status
 
@@ -632,7 +661,7 @@ The owner is "good with declarative json config". **Recommendation: JSONC now**,
 - **Schema:** `schemars` 1.2.3 generates it through `scryne schema`. `deny_unknown_fields` would reject the `"$schema"` key, so the root struct gets `#[serde(rename = "$schema", default)] schema: Option<String>`, and a test parses the shipped example.
 - **Paths:** `~` and `$VAR` are expanded on load; `Command` does not expand them.
 - **Live reload (Phase 3):** `notify` 8.2.1 (already a dependency), 100 ms debounce. A bad save keeps the last good config and adds a Needs-you row that points at the line.
-- **App-written state is separate:** `layout.json`, `workspace.json`, `repos.json`, `review.json` in the state directory. The app never rewrites config. Dragging, renaming a tab and adding a folder change state only.
+- **App-written state is separate:** `layout.json`, `workspace.json`, `repos.json`, `review.json` in the state directory. The app never rewrites config; the one exception is the commented starter file it writes once when no `settings.jsonc` exists (section 3). Dragging, renaming a tab and adding a folder change state only.
 
 **Example:**
 
@@ -642,18 +671,24 @@ The owner is "good with declarative json config". **Recommendation: JSONC now**,
   "version": 1,
   "folders": ["~/src"],   // seeds the first run only; afterwards the app's own list wins
   "discovery": { "max_depth": 6, "exclude": ["~/src/scratch"], "dir_budget": 20000 },
+  "default_profile": "terminal",
   "profiles": {
-    // "command" is typed into the login shell; "program" replaces the shell.
+    // Every profile is the user's own; Scryne's code names none. First run writes a starter set.
+    // No command/program: a plain terminal. "command" is typed into the shell; "program" replaces it.
     // {agent_session} is the conversation id (section 3: Quitting and resuming).
+    "terminal": { "area": "bottom" },
+    "fish":     { "shell": ["fish", "-l"], "icon": "terminal", "label": "fish" },
     "claude": { "command": "claude --session-id {agent_session}", "resume": "claude --resume {agent_session}",
                 "resume_fallback": "claude --continue",
                 "agent": true, "icon": "claude", "label": "claude", "area": "center" },
     "claude-devbox": { "command": "devbox claude --session-id {agent_session}",
                        "resume": "devbox claude --resume {agent_session}", "agent": true, "icon": "claude", "color": "orange",
-                       "label": "claude (devbox)" },   // add "path_map" only if the sandbox mounts elsewhere
-    "codex":  { "command": "codex", "resume": "codex resume --last", "agent": true, "icon": "codex" },
+                       "label": "claude (devbox)" },
+    "codex":  { "command": "codex", "resume": "codex resume --last", "resume_latest": true,
+                "resume_pick": "codex resume", "agent": true, "icon": "codex" },
+    "agy":    { "command": "agy", "resume": "agy --conversation {agent_session}", "agent": true,
+                "icon": "antigravity", "label": "antigravity" },
     "pi":     { "command": "pi", "agent": true, "icon": "pi" },
-    "shell":  { "area": "bottom" },
     "tunnel": { "program": "~/bin/tunnel-bastion.sh", "icon": "tunnel", "label": "bastion",
                 "area": "bottom", "monitor": true,
                 "watch": [ { "pattern": "[Pp]assword:", "state": "needs-auth" } ] }
@@ -672,17 +707,22 @@ The owner is "good with declarative json config". **Recommendation: JSONC now**,
 }
 ```
 
-Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `watch`, `title`) [read], adding `command`, `resume`, `resume_fallback`, `restore`, `agent`, `icon`, `label`, `color`, `path_map`, `monitor`, typed watch targets, `area` and `shift_enter` (which overrides the `terminal` default). Whether the devbox profile needs `path_map` is question 14.1.
+Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `watch`, `title`) [read], adding `command`, `resume`, `resume_fallback`, `resume_latest`, `resume_pick`, `restore`, `agent`, `icon`, `label`, `color`, `shell`, `monitor`, typed watch targets, `area` and `shift_enter` (which overrides the `terminal` default). No `path_map`: sandbox paths match the host's (section 3).
 
 **Later, configuration as code**, only if declarative config proves too limiting: external-command hooks first (Phase 3, any language); then Lua through `mlua`, where `scryne.lua` returns the same `ScryneConfig` plus `scryne.on("attention", fn)`; gpui-shell only for user-written panels, after it leaves M0.
 
 ## 10. MVP plan
 
-**Working rules:** stay on gpui-kit =0.8.1 and add no Zed crates. Every phase ends with `cargo test --lib` passing, the headless `trial` passing (61/64 today, three expected failures), a build on **both Linux and macOS**, and the owner using the build for real work. Platform-specific code (process info, shell integration, paths, dock badge) sits behind small per-OS modules so a Windows build stays possible. Days are agent-assisted working days [estimate].
+**Working rules:** stay on gpui-kit =0.8.1 and add no Zed crates. Every phase ends with `cargo test --lib` passing, the headless `trial` passing (61/64 today, three expected failures), a Linux build, and the owner using the build for real work. The Mac build is checked when the owner pulls (below); a Mac failure becomes a task, not a gate on the next phase. Platform-specific code (process info, shell integration, paths, dock badge) sits behind small per-OS modules so a Windows build stays possible. Days are agent-assisted working days [estimate].
+
+**How the Mac gets tested** (owner's answer, section 13). Development sessions run on the Ubuntu machine. The owner pulls the branch on a Mac, the personal Mac mini for testing, runs the Mac checklist, and debugs there, as soon as each phase allows. Proposed: the first pull is the goal of Phase 0. Agents cannot build for the Mac from Linux [proposal for what follows]:
+- **No compile check from Linux.** gpui-pre-apple's build script does its work only when the build host is macOS, and `metal_renderer.rs` `include_str!`s the shader file that script generates, so `cargo check --target aarch64-apple-darwin` fails on Linux [read: gpui-pre-apple 0.3.10 `build.rs`, `src/metal_renderer.rs`]. gpui-kit already enables `runtime_shaders` [read: gpui-kit 0.8.1 `Cargo.toml`], so the Mac needs no Metal toolchain.
+- **`scripts/mac-check.sh`**: builds the `.app`, runs `cargo test --lib`, launches it once, and prints a short checklist of what to try by hand. The owner pastes back anything that fails.
+- **Optional CI.** A GitHub Actions `macos-latest` job would catch compile breaks on push, before the owner pulls. For a private repository it uses paid macOS minutes, so it is question 14.1. Pushing stays with the owner.
 
 | Phase | Days | The owner can then |
 | --- | --- | --- |
-| 0 | 3–3.5 | On Linux and the work Mac: open the folders they pick, start Claude, Codex and other agents from profiles with icons and labels, rename tabs, quit and get every agent back, edit and preview files, review diffs |
+| 0 | 3.5–4 | On Linux, then the Mac: open and close the folders they pick, define their own profiles for terminals, agents and programs, start sessions from them with icons and labels, rename tabs, quit and get Claude sessions back in their conversations (other agents as their templates allow, or a Resume button), edit and preview files, review diffs |
 | 1a | 2.5–3 | See on every tab whether it needs them, finished or failed; jump to the next one; get a desktop notification while elsewhere |
 | 1b | about 2 | See every agent and everything that needs them in one Inbox |
 | 1c | about 2 | Jump back, keep a second section-filtered Inbox, mute noisy sessions |
@@ -690,36 +730,38 @@ Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `wa
 | 3 | pick items | Fix daily pain one item at a time |
 | 4 | when asked | Group by project |
 
-**Why Phase 0 grew.** The owner's answers move three things into it: the Mac build (the work machine), launch profiles with icons and labels (the "sea of terminals"), and resume on relaunch (warn and resume, for every agent). All three shape what is persisted, so they are cheapest before anything else is built on top.
+**Why Phase 0 grew.** The owner's answers move three things into it: the Mac build (the work machine), launch profiles with icons and labels (the "sea of terminals"), and resume on relaunch (warn and resume, for every agent). All three shape what is persisted, so they are cheapest before anything else is built on top. User-defined profiles (the starter file, Edit profiles and Reload settings) and Close folder add about half a day.
 
-### Phase 0: run it on real work (3–3.5 days)
+### Phase 0: run it on real work (3.5–4 days)
 
 | Task | Files |
 | --- | --- |
 | Rename the crate and binary to `scryne`; update the "throwaway" wording. Tag `gpui-trial-final` first. **Leave the directory where it is** until after Phase 1, so trial doc paths stay valid | `Cargo.toml`, `src/lib.rs`, README |
-| Minimal `config.rs`: profiles (with `icon`, `label`, `color`, `resume`, `restore`, `path_map`), `folders` seed, `$schema` field, path expansion, read once at startup | new `src/config.rs`; `src/main.rs` |
+| Minimal `config.rs`: profiles as data with no built-in names, in file order (`IndexMap`): `command`/`program`, `shell`, `agent`, `icon`, `label`, `color`, `area`, `shift_enter`, `watch`, `monitor`, `resume`, `resume_fallback`, `resume_latest`, `resume_pick`, `restore`; `default_profile`; `folders` seed; `$schema` field; path expansion. Read at startup, again on save from a Scryne panel and on Reload settings. A failed load keeps the last good config and shows a prompt with the file, line and message; at startup it falls back to the built-in shell | new `src/config.rs`; `src/main.rs` |
 | Per-OS state and config directories (section 9); layout no longer keyed by one root (still honour `$SCRYNE_LAYOUT`) | new `src/paths.rs`; `src/workspace/layout.rs` |
-| **Workspace folders:** Open folder… (native picker, several at once), Add and Remove folder, `workspace.json`; Explorer keyed `explorer` with folders as top-level nodes; command-line folder added for the run | `src/panels/explorer/mod.rs`; new `src/workspace/folders.rs` |
+| **Workspace folders:** Open folder… (native picker, several at once), Close folder with its tab prompt, Open recent, `workspace.json`; Explorer keyed `explorer` with folders as top-level nodes; command-line folder added for the run | `src/panels/explorer/mod.rs`; new `src/workspace/folders.rs` |
 | Default layout from section 6; Inbox slot shows a placeholder until 1b | `src/workspace/mod.rs::build_default_layout` |
 | `ToggleExplorer` follows the Explorer; positional area names | `src/workspace/mod.rs` (`area_name`, `on_toggle_explorer`); `src/workspace/chrome.rs` |
 | Session UUIDs, persisted, as `SCRYNE_SESSION_ID`; agent profiles run inside the login shell (`command` vs `program`) | `src/sessions/terminal.rs`; `src/workspace/layout.rs` |
 | **Icons and labels:** label chain (typed name, OSC 0/2 title, profile, command), Rename (double-click, F2, tab menu), icon set plus SVG path, persisted per session; tabs draw icon plus label | `src/sessions/terminal.rs`; `src/panels/terminal/mod.rs`; `src/workspace/skin.rs`; new `assets/icons/agents/` |
-| New session picker: profile, then directory | `src/picker.rs`; `src/actions.rs` |
-| **Quit and resume:** quit prompt lists running sessions with icon, label and status (today it lists only dirty documents); `command`/`resume` templates; relaunch resumes per `restore` | `src/workspace/mod.rs::ask_before_quitting`; `src/sessions/terminal.rs`; `src/workspace/layout.rs` |
+| **Profiles are user data:** first-run starter `settings.jsonc` from the agents found on the login shell's PATH, built from `assets/starter-settings.jsonc` (embedded with `include_str!`); New session picker (profile, then directory) ending in Edit profiles…; Reload settings; `default_profile` for New terminal; `shell` per profile | `src/config.rs`; `src/picker.rs`; `src/actions.rs` |
+| **Quit and resume:** quit prompt lists running agent sessions with icon and label (today it lists only dirty documents; status joins in 1a); `command`/`resume`/`resume_pick` templates; relaunch resumes per `restore` | `src/workspace/mod.rs::ask_before_quitting`; `src/sessions/terminal.rs`; `src/workspace/layout.rs` |
 | Environment scrub at the top of `main`; per-profile `shift_enter` | `src/main.rs`; `src/panels/terminal/keys.rs` |
-| **macOS build:** keep `primary!` for built-in bindings, load config keys with `KeyBinding::load`; a minimal `.app` bundle with a `CFBundleIdentifier` (cargo-bundle or a small script), since notifications are off outside a bundle and the Dock launch test needs one; check notifications, the native folder picker and key chords | `src/workspace/mod.rs::init`; `Cargo.toml` |
+| **macOS build:** keep `primary!` for built-in bindings, load config keys with `KeyBinding::load`; a minimal `.app` bundle with a `CFBundleIdentifier` (cargo-bundle or a small script), since notifications are off outside a bundle and the Dock launch test needs one; `scripts/mac-check.sh` for the owner's pull on the Mac (notifications, the native folder picker, key chords) | `src/workspace/mod.rs::init`; `Cargo.toml`; new `scripts/mac-check.sh` |
 | Enable tree-sitter for the owner's languages (Java, TypeScript, Python, YAML and others gpui-kit offers; it has no JSON grammar [read in review]). Measure build time | `Cargo.toml` |
-| Probe: one Claude prompt that triggers a permission request in `ptyprobe.py`; record the 7501 reports. On the work Mac, record `--help` for Codex, Copilot, pi, Antigravity and `devbox`, and fill in section 3's resume table | scratch, not shipped |
+| Probe: one Claude prompt that triggers a permission request in `ptyprobe.py`; record the 7501 reports. On the work Mac, record `--help` for Codex, Copilot, pi, `agy` and `devbox` (does `agy` take a conversation id at launch?); run `devbox claude` under `ptyprobe.py` and check that the 7501 handshake and reports arrive; fill in section 3's resume table and the starter-file templates | scratch, not shipped |
 
 **Acceptance:**
 
 - [ ] **First run** with no config shows Open folder…; picking two folders shows both in the Explorer, and they are back after a restart. On Linux the inotify watch count in `/proc/<pid>/fdinfo` equals the number of listed directories.
-- [ ] Claude Code and Codex run for an hour of real work on each machine: paste, multi-line paste, Shift+Enter, Ctrl+C, mouse, resize. With Scryne started from the GNOME launcher or the macOS Dock, `claude` is found on PATH, and exiting it leaves a live shell in the tab.
+- [ ] **Close folder.** Closing one of the two removes it from the Explorer and its directories from the watch list, and it stays closed after a restart; a terminal running in it keeps running; Open recent brings it back.
+- [ ] **Own profiles.** With an empty `profiles` object, New session offers only Edit profiles… and New terminal opens the built-in shell. Adding a profile for a script, saving `settings.jsonc` in Scryne, and pressing Ctrl+Shift+N lists it with its icon and label, with no restart. No launch command line (`--session-id`, `--resume`, `--conversation`, …) and no profile key appears in `src/` outside `assets/starter-settings.jsonc` and tests; icon names, the environment scrub list and format parsers are allowed.
+- [ ] Claude Code and Codex run for an hour of real work on Linux, and again on the owner's first Mac pull: paste, multi-line paste, Shift+Enter, Ctrl+C, mouse, resize. With Scryne started from the GNOME launcher or the macOS Dock, `claude` is found on PATH, and exiting it leaves a live shell in the tab.
 - [ ] **Identity.** Ten sessions from four profiles are told apart at a glance by icon and label. A renamed tab keeps its name across a restart; a session the owner did not rename shows the title Claude sets.
-- [ ] **Resume.** Quit with two Claude sessions, a devbox Claude session and a Codex session: the prompt lists all four. Relaunch: each Claude session, including the devbox one, is back in its own conversation; Codex is in its most recent one. A Claude session that was `/clear`ed before Phase 3 hooks resumes its first conversation, which is known and acceptable.
+- [ ] **Resume** (Linux first, then on the owner's first Mac pull). Quit with two Claude sessions, a devbox Claude session and a Codex session: the prompt lists all four. Relaunch: each Claude session, including the devbox one, is back in its own conversation; Codex is in its most recent one. A Claude session that was `/clear`ed before Phase 3 hooks resumes its first conversation, which is known and acceptable.
 - [ ] **Launcher.** A `devbox claude` profile starts the sandboxed Claude and shows its own icon colour and label.
 - [ ] After dragging the Explorer to the right dock, Ctrl+Shift+B toggles the right dock and the Inbox stays visible. It survives a restart, and Reset layout puts it back on the left.
-- [ ] Every new chord works on the owner's GNOME session and on the Mac (Cmd+Shift), including inside a terminal panel.
+- [ ] Every new chord works on the owner's GNOME session, and on the owner's first Mac pull (Cmd+Shift), including inside a terminal panel.
 
 ### Phase 1a: signal (2.5–3 days)
 
@@ -752,7 +794,7 @@ Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `wa
 | Task | Files |
 | --- | --- |
 | Inbox panel: sections, `uniform_list`, one-line rows with icon, label and truncation, j/k/Enter/Space/←/→, `/` | new `src/panels/inbox.rs`; register in `src/panels/mod.rs` and `layout.rs::register_panels` |
-| Repository on rows from the reported cwd (3008 or 7, through `path_map`), or the start directory, walked up to a valid `.git` | `src/panels/inbox.rs` |
+| Repository on rows from the reported cwd (3008 or 7), or the start directory, walked up to a valid `.git` | `src/panels/inbox.rs` |
 | Ctrl+Shift+I; singleton Inbox; "Group by repo" through `group_path` | `src/workspace/mod.rs`; `src/actions.rs` |
 
 **Acceptance:**
@@ -792,6 +834,7 @@ This phase does not replace VS Code for everything: there is no repository-wide 
 - [ ] **Commit and push.** `git commit` in a terminal updates the row within 5 s. `git push` from a Scryne terminal clears `↑N` within 3 s; from outside, within one sweep.
 - [ ] **Open-file change.** An agent changes an open, clean, background file: the tab gets a blue dot and a Changed files row appears. The same happens for an open gitignored file. A dirty buffer gets a red row and loses no text.
 - [ ] **Comment.** From Preview, add a `Question:` comment below a table and a `Decision:` reply below an agent's `> Question:`: `git diff` shows only the inserted lines, and one undo removes each.
+- [ ] **Close folder.** After closing a folder, its repositories leave Repos to review, except one still holding an open tab, which leaves when that tab closes.
 - [ ] **No new inotify watches** beyond the Explorer's. **No `.git/index` write** by Scryne with `refresh_index: "manual"` (compare mtimes).
 
 ### Phase 3: items picked by daily pain
@@ -826,10 +869,10 @@ Shape to be settled with the owner after Phases 1–2 are in daily use. The curr
 | Claude's `blocked` report has never been observed | Phase 0 probe; hooks move earlier if it is missing |
 | OSC 7501 was proposed 2026-10-06; its grammar may change | Strict parser; the source is always labelled; BEL, patterns and hooks as fallbacks |
 | The 7501 reply could lose to DA1 in practice despite the reading | First Phase 1a check. If it fails, write straight to the PTY writer from inside `read()` |
-| The macOS build has not been compiled or run; GPUI's macOS backend is Zed's main platform, but gpui-kit on macOS is untested here | Phase 0 builds on the Mac first; every phase ends with a build on both |
+| The macOS build has not been compiled or run; GPUI's macOS backend is Zed's main platform, but gpui-kit on macOS is untested here. Agents work on Ubuntu, so Mac breakage surfaces only when the owner pulls | `scripts/mac-check.sh`; optional macOS CI (question 14.1); the owner pulls on the Mac mini as soon as Phase 0 builds there |
 | Shell integration conflicts with the owner's setup (Oh My Zsh, Powerlevel10k, a custom `ZDOTDIR`, Homebrew in `~/.zprofile`) | All four zsh startup files source the owner's own; `ZDOTDIR` restored at the end; hooks re-appended after the owner's; `shell_integration: false`; process-info cwd as fallback |
-| Resume flags for Copilot, pi and Antigravity are unknown here | Templates in config, so a wrong default is an edit; Phase 0 records each `--help` |
-| devbox reports container paths | Paths are often identical ([handoff](handoff.md)); `path_map` for exceptions; question 14.1 |
+| Resume flags for Copilot and pi are unknown here; whether `agy` accepts a conversation id at launch is unknown | Templates in config, so a wrong default is an edit; Phase 0 records each `--help` |
+| Agents in a sandbox report container paths | The owner's devbox mounts `~/src` at the same path (section 13); a mapping returns only if a Windows/WSL setup needs one |
 | Work machines run older or centrally managed agents [unverified] | BEL and patterns now, hooks in Phase 3; the row says "no status support" |
 | Cold-disk `git status` at work is unmeasured; a stale stat cache made two repositories 100–200× slower [measured] | Rows fill progressively; "slow" flag; one-click index refresh; configurable sweep |
 | gpui-kit releases about weekly with exact pins | Stay on 0.8.1; vendor any GPUI-dependent crate at a known-good commit |
@@ -844,6 +887,8 @@ Shape to be settled with the owner after Phases 1–2 are in daily use. The curr
 
 **Ran on this machine:** `gsettings` for IBus and GNOME key bindings; `claude --help` (2.1.314); `codex resume --help` (0.147.0); `XDG_SESSION_TYPE`; `env` for the `CLAUDE_*` names a parent session exports.
 
+**Checked after the second round:** gpui-pre-apple 0.3.10's `build.rs` does nothing unless the build host is macOS, and its `metal_renderer.rs` includes a file that script generates, so a cross-check from Linux cannot work; gpui-kit 0.8.1 already enables `runtime_shaders` [read]; the prototype binds Ctrl+Shift+T (Cmd+Shift+T on macOS) to `NewTerminal` [read: `workspace/mod.rs`].
+
 **Checked after the owner's answers:** `command -v` for each agent (only `claude` and `codex` are installed at home); gpui-pre 0.3.10 ships a `gpui-pre-macos` backend that implements `show_system_notification`, and has `App::prompt_for_paths` and a `secondary` key modifier, but no dock badge API; the prototype already keeps the OSC 0/2 title as `osc_title` and uses it as the tab title; `KeyBinding::new` rejects `secondary-` while `KeyBinding::load` resolves it; macOS notifications are disabled outside an app bundle [all read].
 
 **Taken from this round's research and review, with their own evidence:** all timings and watch counts, agent behaviour, licence counts, crate resolution, gpui-base `decorations.rs`, the OSC 3008 and OSC 7/133 shell run under `script`, and the 61/64 trial result after `d3086e9`.
@@ -853,6 +898,8 @@ Shape to be settled with the owner after Phases 1–2 are in daily use. The curr
 ## 13. Owner decisions (2026-10-30)
 
 The owner answered the first draft's questions inline. Each question is kept as asked, with the answer verbatim; the sections above now follow them.
+
+### First round
 
 1. **Markdown default.** Is Source plus Preview, with inline "Add decision" and checkbox edits in Preview (Phase 2) and styled source (Phase 3), enough for daily use? Or is the 3–6 week editable rendered editor needed sooner?
   > Decision: source plus preview with inline add comment is good (I used comments with different labels like "Decision:", "Question:", "TODO:", without some label, etc).  Antigravity does something like that and the main thing I'd be doing is commenting, answering questions, etc.  If I need to do real edits, I can go to the edit view.
@@ -878,11 +925,31 @@ The owner answered the first draft's questions inline. Each question is kept as 
 
 **Where each answer landed:** 1 → section 7; 2 → section 2 (Scope); 3 → section 3 (Quitting and resuming) and Agents in scope; 4 → Status, sections 2, 3, 9 and 10 (macOS in Phase 0); 5 → section 4 (What counts); 6 → section 3 (Installing hooks) and Phase 3b; 7 → section 8; 8 → section 1 (projects as a grouping tree) and Phase 4; the first note → section 3 (Launch profiles, icons and labels) and section 5; the second note → section 1 (Workspace folders).
 
-## 14. Open questions
+### Second round (2026-10-30)
+
+The follow-up questions and the owner's answers, verbatim:
 
 1. **devbox paths.** The handoff says sandbox source paths are "often identical" to the host's. Is that true for every repository in the work devbox? If so, no mapping is needed; if some are mounted elsewhere, the profile's `path_map` ties the agent's rows to the right repository.
+  > Answer: I've configured my devbox so it mounts the host (mac) ~/src to the devbox ~/src so paths are the same.  I setup the docker to edit the mac folder and mirror the structure for convenience.  The whole point of the docker devbox is to sandbox the AI so it can't reach any credentials or tools that could do damage at work.  I haven't done that at home because I don't have production servers and databases with PII to worry about.  I'm considering sandboxing at home though and would set it up similarly.  If I went back to windows at work the mounts would be different between windows and an ubuntu docker and I don't really know how I'd set it up there.  Previously I did all my windows development on wsl and would likely do that again because the development I did was annoying on windows.  Right now we can assume that the agent is working in a context that looks similar to the scryne host (or is on the scryne host).
 2. **Antigravity in a terminal.** Which command starts Antigravity's agent in a terminal, and how does it resume a conversation? Scryne has only seen Antigravity described as an IDE.
+  > Answer: antigravity is launched with `agy` .  `agy --conversation <id>` to resume conversation
 3. **Which machine first.** Phase 0 targets both. If the Mac build hits a GPUI problem, should Phase 0 ship on Linux and keep going (recommended), or stop until the Mac works?
+  > Answer: I'll start work on my ubuntu machine but would like it working on my mac as soon as possible.  We can do sessions on my ubuntu machine to get things working and then I could git pull on my mac to test and debug there.  I have a personal mac mini I can use for testing.
+
+Two more requests came with these answers, in the owner's words:
+
+> Make sure the launch profile isn't hardcoded, it needs to be configurable as I (or another user) adds their own shells for just a terminal, running an agent, or running a script/program.
+
+> Just like you can open a folder, should be able to close one when no longer relevant.
+
+**Where these landed:** 1 → section 3 (Launchers: no path mapping; the sandbox rules) and section 9; 2 → section 3's resume table and the example config; 3 → section 10 (How the Mac gets tested); profiles → section 3 (Profiles are the user's data) and Phase 0; Close folder → section 1 (Workspace folders) and Phase 0.
+
+## 14. Open questions
+
+Neither blocks Phase 0. Phase 0's probe answers the factual ones (each agent's `--help` on the Mac, whether `agy` accepts a conversation id at launch, whether OSC 7501 passes through devbox).
+
+1. **macOS CI.** Agents cannot compile for the Mac from Linux (section 10). Should a GitHub Actions `macos-latest` job check each push, so Mac compile breaks show up before you pull? On a private repository it uses paid macOS minutes. Without it, breaks show up at your next pull.
+2. **Hooks inside devbox** (Phase 3, not needed before). In-band OSC 7501 works inside devbox with nothing added. Hooks there would need Scryne's ingest-only socket mounted into the container: it accepts status reports and cannot run anything, but it is still a path out of the sandbox. Allow it as an option, or keep devbox agents on 7501 only?
 
 ## Appendix: review notes
 

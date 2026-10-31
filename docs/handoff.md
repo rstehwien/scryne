@@ -23,8 +23,9 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
 - After trying it, the owner chose GPUI over Electron (2026-10-30). The
   [design](design.md) proposes how to organize the app around attention: an
   Inbox, agent status, a Git review monitor, tab indicators, and a phased MVP
-  built on the prototype. The owner answered its questions the same day; the
-  design now follows those answers, and three small questions remain.
+  built on the prototype. The owner answered its questions in two rounds the
+  same day; the design now follows those answers, and the two
+  questions left do not block Phase 0.
 - The owner's first-run complaints are fixed on `gpui-trial`: one-panel groups
   keep their close button, scrollbars stay visible, and the Diff mode appears
   only when `git diff` finds changes.
@@ -71,7 +72,8 @@ artifact, including ordinary `> Decision:` comments.
 
 Run agent CLIs locally or through existing Docker/devbox entry commands. Host
 editing, Git, and port-forward terminals coexist with sandboxed agents; shared
-source paths are often identical. Work's curated c4 tooling and restrictions
+source paths are identical (the work devbox mounts the Mac's `~/src` at `~/src`;
+a home sandbox would be set up the same way). Work's curated c4 tooling and restrictions
 remain external. The app must not bypass them or silently replace a failed
 sandbox launch with host execution. At home the owner permits agent commits on
 branches; at work the human does reviews and commits before opening PRs.
@@ -109,9 +111,11 @@ answers. Its central pieces:
 - agent status from in-band terminal reports, then hooks;
 - a Git monitor that stops at each repository and lists only dirty ones;
 - distinct tab indicators for needs-you, done/changed, working, and unsaved;
-- an icon and label on every terminal and agent, and launch profiles;
-- folders the owner picks; resume of every agent after quitting;
-- Linux and macOS from Phase 0;
+- an icon and label on every terminal and agent, and launch profiles that
+  each user defines for terminals, agents and programs;
+- folders the owner opens and closes; resume of every agent after quitting;
+- Linux first, then the Mac as soon as possible: sessions run on Ubuntu and
+  the owner pulls on a Mac to test;
 - projects later, as a grouping tree, if the owner wants them.
 
 The Electron-era comparisons (FlexLayout and Dashfoo, tree libraries, Vditor)
@@ -120,8 +124,8 @@ remain in the docs for reference; they no longer drive the next work.
 ## Suggested next implementation work
 
 Follow the design's MVP phases on the `gpui-trial` prototype. Phase 0 makes it
-run on real work on Linux and the work Mac: config and launch profiles, folders
-the owner picks, icons and labels, agents launched inside the login shell,
+run on real work on Linux, then the Mac: user-defined launch profiles with a
+starter file, folders the owner opens and closes, icons and labels, agents launched inside the login shell,
 stable session ids, and resume after quitting. Phase 1 adds agent status, tab
 indicators, desktop notifications, macOS shell integration, and the Inbox.
 Phase 2 adds the Git review monitor, changed-file tracking, and inline
