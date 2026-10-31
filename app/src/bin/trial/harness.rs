@@ -111,6 +111,14 @@ impl Trial {
         Ok((t, first_frame, started.elapsed()))
     }
 
+    /// Lay out the panels the checks drive: [`scryne::fixture::layout`].
+    pub fn fixture_layout(&mut self) -> anyhow::Result<()> {
+        let (ws, root) = (self.ws.clone(), self.root.clone());
+        self.h.update(self.w, |window, cx| scryne::fixture::layout(&ws, &root, window, cx))??;
+        self.settle(300);
+        Ok(())
+    }
+
     // MARK: check log
 
     pub fn check(&mut self, id: &str, area: &str, description: &str, pass: Option<bool>, evidence: Value) {
@@ -387,6 +395,7 @@ pub fn eid(e: &PanelEntity) -> u64 {
         PanelEntity::Terminal(p) => p.entity_id().as_u64(),
         PanelEntity::File(p) => p.entity_id().as_u64(),
         PanelEntity::Explorer(p) => p.entity_id().as_u64(),
+        PanelEntity::Inbox(p) => p.entity_id().as_u64(),
     }
 }
 

@@ -53,6 +53,9 @@ cat <<'CHECKLIST'
     picker; Cmd+B toggles the Explorer; Cmd+W closes a tab; Cmd+Shift+T opens
     a terminal; Cmd+Shift+A goes to the next attention; Ctrl+` toggles
     Utilities; Shift+Esc zooms the group.
+[ ] Drag the Explorer to the right dock: Cmd+B now collapses and reveals the
+    right dock, and the Inbox stays on the left. Quit and relaunch: the
+    Explorer is still on the right. Reset layout (Cmd+K) puts it back.
 [ ] None of Cmd+Shift+3, 4, 5 (screenshots) or Cmd+Shift+/ (Help) is taken by Scryne.
 [ ] In a terminal: Cmd+C copies a selection, Cmd+V pastes, Ctrl+C interrupts,
     Option+letter types its character, and Shift+Enter starts a new line in

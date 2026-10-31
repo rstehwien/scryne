@@ -22,7 +22,7 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Placement, WindowExt as _,
     dock::{
-        BasePanelView, ClosePanel, DockArea, DockEvent, DockPlacement, DockSkin, InsertTarget,
+        BasePanelView, ClosePanel, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget,
         NodeId, PaneNode, PaneRef, PanelId, ToggleZoom, panel_handle,
     },
 };
@@ -36,7 +36,7 @@ use crate::{
     },
     attention::{Attention, AttentionEntry},
     config::ConfigError,
-    panels::{ExplorerPanel, FilePanel, PanelKind, ScrynePanel, TerminalPanel},
+    panels::{EXPLORER_KEY, ExplorerPanel, FilePanel, InboxPanel, PanelKind, ScrynePanel, TerminalPanel},
     picker::Picker,
     platform::{self, primary},
     sessions::{Sessions, ShellSpec, TerminalSession},
@@ -135,13 +135,17 @@ pub fn quit_without_prompt(cx: &mut App) {
     cx.quit();
 }
 
-/// Human name of a dock region, as the picker and status bar show it.
+/// Width of the left dock in the default layout.
+pub const LEFT_DOCK_WIDTH: f32 = 340.;
+
+/// Human name of a dock region, as the picker and status bar show it: by
+/// position, since any panel can move to any region.
 pub fn area_name(placement: DockPlacement) -> &'static str {
     match placement {
         DockPlacement::Center => "Main",
-        DockPlacement::Left => "Explorer",
-        DockPlacement::Bottom => "Utilities",
-        DockPlacement::Right => "Side",
+        DockPlacement::Left => "Left",
+        DockPlacement::Bottom => "Bottom",
+        DockPlacement::Right => "Right",
     }
 }
 
@@ -156,6 +160,7 @@ pub enum PanelEntity {
     Terminal(Entity<TerminalPanel>),
     File(Entity<FilePanel>),
     Explorer(Entity<ExplorerPanel>),
+    Inbox(Entity<InboxPanel>),
 }
 
 impl std::fmt::Debug for PanelEntity {
@@ -164,6 +169,7 @@ impl std::fmt::Debug for PanelEntity {
             Self::Terminal(e) => ("Terminal", e.entity_id()),
             Self::File(e) => ("File", e.entity_id()),
             Self::Explorer(e) => ("Explorer", e.entity_id()),
+            Self::Inbox(e) => ("Inbox", e.entity_id()),
         };
         write!(f, "{kind}({id:?})")
     }
@@ -181,7 +187,11 @@ impl PanelEntity {
             Ok(panel) => return Some(Self::File(panel)),
             Err(view) => view,
         };
-        view.downcast::<ExplorerPanel>().ok().map(Self::Explorer)
+        let view = match view.downcast::<ExplorerPanel>() {
+            Ok(panel) => return Some(Self::Explorer(panel)),
+            Err(view) => view,
+        };
+        view.downcast::<InboxPanel>().ok().map(Self::Inbox)
     }
 
     fn with<R>(&self, cx: &App, f: impl FnOnce(&dyn ScrynePanel) -> R) -> R {
@@ -189,6 +199,7 @@ impl PanelEntity {
             Self::Terminal(panel) => f(panel.read(cx)),
             Self::File(panel) => f(panel.read(cx)),
             Self::Explorer(panel) => f(panel.read(cx)),
+            Self::Inbox(panel) => f(panel.read(cx)),
         }
     }
 
@@ -201,6 +212,7 @@ impl PanelEntity {
             Self::Terminal(_) => PanelKind::Terminal,
             Self::File(_) => PanelKind::File,
             Self::Explorer(_) => PanelKind::Explorer,
+            Self::Inbox(_) => PanelKind::Inbox,
         }
     }
 
@@ -235,6 +247,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel.read(cx).focus_handle(cx),
             Self::File(panel) => panel.read(cx).focus_handle(cx),
             Self::Explorer(panel) => panel.read(cx).focus_handle(cx),
+            Self::Inbox(panel) => panel.read(cx).focus_handle(cx),
         }
     }
 
@@ -244,6 +257,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel_handle(panel.clone()),
             Self::File(panel) => panel_handle(panel.clone()),
             Self::Explorer(panel) => panel_handle(panel.clone()),
+            Self::Inbox(panel) => panel_handle(panel.clone()),
         }
     }
 }
@@ -303,9 +317,9 @@ pub struct Workspace {
     /// The last panel that held focus, for the status bar and for choosing
     /// the tab group a newly opened file joins.
     last_active: Option<SharedString>,
-    /// Sessions the default layout started, reused by [`Self::reset_layout`]
-    /// so resetting never orphans a running shell.
-    default_sessions: Vec<(SharedString, Entity<TerminalSession>)>,
+    /// The session the default layout started, reused by
+    /// [`Self::reset_layout`] so resetting never orphans a running shell.
+    default_session: Option<Entity<TerminalSession>>,
     new_terminal_count: usize,
     /// Sessions some panel showed after the last layout change, to notice a
     /// closed tab (see [`Self::on_layout_changed`]).
@@ -387,7 +401,7 @@ impl Workspace {
             last_saved: None,
             save_task: None,
             last_active: None,
-            default_sessions: Vec::new(),
+            default_session: None,
             new_terminal_count: 0,
             shown_sessions: BTreeSet::new(),
             quit_prompt: None,
@@ -773,6 +787,7 @@ impl Workspace {
             PanelEntity::Terminal(p) => p.entity_id(),
             PanelEntity::File(p) => p.entity_id(),
             PanelEntity::Explorer(p) => p.entity_id(),
+            PanelEntity::Inbox(p) => p.entity_id(),
         });
         self.dock_area.update(cx, |area, cx| {
             area.add_panel_view(handle, placement, None, window, cx);
@@ -923,6 +938,7 @@ impl Workspace {
                 PanelEntity::Terminal(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::File(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Explorer(p) => area.remove_panel(p.clone(), window, cx),
+                PanelEntity::Inbox(p) => area.remove_panel(p.clone(), window, cx),
             }
             area.add_panel_view(handle, placement, Some(px(280.)), window, cx);
         });
@@ -967,51 +983,30 @@ impl Workspace {
         self.focus_initial(window, cx);
     }
 
+    /// The default layout: the Inbox above the Explorer in a 340 px left
+    /// dock, a session from `default_profile` in the center, and an empty
+    /// Utilities area at the bottom, collapsed.
     fn build_default_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let root = self.start_dir(cx);
-        let shell = |title: &str, watch: &[&str]| ShellSpec {
-            title: SharedString::from(title.to_string()),
-            cwd: Some(root.clone()),
-            watch: watch.iter().map(|w| w.to_string()).collect(),
-            ..Default::default()
-        };
-        let agent = self.default_session(shell("agent", &[]), cx);
-        let utility_shell = self.default_session(shell("shell", &[]), cx);
-        let tunnel = self.default_session(shell("tunnel", &["NEEDS_INPUT", "[Pp]assword:"]), cx);
-        let logs = self.default_session(shell("logs", &[]), cx);
-        let readme = root.join("README.md");
-        let readme = (self.folders(cx).contains(&root) && readme.is_file())
-            .then(|| FilePanel::open(readme.clone(), window, cx))
-            .and_then(|opened| opened.map_err(|err| eprintln!("scryne: cannot open README: {err:#}")).ok());
+        let spec = crate::sessions::launch::default_spec(&crate::config::settings(cx), self.start_dir(cx));
+        let session = self.default_session(spec, cx);
+        let main = session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)));
+        let inbox = InboxPanel::new(cx);
         let explorer = ExplorerPanel::new(window, cx);
 
-        let terminal = |session: Option<Entity<TerminalSession>>, window: &mut Window, cx: &mut App| {
-            session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)))
-        };
-        let agent = terminal(agent, window, cx);
-        let utility_shell = terminal(utility_shell, window, cx);
-        let tunnel = terminal(tunnel, window, cx);
-        let logs = terminal(logs, window, cx);
-
-        let center = layout::tabs(
-            [agent, readme.map(panel_handle)].into_iter().flatten(),
-            cx,
-        );
-        let left = layout::tabs([panel_handle(explorer)], cx);
-        let bottom = gpui_kit::component::dock::DockLayout::h_split()
-            .child(layout::tabs(utility_shell, cx), None)
-            .child(layout::tabs([tunnel, logs].into_iter().flatten(), cx), None);
-
+        let left = DockLayout::v_split()
+            .child(layout::tabs([panel_handle(inbox)], cx), None)
+            .child(layout::tabs([panel_handle(explorer)], cx), None);
         self.dock_area.update(cx, |area, cx| {
-            area.set_center(gpui_kit::component::dock::DockLayout::v_split().child(center, None), window, cx);
-            area.set_dock(DockPlacement::Left, gpui_kit::component::dock::DockLayout::v_split().child(left, None), window, cx);
-            area.set_dock(DockPlacement::Bottom, bottom, window, cx);
+            area.set_center(DockLayout::v_split().child(layout::tabs(main, cx), None), window, cx);
+            area.set_dock(DockPlacement::Left, left, window, cx);
+            area.set_dock(DockPlacement::Bottom, DockLayout::tabs(), window, cx);
             area.remove_dock(DockPlacement::Right, window, cx);
-            area.set_dock_size(DockPlacement::Left, px(272.), window, cx);
+            area.set_dock_size(DockPlacement::Left, px(LEFT_DOCK_WIDTH), window, cx);
             area.set_dock_size(DockPlacement::Bottom, px(248.), window, cx);
             for placement in [DockPlacement::Left, DockPlacement::Bottom] {
                 area.set_dock_collapsible(placement, true, window, cx);
-                if !area.is_dock_open(placement) {
+                let open = placement == DockPlacement::Left;
+                if area.is_dock_open(placement) != open {
                     area.toggle_dock(placement, window, cx);
                 }
             }
@@ -1019,21 +1014,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The session the default layout last started, while it runs the same
+    /// profile in the same directory as `spec`; else a new one.
     fn default_session(&mut self, spec: ShellSpec, cx: &mut App) -> Option<Entity<TerminalSession>> {
-        let title = spec.title.clone();
-        if let Some((_, session)) = self.default_sessions.iter().find(|(t, _)| *t == title)
-            && session.read(cx).is_alive()
-        {
-            return Some(session.clone());
+        if let Some(session) = &self.default_session {
+            let running = session.read(cx);
+            if running.is_alive() && running.spec.profile == spec.profile && running.spec.cwd == spec.cwd {
+                return Some(session.clone());
+            }
         }
         match Sessions::spawn(spec, cx) {
             Ok(session) => {
-                self.default_sessions.retain(|(t, _)| *t != title);
-                self.default_sessions.push((title, session.clone()));
+                self.default_session = Some(session.clone());
                 Some(session)
             }
             Err(err) => {
-                eprintln!("scryne: cannot start the {title} shell: {err:#}");
+                eprintln!("scryne: cannot start the default session: {err:#}");
                 None
             }
         }
@@ -1101,7 +1097,38 @@ impl Workspace {
     }
 
     fn on_toggle_explorer(&mut self, _: &ToggleExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_dock(DockPlacement::Left, window, cx);
+        self.toggle_explorer(window, cx);
+    }
+
+    /// Collapse the area that shows the Explorer, or reveal that area and
+    /// focus the Explorer. A closed Explorer opens again in the left dock.
+    pub fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.panels(cx).into_iter().find(|info| info.kind == PanelKind::Explorer) {
+            None => {
+                let explorer = ExplorerPanel::new(window, cx);
+                self.place(PanelEntity::Explorer(explorer), DockPlacement::Left, None, window, cx);
+                self.focus_key(EXPLORER_KEY, window, cx);
+            }
+            // On screen: selected in an open dock, and no other group zoomed.
+            Some(info)
+                if info.visible
+                    && info.placement != DockPlacement::Center
+                    && self.dock_area.read(cx).zoomed_group().is_none_or(|group| group == info.group) =>
+            {
+                self.toggle_dock(info.placement, window, cx);
+            }
+            Some(info) => {
+                self.focus_key(&info.key, window, cx);
+            }
+        }
+    }
+
+    /// Where the Explorer is, or the left dock where it opens again.
+    pub fn explorer_area(&self, cx: &App) -> DockPlacement {
+        self.panels(cx)
+            .into_iter()
+            .find(|info| info.kind == PanelKind::Explorer)
+            .map_or(DockPlacement::Left, |info| info.placement)
     }
 
     fn on_next_attention(&mut self, _: &NextAttention, window: &mut Window, cx: &mut Context<Self>) {
@@ -1201,7 +1228,7 @@ impl Workspace {
                 let path = match &info.entity {
                     PanelEntity::File(panel) => Some(panel.read(cx).path().clone()),
                     PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.cwd.clone(),
-                    PanelEntity::Explorer(_) => None,
+                    PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => None,
                 };
                 path.is_some_and(|path| folder_of(&path, &open).is_some_and(|of| of == folder))
             })
@@ -1292,7 +1319,7 @@ impl Workspace {
             self.dock_area.update(cx, |area, cx| match &info.entity {
                 PanelEntity::Terminal(panel) => area.remove_panel(panel.clone(), window, cx),
                 PanelEntity::File(panel) => area.remove_panel(panel.clone(), window, cx),
-                PanelEntity::Explorer(_) => {}
+                PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => {}
             });
             match &info.entity {
                 PanelEntity::File(panel) => {
@@ -1303,7 +1330,7 @@ impl Workspace {
                     let id = panel.read(cx).session().read(cx).id;
                     Sessions::close(id, cx);
                 }
-                PanelEntity::Explorer(_) => {}
+                PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => {}
             }
         }
         self.folders.update(cx, |folders, cx| folders.close(folder, cx));

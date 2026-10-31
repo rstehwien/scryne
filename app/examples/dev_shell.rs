@@ -41,6 +41,7 @@ fn main() -> anyhow::Result<()> {
     })?;
     let w: AnyWindowHandle = handle.into();
     let ws = cell.borrow().clone().expect("workspace built");
+    h.update(w, |window, cx| scryne::fixture::layout(&ws, &root, window, cx))??;
     let mut checks = Checks::default();
 
     h.settle(w, Duration::from_millis(900));
@@ -82,6 +83,8 @@ fn main() -> anyhow::Result<()> {
         "in a terminal ctrl-b leaves the explorer, ctrl-shift-b toggles it",
         unchanged == explorer_open && toggled != explorer_open && restored == explorer_open,
     );
+    // Revealing the Explorer focused it; go back to the terminal.
+    focus_label(&mut h, w, &ws, "agent")?;
     let count = |h: &mut Headless| h.update(w, |_, cx| ws.read(cx).panels(cx).len());
     let before = count(&mut h)?;
     h.key(w, "ctrl-w")?;
@@ -100,12 +103,12 @@ fn main() -> anyhow::Result<()> {
     checks.check(&format!("typing reaches the picker query ({typed:?})"), typed == "tun");
     h.update(w, |window, cx| {
         let picker = ws.read(cx).picker().clone();
-        picker.update(cx, |p, cx| p.set_query("logs util", window, cx));
+        picker.update(cx, |p, cx| p.set_query("logs bottom", window, cx));
     })?;
     h.settle(w, Duration::from_millis(200));
     h.screenshot(w, format!("{OUT}/shell-picker-query.png"))?;
     let first = h.update(w, |_, cx| ws.read(cx).picker().read(cx).entries().first().map(|e| e.label.clone()))?;
-    checks.check(&format!("'logs util' ranks logs first ({first:?})"), first.as_deref() == Some("logs"));
+    checks.check(&format!("'logs bottom' ranks logs first ({first:?})"), first.as_deref() == Some("logs"));
     h.key(w, "enter")?;
     h.settle(w, Duration::from_millis(300));
     let focused = h.update(w, |window, cx| ws.read(cx).focused_panel(window, cx).map(|p| (p.label, p.selected, p.visible)))?;
@@ -274,11 +277,26 @@ fn main() -> anyhow::Result<()> {
     h.settle(w, Duration::from_millis(800));
     checks.check("layout file written by the debounced save", layout.exists());
 
-    // Reset reuses the default sessions.
+    // Reset builds the default layout; a second reset reuses its session.
     h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.reset_layout(window, cx)))?;
     h.settle(w, Duration::from_millis(400));
     let reset = snapshot(&mut h)?;
-    checks.check(&format!("reset keeps the default sessions {:?}", reset.1), reset.1.iter().all(|s| before.1.contains(s)));
+    let kinds = h.update(w, |_, cx| {
+        ws.read(cx).panels(cx).into_iter().map(|p| (p.kind, scryne::workspace::area_name(p.placement))).collect::<Vec<_>>()
+    })?;
+    checks.check(
+        &format!("reset builds the default layout {kinds:?}"),
+        kinds.contains(&(PanelKind::Inbox, "Left"))
+            && kinds.contains(&(PanelKind::Explorer, "Left"))
+            && kinds.iter().filter(|(kind, _)| *kind == PanelKind::Terminal).count() == 1,
+    );
+    h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.reset_layout(window, cx)))?;
+    h.settle(w, Duration::from_millis(400));
+    let again = snapshot(&mut h)?;
+    checks.check(&format!("a second reset keeps the default session {:?}", again.1), again.1 == reset.1 && again.1.len() == 1);
+    // The steps below drive the fixture's panels.
+    h.update(w, |window, cx| scryne::fixture::layout(&ws, &root, window, cx))??;
+    h.settle(w, Duration::from_millis(400));
     let detached = h.update(w, |_, cx| ws.read(cx).detached_sessions(cx).len())?;
     println!("  detached sessions after reset: {detached}");
     h.screenshot(w, format!("{OUT}/shell-reset.png"))?;

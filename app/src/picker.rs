@@ -398,6 +398,7 @@ fn kind_name(kind: Option<PanelKind>) -> &'static str {
         Some(PanelKind::Terminal) => "terminal",
         Some(PanelKind::File) => "file",
         Some(PanelKind::Explorer) => "explorer",
+        Some(PanelKind::Inbox) => "inbox",
         None => "command",
     }
 }
@@ -414,6 +415,7 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (_, Some(PanelKind::Terminal)) => IconName::SquareTerminal,
         (_, Some(PanelKind::File)) => IconName::FileText,
         (_, Some(PanelKind::Explorer) | None) => IconName::FolderOpen,
+        (_, Some(PanelKind::Inbox)) => IconName::Bell,
     };
     let attention = entry.attention.map(|kind| match kind {
         AttentionKind::NeedsInput => "needs input",

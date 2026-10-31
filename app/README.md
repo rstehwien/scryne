@@ -71,13 +71,15 @@ native picker; Close folder (the header, a folder's context menu, the picker)
 closes one, asking first when tabs are open in it; the picker lists recently
 closed folders to open again. The default layout has:
 
-- the explorer on the left;
-- an `agent` terminal (a host shell) and the first folder's `README.md` in the center;
-- a collapsible bottom Utilities area with `shell`, `tunnel`, and `logs` terminals.
+- a 340 px left dock with the Inbox (a placeholder until agents report their
+  status) above the explorer;
+- a session from `default_profile` in the center (else the first Terminal
+  profile, else a plain `$SHELL`);
+- an empty bottom Utilities area, collapsed.
 
-`tunnel` watches for `NEEDS_INPUT` and `Password:`. Collapse Utilities, then in
-`tunnel` type `printf 'NEEDS_%s\n' INPUT`: the status bar and title bar badges
-appear, and Ctrl+Shift+A reveals the panel.
+Areas are named by position: Left, Right, Bottom and Main. Toggle Explorer
+follows the explorer: dragged to the right dock, it collapses and reveals that
+dock. Reset layout (in the picker) puts everything back.
 
 The layout is saved to `layout.json` in the state directory (or to
 `$SCRYNE_LAYOUT`) and restored on the next start, whichever folders are open. Terminals restored after a

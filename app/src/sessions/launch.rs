@@ -49,6 +49,18 @@ pub fn spec_for(name: &str, profile: &Profile, cwd: PathBuf) -> ShellSpec {
     spec
 }
 
+/// What New terminal and the default layout start in `cwd`: the
+/// `default_profile`, else the first Terminal-kind profile, else a built-in
+/// `$SHELL` session with no profile.
+pub fn default_spec(settings: &config::Settings, cwd: PathBuf) -> ShellSpec {
+    let named = settings.default_profile.as_deref().and_then(|name| settings.profiles.get_key_value(name));
+    let chosen = named.or_else(|| settings.profiles.iter().find(|(_, profile)| profile.kind() == config::ProfileKind::Terminal));
+    match chosen {
+        Some((name, profile)) => spec_for(name, profile, cwd),
+        None => ShellSpec { title: "shell".into(), cwd: Some(cwd), ..Default::default() },
+    }
+}
+
 impl ShellSpec {
     /// A placeholder's value for this session, if it has one.
     fn placeholder(&self, name: &str) -> Option<String> {
@@ -152,6 +164,19 @@ mod tests {
     fn profiles(text: &str) -> config::Settings {
         let vars = |name: &str| (name == "HOME").then(|| "/home/me".to_string());
         config::parse(text, Path::new("settings.jsonc"), &vars).unwrap()
+    }
+
+    #[test]
+    fn the_default_session_follows_default_profile_then_the_first_terminal() {
+        let name = |text: &str| default_spec(&profiles(text), "/w".into()).profile.map(|p| p.name);
+        let both = r#"{ "profiles": { "a": { "command": "agent", "agent": true }, "t": {}, "u": {} } }"#;
+        assert_eq!(name(both).as_deref(), Some("t"));
+        let named = r#"{ "default_profile": "u", "profiles": { "t": {}, "u": {} } }"#;
+        assert_eq!(name(named).as_deref(), Some("u"));
+        let agents_only = r#"{ "profiles": { "a": { "command": "agent", "agent": true } } }"#;
+        let spec = default_spec(&profiles(agents_only), "/w".into());
+        assert_eq!((spec.profile, spec.program, spec.title.as_ref()), (None, None, "shell"));
+        assert_eq!(spec.cwd, Some(PathBuf::from("/w")));
     }
 
     fn spec(text: &str, name: &str, cwd: &str) -> ShellSpec {

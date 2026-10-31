@@ -179,13 +179,19 @@ pub(super) fn status_bar(
             )
     });
 
+    // The Explorer's button follows the Explorer to whichever area holds it.
+    let explorer_area = workspace.explorer_area(cx);
     StatusBar::new()
         .left(dock_toggle(
             "toggle-explorer",
-            IconName::PanelLeft,
+            match explorer_area {
+                DockPlacement::Right => IconName::PanelRight,
+                DockPlacement::Bottom => IconName::PanelBottom,
+                _ => IconName::PanelLeft,
+            },
             "Explorer",
-            dock_open(DockPlacement::Left),
-            hidden_attention(DockPlacement::Left),
+            dock_open(explorer_area),
+            hidden_attention(explorer_area),
             Box::new(ToggleExplorer),
             cx,
         ))

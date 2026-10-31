@@ -4,16 +4,66 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 use anyhow::Context as _;
+use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::*;
 use scryne::{
     headless::Headless,
-    workspace::{PanelEntity, Workspace, area_name},
+    panels::{EXPLORER_KEY, INBOX_KEY, PanelKind},
+    workspace::{LEFT_DOCK_WIDTH, MoveTarget, PanelEntity, Workspace, area_name},
 };
 use serde_json::json;
 
 use crate::{harness::*, layout::MARK_DOC};
 
 pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
+    // Toggle Explorer follows the Explorer: moved to the right dock, it
+    // collapses and reveals that dock, and the Inbox stays in view.
+    let moved = t.with_ws(|ws, window, cx| {
+        ws.move_panel_to(EXPLORER_KEY, MoveTarget::Region(DockPlacement::Right), window, cx)
+    });
+    t.settle(150);
+    let moved_to = t.read(|ws, cx| area_name(ws.explorer_area(cx)));
+    t.with_ws(|ws, window, cx| ws.toggle_explorer(window, cx));
+    t.settle(150);
+    let collapsed = (t.dock_open(DockPlacement::Right), t.dock_open(DockPlacement::Left));
+    t.with_ws(|ws, window, cx| ws.toggle_explorer(window, cx));
+    t.settle(150);
+    let revealed = t.dock_open(DockPlacement::Right);
+    let focused = t.focused_key();
+    let inbox_visible = t.panel(INBOX_KEY).is_some_and(|p| p.visible);
+    // With the agent's group zoomed, no dock is drawn: the toggle reveals
+    // the Explorer rather than collapsing a dock nobody can see.
+    let agent = t.shared.agent_key.clone();
+    t.focus_key(&agent);
+    t.key("shift-escape")?;
+    t.settle(150);
+    let zoomed = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group()).is_some();
+    t.with_ws(|ws, window, cx| ws.toggle_explorer(window, cx));
+    t.settle(150);
+    let unzoomed = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group()).is_none();
+    let zoom_focus = t.focused_key();
+    let shot = t.shot("explorer-right");
+    t.check_shot(
+        "layout.explorer-toggle",
+        "layout",
+        "Moved to the right dock, the Explorer is toggled there: the first toggle collapses the right dock and leaves the left one (the Inbox) open; the second reveals it and focuses the Explorer; with another group zoomed, the toggle reveals the Explorer",
+        Some(
+            moved
+                && moved_to == "Right"
+                && collapsed == (false, true)
+                && revealed
+                && focused.as_deref() == Some(EXPLORER_KEY)
+                && inbox_visible
+                && zoomed
+                && unzoomed
+                && zoom_focus.as_deref() == Some(EXPLORER_KEY),
+        ),
+        json!({"moved": moved, "area": moved_to, "right_open_after_first": collapsed.0, "left_open_after_first": collapsed.1,
+               "right_open_after_second": revealed, "focused": focused, "inbox_visible": inbox_visible,
+               "zoomed": zoomed, "unzoomed_by_toggle": unzoomed, "focused_after_zoomed_toggle": zoom_focus}),
+        shot,
+    );
+
     let json = t.read(|ws, cx| ws.layout_json(cx));
     let path = t.out.join("layout-saved.json");
     std::fs::write(&path, &json)?;
@@ -113,6 +163,35 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         Some(kept && doc_dirty),
         json!({"unsaved_edit_present": kept, "dirty": doc_dirty, "doc_found": !doc_text.is_empty()}),
     );
+    // The restarted Explorer is still on the right; Reset layout brings back
+    // the default layout.
+    let restarted_area = h.update(w, |_, cx| area_name(ws.read(cx).explorer_area(cx)))?;
+    h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.reset_layout(window, cx)))?;
+    h.settle(w, Duration::from_millis(500));
+    let (reset, left_width, bottom_open) = h.update(w, |_, cx| {
+        let ws = ws.read(cx);
+        let area = ws.dock_area().read(cx);
+        let width = area.dock_size(DockPlacement::Left).map(f32::from);
+        (ws.panels(cx), width, area.is_dock_open(DockPlacement::Bottom))
+    })?;
+    let placed = |kind: PanelKind| reset.iter().filter(|p| p.kind == kind).map(|p| area_name(p.placement)).collect::<Vec<_>>();
+    let (explorer, inbox, terminals) = (placed(PanelKind::Explorer), placed(PanelKind::Inbox), placed(PanelKind::Terminal));
+    t.check(
+        "layout.explorer-reset",
+        "layout",
+        "After a restart the Explorer is still on the right; Reset layout puts the Inbox and the Explorer in a 340 px left dock, one session in Main, and collapses the bottom area",
+        Some(
+            restarted_area == "Right"
+                && explorer == ["Left"]
+                && inbox == ["Left"]
+                && terminals == ["Main"]
+                && left_width == Some(LEFT_DOCK_WIDTH)
+                && !bottom_open,
+        ),
+        json!({"restarted_area": restarted_area, "explorer": explorer, "inbox": inbox, "terminals": terminals,
+               "left_width": left_width, "bottom_open": bottom_open}),
+    );
+
     // Stop the restarted shells before the app is dropped.
     h.update(w, |_, cx| {
         let ids: Vec<u64> = scryne::sessions::Sessions::global(cx).read(cx).all().iter().map(|s| s.read(cx).id).collect();

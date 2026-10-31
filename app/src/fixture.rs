@@ -18,9 +18,18 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 use anyhow::{Context as _, bail};
+use gpui_kit::component::dock::{BasePanelView, DockLayout, DockPlacement, panel_handle};
+use gpui_kit::*;
+
+use crate::{
+    panels::{ScrynePanel as _, TerminalPanel},
+    sessions::{Sessions, ShellSpec},
+    workspace::{PanelEntity, Workspace},
+};
 
 /// Written at the fixture root; its presence allows regeneration.
 pub const MARKER: &str = ".scryne-fixture";
@@ -412,4 +421,60 @@ fn adler32(bytes: &[u8]) -> u32 {
         b = (b + a) % 65_521;
     }
     (b << 16) | a
+}
+
+/// Lay out the panels the trial and the dev examples drive, in place of the
+/// default layout: an `agent` terminal in the center, with `README.md` when
+/// `root` has one; `shell`, and `tunnel` beside `logs`, in the bottom area.
+/// The left dock is left as it is. The default layout's session stops, and
+/// the agent has focus.
+pub fn layout(workspace: &Entity<Workspace>, root: &Path, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
+    let replaced: Vec<u64> = workspace
+        .read(cx)
+        .panels(cx)
+        .into_iter()
+        .filter_map(|info| match info.entity {
+            PanelEntity::Terminal(panel) => Some(panel.read(cx).session().read(cx).id),
+            _ => None,
+        })
+        .collect();
+    let terminal = |title: &str, watch: &[&str], window: &mut Window, cx: &mut App| -> anyhow::Result<_> {
+        let spec = ShellSpec {
+            title: title.to_string().into(),
+            cwd: Some(root.to_path_buf()),
+            watch: watch.iter().map(|w| w.to_string()).collect(),
+            ..Default::default()
+        };
+        let session = Sessions::spawn(spec, cx)?;
+        Ok(TerminalPanel::new(session, window, cx))
+    };
+    let agent_panel = terminal("agent", &[], window, cx)?;
+    let agent_key = agent_panel.read(cx).key();
+    let agent = panel_handle(agent_panel);
+    let shell = panel_handle(terminal("shell", &[], window, cx)?);
+    let tunnel = panel_handle(terminal("tunnel", &["NEEDS_INPUT", "[Pp]assword:"], window, cx)?);
+    let logs = panel_handle(terminal("logs", &[], window, cx)?);
+    let readme = root.join("README.md");
+    let readme = match readme.is_file() {
+        true => Some(panel_handle(crate::panels::FilePanel::open(readme, window, cx)?)),
+        false => None,
+    };
+    let tabs = |panels: Vec<Arc<dyn BasePanelView>>, cx: &App| {
+        panels.into_iter().fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
+    };
+    let center = DockLayout::v_split().child(tabs([Some(agent), readme].into_iter().flatten().collect(), cx), None);
+    let bottom = DockLayout::h_split().child(tabs(vec![shell], cx), None).child(tabs(vec![tunnel, logs], cx), None);
+    let area = workspace.read(cx).dock_area().clone();
+    area.update(cx, |area, cx| {
+        area.set_center(center, window, cx);
+        area.set_dock(DockPlacement::Bottom, bottom, window, cx);
+        if !area.is_dock_open(DockPlacement::Bottom) {
+            area.toggle_dock(DockPlacement::Bottom, window, cx);
+        }
+    });
+    for id in replaced {
+        Sessions::close(id, cx);
+    }
+    workspace.update(cx, |workspace, cx| workspace.focus_key(&agent_key, window, cx));
+    Ok(())
 }

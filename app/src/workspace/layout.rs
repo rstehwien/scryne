@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use super::folders::WorkspaceFolders;
 use crate::{
-    panels::{EXPLORER_PANEL, ExplorerPanel, FILE_PANEL, FilePanel, TERMINAL_PANEL, TerminalPanel},
+    panels::{
+        EXPLORER_PANEL, ExplorerPanel, FILE_PANEL, FilePanel, INBOX_PANEL, InboxPanel, TERMINAL_PANEL, TerminalPanel,
+    },
     sessions::{Sessions, ShellSpec},
 };
 
@@ -129,6 +131,10 @@ pub(super) fn register_panels(cx: &mut App) {
                 unavailable(context.state(), format!("{path} could not be opened."), cx)
             }
         }
+    });
+    register_panel(cx, INBOX_PANEL, |context, window, cx| match InboxPanel::restore(&panel_json(&context), window, cx) {
+        Some(panel) => panel_handle(panel),
+        None => unavailable(context.state(), "The Inbox could not be restored.".into(), cx),
     });
     register_panel(cx, EXPLORER_PANEL, |context, window, cx| {
         let info = panel_json(&context);

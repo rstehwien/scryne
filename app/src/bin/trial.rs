@@ -1,6 +1,6 @@
 //! Automated headless trial: Scryne's integration suite.
 //!
-//! Expected failures (3 of 69):
+//! Expected failures (3 of 75):
 //! - `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`: bash
 //!   redraws a wrapped prompt over earlier output when narrowed. That is shell
 //!   behavior, found in the Electron trial as well.
@@ -156,6 +156,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     let rss_start = rss_kb();
 
     let (mut t, first_frame, _) = Trial::start(fixture.root.clone(), out.clone())?;
+    t.fixture_layout()?;
     t.metrics.insert("fixture_ms".into(), json!(fixture_ms));
     t.metrics.insert("fixture_files".into(), json!(fixture.files));
     t.metrics.insert("rss_kb_process_start".into(), json!(rss_start));
@@ -177,7 +178,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
         "Time to first rendered frame of the full default workspace on the fixture (headless debug build; coarse)",
         Some(true),
         json!({"first_frame_ms": ms(first_frame), "agent_prompt_after_first_frame_ms": ms_opt(agent_prompt),
-               "note": "measured from Headless::new to the first captured frame: app init, workspace + 4 PTYs spawned, explorer root listed (async), first draw"}),
+               "note": "measured from Headless::new to the first captured frame: app init, the default workspace and its one PTY, explorer folder listed (async), first draw; the fixture's agent, tunnel and logs terminals start after it"}),
         shot,
     );
 

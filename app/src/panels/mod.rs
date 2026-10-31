@@ -11,12 +11,14 @@
 
 pub mod explorer;
 pub mod file;
+pub mod inbox;
 pub mod terminal;
 
 use gpui_kit::*;
 
 pub use explorer::ExplorerPanel;
 pub use file::FilePanel;
+pub use inbox::InboxPanel;
 pub use terminal::TerminalPanel;
 
 pub const TERMINAL_PANEL: &str = "scryne.terminal";
@@ -24,17 +26,21 @@ pub const FILE_PANEL: &str = "scryne.file";
 pub const EXPLORER_PANEL: &str = "scryne.explorer";
 /// The explorer's key: there is one, over every workspace folder.
 pub const EXPLORER_KEY: &str = "explorer";
+pub const INBOX_PANEL: &str = "scryne.inbox";
+/// The Inbox's key: there is one.
+pub const INBOX_KEY: &str = "inbox";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelKind {
     Terminal,
     File,
     Explorer,
+    Inbox,
 }
 
 pub trait ScrynePanel {
     /// Stable identity: `terminal:<session id>`, `file:<absolute path>`,
-    /// `explorer`. Also the attention key.
+    /// `explorer`, `inbox`. Also the attention key.
     fn key(&self) -> SharedString;
     fn kind(&self) -> PanelKind;
     /// Short label, as in the tab (for example `README.md`).

@@ -536,7 +536,7 @@ Every tab has two slots. The left slot holds the panel's icon (the session's ico
 
 ## 6. Layout and default arrangement
 
-`Workspace::build_default_layout` builds a fixture-shaped layout today: `agent`, `shell`, `tunnel` and `logs` shells plus `README.md`, with the Explorer alone on the left [read]. Proposed default:
+`Workspace::build_default_layout` builds this default; the trial lays out its own `agent`, `shell`, `tunnel` and `logs` terminals (`fixture::layout`):
 
 ```text
 ┌ title bar:  ▲2  ✓3   Scryne (2)                                                          ┐

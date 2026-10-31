@@ -36,13 +36,20 @@ Goal: the owner opens, closes and reopens folders, and the list persists (spec R
 Goal: the default layout from spec R4.2, with a Toggle Explorer that follows the Explorer.
 
 ### Tasks
-- [ ] First, the trial builds its own `agent`, `tunnel` and `logs` panels instead of finding them in the default layout (spec 001 R1.3), and the trial counts stay the same.
-- [ ] The Inbox placeholder panel, registered for layout restore.
-- [ ] `build_default_layout`: a 340 px left dock with the Inbox above the Explorer, a `default_profile` session in the center, and a bottom Utilities area.
-- [ ] Toggle Explorer finds the area that holds the Explorer; area names are positional.
+- [x] First, the trial builds its own `agent`, `tunnel` and `logs` panels instead of finding them in the default layout (spec 001 R1.3), and the trial counts stay the same.
+- [x] The Inbox placeholder panel, registered for layout restore.
+- [x] `build_default_layout`: a 340 px left dock with the Inbox above the Explorer, a `default_profile` session in the center, and a bottom Utilities area.
+- [x] Toggle Explorer finds the area that holds the Explorer; area names are positional.
 
 ### Acceptance criteria
 - A trial check moves the Explorer to the right dock, toggles it, restarts, and resets the layout.
+
+### Notes
+- `fixture::layout` lays out the trial's and `dev_shell`'s `agent`, `shell`, `tunnel` and `logs` terminals in place of the default layout; the checks and their counts are unchanged.
+- The bottom Utilities area is an empty tab group, collapsed.
+- Toggle Explorer collapses the Explorer's area only when the Explorer is on screen (selected, its dock open, no other group zoomed); otherwise it reveals and focuses it. A closed Explorer opens again on the left. The status bar's Explorer button follows it.
+- `launch::default_spec` holds R2.2's rule (`default_profile`, else the first Terminal profile, else `$SHELL`). Reset layout reuses the default session while its profile and directory are unchanged.
+- Evidence: `cargo build` clean; `cargo test --lib` 100 passed; `dev_shell` and `dev_explorer` ok; the trial 72 passed, 3 failed (the expected three), 0 blocked of 75, the same in both runs.
 
 ## Phase 03 - Icons and labels
 
