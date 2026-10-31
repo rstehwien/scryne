@@ -28,6 +28,7 @@ Goal: the owner opens, closes and reopens folders, and the list persists (spec R
 Goal: the default layout from spec R4.2, with a Toggle Explorer that follows the Explorer.
 
 ### Tasks
+- [ ] First, the trial builds its own `agent`, `tunnel` and `logs` panels instead of finding them in the default layout (spec 001 R1.3), and the trial counts stay the same.
 - [ ] The Inbox placeholder panel, registered for layout restore.
 - [ ] `build_default_layout`: a 340 px left dock with the Inbox above the Explorer, a `default_profile` session in the center, and a bottom Utilities area.
 - [ ] Toggle Explorer finds the area that holds the Explorer; area names are positional.

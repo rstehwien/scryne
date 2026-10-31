@@ -1,0 +1,51 @@
+[package]
+name = "scryne"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+default-run = "scryne"
+description = "Scryne: a desktop workspace for terminals, agents and files, built on GPUI Kit"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "scryne"
+path = "src/main.rs"
+
+# Headless automated trial: renders the real views offscreen with GPUI's
+# test platform and a wgpu headless renderer, and writes screenshots.
+[[bin]]
+name = "trial"
+path = "src/bin/trial.rs"
+required-features = ["trial"]
+
+[features]
+trial = ["gpui-kit/test-support", "dep:image"]
+
+[dependencies]
+# GPUI Kit pins its GPUI snapshot (gpui-pre =0.3.10). Do not add gpui, gpui-pre,
+# gpui-ce or gpui_platform directly: a second GPUI would be a second type universe.
+gpui-kit = { version = "=0.8.1", features = [
+  "tree-sitter-markdown",
+  "tree-sitter-markdown-inline",
+  "tree-sitter-diff",
+  "tree-sitter-rust",
+  "tree-sitter-toml",
+  "tree-sitter-bash",
+] }
+alacritty_terminal = "=0.26.0"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+notify = "=8.2.1"
+async-channel = "=2.5.0"
+regex = "=1.13.1"
+polling = "=3.11.0"
+data-url = "=0.3.2"
+
+[target."cfg(unix)".dependencies]
+signal-hook = "=0.4.5"

@@ -1,0 +1,149 @@
+# Scryne app
+
+Scryne's desktop app, in Rust. It started as a copy of the
+[GPUI component trial](../prototypes/gpui-trial/README.md), which stays as the
+trial record; its results are in
+[results.md](../prototypes/gpui-trial/docs/results.md). The design and the
+phased plan are in [docs/design.md](../docs/design.md).
+
+Stack:
+
+- [GPUI Kit](https://gpui-kit.com) 0.8.1 (Longbridge's library, formerly
+  gpui-component) for the dock, editor, Markdown view, diff view, and controls. It
+  pins `gpui-pre` 0.3.10, a weekly crates.io snapshot of Zed's GPUI.
+- `alacritty_terminal` 0.26 for terminal state and the PTY, with a custom GPUI
+  element for rendering and input.
+
+The headless trial (below) checks:
+
+- moving panels between tab groups, splits, and the collapsible bottom "Utilities"
+  area;
+- collapsing and revealing areas, including from an attention badge;
+- crowded tabs with duplicate file names, an overflow menu, and a searchable picker;
+- saving and restoring the layout (in-process rebuild and simulated restart);
+- whether live terminal sessions and unsaved documents survive all of the above;
+- a lazy, virtualized explorer over a 200-repository fixture;
+- Markdown Source / Preview / Diff modes on one file panel, with byte-exact saves;
+- pastes, an output flood, and resize redraw.
+
+## Docs
+
+The trial's records stay with the prototype:
+
+- [results.md](../prototypes/gpui-trial/docs/results.md): what the trial observed and measured.
+- [design-process.md](../prototypes/gpui-trial/docs/design-process.md): how the GPUI design was reached:
+  alternatives considered, evidence, and review notes.
+
+## Prerequisites
+
+Rust stable 1.96 or newer. On Ubuntu:
+
+```bash
+sudo apt install gcc g++ clang pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev libssl-dev libzstd-dev
+```
+
+At runtime you need a Wayland or X11 session and a Vulkan driver (Mesa's
+`mesa-vulkan-drivers` on AMD/Intel). The first build compiles about 535 crates;
+a clean debug or release build took under a minute on a 32-core machine.
+
+## Run it
+
+```bash
+cargo run --release --bin make-fixture -- .fixture
+```
+
+```bash
+cargo run --release -- .fixture
+```
+
+`make-fixture` writes a synthetic workspace: `repo-001` to `repo-200`, a
+5000-file directory in `repo-007/generated`, Markdown samples in `docs/` (tables,
+an image, `> Decision:` comments, a 2000-line document, CRLF and
+no-final-newline files), and a real Git repository in `repo-001` with uncommitted
+changes. It refuses to write into a non-empty directory that lacks its marker file.
+
+The app takes one argument: the workspace root, which the explorer shows and
+where shells start. The default layout has:
+
+- the explorer on the left;
+- an `agent` terminal (a host shell) and the root `README.md` in the center;
+- a collapsible bottom Utilities area with `shell`, `tunnel`, and `logs` terminals.
+
+`tunnel` watches for `NEEDS_INPUT` and `Password:`. Collapse Utilities, then in
+`tunnel` type `printf 'NEEDS_%s\n' INPUT`: the status bar and title bar badges
+appear, and Ctrl+Shift+A reveals the panel.
+
+The layout is saved to `./layout.json` (or `$SCRYNE_LAYOUT`) and restored on the
+next start. Terminals restored after a restart are new processes.
+
+### Keys
+
+On Linux and Windows the plain Ctrl shortcuts work outside terminals. Inside a
+terminal those keys go to the shell, and the Ctrl+Shift alternates work
+everywhere. macOS uses Cmd and needs no alternates.
+
+| Action | Outside terminals | Everywhere |
+| --- | --- | --- |
+| Go to panel or file (picker) | Ctrl+K | Ctrl+Shift+K |
+| Toggle explorer | Ctrl+B | Ctrl+Shift+B |
+| Toggle Utilities area | | Ctrl+\` |
+| Next panel needing attention | | Ctrl+Shift+A |
+| New terminal in Utilities | | Ctrl+Shift+T |
+| Close tab | Ctrl+W | Ctrl+Shift+W |
+| Zoom / restore group | | Shift+Esc |
+| Quit (asks about unsaved files) | Ctrl+Q | Ctrl+Shift+Q |
+| File panel: Source / Preview / Diff | Ctrl+1 / 2 / 3 | |
+| Save | Ctrl+S | |
+| Terminal copy / paste | | Ctrl+Shift+C / Ctrl+Shift+V |
+
+The tab overflow menu is the chevron at the right end of each tab bar. The
+title-bar bell counts panels that need attention, and the sun/moon button
+switches between the Scryne Dark and Scryne Light themes.
+
+## Automated trial
+
+```bash
+cargo run --features trial --bin trial
+```
+
+The trial runs the real views headlessly: GPUI's test platform with a real text
+system and wgpu's headless renderer, so no window appears and the screenshots
+show real fonts and GPU output. It generates `trial-output/fixture`, runs 64
+checks twice, and writes the following to `trial-output/`:
+
+- `results.json`, plus `results-run1.json` and `results-run2.json`;
+- a screenshot per visual check.
+
+It takes about four minutes in a debug build. Timings are coarse, from a debug
+build without a display; they are not frame timings.
+
+Per-module development checks, which also write screenshots to `trial-output/dev/`:
+
+```bash
+cargo run --features trial --example dev_terminal
+```
+
+The other examples are `dev_explorer`, `dev_file`, and `dev_shell`. Unit tests:
+
+```bash
+cargo test --lib
+```
+
+## Layout of the code
+
+| Path | Purpose |
+| --- | --- |
+| `src/sessions/terminal.rs` | Terminal sessions: PTY, `Term`, reader thread, attention watcher. Owned by the `Sessions` global, not by panels. |
+| `src/panels/terminal/` | Terminal panel and GPUI element: rendering, keys, mouse, selection, palette, box drawing. |
+| `src/documents.rs` | Document store: one buffer per path, byte-exact save, disk polling and conflicts. |
+| `src/panels/file.rs`, `src/panels/file/` | File panel with Source (GPUI Kit `Editor`), Preview (`TextView` Markdown) and Diff (`git diff` + `Diff`) modes. |
+| `src/panels/explorer/` | Lazy explorer on `uniform_list`, `notify` watcher, `git status` marks. |
+| `src/workspace/` | Window chrome, dock layout, open-or-focus, attention badges, layout persistence, tab overflow menu. |
+| `src/picker.rs`, `src/attention.rs`, `src/theme.rs` | Panel picker, attention store, Scryne themes (`assets/themes/scryne.json`). |
+| `src/fixture.rs`, `src/bin/make-fixture.rs` | Fixture generator. |
+| `src/headless.rs`, `src/bin/trial*` | Headless rendering helper (feature `trial`) and the automated trial. |
+| `examples/dev_*.rs` | Per-module headless checks used while building. |
+
+Fonts come from the system. The theme picks the first installed family from a
+preference list, putting fonts with a separate bold file first. GPUI 0.3.10 on
+Linux renders a variable font's bold as regular.

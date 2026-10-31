@@ -1,0 +1,854 @@
+//! File panel: one panel per file, with Source / Preview (Markdown) / Diff
+//! modes over the same [`Document`].
+//!
+//! The panel owns only view state (mode, preview, diff). The text, undo
+//! history and cursor live in the document's editor buffer, so dropping and
+//! rebuilding the panel (a move, a layout reload) loses nothing.
+
+mod git;
+mod preview;
+
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
+    button::{Button, ButtonVariants as _},
+    diff::{Diff, DiffFile, DiffHoverHighlight, DiffState},
+    dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
+    h_flex,
+    input::Editor,
+    tab::{Tab, TabBar},
+    text::{TextView, TextViewState},
+    v_flex,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use serde::{Deserialize, Serialize};
+
+use super::{FILE_PANEL, PanelKind, ScrynePanel};
+use crate::{
+    attention::Attention,
+    documents::{Document, DocumentEvent, Documents, SaveConflict},
+};
+use git::GitDiff;
+
+/// Quiet period after the last keystroke before the preview re-renders.
+const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(150);
+/// Comfortable reading measure for the preview column.
+const PREVIEW_MAX_WIDTH: f32 = 760.;
+const PREVIEW_MIN_GUTTER: f32 = 28.;
+
+gpui_kit::actions!(
+    file_panel,
+    [
+        /// Show the source editor.
+        ShowSource,
+        /// Show the rendered Markdown preview.
+        ShowPreview,
+        /// Show `git diff` for the file.
+        ShowDiff,
+        /// Write the buffer to disk.
+        Save,
+    ]
+);
+
+const CONTEXT: &str = "FilePanel";
+
+pub fn init(cx: &mut App) {
+    // `secondary-` needs an OS at parse time, which KeyBinding::new lacks.
+    let keys = if cx.platform_info().is_mac() {
+        ["cmd-1", "cmd-2", "cmd-3", "cmd-s"]
+    } else {
+        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-s"]
+    };
+    cx.bind_keys([
+        KeyBinding::new(keys[0], ShowSource, Some(CONTEXT)),
+        KeyBinding::new(keys[1], ShowPreview, Some(CONTEXT)),
+        KeyBinding::new(keys[2], ShowDiff, Some(CONTEXT)),
+        KeyBinding::new(keys[3], Save, Some(CONTEXT)),
+    ]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileMode {
+    Source,
+    Preview,
+    Diff,
+}
+
+enum DiffView {
+    /// Not computed yet, or stale after a save / reload.
+    Idle,
+    Loading,
+    NotRepo,
+    Ignored,
+    NoChanges,
+    Error(SharedString),
+    Ready {
+        state: Entity<DiffState>,
+        untracked: bool,
+        additions: usize,
+        deletions: usize,
+    },
+}
+
+pub struct FilePanel {
+    focus: FocusHandle,
+    path: PathBuf,
+    document: Entity<Document>,
+    mode: FileMode,
+    /// Markdown only.
+    preview: Option<Entity<TextViewState>>,
+    /// Document revision the preview shows.
+    preview_revision: Option<u64>,
+    preview_task: Option<Task<()>>,
+    /// Width of the preview area, measured during paint, for centring the column.
+    preview_width: Rc<Cell<Pixels>>,
+    diff: DiffView,
+    diff_stale: bool,
+    /// A `git diff` run is in flight (the shown counts may be stale).
+    diff_running: bool,
+    diff_task: Option<Task<()>>,
+    /// Observes the current `DiffState`; replaced on each refresh.
+    _diff_subscription: Option<Subscription>,
+    save_error: Option<SharedString>,
+    /// `repo-033/README.md`-style label derived from the git root, if any.
+    repo_relative: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl FilePanel {
+    /// Open `path` (absolute) in a new panel. The workspace guarantees there is
+    /// no other panel for the same path unless a second view was asked for.
+    pub fn open(path: PathBuf, window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
+        Self::open_with_mode(path, None, window, cx)
+    }
+
+    /// Like [`Self::open`], starting in `mode` (Preview falls back to Source
+    /// for non-Markdown files). `None` picks the default for the file type.
+    pub fn open_with_mode(
+        path: PathBuf,
+        mode: Option<FileMode>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<Entity<Self>> {
+        let document = Documents::open(&path, window, cx)?;
+        let path = document.read(cx).path().clone();
+        let markdown = document.read(cx).is_markdown();
+        let mode = match mode {
+            Some(FileMode::Preview) if !markdown => FileMode::Source,
+            Some(mode) => mode,
+            None if markdown => FileMode::Preview,
+            None => FileMode::Source,
+        };
+        let repo_relative = repo_relative(&path);
+        Ok(cx.new(|cx| {
+            let focus = cx.focus_handle();
+            let preview = markdown.then(|| {
+                let text = document.read(cx).text(cx);
+                cx.new(|cx| TextViewState::markdown(&text, cx))
+            });
+            let preview_revision = preview.as_ref().map(|_| document.read(cx).revision());
+            let attention = Attention::global(cx);
+            let subscriptions = vec![
+                cx.subscribe(&document, Self::on_document_event),
+                cx.observe(&attention, |_, _, cx| cx.notify()),
+                cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
+                    this.focus_mode_target(window, cx)
+                }),
+            ];
+            let mut this = Self {
+                focus,
+                path,
+                document,
+                mode,
+                preview,
+                preview_revision,
+                preview_task: None,
+                preview_width: Rc::new(Cell::new(px(0.))),
+                diff: DiffView::Idle,
+                diff_stale: true,
+                diff_running: false,
+                diff_task: None,
+                _diff_subscription: None,
+                save_error: None,
+                repo_relative,
+                _subscriptions: subscriptions,
+            };
+            // Run even outside Diff mode: the result decides whether the Diff
+            // tab is offered at all.
+            this.refresh_diff(cx);
+            this
+        }))
+    }
+
+    pub fn path(&self) -> &PathBuf {
+        &self.path
+    }
+
+    pub fn document(&self) -> &Entity<Document> {
+        &self.document
+    }
+
+    pub fn mode(&self) -> FileMode {
+        self.mode
+    }
+
+    /// Rebuild from the JSON written by `dump`.
+    pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
+        let path = PathBuf::from(info.get("path")?.as_str()?);
+        let mode = info.get("mode").and_then(|m| serde_json::from_value(m.clone()).ok());
+        match Self::open_with_mode(path, mode, window, cx) {
+            Ok(panel) => Some(panel),
+            Err(err) => {
+                eprintln!("file panel: cannot restore: {err:#}");
+                None
+            }
+        }
+    }
+
+    /// Switch mode. Preview is ignored for non-Markdown files, and Diff once
+    /// `git diff` has found nothing to show (outside a repository, ignored,
+    /// unchanged, or failed). While the first diff is still running Diff is
+    /// accepted, and falls back if the result has nothing to show.
+    pub fn set_mode(&mut self, mode: FileMode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == FileMode::Preview && self.preview.is_none() {
+            return;
+        }
+        if mode == FileMode::Diff && !self.diff_available() && !self.diff_pending() {
+            return;
+        }
+        self.mode = mode;
+        match mode {
+            FileMode::Preview => self.sync_preview(cx),
+            FileMode::Diff if self.diff_stale => self.refresh_diff(cx),
+            _ => {}
+        }
+        self.focus_mode_target(window, cx);
+        cx.notify();
+    }
+
+    /// Save the document; a failure is shown in the panel. A disk change
+    /// found by the save shows as the conflict banner instead.
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        let result = self.document.update(cx, |doc, cx| doc.save(cx));
+        self.save_error = result
+            .err()
+            .filter(|err| !err.is::<SaveConflict>())
+            .map(|err| format!("{err:#}").into());
+        cx.notify();
+    }
+
+    /// Save over whatever is on disk (the conflict banner's "Save mine").
+    pub fn force_save(&mut self, cx: &mut Context<Self>) {
+        let result = self.document.update(cx, |doc, cx| doc.force_save(cx));
+        self.save_error = result.err().map(|err| format!("{err:#}").into());
+        cx.notify();
+    }
+
+    /// `(additions, deletions)` of the last finished `git diff` (`(0, 0)` when
+    /// the file matches HEAD). `None` before a diff ran, while one is running,
+    /// and outside a repository or on error.
+    pub fn diff_stats(&self) -> Option<(usize, usize)> {
+        if self.diff_running {
+            return None;
+        }
+        match &self.diff {
+            DiffView::Ready {
+                additions, deletions, ..
+            } => Some((*additions, *deletions)),
+            DiffView::NoChanges => Some((0, 0)),
+            _ => None,
+        }
+    }
+
+    /// Whether the last `git diff` found changes, so Diff mode has something
+    /// to show.
+    pub fn diff_available(&self) -> bool {
+        matches!(self.diff, DiffView::Ready { .. })
+    }
+
+    /// No `git diff` result yet.
+    fn diff_pending(&self) -> bool {
+        matches!(self.diff, DiffView::Idle | DiffView::Loading)
+    }
+
+    /// The mode a file opens in when none is asked for.
+    fn default_mode(&self) -> FileMode {
+        if self.preview.is_some() { FileMode::Preview } else { FileMode::Source }
+    }
+
+    /// Whether the preview has caught up with the buffer (for tests).
+    pub fn preview_is_current(&self, cx: &App) -> bool {
+        self.preview_revision == Some(self.document.read(cx).revision())
+    }
+
+    fn focus_mode_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.mode {
+            FileMode::Source => {
+                let editor = self.document.read(cx).editor().clone();
+                editor.update(cx, |editor, cx| editor.focus(window, cx));
+            }
+            FileMode::Diff => {
+                if let DiffView::Ready { state, .. } = &self.diff {
+                    window.focus(&state.focus_handle(cx), cx);
+                } else if !self.focus.is_focused(window) {
+                    window.focus(&self.focus, cx);
+                }
+            }
+            FileMode::Preview => {
+                if let Some(preview) = &self.preview {
+                    window.focus(&preview.read(cx).focus_handle().clone(), cx);
+                }
+            }
+        }
+    }
+
+    fn on_document_event(&mut self, _: Entity<Document>, event: &DocumentEvent, cx: &mut Context<Self>) {
+        match event {
+            DocumentEvent::Edited => self.schedule_preview(cx),
+            DocumentEvent::Reloaded => {
+                self.sync_preview(cx);
+                self.invalidate_diff(cx);
+            }
+            DocumentEvent::Saved => {
+                self.save_error = None;
+                self.invalidate_diff(cx);
+            }
+            DocumentEvent::DirtyChanged | DocumentEvent::ConflictChanged => {}
+        }
+        cx.notify();
+    }
+
+    /// Re-render the preview after a quiet period, and only while it shows.
+    fn schedule_preview(&mut self, cx: &mut Context<Self>) {
+        if self.preview.is_none() || self.mode != FileMode::Preview {
+            return;
+        }
+        self.preview_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PREVIEW_DEBOUNCE).await;
+            let _ = this.update(cx, |this, cx| this.sync_preview(cx));
+        }));
+    }
+
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = self.preview.clone() else { return };
+        self.preview_task = None;
+        let revision = self.document.read(cx).revision();
+        if self.preview_revision == Some(revision) {
+            return;
+        }
+        let text = self.document.read(cx).text(cx);
+        preview.update(cx, |state, cx| state.set_text(&text, cx));
+        self.preview_revision = Some(revision);
+        cx.notify();
+    }
+
+    fn invalidate_diff(&mut self, cx: &mut Context<Self>) {
+        self.diff_stale = true;
+        self.refresh_diff(cx);
+    }
+
+    /// Run `git diff` for the file on the background executor.
+    pub fn refresh_diff(&mut self, cx: &mut Context<Self>) {
+        self.diff_stale = false;
+        self.diff_running = true;
+        if !matches!(self.diff, DiffView::Ready { .. }) {
+            self.diff = DiffView::Loading;
+        }
+        let path = self.path.clone();
+        let job = cx.background_spawn(async move { git::diff_file(&path) });
+        self.diff_task = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.diff_running = false;
+                this._diff_subscription = None;
+                this.diff = match result {
+                    Ok(GitDiff::NotRepo) => DiffView::NotRepo,
+                    Ok(GitDiff::Ignored) => DiffView::Ignored,
+                    Ok(GitDiff::NoChanges) => DiffView::NoChanges,
+                    Ok(GitDiff::Patch { patch, untracked, .. }) => match DiffFile::parse(&patch) {
+                        Ok(files) => {
+                            let (additions, deletions) = files
+                                .iter()
+                                .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
+                            let state = cx.new(|cx| DiffState::new(files, cx));
+                            this._diff_subscription = Some(cx.observe(&state, |_, _, cx| cx.notify()));
+                            DiffView::Ready {
+                                state,
+                                untracked,
+                                additions,
+                                deletions,
+                            }
+                        }
+                        Err(err) => DiffView::Error(format!("cannot parse git diff: {err:?}").into()),
+                    },
+                    Err(err) => DiffView::Error(format!("{err:#}").into()),
+                };
+                // Nothing to diff any more (committed, reverted, or never in a
+                // repository): leave Diff mode rather than show an empty view.
+                if this.mode == FileMode::Diff && !this.diff_available() {
+                    this.mode = this.default_mode();
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let doc = self.document.read(cx);
+        let markdown = self.preview.is_some();
+        let mut modes = vec![FileMode::Source];
+        if markdown {
+            modes.push(FileMode::Preview);
+        }
+        if self.diff_available() || self.mode == FileMode::Diff {
+            modes.push(FileMode::Diff);
+        }
+        let selected = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
+        let facts = doc.format().labels();
+        let dirty = doc.is_dirty();
+        let panel = cx.entity().downgrade();
+        let tabs = TabBar::new("file-mode")
+            .segmented()
+            .xsmall()
+            .selected_index(selected)
+            .children(modes.iter().map(|mode| {
+                let (label, icon) = match mode {
+                    FileMode::Source => ("Source", IconName::FileText),
+                    FileMode::Preview => ("Preview", IconName::Eye),
+                    FileMode::Diff => ("Diff", IconName::Replace),
+                };
+                Tab::new().px_2().prefix(Icon::new(icon).xsmall()).label(label)
+            }))
+            .on_click({
+                let modes = modes.clone();
+                move |ix: &usize, window, cx| {
+                    let Some(mode) = modes.get(*ix).copied() else { return };
+                    let _ = panel.update(cx, |this, cx| this.set_mode(mode, window, cx));
+                }
+            });
+
+        h_flex()
+            .flex_none()
+            .h(px(36.))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(self.detail(cx)),
+                    )
+                    .children(facts.into_iter().map(|fact| {
+                        div()
+                            .flex_none()
+                            .px_1p5()
+                            .rounded(theme.radius)
+                            .bg(theme.muted)
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(fact)
+                    })),
+            )
+            .when(dirty, |this| {
+                this.child(
+                    Button::new("save")
+                        .xsmall()
+                        .ghost()
+                        .label("Save")
+                        .tooltip(if cfg!(target_os = "macos") {
+                            "Save (⌘S)"
+                        } else {
+                            "Save (Ctrl+S)"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                )
+            })
+            // A lone "Source" switch is noise; show the switcher only with a choice.
+            .when(modes.len() > 1, |this| this.child(div().flex_none().child(tabs)))
+    }
+
+    fn render_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let doc = self.document.read(cx);
+        let banner = |id: &'static str, color: Hsla, icon: IconName, message: SharedString| {
+            h_flex()
+                .id(id)
+                .flex_none()
+                .px_3()
+                .py_1p5()
+                .gap_2()
+                .items_center()
+                .bg(color.opacity(0.10))
+                .border_b_1()
+                .border_color(color.opacity(0.35))
+                .text_sm()
+                .child(Icon::new(icon).small().text_color(color))
+                .child(div().flex_1().min_w_0().child(message))
+        };
+        v_flex()
+            .flex_none()
+            .when_some(doc.conflict(), |this, conflict| {
+                let message: SharedString = if conflict.disk_text.is_some() {
+                    if doc.is_dirty() {
+                        "This file changed on disk while you have unsaved edits.".into()
+                    } else {
+                        "This file changed on disk before it could be saved.".into()
+                    }
+                } else {
+                    "This file was deleted on disk. Saving will recreate it.".into()
+                };
+                let can_reload = conflict.disk_text.is_some();
+                this.child(
+                    banner("conflict", theme.warning, IconName::TriangleAlert, message)
+                        .when(can_reload, |this| {
+                            this.child(
+                                Button::new("reload")
+                                    .xsmall()
+                                    .outline()
+                                    .label("Reload from disk")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let result =
+                                            this.document.update(cx, |doc, cx| doc.reload_from_disk(window, cx));
+                                        if let Err(err) = result {
+                                            this.save_error = Some(format!("{err:#}").into());
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("save-mine")
+                                .xsmall()
+                                .outline()
+                                .label("Save mine")
+                                .tooltip("Overwrite the file on disk with this buffer")
+                                .on_click(cx.listener(|this, _, _, cx| this.force_save(cx))),
+                        )
+                        .child(
+                            Button::new("keep")
+                                .xsmall()
+                                .ghost()
+                                .label("Keep my version")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.document.update(cx, |doc, cx| doc.dismiss_conflict(cx));
+                                })),
+                        ),
+                )
+            })
+            .when_some(self.save_error.clone(), |this, err| {
+                this.child(banner("save-error", theme.danger, IconName::CircleAlert, err))
+            })
+    }
+
+    fn render_source(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let editor = self.document.read(cx).editor().clone();
+        div()
+            .id("source")
+            .size_full()
+            .font_family(theme.mono_font_family.clone())
+            .text_size(theme.mono_font_size)
+            .child(Editor::new(&editor).h(relative(1.)).bordered(false).p_0().border_0())
+            .into_any_element()
+    }
+
+    fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(state) = self.preview.clone() else {
+            return div().into_any_element();
+        };
+        let base_dir = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        // Centre a reading column, but keep the scrollbar at the panel edge by
+        // padding the scrollable view instead of narrowing it.
+        let width = self.preview_width.get();
+        let gutter = ((width - px(PREVIEW_MAX_WIDTH)) / 2.).max(px(PREVIEW_MIN_GUTTER));
+        let measured = self.preview_width.clone();
+        let view_id = cx.entity_id();
+        div()
+            .id("preview")
+            .relative()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        if measured.get() != bounds.size.width {
+                            measured.set(bounds.size.width);
+                            cx.notify(view_id);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                TextView::new(&state)
+                    .scrollable(true)
+                    .selectable(true)
+                    .image_source(preview::image_resolver(base_dir.clone()))
+                    .on_link_click(preview::link_handler(base_dir))
+                    .blockquote_style(blockquote_style(cx.theme()))
+                    .size_full()
+                    // A small top inset only: bottom padding on the scroll
+                    // viewport would clip content short of the panel edge.
+                    .px(gutter)
+                    .pt_4(),
+            )
+            .into_any_element()
+    }
+
+    fn render_diff(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let message = |title: &str, detail: Option<SharedString>| {
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(div().text_sm().font_medium().child(title.to_string()))
+                .when_some(detail, |this, detail| {
+                    this.child(
+                        div()
+                            .max_w(px(520.))
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(detail),
+                    )
+                })
+                .into_any_element()
+        };
+        let dirty_note = self
+            .document
+            .read(cx)
+            .is_dirty()
+            .then(|| SharedString::from("Unsaved edits are not included until you save."));
+        match &self.diff {
+            DiffView::Idle | DiffView::Loading => message("Running git diff…", None),
+            DiffView::NotRepo => message(
+                "Not in a git repository",
+                Some("Diff compares the file with its git HEAD.".into()),
+            ),
+            DiffView::Ignored => message(
+                "Ignored by git",
+                Some("A .gitignore rule matches this file, so git does not track it.".into()),
+            ),
+            DiffView::NoChanges => message(
+                "No changes",
+                Some(dirty_note.unwrap_or_else(|| "The file matches HEAD.".into())),
+            ),
+            DiffView::Error(err) => message("git diff failed", Some(err.clone())),
+            DiffView::Ready {
+                state,
+                untracked,
+                additions,
+                deletions,
+            } => v_flex()
+                .size_full()
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .px_3()
+                        .py_1()
+                        .gap_3()
+                        .items_center()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(div().text_color(theme.success).child(format!("+{additions}")))
+                        .child(div().text_color(theme.danger).child(format!("−{deletions}")))
+                        .when(*untracked, |this| this.child("Untracked: shown as all added"))
+                        .when_some(dirty_note, |this, note| this.child(note))
+                        .child(div().flex_1())
+                        .child(
+                            Button::new("refresh-diff")
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::RefreshCw)
+                                .tooltip("Run git diff again")
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh_diff(cx))),
+                        ),
+                )
+                .child(
+                    Diff::new(state)
+                        .flex_1()
+                        .w_full()
+                        .hover_highlight(DiffHoverHighlight::Line)
+                        .header_visible(false),
+                )
+                .into_any_element(),
+        }
+    }
+}
+
+/// Blockquotes carry the owner's `> Decision:` notes, so they read as callouts:
+/// a tinted card with an accent rule rather than gpui-kit's muted grey quote.
+fn blockquote_style(theme: &gpui_kit::component::Theme) -> StyleRefinement {
+    StyleRefinement::default()
+        .bg(theme.primary.opacity(0.07))
+        .border_l_4()
+        .border_color(theme.primary.opacity(0.55))
+        .rounded_r(theme.radius)
+        .py_2()
+        .pr_4()
+        .pl_4()
+        .text_color(theme.foreground.opacity(0.9))
+}
+
+/// `<repo dir>/<path in repo>` when the file is inside a git work tree.
+fn repo_relative(path: &Path) -> Option<SharedString> {
+    let root = path.ancestors().skip(1).find(|dir| dir.join(".git").exists())?;
+    let inner = path.strip_prefix(root).ok()?;
+    let name = root.file_name()?;
+    Some(Path::new(name).join(inner).display().to_string().into())
+}
+
+impl ScrynePanel for FilePanel {
+    fn key(&self) -> SharedString {
+        format!("file:{}", self.path.display()).into()
+    }
+    fn kind(&self) -> PanelKind {
+        PanelKind::File
+    }
+    fn label(&self, _cx: &App) -> SharedString {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+            .into()
+    }
+    fn detail(&self, cx: &App) -> SharedString {
+        let documents = Documents::global(cx);
+        if let Some(root) = documents.read(cx).workspace_root()
+            && let Ok(rel) = self.path.strip_prefix(root)
+        {
+            return rel.display().to_string().into();
+        }
+        self.repo_relative
+            .clone()
+            .unwrap_or_else(|| self.path.display().to_string().into())
+    }
+}
+
+impl EventEmitter<PanelEvent> for FilePanel {}
+
+impl Focusable for FilePanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl BasePanel for FilePanel {
+    fn panel_name(&self) -> &'static str {
+        FILE_PANEL
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if active {
+            let key = self.key();
+            Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx));
+            // A commit or checkout elsewhere changes the diff without touching
+            // the file, so check again whenever the tab is shown.
+            if !self.diff_running {
+                self.refresh_diff(cx);
+            }
+        }
+    }
+
+    fn dump(&self, _cx: &App) -> PanelState {
+        let mut state = PanelState::new(self.panel_name());
+        state.info = PanelInfo::panel(serde_json::json!({ "path": self.path, "mode": self.mode }));
+        state
+    }
+}
+
+impl Panel for FilePanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let dirty = self.document.read(cx).is_dirty();
+        let attention = Attention::global(cx).read(cx).get(&self.key()).is_some();
+        // Another open document with the same file name: show the parent
+        // folder too, so duplicate `README.md` tabs can be told apart.
+        let label = self.label(cx);
+        let duplicate = Documents::global(cx).read(cx).all().any(|doc| {
+            let path = doc.read(cx).path();
+            path != &self.path && path.file_name() == self.path.file_name()
+        });
+        let parent = duplicate
+            .then(|| self.path.parent()?.file_name().map(|n| n.to_string_lossy().to_string()))
+            .flatten();
+        h_flex()
+            .gap_1p5()
+            .items_center()
+            .child(label)
+            .when_some(parent, |this, parent| {
+                this.child(div().text_xs().text_color(theme.muted_foreground).child(parent))
+            })
+            .when(dirty, |this| {
+                this.child(div().text_xs().text_color(theme.muted_foreground).child("●"))
+            })
+            .when(attention, |this| {
+                this.child(div().size(px(7.)).rounded_full().bg(theme.warning))
+            })
+    }
+
+    // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide
+    // the dirty and attention dots.
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Render for FilePanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The dock focuses the panel itself; hand focus to the mode's content.
+        // (`on_focus` alone misses a focus set before the first frame.)
+        if self.focus.is_focused(window) {
+            let this = cx.entity();
+            window.defer(cx, move |window, cx| {
+                this.update(cx, |this, cx| this.focus_mode_target(window, cx));
+            });
+        }
+        let body = match self.mode {
+            FileMode::Source => self.render_source(cx),
+            FileMode::Preview => self.render_preview(cx),
+            FileMode::Diff => self.render_diff(cx),
+        };
+        v_flex()
+            .id("file-panel")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(cx.theme().background)
+            .on_action(cx.listener(|this, _: &ShowSource, window, cx| this.set_mode(FileMode::Source, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.set_mode(FileMode::Preview, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowDiff, window, cx| this.set_mode(FileMode::Diff, window, cx)))
+            .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
+            .child(self.render_toolbar(cx))
+            .child(self.render_banners(cx))
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}

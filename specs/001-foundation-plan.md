@@ -3,6 +3,7 @@
 ## Gaps
 - `ptyprobe.py` was a scratch script and is not in the repository; Phase 05 writes it.
 - `LayoutFile` stores one `root` (`prototypes/gpui-trial/src/workspace/layout.rs:41`); spec 002 removes it, so Phase 03 adds session fields without touching root keying.
+- The trial finds its `agent`, `tunnel` and `logs` panels by label in the default layout (`app/src/bin/trial/layout.rs:23`). R1.3's trial-built panels are the first task of 002 Phase 02, before that layout changes.
 
 ## Phase 01 - The app crate
 
@@ -10,9 +11,9 @@ Goal: `app/` builds as the `scryne` crate, and its tests and headless trial pass
 
 ### Tasks
 - [x] Tag `gpui-trial-final` locally. Branch `phase-0` from `main`.
-- [ ] Copy the prototype into `app/`, without `target/`, `trial-output/`, `layout.json` or `docs/`. Keep its `.gitignore`.
-- [ ] Rename the package, library and binary to `scryne`, `app_id` to `scryne` and the window title to "Scryne". Rewrite the "throwaway trial" wording in the README, `lib.rs` and the `Cargo.toml` description.
-- [ ] Run `cargo test --lib` and the trial. Record the baseline counts.
+- [x] Copy the prototype into `app/`, without `target/`, `trial-output/`, `layout.json` or `docs/`. Keep its `.gitignore`.
+- [x] Rename the package, library and binary to `scryne`, `app_id` to `scryne` and the window title to "Scryne". Rewrite the "throwaway trial" wording in the README, `lib.rs` and the `Cargo.toml` description.
+- [x] Run `cargo test --lib` and the trial. Record the baseline counts.
 
 ### Acceptance criteria
 - `cargo build`, `cargo test --lib` and the trial pass with the prototype's counts.
@@ -20,6 +21,14 @@ Goal: `app/` builds as the `scryne` crate, and its tests and headless trial pass
 
 ### Out of scope
 - Behaviour changes.
+
+### Notes
+- Copied the prototype's tracked files only, so the generated `.fixture/` stayed behind. `Cargo.lock` differs from the prototype's only in the package name.
+- The trial's header now lists its three expected failures and no removed checks (spec R1.3).
+- Evidence, from `app/`: `cargo build` passed with no warnings. `cargo test --lib`: 25 passed, 0 failed, as in the prototype. `cargo build --features trial --examples --bins` passed. The trial: 61 passed, 3 failed, 0 blocked of 64, identical across both runs (127 s each). It failed `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt` and `restore.restart-dirty-doc`, the prototype's three. The trial header comment was added after that run; the build and unit tests were rerun after it.
+- `git diff main -- prototypes/` is empty.
+- Review follow-up (`specs/001-foundation-phase-01-review.md`): should-fix 1 is now the first task of 002 Phase 02 and a Gaps line above; optional 2 renamed the trial's `results.json` title and the theme author; optional 3 is deferred to Phase 02.
+- Rerun after the follow-up, from `app/`: `cargo build` passed with no warnings. `cargo test --lib`: 25 passed, 0 failed. The trial: 61 passed, 3 failed, 0 blocked of 64 in both runs (127.7 s and 127.5 s), identical outcomes, exit 0, with the same three expected failures.
 
 ## Phase 02 - Paths and configuration
 
