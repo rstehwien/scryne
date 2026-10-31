@@ -62,11 +62,17 @@ an image, `> Decision:` comments, a 2000-line document, CRLF and
 no-final-newline files), and a real Git repository in `repo-001` with uncommitted
 changes. It refuses to write into a non-empty directory that lacks its marker file.
 
-The app takes one argument: the workspace root, which the explorer shows and
-where shells start. The default layout has:
+Scryne opens the workspace folders saved in `workspace.json` in the state
+directory; on the first run, the `folders` in `settings.jsonc`. A folder named
+as the one argument is opened first, for that run only. The explorer shows each
+open folder as a top-level node, and shells start in the first folder. Open
+folder… (in the explorer header and the Ctrl+K picker) adds folders with the
+native picker; Close folder (the header, a folder's context menu, the picker)
+closes one, asking first when tabs are open in it; the picker lists recently
+closed folders to open again. The default layout has:
 
 - the explorer on the left;
-- an `agent` terminal (a host shell) and the root `README.md` in the center;
+- an `agent` terminal (a host shell) and the first folder's `README.md` in the center;
 - a collapsible bottom Utilities area with `shell`, `tunnel`, and `logs` terminals.
 
 `tunnel` watches for `NEEDS_INPUT` and `Password:`. Collapse Utilities, then in
@@ -74,7 +80,7 @@ where shells start. The default layout has:
 appear, and Ctrl+Shift+A reveals the panel.
 
 The layout is saved to `layout.json` in the state directory (or to
-`$SCRYNE_LAYOUT`) and restored on the next start. Terminals restored after a
+`$SCRYNE_LAYOUT`) and restored on the next start, whichever folders are open. Terminals restored after a
 restart are new processes.
 
 ### Settings and state

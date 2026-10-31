@@ -9,27 +9,6 @@ use serde_json::json;
 
 use crate::harness::*;
 
-/// A prompt the workspace raised, recorded instead of drawn.
-struct RecordedPrompt {
-    message: String,
-    detail: String,
-    focus: FocusHandle,
-}
-
-impl Render for RecordedPrompt {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().track_focus(&self.focus)
-    }
-}
-
-impl EventEmitter<PromptResponse> for RecordedPrompt {}
-
-impl Focusable for RecordedPrompt {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 pub fn reload(t: &mut Trial) -> anyhow::Result<()> {
     let dir = t.out.join("settings");
     std::fs::create_dir_all(&dir)?;
@@ -37,19 +16,10 @@ pub fn reload(t: &mut Trial) -> anyhow::Result<()> {
     std::fs::write(&file, "{ \"profiles\": { \"probe\": { \"program\": \"true\" } } }")?;
 
     let prompts: Rc<RefCell<Vec<Entity<RecordedPrompt>>>> = Rc::default();
+    record_prompts(t, prompts.clone());
     let previous = t.app(|_, cx| {
         let previous = cx.global::<Config>().file().to_path_buf();
         cx.set_global(Config::empty(file.clone()));
-        let prompts = prompts.clone();
-        cx.set_prompt_builder(move |_, message, detail, _, handle, window, cx| {
-            let view = cx.new(|cx| RecordedPrompt {
-                message: message.to_string(),
-                detail: detail.unwrap_or_default().to_string(),
-                focus: cx.focus_handle(),
-            });
-            prompts.borrow_mut().push(view.clone());
-            handle.with_view(view, window, cx)
-        });
         previous
     });
     let profiles = |t: &mut Trial| -> Vec<String> {
@@ -105,14 +75,9 @@ pub fn reload(t: &mut Trial) -> anyhow::Result<()> {
     };
 
     // Answer the prompts, and put back the settings and the prompt renderer.
-    let views = prompts.borrow().clone();
-    t.app(|_, cx| {
-        for view in views {
-            view.update(cx, |_, cx| cx.emit(PromptResponse(0)));
-        }
-        cx.reset_prompt_builder();
-        cx.set_global(Config::empty(previous));
-    });
+    answer_prompts(t, &prompts, 0);
+    stop_prompt_recording(t);
+    t.app(|_, cx| cx.set_global(Config::empty(previous)));
     t.settle(100);
 
     let probe = vec!["probe".to_string()];

@@ -1,5 +1,5 @@
 //! Where Scryne's files live: the user's settings, and the state Scryne
-//! writes itself (the layout, and later the folder list).
+//! writes itself (the layout and the folder list).
 //!
 //! | File | Linux | macOS |
 //! | --- | --- | --- |
@@ -16,6 +16,7 @@ use crate::platform::MACOS;
 const APP_DIR: &str = "scryne";
 const SETTINGS_FILE: &str = "settings.jsonc";
 const LAYOUT_FILE: &str = "layout.json";
+const FOLDERS_FILE: &str = "workspace.json";
 
 /// The user's settings file.
 pub fn config_file() -> PathBuf {
@@ -32,20 +33,14 @@ pub fn layout_file() -> PathBuf {
     layout_file_in(&process_var, MACOS)
 }
 
+/// The open and recently closed folders (`workspace.json`).
+pub fn folders_file() -> PathBuf {
+    state_dir().join(FOLDERS_FILE)
+}
+
 /// The home directory: `$HOME`, else the system's record.
 pub fn home() -> PathBuf {
     home_in(&process_var)
-}
-
-/// The folder to open when none is named: `cwd`, unless it is the filesystem
-/// root, which is where the Dock, Finder and desktop launchers start an app.
-/// Then the home directory.
-pub fn default_root(cwd: PathBuf) -> PathBuf {
-    default_root_in(cwd, home())
-}
-
-fn default_root_in(cwd: PathBuf, home: PathBuf) -> PathBuf {
-    if cwd.parent().is_none() { home } else { cwd }
 }
 
 /// An environment lookup, so tests can supply their own variables.
@@ -88,14 +83,6 @@ fn home_in(vars: Vars) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_launcher_start_opens_home() {
-        use std::path::PathBuf;
-        let home = PathBuf::from("/home/me");
-        assert_eq!(super::default_root_in("/".into(), home.clone()), home);
-        assert_eq!(super::default_root_in("/srv/repo".into(), home.clone()), PathBuf::from("/srv/repo"));
-    }
-
     use std::{ffi::OsString, path::PathBuf};
 
     use super::{config_file_in, layout_file_in, state_dir_in};

@@ -13,6 +13,14 @@ pub struct OpenFile {
     pub path: PathBuf,
 }
 
+/// Close a workspace folder, asking first when tabs are open under it.
+/// Dispatched by the explorer; handled by the workspace.
+#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[action(namespace = scryne, no_json)]
+pub struct CloseFolder {
+    pub path: PathBuf,
+}
+
 gpui_kit::actions!(
     scryne,
     [
@@ -28,6 +36,9 @@ gpui_kit::actions!(
         NextAttention,
         /// Start a host shell in the Utilities area.
         NewTerminal,
+        /// Add folders to the workspace through the native picker. In the
+        /// explorer and the picker.
+        OpenFolder,
         /// Write the current layout to disk now.
         SaveLayout,
         /// Discard the saved layout and rebuild the default one. Also in the

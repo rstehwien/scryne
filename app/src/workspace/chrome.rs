@@ -22,11 +22,19 @@ pub(super) fn title_bar(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let theme = cx.theme();
-    let folder = workspace
-        .root()
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| workspace.root().display().to_string());
+    // The first folder's name, and how many more are open.
+    let folders = workspace.folders(cx);
+    let folder = match folders.first() {
+        Some(first) => {
+            let name = first.file_name().map(|name| name.to_string_lossy().to_string());
+            let name = name.unwrap_or_else(|| first.display().to_string());
+            match folders.len() {
+                1 => name,
+                n => format!("{name} +{}", n - 1),
+            }
+        }
+        None => "no folder".to_string(),
+    };
     // Only entries the person can get to: a stale one would leave the badge
     // lit with nothing for NextAttention to show.
     let attention = workspace.reachable_attention(cx).len();
@@ -149,8 +157,9 @@ pub(super) fn status_bar(
     };
 
     let active = workspace.active_panel(window, cx);
+    let folders = workspace.folders(cx);
     let active_element = active.map(|info| {
-        let detail = relative_detail(&info.detail, Some(workspace.root()));
+        let detail = relative_detail(&info.detail, &folders);
         h_flex()
             .gap_1p5()
             .min_w_0()

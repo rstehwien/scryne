@@ -9,20 +9,27 @@
 Goal: the owner opens, closes and reopens folders, and the list persists (spec R3, R4.1).
 
 ### Tasks
-- [ ] Write a failing test first: the `workspace.json` model, the recent cap, the seed, and the command-line folder placed first.
-- [ ] `src/workspace/folders.rs`: the model, plus load and save in the state directory.
-- [ ] The Explorer has several roots and is keyed `explorer`, with one top-level node per folder. Closing a folder drops its watchers.
-- [ ] Open folder… with the native picker, plus the empty-state button.
-- [ ] Close folder from the header, the node menu and the picker, with the two-choice prompt.
-- [ ] Open recent.
-- [ ] `LayoutFile` version 2 with no root.
-- [ ] `scripts/mac-check.sh` asks for Open folder… with the native picker and several folders.
+- [x] Write a failing test first: the `workspace.json` model, the recent cap, the seed, and the command-line folder placed first.
+- [x] `src/workspace/folders.rs`: the model, plus load and save in the state directory.
+- [x] The Explorer has several roots and is keyed `explorer`, with one top-level node per folder. Closing a folder drops its watchers.
+- [x] Open folder… with the native picker, plus the empty-state button.
+- [x] Close folder from the header, the node menu and the picker, with the two-choice prompt.
+- [x] Open recent.
+- [x] `LayoutFile` version 2 with no root.
+- [x] `scripts/mac-check.sh` asks for Open folder… with the native picker and several folders.
 
 ### Acceptance criteria
 - Trial checks cover opening two folders and closing one while its terminal keeps running, and Open recent.
 
 ### Risks / blockers
 - gpui-kit's native picker cannot run headless, so the trial calls the model directly.
+
+### Notes
+- Open folders never nest (spec R3.8). The Explorer looks nodes up by path, so nesting broke it. A loaded or seeded list keeps the earlier of two nested folders; only the command-line folder can hide a saved one, for that run.
+- The command-line folder is hidden from Open recent while open but stays in the saved list.
+- `start_dir` skips open folders that no longer exist; the default layout opens the README only from an open folder.
+- The Explorer's folder row is now a row: `tree.startup` expects 203 rows and `tree.keyboard` presses Down three times. `dev_explorer` shifts its row clicks by one.
+- Evidence: `cargo build` clean; `cargo test --lib` 99 passed; `cargo clippy` adds no warnings in changed files; `dev_explorer` ok; the trial 70 passed, 3 failed (the expected three), 0 blocked of 73, the same in both runs; the four `folders.*` checks pass.
 
 ## Phase 02 - Default layout and Toggle Explorer
 

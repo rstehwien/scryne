@@ -36,15 +36,16 @@ cargo test --lib || {
 
 step "Launch"
 # `open` starts the app the way the Dock does: with launchd's environment,
-# not this terminal's, and in / (Scryne then opens your home folder).
+# not this terminal's, and in /.
 open "$bundle"
 echo "Scryne is starting. Quit it with Cmd+Q when the checks below are done."
 
 cat <<'CHECKLIST'
 
 == By hand (note any that fail)
-[ ] The window opens with the title Scryne, showing your home folder, and
-    Cmd+Q quits (asking about unsaved files).
+[ ] The window opens with the title Scryne and an Explorer that offers
+    Open folder… (no folder is open on a first run without `folders` in
+    settings.jsonc), and Cmd+Q quits (asking about unsaved files).
 [ ] In a new terminal, `command -v claude` finds claude (the Dock start has
     launchd's PATH; the login shell must fix it), and exiting claude leaves a
     live shell in the tab.
@@ -59,7 +60,11 @@ cat <<'CHECKLIST'
 [ ] Paste and multi-line paste into Claude; mouse selection and scrolling; resizing the window.
 [ ] In a file panel: Cmd+1 / Cmd+2 / Cmd+3 switch Source / Preview / Diff;
     Cmd+S saves; a .java, .ts, .py or .yaml file is highlighted.
-[ ] After quitting, layout.json is in the state directory:
+[ ] Open folder… (the folder-plus button in the Explorer header) shows the
+    native picker; choosing several folders adds each as a top-level node.
+    Close folder in a folder's right-click menu closes it, and Cmd+K lists it
+    under Recent.
+[ ] After quitting, layout.json and workspace.json are in the state directory:
     `ls ~/Library/Application\ Support/scryne/`.
 [ ] ~/.config/scryne/settings.jsonc was written on first launch with the agents on your PATH.
 

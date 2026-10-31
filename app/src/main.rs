@@ -1,6 +1,5 @@
-//! `scryne [ROOT]`: the Scryne app. ROOT (default: the current directory,
-//! or home when that is `/`, as from the Dock) is shown in the explorer and
-//! is where shells start.
+//! `scryne [FOLDER]`: the Scryne app. It opens the workspace folders saved in
+//! `workspace.json`; FOLDER is opened first, for this run only.
 
 use std::path::PathBuf;
 
@@ -9,21 +8,14 @@ use gpui_kit::*;
 use scryne::Workspace;
 
 fn main() {
-    let root = match std::env::args_os().nth(1) {
-        Some(root) => PathBuf::from(root),
-        None => match std::env::current_dir() {
-            Ok(dir) => scryne::paths::default_root(dir),
-            Err(err) => {
-                eprintln!("scryne: cannot read the current directory: {err}");
-                std::process::exit(2);
-            }
-        },
-    };
-    if !root.is_dir() {
-        eprintln!("scryne: {} is not a directory", root.display());
+    let folder = std::env::args_os().nth(1).map(PathBuf::from);
+    if let Some(folder) = &folder
+        && !folder.is_dir()
+    {
+        eprintln!("scryne: {} is not a directory", folder.display());
         std::process::exit(2);
     }
-    let root = root.canonicalize().unwrap_or(root);
+    let folder = folder.map(|folder| folder.canonicalize().unwrap_or(folder));
     // Before the app starts: on the first run this asks the login shell
     // which agents are installed, which can take a few seconds.
     let config = scryne::config::startup();
@@ -61,7 +53,7 @@ fn main() {
 
             let opened = gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("Scryne");
-                cx.new(|cx| Workspace::new(root, window, cx))
+                cx.new(|cx| Workspace::new(folder, window, cx))
             });
             match opened {
                 Ok(_) => {

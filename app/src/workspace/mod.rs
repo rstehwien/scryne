@@ -7,6 +7,7 @@
 //! a layout can never leave a stale entry behind.
 
 mod chrome;
+pub mod folders;
 mod layout;
 mod skin;
 
@@ -27,10 +28,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use self::folders::{FolderList, WorkspaceFolders, display_path, folder_of};
 use crate::{
     actions::{
-        NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, ResetLayout,
-        SaveLayout, ToggleExplorer, ToggleTheme, ToggleUtilities,
+        CloseFolder, NewTerminal, NextAttention, OpenFile, OpenFolder, OpenPicker, Quit, ReloadSettings,
+        ResetLayout, SaveLayout, ToggleExplorer, ToggleTheme, ToggleUtilities,
     },
     attention::{Attention, AttentionEntry},
     config::ConfigError,
@@ -143,9 +145,9 @@ pub fn area_name(placement: DockPlacement) -> &'static str {
     }
 }
 
-/// `detail` relative to `root` when it is a path under it.
-pub fn relative_to_root(detail: &str, root: &Path) -> SharedString {
-    skin::relative_detail(detail, Some(root))
+/// `detail` relative to its workspace folder when it is a path in one.
+pub fn relative_to_folders(detail: &str, folders: &[PathBuf]) -> SharedString {
+    skin::relative_detail(detail, folders)
 }
 
 /// A typed handle to one of the Scryne panels the dock holds.
@@ -277,8 +279,19 @@ pub enum MoveTarget {
     SplitBelow(SharedString),
 }
 
+/// Where a workspace keeps its state, and the folder named on the command
+/// line.
+pub struct WorkspaceOptions {
+    /// Opened first, for this run only.
+    pub folder: Option<PathBuf>,
+    /// The layout file; `None` neither loads nor saves a layout.
+    pub layout_path: Option<PathBuf>,
+    /// `workspace.json`; `None` neither loads nor saves the folder list.
+    pub folders_path: Option<PathBuf>,
+}
+
 pub struct Workspace {
-    root: PathBuf,
+    folders: Entity<WorkspaceFolders>,
     dock_area: Entity<DockArea>,
     skin: Rc<DockSkin>,
     focus_handle: FocusHandle,
@@ -299,27 +312,50 @@ pub struct Workspace {
     shown_sessions: BTreeSet<u64>,
     /// The "quit with unsaved changes?" prompt, while it is open.
     quit_prompt: Option<Task<()>>,
+    /// The "close folder?" prompts, while one is open.
+    folder_prompt: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
-    /// `root` is the directory the explorer shows and shells start in. The
-    /// layout is restored from [`default_layout_path`] when it matches this
-    /// root, else the default layout is built.
-    pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_layout_path(root, Some(default_layout_path()), window, cx)
+    /// The workspace of the saved folders, with `folder` (from the command
+    /// line) first. The layout is restored from [`default_layout_path`],
+    /// else the default layout is built.
+    pub fn new(folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let options = WorkspaceOptions {
+            folder,
+            layout_path: Some(default_layout_path()),
+            folders_path: Some(crate::paths::folders_file()),
+        };
+        Self::open(options, window, cx)
     }
 
-    /// Like [`Self::new`] with an explicit layout file; `None` neither loads
-    /// nor saves a layout.
+    /// A workspace on `root` alone, saving no folder list; `layout_path`
+    /// `None` neither loads nor saves a layout. For the trial.
     pub fn with_layout_path(
         root: PathBuf,
         layout_path: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let root = root.canonicalize().unwrap_or(root);
-        layout::set_workspace_root(&root, cx);
+        Self::open(WorkspaceOptions { folder: Some(root), layout_path, folders_path: None }, window, cx)
+    }
+
+    pub fn open(options: WorkspaceOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let WorkspaceOptions { folder, layout_path, folders_path } = options;
+        let folder = folder.map(|folder| folder.canonicalize().unwrap_or(folder));
+        let saved = folders_path.as_deref().and_then(FolderList::load);
+        let first_run = saved.is_none();
+        // The config's `folders` seed only a first run.
+        let seed = match first_run && folders_path.is_some() {
+            true => existing_dirs(crate::config::settings(cx).folders.iter().cloned()),
+            false => Vec::new(),
+        };
+        let folders = cx.new(|_| WorkspaceFolders::new(saved, seed, folder, folders_path));
+        if first_run && let Err(err) = folders.read(cx).save() {
+            eprintln!("scryne: could not save the folder list: {err:#}");
+        }
+        WorkspaceFolders::set_global(folders.clone(), cx);
         let (dock_area, skin) = skin::dock_area(window, cx);
         let picker = {
             let workspace = cx.weak_entity();
@@ -338,10 +374,11 @@ impl Workspace {
                 this.prune_attention(cx);
                 cx.notify();
             }),
+            cx.observe(&folders, |_, _, cx| cx.notify()),
         ];
 
         let mut this = Self {
-            root,
+            folders,
             dock_area,
             skin,
             focus_handle: cx.focus_handle(),
@@ -354,6 +391,7 @@ impl Workspace {
             new_terminal_count: 0,
             shown_sessions: BTreeSet::new(),
             quit_prompt: None,
+            folder_prompt: None,
             _subscriptions: subscriptions,
         };
 
@@ -407,8 +445,20 @@ impl Workspace {
         this
     }
 
-    pub fn root(&self) -> &PathBuf {
-        &self.root
+    /// The open folders, in order.
+    pub fn folders(&self, cx: &App) -> Vec<PathBuf> {
+        self.folders.read(cx).open()
+    }
+
+    /// The folder list, for its recent folders and changes.
+    pub fn folder_list(&self) -> &Entity<WorkspaceFolders> {
+        &self.folders
+    }
+
+    /// Where a session starts when nothing says otherwise: the first folder,
+    /// else the home directory.
+    pub fn start_dir(&self, cx: &App) -> PathBuf {
+        layout::start_dir(cx)
     }
 
     pub fn dock_area(&self) -> &Entity<DockArea> {
@@ -673,7 +723,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<FilePanel>> {
-        let path = self.absolute(path.as_ref());
+        let path = self.absolute(path.as_ref(), cx);
         let existing = self.panels(cx).into_iter().find_map(|info| match &info.entity {
             PanelEntity::File(panel) if panel.read(cx).path() == &path => Some((info.key.clone(), panel.clone())),
             _ => None,
@@ -696,8 +746,8 @@ impl Workspace {
         Some(panel)
     }
 
-    fn absolute(&self, path: &Path) -> PathBuf {
-        let path = if path.is_absolute() { path.to_path_buf() } else { self.root.join(path) };
+    fn absolute(&self, path: &Path, cx: &App) -> PathBuf {
+        let path = if path.is_absolute() { path.to_path_buf() } else { self.start_dir(cx).join(path) };
         path.canonicalize().unwrap_or(path)
     }
 
@@ -884,14 +934,14 @@ impl Workspace {
 
     /// The current layout as versioned JSON (see [`LAYOUT_VERSION`]).
     pub fn layout_json(&self, cx: &App) -> String {
-        layout::to_json(&self.root, &self.dock_area.read(cx).dump(cx))
+        layout::to_json(&self.dock_area.read(cx).dump(cx))
     }
 
     /// Replace the layout with one from [`Self::layout_json`]. Panels are
     /// rebuilt through their `restore` constructors; terminals reattach to
     /// their sessions, so no process is restarted.
     pub fn load_layout_json(&mut self, json: &str, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let state = layout::from_json(json, &self.root)?;
+        let state = layout::from_json(json)?;
         self.dock_area.update(cx, |area, cx| {
             area.load(state, window, cx)?;
             for placement in [DockPlacement::Left, DockPlacement::Bottom, DockPlacement::Right] {
@@ -918,7 +968,7 @@ impl Workspace {
     }
 
     fn build_default_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let root = self.root.clone();
+        let root = self.start_dir(cx);
         let shell = |title: &str, watch: &[&str]| ShellSpec {
             title: SharedString::from(title.to_string()),
             cwd: Some(root.clone()),
@@ -930,11 +980,10 @@ impl Workspace {
         let tunnel = self.default_session(shell("tunnel", &["NEEDS_INPUT", "[Pp]assword:"]), cx);
         let logs = self.default_session(shell("logs", &[]), cx);
         let readme = root.join("README.md");
-        let readme = readme
-            .is_file()
+        let readme = (self.folders(cx).contains(&root) && readme.is_file())
             .then(|| FilePanel::open(readme.clone(), window, cx))
             .and_then(|opened| opened.map_err(|err| eprintln!("scryne: cannot open README: {err:#}")).ok());
-        let explorer = ExplorerPanel::new(root.clone(), window, cx);
+        let explorer = ExplorerPanel::new(window, cx);
 
         let terminal = |session: Option<Entity<TerminalSession>>, window: &mut Window, cx: &mut App| {
             session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)))
@@ -1031,9 +1080,10 @@ impl Workspace {
         }
         let panels = self.panels(cx);
         let detached = self.detached_sessions(cx);
-        let root = self.root.clone();
+        let folders = self.folders(cx);
+        let recent = self.folders.read(cx).recent();
         self.picker
-            .update(cx, |picker, cx| picker.open(panels, detached, root, window, cx));
+            .update(cx, |picker, cx| picker.open(panels, detached, folders, recent, window, cx));
     }
 
     fn on_open_file(&mut self, action: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -1062,13 +1112,202 @@ impl Workspace {
         self.new_terminal_count += 1;
         let spec = ShellSpec {
             title: format!("shell {}", self.new_terminal_count + 1).into(),
-            cwd: Some(self.root.clone()),
+            cwd: Some(self.start_dir(cx)),
             ..Default::default()
         };
         if let Err(err) = self.try_new_terminal(spec, DockPlacement::Bottom, window, cx) {
             eprintln!("scryne: cannot start a terminal: {err:#}");
             window.push_notification(format!("Cannot start a terminal: {err}"), cx);
         }
+    }
+
+    fn on_open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_folder_dialog(window, cx);
+    }
+
+    fn on_close_folder(&mut self, action: &CloseFolder, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_folder(&action.path, window, cx);
+    }
+
+    // MARK: Folders
+
+    /// Ask the native picker for folders to add.
+    pub fn open_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(err)) => {
+                    eprintln!("scryne: the folder picker failed: {err:#}");
+                    return;
+                }
+            };
+            _ = this.update_in(cx, |this, window, cx| this.open_chosen_folders(paths, window, cx));
+        })
+        .detach();
+    }
+
+    /// Open the folders chosen in Open folder… or Open recent. One inside an
+    /// open folder is already in the Explorer, so it is revealed there
+    /// instead.
+    fn open_chosen_folders(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let dirs = existing_dirs(paths);
+        let open = self.folders(cx);
+        let inside = dirs.iter().find(|dir| folder_of(dir, &open).is_some_and(|folder| folder != *dir)).cloned();
+        self.add_folders(dirs, cx);
+        let Some(dir) = inside else { return };
+        let explorer = self.panels(cx).into_iter().find(|info| matches!(info.entity, PanelEntity::Explorer(_)));
+        if let Some(PanelInfo { key, entity: PanelEntity::Explorer(explorer), .. }) = explorer {
+            // The Explorer follows the folder list on its next update; take
+            // it now, so the reveal walks the folders just opened.
+            explorer.update(cx, |explorer, cx| {
+                explorer.sync_folders(cx);
+                explorer.reveal(&dir, window, cx);
+            });
+            self.focus_key(&key, window, cx);
+        }
+    }
+
+    /// Add folders after the open ones; paths that are not directories are
+    /// skipped. One inside an open folder is not added; one holding open
+    /// folders takes their place.
+    pub fn add_folders(&mut self, paths: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) {
+        let dirs = existing_dirs(paths);
+        self.folders.update(cx, |folders, cx| folders.add(dirs, cx));
+    }
+
+    /// Open a recent folder again.
+    pub fn reopen_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !path.is_dir() {
+            window.push_notification(format!("{} no longer exists.", path.display()), cx);
+            return;
+        }
+        self.open_chosen_folders(vec![path], window, cx);
+    }
+
+    /// The tabs that belong to `folder`: files in it and terminals started in
+    /// it, but not those of a folder open inside it.
+    fn tabs_in(&self, folder: &Path, cx: &App) -> Vec<PanelInfo> {
+        let open = self.folders(cx);
+        self.panels(cx)
+            .into_iter()
+            .filter(|info| {
+                let path = match &info.entity {
+                    PanelEntity::File(panel) => Some(panel.read(cx).path().clone()),
+                    PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.cwd.clone(),
+                    PanelEntity::Explorer(_) => None,
+                };
+                path.is_some_and(|path| folder_of(&path, &open).is_some_and(|of| of == folder))
+            })
+            .collect()
+    }
+
+    /// Close a folder. With tabs in it, first ask whether to close only the
+    /// folder (the default) or its tabs too.
+    pub fn close_folder(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_prompt.is_some() {
+            return;
+        }
+        let tabs = self.tabs_in(folder, cx);
+        if tabs.is_empty() {
+            self.folders.update(cx, |folders, cx| folders.close(folder, cx));
+            return;
+        }
+        let message = format!("Close {}?", folder_name(folder));
+        let detail = match tabs.len() {
+            1 => "1 tab is open in it. Closing only the folder keeps it open.".to_string(),
+            n => format!("{n} tabs are open in it. Closing only the folder keeps them open."),
+        };
+        let answer = window.prompt(
+            PromptLevel::Info,
+            &message,
+            Some(&detail),
+            &["Close folder only", "Close folder and its tabs", "Cancel"],
+            cx,
+        );
+        let folder = folder.to_path_buf();
+        self.folder_prompt = Some(cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await.ok();
+            _ = this.update_in(cx, |this, window, cx| {
+                this.folder_prompt = None;
+                match choice {
+                    Some(0) => _ = this.folders.update(cx, |folders, cx| folders.close(&folder, cx)),
+                    Some(1) => this.close_folder_and_tabs(folder, window, cx),
+                    _ => {}
+                }
+            });
+        }));
+    }
+
+    /// Close a folder's tabs, then the folder. Unsaved documents and running
+    /// agents among them are named in a warning first.
+    fn close_folder_and_tabs(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.tabs_in(&folder, cx);
+        let folders = self.folders(cx);
+        let mut losses = Vec::new();
+        for info in &tabs {
+            match &info.entity {
+                PanelEntity::File(panel) if panel.read(cx).document().read(cx).is_dirty() => {
+                    let path = display_path(panel.read(cx).path(), &folders);
+                    losses.push(format!("Unsaved changes to {path} are discarded."));
+                }
+                PanelEntity::Terminal(panel) if is_running_agent(panel.read(cx).session().read(cx)) => {
+                    losses.push(format!("The agent in {} is stopped.", info.label));
+                }
+                _ => {}
+            }
+        }
+        if losses.is_empty() {
+            self.close_tabs_and_folder(&folder, window, cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Close the tabs in {}?", folder_name(&folder)),
+            Some(&losses.join("\n")),
+            &["Discard and Close", "Cancel"],
+            cx,
+        );
+        self.folder_prompt = Some(cx.spawn_in(window, async move |this, cx| {
+            let close = answer.await == Ok(0);
+            _ = this.update_in(cx, |this, window, cx| {
+                this.folder_prompt = None;
+                if close {
+                    this.close_tabs_and_folder(&folder, window, cx);
+                }
+            });
+        }));
+    }
+
+    /// Close the tabs in `folder` without asking: files are discarded and
+    /// sessions stopped. Then close the folder.
+    fn close_tabs_and_folder(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        for info in self.tabs_in(folder, cx) {
+            self.dock_area.update(cx, |area, cx| match &info.entity {
+                PanelEntity::Terminal(panel) => area.remove_panel(panel.clone(), window, cx),
+                PanelEntity::File(panel) => area.remove_panel(panel.clone(), window, cx),
+                PanelEntity::Explorer(_) => {}
+            });
+            match &info.entity {
+                PanelEntity::File(panel) => {
+                    let path = panel.read(cx).path().clone();
+                    crate::documents::Documents::global(cx).update(cx, |documents, cx| _ = documents.close(&path, cx));
+                }
+                PanelEntity::Terminal(panel) => {
+                    let id = panel.read(cx).session().read(cx).id;
+                    Sessions::close(id, cx);
+                }
+                PanelEntity::Explorer(_) => {}
+            }
+        }
+        self.folders.update(cx, |folders, cx| folders.close(folder, cx));
+        cx.notify();
     }
 
     fn on_save_layout(&mut self, _: &SaveLayout, window: &mut Window, cx: &mut Context<Self>) {
@@ -1131,11 +1370,8 @@ impl Workspace {
             return true;
         }
         const SHOWN: usize = 12;
-        let mut detail: Vec<String> = dirty
-            .iter()
-            .take(SHOWN)
-            .map(|path| path.strip_prefix(&self.root).unwrap_or(path).display().to_string())
-            .collect();
+        let folders = self.folders(cx);
+        let mut detail: Vec<String> = dirty.iter().take(SHOWN).map(|path| display_path(path, &folders)).collect();
         if dirty.len() > SHOWN {
             detail.push(format!("and {} more", dirty.len() - SHOWN));
         }
@@ -1199,6 +1435,25 @@ fn show_settings_error(err: &ConfigError, outcome: &str, window: &mut Window, cx
     cx.spawn(async move |_| _ = answer.await).detach();
 }
 
+/// The directories among `paths`, canonical, in order.
+fn existing_dirs(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .filter(|path| path.is_dir())
+        .map(|path| path.canonicalize().unwrap_or(path))
+        .collect()
+}
+
+fn folder_name(folder: &Path) -> String {
+    folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string())
+}
+
+/// An agent session counts as running if it was started from an agent
+/// profile and has not exited.
+fn is_running_agent(session: &TerminalSession) -> bool {
+    session.is_alive() && session.spec.profile.as_ref().is_some_and(|profile| profile.profile.agent)
+}
+
 fn first_tab_group(node: &PaneNode) -> Option<NodeId> {
     match node.kind() {
         PaneRef::Tabs { .. } => Some(node.id()),
@@ -1229,6 +1484,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_toggle_explorer))
             .on_action(cx.listener(Self::on_next_attention))
             .on_action(cx.listener(Self::on_new_terminal))
+            .on_action(cx.listener(Self::on_open_folder))
+            .on_action(cx.listener(Self::on_close_folder))
             .on_action(cx.listener(Self::on_save_layout))
             .on_action(cx.listener(Self::on_reset_layout))
             .on_action(cx.listener(Self::on_reload_settings))

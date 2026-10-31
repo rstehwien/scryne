@@ -45,17 +45,22 @@ pub enum PickerTarget {
     Reattach(u64),
     /// Run a workspace command.
     Command(PickerCommand),
+    /// Close this workspace folder.
+    CloseFolder(PathBuf),
+    /// Open this recently closed folder again.
+    ReopenFolder(PathBuf),
 }
 
 /// A workspace command the picker lists after the panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerCommand {
+    OpenFolder,
     ReloadSettings,
     ResetLayout,
 }
 
 impl PickerCommand {
-    pub const ALL: [Self; 2] = [Self::ReloadSettings, Self::ResetLayout];
+    pub const ALL: [Self; 3] = [Self::OpenFolder, Self::ReloadSettings, Self::ResetLayout];
 }
 
 /// One row of the picker.
@@ -75,7 +80,8 @@ pub struct PickerEntry {
 pub struct Picker {
     workspace: WeakEntity<Workspace>,
     state: Entity<CommandState>,
-    root: PathBuf,
+    /// The open folders, for relative paths.
+    folders: Vec<PathBuf>,
     /// Everything the picker can show, snapshotted when it opens.
     all: Vec<PickerEntry>,
     open_paths: Vec<PathBuf>,
@@ -91,7 +97,7 @@ impl Picker {
         Self {
             workspace,
             state: cx.new(|cx| CommandState::new(window, cx)),
-            root: PathBuf::new(),
+            folders: Vec::new(),
             all: Vec::new(),
             open_paths: Vec::new(),
             query: String::new(),
@@ -145,6 +151,15 @@ impl Picker {
             PickerTarget::Command(PickerCommand::ResetLayout) => {
                 workspace.reset_layout(window, cx);
             }
+            PickerTarget::Command(PickerCommand::OpenFolder) => {
+                workspace.open_folder_dialog(window, cx);
+            }
+            PickerTarget::CloseFolder(path) => {
+                workspace.close_folder(&path, window, cx);
+            }
+            PickerTarget::ReopenFolder(path) => {
+                workspace.reopen_folder(path, window, cx);
+            }
         });
     }
 
@@ -155,12 +170,14 @@ impl Picker {
     }
 
     /// Show the picker over `panels`, plus `detached` sessions that no panel
-    /// shows. Called by the workspace.
+    /// shows, then the commands: one to close each of `folders`, and one to
+    /// reopen each of `recent`. Called by the workspace.
     pub fn open(
         &mut self,
         panels: Vec<PanelInfo>,
         detached: Vec<Entity<TerminalSession>>,
-        root: PathBuf,
+        folders: Vec<PathBuf>,
+        recent: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -171,7 +188,7 @@ impl Picker {
                 _ => None,
             })
             .collect();
-        self.all = panels.iter().map(|info| panel_entry(info, &root)).collect();
+        self.all = panels.iter().map(|info| panel_entry(info, &folders)).collect();
         let attention = Attention::global(cx);
         self.all.extend(detached.iter().map(|session| {
             let session = session.read(cx);
@@ -190,7 +207,9 @@ impl Picker {
             }
         }));
         self.all.extend(PickerCommand::ALL.map(command_entry));
-        self.root = root;
+        self.all.extend(folders.iter().map(|folder| folder_entry(PickerTarget::CloseFolder(folder.clone()))));
+        self.all.extend(recent.iter().map(|folder| folder_entry(PickerTarget::ReopenFolder(folder.clone()))));
+        self.folders = folders;
         self.set_query("", window, cx);
 
         let picker = cx.entity();
@@ -239,19 +258,22 @@ impl Picker {
         cx.notify();
     }
 
-    /// "Open <path>" when the query names a file under the root (or an
-    /// absolute file) that no panel shows.
+    /// "Open <path>" when the query names a file in a folder (the first
+    /// folder that has it) or an absolute file that no panel shows.
     fn path_entry(&self, query: &str) -> Option<PickerEntry> {
         if query.is_empty() || query.contains(char::is_whitespace) {
             return None;
         }
-        let path = Path::new(query);
-        let path = if path.is_absolute() { path.to_path_buf() } else { self.root.join(path) };
-        let path = path.canonicalize().ok().filter(|path| path.is_file())?;
+        let query = Path::new(query);
+        let candidates: Vec<PathBuf> = match query.is_absolute() {
+            true => vec![query.to_path_buf()],
+            false => self.folders.iter().map(|folder| folder.join(query)).collect(),
+        };
+        let path = candidates.into_iter().find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))?;
         if self.open_paths.contains(&path) {
             return None;
         }
-        let shown = path.strip_prefix(&self.root).unwrap_or(&path).display().to_string();
+        let shown = crate::workspace::folders::display_path(&path, &self.folders);
         Some(PickerEntry {
             target: PickerTarget::OpenPath(path),
             kind: Some(PanelKind::File),
@@ -272,8 +294,8 @@ impl Picker {
     }
 }
 
-fn panel_entry(info: &PanelInfo, root: &Path) -> PickerEntry {
-    let detail = crate::workspace::relative_to_root(&info.detail, root);
+fn panel_entry(info: &PanelInfo, folders: &[PathBuf]) -> PickerEntry {
+    let detail = crate::workspace::relative_to_folders(&info.detail, folders);
     PickerEntry {
         target: PickerTarget::Panel(info.key.clone()),
         kind: Some(info.kind),
@@ -287,6 +309,7 @@ fn panel_entry(info: &PanelInfo, root: &Path) -> PickerEntry {
 
 fn command_entry(command: PickerCommand) -> PickerEntry {
     let (label, detail) = match command {
+        PickerCommand::OpenFolder => ("Open folder…", "add folders to the workspace"),
         PickerCommand::ReloadSettings => ("Reload settings", "read settings.jsonc again"),
         PickerCommand::ResetLayout => ("Reset layout", "discard the saved layout"),
     };
@@ -296,6 +319,29 @@ fn command_entry(command: PickerCommand) -> PickerEntry {
         label: label.into(),
         detail: detail.into(),
         area: "Command".into(),
+        attention: None,
+        hidden: false,
+    }
+}
+
+/// "Close folder <name>" for an open folder, or the name of a recent one.
+fn folder_entry(target: PickerTarget) -> PickerEntry {
+    let (path, area) = match &target {
+        PickerTarget::CloseFolder(path) => (path, "Folder"),
+        PickerTarget::ReopenFolder(path) => (path, "Recent"),
+        _ => unreachable!("not a folder target"),
+    };
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let label = match &target {
+        PickerTarget::CloseFolder(_) => format!("Close folder {name}"),
+        _ => name,
+    };
+    PickerEntry {
+        label: label.into(),
+        detail: path.display().to_string().into(),
+        target,
+        kind: None,
+        area: area.into(),
         attention: None,
         hidden: false,
     }
@@ -360,6 +406,8 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let icon = match (&entry.target, entry.kind) {
         (PickerTarget::OpenPath(_), _) => IconName::Plus,
+        (PickerTarget::Command(PickerCommand::OpenFolder) | PickerTarget::ReopenFolder(_), _) => IconName::FolderOpen,
+        (PickerTarget::CloseFolder(_), _) => IconName::Folder,
         (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
         (_, Some(PanelKind::Terminal)) if entry.label.as_ref() == "agent" => IconName::Bot,
@@ -497,7 +545,9 @@ impl Render for Picker {
 
 #[cfg(test)]
 mod tests {
-    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, rank};
+    use std::path::PathBuf;
+
+    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, folder_entry, rank};
     use crate::panels::PanelKind;
 
     fn panel(label: &str) -> PickerEntry {
@@ -524,14 +574,24 @@ mod tests {
 
     #[test]
     fn commands_follow_the_panels() {
-        assert_eq!(labels(&all(), ""), ["agent", "shell", "logs", "Reload settings", "Reset layout"]);
+        assert_eq!(labels(&all(), ""), ["agent", "shell", "logs", "Open folder…", "Reload settings", "Reset layout"]);
+    }
+
+    #[test]
+    fn folders_are_closed_and_reopened_by_name() {
+        let mut all = all();
+        all.push(folder_entry(PickerTarget::CloseFolder(PathBuf::from("/w/alpha"))));
+        all.push(folder_entry(PickerTarget::ReopenFolder(PathBuf::from("/w/beta"))));
+        assert_eq!(labels(&all, "close alpha"), ["Close folder alpha"]);
+        assert_eq!(labels(&all, "recent beta"), ["beta"]);
+        assert_eq!(labels(&all, "open folder")[0], "Open folder…");
     }
 
     #[test]
     fn commands_are_found_by_name() {
         assert_eq!(labels(&all(), "reload")[0], "Reload settings");
         assert_eq!(labels(&all(), "reset lay")[0], "Reset layout");
-        assert_eq!(labels(&all(), "command"), ["Reload settings", "Reset layout"]);
+        assert_eq!(labels(&all(), "command"), ["Open folder…", "Reload settings", "Reset layout"]);
     }
 
     #[test]

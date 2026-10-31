@@ -20,6 +20,8 @@
 
 #[path = "trial/files.rs"]
 mod files;
+#[path = "trial/folders.rs"]
+mod folders;
 #[path = "trial/harness.rs"]
 mod harness;
 #[path = "trial/layout.rs"]
@@ -198,6 +200,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     t.section("attention.partial", "attention", terminal::partial_prompt);
     t.section("settings", "settings", settings::reload);
     t.section("profiles", "profiles", profiles::profiles);
+    t.section("folders", "folders", folders::folders);
 
     let rss_end = rss_kb();
     t.check(

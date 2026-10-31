@@ -14,13 +14,13 @@ use std::{
 };
 
 use anyhow::{Context as _, ensure};
-use gpui_kit::component::dock::BasePanel as _;
 use gpui_kit::*;
 use scryne::{
     actions::OpenFile,
     fixture::{self, make_fixture},
     headless::Headless,
     panels::ExplorerPanel,
+    workspace::folders::WorkspaceFolders,
 };
 
 /// Wraps the explorer and records the OpenFile actions that bubble out of it.
@@ -134,21 +134,24 @@ fn main() -> anyhow::Result<()> {
     let opened = Rc::new(RefCell::new(Vec::new()));
     let mut explorer = None;
     let window = h.open(size(px(340.), px(640.)), |window, cx| {
-        let e = ExplorerPanel::new(root.clone(), window, cx);
+        let folders = cx.new(|_| WorkspaceFolders::new(None, Vec::new(), Some(root.clone()), None));
+        WorkspaceFolders::set_global(folders, cx);
+        let e = ExplorerPanel::new(window, cx);
         explorer = Some(e.clone());
         cx.new(|_| Harness { explorer: e, opened: opened.clone() })
     })?;
     let explorer = explorer.context("explorer")?;
     let mut dev = Dev { h, window: window.into(), explorer, shots: 0 };
 
-    // 1. First display lists only the root.
+    // 1. First display lists only the folder.
     dev.idle(Duration::from_secs(2));
     let listings = dev.read(|e| e.listing_count());
     let rows = dev.read(|e| e.visible_row_count());
     println!("first display: {listings} listing(s), {rows} rows");
     ensure!(listings == 1, "expected exactly 1 listing at first display, got {listings}");
-    // 200 repos, docs/, and the .scryne-fixture marker (only .git is hidden).
-    ensure!(rows == fixture::REPO_COUNT + 2, "expected {} top-level rows, got {rows}", fixture::REPO_COUNT + 2);
+    // The folder's own row, then 200 repos, docs/, and the .scryne-fixture
+    // marker (only .git is hidden).
+    ensure!(rows == fixture::REPO_COUNT + 3, "expected {} rows, got {rows}", fixture::REPO_COUNT + 3);
     let explorer = dev.explorer.clone();
     dev.h.update(dev.window, |window, cx| explorer.read(cx).focus_handle(cx).focus(window, cx))?;
     dev.key("down")?;
@@ -279,7 +282,7 @@ fn main() -> anyhow::Result<()> {
     let child = dev.selected();
     ensure!(child.as_ref().is_some_and(|p| p.parent() == Some(java.as_path())), "right should descend: {child:?}");
     dev.key("home")?;
-    ensure!(dev.selected().as_deref() == Some(root.join("docs").as_path()), "home");
+    ensure!(dev.selected().as_deref() == Some(root.as_path()), "home selects the folder");
     dev.key("pagedown")?;
     let pd = dev.read(|e| e.selected_row());
     println!("pagedown -> row {pd:?}");
@@ -295,22 +298,22 @@ fn main() -> anyhow::Result<()> {
     //    double-click on a file opens it.
     let docs = root.join("docs");
     let before = dev.read(|e| e.listing_count());
-    dev.click_row(0, 1)?;
+    dev.click_row(1, 1)?; // row 0 is the folder itself
     dev.idle(Duration::from_secs(2));
     ensure!(dev.read(|e| e.is_expanded(&docs)), "click did not expand docs/");
     ensure!(dev.read(|e| e.listing_count()) == before + 1, "expanding docs/ should list once");
-    dev.click_row(2, 1)?; // row 1 is docs/assets, row 2 docs/code.md
+    dev.click_row(3, 1)?; // row 2 is docs/assets, row 3 docs/code.md
     let clicked = dev.selected();
     ensure!(clicked.as_deref() == Some(docs.join("code.md").as_path()), "single click selects: {clicked:?}");
     ensure!(opened.borrow().len() == 1, "single click must not open");
-    dev.click_row(3, 2)?; // docs/crlf.md
+    dev.click_row(4, 2)?; // docs/crlf.md
     let got = opened.borrow().last().cloned();
     println!("double-click opened {got:?}");
     ensure!(got.as_deref() == Some(docs.join("crlf.md").as_path()), "double-click did not open crlf.md");
     dev.shot("mouse")?;
 
     // 8. Non-UTF-8 names (Linux): the row opens the real path, and a
-    //    non-UTF-8 root still dumps.
+    //    non-UTF-8 folder opens as a top-level node.
     #[cfg(unix)]
     {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
@@ -326,13 +329,18 @@ fn main() -> anyhow::Result<()> {
         println!("non-UTF-8 name opened {got:?}");
         ensure!(got.as_deref() == Some(odd.as_path()), "OpenFile should carry the real non-UTF-8 path");
 
-        let odd_root = root.join(OsStr::from_bytes(b"root-\xff"));
-        std::fs::create_dir(&odd_root)?;
-        let info = dev.h.update(dev.window, |window, cx| {
-            let e = ExplorerPanel::new(odd_root.clone(), window, cx);
-            e.read(cx).dump(cx).info
-        })?;
-        println!("non-UTF-8 root dumps as {info:?}");
+        // Beside the fixture: a folder inside an open one is not opened.
+        let odd_root = root.parent().context("fixture parent")?.join(OsStr::from_bytes(b"folder-\xff"));
+        std::fs::create_dir_all(&odd_root)?;
+        dev.h.update(dev.window, |_, cx| {
+            let folders = WorkspaceFolders::global(cx).context("folders")?;
+            folders.update(cx, |folders, cx| folders.add([odd_root.clone()], cx));
+            anyhow::Ok(())
+        })??;
+        dev.h.settle(dev.window, Duration::from_millis(50));
+        let shown = dev.read(|e| e.folders());
+        println!("non-UTF-8 folder listed: {}", shown.contains(&odd_root));
+        ensure!(shown.contains(&odd_root), "a non-UTF-8 folder should open as a top-level node");
     }
 
     println!("ok: {} listings, {} refreshes, {} watched dirs", dev.read(|e| e.listing_count()), dev.read(|e| e.refresh_count()), dev.read(|e| e.watched_count()));

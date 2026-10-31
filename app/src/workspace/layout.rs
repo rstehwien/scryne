@@ -18,6 +18,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
+use super::folders::WorkspaceFolders;
 use crate::{
     panels::{EXPLORER_PANEL, ExplorerPanel, FILE_PANEL, FilePanel, TERMINAL_PANEL, TerminalPanel},
     sessions::{Sessions, ShellSpec},
@@ -25,38 +26,33 @@ use crate::{
 
 /// Bumped whenever the default layout or the file format changes shape; a
 /// saved layout with another version is ignored in favor of the default.
-pub const LAYOUT_VERSION: usize = 1;
+pub const LAYOUT_VERSION: usize = 2;
 
 /// `$SCRYNE_LAYOUT`, else `layout.json` in the state directory.
 pub fn default_layout_path() -> PathBuf {
     crate::paths::layout_file()
 }
 
-/// What is written to disk: the Kit dock state plus what it does not carry.
+/// What is written to disk: the Kit dock state and the file's version. The
+/// folders are in `workspace.json`, so the layout belongs to no folder.
 #[derive(Serialize, Deserialize)]
 struct LayoutFile {
     version: usize,
-    /// The workspace root the layout was saved for. A layout for another
-    /// root would restore another project's explorer and files.
-    root: PathBuf,
     dock: DockAreaState,
 }
 
-pub(super) fn to_json(root: &Path, dock: &DockAreaState) -> String {
-    let file = LayoutFile { version: LAYOUT_VERSION, root: root.to_path_buf(), dock: dock.clone() };
+pub(super) fn to_json(dock: &DockAreaState) -> String {
+    let file = LayoutFile { version: LAYOUT_VERSION, dock: dock.clone() };
     serde_json::to_string_pretty(&file).unwrap_or_else(|err| {
         eprintln!("scryne: cannot serialize the layout: {err}");
         String::new()
     })
 }
 
-pub(super) fn from_json(json: &str, root: &Path) -> anyhow::Result<DockAreaState> {
+pub(super) fn from_json(json: &str) -> anyhow::Result<DockAreaState> {
     let file: LayoutFile = serde_json::from_str(json).context("parse layout")?;
     if file.version != LAYOUT_VERSION {
         bail!("layout version {} is not {LAYOUT_VERSION}", file.version);
-    }
-    if file.root != root {
-        bail!("layout is for {}, not {}", file.root.display(), root.display());
     }
     if file.dock.version != Some(LAYOUT_VERSION) {
         bail!("dock state version {:?} is not {LAYOUT_VERSION}", file.dock.version);
@@ -71,22 +67,10 @@ pub(super) fn tabs(panels: impl IntoIterator<Item = Arc<dyn BasePanelView>>, cx:
         .fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
 }
 
-/// The root of the workspace being built or restored, for panel factories
-/// (which the registry calls without any workspace at hand).
-struct WorkspaceRoot(PathBuf);
-impl Global for WorkspaceRoot {}
-
-pub(super) fn set_workspace_root(root: &Path, cx: &mut App) {
-    cx.set_global(WorkspaceRoot(root.to_path_buf()));
-    // File panels show paths relative to it (`repo-033/README.md`).
-    // `crate::init` sets up documents before any workspace exists.
-    let documents = crate::documents::Documents::global(cx);
-    documents.update(cx, |documents, _| documents.set_workspace_root(Some(root.to_path_buf())));
-}
-
-/// The current workspace root, if a workspace has been created.
-pub fn workspace_root(cx: &App) -> Option<&Path> {
-    cx.try_global::<WorkspaceRoot>().map(|root| root.0.as_path())
+/// Where a session starts when nothing says otherwise: the first workspace
+/// folder that still exists, else the home directory.
+pub fn start_dir(cx: &App) -> PathBuf {
+    WorkspaceFolders::current(cx).into_iter().find(|folder| folder.is_dir()).unwrap_or_else(crate::paths::home)
 }
 
 fn panel_json(context: &PanelBuildContext) -> serde_json::Value {
@@ -102,11 +86,11 @@ pub(super) fn register_panels(cx: &mut App) {
         // A saved directory that no longer exists (a removed worktree): the
         // PTY ignores a failed chdir, so the shell would start wherever
         // Scryne was launched and the bad path would be saved again. Start
-        // in the workspace root instead.
+        // in the first workspace folder instead.
         let cwd_gone = info.get("cwd").and_then(|v| v.as_str()).is_some_and(|cwd| !Path::new(cwd).is_dir());
         if cwd_gone && let Some(object) = info.as_object_mut() {
-            match workspace_root(cx).and_then(Path::to_str) {
-                Some(root) => object.insert("cwd".into(), root.into()),
+            match start_dir(cx).to_str() {
+                Some(dir) => object.insert("cwd".into(), dir.into()),
                 None => object.remove("cwd"),
             };
         }
@@ -124,7 +108,7 @@ pub(super) fn register_panels(cx: &mut App) {
                 .cwd
                 .clone()
                 .filter(|cwd| cwd.is_dir())
-                .or_else(|| workspace_root(cx).map(Path::to_path_buf)),
+                .or_else(|| Some(start_dir(cx))),
             program: None,
             args: Vec::new(),
             profile: None,
@@ -242,10 +226,9 @@ mod tests {
                                              "shift_enter": "\n", "watch": [{ "pattern": "y/n" }] } } }"#;
         let settings = config::parse(text, Path::new("settings.jsonc"), &|_| None).unwrap();
         let spec = launch::spec_for("a", &settings.profiles["a"], "/w/repo".into());
-        let root = Path::new("/w");
 
-        let json = to_json(root, &dock_with(&spec));
-        let restored = saved_spec(&from_json(&json, root).unwrap());
+        let json = to_json(&dock_with(&spec));
+        let restored = saved_spec(&from_json(&json).unwrap());
 
         assert_eq!(restored.session_id, spec.session_id);
         assert!(restored.agent_session.is_some());
@@ -255,5 +238,14 @@ mod tests {
         assert_eq!(restored.watch, spec.watch);
         // The typed command is not replayed by a restore.
         assert_eq!(restored.command, None);
+    }
+
+    #[test]
+    fn a_layout_of_another_version_is_ignored() {
+        let json = to_json(&dock_with(&ShellSpec::default()));
+        assert!(from_json(&json).is_ok());
+        assert!(!json.contains("\"root\""));
+        let old = json.replacen(&format!("\"version\": {LAYOUT_VERSION}"), "\"version\": 1", 1);
+        assert!(from_json(&old).is_err());
     }
 }

@@ -1,6 +1,9 @@
 //! Explorer tree model: an arena of nodes for the directories listed so far,
 //! and the flattened vector of visible rows the virtual list renders.
 //!
+//! The root is hidden; its children are the workspace folders, the
+//! top-level rows.
+//!
 //! Nothing here touches the file system; listings come in from
 //! [`list_dir`] (run off the UI thread) and are merged with
 //! [`TreeModel::apply_listing`], which keeps the node ids (and so expansion,
@@ -75,7 +78,7 @@ pub struct Node {
     pub name: SharedString,
     pub is_dir: bool,
     pub parent: Option<NodeId>,
-    /// 0 for the root; its children are 1.
+    /// 0 for the hidden root; the folders are 1.
     pub depth: usize,
     /// `None` until the directory has been listed.
     pub children: Option<Vec<NodeId>>,
@@ -102,7 +105,7 @@ pub enum PlaceholderKind {
 }
 
 impl Row {
-    /// Depth for indentation (the root's children are 0).
+    /// Depth for indentation (the folders are 0).
     pub fn indent(&self, model: &TreeModel) -> usize {
         match *self {
             Row::Node(id) => model.node(id).depth.saturating_sub(1),
@@ -119,30 +122,101 @@ pub struct TreeModel {
     rows: Vec<Row>,
 }
 
+impl Default for TreeModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TreeModel {
-    pub fn new(root: PathBuf) -> Self {
-        let name = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| root.display().to_string());
+    /// A model with no folders.
+    pub fn new() -> Self {
         let mut model = Self { nodes: Vec::new(), free: Vec::new(), by_path: HashMap::new(), root: 0, rows: Vec::new() };
-        model.root = model.insert(Node {
-            path: root,
-            name: name.into(),
+        let root = Node {
+            path: PathBuf::new(),
+            name: SharedString::default(),
             is_dir: true,
             parent: None,
             depth: 0,
-            children: None,
+            children: Some(Vec::new()),
             expanded: true,
             loading: false,
             is_repo: false,
             error: None,
-        });
+        };
+        model.nodes.push(Some(root));
         model
     }
 
+    /// The hidden root, parent of the folders.
     pub fn root(&self) -> NodeId {
         self.root
+    }
+
+    /// The folders, in order.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.folder_ids().iter().map(|&id| self.node(id).path.clone()).collect()
+    }
+
+    fn folder_ids(&self) -> &[NodeId] {
+        self.node(self.root).children.as_deref().unwrap_or_default()
+    }
+
+    /// Whether `id` is a folder (a top-level row).
+    pub fn is_folder(&self, id: NodeId) -> bool {
+        self.node(id).parent == Some(self.root)
+    }
+
+    /// The folder `id` is in (`id` itself for a folder).
+    pub fn folder_of(&self, mut id: NodeId) -> Option<NodeId> {
+        while let Some(parent) = self.get(id)?.parent {
+            if parent == self.root {
+                return Some(id);
+            }
+            id = parent;
+        }
+        None
+    }
+
+    /// Make the folders `folders`, in that order. A folder already shown
+    /// keeps its node and subtree; a new one is added expanded and unlisted.
+    /// Returns the new folders' ids and the listed directories removed with
+    /// the folders that went (so their watches can be dropped).
+    pub fn set_folders(&mut self, folders: &[PathBuf]) -> (Vec<NodeId>, Vec<PathBuf>) {
+        let mut old: Vec<NodeId> = self.folder_ids().to_vec();
+        let mut ids = Vec::with_capacity(folders.len());
+        let mut added = Vec::new();
+        for folder in folders {
+            if let Some(ix) = old.iter().position(|&id| self.node(id).path == *folder) {
+                ids.push(old.remove(ix));
+                continue;
+            }
+            let name = folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| folder.display().to_string());
+            let id = self.insert(Node {
+                path: folder.clone(),
+                name: name.into(),
+                is_dir: true,
+                parent: Some(self.root),
+                depth: 1,
+                children: None,
+                expanded: true,
+                loading: false,
+                is_repo: false,
+                error: None,
+            });
+            ids.push(id);
+            added.push(id);
+        }
+        let mut removed = Vec::new();
+        for id in old {
+            self.remove_subtree(id, &mut removed);
+        }
+        let root = self.root;
+        self.node_mut(root).children = Some(ids);
+        (added, removed)
     }
 
     pub fn node(&self, id: NodeId) -> &Node {
@@ -171,14 +245,15 @@ impl TreeModel {
 
     /// Every directory that has been listed (the set to watch and refresh).
     pub fn loaded_dirs(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        let root = self.root;
         self.nodes
             .iter()
             .enumerate()
             .filter_map(|(id, n)| n.as_ref().map(|n| (id, n)))
-            .filter(|(_, n)| n.children.is_some())
+            .filter(move |(id, n)| *id != root && n.children.is_some())
     }
 
-    /// Number of live nodes (listed entries plus the root).
+    /// Number of live nodes (folders and listed entries, plus the root).
     pub fn node_count(&self) -> usize {
         self.nodes.len() - self.free.len()
     }
@@ -268,23 +343,27 @@ impl TreeModel {
         node.error = Some(error.into());
     }
 
-    /// Collapse every directory except the root.
+    /// Collapse every directory below the folders.
     pub fn collapse_all(&mut self) {
         let root = self.root;
-        for (id, node) in self.nodes.iter_mut().enumerate() {
-            if let Some(node) = node
-                && id != root
-            {
+        for node in self.nodes.iter_mut().flatten() {
+            if node.depth > 1 {
                 node.expanded = false;
             }
         }
+        debug_assert!(self.node(root).expanded);
     }
 
     /// Recompute the visible rows from the expansion state.
     pub fn rebuild_rows(&mut self) {
         let mut rows = std::mem::take(&mut self.rows);
         rows.clear();
-        self.push_children(self.root, &mut rows);
+        for &folder in self.folder_ids() {
+            rows.push(Row::Node(folder));
+            if self.node(folder).expanded {
+                self.push_children(folder, &mut rows);
+            }
+        }
         self.rows = rows;
     }
 
@@ -317,6 +396,13 @@ mod tests {
 
     use super::{Entry, Listing, TreeModel, compare_entries};
 
+    /// A model whose one folder is `/r`, and that folder's id.
+    fn model() -> (TreeModel, usize) {
+        let mut m = TreeModel::new();
+        let (added, _) = m.set_folders(&[PathBuf::from("/r")]);
+        (m, added[0])
+    }
+
     fn listing(names: &[(&str, bool)]) -> Listing {
         let mut entries: Vec<_> = names.iter().map(|(n, d)| Entry { name: n.into(), is_dir: *d }).collect();
         entries.sort_by(compare_entries);
@@ -332,28 +418,30 @@ mod tests {
 
     #[test]
     fn merge_keeps_ids_and_subtrees() {
-        let mut m = TreeModel::new("/r".into());
-        m.apply_listing(m.root(), listing(&[("a", true), ("f.txt", false)]));
+        let (mut m, r) = model();
+        m.apply_listing(r, listing(&[("a", true), ("f.txt", false)]));
         let a = m.find(Path::new("/r/a")).unwrap();
         m.node_mut(a).expanded = true;
         m.apply_listing(a, listing(&[("x", false)]));
         m.rebuild_rows();
-        assert_eq!(m.rows().len(), 3);
+        // The folder, a/, a/x, f.txt.
+        assert_eq!(m.rows().len(), 4);
 
         // Rename f.txt -> g.txt, add b/.
-        let removed = m.apply_listing(m.root(), listing(&[("a", true), ("b", true), ("g.txt", false)]));
+        let removed = m.apply_listing(r, listing(&[("a", true), ("b", true), ("g.txt", false)]));
         assert!(removed.is_empty());
         assert_eq!(m.find(Path::new("/r/a")), Some(a));
         assert!(m.find(Path::new("/r/f.txt")).is_none());
         assert!(m.find(Path::new("/r/a/x")).is_some());
         m.rebuild_rows();
-        assert_eq!(m.rows().len(), 4);
+        assert_eq!(m.rows().len(), 5);
 
         // Delete a/ with its loaded subtree.
-        let removed = m.apply_listing(m.root(), listing(&[("b", true), ("g.txt", false)]));
+        let removed = m.apply_listing(r, listing(&[("b", true), ("g.txt", false)]));
         assert_eq!(removed, vec![PathBuf::from("/r/a")]);
         assert!(m.find(Path::new("/r/a/x")).is_none());
-        assert_eq!(m.node_count(), 3);
+        // The root, the folder, b/ and g.txt.
+        assert_eq!(m.node_count(), 4);
     }
 
     #[cfg(unix)]
@@ -363,15 +451,47 @@ mod tests {
         // Two names that differ only in their invalid byte share a lossy name.
         let (a, b) = (OsStr::from_bytes(b"caf\xe9"), OsStr::from_bytes(b"caf\xe8"));
         let entries = [a, b].map(|name| Entry { name: name.to_os_string(), is_dir: false });
-        let mut m = TreeModel::new("/r".into());
-        m.apply_listing(m.root(), Listing { entries: entries.to_vec(), is_repo: false });
+        let (mut m, r) = model();
+        m.apply_listing(r, Listing { entries: entries.to_vec(), is_repo: false });
         let ia = m.find(&Path::new("/r").join(a)).unwrap();
         let ib = m.find(&Path::new("/r").join(b)).unwrap();
         assert_ne!(ia, ib);
         assert_eq!(m.node(ia).name, m.node(ib).name);
         // Re-listing keeps both nodes.
-        m.apply_listing(m.root(), Listing { entries: entries.to_vec(), is_repo: false });
+        m.apply_listing(r, Listing { entries: entries.to_vec(), is_repo: false });
         assert_eq!(m.find(&Path::new("/r").join(a)), Some(ia));
         assert_eq!(m.find(&Path::new("/r").join(b)), Some(ib));
+    }
+
+    #[test]
+    fn folders_are_the_top_level_rows() {
+        let mut m = TreeModel::new();
+        let (added, _) = m.set_folders(&[PathBuf::from("/a"), PathBuf::from("/b")]);
+        let (a, b) = (added[0], added[1]);
+        m.apply_listing(a, listing(&[("d", true), ("f", false)]));
+        let d = m.find(Path::new("/a/d")).unwrap();
+        m.node_mut(d).expanded = true;
+        m.apply_listing(d, listing(&[("x", false)]));
+        m.rebuild_rows();
+        // /a, /a/d, /a/d/x, /a/f, /b (unlisted, so a loading row).
+        assert_eq!(m.rows().len(), 6);
+        assert_eq!(m.rows()[0].indent(&m), 0);
+        assert_eq!(m.rows()[1].indent(&m), 1);
+        assert_eq!(m.folders(), [PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert!(m.is_folder(a) && !m.is_folder(d));
+        assert_eq!(m.folder_of(m.find(Path::new("/a/d/x")).unwrap()), Some(a));
+        assert_eq!(m.loaded_dirs().count(), 2);
+
+        // Reorder, drop /a with its listed subtree, add /c; /b keeps its id.
+        let (added, removed) = m.set_folders(&[PathBuf::from("/c"), PathBuf::from("/b")]);
+        assert_eq!(removed, [PathBuf::from("/a"), PathBuf::from("/a/d")]);
+        assert_eq!(m.find(Path::new("/b")), Some(b));
+        assert_eq!(added.len(), 1);
+        assert_eq!(m.folders(), [PathBuf::from("/c"), PathBuf::from("/b")]);
+        assert!(m.find(Path::new("/a/d/x")).is_none());
+
+        // Collapse all keeps the folders open.
+        m.collapse_all();
+        assert!(m.node(b).expanded);
     }
 }

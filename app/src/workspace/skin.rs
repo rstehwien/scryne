@@ -23,7 +23,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{LAYOUT_VERSION, PanelEntity, layout::workspace_root};
+use super::{
+    LAYOUT_VERSION, PanelEntity,
+    folders::{WorkspaceFolders, display_path, folder_of},
+};
 use crate::{attention::Attention, panels::PanelKind};
 
 const DOCK_AREA_ID: &str = "scryne-main";
@@ -151,7 +154,7 @@ struct TabRow {
 fn tab_rows(group: &TabGroupContext, cx: &App) -> Vec<TabRow> {
     let active = group.active_panel().map(|panel| panel.panel_id(cx));
     let attention = Attention::global(cx).read(cx);
-    let root = workspace_root(cx);
+    let folders = WorkspaceFolders::current(cx);
     group
         .panels()
         .iter()
@@ -167,7 +170,7 @@ fn tab_rows(group: &TabGroupContext, cx: &App) -> Vec<TabRow> {
                 ix,
                 kind,
                 label,
-                detail: relative_detail(&detail, root),
+                detail: relative_detail(&detail, &folders),
                 attention: key.is_some_and(|key| attention.get(&key).is_some()),
                 selected: Some(panel.panel_id(cx)) == active,
             }
@@ -176,14 +179,14 @@ fn tab_rows(group: &TabGroupContext, cx: &App) -> Vec<TabRow> {
 }
 
 /// Show paths under the workspace root relative to it.
-pub(crate) fn relative_detail(detail: &str, root: Option<&std::path::Path>) -> SharedString {
-    if let Some(root) = root
-        && let Ok(rest) = std::path::Path::new(detail).strip_prefix(root)
-        && !rest.as_os_str().is_empty()
-    {
-        return rest.display().to_string().into();
+/// `detail` as the workspace shows a path: relative to its folder (see
+/// [`display_path`]) when it is a path in one, else unchanged.
+pub(crate) fn relative_detail(detail: &str, folders: &[std::path::PathBuf]) -> SharedString {
+    let path = std::path::Path::new(detail);
+    match folder_of(path, folders) {
+        Some(_) => display_path(path, folders).into(),
+        None => detail.to_string().into(),
     }
-    detail.to_string().into()
 }
 
 pub(crate) fn kind_icon(kind: Option<PanelKind>) -> IconName {

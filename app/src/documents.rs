@@ -53,7 +53,6 @@ impl Global for GlobalDocuments {}
 #[derive(Default)]
 pub struct Documents {
     docs: HashMap<PathBuf, Entity<Document>>,
-    workspace_root: Option<PathBuf>,
 }
 
 impl Documents {
@@ -104,16 +103,6 @@ impl Documents {
         let doc = self.docs.remove(&absolute(path));
         cx.notify();
         doc
-    }
-
-    /// Directory the workspace shows, used to make short display paths
-    /// (`repo-033/README.md`). Set by the workspace; optional.
-    pub fn set_workspace_root(&mut self, root: Option<PathBuf>) {
-        self.workspace_root = root;
-    }
-
-    pub fn workspace_root(&self) -> Option<&Path> {
-        self.workspace_root.as_deref()
     }
 
     /// Compare every open document with its file now. File I/O runs on the

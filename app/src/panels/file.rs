@@ -34,6 +34,7 @@ use crate::{
     attention::Attention,
     documents::{Document, DocumentEvent, Documents, SaveConflict},
     platform::{self, primary},
+    workspace::folders::{WorkspaceFolders, display_path, folder_of},
 };
 use git::GitDiff;
 
@@ -731,11 +732,9 @@ impl ScrynePanel for FilePanel {
             .into()
     }
     fn detail(&self, cx: &App) -> SharedString {
-        let documents = Documents::global(cx);
-        if let Some(root) = documents.read(cx).workspace_root()
-            && let Ok(rel) = self.path.strip_prefix(root)
-        {
-            return rel.display().to_string().into();
+        let folders = WorkspaceFolders::current(cx);
+        if folder_of(&self.path, &folders).is_some() {
+            return display_path(&self.path, &folders).into();
         }
         self.repo_relative
             .clone()

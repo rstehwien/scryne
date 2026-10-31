@@ -1,4 +1,6 @@
-//! Explorer panel: a lazy, virtualized file tree over a workspace root.
+//! Explorer panel: a lazy, virtualized file tree over the workspace folders,
+//! one top-level node per folder. It follows the global
+//! [`WorkspaceFolders`]: a folder that closes drops its nodes and watches.
 //!
 //! Why not Kit's `Tree`/`TreeState`: it takes the whole item tree up front,
 //! treats "has children" as "is a folder" (an unlisted directory would need a
@@ -29,10 +31,11 @@ use std::{
 };
 
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable, StyledExt,
+    ActiveTheme, Disableable as _, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
+    menu::{ContextMenuExt as _, PopupMenu},
     scroll::ScrollableElement,
     spinner::Spinner,
     v_flex,
@@ -45,7 +48,11 @@ use self::{
     watch::{Changes, DirWatcher},
 };
 use super::{EXPLORER_PANEL, PanelKind, ScrynePanel};
-use crate::{actions::OpenFile, attention::Attention};
+use crate::{
+    actions::{CloseFolder, OpenFile, OpenFolder},
+    attention::Attention,
+    workspace::folders::{self, WorkspaceFolders},
+};
 
 /// Key context of the explorer; its bindings apply only while it has focus.
 pub const KEY_CONTEXT: &str = "ScryneExplorer";
@@ -98,7 +105,6 @@ pub fn init(cx: &mut App) {
 
 pub struct ExplorerPanel {
     focus: FocusHandle,
-    root: PathBuf,
     model: TreeModel,
     /// The selection, by path: node ids are reused once freed, so an id
     /// alone could silently move to a new entry.
@@ -121,7 +127,9 @@ pub struct ExplorerPanel {
 }
 
 impl ExplorerPanel {
-    pub fn new(root: PathBuf, _window: &mut Window, cx: &mut App) -> Entity<Self> {
+    /// An explorer over the global [`WorkspaceFolders`], with the
+    /// command-line folder selected.
+    pub fn new(_window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let mut tasks = Vec::new();
             let watcher = match DirWatcher::new() {
@@ -134,11 +142,14 @@ impl ExplorerPanel {
                     None
                 }
             };
-            let attention = cx.observe(&Attention::global(cx), |_, _, cx| cx.notify());
+            let mut subscriptions = vec![cx.observe(&Attention::global(cx), |_, _, cx| cx.notify())];
+            let workspace_folders = WorkspaceFolders::global(cx);
+            if let Some(folders) = &workspace_folders {
+                subscriptions.push(cx.observe(folders, |this, _, cx| this.sync_folders(cx)));
+            }
             let mut this = Self {
                 focus: cx.focus_handle(),
-                model: TreeModel::new(root.clone()),
-                root,
+                model: TreeModel::new(),
                 selected: None,
                 scroll: UniformListScrollHandle::new(),
                 listings: 0,
@@ -149,26 +160,59 @@ impl ExplorerPanel {
                 watcher,
                 git: GitState::default(),
                 _tasks: tasks,
-                _subscriptions: vec![attention],
+                _subscriptions: subscriptions,
             };
-            let root_id = this.model.root();
-            this.load_dir(root_id, cx);
+            this.sync_folders(cx);
+            this.selected = workspace_folders.and_then(|folders| folders.read(cx).first().map(Path::to_path_buf));
             this
         })
     }
 
-    /// Rebuild from the JSON written by `dump`. Expansion and selection are
-    /// not persisted: the rebuilt explorer starts with only the root listed.
-    pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
-        let root = PathBuf::from(info.get("root")?.as_str()?);
-        Some(Self::new(root, window, cx))
+    /// Rebuild after a restart. The folders come from `workspace.json`, not
+    /// the layout; expansion and selection are not persisted, so only the
+    /// folders are listed.
+    pub fn restore(_info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
+        Some(Self::new(window, cx))
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
+    /// The folders shown, in order.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.model.folders()
     }
 
-    /// How many directories have been listed for the first time (root included).
+    /// Show the global folders: list new ones, and drop the nodes, watches
+    /// and Git state of those that closed.
+    pub(crate) fn sync_folders(&mut self, cx: &mut Context<Self>) {
+        let folders = WorkspaceFolders::current(cx);
+        let (added, removed) = self.model.set_folders(&folders);
+        self.forget(removed);
+        // A reveal waiting on a listing in a folder that just closed would
+        // otherwise wait for good.
+        if self.pending_reveal.as_ref().is_some_and(|target| folders::folder_of(target, &folders).is_none()) {
+            self.pending_reveal = None;
+        }
+        for id in added {
+            self.load_dir(id, cx);
+        }
+        if self.selected_id().is_none() {
+            self.selected = None;
+        }
+        self.rebuild_rows();
+        cx.notify();
+    }
+
+    /// The folder holding the selection, else the only folder.
+    fn selected_folder(&self) -> Option<PathBuf> {
+        match self.selected_id().and_then(|id| self.model.folder_of(id)) {
+            Some(folder) => Some(self.model.node(folder).path.clone()),
+            None => match self.model.folders().as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// How many directories have been listed for the first time (folders included).
     pub fn listing_count(&self) -> usize {
         self.listings
     }
@@ -267,25 +311,32 @@ impl ExplorerPanel {
     /// per unlisted ancestor), select it, and scroll it into view. Completes
     /// asynchronously when ancestors must be listed first.
     pub fn reveal(&mut self, path: &Path, _window: &mut Window, cx: &mut Context<Self>) {
-        let path = if path.is_absolute() { path.to_path_buf() } else { self.root.join(path) };
-        if !path.starts_with(&self.root) {
-            eprintln!("explorer: {} is outside {}", path.display(), self.root.display());
+        let open = self.model.folders();
+        let path = match (path.is_absolute(), open.first()) {
+            (false, Some(first)) => first.join(path),
+            _ => path.to_path_buf(),
+        };
+        if folders::folder_of(&path, &open).is_none() {
+            eprintln!("explorer: {} is outside the workspace folders", path.display());
             return;
         }
         self.pending_reveal = Some(path);
         self.advance_reveal(cx);
     }
 
-    /// Walk from the root towards the pending reveal target, expanding
-    /// listed ancestors; stops at the first unlisted one and lists it (the
-    /// listing's completion calls back here).
+    /// Walk from the target's folder towards the pending reveal target,
+    /// expanding listed ancestors; stops at the first unlisted one and lists
+    /// it (the listing's completion calls back here).
     fn advance_reveal(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.pending_reveal.clone() else { return };
-        let Ok(rel) = target.strip_prefix(&self.root) else {
+        let open = self.model.folders();
+        let Some((folder, rel)) = folders::folder_of(&target, &open)
+            .and_then(|folder| Some((self.model.find(folder)?, target.strip_prefix(folder).ok()?)))
+        else {
             self.pending_reveal = None;
             return;
         };
-        let mut current = self.model.root();
+        let mut current = folder;
         for component in rel.components() {
             let node = self.model.node(current);
             if !node.is_dir {
@@ -322,9 +373,7 @@ impl ExplorerPanel {
         }
         self.pending_reveal = None;
         self.rebuild_rows();
-        if current != self.model.root() {
-            self.select(current, Some(ScrollStrategy::Center), cx);
-        }
+        self.select(current, Some(ScrollStrategy::Center), cx);
     }
 
     // ---- loading and refreshing ----
@@ -351,8 +400,12 @@ impl ExplorerPanel {
             let listing = listing.await;
             let _ = this.update(cx, |this, cx| {
                 this.in_flight -= 1;
-                // The node may have been removed (its parent re-listed) meanwhile.
-                let Some(id) = this.model.find(&path) else { return };
+                // The node may have been removed (its parent re-listed, or its
+                // folder closed) meanwhile. A reveal waiting on it moves on.
+                let Some(id) = this.model.find(&path) else {
+                    this.advance_reveal(cx);
+                    return;
+                };
                 match listing {
                     Ok(listing) => {
                         let is_repo = listing.is_repo;
@@ -808,17 +861,32 @@ impl ExplorerPanel {
                 this.child(div().text_xs().text_color(s.color(theme)).mr_1().child(s.letter()))
             });
 
+        let pill = pill.when(self.model.is_folder(id), |this| this.font_semibold());
         let path = node.path.clone();
-        row_div
+        let row = row_div
             .cursor_pointer()
             .child(pill)
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.on_row_click(&path, event, window, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.on_row_click(&path, event, window, cx)));
+        if !self.model.is_folder(id) {
+            return row.into_any_element();
+        }
+        let folder = node.path.clone();
+        let focus = self.focus.clone();
+        row.tooltip({
+            let text: SharedString = folder.display().to_string().into();
+            move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+        })
+        .context_menu(move |menu: PopupMenu, _, _| {
+            menu.action_context(focus.clone())
+                .menu("Close folder", Box::new(CloseFolder { path: folder.clone() }))
+                .menu("Open folder…", Box::new(OpenFolder))
+        })
+        .into_any_element()
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let name = self.model.node(self.model.root()).name.to_uppercase();
+        let close = self.selected_folder();
         h_flex()
             .h(px(30.))
             .flex_shrink_0()
@@ -835,7 +903,31 @@ impl ExplorerPanel {
                     .text_size(px(11.))
                     .font_semibold()
                     .text_color(theme.muted_foreground)
-                    .child(name),
+                    .child("FOLDERS"),
+            )
+            .child(
+                Button::new("explorer-open-folder")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::default().path("icons/folder-plus.svg"))
+                    .tooltip("Open folder…")
+                    .on_click(cx.listener(|this, _, window, cx| this.focus.dispatch_action(&OpenFolder, window, cx))),
+            )
+            .child(
+                Button::new("explorer-close-folder")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::default().path("icons/folder-x.svg"))
+                    .tooltip(match &close {
+                        Some(_) => "Close folder",
+                        None => "Close folder (select one first)",
+                    })
+                    .disabled(close.is_none())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(path) = close.clone() {
+                            this.focus.dispatch_action(&CloseFolder { path }, window, cx);
+                        }
+                    })),
             )
             .child(
                 Button::new("explorer-collapse-all")
@@ -852,6 +944,27 @@ impl ExplorerPanel {
                     .icon(IconName::RefreshCw)
                     .tooltip("Refresh")
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
+            )
+    }
+}
+
+impl ExplorerPanel {
+    /// With no folder open: a line of text and the Open folder… button.
+    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .px_4()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child("No folder is open.")
+            .child(
+                Button::new("explorer-empty-open-folder")
+                    .small()
+                    .label("Open folder…")
+                    .on_click(cx.listener(|this, _, window, cx| this.focus.dispatch_action(&OpenFolder, window, cx))),
             )
     }
 }
@@ -886,7 +999,7 @@ const CHEVRONS_DOWN_UP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" 
 
 impl ScrynePanel for ExplorerPanel {
     fn key(&self) -> SharedString {
-        format!("explorer:{}", self.root.display()).into()
+        super::EXPLORER_KEY.into()
     }
     fn kind(&self) -> PanelKind {
         PanelKind::Explorer
@@ -895,7 +1008,11 @@ impl ScrynePanel for ExplorerPanel {
         "Explorer".into()
     }
     fn detail(&self, _cx: &App) -> SharedString {
-        self.root.display().to_string().into()
+        match self.model.folders().as_slice() {
+            [] => "no folder open".into(),
+            [one] => one.display().to_string().into(),
+            many => format!("{} folders", many.len()).into(),
+        }
     }
 }
 
@@ -921,8 +1038,8 @@ impl BasePanel for ExplorerPanel {
 
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        // Lossy: serializing a non-UTF-8 `PathBuf` would fail, and `json!` panics.
-        state.info = PanelInfo::panel(serde_json::json!({ "root": self.root.to_string_lossy() }));
+        // The folders live in `workspace.json`.
+        state.info = PanelInfo::panel(serde_json::json!({}));
         state
     }
 }
@@ -962,7 +1079,8 @@ impl Render for ExplorerPanel {
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .child(self.render_header(cx))
-            .child(
+            .when(self.model.folders().is_empty(), |this| this.child(self.render_empty(cx)))
+            .when(!self.model.folders().is_empty(), |this| this.child(
                 div()
                     .id("explorer-rows")
                     .relative()
@@ -975,6 +1093,6 @@ impl Render for ExplorerPanel {
                             .track_scroll(&self.scroll),
                     )
                     .vertical_scrollbar(&self.scroll),
-            )
+            ))
     }
 }

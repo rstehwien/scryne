@@ -22,6 +22,8 @@ pub use terminal::TerminalPanel;
 pub const TERMINAL_PANEL: &str = "scryne.terminal";
 pub const FILE_PANEL: &str = "scryne.file";
 pub const EXPLORER_PANEL: &str = "scryne.explorer";
+/// The explorer's key: there is one, over every workspace folder.
+pub const EXPLORER_KEY: &str = "explorer";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelKind {
@@ -32,7 +34,7 @@ pub enum PanelKind {
 
 pub trait ScrynePanel {
     /// Stable identity: `terminal:<session id>`, `file:<absolute path>`,
-    /// `explorer:<absolute root>`. Also the attention key.
+    /// `explorer`. Also the attention key.
     fn key(&self) -> SharedString;
     fn kind(&self) -> PanelKind;
     /// Short label, as in the tab (for example `README.md`).

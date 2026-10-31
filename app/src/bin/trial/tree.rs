@@ -47,8 +47,9 @@ pub fn startup(t: &mut Trial) -> anyhow::Result<()> {
     t.check(
         "tree.startup",
         AREA,
-        "First display lists only the fixture root (1 listing), not the 200 repos",
-        Some(listings == 1 && rows == fixture::REPO_COUNT + 2),
+        "First display lists only the fixture folder (1 listing), not the 200 repos",
+        // The folder's own row, then its repos, `docs` and the fixture marker.
+        Some(listings == 1 && rows == fixture::REPO_COUNT + 3),
         json!({"listings": listings, "rows": rows, "idle_ms": ms_opt(idle_ms)}),
     );
     Ok(())
@@ -174,10 +175,10 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
         shot,
     );
 
-    // --- Keyboard: Home, Down, Down, Right.
+    // --- Keyboard: Home, Down, Down, Down, Right.
     t.focus_key(&ekey);
     let before = read(t, &e, |e| e.listing_count());
-    for k in ["home", "down", "down", "right"] {
+    for k in ["home", "down", "down", "down", "right"] {
         t.key(k)?;
         t.settle(20);
     }
@@ -190,7 +191,7 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
     t.check(
         "tree.keyboard",
         AREA,
-        "Home, Down, Down, Right: selection on repo-002, expanded (root rows here start docs/, repo-001, repo-002)",
+        "Home, Down, Down, Down, Right: selection on repo-002, expanded (rows here start the fixture folder, docs/, repo-001, repo-002)",
         Some(sel.as_deref() == Some(repo2.as_path()) && expanded),
         json!({"selected": sel.map(|p| rel(&root, &p)), "expanded": expanded, "listings": listed, "first_row": first_row}),
     );

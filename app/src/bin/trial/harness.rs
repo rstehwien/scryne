@@ -443,3 +443,57 @@ pub fn area(b: Bounds<Pixels>) -> f32 {
 pub fn last_id(e: &ElementSnapshot) -> String {
     e.path().last().map(|id| format!("{id:?}")).unwrap_or_default()
 }
+
+/// A prompt the workspace raised, recorded instead of drawn.
+pub struct RecordedPrompt {
+    pub message: String,
+    pub detail: String,
+    pub answers: Vec<String>,
+    focus: FocusHandle,
+}
+
+impl Render for RecordedPrompt {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.focus)
+    }
+}
+
+impl EventEmitter<PromptResponse> for RecordedPrompt {}
+
+impl Focusable for RecordedPrompt {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// Record every prompt into `prompts` instead of drawing it, until
+/// [`stop_prompt_recording`].
+pub fn record_prompts(t: &mut Trial, prompts: Rc<RefCell<Vec<Entity<RecordedPrompt>>>>) {
+    t.app(move |_, cx| {
+        cx.set_prompt_builder(move |_, message, detail, answers, handle, window, cx| {
+            let view = cx.new(|cx| RecordedPrompt {
+                message: message.to_string(),
+                detail: detail.unwrap_or_default().to_string(),
+                answers: answers.iter().map(|answer| answer.label().to_string()).collect(),
+                focus: cx.focus_handle(),
+            });
+            prompts.borrow_mut().push(view.clone());
+            handle.with_view(view, window, cx)
+        });
+    });
+}
+
+/// Answer every recorded prompt not answered yet with answer `ix`.
+pub fn answer_prompts(t: &mut Trial, prompts: &Rc<RefCell<Vec<Entity<RecordedPrompt>>>>, ix: usize) {
+    let views: Vec<_> = prompts.borrow_mut().drain(..).collect();
+    t.app(|_, cx| {
+        for view in views {
+            view.update(cx, |_, cx| cx.emit(PromptResponse(ix)));
+        }
+    });
+}
+
+/// Draw prompts again.
+pub fn stop_prompt_recording(t: &mut Trial) {
+    t.app(|_, cx| cx.reset_prompt_builder());
+}
