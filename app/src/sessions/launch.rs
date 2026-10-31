@@ -285,11 +285,12 @@ mod tests {
     #[test]
     fn the_scrub_list_applies_only_inside_claude_code() {
         let defaults = config::Settings::default().scrub_parent_agent_env;
-        assert_eq!(defaults, ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]);
+        assert_eq!(defaults, config::DEFAULT_SCRUB);
         assert_eq!(to_scrub(&defaults, |_| true), defaults);
         assert!(to_scrub(&defaults, |name| name == "CLAUDE_CODE_ENTRYPOINT").is_empty());
         // Only the variables that are set.
-        assert_eq!(to_scrub(&defaults, |name| name != "CLAUDE_CODE_ENTRYPOINT"), ["CLAUDECODE", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]);
+        let set = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"];
+        assert_eq!(to_scrub(&defaults, |name| set.contains(&name)), set);
         let own = profiles(r#"{ "scrub_parent_agent_env": ["CLAUDECODE", "MY_VAR"] }"#).scrub_parent_agent_env;
         assert_eq!(to_scrub(&own, |_| true), ["CLAUDECODE", "MY_VAR"]);
         assert!(to_scrub(&[], |_| true).is_empty());

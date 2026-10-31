@@ -7,5 +7,8 @@
 /trial-output/
 /layout.json
 
+# Python bytecode from scripts/
+__pycache__/
+
 # rustfmt backups
 **/*.rs.bk

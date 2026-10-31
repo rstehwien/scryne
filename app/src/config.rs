@@ -44,6 +44,48 @@ pub struct Settings {
     pub scrub_parent_agent_env: Vec<String>,
 }
 
+/// What a Claude Code session or its host app exports to its children: the
+/// session's identity, the host's login and its SDK switches. Inherited,
+/// `CLAUDE_CODE_CHILD_SESSION` turns off transcript saving, so `--resume`
+/// finds nothing, and `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` turns off OSC 7501.
+/// Settings an owner may set themselves stay: `CLAUDE_EFFORT`, `ANTHROPIC_*`
+/// and `MCP_*`.
+pub const DEFAULT_SCRUB: [&str; 30] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    // The parent session and its host.
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_HOST_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_PID",
+    "CLAUDE_CODE_DESKTOP_APP_VERSION",
+    "CLAUDE_AGENT_SDK_VERSION",
+    // The host's login.
+    "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_ORGANIZATION_UUID",
+    "CLAUDE_CODE_USER_EMAIL",
+    "CLAUDE_CODE_OAUTH_SCOPES",
+    "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
+    // The host's SDK switches.
+    "CLAUDE_AGENT_SDK_MCP_NO_PREFIX",
+    "CLAUDE_CODE_TERMINAL_MCP_TOOLS",
+    "CLAUDE_CODE_REPORT_FINDINGS",
+    "CLAUDE_CODE_DISABLE_CRON",
+    "CLAUDE_CODE_SIMPLE",
+    "CLAUDE_CODE_EAGER_FLUSH",
+    "CLAUDE_CODE_EMIT_STARTUP_TIMING",
+    "CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES",
+    "CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL",
+    "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
+    "CLAUDE_PREVIEW_CLASSIFIER_FLOOR",
+];
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -53,9 +95,7 @@ impl Default for Settings {
             default_profile: None,
             profiles: IndexMap::new(),
             terminal: TerminalSettings::default(),
-            scrub_parent_agent_env: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]
-                .map(String::from)
-                .to_vec(),
+            scrub_parent_agent_env: DEFAULT_SCRUB.map(String::from).to_vec(),
         }
     }
 }
@@ -638,7 +678,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        Area, Config, ConfigError, Position, ProfileKind, Restore, Settings, expand, locate, parse, placeholders,
+        Area, Config, ConfigError, DEFAULT_SCRUB, Position, ProfileKind, Restore, Settings, expand, locate, parse, placeholders,
     };
 
     fn vars(name: &str) -> Option<String> {
@@ -679,10 +719,17 @@ mod tests {
         assert_eq!(s.version, 1);
         assert!(s.profiles.is_empty());
         assert_eq!(s.terminal.shift_enter, "\x1b\r");
-        assert_eq!(
-            s.scrub_parent_agent_env,
-            ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]
-        );
+        assert_eq!(s.scrub_parent_agent_env, DEFAULT_SCRUB);
+    }
+
+    #[test]
+    fn the_default_scrub_list_keeps_the_owners_own_settings() {
+        for name in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "CLAUDE_CODE_CHILD_SESSION"] {
+            assert!(DEFAULT_SCRUB.contains(&name), "{name}");
+        }
+        for name in ["CLAUDE_EFFORT", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "MCP_TIMEOUT"] {
+            assert!(!DEFAULT_SCRUB.contains(&name), "{name}");
+        }
     }
 
     #[test]

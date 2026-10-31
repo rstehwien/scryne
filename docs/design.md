@@ -147,7 +147,7 @@ The vocabulary is OSC 7501's plus Scryne's own states.
 | `exited` | The PTY child exited | `TermEvent::ChildExit` [read] | restart or close | code 0: unread until seen. Non-zero or signal: **red**, except SIGINT, SIGTERM or SIGHUP after the owner typed in the panel (Ctrl+C), which count as a normal exit |
 
 - **`idle` after `working` as done** covers agents that never send `done`. Which one Claude Code sends at the end of a turn has not been observed; only its idle handshake has [ran].
-- **"The agent exited back to the shell"** is the shell's command-end report for the command that ran the agent (OSC 3008 `end=` on Ubuntu, OSC 133 `D` from Scryne's shell integration on macOS), or 7501 `state=clear` (Codex sends it [read in Codex source, per research]). The session returns to `unknown`, not `exited`, because the shell is alive. This needs agents launched inside a shell (section 3).
+- **"The agent exited back to the shell"** is the shell's command-end report for the command that ran the agent (OSC 3008 `end=` on Ubuntu, OSC 133 `D` from Scryne's shell integration on macOS), or 7501 `state=clear` (Claude sends it on `/exit` [ran]; Codex per its source [read, per research]). The session returns to `unknown`, not `exited`, because the shell is alive. This needs agents launched inside a shell (section 3).
 - **BEL and OSC 9/777/99 are notifications, not states.** They set unread and a message. If the session is still `unknown`, they set `done (inferred)`. `OSC 9;4;…` is progress.
 
 ### Signal precedence
@@ -229,7 +229,7 @@ All bindings are configurable. Ctrl+Shift chords work everywhere, including insi
 
 ### Agents in scope
 
-The owner uses **Claude Code, Codex, Copilot, pi and Antigravity**. By the owner's account, all except Copilot support OSC 7501, and the owner thinks Copilot can be used through pi. Only Claude Code (2.1.314) and Codex (0.147.0) are installed on the home machine [ran: `command -v`], so everything below about Copilot, pi and Antigravity is [unverified] until Phase 0 runs each one's `--help` on the work Mac. Antigravity's terminal command is `agy` (owner's answer).
+The owner uses **Claude Code, Codex, Copilot, pi and Antigravity**. By the owner's account, all except Copilot support OSC 7501, and the owner thinks Copilot can be used through pi. Only Claude Code (2.1.314) and Codex (0.166.0) are installed on the home machine [ran: `command -v`], so everything below about Copilot, pi and Antigravity is [unverified] until Phase 0 runs each one's `--help` on the work Mac. Antigravity's terminal command is `agy` (owner's answer).
 
 **Native CLIs, the harness's own login.** Scryne runs each agent's separately installed native CLI in a terminal and adds only small attention adapters (OSC 7501, hooks). Authentication is the harness's responsibility; Scryne never logs in on an agent's behalf. A configured subscription-based profile must never silently turn into an API-billed profile.
 
@@ -297,7 +297,7 @@ Ubuntu's bash reports cwd and command boundaries by itself through OSC 3008 (Lay
 
 - Add `SCRYNE_SESSION_ID=<uuid>`, `TERM_PROGRAM_VERSION` and `SCRYNE_PROTOCOL=1` through `tty::Options.env`.
 - Removal cannot go through alacritty, so scrub Scryne's own environment first thing in `main`, before any thread starts (`std::env::remove_var` is `unsafe` in edition 2024, which the crate uses [read]).
-- Scrub only when Scryne was started with `CLAUDECODE` set, that is, from a Claude Code terminal. Strip a named list, never a wildcard, which would also strip settings the owner sets on purpose. Minimum: `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` (the last turns off Claude's status reporting [ran]). A Claude Code session here exports about 30 `CLAUDE_*` names, including its own session id [ran: `env`]; which of these affect a child Claude is [unverified], so Phase 0 checks and extends the list.
+- Scrub only when Scryne was started with `CLAUDECODE` set, that is, from a Claude Code terminal. Strip a named list, never a wildcard, which would also strip settings the owner sets on purpose. Minimum: `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` (the last turns off Claude's status reporting [ran]). A Claude Code session here exports about 30 `CLAUDE_*` names, including its own session id [ran: `env`]. Inherited, `CLAUDE_CODE_CHILD_SESSION` turns off the child's transcript saving, so `--resume` would find nothing [ran: Phase 0 probe]. The default list (`config::DEFAULT_SCRUB`) is the 30 names the session or its desktop host sets: its identity, its login and its SDK switches. With them gone the child starts cleanly and reports over 7501 [ran]. Settings an owner may set, such as `CLAUDE_EFFORT`, `ANTHROPIC_*` and `MCP_*`, stay.
 - Never fake `TERM_PROGRAM=ghostty` (as cmux does) or `VTE_VERSION`.
 
 **Shift+Enter** sends CR today [read: `keys.rs`], so multi-line prompts do not work. Add a per-profile `shift_enter` byte sequence, defaulting to `ESC CR`, which many TUIs read as Alt+Enter [unverified]. Zed sends LF [read in research]. Phase 0 tests both with Claude and Codex.
@@ -317,8 +317,8 @@ Ubuntu's bash reports cwd and command boundaries by itself through OSC 3008 (Lay
 
 **Coverage with no setup:**
 
-- Claude Code 2.1.295 or newer [docs]. 2.1.314 is installed, and its handshake was observed [ran]. **Its `working`, `blocked` and `done` reports have not been observed**, because no prompt was submitted. Before Phase 1a, spend one cheap prompt in the existing `ptyprobe.py` that triggers a permission request, record what Claude emits, and plan 1a from that. If `blocked` does not arrive, the most important state waits for hooks.
-- Codex releases with `terminal_program_status.rs` (commits 2026-10-09 to 10-28; v0.166.0 is likely the first release [unverified]). **The installed 0.147.0 predates it** [ran]. Upgrade Codex rather than relying on BEL.
+- Claude Code 2.1.295 or newer [docs]. 2.1.314, in `ptyprobe.py` on Linux [ran: Phase 0 probe]: it sends `7501;?` within 0.6 s and reports `idle` right after the reply; a prompt gives `working` (a `msg` follows a few seconds in), a completed turn `done`, and a permission request `state=blocked:…:kind=permission` with `msg` "approve Bash: …" 3.5 s after the prompt. Denying with Esc goes straight to `idle`, with no `done`. `/exit`, and "No, exit" in the trust dialog, send `clear`. Claude also sends XTVERSION (`CSI > 0 q`), which may go unanswered.
+- Codex 0.166.0 [ran: Phase 0 probe] reports without asking: no `7501;?` query. It reports `idle`, then `working` and `idle` again within 2 s of starting, before any prompt, so an "inferred done" from `idle` after `working` must not fire then. A prompt gives `working` then `done`. Its `blocked` was not seen: with a Codex app-server daemon running, the commands ran without asking, even under `-s read-only -a on-request`.
 - pi and Antigravity: the owner reports 7501 support [unverified here]. Copilot: no 7501, so BEL, patterns and later hooks, or run it through pi.
 - The PTY is the transport, so this should also work over SSH and in containers such as devbox [unverified for devbox].
 - **Not inside tmux.** Claude Code inside tmux asks tmux, not the outer terminal [docs]. The owner chose warn-and-resume over keeping agents alive, so tmux is not planned.
@@ -683,7 +683,8 @@ The owner is "good with declarative json config". **Recommendation: JSONC now**,
   },
   "terminal": { "shift_enter": "\u001b\r", "shell_integration": true },
   "markdown": { "comment_labels": ["Decision", "Question", "TODO", "Note"] },
-  "scrub_parent_agent_env": ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE"],
+  // Omitted: the default is config::DEFAULT_SCRUB. A list here replaces it.
+  // "scrub_parent_agent_env": ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"],
   "attention": { "mark_read_on": "focus", "read_delay_ms": 1000, "dedupe_seconds": 30,
                  "desktop": ["needs", "error"], "sound": null },
   "inbox": { "fold_shells_above": 8 },
@@ -739,7 +740,7 @@ External-command hooks come in Phase 3g; configuration as code is not planned.
 | Environment scrub at the top of `main`; per-profile `shift_enter` | `src/main.rs`; `src/panels/terminal/keys.rs` |
 | **macOS build:** keep `primary!` for built-in bindings, load config keys with `KeyBinding::load`; a minimal `.app` bundle with a `CFBundleIdentifier` (cargo-bundle or a small script), since notifications are off outside a bundle and the Dock launch test needs one; `scripts/mac-check.sh` for the owner's pull on the Mac (notifications, the native folder picker, key chords) | `src/workspace/mod.rs::init`; `Cargo.toml`; new `scripts/mac-check.sh` |
 | Enable tree-sitter for the owner's languages (Java, TypeScript, Python, YAML and others gpui-kit offers; it has no JSON grammar [read in review]). Measure build time | `Cargo.toml` |
-| Probe: one Claude prompt that triggers a permission request in `ptyprobe.py`; record the 7501 reports. On the work Mac, record `--help` for Codex, Copilot, pi, `agy` and `devbox` (does `agy` take a conversation id at launch?); run `devbox claude` under `ptyprobe.py` and check that the 7501 handshake and reports arrive; fill in section 3's resume table and the starter-file templates | scratch, not shipped |
+| Probe: one Claude prompt that triggers a permission request in `ptyprobe.py`; record the 7501 reports. On the work Mac, record `--help` for Codex, Copilot, pi, `agy` and `devbox` (does `agy` take a conversation id at launch?); run `devbox claude` under `ptyprobe.py` and check that the 7501 handshake and reports arrive; fill in section 3's resume table and the starter-file templates | `app/scripts/ptyprobe.py`; the work-Mac runs are owner checks |
 
 **Acceptance:**
 

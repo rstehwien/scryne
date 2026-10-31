@@ -62,7 +62,7 @@ Every kind also accepts `icon`, `label`, `color`, `area` (`center`, `bottom`, `l
 
 1. Each session has a UUID v4, persisted in the layout.
 2. The child's environment gains `SCRYNE_SESSION_ID`, `SCRYNE_PROTOCOL=1`, `TERM_PROGRAM=scryne` and `TERM_PROGRAM_VERSION`.
-3. When `CLAUDECODE` is set at startup, `main` removes each variable named in `scrub_parent_agent_env` before any thread starts. The default list is `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`.
+3. When `CLAUDECODE` is set at startup, `main` removes each variable named in `scrub_parent_agent_env` before any thread starts. The default list is `config::DEFAULT_SCRUB`: what a Claude Code session or its host app exports to its children, including `CLAUDE_CODE_CHILD_SESSION`, and no owner setting such as `CLAUDE_EFFORT`.
 4. Shift+Enter sends the profile's `shift_enter`. Without one, it sends `terminal.shift_enter`, which defaults to `ESC CR`.
 
 ### R5 macOS and languages

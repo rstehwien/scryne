@@ -194,7 +194,7 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 | `src/picker.rs`, `src/attention.rs`, `src/theme.rs` | Panel picker, attention store, Scryne themes (`assets/themes/scryne.json`). |
 | `src/fixture.rs`, `src/bin/make-fixture.rs` | Fixture generator. |
 | `src/platform/` | What differs between operating systems: login shell, process id, signals, raw paths, `primary!` chords, window options. |
-| `scripts/` | `bundle-mac.sh` and `mac-check.sh`, for the owner's Mac. |
+| `scripts/` | `bundle-mac.sh` and `mac-check.sh`, for the owner's Mac; `ptyprobe.py`, which runs an agent in a PTY and prints its OSC 7501 reports (`--help`). |
 | `src/headless.rs`, `src/bin/trial*` | Headless rendering helper (feature `trial`) and the automated trial. |
 | `examples/dev_*.rs` | Per-module headless checks used while building. |
 

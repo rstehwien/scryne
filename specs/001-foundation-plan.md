@@ -1,7 +1,6 @@
 # Plan 001-foundation
 
 ## Gaps
-- `ptyprobe.py` was a scratch script and is not in the repository; Phase 05 writes it.
 - `LayoutFile` stores one `root` (`prototypes/gpui-trial/src/workspace/layout.rs:41`); spec 002 removes it, so Phase 03 adds session fields without touching root keying.
 - The trial finds its `agent`, `tunnel` and `logs` panels by label in the default layout (`app/src/bin/trial/layout.rs:23`). R1.3's trial-built panels are the first task of 002 Phase 02, before that layout changes.
 
@@ -104,17 +103,34 @@ Goal: the owner can build and check the app on a Mac (spec R5.1–R5.3, R5.5).
 
 ## Phase 05 - Probe
 
-Goal: record what Claude reports over OSC 7501 on Linux (spec R5.4).
+Goal: record what Claude reports over OSC 7501 on Linux (spec R5.4), and settle the default scrub list (R4.3).
 
 ### Tasks
-- [ ] Write `scripts/ptyprobe.py`.
-- [ ] Run one Claude prompt that triggers a permission request.
-- [ ] Record the reports in Notes.
+- [x] Write `scripts/ptyprobe.py`.
+- [x] Run one Claude prompt that triggers a permission request.
+- [x] Record the reports in Notes.
+- [x] Check which inherited Claude Code variables affect a child Claude; extend the scrub list.
 
 ### Acceptance criteria
 - Notes list the observed states, or explain why the probe was blocked.
 
 ### Notes
+- Run as `ptyprobe.py --step 'REGEX=>TEXT' -- claude --permission-mode default` from a trusted scratch folder, under `env -i HOME USER LOGNAME SHELL PATH LANG`.
+- Claude Code 2.1.314, one `touch` prompt [ran]:
+
+| +s | Report |
+|---|---|
+| 0.46 | query answered |
+| 0.53 | `state=idle:app=claude-code` |
+| 6.63 | `state=working` (prompt sent at 6.58) |
+| 10.13 | `state=blocked`, `kind=permission`, `msg` "approve Bash: touch probe-made.txt" |
+| 10.21 | `state=idle` (Esc typed at 10.13; no `done`) |
+
+- Codex 0.166.0 [ran]: no `7501;?` query; `idle`, `working`, `idle` within 1.8 s of starting, unprompted; a prompt gives `working` → `done`. `blocked` not seen: its app-server daemon ran `touch` unasked, even under `-s read-only -a on-request`.
+- A completed turn: `working`, then `working` with a `msg`, then `done`. `/exit` and the trust dialog's "No, exit" send `clear`. XTVERSION (`CSI > 0 q`) goes unanswered without harm.
+- Scrub: with only the three old defaults removed, a child of this desktop session warned "Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker", breaking `--resume`. Of the 34 `CLAUDE_*`, `ANTHROPIC_*` and `MCP_*` names exported, `config::DEFAULT_SCRUB` removes the 30 the session or host sets; the child then starts cleanly. Kept: `CLAUDE_EFFORT`, `ANTHROPIC_BASE_URL` and two `MCP_*` tunables.
+- For Phase 1a: needs-permission needs no hooks; Codex's startup `working`→`idle` is no inferred `done`.
+- Evidence, from `app/`: `cargo build` clean; `cargo test --lib` 88 passed; the trial 66 passed, 3 failed (the expected three), 0 blocked of 69, identical in both runs (137.5 s, 136.8 s).
 
 ## Owner verification (not AI gates)
 - [ ] An hour of real work with Claude and Codex: paste, multi-line paste, Shift+Enter (`ESC CR` against LF), Ctrl+C, the mouse and resizing.
