@@ -23,10 +23,12 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
     let before_panels = t.panels();
     let before = structure(&before_panels);
     let mut pids_before = BTreeMap::new();
+    let mut ids_before = BTreeMap::new();
     for p in &before_panels {
         if let PanelEntity::Terminal(panel) = &p.entity {
             let s = t.h.cx.read_entity(panel, |p, _| p.session().clone());
             pids_before.insert(p.key.to_string(), t.sess_info(&s).1);
+            ids_before.insert(p.key.to_string(), t.h.cx.read_entity(&s, |s, _| s.spec.session_id.to_string()));
         }
     }
     let doc_key = t.shared.doc_key.clone();
@@ -51,12 +53,14 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
     let after = structure(&after_panels);
     let mut terms = Vec::new();
     let mut all_new = !pids_before.is_empty();
+    let mut ids_after = BTreeMap::new();
     for p in &after_panels {
         if let PanelEntity::Terminal(panel) = &p.entity {
-            let (pid, alive) = h.cx.read_entity(panel, |p, cx| {
+            let (pid, alive, id) = h.cx.read_entity(panel, |p, cx| {
                 let s = p.session().read(cx);
-                (s.pid(), s.is_alive())
+                (s.pid(), s.is_alive(), s.spec.session_id.to_string())
             });
+            ids_after.insert(p.key.to_string(), id);
             let old = pids_before.get(p.key.as_ref()).cloned().flatten();
             let new_proc = pid.is_some() && pid != old && alive;
             all_new &= new_proc;
@@ -93,6 +97,13 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         "After restart every terminal is a NEW process (persisted tab != persisted process)",
         Some(all_new),
         json!({"terminals": terms}),
+    );
+    t.check(
+        "restore.restart-session-ids",
+        "restore",
+        "After restart every terminal keeps its session UUID (SCRYNE_SESSION_ID), persisted in the layout",
+        Some(!ids_before.is_empty() && ids_before == ids_after),
+        json!({"before": ids_before, "after": ids_after}),
     );
     let kept = doc_text.starts_with(MARK_DOC);
     t.check(

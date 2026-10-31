@@ -402,6 +402,7 @@ pub fn bash_norc(title: &str, cwd: &Path, prompt: Option<&str>, watch: &[&str]) 
         cwd: Some(cwd.to_path_buf()),
         env,
         watch: watch.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
     }
 }
 

@@ -27,7 +27,7 @@ use gpui_kit::*;
 
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
 use crate::attention::{Attention, AttentionKind};
-use crate::sessions::{Sessions, ShellSpec, TerminalSession};
+use crate::sessions::{Sessions, ShellSpec, TerminalSession, launch};
 use element::{GridLayout, TerminalElement};
 pub use palette::Palette as TerminalPalette;
 
@@ -140,22 +140,7 @@ impl TerminalPanel {
         if let Some(session) = Sessions::global(cx).read(cx).get(id) {
             return Some(Self::new(session, window, cx));
         }
-        let str_field = |name: &str| info.get(name).and_then(|v| v.as_str()).map(str::to_string);
-        let list = |name: &str| -> Vec<String> {
-            info.get(name)
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
-                .unwrap_or_default()
-        };
-        let spec = ShellSpec {
-            title: str_field("title").unwrap_or_default().into(),
-            program: str_field("program"),
-            args: list("args"),
-            cwd: str_field("cwd").map(Into::into),
-            env: Vec::new(),
-            watch: list("watch"),
-        };
-        match Sessions::spawn_as(id, spec, cx) {
+        match Sessions::spawn_as(id, ShellSpec::from_layout(info), cx) {
             Ok(session) => Some(Self::new(session, window, cx)),
             Err(err) => {
                 eprintln!("scryne: cannot restore terminal {id}: {err:#}");
@@ -206,8 +191,11 @@ impl TerminalPanel {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let mode = self.session.read(cx).mode();
-        if let Some(bytes) = keys::to_esc(&event.keystroke, mode) {
+        let session = self.session.read(cx);
+        let mode = session.mode();
+        let settings = crate::config::settings(cx);
+        let shift_enter = launch::shift_enter(session.spec.profile.as_ref(), &settings.terminal.shift_enter);
+        if let Some(bytes) = keys::to_esc(&event.keystroke, mode, shift_enter.as_bytes()) {
             cx.stop_propagation();
             self.write(&bytes, cx);
         }
@@ -440,16 +428,12 @@ impl BasePanel for TerminalPanel {
 
     fn dump(&self, cx: &App) -> PanelState {
         let session = self.session.read(cx);
-        let spec = &session.spec;
+        let mut info = session.spec.to_layout();
+        if let Some(object) = info.as_object_mut() {
+            object.insert("session".into(), session.id.into());
+        }
         let mut state = PanelState::new(self.panel_name());
-        state.info = PanelInfo::panel(serde_json::json!({
-            "session": session.id,
-            "title": spec.title,
-            "program": spec.program,
-            "args": spec.args,
-            "cwd": spec.cwd,
-            "watch": spec.watch,
-        }));
+        state.info = PanelInfo::panel(info);
         state
     }
 }

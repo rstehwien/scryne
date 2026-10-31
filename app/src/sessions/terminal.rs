@@ -17,7 +17,7 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::{
@@ -32,7 +32,9 @@ use alacritty_terminal::{
 };
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
+use uuid::Uuid;
 
+use super::launch::{self, SessionProfile};
 use crate::attention::{Attention, AttentionKind};
 use crate::panels::terminal::TerminalPalette;
 
@@ -46,26 +48,97 @@ const MIN_COLS: u16 = 8;
 const MIN_ROWS: u16 = 2;
 
 /// How to start a terminal session.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ShellSpec {
+    /// The session's identity, kept across restarts in the layout and given
+    /// to the child as `SCRYNE_SESSION_ID`. A new spec gets a fresh one.
+    pub session_id: Uuid,
     pub title: SharedString,
     /// `None` uses the user's login shell (`$SHELL`, falling back to `/bin/sh`;
     /// PowerShell on Windows).
     pub program: Option<String>,
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
+    /// Extra environment variables. The session's own (see
+    /// [`launch::session_env`]) are set after these and win.
     pub env: Vec<(String, String)>,
     /// Regex patterns matched against output lines; a match raises
     /// `AttentionKind::NeedsInput` for this session. Lines are tested when
     /// complete and, for prompts that end without a newline, whenever output
     /// pauses (see `LineWatcher`).
     pub watch: Vec<String>,
+    /// The profile the session started from, if any.
+    pub profile: Option<SessionProfile>,
+    /// The agent's conversation id, made at launch when the profile's
+    /// `command` uses `{agent_session}`.
+    pub agent_session: Option<String>,
+    /// Typed into the shell once it is ready (see
+    /// [`launch::wait_before_typing`]). Not persisted: what a restored
+    /// session types is decided when it is restored.
+    pub command: Option<String>,
+}
+
+impl Default for ShellSpec {
+    fn default() -> Self {
+        Self {
+            session_id: Uuid::new_v4(),
+            title: SharedString::default(),
+            program: None,
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            watch: Vec::new(),
+            profile: None,
+            agent_session: None,
+            command: None,
+        }
+    }
 }
 
 impl ShellSpec {
     /// The program actually run: `program`, or the login shell.
     pub fn resolved_program(&self) -> String {
         self.program.clone().unwrap_or_else(login_shell)
+    }
+
+    /// What the layout keeps of this spec, as a terminal panel's saved state.
+    pub fn to_layout(&self) -> serde_json::Value {
+        serde_json::json!({
+            "session_id": self.session_id,
+            "title": self.title,
+            "program": self.program,
+            "args": self.args,
+            "cwd": self.cwd,
+            "watch": self.watch,
+            "profile": self.profile,
+            "agent_session": self.agent_session,
+        })
+    }
+
+    /// A spec from a terminal panel's saved state. Missing or unreadable
+    /// fields get their defaults, so a layout from an older Scryne still
+    /// restores (with a fresh session id).
+    pub fn from_layout(info: &serde_json::Value) -> Self {
+        fn field<T: serde::de::DeserializeOwned>(info: &serde_json::Value, name: &str) -> Option<T> {
+            let value = info.get(name).filter(|value| !value.is_null())?;
+            serde_json::from_value(value.clone())
+                .map_err(|err| eprintln!("scryne: ignoring the saved terminal's {name}: {err}"))
+                .ok()
+        }
+        let mut spec = Self {
+            title: field::<String>(info, "title").unwrap_or_default().into(),
+            program: field(info, "program"),
+            args: field(info, "args").unwrap_or_default(),
+            cwd: field(info, "cwd"),
+            watch: field(info, "watch").unwrap_or_default(),
+            profile: field(info, "profile"),
+            agent_session: field(info, "agent_session"),
+            ..Self::default()
+        };
+        if let Some(id) = field(info, "session_id") {
+            spec.session_id = id;
+        }
+        spec
     }
 }
 
@@ -113,6 +186,8 @@ pub struct TerminalSession {
     /// State shared with the PTY thread (coalescing flags, typed input).
     shared: Arc<Shared>,
     _events: Task<()>,
+    /// Types the profile's command once the shell is ready.
+    _typing: Option<Task<()>>,
     _theme: Subscription,
 }
 
@@ -376,6 +451,28 @@ struct Shared {
     /// Bumped on every [`TerminalSession::write`]: lets the watcher tell a
     /// line the person typed on (shell echo) from program output.
     typed: AtomicU64,
+    /// When the PTY last gave output, for typing a profile's command once
+    /// the shell is quiet: nanoseconds after [`clock_base`], plus one, so
+    /// that 0 means never. Atomic, since every read of the PTY stores it.
+    output_at: AtomicU64,
+}
+
+impl Shared {
+    fn output_at(&self) -> Option<Instant> {
+        let nanos = self.output_at.load(Ordering::Relaxed).checked_sub(1)?;
+        Some(clock_base() + Duration::from_nanos(nanos))
+    }
+
+    fn note_output(&self) {
+        let nanos = u64::try_from(clock_base().elapsed().as_nanos()).unwrap_or(u64::MAX - 1);
+        self.output_at.store(nanos + 1, Ordering::Relaxed);
+    }
+}
+
+/// The instant [`Shared::output_at`] counts from.
+fn clock_base() -> Instant {
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    *BASE.get_or_init(Instant::now)
 }
 
 /// alacritty's event sink. Runs on the PTY thread, so it only forwards.
@@ -433,20 +530,25 @@ impl Dimensions for GridSize {
     }
 }
 
-/// The PTY with a reader that also feeds the watch-pattern line scanner.
-/// alacritty's `EventLoop` only exposes parsed state, so scanning raw output
-/// for lines needs this tee at the reader. It wraps alacritty's own reader
-/// (a `File` on unix, a ConPTY pipe on Windows), so it is platform neutral.
+/// The PTY with a reader that also feeds the watch-pattern line scanner and
+/// notes when output arrived. alacritty's `EventLoop` only exposes parsed
+/// state, so scanning raw output for lines needs this tee at the reader. It
+/// wraps alacritty's own reader (a `File` on unix, a ConPTY pipe on
+/// Windows), so it is platform neutral.
 struct WatchedPty(WatchReader);
 
 struct WatchReader {
     pty: tty::Pty,
     watcher: Option<LineWatcher>,
+    shared: Arc<Shared>,
 }
 
 impl Read for WatchReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let result = self.pty.reader().read(buf);
+        if matches!(result, Ok(n) if n > 0) {
+            self.shared.note_output();
+        }
         if let Some(watcher) = &mut self.watcher {
             match &result {
                 // The reader is non-blocking: WouldBlock (Ok(0) on macOS and
@@ -722,9 +824,9 @@ impl Sessions {
         let mut env: HashMap<String, String> = HashMap::new();
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
-        env.insert("TERM_PROGRAM".into(), "scryne".into());
-        for (k, v) in &spec.env {
-            env.insert(k.clone(), v.clone());
+        // The session's identity comes last, so that `spec.env` cannot change it.
+        for (k, v) in spec.env.iter().cloned().chain(launch::session_env(&spec)) {
+            env.insert(k, v);
         }
         let options = tty::Options {
             shell: Some(tty::Shell::new(program, args)),
@@ -734,10 +836,11 @@ impl Sessions {
             #[cfg(windows)]
             escape_args: true,
         };
+        let launched = Instant::now();
         let pty = tty::new(&options, size, id)?;
         let pid = child_pid(&pty);
         let watcher = (!patterns.is_empty()).then(|| LineWatcher::new(patterns, shared.clone(), tx.clone()));
-        let pty = WatchedPty(WatchReader { pty, watcher });
+        let pty = WatchedPty(WatchReader { pty, watcher, shared: shared.clone() });
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let pty_tx = event_loop.channel();
         let _ = pty_slot.set(pty_tx.clone());
@@ -769,6 +872,23 @@ impl Sessions {
                     }
                 }
             });
+            let typing = spec.command.clone().map(|line| {
+                let shared = shared.clone();
+                cx.spawn(async move |this: WeakEntity<TerminalSession>, cx: &mut AsyncApp| {
+                    loop {
+                        let output = shared.output_at().map(|at| at.saturating_duration_since(launched));
+                        match launch::wait_before_typing(launched.elapsed(), output) {
+                            Some(wait) => cx.background_executor().timer(wait).await,
+                            None => break,
+                        }
+                    }
+                    _ = this.update(cx, |session, _| {
+                        if session.is_alive() {
+                            session.write(format!("{line}\r").as_bytes());
+                        }
+                    });
+                })
+            });
             TerminalSession {
                 id,
                 spec,
@@ -782,6 +902,7 @@ impl Sessions {
                 shut_down: false,
                 shared,
                 _events: events,
+                _typing: typing,
                 _theme: theme,
             }
         });
@@ -824,7 +945,7 @@ impl Sessions {
 mod tests {
     use std::sync::{Arc, atomic::Ordering};
 
-    use super::{LineWatcher, SessionEvent, Shared};
+    use super::{LineWatcher, SessionEvent, Shared, ShellSpec};
 
     struct Probe {
         watcher: LineWatcher,
@@ -926,5 +1047,21 @@ mod tests {
         p.watcher.idle();
         p.watcher.feed(b"done\n");
         assert_eq!(p.take(), vec!["done"]);
+    }
+
+    #[test]
+    fn a_layout_without_session_ids_still_restores() {
+        let old = serde_json::json!({ "session": 3, "title": "tunnel", "program": null, "args": [],
+                                      "cwd": "/w", "watch": ["Password:"] });
+        let spec = ShellSpec::from_layout(&old);
+        assert_eq!(spec.title.as_ref(), "tunnel");
+        assert_eq!(spec.watch, ["Password:"]);
+        assert_eq!(spec.profile, None);
+        assert_eq!(spec.session_id.get_version_num(), 4);
+        // A profile this Scryne cannot read is dropped, not fatal.
+        let odd = serde_json::json!({ "session_id": "not a uuid", "profile": { "name": "x", "profile": { "nope": 1 } } });
+        let spec = ShellSpec::from_layout(&odd);
+        assert_eq!(spec.profile, None);
+        assert_eq!(spec.session_id.get_version_num(), 4);
     }
 }

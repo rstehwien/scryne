@@ -70,6 +70,7 @@ fn bash_spec(title: &str, watch: &[&str]) -> ShellSpec {
         cwd: Some("/".into()),
         env: vec![("PS1".into(), "$ ".into()), ("HISTFILE".into(), "/dev/null".into())],
         watch: watch.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
     }
 }
 

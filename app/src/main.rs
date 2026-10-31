@@ -26,6 +26,15 @@ fn main() {
     // Before the app starts: on the first run this asks the login shell
     // which agents are installed, which can take a few seconds.
     let config = scryne::config::startup();
+    // Started from inside Claude Code: drop the variables that would make
+    // the agents Scryne starts behave as if nested in it. No thread has
+    // started yet (the starter's login shell is a child process).
+    let scrub = &config.settings().scrub_parent_agent_env;
+    for name in scryne::sessions::launch::to_scrub(scrub, |name| std::env::var_os(name).is_some()) {
+        // SAFETY: the process is single-threaded here, so nothing reads the
+        // environment while it changes.
+        unsafe { std::env::remove_var(name) };
+    }
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)

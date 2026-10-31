@@ -189,8 +189,7 @@ pub fn resize_redraw(t: &mut Trial) -> anyhow::Result<()> {
         program: None,
         args: Vec::new(),
         cwd: Some(root.clone()),
-        env: Vec::new(),
-        watch: Vec::new(),
+        ..Default::default()
     };
     // ShellSpec with program None runs `$SHELL -l` with the user's rc files.
     if let Err(e) = redraw_case(t, "Login shell ($SHELL -l, user's rc)", "login", login) {

@@ -92,6 +92,19 @@ on its PATH, and never writes it again. A load error names the file, line and
 column. A failed load at startup runs with no profiles. Reload settings, in
 the picker, reads the file again; when that fails the settings in use stay.
 
+A session started from a profile keeps that profile, as it was then, in the
+layout. A profile's `command` is typed into its shell once the shell has
+printed something and been quiet for a second, and at most 5 s after launch,
+with `{agent_session}`, `{cwd}` and `{session}` filled in and shell-quoted.
+Shift+Enter sends the profile's `shift_enter`, else `terminal.shift_enter`
+(ESC CR). The New session picker that starts profiles comes with spec 002.
+
+Every session has a UUID, kept in the layout. Its programs get it as
+`SCRYNE_SESSION_ID`, with `SCRYNE_PROTOCOL=1`, `TERM_PROGRAM=scryne` and
+`TERM_PROGRAM_VERSION`. When Scryne is started from inside Claude Code
+(`CLAUDECODE` is set), it first removes the variables named in
+`scrub_parent_agent_env` from its own environment.
+
 ### Keys
 
 On Linux and Windows the plain Ctrl shortcuts work outside terminals. Inside a
@@ -125,7 +138,7 @@ cargo run --features trial --bin trial
 
 The trial runs the real views headlessly: GPUI's test platform with a real text
 system and wgpu's headless renderer, so no window appears and the screenshots
-show real fonts and GPU output. It generates `trial-output/fixture`, runs 65
+show real fonts and GPU output. It generates `trial-output/fixture`, runs 69
 checks twice, and writes the following to `trial-output/`:
 
 - `results.json`, plus `results-run1.json` and `results-run2.json`;
@@ -151,6 +164,7 @@ cargo test --lib
 | Path | Purpose |
 | --- | --- |
 | `src/sessions/terminal.rs` | Terminal sessions: PTY, `Term`, reader thread, attention watcher. Owned by the `Sessions` global, not by panels. |
+| `src/sessions/launch.rs` | Sessions from launch profiles: the spec, placeholders and quoting, the typed command's timing, the environment. |
 | `src/panels/terminal/` | Terminal panel and GPUI element: rendering, keys, mouse, selection, palette, box drawing. |
 | `src/documents.rs` | Document store: one buffer per path, byte-exact save, disk polling and conflicts. |
 | `src/panels/file.rs`, `src/panels/file/` | File panel with Source (GPUI Kit `Editor`), Preview (`TextView` Markdown) and Diff (`git diff` + `Diff`) modes. |

@@ -57,12 +57,12 @@ Goal: the config is loaded, validated and seeded as user data (spec R2, R3.1).
 Goal: sessions start from resolved profiles, with ids, environment and the typed command (spec R3.2–R3.5, R4).
 
 ### Tasks
-- [ ] `ShellSpec` gains the resolved profile, the session UUID and the agent session id.
-- [ ] `ShellSpec` persists them in the layout.
-- [ ] Type the command after the shell goes quiet. Test the timing logic without a PTY.
-- [ ] Placeholder substitution with shell quoting.
-- [ ] Environment variables and the scrub list at the top of `main`.
-- [ ] Per-profile `shift_enter` in `keys.rs`.
+- [x] `ShellSpec` gains the resolved profile, the session UUID and the agent session id.
+- [x] `ShellSpec` persists them in the layout.
+- [x] Type the command after the shell goes quiet. Test the timing logic without a PTY.
+- [x] Placeholder substitution with shell quoting.
+- [x] Environment variables and the scrub list at the top of `main`.
+- [x] Per-profile `shift_enter` in `keys.rs`.
 
 ### Acceptance criteria
 - Unit tests cover substitution, quoting, the scrub list and a session id surviving a layout round trip.
@@ -70,6 +70,13 @@ Goal: sessions start from resolved profiles, with ids, environment and the typed
 
 ### Out of scope
 - The picker and the labels (spec 002).
+
+### Notes
+- `src/sessions/launch.rs` holds the profile-to-`ShellSpec` mapping, `fill` and `shell_quote`, `wait_before_typing`, `session_env` and `to_scrub`. The PTY reader stamps each read in `Shared::output_at`; a task on the session types the command when `wait_before_typing` says so.
+- `ShellSpec::to_layout` and `from_layout` are the one layout format for a terminal; a layout without `session_id` restores with a fresh one. The typed `command` is not persisted: what a restored agent types is 002 Phase 05.
+- New dependency: `uuid =1.29.0` (`v4`, `serde`).
+- Review (`specs/001-foundation-phase-03-review.md`): should-fix 1–3 and optional 4–10 fixed, 11 deferred to Phase 1a, 12–14 will not fix.
+- Evidence after the review fixes, from `app/`: `cargo build` and the trial build clean; `cargo test --lib` 83 passed, 0 failed. The trial: 66 passed, 3 failed, 0 blocked of 69 in both runs, identical outcomes, exit 0; the failures are the expected three. New checks `profile.program-output`, `profile.command-typed`, `profile.shift-enter` and `restore.restart-session-ids` pass. In the trial the typed line shows at about 2.8 s: the test platform's clock gains 10 ms per settle step, so the 1 s timer fires late; the app uses real time.
 
 ## Phase 04 - macOS readiness and languages
 

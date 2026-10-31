@@ -113,22 +113,23 @@ pub(super) fn register_panels(cx: &mut App) {
         if let Some(panel) = TerminalPanel::restore(&info, window, cx) {
             return panel_handle(panel);
         }
-        // The session is gone, which is the normal case after a restart:
-        // sessions live in this process only. Start a fresh shell in its
-        // place, keeping the title and directory when the dump recorded them.
-        let str_field = |name: &str| info.get(name).and_then(|v| v.as_str()).map(str::to_string);
+        // The saved panel has no session number, or its program would not
+        // start. Start the login shell in its place, keeping the session id,
+        // title and directory. It no longer runs the profile, so it does not
+        // claim it (or its agent conversation).
+        let saved = ShellSpec::from_layout(&info);
         let spec = ShellSpec {
-            title: str_field("title").unwrap_or_else(|| "shell".into()).into(),
-            cwd: str_field("cwd")
-                .map(PathBuf::from)
+            title: Some(saved.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "shell".into()),
+            cwd: saved
+                .cwd
+                .clone()
                 .filter(|cwd| cwd.is_dir())
                 .or_else(|| workspace_root(cx).map(Path::to_path_buf)),
-            watch: info
-                .get("watch")
-                .and_then(|w| w.as_array())
-                .map(|w| w.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
-                .unwrap_or_default(),
-            ..Default::default()
+            program: None,
+            args: Vec::new(),
+            profile: None,
+            agent_session: None,
+            ..saved
         };
         match Sessions::spawn(spec, cx) {
             Ok(session) => panel_handle(TerminalPanel::new(session, window, cx)),
@@ -204,5 +205,55 @@ impl Render for UnavailablePanel {
             .text_color(cx.theme().muted_foreground)
             .child(Icon::new(IconName::TriangleAlert).size_6())
             .child(self.reason.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gpui_kit::component::dock::{DockAreaState, PanelInfo, PanelState};
+
+    use super::{LAYOUT_VERSION, from_json, to_json};
+    use crate::{
+        config,
+        panels::TERMINAL_PANEL,
+        sessions::{ShellSpec, launch},
+    };
+
+    /// A dock whose only panel is a terminal saved from `spec`.
+    fn dock_with(spec: &ShellSpec) -> DockAreaState {
+        let mut panel = PanelState::new(TERMINAL_PANEL);
+        panel.info = PanelInfo::panel(spec.to_layout());
+        DockAreaState { version: Some(LAYOUT_VERSION), center: panel, ..Default::default() }
+    }
+
+    fn saved_spec(dock: &DockAreaState) -> ShellSpec {
+        match &dock.center.info {
+            PanelInfo::Panel(info) => ShellSpec::from_layout(info),
+            other => panic!("not a panel: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_ids_survive_a_layout_round_trip() {
+        let text = r#"{ "profiles": { "a": { "command": "agent --id {agent_session}", "agent": true,
+                                             "resume": "agent --resume {agent_session}", "restore": "ask",
+                                             "shift_enter": "\n", "watch": [{ "pattern": "y/n" }] } } }"#;
+        let settings = config::parse(text, Path::new("settings.jsonc"), &|_| None).unwrap();
+        let spec = launch::spec_for("a", &settings.profiles["a"], "/w/repo".into());
+        let root = Path::new("/w");
+
+        let json = to_json(root, &dock_with(&spec));
+        let restored = saved_spec(&from_json(&json, root).unwrap());
+
+        assert_eq!(restored.session_id, spec.session_id);
+        assert!(restored.agent_session.is_some());
+        assert_eq!(restored.agent_session, spec.agent_session);
+        assert_eq!(restored.profile, spec.profile);
+        assert_eq!(restored.cwd, spec.cwd);
+        assert_eq!(restored.watch, spec.watch);
+        // The typed command is not replayed by a restore.
+        assert_eq!(restored.command, None);
     }
 }

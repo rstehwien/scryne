@@ -9,8 +9,8 @@ use gpui_kit::Keystroke;
 
 /// Bytes for a keystroke the terminal handles itself, or `None` to let it
 /// fall through (printable text to the input handler, platform-modifier
-/// shortcuts to the app).
-pub fn to_esc(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
+/// shortcuts to the app). Shift+Enter sends `shift_enter`.
+pub fn to_esc(ks: &Keystroke, mode: TermMode, shift_enter: &[u8]) -> Option<Vec<u8>> {
     let m = &ks.modifiers;
     if m.platform || composes_text(ks) {
         return None;
@@ -67,6 +67,7 @@ pub fn to_esc(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
         "f10" => tilde(21),
         "f11" => tilde(23),
         "f12" => tilde(24),
+        "enter" if m.shift && !m.alt && !m.control => shift_enter.to_vec(),
         "enter" => alt_prefix(b"\r"),
         "escape" => alt_prefix(b"\x1b"),
         "tab" if m.shift => b"\x1b[Z".to_vec(),
@@ -148,7 +149,19 @@ mod tests {
     use super::*;
 
     fn esc(s: &'static str, mode: TermMode) -> Option<Vec<u8>> {
-        to_esc(&Keystroke::parse(s).unwrap(), mode)
+        to_esc(&Keystroke::parse(s).unwrap(), mode, b"\x1b\r")
+    }
+
+    #[test]
+    fn shift_enter_sends_what_it_is_given() {
+        let shift_enter = |sends: &[u8]| to_esc(&Keystroke::parse("shift-enter").unwrap(), TermMode::empty(), sends);
+        assert_eq!(shift_enter(b"\n"), Some(b"\n".to_vec()));
+        // Enter, and Shift+Enter with other modifiers, keep their encodings.
+        let plain = |s: &'static str| to_esc(&Keystroke::parse(s).unwrap(), TermMode::empty(), b"\n");
+        assert_eq!(plain("enter"), Some(b"\r".to_vec()));
+        assert_eq!(plain("alt-enter"), Some(b"\x1b\r".to_vec()));
+        assert_eq!(plain("alt-shift-enter"), Some(b"\x1b\r".to_vec()));
+        assert_eq!(plain("ctrl-shift-enter"), Some(b"\r".to_vec()));
     }
 
     #[test]

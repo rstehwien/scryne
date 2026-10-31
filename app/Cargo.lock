@@ -6120,6 +6120,7 @@ dependencies = [
  "serde_json",
  "serde_json_lenient",
  "signal-hook",
+ "uuid",
 ]
 
 [[package]]

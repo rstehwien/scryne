@@ -12,13 +12,14 @@ pub mod starter;
 
 use std::{
     fmt,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use gpui_kit::{App, Global};
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The placeholders a profile's command templates may use.
 pub const PLACEHOLDERS: [&str; 3] = ["agent_session", "cwd", "session"];
@@ -72,8 +73,9 @@ impl Default for TerminalSettings {
     }
 }
 
-/// How a session starts: a named entry under `profiles`.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// How a session starts: a named entry under `profiles`. Serialized only
+/// into the layout, with the session that started from it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Profile {
     /// Typed into the shell once it is ready.
@@ -134,7 +136,7 @@ impl Profile {
 }
 
 /// What a relaunch does with an agent session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Restore {
     Resume,
@@ -143,7 +145,7 @@ pub enum Restore {
 }
 
 /// Where a new session's panel opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Area {
     Center,
@@ -153,7 +155,7 @@ pub enum Area {
 }
 
 /// An output pattern that marks the session as needing attention.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WatchRule {
     /// A regular expression matched against each output line.
@@ -333,6 +335,11 @@ fn process_var(name: &str) -> Option<String> {
 /// `$` is the shell's `${VAR}`, and braces around anything but a name (such
 /// as awk's `{print $1}`) are left alone.
 pub fn placeholders(template: &str) -> Vec<&str> {
+    placeholder_spans(template).into_iter().map(|(_, name)| name).collect()
+}
+
+/// [`placeholders`] with the byte range each one takes, braces included.
+pub fn placeholder_spans(template: &str) -> Vec<(Range<usize>, &str)> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(offset) = template[from..].find('{') {
@@ -344,8 +351,8 @@ pub fn placeholders(template: &str) -> Vec<&str> {
         let rest = &template[open + 1..];
         let name = &rest[..name_len(rest)];
         if !name.is_empty() && rest[name.len()..].starts_with('}') {
-            found.push(name);
             from += name.len() + 1;
+            found.push((open..from, name));
         }
     }
     found
@@ -588,7 +595,8 @@ impl Config {
 }
 
 /// What `main` does before the app starts: write the starter file when there
-/// is no settings file, then load the settings.
+/// is no settings file, then load the settings. Starts no thread: `main`
+/// changes the environment after it, which is safe only single-threaded.
 pub fn startup() -> Config {
     let file = crate::paths::config_file();
     match starter::write_starter(&file, &starter::LoginShell::from_env()) {
