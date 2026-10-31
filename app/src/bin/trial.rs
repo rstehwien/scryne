@@ -32,6 +32,8 @@ mod paste;
 mod profiles;
 #[path = "trial/restart.rs"]
 mod restart;
+#[path = "trial/sessions.rs"]
+mod sessions;
 #[path = "trial/settings.rs"]
 mod settings;
 #[path = "trial/terminal.rs"]
@@ -202,6 +204,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     t.section("settings", "settings", settings::reload);
     t.section("profiles", "profiles", profiles::profiles);
     t.section("folders", "folders", folders::folders);
+    t.section("sessions.new", "sessions", sessions::new_session);
 
     let rss_end = rss_kb();
     t.check(

@@ -34,8 +34,13 @@ gpui_kit::actions!(
         ToggleExplorer,
         /// Reveal and focus the next panel that needs attention.
         NextAttention,
-        /// Start a host shell in the Utilities area.
+        /// Start a session from `default_profile` (Ctrl+Shift+T).
         NewTerminal,
+        /// Choose a launch profile, then a directory, and start a session
+        /// (Ctrl/Cmd+Shift+N).
+        NewSession,
+        /// Open `settings.jsonc` in a file panel. In the New session picker.
+        EditProfiles,
         /// Add folders to the workspace through the native picker. In the
         /// explorer and the picker.
         OpenFolder,

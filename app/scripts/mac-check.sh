@@ -62,6 +62,10 @@ cat <<'CHECKLIST'
     profile and directory. Double-click a tab, F2,
     and the tab's right-click menu each open Rename; the name survives a
     quit and relaunch, and an empty name brings back the automatic label.
+[ ] Cmd+Shift+N lists the profiles in settings.jsonc's order, then Edit
+    profiles…; choosing claude asks for a directory and opens Claude in the
+    center. Edit profiles…, change a label and save with Cmd+S: the next
+    Cmd+Shift+N shows the new label.
 [ ] None of Cmd+Shift+3, 4, 5 (screenshots) or Cmd+Shift+/ (Help) is taken by Scryne.
 [ ] In a terminal: Cmd+C copies a selection, Cmd+V pastes, Ctrl+C interrupts,
     Option+letter types its character, and Shift+Enter starts a new line in

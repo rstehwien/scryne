@@ -25,6 +25,16 @@ pub trait FindPrograms {
     fn find(&self, names: &[&str]) -> Vec<String>;
 }
 
+/// Finds nothing: a starter file with only the `terminal` profile, written
+/// without starting a shell.
+pub struct NoPrograms;
+
+impl FindPrograms for NoPrograms {
+    fn find(&self, _: &[&str]) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 /// `$SHELL -l -i -c 'command -v NAME; …'`: a login and interactive shell, so
 /// PATH entries made in rc files count even when Scryne was started from a
 /// desktop launcher.

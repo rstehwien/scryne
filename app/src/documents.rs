@@ -55,6 +55,17 @@ pub struct Documents {
     docs: HashMap<PathBuf, Entity<Document>>,
 }
 
+/// Whether `path` is the `settings.jsonc` in force.
+fn is_settings_file(path: &Path, cx: &App) -> bool {
+    let Some(config) = cx.try_global::<crate::config::Config>() else {
+        return false;
+    };
+    match (config.file().canonicalize(), path.canonicalize()) {
+        (Ok(file), Ok(path)) => file == path,
+        _ => false,
+    }
+}
+
 impl Documents {
     pub fn global(cx: &App) -> Entity<Documents> {
         cx.global::<GlobalDocuments>().0.clone()
@@ -69,6 +80,17 @@ impl Documents {
             return Ok(doc.clone());
         }
         let doc = Document::load(path.clone(), window, cx)?;
+        if is_settings_file(&path, cx) {
+            // Saving the settings from a panel reloads them. The subscription
+            // ends with the document.
+            window
+                .subscribe(&doc, cx, |_, event: &DocumentEvent, window, cx| {
+                    if let DocumentEvent::Saved = event {
+                        crate::workspace::reload_settings(window, cx);
+                    }
+                })
+                .detach();
+        }
         store.update(cx, |store, cx| {
             store.docs.insert(path, doc.clone());
             cx.notify();

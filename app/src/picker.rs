@@ -11,10 +11,11 @@ use std::{
     cell::Cell,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, IndexPath, WindowExt as _,
     command::{Command, CommandItem, CommandState},
     dock::DockPlacement,
     h_flex,
@@ -24,10 +25,16 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use indexmap::IndexMap;
+
 use crate::{
     attention::{Attention, AttentionKind},
+    config::Profile,
     panels::PanelKind,
-    sessions::TerminalSession,
+    sessions::{
+        TerminalSession,
+        identity,
+    },
     workspace::{PanelEntity, PanelInfo, Workspace, area_name},
 };
 
@@ -49,6 +56,23 @@ pub enum PickerTarget {
     CloseFolder(PathBuf),
     /// Open this recently closed folder again.
     ReopenFolder(PathBuf),
+    /// New session: go on to the directory step with this profile.
+    Profile(String),
+    /// New session: open `settings.jsonc`.
+    EditProfiles,
+    /// New session: start the chosen profile in this directory.
+    StartIn(PathBuf),
+}
+
+/// What the picker is choosing.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Mode {
+    #[default]
+    Panels,
+    /// New session's first step.
+    Profiles,
+    /// New session's second step, for this profile.
+    Directory(String),
 }
 
 /// A workspace command the picker lists after the panels.
@@ -75,6 +99,8 @@ pub struct PickerEntry {
     pub attention: Option<AttentionKind>,
     /// Not on screen: a background tab, or in a collapsed dock.
     pub hidden: bool,
+    /// A profile's icon and tint, drawn in place of the kind's icon.
+    pub glyph: Option<(Arc<[u8]>, Option<Hsla>)>,
 }
 
 pub struct Picker {
@@ -90,6 +116,9 @@ pub struct Picker {
     /// Escape closes the picker even with a query typed: the palette would
     /// otherwise spend the first Escape clearing the query.
     escape: Option<Subscription>,
+    mode: Mode,
+    /// The directory step's default, which relative typed paths start from.
+    default_dir: Option<PathBuf>,
 }
 
 impl Picker {
@@ -103,6 +132,8 @@ impl Picker {
             query: String::new(),
             entries: Vec::new(),
             escape: None,
+            mode: Mode::Panels,
+            default_dir: None,
         }
     }
 
@@ -131,10 +162,20 @@ impl Picker {
         let Some(entry) = self.entries.get(ix).cloned() else {
             return;
         };
-        self.close(window, cx);
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
+        // A profile leads to the directory step, in the same dialog.
+        if let PickerTarget::Profile(profile) = entry.target {
+            let (default, folders) = {
+                let workspace = workspace.read(cx);
+                (workspace.new_session_dir(window, cx), workspace.folders(cx))
+            };
+            self.choose_directory(profile, default, folders, window, cx);
+            return;
+        }
+        let mode = std::mem::take(&mut self.mode);
+        self.close(window, cx);
         workspace.update(cx, |workspace, cx| match entry.target {
             PickerTarget::Panel(key) => {
                 workspace.focus_key(&key, window, cx);
@@ -160,6 +201,15 @@ impl Picker {
             PickerTarget::ReopenFolder(path) => {
                 workspace.reopen_folder(path, window, cx);
             }
+            PickerTarget::EditProfiles => {
+                workspace.edit_profiles(window, cx);
+            }
+            PickerTarget::StartIn(dir) => {
+                if let Mode::Directory(profile) = mode {
+                    workspace.start_profile(&profile, dir, window, cx);
+                }
+            }
+            PickerTarget::Profile(_) => {}
         });
     }
 
@@ -204,13 +254,22 @@ impl Picker {
                 area: "Detached".into(),
                 attention: attention.read(cx).get(&session.key()).map(|entry| entry.kind),
                 hidden: true,
+                glyph: None,
             }
         }));
         self.all.extend(PickerCommand::ALL.map(command_entry));
         self.all.extend(folders.iter().map(|folder| folder_entry(PickerTarget::CloseFolder(folder.clone()))));
         self.all.extend(recent.iter().map(|folder| folder_entry(PickerTarget::ReopenFolder(folder.clone()))));
         self.folders = folders;
+        self.mode = Mode::Panels;
+        self.default_dir = None;
+        self.show(window, cx);
+    }
+
+    /// Show the dialog over the entries in [`Self::all`].
+    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_query("", window, cx);
+        self.highlight_first(window, cx);
 
         let picker = cx.entity();
         let weak = cx.weak_entity();
@@ -258,9 +317,26 @@ impl Picker {
         cx.notify();
     }
 
+    /// Which New session step is showing, if any: `Some(None)` for the
+    /// profiles, `Some(Some(profile))` for the directory.
+    pub fn new_session_step(&self) -> Option<Option<&str>> {
+        match &self.mode {
+            Mode::Panels => None,
+            Mode::Profiles => Some(None),
+            Mode::Directory(profile) => Some(Some(profile)),
+        }
+    }
+
     /// "Open <path>" when the query names a file in a folder (the first
-    /// folder that has it) or an absolute file that no panel shows.
+    /// folder that has it) or an absolute file that no panel shows. In the
+    /// directory step, "Start in <dir>" for an existing directory.
     fn path_entry(&self, query: &str) -> Option<PickerEntry> {
+        match self.mode {
+            Mode::Panels => {}
+            Mode::Profiles => return None,
+            // A directory may have spaces in its name.
+            Mode::Directory(_) => return self.dir_entry(query).filter(|_| !query.is_empty()),
+        }
         if query.is_empty() || query.contains(char::is_whitespace) {
             return None;
         }
@@ -282,7 +358,79 @@ impl Picker {
             area: area_name(DockPlacement::Center).into(),
             attention: None,
             hidden: true,
+            glyph: None,
         })
+    }
+
+    /// "Start in <dir>" for a typed directory: absolute, under `~`, or
+    /// relative to the default directory.
+    fn dir_entry(&self, query: &str) -> Option<PickerEntry> {
+        let typed = match query.strip_prefix("~/").or((query == "~").then_some("")) {
+            Some(rest) => crate::paths::home().join(rest),
+            None => match &self.default_dir {
+                Some(base) => base.join(query),
+                None => PathBuf::from(query),
+            },
+        };
+        let dir = typed.canonicalize().ok().filter(|dir| dir.is_dir())?;
+        Some(PickerEntry {
+            label: format!("Start in {}", dir.display()).into(),
+            detail: "typed directory".into(),
+            area: "Directory".into(),
+            ..directory_entry(dir, "")
+        })
+    }
+
+    /// New session, first step: the profiles in file order, then Edit
+    /// profiles….
+    pub fn open_new_session(&mut self, profiles: &IndexMap<String, Profile>, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::Profiles;
+        self.open_paths.clear();
+        self.default_dir = None;
+        self.all = profiles.iter().map(|(name, profile)| profile_entry(name, profile)).collect();
+        self.all.push(PickerEntry {
+            target: PickerTarget::EditProfiles,
+            kind: None,
+            label: "Edit profiles…".into(),
+            detail: "open settings.jsonc".into(),
+            area: "Command".into(),
+            attention: None,
+            hidden: false,
+            glyph: None,
+        });
+        self.show(window, cx);
+    }
+
+    /// New session, second step: `default` first, then the workspace
+    /// folders; a typed directory works too.
+    fn choose_directory(
+        &mut self,
+        profile: String,
+        default: PathBuf,
+        folders: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mode = Mode::Directory(profile);
+        self.all = vec![directory_entry(default.clone(), "Default")];
+        self.all.extend(folders.iter().filter(|dir| **dir != default).map(|dir| directory_entry(dir.clone(), "Folder")));
+        self.default_dir = Some(default);
+        self.folders = folders;
+        self.set_query("", window, cx);
+        self.highlight_first(window, cx);
+    }
+
+    /// Highlight the first row. The palette otherwise keeps the row number
+    /// highlighted in the list it showed before, which an unchanged (empty)
+    /// query does not reset.
+    fn highlight_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(0)), window, cx));
+    }
+
+    /// The highlighted row of [`Self::entries`], which Enter chooses.
+    pub fn highlighted(&self, cx: &App) -> Option<usize> {
+        self.state.read(cx).selected_index().map(|index| index.row)
     }
 
     fn item(entry: &PickerEntry) -> CommandItem {
@@ -304,6 +452,40 @@ fn panel_entry(info: &PanelInfo, folders: &[PathBuf]) -> PickerEntry {
         area: area_name(info.placement).into(),
         attention: info.attention.as_ref().map(|entry| entry.kind),
         hidden: !info.visible,
+        glyph: None,
+    }
+}
+
+/// A launch profile: its label (else its name), what it runs, its kind.
+fn profile_entry(name: &str, profile: &Profile) -> PickerEntry {
+    let runs = profile.command.as_deref().or(profile.program.as_deref()).unwrap_or("shell");
+    let label = profile.label.clone().filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
+    let detail = if label == name { runs.to_string() } else { format!("{name} · {runs}") };
+    PickerEntry {
+        target: PickerTarget::Profile(name.to_string()),
+        kind: Some(PanelKind::Terminal),
+        label: label.into(),
+        detail: detail.into(),
+        area: format!("{:?}", profile.kind()).into(),
+        attention: None,
+        hidden: false,
+        // Read once here: rows are drawn again on every highlight change.
+        glyph: Some((identity::profile_icon(profile).svg().into(), profile.color.as_deref().and_then(identity::color))),
+    }
+}
+
+/// A directory the new session can start in.
+fn directory_entry(dir: PathBuf, area: &'static str) -> PickerEntry {
+    let name = dir.file_name().map_or_else(|| dir.display().to_string(), |name| name.to_string_lossy().into_owned());
+    PickerEntry {
+        label: name.into(),
+        detail: dir.display().to_string().into(),
+        target: PickerTarget::StartIn(dir),
+        kind: None,
+        area: area.into(),
+        attention: None,
+        hidden: false,
+        glyph: None,
     }
 }
 
@@ -321,6 +503,7 @@ fn command_entry(command: PickerCommand) -> PickerEntry {
         area: "Command".into(),
         attention: None,
         hidden: false,
+        glyph: None,
     }
 }
 
@@ -344,6 +527,7 @@ fn folder_entry(target: PickerTarget) -> PickerEntry {
         area: area.into(),
         attention: None,
         hidden: false,
+        glyph: None,
     }
 }
 
@@ -411,6 +595,8 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (PickerTarget::CloseFolder(_), _) => IconName::Folder,
         (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
+        (PickerTarget::EditProfiles, _) => IconName::Settings,
+        (PickerTarget::StartIn(_), _) => IconName::Folder,
         (_, Some(PanelKind::Terminal)) if entry.label.as_ref() == "agent" => IconName::Bot,
         (_, Some(PanelKind::Terminal)) => IconName::SquareTerminal,
         (_, Some(PanelKind::File)) => IconName::FileText,
@@ -423,15 +609,16 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         AttentionKind::Exited => "exited",
     });
 
+    let muted = if attention.is_some() { theme.warning } else { theme.muted_foreground };
+    let icon = match &entry.glyph {
+        Some((svg, tint)) => Icon::default().data(svg).text_color(tint.unwrap_or(muted)),
+        None => Icon::new(icon).text_color(muted),
+    };
     h_flex()
         .w_full()
         .gap_2p5()
         .py_0p5()
-        .child(
-            Icon::new(icon)
-                .size_4()
-                .text_color(if attention.is_some() { theme.warning } else { theme.muted_foreground }),
-        )
+        .child(icon.size_4())
         .child(
             h_flex()
                 .flex_1()
@@ -505,7 +692,11 @@ impl Render for Picker {
                 .bordered(false)
                 .filterable(false)
                 .rounded(cx.theme().radius_lg)
-                .placeholder("Go to a panel, run a command, or type a path to open…")
+                .placeholder(match self.mode {
+                    Mode::Panels => "Go to a panel, run a command, or type a path to open…",
+                    Mode::Profiles => "New session: choose a profile…",
+                    Mode::Directory(_) => "Start in: choose or type a directory…",
+                })
                 .min_h(px(120.))
                 .max_h(px(440.))
                 .items(self.entries.iter().map(Self::item))
@@ -561,6 +752,7 @@ mod tests {
             area: "Center".into(),
             attention: None,
             hidden: false,
+            glyph: None,
         }
     }
 

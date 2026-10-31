@@ -105,7 +105,18 @@ layout. A profile's `command` is typed into its shell once the shell has
 printed something and been quiet for a second, and at most 5 s after launch,
 with `{agent_session}`, `{cwd}` and `{session}` filled in and shell-quoted.
 Shift+Enter sends the profile's `shift_enter`, else `terminal.shift_enter`
-(ESC CR). The New session picker that starts profiles comes with spec 002.
+(ESC CR).
+
+New session (Ctrl+Shift+N; Cmd+Shift+N on macOS) lists the profiles in the
+file's order, then Edit profiles…, which opens `settings.jsonc` (writing the
+starter file first when there is none). Saving it from that panel reloads the
+settings. After a profile, it asks for a directory: the folder selected in the
+Explorer, else the focused session's directory, else the first workspace
+folder, else home; the workspace folders follow, and a typed directory works.
+New terminal starts `default_profile`, else the first Terminal profile, else
+`$SHELL` with no profile, in that same directory. A session opens in its
+profile's `area`; without one, an agent joins the center group that last held
+a focused agent and anything else opens in Utilities.
 
 A terminal's tab shows its icon and label; the tooltip shows its profile and
 directory. The icon is the session's own, else the profile's `icon`: a bundled
@@ -137,7 +148,8 @@ alternates; Ctrl+\` and Shift+Esc are the same on every OS.
 | Toggle explorer | Ctrl+B | Ctrl+Shift+B |
 | Toggle Utilities area | | Ctrl+\` |
 | Next panel needing attention | | Ctrl+Shift+A |
-| New terminal in Utilities | | Ctrl+Shift+T |
+| New session (profile, then directory) | | Ctrl+Shift+N |
+| New terminal (`default_profile`) | | Ctrl+Shift+T |
 | Close tab | Ctrl+W | Ctrl+Shift+W |
 | Zoom / restore group | | Shift+Esc |
 | Quit (asks about unsaved files) | Ctrl+Q | Ctrl+Shift+Q |

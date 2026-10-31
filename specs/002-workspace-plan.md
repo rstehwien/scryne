@@ -79,14 +79,22 @@ Goal: every session shows an icon and a label, and the owner can rename it (spec
 Goal: New session, New terminal and Edit profiles (spec R2).
 
 ### Tasks
-- [ ] Unit test the default-directory rule first.
-- [ ] The New session picker: profiles in file order, Edit profiles…, then the directory step.
-- [ ] New terminal through `default_profile`, with the built-in fallback.
-- [ ] Saving `settings.jsonc` from a Scryne panel reloads the config.
-- [ ] `area` placement and the last-focused agent group.
+- [x] Unit test the default-directory rule first.
+- [x] The New session picker: profiles in file order, Edit profiles…, then the directory step.
+- [x] New terminal through `default_profile`, with the built-in fallback.
+- [x] Saving `settings.jsonc` from a Scryne panel reloads the config.
+- [x] `area` placement and the last-focused agent group.
 
 ### Acceptance criteria
 - Trial checks cover the picker in file order and the empty-profiles case.
+
+### Notes
+- `workspace::new_session` holds the default-directory and placement rules. A selected file counts as its folder; directories that no longer exist are skipped.
+- The New session picker is the Ctrl+K picker in two more modes. Choosing a profile switches to the directory step in the same dialog.
+- New terminal starts in the New session default directory. Its sessions no longer get "shell N" names; the automatic label applies.
+- An agent placed in the center, with or without `area`, joins the last focused agent's center group while it exists.
+- Edit profiles… writes the starter file without probing the PATH when `settings.jsonc` is missing. The document for the settings file reloads the settings on every save.
+- Evidence: `cargo build` clean; `cargo test --lib` 108 passed; `dev_shell` and `dev_explorer` ok; the trial 80 passed, 3 failed (the expected three), 0 blocked of 83, the same in both runs; the five `sessions.*` checks for New session pass.
 
 ## Phase 05 - Quit and resume
 

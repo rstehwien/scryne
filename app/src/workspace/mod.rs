@@ -9,6 +9,7 @@
 mod chrome;
 pub mod folders;
 mod layout;
+pub mod new_session;
 mod skin;
 
 use std::{
@@ -31,7 +32,7 @@ use gpui_kit::*;
 use self::folders::{FolderList, WorkspaceFolders, display_path, folder_of};
 use crate::{
     actions::{
-        CloseFolder, NewTerminal, NextAttention, OpenFile, OpenFolder, OpenPicker, Quit, ReloadSettings,
+        CloseFolder, EditProfiles, NewSession, NewTerminal, NextAttention, OpenFile, OpenFolder, OpenPicker, Quit, ReloadSettings,
         ResetLayout, SaveLayout, ToggleExplorer, ToggleTheme, ToggleUtilities,
     },
     attention::{Attention, AttentionEntry},
@@ -39,7 +40,7 @@ use crate::{
     panels::{EXPLORER_KEY, ExplorerPanel, FilePanel, InboxPanel, PanelKind, ScrynePanel, TerminalPanel},
     picker::Picker,
     platform::{self, primary},
-    sessions::{Sessions, ShellSpec, TerminalSession},
+    sessions::{Sessions, ShellSpec, TerminalSession, launch},
 };
 
 pub use layout::{LAYOUT_VERSION, default_layout_path};
@@ -84,6 +85,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(primary!("b"), ToggleExplorer, ctx),
         KeyBinding::new(primary!("shift-a"), NextAttention, ctx),
         KeyBinding::new(primary!("shift-t"), NewTerminal, ctx),
+        KeyBinding::new(primary!("shift-n"), NewSession, ctx),
         KeyBinding::new(primary!("q"), Quit, ctx),
         KeyBinding::new(primary!("w"), ClosePanel, ctx),
         KeyBinding::new("shift-escape", ToggleZoom, ctx),
@@ -312,7 +314,9 @@ pub struct Workspace {
     /// The session the default layout started, reused by
     /// [`Self::reset_layout`] so resetting never orphans a running shell.
     default_session: Option<Entity<TerminalSession>>,
-    new_terminal_count: usize,
+    /// The center tab group that last held a focused agent session, where
+    /// new agent sessions open.
+    last_agent_group: Option<NodeId>,
     /// Sessions some panel showed after the last layout change, to notice a
     /// closed tab (see [`Self::on_layout_changed`]).
     shown_sessions: BTreeSet<u64>,
@@ -397,7 +401,7 @@ impl Workspace {
             save_task: None,
             last_active: None,
             default_session: None,
-            new_terminal_count: 0,
+            last_agent_group: None,
             shown_sessions: BTreeSet::new(),
             quit_prompt: None,
             folder_prompt: None,
@@ -982,7 +986,7 @@ impl Workspace {
     /// dock, a session from `default_profile` in the center, and an empty
     /// Utilities area at the bottom, collapsed.
     fn build_default_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let spec = crate::sessions::launch::default_spec(&crate::config::settings(cx), self.start_dir(cx));
+        let spec = launch::default_spec(&crate::config::settings(cx), self.start_dir(cx));
         let session = self.default_session(spec, cx);
         let main = session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)));
         let inbox = InboxPanel::new(cx);
@@ -1131,16 +1135,129 @@ impl Workspace {
     }
 
     fn on_new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_terminal_count += 1;
-        let spec = ShellSpec {
-            title: format!("shell {}", self.new_terminal_count + 1).into(),
-            cwd: Some(self.start_dir(cx)),
-            ..Default::default()
-        };
-        if let Err(err) = self.try_new_terminal(spec, DockPlacement::Bottom, window, cx) {
-            eprintln!("scryne: cannot start a terminal: {err:#}");
-            window.push_notification(format!("Cannot start a terminal: {err}"), cx);
+        self.open_new_terminal(window, cx);
+    }
+
+    /// New terminal: a session from `default_profile` (see
+    /// [`launch::default_spec`]) in the New session default directory.
+    pub fn open_new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TerminalPanel>> {
+        let dir = self.new_session_dir(window, cx);
+        let spec = launch::default_spec(&crate::config::settings(cx), dir);
+        self.start_or_say(spec, window, cx)
+    }
+
+    fn on_new_session(&mut self, _: &NewSession, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            self.new_session(window, cx);
         }
+    }
+
+    /// New session: the picker lists the profiles, then asks for a directory
+    /// (see [`Picker::open_new_session`]).
+    pub fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(info) = self.focused_panel(window, cx) {
+            self.last_active = Some(info.key);
+        }
+        let settings = crate::config::settings(cx);
+        self.picker
+            .update(cx, |picker, cx| picker.open_new_session(&settings.profiles, window, cx));
+    }
+
+    /// The directory New session offers first (see
+    /// [`new_session::default_dir`]).
+    pub fn new_session_dir(&self, window: &Window, cx: &App) -> PathBuf {
+        let panels = self.panels(cx);
+        let selected = panels.iter().find_map(|info| match &info.entity {
+            PanelEntity::Explorer(explorer) => explorer.read(cx).selected_path().map(Path::to_path_buf),
+            _ => None,
+        });
+        let focused_cwd = self.active_panel(window, cx).and_then(|info| match &info.entity {
+            PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.cwd.clone(),
+            _ => None,
+        });
+        new_session::default_dir(selected.as_deref(), focused_cwd.as_deref(), &self.folders(cx), &crate::paths::home())
+    }
+
+    /// Start the profile `name` in `dir`, where [`Self::start_session`]
+    /// places it.
+    pub fn start_profile(
+        &mut self,
+        name: &str,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalPanel>> {
+        let settings = crate::config::settings(cx);
+        let Some(profile) = settings.profiles.get(name) else {
+            window.push_notification(format!("No profile named {name} in settings.jsonc."), cx);
+            return None;
+        };
+        self.start_or_say(launch::spec_for(name, profile, dir), window, cx)
+    }
+
+    /// [`Self::start_session`], saying why when the session cannot start.
+    fn start_or_say(&mut self, spec: ShellSpec, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TerminalPanel>> {
+        match self.start_session(spec, window, cx) {
+            Ok(panel) => Some(panel),
+            Err(err) => {
+                eprintln!("scryne: cannot start a session: {err:#}");
+                window.push_notification(format!("Cannot start a session: {err}"), cx);
+                None
+            }
+        }
+    }
+
+    /// Start a session in its profile's area (see [`new_session::placement`]).
+    /// An agent in the center joins the group that last held a focused agent,
+    /// anything else in the center joins the active center group.
+    pub fn start_session(
+        &mut self,
+        spec: ShellSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Entity<TerminalPanel>> {
+        let profile = spec.profile.as_ref().map(|p| &p.profile);
+        let placement = new_session::placement(profile);
+        let agent = profile.is_some_and(|profile| profile.kind() == crate::config::ProfileKind::Agent);
+        let group = match placement {
+            DockPlacement::Center if agent => self.agent_group(cx).or_else(|| self.center_target_group(window, cx)),
+            DockPlacement::Center => self.center_target_group(window, cx),
+            _ => None,
+        };
+        let session = Sessions::spawn(spec, cx)?;
+        let panel = TerminalPanel::new(session, window, cx);
+        self.place(PanelEntity::Terminal(panel.clone()), placement, group, window, cx);
+        Ok(panel)
+    }
+
+    /// [`Self::last_agent_group`] while it is still a center group.
+    fn agent_group(&self, cx: &App) -> Option<NodeId> {
+        let group = self.last_agent_group?;
+        self.panels(cx)
+            .iter()
+            .any(|info| info.group == group && info.placement == DockPlacement::Center)
+            .then_some(group)
+    }
+
+    /// The center group that last held a focused agent session.
+    pub fn last_agent_group(&self) -> Option<NodeId> {
+        self.last_agent_group
+    }
+
+    fn on_edit_profiles(&mut self, _: &EditProfiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_profiles(window, cx);
+    }
+
+    /// Open `settings.jsonc` in a file panel, first writing the starter file
+    /// (with only the `terminal` profile) when there is none. Saving it from
+    /// the panel reloads the settings.
+    pub fn edit_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<FilePanel>> {
+        let file = cx.global::<crate::config::Config>().file().to_path_buf();
+        if let Err(err) = crate::config::starter::write_starter(&file, &crate::config::starter::NoPrograms) {
+            window.push_notification(format!("Cannot write {}: {err}", file.display()), cx);
+            return None;
+        }
+        self.open_file(file, window, cx)
     }
 
     fn on_open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
@@ -1350,10 +1467,7 @@ impl Workspace {
     /// Read `settings.jsonc` again; on failure keep the settings in use and
     /// say why in a prompt.
     pub fn reload_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match crate::config::reload(cx) {
-            Ok(()) => window.push_notification("Settings reloaded.".to_string(), cx),
-            Err(err) => show_settings_error(&err, "The settings in use are unchanged.", window, cx),
-        }
+        reload_settings(window, cx);
     }
 
     fn on_toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
@@ -1448,6 +1562,15 @@ impl Workspace {
     }
 }
 
+/// Read `settings.jsonc` again and say how it went. A failure keeps the
+/// settings in use.
+pub fn reload_settings(window: &mut Window, cx: &mut App) {
+    match crate::config::reload(cx) {
+        Ok(()) => window.push_notification("Settings reloaded.".to_string(), cx),
+        Err(err) => show_settings_error(&err, "The settings in use are unchanged.", window, cx),
+    }
+}
+
 /// The prompt for settings that did not load: the file, line, column and
 /// message, then `outcome` (what Scryne did instead).
 fn show_settings_error(err: &ConfigError, outcome: &str, window: &mut Window, cx: &mut App) {
@@ -1492,6 +1615,12 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(info) = self.focused_panel(window, cx) {
+            if info.placement == DockPlacement::Center
+                && let PanelEntity::Terminal(panel) = &info.entity
+                && panel.read(cx).session().read(cx).spec.profile.as_ref().is_some_and(|p| p.profile.kind() == crate::config::ProfileKind::Agent)
+            {
+                self.last_agent_group = Some(info.group);
+            }
             self.last_active = Some(info.key);
         }
         let panels = self.panels(cx);
@@ -1506,6 +1635,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_toggle_explorer))
             .on_action(cx.listener(Self::on_next_attention))
             .on_action(cx.listener(Self::on_new_terminal))
+            .on_action(cx.listener(Self::on_new_session))
+            .on_action(cx.listener(Self::on_edit_profiles))
             .on_action(cx.listener(Self::on_open_folder))
             .on_action(cx.listener(Self::on_close_folder))
             .on_action(cx.listener(Self::on_save_layout))

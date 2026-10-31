@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{Hsla, SharedString, rgb};
 
 use super::ShellSpec;
+use crate::config::Profile;
 
 /// A bundled glyph: its name in `icon` settings and its SVG. The
 /// glyphs are Lucide's (ISC licence, `assets/icons/agents/LICENSE-LUCIDE`).
@@ -70,9 +71,19 @@ pub fn icon(spec: &ShellSpec) -> IconSource {
     spec.icon.as_deref().or(profile).map_or(IconSource::Glyph("terminal"), icon_source)
 }
 
-/// The profile's `color` as a tint: `#rgb`, `#rrggbb` or a colour name.
+/// A profile's icon, else the terminal glyph.
+pub fn profile_icon(profile: &Profile) -> IconSource {
+    profile.icon.as_deref().map_or(IconSource::Glyph("terminal"), icon_source)
+}
+
+/// The profile's `color` as a tint (see [`color`]).
 pub fn tint(spec: &ShellSpec) -> Option<Hsla> {
-    let color = spec.profile.as_ref()?.profile.color.as_deref()?.trim().to_ascii_lowercase();
+    color(spec.profile.as_ref()?.profile.color.as_deref()?)
+}
+
+/// A `color` setting: `#rgb`, `#rrggbb` or a colour name.
+pub fn color(value: &str) -> Option<Hsla> {
+    let color = value.trim().to_ascii_lowercase();
     let hex = match color.as_str() {
         "red" => 0xef4444,
         "orange" => 0xf97316,
@@ -168,7 +179,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::{config::Profile, sessions::launch::SessionProfile};
+    use crate::sessions::launch::SessionProfile;
 
     fn spec(title: &str, profile: Option<Profile>) -> ShellSpec {
         ShellSpec {
@@ -197,6 +208,8 @@ mod tests {
         let own = ShellSpec { icon: Some("codex".into()), ..spec("", Some(profile)) };
         assert_eq!(icon(&own), IconSource::Glyph("codex"));
         assert_eq!(icon(&spec("", None)), IconSource::Glyph("terminal"));
+        assert_eq!(profile_icon(&Profile { icon: Some("server".into()), ..Default::default() }), IconSource::Glyph("server"));
+        assert_eq!(profile_icon(&Profile::default()), IconSource::Glyph("terminal"));
         assert_eq!(icon_source("nonsense"), IconSource::Glyph("terminal"));
         assert_eq!(icon_source("/icons/devbox.svg"), IconSource::File(PathBuf::from("/icons/devbox.svg")));
         assert_eq!(icon_source("~/devbox.svg"), IconSource::File(crate::paths::home().join("devbox.svg")));
