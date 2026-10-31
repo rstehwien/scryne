@@ -180,9 +180,9 @@ impl FilePanel {
                 repo_relative,
                 _subscriptions: subscriptions,
             };
-            if mode == FileMode::Diff {
-                this.refresh_diff(cx);
-            }
+            // Run even outside Diff mode: the result decides whether the Diff
+            // tab is offered at all.
+            this.refresh_diff(cx);
             this
         }))
     }
@@ -212,9 +212,15 @@ impl FilePanel {
         }
     }
 
-    /// Switch mode. Preview is ignored for non-Markdown files.
+    /// Switch mode. Preview is ignored for non-Markdown files, and Diff once
+    /// `git diff` has found nothing to show (outside a repository, ignored,
+    /// unchanged, or failed). While the first diff is still running Diff is
+    /// accepted, and falls back if the result has nothing to show.
     pub fn set_mode(&mut self, mode: FileMode, window: &mut Window, cx: &mut Context<Self>) {
         if mode == FileMode::Preview && self.preview.is_none() {
+            return;
+        }
+        if mode == FileMode::Diff && !self.diff_available() && !self.diff_pending() {
             return;
         }
         self.mode = mode;
@@ -259,6 +265,22 @@ impl FilePanel {
             DiffView::NoChanges => Some((0, 0)),
             _ => None,
         }
+    }
+
+    /// Whether the last `git diff` found changes, so Diff mode has something
+    /// to show.
+    pub fn diff_available(&self) -> bool {
+        matches!(self.diff, DiffView::Ready { .. })
+    }
+
+    /// No `git diff` result yet.
+    fn diff_pending(&self) -> bool {
+        matches!(self.diff, DiffView::Idle | DiffView::Loading)
+    }
+
+    /// The mode a file opens in when none is asked for.
+    fn default_mode(&self) -> FileMode {
+        if self.preview.is_some() { FileMode::Preview } else { FileMode::Source }
     }
 
     /// Whether the preview has caught up with the buffer (for tests).
@@ -329,9 +351,7 @@ impl FilePanel {
 
     fn invalidate_diff(&mut self, cx: &mut Context<Self>) {
         self.diff_stale = true;
-        if self.mode == FileMode::Diff {
-            self.refresh_diff(cx);
-        }
+        self.refresh_diff(cx);
     }
 
     /// Run `git diff` for the file on the background executor.
@@ -370,6 +390,11 @@ impl FilePanel {
                     },
                     Err(err) => DiffView::Error(format!("{err:#}").into()),
                 };
+                // Nothing to diff any more (committed, reverted, or never in a
+                // repository): leave Diff mode rather than show an empty view.
+                if this.mode == FileMode::Diff && !this.diff_available() {
+                    this.mode = this.default_mode();
+                }
                 cx.notify();
             });
         }));
@@ -380,11 +405,13 @@ impl FilePanel {
         let theme = cx.theme();
         let doc = self.document.read(cx);
         let markdown = self.preview.is_some();
-        let modes: Vec<FileMode> = if markdown {
-            vec![FileMode::Source, FileMode::Preview, FileMode::Diff]
-        } else {
-            vec![FileMode::Source, FileMode::Diff]
-        };
+        let mut modes = vec![FileMode::Source];
+        if markdown {
+            modes.push(FileMode::Preview);
+        }
+        if self.diff_available() || self.mode == FileMode::Diff {
+            modes.push(FileMode::Diff);
+        }
         let selected = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
         let facts = doc.format().labels();
         let dirty = doc.is_dirty();
@@ -458,7 +485,8 @@ impl FilePanel {
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
             })
-            .child(div().flex_none().child(tabs))
+            // A lone "Source" switch is noise; show the switcher only with a choice.
+            .when(modes.len() > 1, |this| this.child(div().flex_none().child(tabs)))
     }
 
     fn render_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -741,6 +769,11 @@ impl BasePanel for FilePanel {
         if active {
             let key = self.key();
             Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx));
+            // A commit or checkout elsewhere changes the diff without touching
+            // the file, so check again whenever the tab is shown.
+            if !self.diff_running {
+                self.refresh_diff(cx);
+            }
         }
     }
 

@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry, ThemeSet};
+use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry, ThemeSet, scroll::ScrollbarMode};
 use gpui_kit::*;
 
 const THEMES: &str = include_str!("../assets/themes/scryne.json");
@@ -81,6 +81,9 @@ pub fn init(cx: &mut App) {
     }
     set_themes(light, dark, cx);
     Theme::change(ThemeMode::Dark, None, cx);
+    // The Kit default fades scrollbars out when idle, which hides how long a
+    // file or tree is. The mode is not part of the theme, so it survives toggles.
+    Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
 }
 
 fn set_themes(light: Rc<ThemeConfig>, dark: Rc<ThemeConfig>, cx: &mut App) {

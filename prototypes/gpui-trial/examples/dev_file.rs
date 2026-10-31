@@ -366,6 +366,10 @@ fn main() -> anyhow::Result<()> {
         h.cx.read_entity(&npanel, |p, _| p.diff_stats()).is_none(),
         "no counts outside a repository"
     );
+    ensure!(
+        h.cx.read_entity(&npanel, |p, _| p.mode() != FileMode::Diff && !p.diff_available()),
+        "outside a repository Diff mode is not offered and ctrl-3 does not enter it"
+    );
     shot(&mut h, nw, "file-diff-norepo")?;
 
     let open_docs = h.cx.update(|cx| Documents::global(cx).read(cx).all().count());

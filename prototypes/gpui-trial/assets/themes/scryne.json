@@ -78,8 +78,8 @@
 
         "selection.background": "#7d93f24d",
         "scrollbar.background": "#00000000",
-        "scrollbar.thumb.background": "#ffffff1f",
-        "scrollbar.thumb.hover.background": "#ffffff38",
+        "scrollbar.thumb.background": "#ffffff30",
+        "scrollbar.thumb.hover.background": "#ffffff50",
         "skeleton.background": "#24282f",
         "drag.border": "#7d93f2",
         "drop_target.background": "#7d93f226",
@@ -263,8 +263,8 @@
 
         "selection.background": "#4f6ae633",
         "scrollbar.background": "#00000000",
-        "scrollbar.thumb.background": "#0000002a",
-        "scrollbar.thumb.hover.background": "#00000045",
+        "scrollbar.thumb.background": "#00000038",
+        "scrollbar.thumb.hover.background": "#00000058",
         "skeleton.background": "#eceef1",
         "drag.border": "#4f6ae6",
         "drop_target.background": "#4f6ae61f",

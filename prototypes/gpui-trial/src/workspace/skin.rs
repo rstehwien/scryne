@@ -14,7 +14,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     dock::{
         BasePanelView, DockArea, DockAreaRenderer, DockContext, DockSkin, DropIndicator, NodeId,
-        PanelState, TabGroupContext, TabGroupRenderer,
+        PanelState, PanelStyle, TabGroupContext, TabGroupRenderer,
     },
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -40,6 +40,9 @@ pub(super) fn dock_area(window: &mut Window, cx: &mut App) -> (Entity<DockArea>,
     });
     let skin = skin.expect("DockSkin is built inside the constructor");
     skin.set_close_button_visible(true, cx);
+    // A one-panel group otherwise gets the Kit's plain title bar, whose only
+    // close control is inside the "…" menu. A tab bar keeps the X in place.
+    skin.set_panel_style(PanelStyle::TabBar, cx);
     (area, skin)
 }
 
