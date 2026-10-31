@@ -105,7 +105,7 @@ pub(super) fn register_panels(cx: &mut App) {
         // claim it (or its agent conversation).
         let saved = ShellSpec::from_layout(&info);
         let spec = ShellSpec {
-            title: Some(saved.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "shell".into()),
+            title: saved.title.clone(),
             cwd: saved
                 .cwd
                 .clone()

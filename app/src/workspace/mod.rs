@@ -216,16 +216,8 @@ impl PanelEntity {
         }
     }
 
-    /// The name the workspace shows for the panel. Terminals use the name
-    /// they were given (`ShellSpec::title`) before the title the program set,
-    /// so "tunnel" stays "tunnel" once the shell prompt sets `user@host: cwd`.
+    /// The name the workspace shows for the panel.
     pub fn label(&self, cx: &App) -> SharedString {
-        if let Self::Terminal(panel) = self {
-            let session = panel.read(cx).session().read(cx);
-            if !session.spec.title.is_empty() {
-                return session.spec.title.clone();
-            }
-        }
         self.with(cx, |panel| panel.label(cx))
     }
 
@@ -234,8 +226,8 @@ impl PanelEntity {
     pub fn detail(&self, cx: &App) -> SharedString {
         if let Self::Terminal(panel) = self {
             let session = panel.read(cx).session().read(cx);
-            let title = session.title();
-            if !session.spec.title.is_empty() && title != session.spec.title {
+            let named = !session.spec.title.is_empty();
+            if let Some(title) = session.program_title().filter(|title| named && *title != session.spec.title) {
                 return title;
             }
         }
@@ -389,6 +381,9 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe(&folders, |_, _, cx| cx.notify()),
+            // A session renamed (see `TerminalSession::rename`) changes what
+            // the layout saves.
+            cx.observe_in(&Sessions::global(cx), window, |this, _, window, cx| this.schedule_save(window, cx)),
         ];
 
         let mut this = Self {

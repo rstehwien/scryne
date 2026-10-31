@@ -107,6 +107,17 @@ with `{agent_session}`, `{cwd}` and `{session}` filled in and shell-quoted.
 Shift+Enter sends the profile's `shift_enter`, else `terminal.shift_enter`
 (ESC CR). The New session picker that starts profiles comes with spec 002.
 
+A terminal's tab shows its icon and label; the tooltip shows its profile and
+directory. The icon is the session's own, else the profile's `icon`: a bundled
+glyph (`terminal`, `server`, `tunnel`, `database`, `claude`, `codex`,
+`copilot`, `pi`, `antigravity`; Lucide, ISC licence) or a path to an SVG
+file. The profile's `color` (`#rgb`, `#rrggbb` or a name such as `orange`)
+tints it. The label is the name given by Rename, else the program's title
+(OSC 0/2), else the profile's `label`, else the command's name. Equal labels
+get the repository name, then a number. Rename (double-click the tab, F2, or
+the tab's menu) keeps the name in the layout; an empty name brings back the
+automatic label.
+
 Every session has a UUID, kept in the layout. Its programs get it as
 `SCRYNE_SESSION_ID`, with `SCRYNE_PROTOCOL=1`, `TERM_PROGRAM=scryne` and
 `TERM_PROGRAM_VERSION`. When Scryne is started from inside Claude Code
@@ -133,6 +144,7 @@ alternates; Ctrl+\` and Shift+Esc are the same on every OS.
 | File panel: Source / Preview / Diff | Ctrl+1 / 2 / 3 | |
 | Save | Ctrl+S | |
 | Terminal copy / paste | | Ctrl+Shift+C / Ctrl+Shift+V |
+| Rename the focused terminal | | F2 |
 
 The picker's commands are Reload settings and Reset layout. The tab overflow
 menu is the chevron at the right end of each tab bar. The title-bar bell counts

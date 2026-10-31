@@ -196,7 +196,7 @@ impl Picker {
             PickerEntry {
                 target: PickerTarget::Reattach(session.id),
                 kind: Some(PanelKind::Terminal),
-                label: if session.spec.title.is_empty() { session.title() } else { session.spec.title.clone() },
+                label: session.label(),
                 detail: match session.pid() {
                     Some(pid) => format!("{state}, no panel · pid {pid}").into(),
                     None => format!("{state}, no panel").into(),

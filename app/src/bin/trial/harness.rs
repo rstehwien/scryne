@@ -353,16 +353,21 @@ impl Trial {
     }
 
     pub fn click(&mut self, position: Point<Pixels>) {
+        self.clicks(position, 1);
+    }
+
+    /// The last click of a `count`-click (2 is a double-click).
+    pub fn clicks(&mut self, position: Point<Pixels>, count: usize) {
         let m = Modifiers::default();
         self.mouse(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: m }));
         self.mouse(PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Left,
             position,
             modifiers: m,
-            click_count: 1,
+            click_count: count,
             first_mouse: false,
         }));
-        self.mouse(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: m, click_count: 1 }));
+        self.mouse(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: m, click_count: count }));
     }
 
     pub fn elements(&mut self) -> Vec<ElementSnapshot> {

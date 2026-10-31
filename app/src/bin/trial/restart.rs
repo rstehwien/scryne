@@ -64,6 +64,49 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         shot,
     );
 
+    // Rename: a double-click on the agent's tab opens the dialog, and an
+    // empty name brings back the automatic label; F2 opens it again, and the
+    // typed name is kept across the restart below.
+    let agent_session = t.terminal_session(&agent)?;
+    let label = |t: &mut Trial| t.h.cx.read_entity(&agent_session, |s, _| s.label().to_string());
+    let dialog_open = |t: &mut Trial| t.app(gpui_kit::component::WindowExt::has_active_dialog);
+    let label_before = label(t);
+    let tab = crate::layout::terminal_tab(t, &agent);
+    let mut double_click_opens = false;
+    if let Some(tab) = &tab {
+        t.clicks(center(tab.bounds()), 2);
+        t.settle(300);
+        double_click_opens = dialog_open(t);
+    }
+    t.key("backspace")?;
+    t.key("enter")?;
+    t.settle(200);
+    let automatic = label(t);
+    let empty_restores = !dialog_open(t) && t.h.cx.read_entity(&agent_session, |s, _| s.spec.title.is_empty());
+    t.focus_key(&agent);
+    t.key("f2")?;
+    t.settle(300);
+    let f2_opens = dialog_open(t);
+    t.type_text("build box\n")?;
+    t.settle(200);
+    let renamed = label(t);
+    t.check(
+        "sessions.rename",
+        "sessions",
+        "Double-click on a tab opens Rename; an empty name brings back the automatic label; F2 opens it with the label selected, and Enter names the session",
+        Some(
+            label_before == "agent"
+                && double_click_opens
+                && empty_restores
+                && automatic != "agent"
+                && !automatic.is_empty()
+                && f2_opens
+                && renamed == "build box",
+        ),
+        json!({"before": label_before, "tab_found": tab.is_some(), "double_click_opens": double_click_opens,
+               "automatic": automatic, "empty_restores": empty_restores, "f2_opens": f2_opens, "renamed": renamed}),
+    );
+
     let json = t.read(|ws, cx| ws.layout_json(cx));
     let path = t.out.join("layout-saved.json");
     std::fs::write(&path, &json)?;
@@ -154,6 +197,38 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         "After restart every terminal keeps its session UUID (SCRYNE_SESSION_ID), persisted in the layout",
         Some(!ids_before.is_empty() && ids_before == ids_after),
         json!({"before": ids_before, "after": ids_after}),
+    );
+    let restored_label = after_panels
+        .iter()
+        .find(|p| p.key.as_ref() == agent)
+        .and_then(|p| match &p.entity {
+            PanelEntity::Terminal(panel) => Some(h.cx.read_entity(panel, |p, cx| p.session().read(cx).label().to_string())),
+            _ => None,
+        });
+    t.check(
+        "sessions.rename-restart",
+        "sessions",
+        "A renamed session keeps its name across an app restart",
+        Some(restored_label.as_deref() == Some("build box")),
+        json!({"label_after_restart": restored_label}),
+    );
+    // The restarted app has a layout file: a rename reaches it without any
+    // other layout change.
+    let restarted_agent = after_panels.iter().find(|p| p.key.as_ref() == agent).and_then(|p| match &p.entity {
+        PanelEntity::Terminal(panel) => Some(h.cx.read_entity(panel, |p, _| p.session().clone())),
+        _ => None,
+    });
+    if let Some(session) = &restarted_agent {
+        h.update(w, |_, cx| session.update(cx, |s, cx| s.rename("saved name", cx)))?;
+        h.settle(w, Duration::from_millis(900));
+    }
+    let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+    t.check(
+        "sessions.rename-saved",
+        "sessions",
+        "A rename is written to the layout file without waiting for another layout change or a quit",
+        Some(restarted_agent.is_some() && on_disk.contains("\"saved name\"")),
+        json!({"session_found": restarted_agent.is_some(), "file_has_name": on_disk.contains("\"saved name\"")}),
     );
     let kept = doc_text.starts_with(MARK_DOC);
     t.check(

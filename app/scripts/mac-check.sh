@@ -56,6 +56,12 @@ cat <<'CHECKLIST'
 [ ] Drag the Explorer to the right dock: Cmd+B now collapses and reveals the
     right dock, and the Inbox stays on the left. Quit and relaunch: the
     Explorer is still on the right. Reset layout (Cmd+K) puts it back.
+[ ] Each terminal tab shows its profile's icon (Claude's is a sparkle) and a
+    label: the program's own title when it sets one (Claude's title, or
+    user@host: cwd for a shell), else the profile's label; hovering shows the
+    profile and directory. Double-click a tab, F2,
+    and the tab's right-click menu each open Rename; the name survives a
+    quit and relaunch, and an empty name brings back the automatic label.
 [ ] None of Cmd+Shift+3, 4, 5 (screenshots) or Cmd+Shift+/ (Help) is taken by Scryne.
 [ ] In a terminal: Cmd+C copies a selection, Cmd+V pastes, Ctrl+C interrupts,
     Option+letter types its character, and Shift+Enter starts a new line in

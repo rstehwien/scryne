@@ -1,0 +1,271 @@
+//! How a session is told apart: its icon, its label, and the suffix that
+//! separates two sessions with the same label.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{Hsla, SharedString, rgb};
+
+use super::ShellSpec;
+
+/// A bundled glyph: its name in `icon` settings and its SVG. The
+/// glyphs are Lucide's (ISC licence, `assets/icons/agents/LICENSE-LUCIDE`).
+const GLYPHS: [(&str, &[u8]); 9] = [
+    ("terminal", include_bytes!("../../assets/icons/agents/square-terminal.svg")),
+    ("server", include_bytes!("../../assets/icons/agents/server.svg")),
+    ("tunnel", include_bytes!("../../assets/icons/agents/cable.svg")),
+    ("database", include_bytes!("../../assets/icons/agents/database.svg")),
+    ("claude", include_bytes!("../../assets/icons/agents/sparkle.svg")),
+    ("codex", include_bytes!("../../assets/icons/agents/code-xml.svg")),
+    ("copilot", include_bytes!("../../assets/icons/agents/plane.svg")),
+    ("pi", include_bytes!("../../assets/icons/agents/pi.svg")),
+    ("antigravity", include_bytes!("../../assets/icons/agents/orbit.svg")),
+];
+
+/// Where a session's icon comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IconSource {
+    /// A bundled glyph, by its `icon` name.
+    Glyph(&'static str),
+    /// An SVG file.
+    File(PathBuf),
+}
+
+impl IconSource {
+    /// The SVG to draw. An unreadable file draws the terminal glyph.
+    pub fn svg(&self) -> std::borrow::Cow<'static, [u8]> {
+        match self {
+            Self::Glyph(name) => glyph(name).unwrap_or(GLYPHS[0].1).into(),
+            Self::File(path) => match std::fs::read(path) {
+                Ok(bytes) => bytes.into(),
+                Err(_) => GLYPHS[0].1.into(),
+            },
+        }
+    }
+}
+
+fn glyph(name: &str) -> Option<&'static [u8]> {
+    GLYPHS.iter().find(|(known, _)| *known == name).map(|(_, svg)| *svg)
+}
+
+/// The icon `value` names: a bundled glyph, or a path to an SVG file (`~`
+/// is the home directory). An unknown name is the terminal glyph.
+pub fn icon_source(value: &str) -> IconSource {
+    if let Some((name, _)) = GLYPHS.iter().find(|(name, _)| *name == value) {
+        return IconSource::Glyph(name);
+    }
+    if value.contains('/') || value.ends_with(".svg") {
+        let path = match value.strip_prefix("~/") {
+            Some(rest) => crate::paths::home().join(rest),
+            None => PathBuf::from(value),
+        };
+        return IconSource::File(path);
+    }
+    IconSource::Glyph("terminal")
+}
+
+/// A session's icon: its own setting, else its profile's, else the
+/// terminal glyph.
+pub fn icon(spec: &ShellSpec) -> IconSource {
+    let profile = spec.profile.as_ref().and_then(|p| p.profile.icon.as_deref());
+    spec.icon.as_deref().or(profile).map_or(IconSource::Glyph("terminal"), icon_source)
+}
+
+/// The profile's `color` as a tint: `#rgb`, `#rrggbb` or a colour name.
+pub fn tint(spec: &ShellSpec) -> Option<Hsla> {
+    let color = spec.profile.as_ref()?.profile.color.as_deref()?.trim().to_ascii_lowercase();
+    let hex = match color.as_str() {
+        "red" => 0xef4444,
+        "orange" => 0xf97316,
+        "amber" => 0xf59e0b,
+        "yellow" => 0xeab308,
+        "green" => 0x22c55e,
+        "teal" => 0x14b8a6,
+        "cyan" => 0x06b6d4,
+        "blue" => 0x3b82f6,
+        "indigo" => 0x6366f1,
+        "purple" => 0xa855f7,
+        "pink" => 0xec4899,
+        "gray" | "grey" => 0x6b7280,
+        hex => {
+            let digits = hex.strip_prefix('#')?;
+            let digits = match digits.len() {
+                3 => digits.chars().flat_map(|c| [c, c]).collect(),
+                6 => digits.to_string(),
+                _ => return None,
+            };
+            u32::from_str_radix(&digits, 16).ok()?
+        }
+    };
+    Some(rgb(hex).into())
+}
+
+/// A session's label: the name the owner typed, else the title the program
+/// set (OSC 0/2), else the profile's `label`, else the program the session
+/// runs (the first word of its `command`, or its shell).
+pub fn label(spec: &ShellSpec, program_title: Option<&str>) -> SharedString {
+    if !spec.title.is_empty() {
+        return spec.title.clone();
+    }
+    if let Some(title) = program_title.filter(|title| !title.trim().is_empty()) {
+        return title.to_string().into();
+    }
+    let profile = spec.profile.as_ref().map(|p| &p.profile);
+    if let Some(label) = profile.and_then(|p| p.label.as_deref()).filter(|label| !label.is_empty()) {
+        return label.to_string().into();
+    }
+    let command = profile.and_then(|p| p.command.as_deref()).and_then(|command| command.split_whitespace().next());
+    let program = command.map_or_else(|| spec.resolved_program(), str::to_string);
+    file_name(&program).into()
+}
+
+/// The file name of a program path (either separator, so Windows paths work).
+fn file_name(program: &str) -> String {
+    program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
+}
+
+/// The tab's tooltip: the profile and the directory.
+pub fn tooltip(spec: &ShellSpec) -> String {
+    let profile = spec.profile.as_ref().map_or("no profile", |p| p.name.as_str());
+    match &spec.cwd {
+        Some(cwd) => format!("{profile} · {}", cwd.display()),
+        None => profile.to_string(),
+    }
+}
+
+/// The repository holding `dir`: the nearest directory with a `.git`, else
+/// `dir` itself.
+pub fn repo_name(dir: &Path) -> Option<String> {
+    let repo = dir.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(dir);
+    repo.file_name().map(|name| name.to_string_lossy().into_owned())
+}
+
+/// What to append to each of these labels so that equal labels differ: the
+/// repository name, then a number when that is not enough. `None` for a
+/// label nobody else has.
+pub fn suffixes(entries: &[(SharedString, Option<String>)]) -> Vec<Option<String>> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(ix, (label, repo))| {
+            let same_label = |other: &(SharedString, Option<String>)| other.0 == *label;
+            if entries.iter().filter(|other| same_label(other)).count() < 2 {
+                return None;
+            }
+            let same = |other: &(SharedString, Option<String>)| same_label(other) && other.1 == *repo;
+            let twins = entries.iter().filter(|other| same(other)).count();
+            let nth = entries[..ix].iter().filter(|other| same(other)).count() + 1;
+            match (repo, twins) {
+                (Some(repo), 1) => Some(repo.clone()),
+                (Some(repo), _) => Some(format!("{repo} {nth}")),
+                (None, _) => Some(nth.to_string()),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::{config::Profile, sessions::launch::SessionProfile};
+
+    fn spec(title: &str, profile: Option<Profile>) -> ShellSpec {
+        ShellSpec {
+            title: title.to_string().into(),
+            program: Some("/usr/bin/zsh".into()),
+            profile: profile.map(|profile| SessionProfile { name: "p".into(), profile }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_label_is_the_typed_name_then_the_title_then_the_profile_then_the_program() {
+        let profile = Profile { label: Some("Claude".into()), command: Some("claude --resume x".into()), ..Default::default() };
+        assert_eq!(label(&spec("mine", Some(profile.clone())), Some("osc")), "mine");
+        assert_eq!(label(&spec("", Some(profile.clone())), Some("osc")), "osc");
+        assert_eq!(label(&spec("", Some(profile.clone())), Some("  ")), "Claude");
+        let unlabelled = Profile { label: None, ..profile };
+        assert_eq!(label(&spec("", Some(unlabelled)), None), "claude");
+        assert_eq!(label(&spec("", None), None), "zsh");
+    }
+
+    #[test]
+    fn the_icon_is_the_sessions_then_the_profiles_then_the_terminal() {
+        let profile = Profile { icon: Some("claude".into()), ..Default::default() };
+        assert_eq!(icon(&spec("", Some(profile.clone()))), IconSource::Glyph("claude"));
+        let own = ShellSpec { icon: Some("codex".into()), ..spec("", Some(profile)) };
+        assert_eq!(icon(&own), IconSource::Glyph("codex"));
+        assert_eq!(icon(&spec("", None)), IconSource::Glyph("terminal"));
+        assert_eq!(icon_source("nonsense"), IconSource::Glyph("terminal"));
+        assert_eq!(icon_source("/icons/devbox.svg"), IconSource::File(PathBuf::from("/icons/devbox.svg")));
+        assert_eq!(icon_source("~/devbox.svg"), IconSource::File(crate::paths::home().join("devbox.svg")));
+        // Every bundled name has its glyph.
+        for (name, svg) in GLYPHS {
+            assert_eq!(icon_source(name).svg().as_ref(), svg);
+            assert!(std::str::from_utf8(svg).unwrap().contains("<svg"));
+        }
+        assert_eq!(IconSource::File("/missing.svg".into()).svg().as_ref(), GLYPHS[0].1);
+    }
+
+    #[test]
+    fn the_tooltip_is_the_profile_and_the_directory() {
+        let mut spec = spec("", Some(Profile::default()));
+        spec.cwd = Some("/w/api".into());
+        assert_eq!(tooltip(&spec), "p · /w/api");
+        spec.profile = None;
+        assert_eq!(tooltip(&spec), "no profile · /w/api");
+    }
+
+    #[test]
+    fn the_repository_is_the_nearest_folder_with_git() {
+        let root = std::env::temp_dir().join(format!("scryne-identity-{}", std::process::id()));
+        let repo = root.join("api");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src/deep")).unwrap();
+        assert_eq!(repo_name(&repo.join("src/deep")).as_deref(), Some("api"));
+        let plain = root.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(repo_name(&plain).as_deref(), Some("plain"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn colours_are_hex_or_named() {
+        let tinted = |color: &str| tint(&spec("", Some(Profile { color: Some(color.into()), ..Default::default() })));
+        let red: Hsla = rgb(0xff0000).into();
+        assert_eq!(tinted("#ff0000"), Some(red));
+        assert_eq!(tinted("#F00"), Some(red));
+        assert_eq!(tinted("Orange"), Some(rgb(0xf97316).into()));
+        assert_eq!(tinted("#12345"), None);
+        assert_eq!(tinted("nope"), None);
+        assert_eq!(tint(&spec("", None)), None);
+    }
+
+    #[test]
+    fn equal_labels_get_the_repository_then_a_number() {
+        let entry = |label: &str, repo: Option<&str>| (SharedString::from(label.to_string()), repo.map(str::to_string));
+        let got = suffixes(&[
+            entry("claude", Some("api")),
+            entry("claude", Some("web")),
+            entry("shell", Some("api")),
+            entry("codex", Some("api")),
+            entry("codex", Some("api")),
+            entry("logs", None),
+            entry("logs", None),
+        ]);
+        let want: Vec<Option<String>> = [
+            Some("api"),
+            Some("web"),
+            None,
+            Some("api 1"),
+            Some("api 2"),
+            Some("1"),
+            Some("2"),
+        ]
+        .into_iter()
+        .map(|s| s.map(str::to_string))
+        .collect();
+        assert_eq!(got, want);
+    }
+}

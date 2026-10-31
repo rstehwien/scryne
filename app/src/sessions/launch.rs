@@ -57,7 +57,7 @@ pub fn default_spec(settings: &config::Settings, cwd: PathBuf) -> ShellSpec {
     let chosen = named.or_else(|| settings.profiles.iter().find(|(_, profile)| profile.kind() == config::ProfileKind::Terminal));
     match chosen {
         Some((name, profile)) => spec_for(name, profile, cwd),
-        None => ShellSpec { title: "shell".into(), cwd: Some(cwd), ..Default::default() },
+        None => ShellSpec { cwd: Some(cwd), ..Default::default() },
     }
 }
 
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(name(named).as_deref(), Some("u"));
         let agents_only = r#"{ "profiles": { "a": { "command": "agent", "agent": true } } }"#;
         let spec = default_spec(&profiles(agents_only), "/w".into());
-        assert_eq!((spec.profile, spec.program, spec.title.as_ref()), (None, None, "shell"));
+        assert_eq!((spec.profile, spec.program, spec.title.as_ref()), (None, None, ""));
         assert_eq!(spec.cwd, Some(PathBuf::from("/w")));
     }
 

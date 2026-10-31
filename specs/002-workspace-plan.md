@@ -56,14 +56,23 @@ Goal: the default layout from spec R4.2, with a Toggle Explorer that follows the
 Goal: every session shows an icon and a label, and the owner can rename it (spec R1).
 
 ### Tasks
-- [ ] Bundle the Lucide SVGs and their licence under `assets/icons/agents/`.
-- [ ] Icon resolution, including an SVG path, and the color tint.
-- [ ] The label chain and duplicate-label suffixes, unit tested first.
-- [ ] Tabs draw the icon and the label; the tooltip.
-- [ ] The Rename dialog from double-click, F2 and the tab menu, persisted.
+- [x] Bundle the Lucide SVGs and their licence under `assets/icons/agents/`.
+- [x] Icon resolution, including an SVG path, and the color tint.
+- [x] The label chain and duplicate-label suffixes, unit tested first.
+- [x] Tabs draw the icon and the label; the tooltip.
+- [x] The Rename dialog from double-click, F2 and the tab menu, persisted.
 
 ### Acceptance criteria
 - A trial check renames a tab, simulates a restart, and the name is still there.
+
+### Notes
+- `sessions::identity` holds the icon, tint, label, tooltip and suffix rules as pure functions. The session's own icon is a new persisted `ShellSpec::icon`; nothing sets it yet.
+- The typed name is `ShellSpec::title`, already persisted. The no-profile fallback session now has an empty title, so its label is the program's title or the shell's name rather than "shell".
+- A shell's prompt usually sets its OSC title, so an unnamed shell's tab reads `user@host: cwd`, as R1.5 orders.
+- An SVG file icon is read when its source changes, not on every frame. The repository for suffixes is found once, when the session starts.
+- F2 is bound in the terminal's key context, so a TUI no longer receives F2.
+- Renaming notifies the session registry; the workspace observes it and saves the layout.
+- Evidence: `cargo build` clean; `cargo test --lib` 106 passed; `dev_shell` and `dev_explorer` ok; the trial 75 passed, 3 failed (the expected three), 0 blocked of 78, the same in both runs; `sessions.rename`, `sessions.rename-restart` and `sessions.rename-saved` pass.
 
 ## Phase 04 - Starting sessions
 

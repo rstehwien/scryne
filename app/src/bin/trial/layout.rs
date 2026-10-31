@@ -255,6 +255,15 @@ fn tab_element(t: &mut Trial, group: &gpui_kit::test::ElementSnapshot, ix: usize
     })
 }
 
+/// The tab element of the terminal `key`.
+pub(crate) fn terminal_tab(t: &mut Trial, key: &str) -> Option<gpui_kit::test::ElementSnapshot> {
+    let (_, ix) = tab_index(t, key)?;
+    let panel = t.terminal_panel(key).ok()?;
+    let anchor = t.h.cx.read_entity(&panel, |p, _| p.cell_center(1, 1))?;
+    let group = group_element_at(t, anchor)?;
+    tab_element(t, &group, ix)
+}
+
 /// Index of `key` among the tabs of its group.
 fn tab_index(t: &mut Trial, key: &str) -> Option<(NodeId, usize)> {
     let info = t.panel(key)?;

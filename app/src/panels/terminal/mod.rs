@@ -9,8 +9,9 @@ mod boxdraw;
 mod element;
 mod keys;
 mod palette;
+mod rename;
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use alacritty_terminal::{
     grid::Scroll,
@@ -18,9 +19,12 @@ use alacritty_terminal::{
     term::TermMode,
 };
 use gpui_kit::component::{
-    ActiveTheme, IconName, Sizable,
+    ActiveTheme, Icon, Sizable,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex, v_flex,
+    h_flex,
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    tooltip::Tooltip,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -28,7 +32,7 @@ use gpui_kit::*;
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
 use crate::attention::{Attention, AttentionKind};
 use crate::platform::{self, primary};
-use crate::sessions::{Sessions, ShellSpec, TerminalSession, launch};
+use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch};
 use element::{GridLayout, TerminalElement};
 pub use palette::Palette as TerminalPalette;
 
@@ -42,6 +46,8 @@ gpui_kit::actions!(
         Copy,
         /// Paste the clipboard into the terminal (bracketed when enabled).
         Paste,
+        /// Name the session.
+        Rename,
     ]
 );
 
@@ -50,6 +56,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-v", Paste, Some(CONTEXT)),
         KeyBinding::new("shift-insert", Paste, Some(CONTEXT)),
+        KeyBinding::new("f2", Rename, Some(CONTEXT)),
         // Kit's Root binds these for focus traversal and copy; inside a
         // terminal they belong to the shell (completion, SIGINT).
         KeyBinding::new("tab", NoAction {}, Some(CONTEXT)),
@@ -87,7 +94,42 @@ pub struct TerminalPanel {
     scroll_remainder: f32,
     /// IME composition in progress, drawn at the cursor.
     marked_text: Option<String>,
+    icon: IconCache,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The tab icon's SVG, read again only when its source changes: an SVG file
+/// is not read on every frame.
+#[derive(Default)]
+struct IconCache(Option<(identity::IconSource, Arc<[u8]>)>);
+
+impl IconCache {
+    fn svg(&mut self, source: identity::IconSource) -> Arc<[u8]> {
+        match &self.0 {
+            Some((cached, svg)) if *cached == source => svg.clone(),
+            _ => {
+                let svg: Arc<[u8]> = source.svg().into();
+                self.0 = Some((source, svg.clone()));
+                svg
+            }
+        }
+    }
+}
+
+/// What tells this session's tab from others with the same label (see
+/// [`identity::suffixes`]).
+fn label_suffix(session: &Entity<TerminalSession>, label: &SharedString, cx: &App) -> Option<String> {
+    let all = Sessions::global(cx).read(cx).all();
+    let entries: Vec<_> = all
+        .iter()
+        .map(|other| {
+            let other = other.read(cx);
+            (other.label(), other.repo().map(str::to_string))
+        })
+        .collect();
+    let ix = all.iter().position(|other| other == session)?;
+    debug_assert_eq!(entries[ix].0, *label);
+    identity::suffixes(&entries).swap_remove(ix)
 }
 
 impl TerminalPanel {
@@ -127,9 +169,15 @@ impl TerminalPanel {
                 selecting: false,
                 scroll_remainder: 0.,
                 marked_text: None,
+                icon: IconCache::default(),
                 _subscriptions: subscriptions,
             }
         })
+    }
+
+    /// Open the Rename dialog for this session.
+    pub fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        rename::open(self.session.clone(), window, cx);
     }
 
     pub fn session(&self) -> &Entity<TerminalSession> {
@@ -391,15 +439,12 @@ impl ScrynePanel for TerminalPanel {
     fn kind(&self) -> PanelKind {
         PanelKind::Terminal
     }
-    // The label is the name Scryne gave the session ("agent", "tunnel"):
-    // shells rewrite their OSC title on every prompt, which made every tab
-    // read `user@host: cwd`. The program's title is shown as detail instead.
     fn label(&self, cx: &App) -> SharedString {
-        self.session.read(cx).name()
+        self.session.read(cx).label()
     }
     fn detail(&self, cx: &App) -> SharedString {
         let session = self.session.read(cx);
-        if let Some(title) = session.program_title() {
+        if let Some(title) = session.program_title().filter(|title| *title != session.label()) {
             return title;
         }
         let program = session.spec.resolved_program();
@@ -445,12 +490,40 @@ impl BasePanel for TerminalPanel {
 impl Panel for TerminalPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dot = self.attention_color(cx);
+        let session = self.session.read(cx);
+        let label = session.label();
+        let suffix = label_suffix(&self.session, &label, cx);
+        let tooltip: SharedString = identity::tooltip(&session.spec).into();
+        let tint = identity::tint(&session.spec);
+        let icon = self.icon.svg(identity::icon(&session.spec));
+        let muted = cx.theme().muted_foreground;
+        let session = self.session.clone();
         h_flex()
+            .id(SharedString::from(format!("tab-{}", self.key)))
             .gap_1p5()
             .items_center()
-            .child(gpui_kit::component::Icon::new(IconName::SquareTerminal).xsmall())
-            .child(self.label(cx))
+            .child(Icon::default().data(&icon).xsmall().when_some(tint, |icon, tint| icon.text_color(tint)))
+            .child(div().max_w(px(220.)).truncate().child(label))
+            .when_some(suffix, |this, suffix| this.child(div().text_color(muted).child(suffix)))
             .when_some(dot, |this, color| this.child(div().size(px(7.)).rounded_full().bg(color)))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_mouse_down(MouseButton::Left, {
+                let session = session.clone();
+                move |event, window, cx| {
+                    if event.click_count == 2 {
+                        rename::open(session.clone(), window, cx);
+                    }
+                }
+            })
+            .context_menu(move |menu: PopupMenu, _, _| {
+                let session = session.clone();
+                // Deferred until the menu has closed and given focus back, so
+                // the dialog returns focus to the terminal, not the menu.
+                menu.item(PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+                    let session = session.clone();
+                    window.defer(cx, move |window, cx| rename::open(session, window, cx));
+                }))
+            })
     }
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide
@@ -570,6 +643,7 @@ impl Render for TerminalPanel {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename(window, cx)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_scroll(cx.listener(Self::handle_scroll))

@@ -34,7 +34,10 @@ use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 use uuid::Uuid;
 
-use super::launch::{self, SessionProfile};
+use super::{
+    identity,
+    launch::{self, SessionProfile},
+};
 use crate::attention::{Attention, AttentionKind};
 use crate::platform::{self, child_pid, login_shell};
 use crate::panels::terminal::TerminalPalette;
@@ -54,7 +57,12 @@ pub struct ShellSpec {
     /// The session's identity, kept across restarts in the layout and given
     /// to the child as `SCRYNE_SESSION_ID`. A new spec gets a fresh one.
     pub session_id: Uuid,
+    /// The name the owner gave the session; empty for the automatic label
+    /// (see [`super::identity::label`]).
     pub title: SharedString,
+    /// The session's own icon, a bundled name or an SVG path; `None` uses
+    /// the profile's (see [`super::identity::icon`]).
+    pub icon: Option<String>,
     /// `None` uses the user's login shell (`$SHELL`, falling back to `/bin/sh`;
     /// PowerShell on Windows).
     pub program: Option<String>,
@@ -84,6 +92,7 @@ impl Default for ShellSpec {
         Self {
             session_id: Uuid::new_v4(),
             title: SharedString::default(),
+            icon: None,
             program: None,
             args: Vec::new(),
             cwd: None,
@@ -107,6 +116,7 @@ impl ShellSpec {
         serde_json::json!({
             "session_id": self.session_id,
             "title": self.title,
+            "icon": self.icon,
             "program": self.program,
             "args": self.args,
             "cwd": self.cwd,
@@ -128,6 +138,7 @@ impl ShellSpec {
         }
         let mut spec = Self {
             title: field::<String>(info, "title").unwrap_or_default().into(),
+            icon: field(info, "icon"),
             program: field(info, "program"),
             args: field(info, "args").unwrap_or_default(),
             cwd: field(info, "cwd"),
@@ -141,11 +152,6 @@ impl ShellSpec {
         }
         spec
     }
-}
-
-/// The file name of a program path (either separator, so Windows paths work).
-fn program_name(program: &str) -> SharedString {
-    program.rsplit(['/', '\\']).next().unwrap_or(program).to_string().into()
 }
 
 /// The concrete `Term` a session drives. Exposed so the panel's element can
@@ -167,6 +173,7 @@ pub struct TerminalSession {
     pid: Option<u32>,
     /// Title set by the program (OSC 0/2), if any.
     osc_title: Option<SharedString>,
+    repo: Option<String>,
     exit: Option<ExitInfo>,
     size: WindowSize,
     /// Colors answered to OSC 4/10/11 queries: from the theme at spawn and
@@ -187,30 +194,28 @@ impl TerminalSession {
         key_for(self.id)
     }
 
-    /// The name Scryne gave the session (the spec title), else the program's
-    /// file name. Stable: unlike [`Self::title`], the shell cannot change it.
-    pub fn name(&self) -> SharedString {
-        if !self.spec.title.is_empty() {
-            return self.spec.title.clone();
-        }
-        program_name(&self.spec.resolved_program())
+    /// The tab label (see [`identity::label`]).
+    pub fn label(&self) -> SharedString {
+        identity::label(&self.spec, self.osc_title.as_deref())
+    }
+
+    /// The repository the session started in, which tells apart sessions
+    /// with the same label.
+    pub fn repo(&self) -> Option<&str> {
+        self.repo.as_deref()
+    }
+
+    /// Name the session; an empty name brings back the automatic label.
+    /// The registry is notified too, so workspaces save the layout.
+    pub fn rename(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.spec.title = name.trim().to_string().into();
+        cx.notify();
+        Sessions::global(cx).update(cx, |_, cx| cx.notify());
     }
 
     /// The title the program set (OSC 0/2), if any.
     pub fn program_title(&self) -> Option<SharedString> {
         self.osc_title.clone()
-    }
-
-    /// The program's title (OSC 0/2) when it set one, else the spec title,
-    /// else the program's file name.
-    pub fn title(&self) -> SharedString {
-        if let Some(t) = &self.osc_title {
-            return t.clone();
-        }
-        if !self.spec.title.is_empty() {
-            return self.spec.title.clone();
-        }
-        program_name(&self.spec.resolved_program())
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -863,6 +868,7 @@ impl Sessions {
             });
             TerminalSession {
                 id,
+                repo: spec.cwd.as_deref().and_then(identity::repo_name),
                 spec,
                 term,
                 pty_tx,

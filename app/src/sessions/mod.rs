@@ -1,5 +1,6 @@
 //! Long-lived sessions owned by the app, not by panels.
 
+pub mod identity;
 pub mod launch;
 pub mod terminal;
 

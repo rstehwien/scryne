@@ -263,7 +263,7 @@ Every kind also takes `icon`, `label`, `color`, `area` and `shift_enter`.
 | **Label** | a name the owner typed (Rename: double-click the tab, F2, or the tab menu); the title the program sets (OSC 0/2, already captured as `osc_title` [read: `sessions/terminal.rs`]; Claude sets it to the session's name or topic [unverified]); the 7501 `title` field; the profile's `label`; the command's name |
 
 - A typed name is pinned; the program can no longer replace it. Clearing it returns to the automatic label.
-- The tab shows the icon and the label, truncated; the tooltip adds the profile, cwd and repository. Two sessions with the same label get the repository appended, then a number.
+- The tab shows the icon and the label, truncated; the tooltip adds the profile and cwd. Two sessions with the same label get the repository appended, then a number.
 - **Icons** are bundled monochrome glyphs for the known agents plus a few generic ones (terminal, server, tunnel, database). `icon` also takes a path to the owner's own SVG. Scryne does not ship other companies' logos [proposal].
 - Optional per-profile `color` tints the icon, so for example everything in the devbox sandbox can be orange.
 - The icon, label and profile persist with the session in the layout.
