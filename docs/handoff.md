@@ -23,9 +23,8 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
 - After trying it, the owner chose GPUI over Electron (2026-10-30). The
   [design](design.md) proposes how to organize the app around attention: an
   Inbox, agent status, a Git review monitor, tab indicators, and a phased MVP
-  built on the prototype. The owner answered its questions in two rounds the
-  same day; the design now follows those answers, and the two
-  questions left do not block Phase 0.
+  built on the prototype. The owner answered its questions in three rounds the
+  same day; the design now follows those answers, and no question is open.
 - The owner's first-run complaints are fixed on `gpui-trial`: one-panel groups
   keep their close button, scrollbars stay visible, and the Diff mode appears
   only when `git diff` finds changes.

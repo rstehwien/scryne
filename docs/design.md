@@ -2,7 +2,7 @@
 
 Date: 2026-10-30. Prototype: `prototypes/gpui-trial` on branch `gpui-trial` at `d3086e9`.
 
-This is a design proposal. The owner's decisions are listed under Status and recorded in their own words in section 13. Everything else is a recommendation that the owner can change. Section 14 lists the questions still open.
+This is a design proposal. The owner's decisions are listed under Status and recorded in their own words in section 13. Everything else is a recommendation that the owner can change. Section 14 lists any questions still open.
 
 ## Status
 
@@ -288,7 +288,9 @@ Proposal: spawn the owner's shell as a login, interactive shell (for bash, the `
 
 **The sandbox exists to keep the agent away from credentials and tools** that could do damage at work (owner's answer). That supports two rules:
 - **A failed sandbox launch never falls back to the host** (an earlier owner rule, from the [handoff](handoff.md)). If `devbox claude` exits non-zero, the session shows the error and stays in the host shell; Scryne does not retry with plain `claude`.
-- **Scryne adds nothing to the container** [proposal]. Scryne's environment variables (`SCRYNE_SESSION_ID` and the rest) cross in only if devbox forwards them, and Scryne does not mount its socket. Inside devbox, status comes from in-band OSC 7501, which needs neither. Phase 3 hooks inside devbox would need the ingest-only socket mounted, a narrow hole in the sandbox; question 14.2 asks the owner.
+- **Scryne mounts nothing into the container by itself.** Scryne's environment variables (`SCRYNE_SESSION_ID` and the rest) cross in only if devbox forwards them. Inside devbox, status comes from in-band OSC 7501, which needs neither.
+- **Hooks inside devbox** (Phase 3; owner's decision: "I can open the socket"). The owner opens the ingest-only socket to the container themself. The hook installer, offered for a profile whose command starts with a launcher such as `devbox`, ends with a reminder listing what the container needs: the socket mounted, `SCRYNE_SESSION_ID` forwarded, and a Linux build of the `scryne` CLI on its PATH (the host's Mac binary will not run there). Two cautions [unverified]: Docker Desktop on macOS runs containers in a VM, and bind-mounting a host Unix socket across it is known to be unreliable, so the socket may need a forwarder; and a forgotten mount must not look like a broken agent (below).
+- **If the socket is forgotten**, the agent still reports [proposal]. 7501 status needs no socket. Claude's hooks fall back to `terminalSequence`, which Claude writes through its own terminal output, so they still arrive in-band; other agents fall back to `/dev/tty`, best effort. What is lost is only what has no in-band path, such as Codex's conversation id for exact resume. Scryne notices when a session gets 7501 reports but no hook events for a profile whose hooks are installed, and shows a one-line hint on that session: "hooks not reaching Scryne: is the socket open in the container?"
 
 ### Shell integration on macOS
 
@@ -718,7 +720,7 @@ Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `wa
 **How the Mac gets tested** (owner's answer, section 13). Development sessions run on the Ubuntu machine. The owner pulls the branch on a Mac, the personal Mac mini for testing, runs the Mac checklist, and debugs there, as soon as each phase allows. Proposed: the first pull is the goal of Phase 0. Agents cannot build for the Mac from Linux [proposal for what follows]:
 - **No compile check from Linux.** gpui-pre-apple's build script does its work only when the build host is macOS, and `metal_renderer.rs` `include_str!`s the shader file that script generates, so `cargo check --target aarch64-apple-darwin` fails on Linux [read: gpui-pre-apple 0.3.10 `build.rs`, `src/metal_renderer.rs`]. gpui-kit already enables `runtime_shaders` [read: gpui-kit 0.8.1 `Cargo.toml`], so the Mac needs no Metal toolchain.
 - **`scripts/mac-check.sh`**: builds the `.app`, runs `cargo test --lib`, launches it once, and prints a short checklist of what to try by hand. The owner pastes back anything that fails.
-- **Optional CI.** A GitHub Actions `macos-latest` job would catch compile breaks on push, before the owner pulls. For a private repository it uses paid macOS minutes, so it is question 14.1. Pushing stays with the owner.
+- **No macOS CI** (owner's decision: "I'll just do the build myself on my mac mini for now"). Compile breaks show up at the owner's next pull. Pushing stays with the owner.
 
 | Phase | Days | The owner can then |
 | --- | --- | --- |
@@ -869,7 +871,7 @@ Shape to be settled with the owner after Phases 1–2 are in daily use. The curr
 | Claude's `blocked` report has never been observed | Phase 0 probe; hooks move earlier if it is missing |
 | OSC 7501 was proposed 2026-10-06; its grammar may change | Strict parser; the source is always labelled; BEL, patterns and hooks as fallbacks |
 | The 7501 reply could lose to DA1 in practice despite the reading | First Phase 1a check. If it fails, write straight to the PTY writer from inside `read()` |
-| The macOS build has not been compiled or run; GPUI's macOS backend is Zed's main platform, but gpui-kit on macOS is untested here. Agents work on Ubuntu, so Mac breakage surfaces only when the owner pulls | `scripts/mac-check.sh`; optional macOS CI (question 14.1); the owner pulls on the Mac mini as soon as Phase 0 builds there |
+| The macOS build has not been compiled or run; GPUI's macOS backend is Zed's main platform, but gpui-kit on macOS is untested here. Agents work on Ubuntu, so Mac breakage surfaces only when the owner pulls | `scripts/mac-check.sh`; the owner builds on the Mac mini at each pull on the Mac mini as soon as Phase 0 builds there |
 | Shell integration conflicts with the owner's setup (Oh My Zsh, Powerlevel10k, a custom `ZDOTDIR`, Homebrew in `~/.zprofile`) | All four zsh startup files source the owner's own; `ZDOTDIR` restored at the end; hooks re-appended after the owner's; `shell_integration: false`; process-info cwd as fallback |
 | Resume flags for Copilot and pi are unknown here; whether `agy` accepts a conversation id at launch is unknown | Templates in config, so a wrong default is an edit; Phase 0 records each `--help` |
 | Agents in a sandbox report container paths | The owner's devbox mounts `~/src` at the same path (section 13); a mapping returns only if a Windows/WSL setup needs one |
@@ -944,12 +946,19 @@ Two more requests came with these answers, in the owner's words:
 
 **Where these landed:** 1 → section 3 (Launchers: no path mapping; the sandbox rules) and section 9; 2 → section 3's resume table and the example config; 3 → section 10 (How the Mac gets tested); profiles → section 3 (Profiles are the user's data) and Phase 0; Close folder → section 1 (Workspace folders) and Phase 0.
 
-## 14. Open questions
-
-Neither blocks Phase 0. Phase 0's probe answers the factual ones (each agent's `--help` on the Mac, whether `agy` accepts a conversation id at launch, whether OSC 7501 passes through devbox).
+### Third round (2026-10-30)
 
 1. **macOS CI.** Agents cannot compile for the Mac from Linux (section 10). Should a GitHub Actions `macos-latest` job check each push, so Mac compile breaks show up before you pull? On a private repository it uses paid macOS minutes. Without it, breaks show up at your next pull.
+  > Decision: I'll just do the build myself on my mac mini for now.
 2. **Hooks inside devbox** (Phase 3, not needed before). In-band OSC 7501 works inside devbox with nothing added. Hooks there would need Scryne's ingest-only socket mounted into the container: it accepts status reports and cannot run anything, but it is still a path out of the sandbox. Allow it as an option, or keep devbox agents on 7501 only?
+  > Decision: I can open the socket.  Need a note to remind me to do so.
+  > Question: Will it still work if I forget to open the socket?
+
+**Where these landed:** 1 → section 10 (How the Mac gets tested) and section 11; 2 → section 3 (Launchers: hooks inside devbox, and what happens if the socket is forgotten). The answer to the question in 2: yes. Status still arrives through OSC 7501, and Claude's hooks through `terminalSequence`; only details with no in-band path are lost, and Scryne shows a hint.
+
+## 14. Open questions
+
+None. Phase 0's probe answers the factual ones (each agent's `--help` on the Mac, whether `agy` accepts a conversation id at launch, whether OSC 7501 passes through devbox).
 
 ## Appendix: review notes
 

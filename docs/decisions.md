@@ -80,6 +80,9 @@ A second round the same day added:
 - Antigravity runs as `agy` and resumes with `agy --conversation <id>`.
 - Development starts on the Ubuntu machine; the owner pulls on a Mac (a
   personal Mac mini for testing) to test and debug, as soon as possible.
+- No macOS CI for now: the owner builds on the Mac mini at each pull.
+- For Phase 3 hooks inside devbox, the owner will open Scryne's socket to the
+  container; Scryne reminds them, and status still works if they forget.
 
 ### Existing agents and user choice
 
