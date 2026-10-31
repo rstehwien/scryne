@@ -1,0 +1,81 @@
+# Plan 002-workspace
+
+## Gaps
+- The Explorer has one root and is keyed `explorer:<root>` (`prototypes/gpui-trial/src/panels/explorer/mod.rs`). Phase 01 turns it into a multi-root tree.
+- `on_toggle_explorer` always toggles the left dock (`src/workspace/mod.rs`).
+
+## Phase 01 - Workspace folders
+
+Goal: the owner opens, closes and reopens folders, and the list persists (spec R3, R4.1).
+
+### Tasks
+- [ ] Write a failing test first: the `workspace.json` model, the recent cap, the seed, and the command-line folder placed first.
+- [ ] `src/workspace/folders.rs`: the model, plus load and save in the state directory.
+- [ ] The Explorer has several roots and is keyed `explorer`, with one top-level node per folder. Closing a folder drops its watchers.
+- [ ] Open folder… with the native picker, plus the empty-state button.
+- [ ] Close folder from the header, the node menu and the picker, with the two-choice prompt.
+- [ ] Open recent.
+- [ ] `LayoutFile` version 2 with no root.
+
+### Acceptance criteria
+- Trial checks cover opening two folders and closing one while its terminal keeps running, and Open recent.
+
+### Risks / blockers
+- gpui-kit's native picker cannot run headless, so the trial calls the model directly.
+
+## Phase 02 - Default layout and Toggle Explorer
+
+Goal: the default layout from spec R4.2, with a Toggle Explorer that follows the Explorer.
+
+### Tasks
+- [ ] The Inbox placeholder panel, registered for layout restore.
+- [ ] `build_default_layout`: a 340 px left dock with the Inbox above the Explorer, a `default_profile` session in the center, and a bottom Utilities area.
+- [ ] Toggle Explorer finds the area that holds the Explorer; area names are positional.
+
+### Acceptance criteria
+- A trial check moves the Explorer to the right dock, toggles it, restarts, and resets the layout.
+
+## Phase 03 - Icons and labels
+
+Goal: every session shows an icon and a label, and the owner can rename it (spec R1).
+
+### Tasks
+- [ ] Bundle the Lucide SVGs and their licence under `assets/icons/agents/`.
+- [ ] Icon resolution, including an SVG path, and the color tint.
+- [ ] The label chain and duplicate-label suffixes, unit tested first.
+- [ ] Tabs draw the icon and the label; the tooltip.
+- [ ] The Rename dialog from double-click, F2 and the tab menu, persisted.
+
+### Acceptance criteria
+- A trial check renames a tab, simulates a restart, and the name is still there.
+
+## Phase 04 - Starting sessions
+
+Goal: New session, New terminal and Edit profiles (spec R2).
+
+### Tasks
+- [ ] Unit test the default-directory rule first.
+- [ ] The New session picker: profiles in file order, Edit profiles…, then the directory step.
+- [ ] New terminal through `default_profile`, with the built-in fallback.
+- [ ] Saving `settings.jsonc` from a Scryne panel reloads the config.
+- [ ] `area` placement and the last-focused agent group.
+
+### Acceptance criteria
+- Trial checks cover the picker in file order and the empty-profiles case.
+
+## Phase 05 - Quit and resume
+
+Goal: quitting lists agents, and relaunching resumes them (spec R5).
+
+### Tasks
+- [ ] Unit test the restore decision first: `resume`, `ask`, `shell`, `resume_latest`, an unknown `{agent_session}`, and no fallback.
+- [ ] Persist the last-focused counter.
+- [ ] The quit prompt lists agent sessions.
+- [ ] On relaunch, type the resume line, falling back by shell.
+- [ ] The banner with Resume or Restart.
+
+### Acceptance criteria
+- A trial check quits with fake agent profiles, restarts, and verifies the typed resume lines and the banners.
+
+### Notes
+- Fake agents are shell scripts in the trial fixture, so no real agent is launched.
