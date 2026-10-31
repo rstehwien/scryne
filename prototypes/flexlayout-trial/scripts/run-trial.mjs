@@ -5,7 +5,7 @@
 //   TRIAL_VISIBLE=1 npm run trial  real window on the current display
 //
 // The checks are observations of this prototype on this machine, not proof of
-// general library behavior. See docs/trials/flexlayout-trial.md for interpretation.
+// general library behavior. See docs/results.md for interpretation.
 
 import { _electron as electron } from "playwright";
 import path from "node:path";

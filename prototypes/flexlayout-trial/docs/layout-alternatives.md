@@ -1,10 +1,12 @@
 # Layout alternatives: FlexLayout and Dashfoo
 
+A record of Electron-era research, kept with the FlexLayout prototype. The current plan is [docs/design.md](../../../docs/design.md).
+
 Research update: 2026-10-30. The owner does not want to buy Dockview Enterprise.
 Layout-library selection is reopened. FlexLayout is the recommended first
 prototype candidate; Dashfoo is an alternative, not yet rejected. FlexLayout
 0.11.1 has since had an automated, headless integration trial on Linux; see
-[trial results](trials/flexlayout-trial.md). Dashfoo has not been installed or tried.
+[trial results](results.md). Dashfoo has not been installed or tried.
 
 ## FlexLayout
 
@@ -79,7 +81,7 @@ Before adopting either, exercise:
 
 ## FlexLayout trial results
 
-Summary of the [trial results](trials/flexlayout-trial.md); the evidence labels
+Summary of the [trial results](results.md); the evidence labels
 and caveats there apply. Observed in the trial:
 
 1. Running terminals and a dirty Monaco document survived tabset moves, splits,

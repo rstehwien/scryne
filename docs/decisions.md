@@ -1,7 +1,8 @@
 # Decisions and direction
 
-Initial record: 2026-10-30. Distinguish explicit owner decisions from proposed
-implementation choices. No implementation plan has been approved.
+Initial record: 2026-10-30. This file records the owner's decisions. The
+[design](design.md) is the plan; its section 12 has the owner's answers in their
+own words.
 
 ## Selected by the owner
 
@@ -25,8 +26,9 @@ The root [LICENSE](../LICENSE) is authoritative.
 
 ### Desktop platform: GPUI (Rust)
 
-Decided 2026-10-30, after the [GPUI trial](trials/gpui-trial.md): "I'll go
-with the gpui based tool rather than electron." The owner preferred its look to
+Decided 2026-10-30, after the
+[GPUI trial](../prototypes/gpui-trial/docs/results.md): "I'll go with the gpui
+based tool rather than electron." The owner preferred its look to
 the Electron trial's, and it used about a third of the memory with near-zero
 idle CPU. The stack is GPUI Kit (`gpui-kit` 0.8.1, on `gpui-pre`, a crates.io
 snapshot of Zed's GPUI) with an `alacritty_terminal`-based terminal.
@@ -39,17 +41,12 @@ Target platforms: Linux (the home machine, Ubuntu) first, then macOS (the work
 machine; a Mac mini at home for testing) as soon as possible: development runs
 on Ubuntu and the owner pulls on a Mac to test. Windows is a later test target.
 
-History: Electron was the earlier choice, for component availability and a
-consistent rendering engine; the [FlexLayout trial](trials/flexlayout-trial.md)
-tested it. GPUI had been set aside because the terminal and editable Markdown
-would be more work. The GPUI trial built a working terminal, and the owner
-relaxed WYSIWYG Markdown (see below). Tauri was set aside for platform webview
-differences. OS-specific PTY, clipboard, filesystem, notification, and
-packaging testing is still necessary.
+OS-specific PTY, clipboard, filesystem, notification, and packaging testing is
+still necessary.
 
 ### Design answers (2026-10-30)
 
-The owner answered the [design](design.md)'s questions; its section 13 has the
+The owner answered the [design](design.md)'s questions; its section 12 has the
 exact words. In short:
 
 - Only agents started inside Scryne are monitored; the owner will move to
@@ -97,47 +94,34 @@ Kitty graphics support is not a release prerequisite.
 
 ### File identity and layout
 
-One open file panel by default. Edit/source, visual Markdown, and diff are modes
-of that file panel. Reopening focuses the existing file unless a second view is
+One open file panel by default. Source (Edit for code), Preview, and Diff are
+modes of that file panel. Reopening focuses the existing file unless a second view is
 explicitly requested.
 
-Use the agreed panel/group/tab terminology, initially based on Dockview,
-without tying it to a specific library. Panels must be freely placeable in
+Use the panel/group/tab terminology in the [glossary](glossary.md). Panels must be freely placeable in
 tabbed groups, with splits for simultaneous visibility. Named collapsible areas
 and file-driven layout configuration are desired application features.
 
 ### Markdown and scope
 
-Superseded 2026-10-30: Source plus Preview, with comments added inline from the
-Preview under a label such as `Decision:`, `Question:` or `TODO:`, or none. The
+Source plus Preview, with comments added inline from the Preview under a label
+such as `Decision:`, `Question:` or `TODO:`, or none. Decided 2026-10-30. The
 owner's main activity in documents is commenting and answering questions; real
 edits happen in Source. No rendered editor is planned. Graphical Mermaid editing
 is low priority.
 
-Earlier position, kept for history: editable rendered Markdown was central,
-especially ordinary inline blockquote comments, tables, and images, and
-permanent side-by-side preview was not the desired default.
-
 The shared core is agents, Git diffs/commits, documents, and terminal attention.
 Work-only Jira/PR tooling and sandbox policy remain external initially.
-
-### Layout licensing follow-up
-
-The owner does not want to pay for Dockview Enterprise. The layout selection
-is reopened to evaluate FlexLayout and Dashfoo. MIT remains the project license.
-See the [layout comparison](layout-alternatives.md); this is a research update,
-not approval to implement either library.
 
 ### Component quality and fit
 
 The owner wants best-in-class components that fit the workflow and MIT licensing
 model. Evaluate alternatives, required features and paid boundaries, and actual
-integration behavior before selecting. The initial stack is a shortlist, not a
-completed evaluation. See [selection criteria](component-selection.md).
+integration behavior before selecting.
 
-## Working recommendations, still to validate
+## Plan headlines
 
-The [design](design.md) holds the current proposals; these are its headlines.
+The [design](design.md) is the plan; these are its headlines.
 
 - Build on the GPUI trial prototype rather than starting over.
 - One Inbox panel lists everything that needs the owner: agents, repositories to
@@ -155,15 +139,17 @@ The [design](design.md) holds the current proposals; these are its headlines.
 - A document/session model whose lifetime does not depend on a mounted panel
   (already in the prototype).
 
-The Electron-era shortlist (FlexLayout, xterm.js, Monaco, Vditor, React tree
-libraries) is kept in [research](research.md) and the trial notes for reference.
-
 ## Not yet decided
 
-Public/private repository visibility, implementation sequence, persistence
-format, crash recovery beyond resume-on-relaunch, exact area configuration
-schema, cross-platform packaging, what projects should be, and detailed
-review-state semantics remain open.
+Public/private repository visibility, the scope of the phases after Phase 0,
+persistence format, crash recovery
+beyond resume-on-relaunch, exact area configuration schema, cross-platform
+packaging, what projects should be, and detailed review-state semantics remain
+open.
 The owner created the GitHub repository; its visibility was not verified here.
 
-See [research](research.md) and [open questions](open-questions.md).
+## Trial records
+
+Trial records and Electron-era research live with each prototype:
+[FlexLayout trial](../prototypes/flexlayout-trial/README.md),
+[GPUI trial](../prototypes/gpui-trial/README.md).

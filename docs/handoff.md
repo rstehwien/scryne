@@ -1,27 +1,19 @@
 # Scryne handoff
 
-Updated: 2026-10-30. Start here when continuing in a new project session.
+Updated: 2026-10-31. Start here when continuing in a new project session.
 
 ## Actual state
 
 - Repository: `rstehwien/scryne`, cloned at `/home/res/src/scryne`.
-- There is no application. An isolated component trial now exists at
-  [prototypes/flexlayout-trial](../prototypes/flexlayout-trial/README.md):
-  Electron, FlexLayout, xterm.js/node-pty, Monaco, React Arborist, and Headless
-  Tree. It has been run headlessly on Linux only. See the
-  [trial results](trials/flexlayout-trial.md), which separate observed results
-  from documentation claims.
-- A second trial repeats those checks in Rust at
-  [prototypes/gpui-trial](../prototypes/gpui-trial/README.md): GPUI Kit 0.8.1
-  (dock, editor, Markdown preview, diff) on Zed's GPUI, with a custom
-  `alacritty_terminal` element and a lazy explorer. Markdown is source plus a
-  rendered preview, since the owner relaxed WYSIWYG for this trial. It ran
-  headlessly with screenshots, and as a real window on Wayland and X11 for
-  footprint measurements; nobody has looked at that window yet. See the
-  [GPUI trial results](trials/gpui-trial.md).
-- Dashfoo remains documentation research only; it has not been tried.
+- There is no application yet. Two component trials live under `prototypes/`:
+  - The Electron trial:
+    [prototypes/flexlayout-trial](../prototypes/flexlayout-trial/README.md) and
+    its [results](../prototypes/flexlayout-trial/docs/results.md).
+  - The GPUI trial, the base for the application:
+    [prototypes/gpui-trial](../prototypes/gpui-trial/README.md) and its
+    [results](../prototypes/gpui-trial/docs/results.md).
 - After trying it, the owner chose GPUI over Electron (2026-10-30). The
-  [design](design.md) proposes how to organize the app around attention: an
+  [design](design.md) sets out how to organize the app around attention: an
   Inbox, agent status, a Git review monitor, tab indicators, and a phased MVP
   built on the prototype. The owner answered its questions in three rounds the
   same day; the design now follows those answers, and no question is open.
@@ -32,29 +24,31 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
   GPUI trial is on `gpui-trial`, branched from it. Nothing has been pushed or
   merged into `main`.
 - MIT license is already present from the owner's initial repository creation.
-- No formal implementation spec or plan has been approved. Proposed trials
-  below describe the next work, not work already performed.
+- The design's MVP phases are the plan. The owner said on 2026-10-31 that Phase 0
+  starts after the docs reorganization; it has not started yet.
+- The docs were reorganized on 2026-10-31: `docs/` holds only the requirements,
+  decisions, glossary, design and this handoff. Trial records and Electron-era
+  research moved under `prototypes/*/docs/`.
 
 ## Read next
 
-1. [Brainstorm](brainstorm.md): workflows and intended experience.
-2. [Decisions](decisions.md): owner choices versus working recommendations.
-3. [Glossary](glossary.md): panel, group, area, document, activity, session.
-4. [Component selection](component-selection.md): quality and licensing criteria.
-5. [Layout comparison](layout-alternatives.md) and [tree comparison](tree-alternatives.md).
-6. [Research](research.md) and [open questions](open-questions.md).
-7. [FlexLayout trial results](trials/flexlayout-trial.md) and the
-   [prototype README](../prototypes/flexlayout-trial/README.md).
-8. [GPUI trial results](trials/gpui-trial.md) and the
-   [prototype README](../prototypes/gpui-trial/README.md).
-9. [Design: attention-first workspace on GPUI](design.md).
+1. [Workflow and requirements](requirements.md): workflows and intended experience.
+2. [Decisions](decisions.md): the owner's choices.
+3. [Glossary](glossary.md): panel, group, area, document, project, session.
+4. [Design: attention-first workspace on GPUI](design.md): the plan and its phases.
+5. The [GPUI prototype README](../prototypes/gpui-trial/README.md): the code
+   Phase 0 starts from.
+
+Trial records and Electron-era research are in each prototype's docs folder:
+[prototypes/flexlayout-trial/docs](../prototypes/flexlayout-trial/docs/) and
+[prototypes/gpui-trial/docs](../prototypes/gpui-trial/docs/).
 
 ## Essential context
 
 Scryne is a cross-platform workspace for existing AI agents, Markdown, Git
-reviews, and terminals. Ubuntu and macOS are the owner's primary environments;
-Windows matters too. The app is built on GPUI (Rust). There is no intent to build an agent
-harness or sell a preferred model service.
+reviews, and terminals. Ubuntu and macOS are the owner's primary environments,
+Ubuntu first; Windows is a later test target. The app is built on GPUI (Rust).
+There is no intent to build an agent harness or sell a preferred model service.
 
 The pain is fragmented attention across many VS Code windows, sessions, files,
 and repositories. At work, the source directory contains around 200 repos.
@@ -63,7 +57,7 @@ opening that directory to trigger Java/dependency indexing. A bounded Git-status
 scan is useful. A centralized workspace should make important changes and
 sessions easy to find without forcing every repo into a separate window.
 
-An activity can be research or implementation, with or without a spec. It can
+A piece of work can be research or implementation, with or without a spec. It can
 span repositories and many successive agent sessions: drafting, critique,
 planning, implementation, and review. Do not enforce one agent/session per spec
 or assume one session maps to one repository. Markdown remains the durable
@@ -80,7 +74,7 @@ branches; at work the human does reviews and commits before opening PRs.
 Attention includes agent input/completion, terminal password prompts or exits,
 tunnel failures, file changes, and Git work requiring review. Prefer explicit
 hooks, with configurable terminal watchers as a fallback. Silence is not proof
-of completion; an agent turn ending is not proof that an activity is complete.
+of completion; an agent turn ending is not proof that the work is complete.
 Agent authentication/subscriptions remain with the native harness.
 
 One file opens once by default. Source, Preview, and diff are modes of that
@@ -92,8 +86,7 @@ byte for byte matters.
 All panel types can occupy tabbed groups and splits. Named areas can be hidden
 and revealed. Crowded-tab navigation, attention badges on hidden areas, and a
 searchable panel picker are essential. Keep document/session ownership separate
-from the lifecycle of a rendered panel. Initial terminology came from Dockview,
-but no framework is required by those words.
+from the lifecycle of a rendered panel.
 
 ## Latest direction
 
@@ -102,8 +95,7 @@ quickly, to refine while using it. On each machine they juggle several VS Code
 windows and Claude Desktop; the aim is one window that shows everything needing
 attention without indexing all of their source folders.
 
-The [design](design.md) is the current proposal, revised after the owner's
-answers. Its central pieces:
+The [design](design.md) is the plan, revised after the owner's answers. Its central pieces:
 
 - an Inbox listing agents that need the owner or are done, repositories with
   something to review, and open files changed on disk;
@@ -117,15 +109,13 @@ answers. Its central pieces:
   the owner pulls on a Mac to test;
 - projects later, as a grouping tree, if the owner wants them.
 
-The Electron-era comparisons (FlexLayout and Dashfoo, tree libraries, Vditor)
-remain in the docs for reference; they no longer drive the next work.
-
 ## Suggested next implementation work
 
-Follow the design's MVP phases on the `gpui-trial` prototype. Phase 0 makes it
-run on real work on Linux, then the Mac: user-defined launch profiles with a
-starter file, folders the owner opens and closes, icons and labels, agents launched inside the login shell,
-stable session ids, and resume after quitting. Phase 1 adds agent status, tab
+Follow the design's MVP phases. Phase 0 starts by copying
+`prototypes/gpui-trial` into `app/`, then makes it run on real work on Linux,
+then the Mac: user-defined launch profiles with a starter file, folders the
+owner opens and closes, icons and labels, agents launched inside the login
+shell, stable session ids, and resume after quitting. Phase 1 adds agent status, tab
 indicators, desktop notifications, macOS shell integration, and the Inbox.
 Phase 2 adds the Git review monitor, changed-file tracking, and inline
 Markdown comments.

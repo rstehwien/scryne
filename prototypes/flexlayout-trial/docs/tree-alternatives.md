@@ -1,8 +1,10 @@
 # Tree component comparison
 
+A record of Electron-era research, kept with the FlexLayout prototype. The current plan is [docs/design.md](../../../docs/design.md).
+
 Research date: 2026-10-30. Arborist 4.0.1 and Headless Tree 1.8.0 have since
 had a first integration trial on a shared lazy fixture; see the
-[tree results](trials/flexlayout-trial.md#tree-comparison-arborist-and-headless-tree).
+[tree results](results.md#tree-comparison-arborist-and-headless-tree).
 React Complex Tree and react-vtree have not been installed or tried. Nothing below
 is a benchmark or a selection.
 

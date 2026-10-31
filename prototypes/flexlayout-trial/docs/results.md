@@ -1,6 +1,8 @@
 # FlexLayout integration trial: results
 
-Trial date: 2026-10-30. Prototype: [prototypes/flexlayout-trial](../../prototypes/flexlayout-trial/README.md).
+A record of the Electron FlexLayout trial, kept with the prototype. The current plan is [docs/design.md](../../../docs/design.md).
+
+Trial date: 2026-10-30. Prototype: [prototypes/flexlayout-trial](../README.md).
 
 This is the first runnable component trial. It does not select FlexLayout, either
 tree library, or any other component; it records what was observed so far. The
@@ -192,7 +194,7 @@ No selection follows from this trial alone.
   Apache-2.0) comes through monaco-editor. `hoist-non-react-statics@3.3.2`
   (BSD-3-Clause) comes through react-dnd, which Arborist 4 needs. Both require
   the explicit notice and compatibility check in the
-  [selection criteria](../component-selection.md).
+  [selection criteria](component-selection.md).
 - The `react-arborist@4.0.1`, `@headless-tree/core@1.8.0`, and
   `@headless-tree/react@1.8.0` npm tarballs declare MIT but ship no LICENSE
   file. Notices would come from their repositories.

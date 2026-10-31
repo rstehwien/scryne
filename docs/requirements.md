@@ -1,9 +1,9 @@
-# Brainstorm and workflow
+# Workflow and requirements
 
-Captured from the founding discussion on 2026-10-30. This records intended
-behavior and possible approaches, not an implementation plan. See
-[decisions](decisions.md) for what has been selected and
-[open questions](open-questions.md) for what still needs design work.
+The owner's workflow and requirements, captured from the founding discussion on
+2026-10-30. The plan is the [design](design.md): its Status section and section
+12 hold the owner's decisions, and section 13 lists open questions. The
+[decisions](decisions.md) file summarizes them.
 
 ## Why Scryne
 
@@ -14,7 +14,7 @@ sessions, occasionally editing code, and checking builds or tests.
 Managing attention across many repositories and terminals has become harder
 than editing code. A normal day can involve:
 
-- Several agents researching or implementing unrelated activities.
+- Several agents researching or implementing unrelated work.
 - A specification whose changes span a DTO library, service, and client.
 - Markdown artifacts that outlive any particular agent session.
 - Git changes that must be reviewed and committed by the human.
@@ -37,41 +37,43 @@ use the same project on Ubuntu at home.
 
 ## Work, artifacts, repositories, and sessions
 
-An **activity** is a proposed optional grouping for related work. It may be
-research, design, implementation, or review. It need not have a specification.
+Work may be research, design, implementation, or review. It need not have a
+specification. A **project**, if added, is an optional named group of related sessions,
+repositories and documents, shown as a tree; it never filters what is shown
+(design section 1).
 
-A typical implementation activity may contain a spec, questions, a plan, and
-several agent sessions. Sessions often happen in series: draft a spec, critique
-it, create a plan, implement a phase, and review the result. One session can also
-span several stages. Do not force a fixed pipeline or one session per spec.
+A typical piece of implementation work may contain a spec, questions, a plan,
+and several agent sessions. Sessions often happen in series: draft a spec,
+critique it, create a plan, implement a phase, and review the result. One
+session can also span several stages. Do not force a fixed pipeline or one session per spec.
 
-Most activities concern one repository. Some have a main repository holding the
+Most work concerns one repository. Some work has a main repository holding the
 spec and additional repositories with related changes. Sessions and repositories
 therefore have many-to-many relationships. An agent's current directory alone
 does not describe its entire scope.
 
-Allow ungrouped sessions and later association with an activity. Do not assume
+Allow ungrouped sessions and later association with a project. Do not assume
 an agent's internal subagents are independently accessible terminal sessions.
 Application metadata can record relationships, but Markdown files remain durable
 artifacts readable without Scryne.
 
 ## Markdown and occasional code editing
 
-Markdown is a primary communication surface with agents. The default desired
-experience is an editable rendered document, with tables and images visible
-and comments inserted directly where they belong. For example:
+Markdown is a primary communication surface with agents. Comments are inserted
+directly where they belong. For example:
 
-> Decision: Using Vditor is probably a sufficient editor to start with.
+> Decision: ...
 
 That comment is an ordinary blockquote saved in the Markdown file, not a private
-application annotation. Adding one must not require a side-by-side preview or
-switching out of a read-only preview mode. Source mode remains readily available.
-Mermaid diagrams should render; graphical editing of Mermaid is low priority.
-Editing their fenced source in place is sufficient initially.
+application annotation. Adding a comment from the Preview must not require
+switching to Source. Source mode remains readily available. Mermaid diagrams
+should render; graphical editing of Mermaid is low priority. Editing their
+fenced source in place is sufficient initially.
 
 Code editing needs syntax highlighting and normal editor operations, without
 requiring language servers. Scratch documents should survive application closure.
-Mouse selection, copy/paste, and keyboard navigation all matter.
+Mouse selection, copy/paste, and keyboard navigation all matter. Test ordinary
+short pastes as well as large/multiline input.
 
 ## One file, multiple view modes
 
@@ -79,7 +81,7 @@ The user explicitly wants one open panel per file by default. Editing and diffin
 are modes of that panel, not reasons to open duplicate tabs.
 
 - Code documents have edit and diff modes.
-- Markdown documents have source, visual, and diff modes.
+- Markdown documents have Source, Preview, and Diff modes.
 - Diff presentation can be inline or side by side, with an explicit comparison
   target such as unstaged, staged, or branch changes.
 - Opening from the tree, a Git change entry, search, a terminal link, or an agent
@@ -111,7 +113,7 @@ editor is not required initially.
 
 Too many tabs must not make work disappear. Proposed navigation includes:
 
-- A searchable picker of all open panels, with repository/activity and area.
+- A searchable picker of all open panels, with repository/project and area.
 - An accessible overflow list for each group.
 - Recent-panel switching and next-item-needing-attention navigation.
 - Attention counts on collapsed areas and groups containing hidden tabs.
@@ -139,20 +141,15 @@ Likewise, a silent terminal is not proof of completion. A filesystem change is
 external until an integration supplies evidence of who caused it; do not label
 every external edit as an AI edit.
 
-Prefer explicit agent lifecycle hooks. Accept explicit notification commands or
-terminal notification sequences as additional sources. Scriptable output watchers
-are useful for tools without hooks, including host tunnel prompts, but their
-inferences should be identifiable and should avoid duplicate alert storms.
-
-Possible dashboard states are working, needs attention, turn finished, exited
-or disconnected, and unknown. Keep background-work indicators separate where
-available. Notifications should reveal the relevant panel on demand, even if it
-is hidden, without stealing focus merely because an event arrived.
+Where status comes from, in what order, and the session states are set in
+[design](design.md) sections 2 and 3. Keep background-work indicators separate
+where available. Notifications should reveal the relevant panel on demand, even
+if it is hidden, without stealing focus merely because an event arrived.
 
 ## Git review across repositories
 
 Maintain a repository overview that emphasizes changes needing review instead
-of presenting all repositories equally. Changes can belong to an activity that
+of presenting all repositories equally. Changes can belong to work that
 spans several repositories, while Git operations remain per repository.
 
 Needed operations include file/hunk selection, staging, unstaging, inline or
@@ -172,20 +169,19 @@ implementing it.
 
 ## Host and sandbox coexistence
 
-Primary personal platforms are Ubuntu and macOS; Windows is also a target.
-Agents can run locally or through an existing Docker/devbox launcher while the
-editor, Git review, and host service/tunnel terminals remain on the host.
+Primary personal platforms are Linux and macOS, Ubuntu first; Windows is a
+later test target. Agents can run locally or through an existing Docker/devbox
+launcher while the editor, Git review, and host service/tunnel terminals remain
+on the host.
 The reference sandbox shares the source directory and can use matching host and
-container paths. Keep path mapping configurable for other setups.
+container paths.
 
 Existing work-specific security controls and curated command tools remain
 external. Scryne should respect a configured launcher and environment rather
 than recreate that security system or silently fall back to host execution.
 Those work-specific controls are not required at home.
 
-An event bridge from the sandbox to the host may use a narrow relay or a dedicated
-shared event directory. This is a proposal, not a selected transport. Session
-identifiers should route events independently of repository paths.
+Session identifiers should route events independently of repository paths.
 
 Tunnels must run on the host in the reference workflow. Process health, a
 listening port, and actual connectivity are different signals. The app should
@@ -203,12 +199,3 @@ Built-in Jira, GitHub PR comment management, browser automation, and an embedded
 browser are not initial requirements. Existing command tools and web interfaces
 can continue doing that work. Optional integrations may later produce Markdown
 artifacts or attention events.
-
-## Current usability observation
-
-During the discussion the user reported repeated VS Code hangs when pasting,
-although VS Code is normally stable for them. The user clarified that they were
-pasting a short repository clone path, not a large block of text. No diagnosis
-was performed; input size is not an established explanation. Test ordinary short
-pastes as well as large/multiline input. This is not evidence of an Electron-wide
-bug.

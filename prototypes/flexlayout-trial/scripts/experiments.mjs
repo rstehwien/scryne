@@ -1,4 +1,4 @@
-// Focused experiments behind findings recorded in docs/trials/flexlayout-trial.md.
+// Focused experiments behind findings recorded in docs/results.md.
 //
 //   node scripts/experiments.mjs paste    Monaco: back-to-back paste commands, both input paths
 //   node scripts/experiments.mjs redraw   Your default shell: does resizing a narrow split erase

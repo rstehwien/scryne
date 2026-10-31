@@ -2,7 +2,7 @@
 
 An isolated, throwaway component trial for Scryne. It is not the start of the
 application and its structure is not a proposed architecture. Results and their
-interpretation are in [docs/trials/flexlayout-trial.md](../../docs/trials/flexlayout-trial.md).
+interpretation are in [docs/results.md](docs/results.md).
 
 It combines Electron, FlexLayout, xterm.js with node-pty, Monaco, and two tree
 candidates (React Arborist and Headless Tree with TanStack Virtual) to check:
@@ -14,6 +14,19 @@ candidates (React Arborist and Headless Tree with TanStack Virtual) to check:
 - whether live terminal sessions and dirty documents survive all of the above;
 - lazy loading, virtualization, reveal, external changes, and keyboard use in both trees;
 - short repeated pastes, large pastes, and a background output flood.
+
+## Docs
+
+These are records of the Electron trial and the research around it. The current
+plan is [docs/design.md](../../docs/design.md).
+
+- [results.md](docs/results.md): what the trial observed and measured.
+- [decision-history.md](docs/decision-history.md): Electron-era decisions and history.
+- [research.md](docs/research.md): component and integration research.
+- [component-selection.md](docs/component-selection.md): selection criteria and the evidence per component.
+- [layout-alternatives.md](docs/layout-alternatives.md): FlexLayout and Dashfoo.
+- [tree-alternatives.md](docs/tree-alternatives.md): tree component comparison.
+- [open-questions.md](docs/open-questions.md): open questions and prototype checks.
 
 ## Run it
 

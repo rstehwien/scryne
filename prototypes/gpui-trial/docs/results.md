@@ -1,9 +1,11 @@
 # GPUI integration trial: results
 
-Trial date: 2026-10-30. Prototype: [prototypes/gpui-trial](../../prototypes/gpui-trial/README.md).
+A record of the GPUI trial, kept with the prototype. The current plan is [docs/design.md](../../../docs/design.md).
+
+Trial date: 2026-10-30. Prototype: [prototypes/gpui-trial](../README.md).
 
 This is the second runnable component trial. It repeats the
-[FlexLayout trial](flexlayout-trial.md) in Rust with GPUI to see whether a native
+[FlexLayout trial](../../flexlayout-trial/docs/results.md) in Rust with GPUI to see whether a native
 GPU-rendered stack is a realistic alternative: faster and lighter, possibly better
 looking, and without WYSIWYG Markdown, which the owner has relaxed to source
 editing plus a rendered preview. It does not select GPUI or any component. The

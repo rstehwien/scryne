@@ -1,14 +1,14 @@
 # Scryne design: attention-first workspace on GPUI
 
-Date: 2026-10-30. Prototype: `prototypes/gpui-trial` on branch `gpui-trial` at `d3086e9`.
+Date: 2026-10-30. Prototype: `prototypes/gpui-trial` on branch `gpui-trial` at `d3086e9`. The trial's results are in [GPUI trial results](../prototypes/gpui-trial/docs/results.md), and how this design was reached is in [GPUI design process](../prototypes/gpui-trial/docs/design-process.md).
 
-This is a design proposal. The owner's decisions are listed under Status and recorded in their own words in section 13. Everything else is a recommendation that the owner can change. Section 14 lists any questions still open.
+This is Scryne's plan. The owner's decisions are listed under Status and recorded in their own words in section 12. Everything else, including the scope of the phases after Phase 0, is a recommendation that the owner can change. The owner said on 2026-10-31 that Phase 0 starts after the docs reorganization. Section 13 lists any questions still open.
 
 ## Status
 
 ### Decided by the owner (2026-10-30)
 
-- **Platform: GPUI.** In the owner's words: "I'll go with the gpui based tool rather than electron." Scryne is built on gpui-kit =0.8.1, which pins gpui-pre =0.3.10. This supersedes "Desktop platform: Electron" in [decisions](decisions.md).
+- **Platform: GPUI.** In the owner's words: "I'll go with the gpui based tool rather than electron." Scryne is built on gpui-kit =0.8.1, which pins gpui-pre =0.3.10.
 - **Platforms: Linux and macOS.** The home machine is Ubuntu; the work machine is a Mac, and there is also a Mac at home. Windows is a later test target (a home machine exists), so core code stays portable. Sections 3 and 10.
 - **Markdown:** Source plus Preview, with **inline comments added from the Preview** under a label such as `Decision:`, `Question:` or `TODO:`, or none. Real edits happen in Source. No rendered editor is planned. Section 7.
 - **Only agents started inside Scryne are monitored.** The owner will switch to Scryne fully once the basics work. Section 2.
@@ -58,17 +58,7 @@ None of these is decided, and each is cheap to reverse. Every threshold, key bin
 | [proposal] | A design choice that has not been built |
 | [estimate] | Agent-assisted working days, not measured |
 
-## The three candidate designs
-
-Three designs were drafted and scored out of 40 (fit, speed to daily use, growth without rework, soundness).
-
-| Design | Score | One line |
-| --- | --- | --- |
-| **MVP** (fastest path) | 34 | Short phases on real seams; attention split across two panels. **Recommended backbone.** |
-| **Inbox** (attention first) | 32 | Best match to "one place"; week-long phases and inotify from day one. |
-| **Projects** (projects first) | 26 | Good roll-up ideas, but makes projects structural while the owner did not yet know what projects should be. |
-
-Taken from the Inbox design: one Inbox panel, read vs resolved, stable ordering, the Changed files section, "since you looked" counts, viewed fingerprints, and the turn-scoped "N files changed" summary. Taken from the Projects design: a 1 s "seen" delay, no automatic relaunch of anything except an agent's own resume command, the Home project and a self-hiding rail for later, and a GNOME key-clash check.
+What was read and run behind these labels is listed in [What was checked for this document](../prototypes/gpui-trial/docs/design-process.md#what-was-checked-for-this-document).
 
 ## 1. Organizing model
 
@@ -120,7 +110,7 @@ The owner does not yet know what projects should be, except that the whole Inbox
 2. Grouping goes through one function, `group_path(key) -> Vec<GroupLabel>`, which returns a path in a tree: `[repo]` now, `[project, repo]` later. Sessions outside any repository group under "No repo". Every grouped view (the Inbox's "Group by" toggle, the Repos section) renders that path as nested, collapsible headers, so adding a level later changes no view.
 3. Counts are always for everything. Nothing in the MVP narrows what the Inbox shows by project.
 
-**Projects, if added** (Phase 4). A project is a named group: explicit members plus path rules, and possibly nested projects. Items outside any project fall into an implicit **Ungrouped** node. The Inbox can group by project, then repository; every row stays visible. A project may also carry a layout preset. Whether anything more is wanted is left until the owner has used Phases 1–2. The UI says "project", the owner's word; the glossary's "Activity" entry should be renamed to match.
+**Projects, if added** (Phase 4). A project is a named group: explicit members plus path rules, and possibly nested projects. Items outside any project fall into an implicit **Ungrouped** node. The Inbox can group by project, then repository; every row stays visible. A project may also carry a layout preset. Ideas for then: a Home project and a self-hiding project rail. Whether anything more is wanted is left until the owner has used Phases 1–2. The UI says "project", the owner's word; the glossary's "Activity" entry should be renamed to match.
 
 ### Startup with about 200 repositories and 10 agents
 
@@ -151,10 +141,10 @@ The vocabulary is OSC 7501's plus Scryne's own states.
 | `needs-permission` | Waiting for approval | 7501 `blocked:kind=permission`; hook `PermissionRequest` or `Notification permission_prompt` | another report from the same or a stronger source; exit | **amber** |
 | `needs-input` | Asked the owner something | 7501 `blocked:kind=question`; hook `elicitation_dialog`/`agent_needs_input`; watch pattern | another report. From a pattern: also when Enter is typed | **amber** |
 | `needs-auth` | Login or password needed | 7501 `blocked:kind=auth`; pattern with `state: needs-auth` | as needs-input | **amber** |
-| `done` | Finished a turn the owner has not seen | 7501 `done`; hook `Stop`; 7501 `idle` directly after `working` (labelled "inferred") | typing in the pane; a new `working` | **green** while unread; once read it shows as "done 12m ago" in Idle |
+| `done` | Finished a turn the owner has not seen | 7501 `done`; hook `Stop`; 7501 `idle` directly after `working` (labelled "inferred") | typing in the panel; a new `working` | **green** while unread; once read it shows as "done 12m ago" in Idle |
 | `error` | Failed and stopped | 7501 `error`; hook `StopFailure` | typing; a new `working` | **red** |
 | `idle` | At rest, nothing unseen | 7501 `idle`; hook `SessionStart` | any report | none |
-| `exited` | The PTY child exited | `TermEvent::ChildExit` [read] | restart or close | code 0: unread until seen. Non-zero or signal: **red**, except SIGINT, SIGTERM or SIGHUP after the owner typed in the pane (Ctrl+C), which count as a normal exit |
+| `exited` | The PTY child exited | `TermEvent::ChildExit` [read] | restart or close | code 0: unread until seen. Non-zero or signal: **red**, except SIGINT, SIGTERM or SIGHUP after the owner typed in the panel (Ctrl+C), which count as a normal exit |
 
 - **`idle` after `working` as done** covers agents that never send `done`. Which one Claude Code sends at the end of a turn has not been observed; only its idle handshake has [ran].
 - **"The agent exited back to the shell"** is the shell's command-end report for the command that ran the agent (OSC 3008 `end=` on Ubuntu, OSC 133 `D` from Scryne's shell integration on macOS), or 7501 `state=clear` (Codex sends it [read in Codex source, per research]). The session returns to `unknown`, not `exited`, because the shell is alive. This needs agents launched inside a shell (section 3).
@@ -190,7 +180,7 @@ Panel type `scryne.inbox`. Sections in order, each with a count, each collapsibl
 - **Rows** are one line, about 24 px, so `uniform_list` works (the Explorer uses it for 5,000 rows [read]): status glyph, the session's icon and label (section 3), repository, detail (tool name, or the first line of the last message), time in state. Times update every 30 s.
 - **Width.** The left dock is 272 px today [read], and a full repository row needs roughly 500 px [unverified]. Proposal: a 340 px default, truncating agent badges to glyphs first, then the branch, then the time. The tooltip has the full text.
 - **Keys:** ↑/↓ or j/k, Enter jumps, Space marks read, →/← expand and collapse, `/` filters, Esc goes back. Phase 1c adds 1–9 (nth Needs-you row), `m` (mute), `r` (restart; asks first unless the session has exited) and `x` (dismiss).
-- **Several instances** (Phase 1c), each with a section filter, for example "Repos to review" alone in the right dock. This replaces the MVP design's separate Changes panel.
+- **Several instances** (Phase 1c), each with a section filter, for example "Repos to review" alone in the right dock.
 
 ### Other surfaces
 
@@ -205,7 +195,7 @@ Panel type `scryne.inbox`. Sections in order, each with a count, each collapsibl
 | In-app toast | 3 | Only for sessions not on screen; at most 2; auto-dismissed after 6 s; never takes focus |
 | Sound | 3 | Off by default |
 
-Do not rely on urgency hints: `Window::request_attention` is a no-op on Wayland [read: gpui-pre-linux], and the owner's session is Wayland [ran]. Scryne never steals focus, reorders tabs, or opens a collapsed area by itself (brainstorm rules).
+Do not rely on urgency hints: `Window::request_attention` is a no-op on Wayland [read: gpui-pre-linux], and the owner's session is Wayland [ran]. Scryne never steals focus, reorders tabs, or opens a collapsed area by itself (rules in [requirements](requirements.md)).
 
 ### Keyboard flow
 
@@ -240,6 +230,8 @@ All bindings are configurable. Ctrl+Shift chords work everywhere, including insi
 ### Agents in scope
 
 The owner uses **Claude Code, Codex, Copilot, pi and Antigravity**. By the owner's account, all except Copilot support OSC 7501, and the owner thinks Copilot can be used through pi. Only Claude Code (2.1.314) and Codex (0.147.0) are installed on the home machine [ran: `command -v`], so everything below about Copilot, pi and Antigravity is [unverified] until Phase 0 runs each one's `--help` on the work Mac. Antigravity's terminal command is `agy` (owner's answer).
+
+**Native CLIs, the harness's own login.** Scryne runs each agent's separately installed native CLI in a terminal and adds only small attention adapters (OSC 7501, hooks). Authentication is the harness's responsibility; Scryne never logs in on an agent's behalf. A configured subscription-based profile must never silently turn into an API-billed profile.
 
 ### Launch profiles, icons and labels (Phase 0)
 
@@ -284,10 +276,10 @@ Proposal: spawn the owner's shell as a login, interactive shell (for bash, the `
 
 **Launchers** such as `devbox claude` work the same way, since the command is just typed into the shell. OSC 7501 should pass through the container's PTY [unverified; checked in the Phase 0 devbox probe], including Scryne's reply to the `7501;?` query. The shell integration below does not run inside a container.
 
-**Paths inside the sandbox are the host's** (owner's answer, section 13): the work devbox mounts the Mac's `~/src` at `~/src`, and a home sandbox would be set up the same way. So paths an agent reports are used as they are, and the MVP has no path mapping. It would come back only for a Windows host (an Ubuntu Docker sandbox, or WSL), where the owner expects mounts to differ; that setup is undecided.
+**Paths inside the sandbox are the host's** (owner's answer, section 12): the work devbox mounts the Mac's `~/src` at `~/src`, and a home sandbox would be set up the same way. So paths an agent reports are used as they are, and the MVP has no path mapping. It would come back only for a Windows host (an Ubuntu Docker sandbox, or WSL), where the owner expects mounts to differ; that setup is undecided.
 
 **The sandbox exists to keep the agent away from credentials and tools** that could do damage at work (owner's answer). That supports two rules:
-- **A failed sandbox launch never falls back to the host** (an earlier owner rule, from the [handoff](handoff.md)). If `devbox claude` exits non-zero, the session shows the error and stays in the host shell; Scryne does not retry with plain `claude`.
+- **A failed sandbox launch never falls back to the host** (owner rule; [requirements](requirements.md), Host and sandbox coexistence). If `devbox claude` exits non-zero, the session shows the error and stays in the host shell; Scryne does not retry with plain `claude`.
 - **Scryne mounts nothing into the container by itself.** Scryne's environment variables (`SCRYNE_SESSION_ID` and the rest) cross in only if devbox forwards them. Inside devbox, status comes from in-band OSC 7501, which needs neither.
 - **Hooks inside devbox** (Phase 3; owner's decision: "I can open the socket"). The owner opens the ingest-only socket to the container themself. The hook installer, offered for a profile whose command starts with a launcher such as `devbox`, ends with a reminder listing what the container needs: the socket mounted, `SCRYNE_SESSION_ID` forwarded, and a Linux build of the `scryne` CLI on its PATH (the host's Mac binary will not run there). Two cautions [unverified]: Docker Desktop on macOS runs containers in a VM, and bind-mounting a host Unix socket across it is known to be unreliable, so the socket may need a forwarder; and a forgotten mount must not look like a broken agent (below).
 - **If the socket is forgotten**, the agent still reports [proposal]. 7501 status needs no socket. Claude's hooks fall back to `terminalSequence`, which Claude writes through its own terminal output, so they still arrive in-band; other agents fall back to `/dev/tty`, best effort. What is lost is only what has no in-band path, such as Codex's conversation id for exact resume. Scryne notices when a session gets 7501 reports but no hook events for a profile whose hooks are installed, and shows a one-line hint on that session: "hooks not reaching Scryne: is the socket open in the container?"
@@ -343,7 +335,7 @@ scryne hook <claude|codex|codex-notify|copilot|auto>   # reads hook JSON on stdi
 
 **Transport order.** For Claude: the socket, then `terminalSequence` (Claude writes it through its own output path [docs]), then `/dev/tty`. For other agents: the socket, then `/dev/tty`, labelled best effort, because a hook writing to `/dev/tty` can land inside the TUI's own escape sequences [unverified]. Otherwise exit 0 silently.
 
-**Socket:** `$XDG_RUNTIME_DIR/scryne/<instance>.sock` on Linux, `$TMPDIR/scryne/<instance>.sock` on macOS (per-user, and kept under macOS's 104-byte `sun_path` limit); directory 0700, socket 0600; peer uid checked with `getpeereid()`, which works on both; per-session token; newline-delimited JSON, at most 16 KiB. **Ingest only:** no send, screen-read or run methods. Ingestion must not become an execution channel ([open questions](open-questions.md)).
+**Socket:** `$XDG_RUNTIME_DIR/scryne/<instance>.sock` on Linux, `$TMPDIR/scryne/<instance>.sock` on macOS (per-user, and kept under macOS's 104-byte `sun_path` limit); directory 0700, socket 0600; peer uid checked with `getpeereid()`, which works on both; per-session token; newline-delimited JSON, at most 16 KiB. **Ingest only:** no send, screen-read or run methods. Ingestion must not become an execution channel.
 
 **Installing hooks** (decided: offer it for Claude Code, Codex and the other agents): never silent. "Install integration" shows the diff of the agent's settings file and asks first. One action removes it and restores the file byte for byte. Install at user level only: Copilot also reads a repository's `.claude/settings.json` [docs], so repository content could bring hooks with it. Hooks add the tool name on a permission request and the last assistant message.
 
@@ -412,7 +404,7 @@ Snippets for pi, Copilot and Antigravity are added in Phase 3 once their setting
 | Codex | `codex` | `codex resume --last` with `resume_latest: true`; `codex resume {agent_session}` once hooks report the id | [ran: `codex resume --help`, 0.147.0: takes a session UUID or name, `--last`, or no argument for a picker filtered to the cwd] |
 | pi | `pi` | likely a continue or session flag | [unverified] |
 | Copilot CLI | `copilot` | likely `--resume` or `--continue` | [unverified] |
-| Antigravity | `agy` | `agy --conversation {agent_session}` | Owner's answer (section 13). Where the id comes from is [unverified]: if `agy` accepts an id at launch, the generic launch UUID works; if not, until a hook or report gives it, Antigravity restores as `"ask"` |
+| Antigravity | `agy` | `agy --conversation {agent_session}` | Owner's answer (section 12). Where the id comes from is [unverified]: if `agy` accepts an id at launch, the generic launch UUID works; if not, until a hook or report gives it, Antigravity restores as `"ask"` |
 
 These are the starter file's agent templates, not code; section 9 shows a fuller example config. **Codex before hooks** shows why `resume_latest` exists: `codex resume --last` picks the single most recent session in the cwd, so two Codex tabs in one directory would both reopen the same conversation. Until Phase 3 records ids, only one gets `--last`; the other restores as `"ask"`, whose button runs `resume_pick`.
 
@@ -441,7 +433,7 @@ Run with `LC_ALL=C GIT_TERMINAL_PROMPT=0`. Use `-uall` only for an untracked dir
 [measured] 202 repos with a pool of 8: 49 ms wall; p50 1.7 ms, p95 2.5 ms, max 20 ms (a 25k-file repo); about 0.4 s CPU, mostly fork/exec. `-uall` produced 612 KB against 25 KB for `-unormal`. The slow path is a stale index stat cache: two real repos took 315 ms and 118 ms, and 1.3 ms and 1.7 ms after one ordinary `git status` refreshed the index.
 
 - Pool of `min(8, cores)`; at most one status in flight per repository, with generation counters, as the Explorer already does [read: `GitState`]. 10 s timeout, then "slow". Entries capped at 10,000.
-- Not used: gitoxide 0.90 (no faster on one thread, slower pooled [measured]); Git's fsmonitor on Linux (not supported in git 2.53 [ran]). **On macOS** Git's built-in fsmonitor daemon exists (`core.fsmonitor=true`) [docs] and could make cold status on large work repositories fast, but with a global `core.fsmonitor=true` Scryne's sweep would start a daemon in every repository it checks, about 200 at work. So Scryne passes `-c core.fsmonitor=false` unless `git.use_fsmonitor: true`. The speed-up is [unverified] until measured on the work Mac.
+- **fsmonitor stays off unless asked for.** Scryne passes `-c core.fsmonitor=false` unless `git.use_fsmonitor: true`. **On macOS** Git's built-in fsmonitor daemon exists (`core.fsmonitor=true`) [docs] and could make cold status on large work repositories fast, but with a global `core.fsmonitor=true` Scryne's sweep would start a daemon in every repository it checks, about 200 at work. The speed-up is [unverified] until measured on the work Mac.
 
 ### Refresh triggers
 
@@ -451,7 +443,7 @@ Each trigger is debounced 300 ms per repository. The base is polling, not inotif
 | --- | --- |
 | **Fingerprint poll, every 5 s:** stat `index HEAD FETCH_HEAD packed-refs MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG` in each Git directory | About 2,000 stats for 202 repos; the 8-name version took 2.5–3.1 ms [measured]. Catches commit, add, checkout, stash and fetch. No inotify watches. **Misses push**, which changes only `refs/remotes/**` [measured] |
 | A session in the repository produced output, then was quiet for 2 s | Catches a push from a Scryne terminal, and agent edits |
-| **Any agent changes to done, needs-* or error** | A **full** sweep, at most one per 10 s. Agents often edit sibling repositories, not just their cwd ([open questions](open-questions.md)). About 50 ms wall per sweep warm [measured] |
+| **Any agent changes to done, needs-* or error** | A **full** sweep, at most one per 10 s. Agents often edit sibling repositories, not just their cwd. About 50 ms wall per sweep warm [measured] |
 | A document is saved or reloaded from disk | Refreshes its repository |
 | Explorer watcher events in listed directories | Exist today [read: `panels/explorer/watch.rs`] |
 | Full sweep: startup; window regains focus (repos not refreshed in 60 s); every 60 s focused; every 5 min unfocused | Catches edits made outside Scryne. Also re-runs discovery |
@@ -493,7 +485,7 @@ Without the no-remote rule, `--not --remotes` excludes nothing in a local-only r
 
 **Expanding a row** shows files straight from the held status output; no Git command runs. Each file shows XY status, both paths for a rename, `(open)` if a panel has it, and ✓ once viewed (Phase 3). `+/−` counts come from `git diff --numstat` (10 ms on the 25k-file repo [measured]), run once on expand.
 
-**Commits to review.** A repository that is only ahead has a clean worktree, so its file list is empty. At home agents commit on branches ([brainstorm](brainstorm.md)), so this is the main home case. When a row is ahead or has local-only commits, expanding it also runs `git log --oneline --no-decorate @{u}..HEAD` (or `HEAD --not --remotes`) and `git diff --name-status <base>...HEAD`. Those files open with a `Range` diff target [proposal; about 0.5 day, estimate].
+**Commits to review.** A repository that is only ahead has a clean worktree, so its file list is empty. At home agents commit on branches ([requirements](requirements.md)), so this is the main home case. When a row is ahead or has local-only commits, expanding it also runs `git log --oneline --no-decorate @{u}..HEAD` (or `HEAD --not --remotes`) and `git diff --name-status <base>...HEAD`. Those files open with a `Range` diff target [proposal; about 0.5 day, estimate].
 
 **Opening a file.** Enter opens the file, or focuses the panel that has it, in **Diff** mode:
 
@@ -574,45 +566,34 @@ Every tab has two slots. The left slot holds the panel's icon (the session's ico
 
 If it is moved, the shortcuts must follow. Today `area_name` maps `DockPlacement::Left` to "Explorer", and `on_toggle_explorer` always toggles the left dock [read: `workspace/mod.rs`], so after a move Ctrl+Shift+B would hide the Inbox. Phase 0 fix: `ToggleExplorer` finds the area holding the Explorer and reveals and focuses it, or collapses that area; area names become positional (Left, Right, Bottom, Main).
 
-### The owner's three complaints are fixed in `d3086e9` [read]
+**What the Explorer must do** with about 200 repositories. Row virtualization (`uniform_list`) limits what is drawn; it does not stop eager walks or unbounded Git work, so [proposal]:
 
-- **Close button:** one-panel groups use `PanelStyle::TabBar`, so the tab and its × always show.
-- **Scrollbars:** `ScrollbarMode::Always`, with a stronger thumb.
-- **Diff:** the Diff mode tab appears only when `git diff` finds changes; the diff runs on open, save, reload and activation.
+- Never load every file at startup. Enumerate directories on demand, with caching and targeted invalidation (section 1, Startup).
+- Keep Git status apart from tree expansion: a collapsed repository can be dirty. From Phase 3k the Explorer reads status from `Repos` (section 4).
+- Limit concurrent file system and Git work, and never block the UI thread.
+- Keep filtering the loaded entries separate from searching file names across repositories that are not loaded. Changing the tree filter never starts a whole-workspace scan; cross-repository search is Quick open and `rg` (Phase 3e and 3f).
+- Preserve selection, focus and expansion across external file system changes.
+- Keep its useful view state when it is hidden, moved or restored.
 
-The automated trial still passes 61 of 64 checks, with the same three expected failures. The owner has not yet tried the fixes in a real window.
+**Inherited from the prototype:** one-panel groups keep their tab bar and close button, scrollbars are always visible, and the Diff tab appears only when `git diff` finds changes. Phase 0 starts from these behaviours ([GPUI trial results](../prototypes/gpui-trial/docs/results.md); the fixes are listed in the [design process](../prototypes/gpui-trial/docs/design-process.md#trial-fixes-after-the-owners-first-use)).
 
 ## 7. Markdown editing
 
 ### Decided
 
-Source plus Preview, with comments added inline from the Preview. In the owner's words, "the main thing I'd be doing is commenting, answering questions, etc. If I need to do real edits, I can go to the edit view." The owner already writes comments under several labels, such as `Decision:`, `Question:` and `TODO:`, and sometimes none, and points to Antigravity's document comments as a model. This replaces "editable rendered Markdown is central" in [decisions](decisions.md); no rendered editor is planned.
+Source plus Preview, with comments added inline from the Preview. In the owner's words, "the main thing I'd be doing is commenting, answering questions, etc. If I need to do real edits, I can go to the edit view." The owner already writes comments under several labels, such as `Decision:`, `Question:` and `TODO:`, and sometimes none, and points to Antigravity's document comments as a model. No rendered editor is planned.
 
 ### Inline comments in the Preview (Phase 2, 1–1.5 days, estimate)
 
 - Hovering a block in Preview shows a **Comment** button below it. It opens a small **inline input in the preview**, never in Source, with a **label picker** in front: `Decision`, `Question`, `TODO`, `Note` and *(none)*. The list is configurable (`markdown.comment_labels`), and the last label used is preselected.
 - On Enter it inserts `\n> Decision: <text>\n` (or `> <text>` with no label) after the block's span, as one range insert in the rope, so it is one undo step and untouched bytes never change. Shift+Enter adds a line; each extra line also starts with `> `.
-- **Answering:** a block that is already a labelled comment, such as an agent's `> Question:`, gets a **Reply** button that inserts the comment directly below it, preselecting `Decision`. Section 13 of this document is the example.
+- **Answering:** a block that is already a labelled comment, such as an agent's `> Question:`, gets a **Reply** button that inserts the comment directly below it, preselecting `Decision`. Section 12 of this document is the example.
 - Labelled comments render as tinted callouts in Preview, coloured by label, so the owner's comments stand out from the agent's text.
 - Task checkboxes toggle `[ ]` / `[x]` by the same kind of range edit.
 - Blocks come from `editor_host::parse_markdown` with `BlockNode::span()`.
 - Double-click in Preview jumps to Source at that position (Phase 3, with styled source).
 
 **Not planned:** threaded or anchored comments stored outside the file. Comments are plain Markdown in the file, which is what agents read.
-
-### Candidates (kept for reference)
-
-From the owner's pasted Google AI answer, each claim checked in the Markdown research. None is needed now that no rendered editor is planned:
-
-| Candidate | Verified facts | Verdict |
-| --- | --- | --- |
-| `gpui-kit-markdown-editor` 0.1.1 | Exists (Apache-2.0); builds on `editor_host` [read]. Pins `gpui-pre =0.3.9`, so **does not resolve with gpui-kit 0.8.1** [ran]. Serializer rewrites to canonical Markdown; `set_source` clears undo [read] | Reference only |
-| Markion | MIT; source-backed Visual Edit, byte-faithful by design [read]. On gpui 0.2.2, so a **second GPUI** in the graph [ran] | Reference only; the best written specification |
-| Velotype | Apache-2.0; binary only; pins `=0.3.9`; canonical serializer [read] | Avoid |
-| "gpui-kit's own WYSIWYG editor" | **False.** Block-editor PRs #3049 and #3566 closed unmerged; 0.8.1 has only the source `Editor` | — |
-| zorite-editor 0.11.3 | MIT; resolves with gpui-kit 0.8.1 to one gpui-pre 0.3.10 [ran]. Live preview over a raw `String`. Obsidian-flavoured scanner, `$$` normalisation, table comment lines, needs CRLF handling [read] | Optional 1–2 day spike, later |
-
-No candidate has been compiled. The `cargo check` runs were stopped by the /tmp quota and then by the permission policy [ran].
 
 ### The owner's tip: range decorations
 
@@ -634,27 +615,32 @@ Every edit is a range replacement in the existing rope, so untouched bytes never
 
 ## 8. Zed crates and licensing
 
-**Facts** [read in research]:
+**Decided: no Zed crates.** In the owner's words, "Since we don't need any zed crates now, we don't need to include it." Nothing in Phases 0–3 needs them; every planned feature is in Apache-2.0 crates already or is small application code. This keeps the closed-source option open.
+
+**Why** [read in research]:
 
 - At Zed 08cbb88, every Zed crate above GPUI that Scryne would want is **GPL-3.0-or-later**. GPUI and its plumbing are Apache-2.0.
-- `gpui-pre` 0.3.10 is Zed's GPUI source at 08cbb88. One file differs in `gpui` (`action.rs`), and the wgpu backend is adapted to crates.io wgpu 30.0.1.
-- Every crate with `editor`, `project` or `workspace` in its closure pulls in 90–112 Zed crates. Only `git`, `terminal` and `fs` are realistic as libraries.
-- Mixing Zed crates with gpui-kit needs shim crates. Resolution was verified; compilation was not. A plain Cargo `[patch]` that renames the package silently does nothing [ran].
 - Linking any GPL crate makes the distributed binary GPL-3.0. Porting Zed code into Scryne files makes those files GPL derivatives, and removing the dependency later does not undo that. This is the standard reading of GPL-3.0, not legal advice.
-
-**Decided: no Zed crates.** In the owner's words, "Since we don't need any zed crates now, we don't need to include it." Nothing in Phases 0–3 needs them; every planned feature is in Apache-2.0 crates already or is small application code. This keeps the closed-source option open.
 
 **Keep these swappable** anyway, so the question can be reopened cheaply:
 
-- **Git behind a trait,** `repos::Backend` (`status`, `diff`, `worktrees`), on the Git CLI. Zed's `git` crate (22 internal crates, also drives the CLI) is the only realistic candidate. If used, it goes behind a `zed-git` cargo feature, never into core code.
+- **Git behind a trait,** `repos::Backend` (`status`, `diff`, `worktrees`), on the Git CLI. If Zed's `git` crate (22 internal crates, also drives the CLI) is ever used, it goes behind a `zed-git` cargo feature, never into core code.
 - **Terminal features on Apache-2.0 `alacritty_terminal`**, with Zed's code as specification only: `file:line` links (`RegexIter`, `Cell::hyperlink` for OSC 8), scrollback search (`RegexSearch`), foreground process and cwd tracking.
 - **Rule for contributors and agents:** read Zed for ideas; never paste or adapt its code into Scryne files.
+
+**Dependencies.** Choose best-in-class components that fit Scryne's actual workflow, not the ones mentioned first. MIT is Scryne's licence: MIT dependencies are the default, and another permissive licence needs an explicit compatibility and notice check. A dependency is selected only after it has been tried in integration with Scryne, with representative data and its neighbouring components.
+
+**Before any release** (from the [GPUI trial's licence audit](../prototypes/gpui-trial/docs/results.md#packaging-and-license-observations-package), which covered Linux only):
+
+- `option-ext` (via `dirs`) is MPL-2.0 only; there is no alternative licence to elect.
+- Elect Apache-2.0 for `self_cell` (Apache-2.0 OR GPL-2.0) and `ryu` (Apache-2.0 OR BSL-1.0).
+- 31 linked crates ship no LICENSE file, including gpui-kit itself and the tree-sitter grammars; notices must come from their repositories.
+- Nothing bundles notices automatically. A cargo-about style third-party-license step is required, plus the Lucide (ISC) and Feather (MIT) notices for icons, and a FreeType credit if a build ever bundles FreeType.
+- About 239 macOS, Windows and wasm crates in the lockfile need a per-target recheck.
 
 ## 9. Configuration
 
 The owner is "good with declarative json config". **Recommendation: JSONC now**, deserialized into typed Rust structs with `#[serde(deny_unknown_fields)]` and defaults. Minimal in Phase 0, full in Phase 3.
-
-**gpui-shell is not a configuration system** [read in research]. It is a QuickJS runtime for script-built *panels*, at milestone M0 ("not a stable interface"). Its default `webview` feature switches the whole app to GPUI Fast, so it would need `default-features = false`. The closest match to wezterm-style "configuration as code" is Lua through `mlua`, returning the same config struct.
 
 - **Files:** `~/.config/scryne/settings.jsonc` on Linux and macOS alike (`$XDG_CONFIG_HOME` if set), so one dotfiles repository serves both machines; in Phase 3, an optional per-repository `.scryne/settings.jsonc`. Windows later uses `%APPDATA%\scryne`.
 - **State** (layout, folders, review marks): `$XDG_STATE_HOME/scryne/` (default `~/.local/state/scryne/`) on Linux, `~/Library/Application Support/scryne/` on macOS.
@@ -711,13 +697,15 @@ The owner is "good with declarative json config". **Recommendation: JSONC now**,
 
 Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `watch`, `title`) [read], adding `command`, `resume`, `resume_fallback`, `resume_latest`, `resume_pick`, `restore`, `agent`, `icon`, `label`, `color`, `shell`, `monitor`, typed watch targets, `area` and `shift_enter` (which overrides the `terminal` default). No `path_map`: sandbox paths match the host's (section 3).
 
-**Later, configuration as code**, only if declarative config proves too limiting: external-command hooks first (Phase 3, any language); then Lua through `mlua`, where `scryne.lua` returns the same `ScryneConfig` plus `scryne.on("attention", fn)`; gpui-shell only for user-written panels, after it leaves M0.
+External-command hooks come in Phase 3g; configuration as code is not planned.
 
 ## 10. MVP plan
 
-**Working rules:** stay on gpui-kit =0.8.1 and add no Zed crates. Every phase ends with `cargo test --lib` passing, the headless `trial` passing (61/64 today, three expected failures), a Linux build, and the owner using the build for real work. The Mac build is checked when the owner pulls (below); a Mac failure becomes a task, not a gate on the next phase. Platform-specific code (process info, shell integration, paths, dock badge) sits behind small per-OS modules so a Windows build stays possible. Days are agent-assisted working days [estimate].
+**Working rules:** stay on gpui-kit =0.8.1 and add no Zed crates. Every phase ends with `cargo test --lib` passing, the headless `trial` passing (61/64 in the prototype's headless trial, three expected failures), a Linux build, and the owner using the build for real work. The Mac build is checked when the owner pulls (below); a Mac failure becomes a task, not a gate on the next phase. Platform-specific code (process info, shell integration, paths, dock badge) sits behind small per-OS modules so a Windows build stays possible. Days are agent-assisted working days [estimate].
 
-**How the Mac gets tested** (owner's answer, section 13). Development sessions run on the Ubuntu machine. The owner pulls the branch on a Mac, the personal Mac mini for testing, runs the Mac checklist, and debugs there, as soon as each phase allows. Proposed: the first pull is the goal of Phase 0. Agents cannot build for the Mac from Linux [proposal for what follows]:
+**Where the code lives.** Phase 0 copies the prototype into a new top-level `app/` directory as the `scryne` crate. `prototypes/gpui-trial` stays frozen as the trial record, with its docs. File paths in the phase tables below (`src/...`, `assets/...`, `Cargo.toml`, `scripts/...`) are relative to `app/`.
+
+**How the Mac gets tested** (owner's answer, section 12). Development sessions run on the Ubuntu machine. The owner pulls the branch on a Mac, the personal Mac mini for testing, runs the Mac checklist, and debugs there, as soon as each phase allows. Proposed: the first pull is the goal of Phase 0. Agents cannot build for the Mac from Linux [proposal for what follows]:
 - **No compile check from Linux.** gpui-pre-apple's build script does its work only when the build host is macOS, and `metal_renderer.rs` `include_str!`s the shader file that script generates, so `cargo check --target aarch64-apple-darwin` fails on Linux [read: gpui-pre-apple 0.3.10 `build.rs`, `src/metal_renderer.rs`]. gpui-kit already enables `runtime_shaders` [read: gpui-kit 0.8.1 `Cargo.toml`], so the Mac needs no Metal toolchain.
 - **`scripts/mac-check.sh`**: builds the `.app`, runs `cargo test --lib`, launches it once, and prints a short checklist of what to try by hand. The owner pastes back anything that fails.
 - **No macOS CI** (owner's decision: "I'll just do the build myself on my mac mini for now"). Compile breaks show up at the owner's next pull. Pushing stays with the owner.
@@ -738,7 +726,7 @@ Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `wa
 
 | Task | Files |
 | --- | --- |
-| Rename the crate and binary to `scryne`; update the "throwaway" wording. Tag `gpui-trial-final` first. **Leave the directory where it is** until after Phase 1, so trial doc paths stay valid | `Cargo.toml`, `src/lib.rs`, README |
+| Tag `gpui-trial-final` first. Copy `prototypes/gpui-trial` into a new top-level `app/` directory (without `target/` and trial output); rename the crate and binary to `scryne`; update the "throwaway" wording. `prototypes/gpui-trial` stays as it is, the frozen trial record | new `app/`; `Cargo.toml`, `src/lib.rs`, README |
 | Minimal `config.rs`: profiles as data with no built-in names, in file order (`IndexMap`): `command`/`program`, `shell`, `agent`, `icon`, `label`, `color`, `area`, `shift_enter`, `watch`, `monitor`, `resume`, `resume_fallback`, `resume_latest`, `resume_pick`, `restore`; `default_profile`; `folders` seed; `$schema` field; path expansion. Read at startup, again on save from a Scryne panel and on Reload settings. A failed load keeps the last good config and shows a prompt with the file, line and message; at startup it falls back to the built-in shell | new `src/config.rs`; `src/main.rs` |
 | Per-OS state and config directories (section 9); layout no longer keyed by one root (still honour `$SCRYNE_LAYOUT`) | new `src/paths.rs`; `src/workspace/layout.rs` |
 | **Workspace folders:** Open folder… (native picker, several at once), Close folder with its tab prompt, Open recent, `workspace.json`; Explorer keyed `explorer` with folders as top-level nodes; command-line folder added for the run | `src/panels/explorer/mod.rs`; new `src/workspace/folders.rs` |
@@ -808,7 +796,6 @@ Profiles map onto the existing `ShellSpec` (`program`, `args`, `cwd`, `env`, `wa
 - Jump-back history (Ctrl+Shift+Alt+A); several Inbox instances with section filters; 1–9, `m`, `r` (with confirmation) and `x`.
 - **20–30 scripted sessions:** each prints `printf '\e]7501;state=blocked:kind=permission:app=t\e\\'` and variants; rows land in the right sections in stable order.
 - **Flood:** 20 sessions run `yes | head -c 50M` while the owner types in an editor. No dropped characters, no visible stall.
-- Move `prototypes/gpui-trial` to `app/` and update doc paths, now that nothing is in flight.
 
 ### Phase 2: review without opening VS Code (5–6 days)
 
@@ -856,7 +843,7 @@ Each item is independent.
 | i. Index refresh, one click and `auto` | 0.5 | A 300 ms repository drops to about 2 ms |
 | j. Scrollback search on `RegexSearch` | 1 | Find text in a long agent transcript |
 | k. Explorer reads `Repos` instead of its own `GitState` | 0.5–1 | One status caller per repository |
-| l. Scratch documents survive restart ([brainstorm](brainstorm.md)) | 1 | An untitled buffer is back after quit and relaunch |
+| l. Scratch documents survive restart ([requirements](requirements.md)) | 1 | An untitled buffer is back after quit and relaunch |
 
 ### Phase 4: projects (when the owner asks)
 
@@ -874,30 +861,14 @@ Shape to be settled with the owner after Phases 1–2 are in daily use. The curr
 | The macOS build has not been compiled or run; GPUI's macOS backend is Zed's main platform, but gpui-kit on macOS is untested here. Agents work on Ubuntu, so Mac breakage surfaces only when the owner pulls | `scripts/mac-check.sh`; the owner builds on the Mac mini at each pull on the Mac mini as soon as Phase 0 builds there |
 | Shell integration conflicts with the owner's setup (Oh My Zsh, Powerlevel10k, a custom `ZDOTDIR`, Homebrew in `~/.zprofile`) | All four zsh startup files source the owner's own; `ZDOTDIR` restored at the end; hooks re-appended after the owner's; `shell_integration: false`; process-info cwd as fallback |
 | Resume flags for Copilot and pi are unknown here; whether `agy` accepts a conversation id at launch is unknown | Templates in config, so a wrong default is an edit; Phase 0 records each `--help` |
-| Agents in a sandbox report container paths | The owner's devbox mounts `~/src` at the same path (section 13); a mapping returns only if a Windows/WSL setup needs one |
+| Agents in a sandbox report container paths | The owner's devbox mounts `~/src` at the same path (section 12); a mapping returns only if a Windows/WSL setup needs one |
 | Work machines run older or centrally managed agents [unverified] | BEL and patterns now, hooks in Phase 3; the row says "no status support" |
 | Cold-disk `git status` at work is unmeasured; a stale stat cache made two repositories 100–200× slower [measured] | Rows fill progressively; "slow" flag; one-click index refresh; configurable sweep |
 | gpui-kit releases about weekly with exact pins | Stay on 0.8.1; vendor any GPUI-dependent crate at a known-good commit |
 | Attention noise with 30 agents | Stable order, dedupe, mutes, shells fold, done becomes idle once read |
 | `/proc` process info is Linux-only; OSC 3008 is Ubuntu/systemd-specific | Scryne's own shell integration (OSC 7/133) on macOS; `proc_pidinfo` fallback; Windows later |
 
-## 12. What was checked for this document
-
-**Read in the prototype at `d3086e9`:** `attention.rs`, `lib.rs`, `actions.rs`, `panels/mod.rs`, `sessions/terminal.rs` (`ShellSpec`, `Listener`, `WatchReader`, `LineWatcher`, `spawn_with_id`, `next_id`), `workspace/mod.rs` (`build_default_layout`, `area_name`, `on_toggle_explorer`, key bindings, dock sizes), `workspace/layout.rs` (`LayoutFile`), `panels/explorer/mod.rs` (`key`), `panels/terminal/mod.rs` (attention clearing), `panels/file/git.rs::diff_file`, `theme.rs` and `skin.rs` (`ScrollbarMode::Always`, `PanelStyle::TabBar`), `Cargo.toml` (edition 2024, tree-sitter features), and the `d3086e9` commit.
-
-**Read in the cargo registry and system:** gpui-base 0.8.1 `dock/tab_group.rs` (`draggable`, `is_last_panel`); gpui-pre 0.3.10 `app.rs` (system notifications) and `window.rs` (`set_window_title`); gpui-pre-linux 0.3.10 Wayland `request_attention`; alacritty_terminal 0.26.0 `event_loop.rs` and `tty/unix.rs` (env handling); `/etc/profile.d/80-systemd-osc-context.sh` (emits OSC 3008). Presence of `schemars` 1.2.3, `serde_json_lenient` 0.2.4 and `libc`; `jsonc-parser` is absent.
-
-**Ran on this machine:** `gsettings` for IBus and GNOME key bindings; `claude --help` (2.1.314); `codex resume --help` (0.147.0); `XDG_SESSION_TYPE`; `env` for the `CLAUDE_*` names a parent session exports.
-
-**Checked after the second round:** gpui-pre-apple 0.3.10's `build.rs` does nothing unless the build host is macOS, and its `metal_renderer.rs` includes a file that script generates, so a cross-check from Linux cannot work; gpui-kit 0.8.1 already enables `runtime_shaders` [read]; the prototype binds Ctrl+Shift+T (Cmd+Shift+T on macOS) to `NewTerminal` [read: `workspace/mod.rs`].
-
-**Checked after the owner's answers:** `command -v` for each agent (only `claude` and `codex` are installed at home); gpui-pre 0.3.10 ships a `gpui-pre-macos` backend that implements `show_system_notification`, and has `App::prompt_for_paths` and a `secondary` key modifier, but no dock badge API; the prototype already keeps the OSC 0/2 title as `osc_title` and uses it as the tab title; `KeyBinding::new` rejects `secondary-` while `KeyBinding::load` resolves it; macOS notifications are disabled outside an app bundle [all read].
-
-**Taken from this round's research and review, with their own evidence:** all timings and watch counts, agent behaviour, licence counts, crate resolution, gpui-base `decorations.rs`, the OSC 3008 and OSC 7/133 shell run under `script`, and the 61/64 trial result after `d3086e9`.
-
-**Not done:** nothing was built or run in Scryne for this document. All module names, keys, thresholds and estimates are proposals.
-
-## 13. Owner decisions (2026-10-30)
+## 12. Owner decisions (2026-10-30)
 
 The owner answered the first draft's questions inline. Each question is kept as asked, with the answer verbatim; the sections above now follow them.
 
@@ -956,19 +927,6 @@ Two more requests came with these answers, in the owner's words:
 
 **Where these landed:** 1 → section 10 (How the Mac gets tested) and section 11; 2 → section 3 (Launchers: hooks inside devbox, and what happens if the socket is forgotten). The answer to the question in 2: yes. Status still arrives through OSC 7501, and Claude's hooks through `terminalSequence`; only details with no in-band path are lost, and Scryne shows a hint.
 
-## 14. Open questions
+## 13. Open questions
 
 None. Phase 0's probe answers the factual ones (each agent's `--help` on the Mac, whether `agy` accepts a conversation id at launch, whether OSC 7501 passes through devbox).
-
-## Appendix: review notes
-
-The draft was revised against a critique. Every critique fix was applied. These were adjusted:
-
-- **A1 (Markdown).** The critique says the draft overrode a recorded owner decision. [decisions](decisions.md) also records that the owner accepted source plus preview to trial GPUI, so the requirement was relaxed, not overridden. The fix was still applied: it became question 1, which the owner has since answered (section 13).
-- **B1 (environment).** Applied: scrub at startup, only when started with `CLAUDECODE` set, no wildcard. The critique's three-name list is kept as the minimum, but a parent Claude Code session here exports about 30 `CLAUDE_*` names, including its session id [ran]. Phase 0 checks which matter and makes the list configurable.
-- **B13 (Inbox width).** The critique offered three options. This document picks a 340 px left dock plus a truncation order, keeping one-line rows and `uniform_list`.
-- **D3 (Shift+Enter).** Applied with `ESC CR` as default, but marked [unverified] and tested against LF (Zed's choice) in Phase 0.
-- **D4 (directory move).** Done in Phase 1c, the first point after Phase 1.
-- **B3 (Codex hooks).** The research snippet has no `Interrupt`; the critique adds it. Included, with a 1 s timeout.
-
-**After the owner's answers**, the revision was checked by two independent reviewers, one for fidelity to the answers and one for technical claims. All 17 findings were applied. The main corrections: bash ignores `--rcfile` in a login shell, and the first zsh `ZDOTDIR` plan would have skipped either Scryne's hooks or the owner's `~/.zprofile`; `secondary-` in a default binding would panic; macOS notifications need an app bundle; Scryne's session UUID is no longer reused as Claude's conversation id; `codex resume --last` cannot restore two sessions in one directory; the socket and the fsmonitor note now cover macOS.

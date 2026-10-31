@@ -1,12 +1,14 @@
 # Open questions and prototype checks
 
+A record of Electron-era research, kept with the FlexLayout prototype. The current plan is [docs/design.md](../../../docs/design.md).
+
 These are design questions and evaluation ideas, not a committed roadmap or a
 formal spec-review questions artifact. The aim is to test the highest-risk
 interactions before building the entire application.
 
 ## First useful component trial
 
-Status: partially built. The [FlexLayout trial](trials/flexlayout-trial.md)
+Status: partially built. The [FlexLayout trial](results.md)
 covers layout, a host terminal, a Monaco document, and both tree candidates. It
 does not yet include a sandbox agent terminal, real agent CLIs, a Markdown
 editor, or diff mode.

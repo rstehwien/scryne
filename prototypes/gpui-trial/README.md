@@ -2,9 +2,11 @@
 
 An isolated, throwaway component trial for Scryne, in Rust. It is not the start
 of the application and its structure is not a proposed architecture. Results
-and their interpretation are in [docs/trials/gpui-trial.md](../../docs/trials/gpui-trial.md).
+and their interpretation are in [docs/results.md](docs/results.md).
 It repeats the [FlexLayout trial](../flexlayout-trial/README.md)'s checks so the
-two can be compared.
+two can be compared. Phase 0 of [docs/design.md](../../docs/design.md) copies this prototype into a
+new top-level `app/` directory for Scryne's app; this directory stays as the
+trial record.
 
 Stack:
 
@@ -25,6 +27,12 @@ The trial checks:
 - a lazy, virtualized explorer over a 200-repository fixture;
 - Markdown Source / Preview / Diff modes on one file panel, with byte-exact saves;
 - pastes, an output flood, and resize redraw.
+
+## Docs
+
+- [results.md](docs/results.md): what the trial observed and measured.
+- [design-process.md](docs/design-process.md): how the GPUI design was reached:
+  alternatives considered, evidence, and review notes.
 
 ## Prerequisites
 

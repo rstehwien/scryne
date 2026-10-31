@@ -1,5 +1,7 @@
 # Component and integration research
 
+A record of Electron-era research, kept with the FlexLayout prototype. The current plan is [docs/design.md](../../../docs/design.md).
+
 Research notes from 2026-10-30. These are candidates and source pointers, not a
 dependency lockfile. Recheck the exact versions, licenses, and capabilities when
 implementing; development-branch features are not necessarily released features.
@@ -11,8 +13,8 @@ the updated comparison. The Dockview section below preserves the earlier finding
 The owner also requested explicit tree alternatives and a stronger component
 evaluation process. See [tree comparison](tree-alternatives.md) and
 [selection criteria](component-selection.md). A first component trial now exists;
-see [trial results](trials/flexlayout-trial.md). A second trial in Rust with
-GPUI is described in [GPUI trial results](trials/gpui-trial.md).
+see [trial results](results.md). A second trial in Rust with
+GPUI is described in [GPUI trial results](../../gpui-trial/docs/results.md).
 
 ## Proposed component stack
 
@@ -171,7 +173,7 @@ tested compatibility:
 GPUI Kit (gpui-kit.com) is Longbridge's gpui-component, renamed. It builds on
 `gpui-pre`, a weekly crates.io snapshot of Zed's GPUI, and is not compatible
 with the gpui-ce community fork. It provides editor, diff, and docking controls,
-and was used for the [GPUI trial](trials/gpui-trial.md), which chose it over
+and was used for the [GPUI trial](../../gpui-trial/docs/results.md), which chose it over
 gpui-ce and the year-old crates.io `gpui` for activity and packaging. An embedded `gpui-ghostty`
 project combines Ghostty VT parsing/state with a custom GPUI renderer; it does
 not reuse Ghostty's renderer and should not be assumed to inherit the complete
