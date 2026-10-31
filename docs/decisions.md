@@ -32,18 +32,39 @@ idle CPU. The stack is GPUI Kit (`gpui-kit` 0.8.1, on `gpui-pre`, a crates.io
 snapshot of Zed's GPUI) with an `alacritty_terminal`-based terminal.
 
 The owner does not want to modify Zed itself: Scryne is a reimagining centred on
-managing attention. Zed's GPL crates may be acceptable at first, but a later
-closed-source option could rule them out, so their use is a recommendation to
-weigh, not a ban. See [design](design.md).
+managing attention. No Zed crates are used: "Since we don't need any zed crates
+now, we don't need to include it." This keeps a later closed-source option open.
+
+Target platforms: Linux (the home machine, Ubuntu) and macOS (the work machine,
+and a Mac at home), both from the first phase. Windows is a later test target.
 
 History: Electron was the earlier choice, for component availability and a
 consistent rendering engine; the [FlexLayout trial](trials/flexlayout-trial.md)
 tested it. GPUI had been set aside because the terminal and editable Markdown
 would be more work. The GPUI trial built a working terminal, and the owner
-relaxed WYSIWYG Markdown for the trial; editable rendered Markdown is still
-wanted (see below). Tauri was set aside for platform webview differences.
-OS-specific PTY, clipboard, filesystem, notification, and packaging testing is
-still necessary.
+relaxed WYSIWYG Markdown (see below). Tauri was set aside for platform webview
+differences. OS-specific PTY, clipboard, filesystem, notification, and
+packaging testing is still necessary.
+
+### Design answers (2026-10-30)
+
+The owner answered the [design](design.md)'s questions; its section 13 has the
+exact words. In short:
+
+- Only agents started inside Scryne are monitored; the owner will move to
+  Scryne fully once the basics work.
+- On quit, warn, then resume each agent's conversation on relaunch. This covers
+  Claude Code, Codex, Copilot, pi and Antigravity. Agents need not keep running
+  while Scryne is closed.
+- Uncommitted changes, untracked files and unpushed commits all count as review.
+  Gitignored files do not, but an open ignored file that changes on disk still
+  gets the tab notice.
+- Scryne may offer to edit each agent's settings to install hooks.
+- Every terminal and agent has an icon and a label; launch profiles define how
+  each starts (`claude`, `devbox claude`, a tunnel script).
+- The user picks the folders Scryne opens, possibly several.
+- Projects stay undecided. The whole Inbox is always visible; projects, if
+  added, group items in a tree rather than filter them.
 
 ### Existing agents and user choice
 
@@ -69,9 +90,15 @@ and file-driven layout configuration are desired application features.
 
 ### Markdown and scope
 
-Editable rendered Markdown is central, especially ordinary inline blockquote
-comments, tables, and images. Source mode is needed; permanent side-by-side
-preview is not the desired default. Graphical Mermaid editing is low priority.
+Superseded 2026-10-30: Source plus Preview, with comments added inline from the
+Preview under a label such as `Decision:`, `Question:` or `TODO:`, or none. The
+owner's main activity in documents is commenting and answering questions; real
+edits happen in Source. No rendered editor is planned. Graphical Mermaid editing
+is low priority.
+
+Earlier position, kept for history: editable rendered Markdown was central,
+especially ordinary inline blockquote comments, tables, and images, and
+permanent side-by-side preview was not the desired default.
 
 The shared core is agents, Git diffs/commits, documents, and terminal attention.
 Work-only Jira/PR tooling and sandbox policy remain external initially.
@@ -98,16 +125,15 @@ The [design](design.md) holds the current proposals; these are its headlines.
 - One Inbox panel lists everything that needs the owner: agents, repositories to
   review, and open files changed on disk. Tabs carry distinct indicators for
   needs-you, done/changed, working, and unsaved.
-- Agent status from in-band terminal reports first (OSC 7501, OSC 3008 from the
-  shell), hooks later; watch patterns stay as a labelled fallback.
-- Git review: walk the root, stop at each valid `.git`, run `git status` with
-  porcelain v2, list only repositories with something to review; poll Git
-  metadata rather than watch worktrees. Git CLI for status and diffs; the owner
-  commits.
-- Markdown: source editing plus rendered preview now; edits from the preview
-  next; a full rendered editor later. No candidate crate is adopted.
-- Declarative JSONC configuration; scripting later if needed.
-- No Zed crates in the first phases, because nothing planned needs them.
+- Agent status from in-band terminal reports first (OSC 7501; cwd and command
+  boundaries from OSC 3008 on Ubuntu and Scryne's own shell integration on
+  macOS), hooks later; watch patterns stay as a labelled fallback.
+- Git review: walk each chosen folder, stop at each valid `.git`, run
+  `git status` with porcelain v2, list only repositories with something to
+  review; poll Git metadata rather than watch worktrees. Git CLI for status and
+  diffs; the owner commits.
+- Declarative JSONC configuration, including launch profiles; scripting later
+  if needed.
 - A document/session model whose lifetime does not depend on a mounted panel
   (already in the prototype).
 
@@ -117,8 +143,9 @@ libraries) is kept in [research](research.md) and the trial notes for reference.
 ## Not yet decided
 
 Public/private repository visibility, implementation sequence, persistence
-format, crash/restart process recovery, exact area configuration schema,
-cross-platform packaging, and detailed review-state semantics remain open.
+format, crash recovery beyond resume-on-relaunch, exact area configuration
+schema, cross-platform packaging, what projects should be, and detailed
+review-state semantics remain open.
 The owner created the GitHub repository; its visibility was not verified here.
 
 See [research](research.md) and [open questions](open-questions.md).
