@@ -18,6 +18,7 @@ use gpui_kit::component::Theme;
 use gpui_kit::*;
 
 use super::ExplorerPanel;
+use crate::platform::path_from_bytes;
 
 /// Most status entries kept per repository.
 const MAX_ENTRIES: usize = 10_000;
@@ -237,19 +238,6 @@ fn parse_status(repo: &Path, stdout: &[u8]) -> RepoStatus {
         status.files.insert(path, kind);
     }
     status
-}
-
-/// A path from `git status -z` output, which is raw bytes (not
-/// necessarily UTF-8) on Unix.
-#[cfg(unix)]
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt as _;
-    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
-}
-
-#[cfg(not(unix))]
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
 #[cfg(test)]

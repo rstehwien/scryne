@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# The owner's check after pulling on a Mac: builds the bundle, runs the unit
+# tests, launches the app once, and prints what to try by hand. Paste back
+# anything that fails.
+#
+# Usage: scripts/mac-check.sh
+set -euo pipefail
+
+app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$app_dir"
+
+step() { printf '\n== %s\n' "$*"; }
+
+# `open` would only bring a running Scryne forward, not start the new build.
+if pgrep -x scryne >/dev/null; then
+    echo "mac-check.sh: Scryne is running; quit it (Cmd+Q) first" >&2
+    exit 1
+fi
+
+step "Toolchain"
+sw_vers 2>/dev/null || uname -a
+rustc --version
+cargo --version
+
+step "Bundle"
+start=$SECONDS
+bundle="$("$app_dir/scripts/bundle-mac.sh" | tail -n 1)"
+echo "built $bundle in $((SECONDS - start)) s"
+
+step "Unit tests"
+tests_ok=1
+cargo test --lib || {
+    tests_ok=0
+    echo "UNIT TESTS FAILED: paste the output above" >&2
+}
+
+step "Launch"
+# `open` starts the app the way the Dock does: with launchd's environment,
+# not this terminal's, and in / (Scryne then opens your home folder).
+open "$bundle"
+echo "Scryne is starting. Quit it with Cmd+Q when the checks below are done."
+
+cat <<'CHECKLIST'
+
+== By hand (note any that fail)
+[ ] The window opens with the title Scryne, showing your home folder, and
+    Cmd+Q quits (asking about unsaved files).
+[ ] In a new terminal, `command -v claude` finds claude (the Dock start has
+    launchd's PATH; the login shell must fix it), and exiting claude leaves a
+    live shell in the tab.
+[ ] With a terminal focused, and again with a file focused: Cmd+K opens the
+    picker; Cmd+B toggles the Explorer; Cmd+W closes a tab; Cmd+Shift+T opens
+    a terminal; Cmd+Shift+A goes to the next attention; Ctrl+` toggles
+    Utilities; Shift+Esc zooms the group.
+[ ] None of Cmd+Shift+3, 4, 5 (screenshots) or Cmd+Shift+/ (Help) is taken by Scryne.
+[ ] In a terminal: Cmd+C copies a selection, Cmd+V pastes, Ctrl+C interrupts,
+    Option+letter types its character, and Shift+Enter starts a new line in
+    Claude and Codex.
+[ ] Paste and multi-line paste into Claude; mouse selection and scrolling; resizing the window.
+[ ] In a file panel: Cmd+1 / Cmd+2 / Cmd+3 switch Source / Preview / Diff;
+    Cmd+S saves; a .java, .ts, .py or .yaml file is highlighted.
+[ ] After quitting, layout.json is in the state directory:
+    `ls ~/Library/Application\ Support/scryne/`.
+[ ] ~/.config/scryne/settings.jsonc was written on first launch with the agents on your PATH.
+
+Not in this build yet: notifications (Phase 1a).
+CHECKLIST
+
+if [[ $tests_ok != 1 ]]; then
+    echo "mac-check.sh: the unit tests failed (see above)" >&2
+    exit 1
+fi

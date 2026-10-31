@@ -27,6 +27,7 @@ use gpui_kit::*;
 
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
 use crate::attention::{Attention, AttentionKind};
+use crate::platform::{self, primary};
 use crate::sessions::{Sessions, ShellSpec, TerminalSession, launch};
 use element::{GridLayout, TerminalElement};
 pub use palette::Palette as TerminalPalette;
@@ -49,10 +50,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-v", Paste, Some(CONTEXT)),
         KeyBinding::new("shift-insert", Paste, Some(CONTEXT)),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-c", Copy, Some(CONTEXT)),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-v", Paste, Some(CONTEXT)),
         // Kit's Root binds these for focus traversal and copy; inside a
         // terminal they belong to the shell (completion, SIGINT).
         KeyBinding::new("tab", NoAction {}, Some(CONTEXT)),
@@ -68,6 +65,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-b", NoAction {}, Some(CONTEXT)),
         KeyBinding::new("ctrl-q", NoAction {}, Some(CONTEXT)),
     ]);
+    // Cmd never reaches the shell, so the primary copy and paste work here.
+    if platform::MACOS {
+        cx.bind_keys([
+            KeyBinding::new(primary!("c"), Copy, Some(CONTEXT)),
+            KeyBinding::new(primary!("v"), Paste, Some(CONTEXT)),
+        ]);
+    }
 }
 
 pub struct TerminalPanel {

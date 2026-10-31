@@ -41,8 +41,8 @@ pub struct LoginShell {
 impl LoginShell {
     pub fn from_env() -> Self {
         Self {
-            shell: std::env::var_os("SHELL").filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/sh".into()),
-            args: ["-l", "-i", "-c"].map(OsString::from).to_vec(),
+            shell: crate::platform::login_shell().into(),
+            args: crate::platform::PROBE_ARGS.map(OsString::from).to_vec(),
             env: Vec::new(),
             timeout: Duration::from_secs(5),
         }
@@ -240,6 +240,7 @@ pi
         assert_eq!(found_names(output, &["claude", "codex", "copilot", "pi", "agy"]), ["claude", "agy"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn login_shell_finds_programs_on_a_fake_path() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -259,6 +260,7 @@ pi
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_slow_shell_finds_nothing() {
         // `sh -c 'sleep 10' -- SCRIPT`: `--` becomes $0, the script $1, and

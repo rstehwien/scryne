@@ -109,7 +109,7 @@ pub fn to_esc(ks: &Keystroke, mode: TermMode, shift_enter: &[u8]) -> Option<Vec<
 ///   differs from the key (AltGr+Q is `@` on German layouts). Ctrl+alt+letter
 ///   without a layout mapping has no `key_char` and stays ESC + C0.
 fn composes_text(ks: &Keystroke) -> bool {
-    composes_text_on(ks, cfg!(target_os = "macos"))
+    composes_text_on(ks, crate::platform::MACOS)
 }
 
 fn composes_text_on(ks: &Keystroke, macos: bool) -> bool {
@@ -212,7 +212,7 @@ mod tests {
         assert!(!composes_text_on(&ks("ctrl-alt-a"), false));
         assert!(!composes_text_on(&ks("ctrl-alt-1->1"), false));
         // Through to_esc on this platform: AltGr / Option text falls through.
-        let altgr = if cfg!(target_os = "macos") { "alt-l->@" } else { "ctrl-alt-q->@" };
+        let altgr = if crate::platform::MACOS { "alt-l->@" } else { "ctrl-alt-q->@" };
         assert_eq!(esc(altgr, TermMode::empty()), None);
         assert_eq!(esc("ctrl-alt-a", TermMode::empty()), Some(vec![0x1b, 0x01]));
     }

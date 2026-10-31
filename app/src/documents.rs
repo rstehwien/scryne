@@ -701,7 +701,17 @@ pub fn language_for(path: &Path) -> &'static str {
         "toml" => "toml",
         "sh" | "bash" | "zsh" => "bash",
         "diff" | "patch" => "diff",
-        "json" => "json",
+        "json" | "jsonc" => "json",
+        "java" => "java",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "tsx",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "py" | "pyi" => "python",
+        "yaml" | "yml" => "yaml",
+        "go" => "go",
+        "html" | "htm" => "html",
+        "css" | "scss" => "css",
+        "kt" | "kts" => "kotlin",
         _ if matches!(name.as_str(), ".bashrc" | ".profile" | ".zshrc" | "cargo.lock") => {
             if name == "cargo.lock" {
                 "toml"
@@ -716,7 +726,43 @@ pub fn language_for(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui_kit glob brings GPUI's own `test` attribute.
-    use super::{DiskChange, DiskStamp, LineEnding, TextFormat, probe_disk};
+    use std::path::Path;
+
+    use super::{DiskChange, DiskStamp, LineEnding, TextFormat, language_for, probe_disk};
+
+    #[test]
+    fn languages_follow_the_extension() {
+        let cases = [
+            ("Main.java", "java"),
+            ("app.ts", "typescript"),
+            ("app.mts", "typescript"),
+            ("view.tsx", "tsx"),
+            ("app.js", "javascript"),
+            ("app.mjs", "javascript"),
+            ("view.jsx", "javascript"),
+            ("tool.py", "python"),
+            ("ci.yml", "yaml"),
+            ("compose.yaml", "yaml"),
+            ("main.go", "go"),
+            ("index.html", "html"),
+            ("page.htm", "html"),
+            ("site.css", "css"),
+            ("Build.kt", "kotlin"),
+            ("build.gradle.kts", "kotlin"),
+            ("lib.rs", "rust"),
+            ("README.md", "markdown"),
+            ("Cargo.lock", "toml"),
+            ("settings.jsonc", "json"),
+            ("theme.scss", "css"),
+            ("notes.txt", "text"),
+        ];
+        let grammars = gpui_kit::component::highlighter::LanguageRegistry::singleton();
+        for (name, language) in cases {
+            assert_eq!(language_for(Path::new(name)), language, "{name}");
+            // Every name but plain text has its grammar compiled in.
+            assert!(language == "text" || grammars.language(language).is_some(), "{language} grammar");
+        }
+    }
 
     fn round_trip(bytes: &[u8]) -> Vec<u8> {
         let (text, format) = TextFormat::decode(bytes).unwrap();

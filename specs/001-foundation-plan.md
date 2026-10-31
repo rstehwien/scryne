@@ -83,16 +83,24 @@ Goal: sessions start from resolved profiles, with ids, environment and the typed
 Goal: the owner can build and check the app on a Mac (spec R5.1–R5.3, R5.5).
 
 ### Tasks
-- [ ] Audit the key bindings for `primary!`.
-- [ ] Move the `cfg(target_os)` code into per-OS modules.
-- [ ] Write `scripts/bundle-mac.sh` and `scripts/mac-check.sh`, and check them with `shellcheck` if it is installed.
-- [ ] Enable the grammars and record clean build times before and after.
+- [x] Audit the key bindings for `primary!`.
+- [x] Move the `cfg(target_os)` code into per-OS modules.
+- [x] Write `scripts/bundle-mac.sh` and `scripts/mac-check.sh`, and check them with `shellcheck` if it is installed.
+- [x] Enable the grammars and record clean build times before and after.
 
 ### Acceptance criteria
 - The Linux build and the tests pass, and the scripts pass `bash -n`.
 
 ### Risks / blockers
 - Nothing for the Mac can be compiled here (gpui-pre-apple `build.rs`).
+
+### Notes
+- Audit: every workspace and file-panel chord uses `primary!`; terminal Copy and Paste add Cmd+C/V on macOS. Ctrl+\` and Shift+Esc stay the same on every OS.
+- `src/platform/` (`mod.rs`, `unix.rs`, `windows.rs`) holds the login shell, probe arguments, PTY options, child pid, raw paths, signals, `primary!`, `MACOS` and window options. Outside it only two Unix-only tests are gated.
+- No folder named and a cwd of `/` (a Dock start) opens home (`paths::default_root`).
+- Grammars: Java, TypeScript and TSX, JavaScript, Python, YAML, Go, HTML, CSS and Kotlin, mapped in `language_for`; a test checks each resolves to a compiled grammar. Clean builds before and after: debug 39.7 s and 41.2 s, release 56.6 s and 57.5 s; the release binary 67.7 and 76.7 MB.
+- Review (`specs/001-foundation-phase-04-review.md`): all 15 findings fixed.
+- Evidence after the review fixes, from `app/`: `cargo build` and the trial build clean; `cargo test --lib` 87 passed, 0 failed; both scripts pass `bash -n` and `shellcheck`. The trial: 66 passed, 3 failed, 0 blocked of 69 in both runs, identical outcomes, exit 0; the failures are the expected three.
 
 ## Phase 05 - Probe
 

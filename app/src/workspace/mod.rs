@@ -36,25 +36,11 @@ use crate::{
     config::ConfigError,
     panels::{ExplorerPanel, FilePanel, PanelKind, ScrynePanel, TerminalPanel},
     picker::Picker,
+    platform::{self, primary},
     sessions::{Sessions, ShellSpec, TerminalSession},
 };
 
 pub use layout::{LAYOUT_VERSION, default_layout_path};
-
-/// `cmd-` on macOS, `ctrl-` elsewhere. `KeyBinding::new` does not resolve
-/// GPUI's `secondary-` modifier (only `KeyBinding::load` with an OS does).
-#[cfg(target_os = "macos")]
-macro_rules! primary {
-    ($keys:literal) => {
-        concat!("cmd-", $keys)
-    };
-}
-#[cfg(not(target_os = "macos"))]
-macro_rules! primary {
-    ($keys:literal) => {
-        concat!("ctrl-", $keys)
-    };
-}
 
 /// Key context of the workspace root element; every workspace binding is
 /// scoped to it.
@@ -81,22 +67,22 @@ pub const KEY_CONTEXT: &str = "Workspace";
 pub fn init(cx: &mut App) {
     layout::register_panels(cx);
     let ctx = Some(KEY_CONTEXT);
+    if !platform::MACOS {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-shift-k", OpenPicker, ctx),
+            KeyBinding::new("ctrl-shift-b", ToggleExplorer, ctx),
+            KeyBinding::new("ctrl-shift-q", Quit, ctx),
+            // From the Kit dock; handled by the focused tab group.
+            KeyBinding::new("ctrl-shift-w", ClosePanel, ctx),
+        ]);
+    }
     cx.bind_keys([
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-shift-k", OpenPicker, ctx),
         KeyBinding::new(primary!("k"), OpenPicker, ctx),
         KeyBinding::new("ctrl-`", ToggleUtilities, ctx),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-shift-b", ToggleExplorer, ctx),
         KeyBinding::new(primary!("b"), ToggleExplorer, ctx),
         KeyBinding::new(primary!("shift-a"), NextAttention, ctx),
         KeyBinding::new(primary!("shift-t"), NewTerminal, ctx),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-shift-q", Quit, ctx),
         KeyBinding::new(primary!("q"), Quit, ctx),
-        // From the Kit dock; handled by the focused tab group.
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-shift-w", ClosePanel, ctx),
         KeyBinding::new(primary!("w"), ClosePanel, ctx),
         KeyBinding::new("shift-escape", ToggleZoom, ctx),
     ]);

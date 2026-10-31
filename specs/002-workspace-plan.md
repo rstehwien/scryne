@@ -16,6 +16,7 @@ Goal: the owner opens, closes and reopens folders, and the list persists (spec R
 - [ ] Close folder from the header, the node menu and the picker, with the two-choice prompt.
 - [ ] Open recent.
 - [ ] `LayoutFile` version 2 with no root.
+- [ ] `scripts/mac-check.sh` asks for Open folder… with the native picker and several folders.
 
 ### Acceptance criteria
 - Trial checks cover opening two folders and closing one while its terminal keeps running, and Open recent.

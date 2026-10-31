@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 use super::launch::{self, SessionProfile};
 use crate::attention::{Attention, AttentionKind};
+use crate::platform::{self, child_pid, login_shell};
 use crate::panels::terminal::TerminalPalette;
 
 /// How long the UI waits after the first wakeup before redrawing, so a burst
@@ -140,17 +141,6 @@ impl ShellSpec {
         }
         spec
     }
-}
-
-#[cfg(not(windows))]
-fn login_shell() -> String {
-    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
-}
-
-/// Windows has no login shell; ConPTY runs PowerShell, as alacritty does.
-#[cfg(windows)]
-fn login_shell() -> String {
-    "powershell.exe".into()
 }
 
 /// The file name of a program path (either separator, so Windows paths work).
@@ -614,17 +604,6 @@ impl OnResize for WatchedPty {
     }
 }
 
-/// The child's process id.
-#[cfg(not(windows))]
-fn child_pid(pty: &tty::Pty) -> Option<u32> {
-    Some(pty.child().id())
-}
-
-#[cfg(windows)]
-fn child_pid(pty: &tty::Pty) -> Option<u32> {
-    pty.child_watcher().pid().map(|pid| pid.get())
-}
-
 /// Assembles lines from raw PTY output (escape sequences dropped, `\r`
 /// without `\n` treated as an overwrite) and matches watch patterns.
 ///
@@ -819,7 +798,7 @@ impl Sessions {
         let term = Arc::new(FairMutex::new(term));
 
         let program = spec.resolved_program();
-        let login = spec.program.is_none() && spec.args.is_empty() && cfg!(not(windows));
+        let login = spec.program.is_none() && spec.args.is_empty() && platform::LOGIN_FLAG;
         let args = if login { vec!["-l".to_string()] } else { spec.args.clone() };
         let mut env: HashMap<String, String> = HashMap::new();
         env.insert("TERM".into(), "xterm-256color".into());
@@ -828,14 +807,7 @@ impl Sessions {
         for (k, v) in spec.env.iter().cloned().chain(launch::session_env(&spec)) {
             env.insert(k, v);
         }
-        let options = tty::Options {
-            shell: Some(tty::Shell::new(program, args)),
-            working_directory: spec.cwd.clone(),
-            drain_on_exit: true,
-            env,
-            #[cfg(windows)]
-            escape_args: true,
-        };
+        let options = platform::pty_options(tty::Shell::new(program, args), spec.cwd.clone(), env);
         let launched = Instant::now();
         let pty = tty::new(&options, size, id)?;
         let pid = child_pid(&pty);

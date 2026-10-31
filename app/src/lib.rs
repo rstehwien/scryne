@@ -14,6 +14,7 @@ pub mod headless;
 pub mod panels;
 pub mod paths;
 pub mod picker;
+pub mod platform;
 pub mod sessions;
 pub mod theme;
 pub mod workspace;

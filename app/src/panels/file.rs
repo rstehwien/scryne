@@ -33,6 +33,7 @@ use super::{FILE_PANEL, PanelKind, ScrynePanel};
 use crate::{
     attention::Attention,
     documents::{Document, DocumentEvent, Documents, SaveConflict},
+    platform::{self, primary},
 };
 use git::GitDiff;
 
@@ -59,17 +60,11 @@ gpui_kit::actions!(
 const CONTEXT: &str = "FilePanel";
 
 pub fn init(cx: &mut App) {
-    // `secondary-` needs an OS at parse time, which KeyBinding::new lacks.
-    let keys = if cx.platform_info().is_mac() {
-        ["cmd-1", "cmd-2", "cmd-3", "cmd-s"]
-    } else {
-        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-s"]
-    };
     cx.bind_keys([
-        KeyBinding::new(keys[0], ShowSource, Some(CONTEXT)),
-        KeyBinding::new(keys[1], ShowPreview, Some(CONTEXT)),
-        KeyBinding::new(keys[2], ShowDiff, Some(CONTEXT)),
-        KeyBinding::new(keys[3], Save, Some(CONTEXT)),
+        KeyBinding::new(primary!("1"), ShowSource, Some(CONTEXT)),
+        KeyBinding::new(primary!("2"), ShowPreview, Some(CONTEXT)),
+        KeyBinding::new(primary!("3"), ShowDiff, Some(CONTEXT)),
+        KeyBinding::new(primary!("s"), Save, Some(CONTEXT)),
     ]);
 }
 
@@ -477,11 +472,7 @@ impl FilePanel {
                         .xsmall()
                         .ghost()
                         .label("Save")
-                        .tooltip(if cfg!(target_os = "macos") {
-                            "Save (⌘S)"
-                        } else {
-                            "Save (Ctrl+S)"
-                        })
+                        .tooltip(format!("Save ({})", platform::shortcut_label("S")))
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
             })
