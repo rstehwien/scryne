@@ -40,8 +40,10 @@ No paid Dockview Enterprise dependency is planned.
 | Git | Installed Git CLI proposed | Multi-repo status scheduling, diff/staging correctness, human-controlled commits |
 
 Only the first component trial has run, headlessly on Linux; no row is complete
-and nothing has been selected. Electron is an owner
-choice; it does not remove the need to test OS-specific behavior.
+and nothing has been selected. The table reflects the Electron-era candidates;
+the owner has since chosen GPUI (see [decisions](decisions.md)), so these rows
+are kept for reference. Platform choice does not remove the need to test
+OS-specific behavior.
 
 A [GPUI trial](trials/gpui-trial.md) ran the same checks on a different
 platform: GPUI Kit's dock, editor, Markdown preview and diff, an

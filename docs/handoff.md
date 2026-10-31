@@ -20,7 +20,13 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
   footprint measurements; nobody has looked at that window yet. See the
   [GPUI trial results](trials/gpui-trial.md).
 - Dashfoo remains documentation research only; it has not been tried.
-- No component or platform has been selected as a result of either trial.
+- After trying it, the owner chose GPUI over Electron (2026-10-30). The
+  [design](design.md) proposes how to organize the app around attention: an
+  Inbox, agent status, a Git review monitor, tab indicators, and a phased MVP
+  built on the prototype. Its open questions need the owner.
+- The owner's first-run complaints are fixed on `gpui-trial`: one-panel groups
+  keep their close button, scrollbars stay visible, and the Diff mode appears
+  only when `git diff` finds changes.
 - The FlexLayout trial is committed on the local branch `flexlayout-trial`. The
   GPUI trial is on `gpui-trial`, branched from it. Nothing has been pushed or
   merged into `main`.
@@ -40,12 +46,13 @@ Updated: 2026-10-30. Start here when continuing in a new project session.
    [prototype README](../prototypes/flexlayout-trial/README.md).
 8. [GPUI trial results](trials/gpui-trial.md) and the
    [prototype README](../prototypes/gpui-trial/README.md).
+9. [Design: attention-first workspace on GPUI](design.md).
 
 ## Essential context
 
 Scryne is a cross-platform workspace for existing AI agents, Markdown, Git
 reviews, and terminals. Ubuntu and macOS are the owner's primary environments;
-Windows matters too. Electron is accepted. There is no intent to build an agent
+Windows matters too. The app is built on GPUI (Rust). There is no intent to build an agent
 harness or sell a preferred model service.
 
 The pain is fragmented attention across many VS Code windows, sessions, files,
@@ -85,36 +92,37 @@ searchable panel picker are essential. Keep document/session ownership separate
 from the lifecycle of a rendered panel. Initial terminology came from Dockview,
 but no framework is required by those words.
 
-## Latest research direction
+## Latest direction
 
-The owner rejects paying for Dockview Enterprise. FlexLayout is the first layout
-candidate, Dashfoo the alternative. No final library selection has occurred.
+The owner chose GPUI after trying the prototype and wants something usable
+quickly, to refine while using it. On each machine they juggle several VS Code
+windows and Claude Desktop; the aim is one window that shows everything needing
+attention without indexing all of `~/src`.
 
-The owner asked to compare React Complex Tree and react-vtree with Arborist.
-Research adds RCT's official successor, Headless Tree. The proposed tree trial
-compares Arborist's complete widget with Headless Tree's async loading and
-composable rendering. All four projects identify MIT licenses; exact installed
-packages and add-ons still need verification.
+The [design](design.md) is the current proposal. Its central pieces:
 
-Every component should earn its place through fit, license review, and practical
-testing. Do not represent the initial stack shortlist as an exhaustive evaluation.
+- an Inbox listing agents that need the owner or are done, repositories with
+  something to review, and open files changed on disk;
+- agent status from in-band terminal reports, then hooks;
+- a Git monitor that stops at each repository and lists only dirty ones;
+- distinct tab indicators for needs-you, done/changed, working, and unsaved;
+- projects later, as a filter, if the owner wants them.
+
+The Electron-era comparisons (FlexLayout and Dashfoo, tree libraries, Vditor)
+remain in the docs for reference; they no longer drive the next work.
 
 ## Suggested next implementation work
 
-The first component trial is built: Electron, FlexLayout, a real PTY/xterm
-terminal, unsaved Monaco content, moves, splits, a collapsible multi-group area,
-crowded tabs, layout restore, and Arborist versus Headless Tree on one lazy
-200-repository fixture. Remaining trial work, still without PR/Jira
-integrations or a custom agent chat UI:
+Follow the design's MVP phases on the `gpui-trial` prototype, after the owner
+answers its open questions. Phase 0 makes the prototype run on real work
+(config, real roots, agents launched inside the login shell, stable session
+ids). Phase 1 adds agent status, tab indicators, desktop notifications, and the
+Inbox. Phase 2 adds the Git review monitor and changed-file tracking.
 
-1. The owner tries `npm start` by hand; the automated runs say nothing about feel.
-2. Visible-window runs on macOS (and Windows if available).
-3. Real agent CLIs and full-screen TUIs through layout changes. The trial found
-   that resizes trigger shell redraws that can erase output above a long prompt,
-   and that byte-log replay is not a faithful screen restore.
-4. Vditor in the same lifecycle checks; Dashfoo if still of interest.
+Still worth checking by hand: real agent CLIs and TUIs in the GPUI terminal,
+macOS and Windows builds, and the resize redraw both trials saw (bash repaints
+a wrapped prompt over output; it is shell behavior, not the terminal's).
 
 The owner reported repeated VS Code hangs when pasting a **short clone path**.
-The cause is unknown; do not explain it as a large-paste problem or an established
-Electron defect. The first trial included short repeated pastes and did not
-reproduce a hang; physical-keyboard paste in a visible window remains untested.
+The cause is unknown; do not explain it as a large-paste problem. Neither trial
+reproduced a hang with short repeated pastes.

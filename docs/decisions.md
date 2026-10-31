@@ -23,23 +23,27 @@ being reused. The project is primarily a useful personal tool and possibly a
 public portfolio project. Forks and commercial reuse are accepted under MIT.
 The root [LICENSE](../LICENSE) is authoritative.
 
-### Desktop platform: Electron
+### Desktop platform: GPUI (Rust)
 
-Electron's footprint is acceptable. Component availability, a consistent web
-rendering engine, and cross-platform development outweigh a smaller installer.
-VS Code's primary mismatch is layout/workflow, not a general objection to its
-runtime. OS-specific PTY, clipboard, filesystem, notification, and packaging
-testing is still necessary.
+Decided 2026-10-30, after the [GPUI trial](trials/gpui-trial.md): "I'll go
+with the gpui based tool rather than electron." The owner preferred its look to
+the Electron trial's, and it used about a third of the memory with near-zero
+idle CPU. The stack is GPUI Kit (`gpui-kit` 0.8.1, on `gpui-pre`, a crates.io
+snapshot of Zed's GPUI) with an `alacritty_terminal`-based terminal.
 
-Tauri was considered but its platform webview differences add testing concerns.
-GPUI/Rust was considered but terminal and editable Markdown integration would
-add substantial work. Rust remains possible for a later backend need; it is
-not an initial requirement.
+The owner does not want to modify Zed itself: Scryne is a reimagining centred on
+managing attention. Zed's GPL crates may be acceptable at first, but a later
+closed-source option could rule them out, so their use is a recommendation to
+weigh, not a ban. See [design](design.md).
 
-Update: the owner is now trialing GPUI after all, accepting source plus
-rendered preview instead of WYSIWYG Markdown, for speed and styling. The
-[GPUI trial](trials/gpui-trial.md) is research, not a decision; Electron
-remains the earlier choice until the owner compares the two by hand.
+History: Electron was the earlier choice, for component availability and a
+consistent rendering engine; the [FlexLayout trial](trials/flexlayout-trial.md)
+tested it. GPUI had been set aside because the terminal and editable Markdown
+would be more work. The GPUI trial built a working terminal, and the owner
+relaxed WYSIWYG Markdown for the trial; editable rendered Markdown is still
+wanted (see below). Tauri was set aside for platform webview differences.
+OS-specific PTY, clipboard, filesystem, notification, and packaging testing is
+still necessary.
 
 ### Existing agents and user choice
 
@@ -88,21 +92,27 @@ completed evaluation. See [selection criteria](component-selection.md).
 
 ## Working recommendations, still to validate
 
-- TypeScript/React UI. FlexLayout is now the recommended first layout
-  candidate, with Dashfoo as an alternative; neither has been selected. FlexLayout
-  has had a first [integration trial](trials/flexlayout-trial.md); Dashfoo has not.
-- xterm.js plus node-pty for terminals, with optional WebGL rendering.
-- Vditor as the first Markdown editor candidate; acceptance depends on editing
-  feel, Markdown preservation, and external-change behavior.
-- Monaco for code and diff presentation; it does not provide a full VS Code
-  extension host.
-- Compare React Arborist and Headless Tree for a virtualized, lazily loaded
-  explorer. React Complex Tree and react-vtree remain documented alternatives;
-  no tree library has been selected. Arborist and Headless Tree have had a
-  first trial on the same lazy fixture.
-- Git CLI for status, diffs, staging, and commits.
-- Small provider adapters for lifecycle events, plus generic terminal watchers.
-- A document/session model whose lifetime does not depend on a mounted panel.
+The [design](design.md) holds the current proposals; these are its headlines.
+
+- Build on the GPUI trial prototype rather than starting over.
+- One Inbox panel lists everything that needs the owner: agents, repositories to
+  review, and open files changed on disk. Tabs carry distinct indicators for
+  needs-you, done/changed, working, and unsaved.
+- Agent status from in-band terminal reports first (OSC 7501, OSC 3008 from the
+  shell), hooks later; watch patterns stay as a labelled fallback.
+- Git review: walk the root, stop at each valid `.git`, run `git status` with
+  porcelain v2, list only repositories with something to review; poll Git
+  metadata rather than watch worktrees. Git CLI for status and diffs; the owner
+  commits.
+- Markdown: source editing plus rendered preview now; edits from the preview
+  next; a full rendered editor later. No candidate crate is adopted.
+- Declarative JSONC configuration; scripting later if needed.
+- No Zed crates in the first phases, because nothing planned needs them.
+- A document/session model whose lifetime does not depend on a mounted panel
+  (already in the prototype).
+
+The Electron-era shortlist (FlexLayout, xterm.js, Monaco, Vditor, React tree
+libraries) is kept in [research](research.md) and the trial notes for reference.
 
 ## Not yet decided
 
