@@ -1,7 +1,7 @@
 //! Searchable panel picker (Ctrl/Cmd+K; Ctrl+Shift+K in a terminal): every panel in the workspace, with
-//! where it lives and whether it needs attention, filtered by space-separated
-//! terms ("readme repo-033"). Enter shows and focuses the panel, wherever it
-//! is hidden.
+//! where it lives and whether it needs attention, then the workspace commands,
+//! filtered by space-separated terms ("readme repo-033"). Enter shows and
+//! focuses the panel, wherever it is hidden, or runs the command.
 //!
 //! Built on the Kit `Command` palette inside a `Dialog`, with the palette's own
 //! filter turned off: it matches one substring against the label, and the
@@ -43,13 +43,27 @@ pub enum PickerTarget {
     /// Show a session whose panel was closed: a running one, or one that
     /// exited afterwards and needs attention.
     Reattach(u64),
+    /// Run a workspace command.
+    Command(PickerCommand),
+}
+
+/// A workspace command the picker lists after the panels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerCommand {
+    ReloadSettings,
+    ResetLayout,
+}
+
+impl PickerCommand {
+    pub const ALL: [Self; 2] = [Self::ReloadSettings, Self::ResetLayout];
 }
 
 /// One row of the picker.
 #[derive(Clone, Debug)]
 pub struct PickerEntry {
     pub target: PickerTarget,
-    pub kind: PanelKind,
+    /// `None` for a command.
+    pub kind: Option<PanelKind>,
     pub label: SharedString,
     pub detail: SharedString,
     pub area: SharedString,
@@ -125,6 +139,12 @@ impl Picker {
             PickerTarget::Reattach(id) => {
                 workspace.reattach_session(id, window, cx);
             }
+            PickerTarget::Command(PickerCommand::ReloadSettings) => {
+                workspace.reload_settings(window, cx);
+            }
+            PickerTarget::Command(PickerCommand::ResetLayout) => {
+                workspace.reset_layout(window, cx);
+            }
         });
     }
 
@@ -158,7 +178,7 @@ impl Picker {
             let state = if session.is_alive() { "running" } else { "exited" };
             PickerEntry {
                 target: PickerTarget::Reattach(session.id),
-                kind: PanelKind::Terminal,
+                kind: Some(PanelKind::Terminal),
                 label: if session.spec.title.is_empty() { session.title() } else { session.spec.title.clone() },
                 detail: match session.pid() {
                     Some(pid) => format!("{state}, no panel · pid {pid}").into(),
@@ -169,6 +189,7 @@ impl Picker {
                 hidden: true,
             }
         }));
+        self.all.extend(PickerCommand::ALL.map(command_entry));
         self.root = root;
         self.set_query("", window, cx);
 
@@ -211,16 +232,7 @@ impl Picker {
 
     fn on_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.query = query.to_string();
-        let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        let mut scored: Vec<(i32, usize)> = self
-            .all
-            .iter()
-            .enumerate()
-            .filter_map(|(ix, entry)| score(entry, &terms).map(|score| (score, ix)))
-            .collect();
-        // Best score first; ties keep layout order, with attention on top.
-        scored.sort_by_key(|(score, ix)| (-score, self.all[*ix].attention.is_none(), *ix));
-        self.entries = scored.into_iter().map(|(_, ix)| self.all[ix].clone()).collect();
+        self.entries = rank(&self.all, query).into_iter().map(|ix| self.all[ix].clone()).collect();
         if let Some(open) = self.path_entry(query.trim()) {
             self.entries.insert(0, open);
         }
@@ -242,7 +254,7 @@ impl Picker {
         let shown = path.strip_prefix(&self.root).unwrap_or(&path).display().to_string();
         Some(PickerEntry {
             target: PickerTarget::OpenPath(path),
-            kind: PanelKind::File,
+            kind: Some(PanelKind::File),
             label: format!("Open {shown}").into(),
             detail: "file not open yet".into(),
             area: area_name(DockPlacement::Center).into(),
@@ -264,13 +276,42 @@ fn panel_entry(info: &PanelInfo, root: &Path) -> PickerEntry {
     let detail = crate::workspace::relative_to_root(&info.detail, root);
     PickerEntry {
         target: PickerTarget::Panel(info.key.clone()),
-        kind: info.kind,
+        kind: Some(info.kind),
         label: info.label.clone(),
         detail,
         area: area_name(info.placement).into(),
         attention: info.attention.as_ref().map(|entry| entry.kind),
         hidden: !info.visible,
     }
+}
+
+fn command_entry(command: PickerCommand) -> PickerEntry {
+    let (label, detail) = match command {
+        PickerCommand::ReloadSettings => ("Reload settings", "read settings.jsonc again"),
+        PickerCommand::ResetLayout => ("Reset layout", "discard the saved layout"),
+    };
+    PickerEntry {
+        target: PickerTarget::Command(command),
+        kind: None,
+        label: label.into(),
+        detail: detail.into(),
+        area: "Command".into(),
+        attention: None,
+        hidden: false,
+    }
+}
+
+/// The indexes of the entries matching `query`, best first. Ties keep the
+/// order of `all` (the layout's, then the commands), with attention on top.
+fn rank(all: &[PickerEntry], query: &str) -> Vec<usize> {
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut scored: Vec<(i32, usize)> = all
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, entry)| score(entry, &terms).map(|score| (score, ix)))
+        .collect();
+    scored.sort_by_key(|(score, ix)| (-score, all[*ix].attention.is_none(), *ix));
+    scored.into_iter().map(|(_, ix)| ix).collect()
 }
 
 /// Every term must match somewhere. Matches in the label count most, then
@@ -306,11 +347,12 @@ fn is_subsequence(needle: &str, haystack: &str) -> bool {
     needle.chars().all(|c| chars.any(|h| h == c))
 }
 
-fn kind_name(kind: PanelKind) -> &'static str {
+fn kind_name(kind: Option<PanelKind>) -> &'static str {
     match kind {
-        PanelKind::Terminal => "terminal",
-        PanelKind::File => "file",
-        PanelKind::Explorer => "explorer",
+        Some(PanelKind::Terminal) => "terminal",
+        Some(PanelKind::File) => "file",
+        Some(PanelKind::Explorer) => "explorer",
+        None => "command",
     }
 }
 
@@ -318,10 +360,12 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let icon = match (&entry.target, entry.kind) {
         (PickerTarget::OpenPath(_), _) => IconName::Plus,
-        (_, PanelKind::Terminal) if entry.label.as_ref() == "agent" => IconName::Bot,
-        (_, PanelKind::Terminal) => IconName::SquareTerminal,
-        (_, PanelKind::File) => IconName::FileText,
-        (_, PanelKind::Explorer) => IconName::FolderOpen,
+        (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
+        (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
+        (_, Some(PanelKind::Terminal)) if entry.label.as_ref() == "agent" => IconName::Bot,
+        (_, Some(PanelKind::Terminal)) => IconName::SquareTerminal,
+        (_, Some(PanelKind::File)) => IconName::FileText,
+        (_, Some(PanelKind::Explorer) | None) => IconName::FolderOpen,
     };
     let attention = entry.attention.map(|kind| match kind {
         AttentionKind::NeedsInput => "needs input",
@@ -411,7 +455,7 @@ impl Render for Picker {
                 .bordered(false)
                 .filterable(false)
                 .rounded(cx.theme().radius_lg)
-                .placeholder("Go to a panel, or type a path to open…")
+                .placeholder("Go to a panel, run a command, or type a path to open…")
                 .min_h(px(120.))
                 .max_h(px(440.))
                 .items(self.entries.iter().map(Self::item))
@@ -424,7 +468,7 @@ impl Render for Picker {
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(Icon::new(IconName::Search).size_6())
-                        .child("No panel matches")
+                        .child("Nothing matches")
                 })
                 .on_query(move |query, _, cx| {
                     _ = on_query.update(cx, |picker, cx| picker.on_query(query, cx));
@@ -442,11 +486,58 @@ impl Render for Picker {
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(key_hint("up down", "navigate", cx))
-                        .child(key_hint("enter", "show", cx))
+                        .child(key_hint("enter", "choose", cx))
                         .child(key_hint("escape", "close", cx))
                         .child(div().flex_1())
                         .child(format!("{count} of {total}"))
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, rank};
+    use crate::panels::PanelKind;
+
+    fn panel(label: &str) -> PickerEntry {
+        PickerEntry {
+            target: PickerTarget::Panel(format!("key:{label}").into()),
+            kind: Some(PanelKind::Terminal),
+            label: label.to_string().into(),
+            detail: "~/src".into(),
+            area: "Center".into(),
+            attention: None,
+            hidden: false,
+        }
+    }
+
+    fn all() -> Vec<PickerEntry> {
+        let mut all = vec![panel("agent"), panel("shell"), panel("logs")];
+        all.extend(PickerCommand::ALL.map(command_entry));
+        all
+    }
+
+    fn labels(all: &[PickerEntry], query: &str) -> Vec<String> {
+        rank(all, query).into_iter().map(|ix| all[ix].label.to_string()).collect()
+    }
+
+    #[test]
+    fn commands_follow_the_panels() {
+        assert_eq!(labels(&all(), ""), ["agent", "shell", "logs", "Reload settings", "Reset layout"]);
+    }
+
+    #[test]
+    fn commands_are_found_by_name() {
+        assert_eq!(labels(&all(), "reload")[0], "Reload settings");
+        assert_eq!(labels(&all(), "reset lay")[0], "Reset layout");
+        assert_eq!(labels(&all(), "command"), ["Reload settings", "Reset layout"]);
+    }
+
+    #[test]
+    fn choosing_a_command_runs_it() {
+        let entry = command_entry(PickerCommand::ReloadSettings);
+        assert_eq!(entry.target, PickerTarget::Command(PickerCommand::ReloadSettings));
+        assert_eq!(entry.kind, None);
     }
 }

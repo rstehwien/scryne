@@ -73,8 +73,24 @@ where shells start. The default layout has:
 `tunnel` type `printf 'NEEDS_%s\n' INPUT`: the status bar and title bar badges
 appear, and Ctrl+Shift+A reveals the panel.
 
-The layout is saved to `./layout.json` (or `$SCRYNE_LAYOUT`) and restored on the
-next start. Terminals restored after a restart are new processes.
+The layout is saved to `layout.json` in the state directory (or to
+`$SCRYNE_LAYOUT`) and restored on the next start. Terminals restored after a
+restart are new processes.
+
+### Settings and state
+
+| File | Linux | macOS | Override |
+| --- | --- | --- | --- |
+| `settings.jsonc` | `$XDG_CONFIG_HOME/scryne/`, default `~/.config/scryne/` | same as Linux | `$SCRYNE_CONFIG` (the file) |
+| state (`layout.json`) | `$XDG_STATE_HOME/scryne/`, default `~/.local/state/scryne/` | `~/Library/Application Support/scryne/` | `$SCRYNE_STATE_DIR` |
+
+`settings.jsonc` holds the launch profiles. It allows comments and trailing
+commas, and rejects unknown keys. When it is missing at startup, Scryne writes
+it once from [assets/starter-settings.jsonc](assets/starter-settings.jsonc),
+with a `terminal` profile plus a profile for each agent the login shell finds
+on its PATH, and never writes it again. A load error names the file, line and
+column. A failed load at startup runs with no profiles. Reload settings, in
+the picker, reads the file again; when that fails the settings in use stay.
 
 ### Keys
 
@@ -84,7 +100,7 @@ everywhere. macOS uses Cmd and needs no alternates.
 
 | Action | Outside terminals | Everywhere |
 | --- | --- | --- |
-| Go to panel or file (picker) | Ctrl+K | Ctrl+Shift+K |
+| Go to panel or file, or run a command (picker) | Ctrl+K | Ctrl+Shift+K |
 | Toggle explorer | Ctrl+B | Ctrl+Shift+B |
 | Toggle Utilities area | | Ctrl+\` |
 | Next panel needing attention | | Ctrl+Shift+A |
@@ -96,9 +112,10 @@ everywhere. macOS uses Cmd and needs no alternates.
 | Save | Ctrl+S | |
 | Terminal copy / paste | | Ctrl+Shift+C / Ctrl+Shift+V |
 
-The tab overflow menu is the chevron at the right end of each tab bar. The
-title-bar bell counts panels that need attention, and the sun/moon button
-switches between the Scryne Dark and Scryne Light themes.
+The picker's commands are Reload settings and Reset layout. The tab overflow
+menu is the chevron at the right end of each tab bar. The title-bar bell counts
+panels that need attention, and the sun/moon button switches between the
+Scryne Dark and Scryne Light themes.
 
 ## Automated trial
 
@@ -108,7 +125,7 @@ cargo run --features trial --bin trial
 
 The trial runs the real views headlessly: GPUI's test platform with a real text
 system and wgpu's headless renderer, so no window appears and the screenshots
-show real fonts and GPU output. It generates `trial-output/fixture`, runs 64
+show real fonts and GPU output. It generates `trial-output/fixture`, runs 65
 checks twice, and writes the following to `trial-output/`:
 
 - `results.json`, plus `results-run1.json` and `results-run2.json`;

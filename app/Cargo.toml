@@ -46,6 +46,9 @@ async-channel = "=2.5.0"
 regex = "=1.13.1"
 polling = "=3.11.0"
 data-url = "=0.3.2"
+# settings.jsonc: comments and trailing commas, with line and column in errors.
+serde_json_lenient = "=0.2.4"
+indexmap = { version = "=2.14.2", features = ["serde"] }
 
 [target."cfg(unix)".dependencies]
 signal-hook = "=0.4.5"

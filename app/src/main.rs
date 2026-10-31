@@ -23,10 +23,14 @@ fn main() {
         std::process::exit(2);
     }
     let root = root.canonicalize().unwrap_or(root);
+    // Before the app starts: on the first run this asks the login shell
+    // which agents are installed, which can take a few seconds.
+    let config = scryne::config::startup();
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
+            cx.set_global(config);
             scryne::init(cx);
 
             let window_size = size(px(1440.), px(900.));

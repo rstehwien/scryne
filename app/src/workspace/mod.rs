@@ -29,10 +29,11 @@ use gpui_kit::*;
 
 use crate::{
     actions::{
-        NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ResetLayout, SaveLayout,
-        ToggleExplorer, ToggleTheme, ToggleUtilities,
+        NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, ResetLayout,
+        SaveLayout, ToggleExplorer, ToggleTheme, ToggleUtilities,
     },
     attention::{Attention, AttentionEntry},
+    config::ConfigError,
     panels::{ExplorerPanel, FilePanel, PanelKind, ScrynePanel, TerminalPanel},
     picker::Picker,
     sessions::{Sessions, ShellSpec, TerminalSession},
@@ -317,8 +318,8 @@ pub struct Workspace {
 
 impl Workspace {
     /// `root` is the directory the explorer shows and shells start in. The
-    /// layout is restored from `$SCRYNE_LAYOUT` or `./layout.json` when it
-    /// matches this root, else the default layout is built.
+    /// layout is restored from [`default_layout_path`] when it matches this
+    /// root, else the default layout is built.
     pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with_layout_path(root, Some(default_layout_path()), window, cx)
     }
@@ -411,7 +412,12 @@ impl Workspace {
             Some(_) => cx.global_mut::<OpenWorkspaces>().0.push(entry),
             None => cx.set_global(OpenWorkspaces(vec![entry])),
         }
-        cx.defer_in(window, |this, window, cx| this.focus_initial(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            this.focus_initial(window, cx);
+            if let Some(err) = crate::config::take_startup_error(cx) {
+                show_settings_error(&err, "Scryne started with no profiles.", window, cx);
+            }
+        });
         this
     }
 
@@ -1090,6 +1096,19 @@ impl Workspace {
         self.reset_layout(window, cx);
     }
 
+    fn on_reload_settings(&mut self, _: &ReloadSettings, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload_settings(window, cx);
+    }
+
+    /// Read `settings.jsonc` again; on failure keep the settings in use and
+    /// say why in a prompt.
+    pub fn reload_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::config::reload(cx) {
+            Ok(()) => window.push_notification("Settings reloaded.".to_string(), cx),
+            Err(err) => show_settings_error(&err, "The settings in use are unchanged.", window, cx),
+        }
+    }
+
     fn on_toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
         crate::theme::toggle(cx);
     }
@@ -1185,6 +1204,15 @@ impl Workspace {
     }
 }
 
+/// The prompt for settings that did not load: the file, line, column and
+/// message, then `outcome` (what Scryne did instead).
+fn show_settings_error(err: &ConfigError, outcome: &str, window: &mut Window, cx: &mut App) {
+    eprintln!("scryne: {err}");
+    let detail = format!("{err}\n\n{outcome}");
+    let answer = window.prompt(PromptLevel::Critical, "Settings not loaded", Some(&detail), &["OK"], cx);
+    cx.spawn(async move |_| _ = answer.await).detach();
+}
+
 fn first_tab_group(node: &PaneNode) -> Option<NodeId> {
     match node.kind() {
         PaneRef::Tabs { .. } => Some(node.id()),
@@ -1217,6 +1245,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_save_layout))
             .on_action(cx.listener(Self::on_reset_layout))
+            .on_action(cx.listener(Self::on_reload_settings))
             .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_quit))
             .size_full()

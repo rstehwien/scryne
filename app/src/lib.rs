@@ -6,11 +6,13 @@
 
 pub mod actions;
 pub mod attention;
+pub mod config;
 pub mod documents;
 pub mod fixture;
 #[cfg(feature = "trial")]
 pub mod headless;
 pub mod panels;
+pub mod paths;
 pub mod picker;
 pub mod sessions;
 pub mod theme;
@@ -23,6 +25,7 @@ use gpui_kit::App;
 /// Initialize GPUI Kit and every Scryne module. Call once, before opening a window.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    config::init(cx);
     theme::init(cx);
     attention::init(cx);
     sessions::init(cx);

@@ -31,8 +31,9 @@ Rerun independently by this review, from `app/`:
 ## Optional improvements
 - [x] 2. Prototype wording is left in two places outside the README, `lib.rs` and `Cargo.toml`, which the task named: the trial's `results.json` title `"Scryne GPUI component trial (headless, automated)"` (`app/src/bin/trial.rs:121`) and the theme `"author": "Scryne GPUI trial"` (`app/assets/themes/scryne.json:4`). Both are cosmetic. The fake prompt path in `app/src/bin/trial/terminal.rs:205` must stay, since its 71-character length is what that check measures.
   - Fixed: the `results.json` title is now `"Scryne headless trial (automated)"` (`app/src/bin/trial.rs:121`) and the theme author is `"Scryne"` (`app/assets/themes/scryne.json:4`). The rerun recorded in the Phase 01 Notes of `specs/001-foundation-plan.md` used both.
-- [-] 3. `anyhow`, `serde`, `serde_json` and `image` keep caret ranges (`app/Cargo.toml:40-43`). R1.2 asks only that new dependencies be pinned, and `Cargo.lock` pins these, so this is compliant. Phase 02 adds `serde_json_lenient` and `indexmap` and must pin them with `=`.
+- [x] 3. `anyhow`, `serde`, `serde_json` and `image` keep caret ranges (`app/Cargo.toml:40-43`). R1.2 asks only that new dependencies be pinned, and `Cargo.lock` pins these, so this is compliant. Phase 02 adds `serde_json_lenient` and `indexmap` and must pin them with `=`.
   - Deferred: owner 001 Phase 02, which adds those dependencies. Nothing to change in Phase 01.
+  - Fixed in 001 Phase 02: `serde_json_lenient = "=0.2.4"` and `indexmap = "=2.14.2"` (`app/Cargo.toml`); evidence in the Phase 02 Notes of `specs/001-foundation-plan.md`.
 
 ## Approval recommendation
 - approve. Should-fix 1 is a gap in the plan, not in this phase's code. It needs a plan edit before 002 Phase 02, not a revision of this phase.

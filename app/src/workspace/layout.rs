@@ -27,11 +27,9 @@ use crate::{
 /// saved layout with another version is ignored in favor of the default.
 pub const LAYOUT_VERSION: usize = 1;
 
-/// `$SCRYNE_LAYOUT`, else `./layout.json`.
+/// `$SCRYNE_LAYOUT`, else `layout.json` in the state directory.
 pub fn default_layout_path() -> PathBuf {
-    std::env::var_os("SCRYNE_LAYOUT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("layout.json"))
+    crate::paths::layout_file()
 }
 
 /// What is written to disk: the Kit dock state plus what it does not carry.

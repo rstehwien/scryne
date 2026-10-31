@@ -35,17 +35,22 @@ Goal: `app/` builds as the `scryne` crate, and its tests and headless trial pass
 Goal: the config is loaded, validated and seeded as user data (spec R2, R3.1).
 
 ### Tasks
-- [ ] Write a failing test first for each item.
-- [ ] `src/paths.rs`: config and state paths per OS, with the overrides.
-- [ ] `src/config.rs`: the typed structs, `IndexMap` profiles, `serde_json_lenient`, validation, errors with line and column, path expansion.
-- [ ] `assets/starter-settings.jsonc` and the first-run writer, with PATH detection behind a trait so it can be tested.
-- [ ] Load at startup, keeping the last good config in a global. Add a Reload settings action and its error prompt.
+- [x] Write a failing test first for each item.
+- [x] `src/paths.rs`: config and state paths per OS, with the overrides.
+- [x] `src/config.rs`: the typed structs, `IndexMap` profiles, `serde_json_lenient`, validation, errors with line and column, path expansion.
+- [x] `assets/starter-settings.jsonc` and the first-run writer, with PATH detection behind a trait so it can be tested.
+- [x] Load at startup, keeping the last good config in a global. Add a Reload settings action and its error prompt.
+- [x] Review follow-up: the picker runs Reload settings and Reset layout, with a trial check.
 
 ### Acceptance criteria
 - Unit tests cover parsing, file order, every validation rule, expansion and the starter file built from a fake PATH.
 
-### Risks / blockers
-- `serde_json_lenient` errors may not carry columns. If so, report the line only and note it.
+### Notes
+- Errors carry line and character column; a small JSONC key scanner (`locate` in `src/config.rs`) places the ones serde cannot.
+- The template brackets each agent with `//@agent NAME` and `//@end`, so probed names come from the template. Here `$SHELL -l -i -c` found four of five agents in 0.2 s.
+- `main` writes the starter file and loads the config before the app starts; the trial never reads the owner's file. The default layout moved to the state directory.
+- Save-to-reload is 002 Phase 04.
+- Evidence, from `app/`, after the review follow-up: `cargo build` passed with no warnings. `cargo test --lib`: 66 passed, 0 failed. The trial: 62 passed, 3 failed, 0 blocked of 65 in both runs, identical outcomes, exit 0 (4 min 21 s with the build); the failures are the expected `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt` and `restore.restart-dirty-doc`.
 
 ## Phase 03 - Profiles launch sessions
 

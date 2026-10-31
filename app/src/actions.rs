@@ -16,8 +16,8 @@ pub struct OpenFile {
 gpui_kit::actions!(
     scryne,
     [
-        /// Searchable list of every panel (Ctrl/Cmd+K; Ctrl+Shift+K anywhere,
-        /// terminals included).
+        /// Searchable list of every panel and the workspace commands
+        /// (Ctrl/Cmd+K; Ctrl+Shift+K anywhere, terminals included).
         OpenPicker,
         /// Collapse or reveal the bottom "Utilities" area.
         ToggleUtilities,
@@ -30,8 +30,12 @@ gpui_kit::actions!(
         NewTerminal,
         /// Write the current layout to disk now.
         SaveLayout,
-        /// Discard the saved layout and rebuild the default one.
+        /// Discard the saved layout and rebuild the default one. Also in the
+        /// picker.
         ResetLayout,
+        /// Read `settings.jsonc` again. A failure keeps the settings in use
+        /// and says why. Also in the picker.
+        ReloadSettings,
         /// Switch between the Scryne dark and light themes.
         ToggleTheme,
         /// Quit, asking first about unsaved documents (Ctrl/Cmd+Q;
