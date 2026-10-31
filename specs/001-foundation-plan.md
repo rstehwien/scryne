@@ -9,10 +9,9 @@
 Goal: `app/` builds as the `scryne` crate, and its tests and headless trial pass.
 
 ### Tasks
-- [ ] Tag `gpui-trial-final` locally. Branch `phase-0` from `main`.
-- [ ] Copy the prototype into `app/`, without `target/`, `trial-output/`, `layout.json` or `docs/`.
+- [x] Tag `gpui-trial-final` locally. Branch `phase-0` from `main`.
+- [ ] Copy the prototype into `app/`, without `target/`, `trial-output/`, `layout.json` or `docs/`. Keep its `.gitignore`.
 - [ ] Rename the package, library and binary to `scryne`, `app_id` to `scryne` and the window title to "Scryne". Rewrite the "throwaway trial" wording in the README, `lib.rs` and the `Cargo.toml` description.
-- [ ] Add `app/target`, `app/trial-output` and `app/layout.json` to `.gitignore`.
 - [ ] Run `cargo test --lib` and the trial. Record the baseline counts.
 
 ### Acceptance criteria
