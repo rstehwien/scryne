@@ -35,3 +35,4 @@
 ## User gate
 - Review this artifact, the Phase 05 Notes and the Phase 05 commit. `scripts/mac-check.sh` asks for quit and resume with Claude, devbox Claude and Codex on the Mac.
 - Example prompt: `Use the human-gated-spec-driven-ai-development skill to final-review 002-workspace-spec.md`
+

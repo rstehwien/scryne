@@ -62,7 +62,8 @@ exact words. In short:
   each starts (`claude`, `devbox claude`, a tunnel script).
 - The user picks the folders Scryne opens, possibly several.
 - Projects stay undecided. The whole Inbox is always visible; projects, if
-  added, group items in a tree rather than filter them.
+  added, group items in a tree rather than filter them. (Superseded on
+  2026-10-31, below.)
 
 A second round the same day added:
 
@@ -80,6 +81,45 @@ A second round the same day added:
 - No macOS CI for now: the owner builds on the Mac mini at each pull.
 - For Phase 3 hooks inside devbox, the owner will open Scryne's socket to the
   container; Scryne reminds them, and status still works if they forget.
+
+### Design answers (2026-10-31)
+
+After using the Phase 0 build, the owner made requests and answered the
+design's open questions; its section 12 (fourth to ninth rounds) has
+the exact words. In short:
+
+- Projects are first class, and "Project" is the UI word. A project groups the
+  folders, agents and terminals of one piece of work; several are open at once
+  and projects come and go. A folder may be in two projects, and Phase 0's
+  folders become the first project.
+- Git goes through the git CLI. First the owner runs Git by hand in a terminal
+  while Scryne shows the diff in context and which repositories changed; then
+  a Git view stages, unstages, reverts and commits. gitoxide (and grit) are
+  for later.
+- An agent can start in its own Git worktree, so two agents can work in one
+  repository.
+- The Inbox and the Projects panel are the main dashboard, on the left by
+  default. The Projects panel replaces the Explorer: each project with its
+  agents, terminals and folders. The Inbox is attention only, so an idle
+  terminal is in Projects but not the Inbox. On 2026-11-01: working agents
+  are not in the Inbox either; attention resolved from either panel clears
+  everywhere; the Inbox sits above Projects, sizes to its rows and minimizes
+  to a one-line strip, never to nothing. A Done row stays until the owner
+  types in the agent, it starts working again, or they dismiss the row.
+- Fewer tabs: preview tabs; X hides a running agent or terminal and never ends
+  it, and a session not ended is always found under its project. Editing a
+  file in a preview tab makes it an ordinary tab, so a changed file is never
+  closed by a click elsewhere (2026-11-01).
+- Closing a project never loses anything (2026-11-01): it asks about unsaved
+  files, and a closed project stays in the Projects panel, dimmed, while any
+  of its sessions runs. A project is fully gone only once its sessions have
+  ended and its files are saved or discarded.
+- A plain shell can get Inbox rows, and a project with nothing needing the
+  owner has no Inbox header (2026-11-01).
+- Order of work: diff in context, attention, projects with the Projects panel,
+  Inbox and tabs, polish, worktree agents, Git review, the Git view, then the
+  rest of the attention work (shell integration for the Mac, desktop
+  notifications).
 
 ### Existing agents and user choice
 
@@ -119,6 +159,32 @@ The owner wants best-in-class components that fit the workflow and MIT licensing
 model. Evaluate alternatives, required features and paid boundaries, and actual
 integration behavior before selecting.
 
+### Orca as a reference (2026-11-01)
+
+The owner found [Orca](https://github.com/stablyai/orca), an Electron agent
+development environment (ADE), after Phase 0 was built. Scryne was not
+designed from it. The owner keeps building Scryne for native performance and a
+low memory footprint, with its Inbox and project focus, and uses Orca for ideas
+and for ways to handle known problems. The [comparison](comparison.md) lists
+Orca's features against Scryne's plan.
+
+### Embedded browser: later (2026-11-01)
+
+No embedded browser for now, as the [requirements](requirements.md) say. The
+owner will revisit it and decide how. Constraints for that decision:
+
+- Its memory and CPU cost applies only while a browser is open, not all the
+  time as in an Electron app.
+- It must not mean testing the whole UI on every platform's webview. That
+  testing burden, more than size, is why Tauri was set aside; `wry` brings it
+  back for the browser alone.
+
+Ways to weigh then: an embedded webview through `wry` or Chromium through
+`cef-rs`, or driving the owner's existing browser through the Chrome DevTools
+Protocol (for example `chromiumoxide` or `chromist`). Both of those crates
+use tokio, which Scryne does not run; GPUI's executors do Scryne's background
+work, so a tokio crate would need its own runtime on a separate thread.
+
 ## Plan headlines
 
 The [design](design.md) is the plan; these are its headlines.
@@ -132,8 +198,8 @@ The [design](design.md) is the plan; these are its headlines.
   macOS), hooks later; watch patterns stay as a labelled fallback.
 - Git review: walk each chosen folder, stop at each valid `.git`, run
   `git status` with porcelain v2, list only repositories with something to
-  review; poll Git metadata rather than watch worktrees. Git CLI for status and
-  diffs; the owner commits.
+  review; poll Git metadata rather than watch worktrees. Git CLI for status,
+  diffs and, from Phase 2b, staging and commits.
 - Declarative JSONC configuration, including the user's own launch profiles
   (a first run writes a starter file); scripting later if needed.
 - A document/session model whose lifetime does not depend on a mounted panel
@@ -144,7 +210,7 @@ The [design](design.md) is the plan; these are its headlines.
 Public/private repository visibility, the scope of the phases after Phase 0,
 persistence format, crash recovery
 beyond resume-on-relaunch, exact area configuration schema, cross-platform
-packaging, what projects should be, and detailed review-state semantics remain
+packaging, and detailed review-state semantics remain
 open.
 The owner created the GitHub repository; its visibility was not verified here.
 

@@ -15,7 +15,10 @@ consistent rendering engine; the [FlexLayout trial](results.md) tested it. GPUI
 had been set aside because the terminal and editable Markdown would be more
 work. The [GPUI trial](../../gpui-trial/docs/results.md) built a working
 terminal, and the owner relaxed WYSIWYG Markdown (see below). Tauri was set
-aside for platform webview differences.
+aside for platform webview differences. The owner later added (2026-11-01)
+that the reason was the testing burden of `wry`, which would have meant testing
+the UI on every machine, more than its size; Tauri with `cef-rs` as its
+renderer would have changed that view.
 
 ## Markdown: the earlier WYSIWYG position
 

@@ -17,13 +17,14 @@ center (Main); a **group** is a gpui-kit tab group; a **panel** is a
 | Document | The shared editable state of a file or scratch buffer, independent of its visible panels. |
 | Terminal session | A running shell/process interaction and associated state, independent of panel visibility. |
 | Agent session | An interaction with an existing agent harness, usually through a terminal, with optional lifecycle metadata and provider session ID. |
-| Project | Undecided; if added (Phase 4), an optional named group of sessions, repositories and documents, shown as a tree. It groups items and never filters them. See [design](design.md) section 1. |
+| Project | A named piece of work: zero or more folders, and the agents and terminals started in it. Several are open at once; a project groups items in a tree and never filters them. See [design](design.md) section 1. |
 | Repository | A Git repository or relevant worktree with its own working tree, index, refs, and review state. Keys and worktree handling are in [design](design.md) section 1. |
 | Attention item | A surfaced event or condition that may need human inspection or action. |
 | Notification | A delivery/presentation of an event: badge, inbox entry, sound, desktop alert, or panel indicator. |
 | Status | The current known condition of a session, document, or repository; independent of whether a notification has been read. |
 | Launch profile | Configuration for starting a shell or agent with a command, environment, working directory, and local/sandbox execution context. |
 | Adapter | A small integration that translates an existing tool's events or capabilities into Scryne's model; not a replacement harness. |
+| ADE | Agent (or agentic) development environment: a workspace for running and supervising several coding agents at once, while the human plans, steers and reviews. Scryne is one. See [comparison](comparison.md). |
 
 Typical containment:
 
@@ -33,7 +34,7 @@ Workspace
     Group
       Panel: Inbox
     Group
-      Panel: Explorer
+      Panel: Projects
   Area: Main
     Group (agents)
       Panel: planning session terminal

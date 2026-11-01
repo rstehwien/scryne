@@ -1,11 +1,14 @@
 # Scryne handoff
 
-Updated: 2026-10-31. Start here when continuing in a new project session.
+Updated: 2026-11-01. Start here when continuing in a new project session.
 
 ## Actual state
 
 - Repository: `rstehwien/scryne`, cloned at `/home/res/src/scryne`.
-- There is no application yet. Two component trials live under `prototypes/`:
+- The application is in `app/` (crate `scryne`): Phase 0 is built on branch
+  `phase-0` (specs 001 and 002), merged into `main` and pushed on
+  2026-11-01. Two component trials live under
+  `prototypes/`:
   - The Electron trial:
     [prototypes/flexlayout-trial](../prototypes/flexlayout-trial/README.md) and
     its [results](../prototypes/flexlayout-trial/docs/results.md).
@@ -15,17 +18,32 @@ Updated: 2026-10-31. Start here when continuing in a new project session.
 - After trying it, the owner chose GPUI over Electron (2026-10-30). The
   [design](design.md) sets out how to organize the app around attention: an
   Inbox, agent status, a Git review monitor, tab indicators, and a phased MVP
-  built on the prototype. The owner answered its questions in three rounds the
-  same day; the design now follows those answers, and no question is open.
+  built on the prototype. The owner answered its questions in several rounds;
+  after using the Phase 0 build they decided on projects, Git through the CLI
+  and worktree agents, a Projects panel in place of the Explorer, an Inbox for
+  attention only, fewer tabs, and the order of work (2026-10-31). On
+  2026-11-01 they answered the sixth round's proposals: closing a project
+  never loses a running session or an unsaved file; editing a file ends its
+  preview tab; a plain shell can get Inbox rows; a project with nothing
+  needing the owner has no Inbox header; a session with no tab gets a marker.
+  They then decided that working agents are not in the Inbox, that attention
+  resolved from either panel clears everywhere, and that the Inbox sits above
+  Projects, sizes to its rows and minimizes to a one-line strip. A Done row stays
+  until the owner types in the agent, it works again, or they dismiss it. Two
+  design questions are open (section 13): keeping a tunnel quiet in the
+  Inbox, and whether a project can be empty. The owner's working list is in
+  [TODO.md](../TODO.md).
 - The owner's first-run complaints are fixed on `gpui-trial`: one-panel groups
   keep their close button, scrollbars stay visible, and the Diff mode appears
   only when `git diff` finds changes.
 - The FlexLayout trial is committed on the local branch `flexlayout-trial`. The
-  GPUI trial is on `gpui-trial`, branched from it. Nothing has been pushed or
-  merged into `main`.
+  GPUI trial is on `gpui-trial`, branched from it, and is merged into `main`
+  and pushed (5ae9a4e). `phase-0`, with the design rounds and the ADE
+  analysis, was merged into `main` and pushed on 2026-11-01.
 - MIT license is already present from the owner's initial repository creation.
-- The design's MVP phases are the plan. The owner said on 2026-10-31 that Phase 0
-  starts after the docs reorganization; it has not started yet.
+- The design's MVP phases are the plan. Phase 0 is done; next is spec 003
+  (diff in context, Phase 0b), then `specs/004-attention-spec.md` (Phase 1a).
+  The design's section 10 sets the order after that.
 - The docs were reorganized on 2026-10-31: `docs/` holds only the requirements,
   decisions, glossary, design and this handoff. Trial records and Electron-era
   research moved under `prototypes/*/docs/`.
@@ -36,8 +54,10 @@ Updated: 2026-10-31. Start here when continuing in a new project session.
 2. [Decisions](decisions.md): the owner's choices.
 3. [Glossary](glossary.md): panel, group, area, document, project, session.
 4. [Design: attention-first workspace on GPUI](design.md): the plan and its phases.
-5. The [GPUI prototype README](../prototypes/gpui-trial/README.md): the code
-   Phase 0 starts from.
+5. The [GPUI prototype README](../prototypes/gpui-trial/README.md): the trial
+   that Phase 0 was built from in `app/`.
+6. [Scryne and other ADEs](comparison.md): what an ADE is, other tools, and
+   a gap analysis against Orca.
 
 Trial records and Electron-era research are in each prototype's docs folder:
 [prototypes/flexlayout-trial/docs](../prototypes/flexlayout-trial/docs/) and
@@ -97,8 +117,10 @@ attention without indexing all of their source folders.
 
 The [design](design.md) is the plan, revised after the owner's answers. Its central pieces:
 
-- an Inbox listing agents that need the owner or are done, repositories with
-  something to review, and open files changed on disk;
+- an Inbox, grouped by project, listing only what needs the owner: agents
+  that need them or are done, repositories with something to review, and open
+  files changed on disk; it sits above the Projects panel and minimizes to a
+  one-line strip;
 - agent status from in-band terminal reports, then hooks;
 - a Git monitor that stops at each repository and lists only dirty ones;
 - distinct tab indicators for needs-you, done/changed, working, and unsaved;
@@ -107,18 +129,16 @@ The [design](design.md) is the plan, revised after the owner's answers. Its cent
 - folders the owner opens and closes; resume of every agent after quitting;
 - Linux first, then the Mac as soon as possible: sessions run on Ubuntu and
   the owner pulls on a Mac to test;
-- projects later, as a grouping tree, if the owner wants them.
+- projects as first-class groups of folders, agents and terminals, shown in a
+  Projects panel beside an attention-only Inbox (decided 2026-10-31).
 
 ## Suggested next implementation work
 
-Follow the design's MVP phases. Phase 0 starts by copying
-`prototypes/gpui-trial` into `app/`, then makes it run on real work on Linux,
-then the Mac: user-defined launch profiles with a starter file, folders the
-owner opens and closes, icons and labels, agents launched inside the login
-shell, stable session ids, and resume after quitting. Phase 1 adds agent status, tab
-indicators, desktop notifications, macOS shell integration, and the Inbox.
-Phase 2 adds the Git review monitor, changed-file tracking, and inline
-Markdown comments.
+Follow the design's MVP phases. Phase 0 is built in `app/`. Next: spec 003,
+diff in context (Phase 0b); then spec 004, agent status and attention
+(Phase 1a). Then projects with the Projects panel, the Inbox and tabs (1b),
+polish (1c), worktree agents (1d), Git review (2), the Git view (2b), and the
+rest of the attention work (1e).
 
 Still worth checking by hand: real agent CLIs and TUIs in the GPUI terminal,
 the first macOS build, a later Windows build, and the resize redraw both trials

@@ -52,6 +52,12 @@ spec and additional repositories with related changes. Sessions and repositories
 therefore have many-to-many relationships. An agent's current directory alone
 does not describe its entire scope.
 
+Managing several projects and many repositories in one tool is essential
+(owner, 2026-11-01). Today that means several VS Code windows, or one window on
+`~/src` with over 150 repositories and the memory and CPU that costs, although
+most of them are not in active use and a research project can touch several.
+"Just having all my active projects where I can see them will help."
+
 Allow ungrouped sessions and later association with a project. Do not assume
 an agent's internal subagents are independently accessible terminal sessions.
 Application metadata can record relationships, but Markdown files remain durable
@@ -162,6 +168,14 @@ agents may commit on branches. Scryne should accommodate both workflows without
 imposing the work policy everywhere. An optional suggested commit message should
 land in an editable draft, with the human retaining control of the commit action.
 
+Agent autonomy comes in levels, apart from isolation (owner, 2026-11-01). At
+home agents now implement whole specs and plans and commit along the way on a
+branch (a worktree would be better); pushing is not ruled out. At work agents
+could do the same, with the human guarding the final merge into a branch (with
+squashed commits) and the push to GitHub, and opening the pull request to the
+default branch by hand, which work requires. Separately, work agents run in
+Docker to keep them away from credentials on the host.
+
 Track review against the content inspected: later changes should become pending
 again. Do not clear review state merely because a repository panel received focus.
 Define how staged changes and concurrent agent edits affect that state before
@@ -181,6 +195,17 @@ external. Scryne should respect a configured launcher and environment rather
 than recreate that security system or silently fall back to host execution.
 Those work-specific controls are not required at home.
 
+Isolation comes in levels (owner, 2026-11-01). Git worktrees are the minimum
+for agents editing code safely; a human gate on merging that work into another
+branch, especially the default branch, is optional. A container keeps agents
+away from host credentials while sharing the host's source at the same path,
+which separates what the human may do from what the agent may do while both
+work on the same code. Scryne should work seamlessly with the app on the host
+and every agent shell in the container, without managing Docker itself.
+Remote machines over SSH may come later, as an SSH project whose files, agents
+and diffs look local to the machine running Scryne. Scryne does not add or
+block an agent's full-autonomy flags; the launch profile decides.
+
 Session identifiers should route events independently of repository paths.
 
 Tunnels must run on the host in the reference workflow. Process health, a
@@ -199,3 +224,11 @@ Built-in Jira, GitHub PR comment management, browser automation, and an embedded
 browser are not initial requirements. Existing command tools and web interfaces
 can continue doing that work. Optional integrations may later produce Markdown
 artifacts or attention events.
+
+Tracking what to do next is a possible future need, if it is done at all
+(owner, 2026-11-01). Attention is not the only thing that gets lost: so does
+what needs doing. Jira covers some of it at work, but the owner keeps their own
+to-do lists too. Spec-driven development records what is done and what is in
+progress, but the owner still asks an agent to summarize what comes next. Some
+project management could come later; seeing every active project comes first.
+The [comparison](comparison.md) lists ADEs that pair a task board with agents.
