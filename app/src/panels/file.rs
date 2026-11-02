@@ -24,6 +24,7 @@ use gpui_kit::component::{
     input::Editor,
     tab::{Tab, TabBar},
     text::{TextView, TextViewState},
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -789,7 +790,9 @@ impl Panel for FilePanel {
         let parent = duplicate
             .then(|| self.path.parent()?.file_name().map(|n| n.to_string_lossy().to_string()))
             .flatten();
+        let tooltip: SharedString = self.path.display().to_string().into();
         h_flex()
+            .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
             .items_center()
             .child(label)
@@ -802,6 +805,7 @@ impl Panel for FilePanel {
             .when(attention, |this| {
                 this.child(div().size(px(7.)).rounded_full().bg(theme.warning))
             })
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
     }
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide

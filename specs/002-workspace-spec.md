@@ -17,7 +17,7 @@ The owner opens and closes chosen folders, starts sessions from their profiles, 
 4. A profile's `color` tints the icon.
 5. A session's label is the first of: a name the owner typed, the OSC 0/2 title, the profile's `label`, or the program name of the command.
 6. **Rename** opens a dialog with one input, prefilled with the current label and selected. Double-click on a tab, F2 or the tab menu opens it. Enter saves the name, which is persisted. An empty name brings back the automatic label.
-7. Tabs show icon and label. When two labels are equal, the repository name is appended, then a number. The tooltip shows the profile and the cwd.
+7. Tabs show icon and label. When two labels are equal, the repository name is appended, then a number. The tooltip shows the profile and the cwd; a file tab's tooltip shows its full path.
 
 ### R2 Starting sessions
 

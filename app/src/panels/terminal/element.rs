@@ -42,7 +42,9 @@ impl GridLayout {
         let y = (pos.y - self.origin.y) / self.cell.height;
         let col = (x.max(0.0) as usize).min(self.cols.saturating_sub(1));
         let row = (y.max(0.0) as usize).min(self.rows.saturating_sub(1));
-        let side = if x.fract() < 0.5 && x >= 0.0 { Side::Left } else { Side::Right };
+        // Left of the grid (the padding) is the left edge of column 0, so a
+        // drag started there includes the line's first character.
+        let side = if x < 0.0 || x.fract() < 0.5 { Side::Left } else { Side::Right };
         let side = if x >= self.cols as f32 { Side::Right } else { side };
         (row, col, side)
     }

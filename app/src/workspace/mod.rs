@@ -772,10 +772,15 @@ impl Workspace {
         path.canonicalize().unwrap_or(path)
     }
 
-    /// The center group holding the focused (or last active) panel.
+    /// The center group holding the focused (or last active) panel. An
+    /// Explorer or Inbox dropped into the center is not a target: a file
+    /// opened from it joins a center group of sessions and files instead.
     fn center_target_group(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        let holds_work =
+            |info: &PanelInfo| info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File);
         self.active_panel(window, cx)
-            .filter(|info| info.placement == DockPlacement::Center)
+            .filter(holds_work)
+            .or_else(|| self.panels(cx).into_iter().find(holds_work))
             .map(|info| info.group)
     }
 

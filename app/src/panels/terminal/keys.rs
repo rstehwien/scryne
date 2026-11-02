@@ -186,7 +186,10 @@ mod tests {
 
     #[test]
     fn alt_shift_uses_the_shifted_character() {
-        assert_eq!(esc("alt-shift-1->!", TermMode::empty()), Some(b"\x1b!".to_vec()));
+        // On macOS a key_char other than the key could be Option's own
+        // character (German Option+Shift+7 is `\`), so `!` is typed, not Meta.
+        let alt_shift_1 = if crate::platform::MACOS { None } else { Some(b"\x1b!".to_vec()) };
+        assert_eq!(esc("alt-shift-1->!", TermMode::empty()), alt_shift_1);
         assert_eq!(esc("alt-shift-a->A", TermMode::empty()), Some(b"\x1bA".to_vec()));
         assert_eq!(esc("alt-shift-a", TermMode::empty()), Some(b"\x1bA".to_vec()));
         assert_eq!(esc("alt-!", TermMode::empty()), Some(b"\x1b!".to_vec()));
