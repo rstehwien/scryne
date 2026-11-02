@@ -37,3 +37,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 core.[0-9]*
+
+# tmp
+tmp

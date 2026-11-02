@@ -1,4 +1,4 @@
-# Spec 004-attention: agent status on every session
+# Spec 006-attention: agent status on every session
 
 ## Goal
 

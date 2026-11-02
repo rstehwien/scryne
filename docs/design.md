@@ -2,7 +2,7 @@
 
 Date: 2026-10-30. Prototype: `prototypes/gpui-trial` on branch `gpui-trial` at `d3086e9`. The trial's results are in [GPUI trial results](../prototypes/gpui-trial/docs/results.md), and how this design was reached is in [GPUI design process](../prototypes/gpui-trial/docs/design-process.md).
 
-This is Scryne's plan. The owner's decisions are listed under Status and recorded in their own words in section 12. Everything else, including the scope of the phases after Phase 0, is a recommendation that the owner can change. Phase 0 is built (specs 001 and 002, branch `phase-0`); next come spec 003 (diff in context, Phase 0b) and spec 004 (attention, Phase 1a), and section 10 sets the order after that. Two questions are open (section 13): keeping a tunnel quiet in the Inbox, and whether a project can be empty.
+This is Scryne's plan. The owner's decisions are listed under Status and recorded in their own words in section 12. Everything else, including the scope of the phases after Phase 0, is a recommendation that the owner can change. Phase 0 is built (specs 001 and 002, branch `phase-0`); the owner's first Mac pull passed (2026-11-02). Next comes the work-ready path (section 10): spec 003 (projects lite), spec 004 (status on collapsed repository rows), spec 005 (diff in context, Phase 0b) and spec 006 (attention, Phase 1a); after that the owner uses Scryne at work and daily pain picks the order. Questions 11 and 12 are answered and wait to be folded in (11 with spec 006's review, 12 with Phase 1b); questions 16 and 17 are open, and the proposals that wait on the owner are listed at the end of section 13.
 
 ## Status
 
@@ -80,10 +80,10 @@ What was read and run behind these labels is listed in [What was checked for thi
 
 ### Workspace folders
 
-The owner picks which folders Scryne opens, possibly several; nothing assumes `~/src` [proposal]. Phase 0 built this; from Phase 1b these folders belong to projects (Projects, below).
+The owner picks which folders Scryne opens, possibly several; nothing assumes `~/src`. Phase 0 built this; from Phase 1b these folders belong to projects (Projects, below).
 
 - **First run** with no saved folders shows an empty Explorer with an **Open folder…** button, which uses GPUI's native folder picker (`App::prompt_for_paths` [read: gpui-pre `app.rs`]). The picker allows several folders at once.
-- **Open folder…** (also Add folder) and **Close folder** live in the Explorer's header, its context menu on a top-level node, and the command palette. The list persists in `workspace.json` (app state, beside `layout.json`). A folder passed on the command line is added for that run only. Open folders never nest: choosing a folder inside an open one reveals it in the Explorer, and choosing one that holds open folders replaces them.
+- **Open folder…** (also Add folder) and **Close folder** live in the Explorer's header, its context menu on a top-level node, and the command palette. The list persists in `workspace.json` (app state, beside `layout.json`). A folder passed on the command line is added for that run only. Open folders never nest: choosing a folder inside an open one reveals it in the Explorer, and choosing one that holds open folders replaces them. Projects drop this rule: from spec 003 any folder may be in any project, nested or not, and Scryne keeps one listing, watch and Git status per directory behind them.
 - **Close folder** takes a folder out of the workspace when it is no longer relevant. Nothing on disk changes. Its Explorer node goes and Git discovery stops walking it. Repositories found only by walking it leave the Inbox and `repos.json`; one still holding an open tab or session stays until that tab closes. If open files or sessions are under it, a prompt lists them and offers **Close folder only** (the default: tabs stay open, and their rows group under "No repo" or their own repository) or **Close folder and its tabs**. The second goes through the usual unsaved-file and running-agent warnings.
 - **Open recent** lists closed folders, newest first, from `workspace.json`. Reopening one brings back its review marks: `review.json` is keyed by repository path, and entries untouched for 90 days are pruned.
 - The **Explorer** shows each folder as a top-level node. **Git discovery** (section 4) walks each folder.
@@ -112,7 +112,7 @@ The owner works on several projects at once. Each has "one or more repos (could 
 
 Projects are first class (decided 2026-10-31). In the owner's words: "A project contains a collection (0 or more of each) of folders, agents, terminals, etc." (section 12, fifth round).
 
-- **A project** is a name plus zero or more folders (one repository, several, or all of `~/src`), and the agents and terminals started in it. Several projects can be open at once, and every open project is always visible; opening one never hides another. A folder may be in two projects, and its repositories then show under both. The first time Scryne starts with projects (Phase 1b), Phase 0's open folders become the folders of one project, named after the first of those folders.
+- **A project** is a name plus zero or more folders (one repository, several, or all of `~/src`), and the agents and terminals started in it. Several projects can be open at once, and every open project is always visible; opening one never hides another. A folder may be in several projects, and may hold or sit inside another project's folder (owner, 2026-11-02: "don't tell me how I can work"); its repositories then show under each. The first time Scryne starts with projects (Phase 1b), Phase 0's open folders become the folders of one project, named after the first of those folders.
 - **A session belongs to the project it was started in** (decided 2026-10-31). New session puts the new session in the project of the row selected in the Projects panel. If no row is selected, it uses the focused session's project. If no session has focus either, it uses the first project. The New session picker shows the chosen project so the owner can change it. An agent typed by hand belongs to its terminal's project. The tab tooltip names the project, and **Move to project…** in the tab menu moves a session.
 - **New project…** asks for a name and folders. Whether a project may hold nothing at all is question 12 (section 13).
 - **Close project** never loses anything (owner, 2026-11-01: "anything with running sessions should stay or things would just get lost"). It asks Save, Discard or Cancel for each of the project's unsaved files; Cancel keeps the project open. It closes the project's saved files and exited sessions. Running agents and terminals keep running unless the owner ends them (End session). While any of them still runs, the closed project stays in the Projects panel, dimmed and marked closed, with just those sessions under it. It leaves the panel when the last one ends or is moved to another project, or comes back in full through Open recent. So a project is fully gone only once its sessions have ended and its files are saved or discarded. **Open recent** lists closed projects as well as closed folders; `workspace.json` holds both. One window layout holds every project's tabs. A separate layout per project waits until the owner asks for it, because it first needs a short experiment with several `DockArea`s (gpui-kit's dock) in one window.
@@ -193,7 +193,7 @@ Panel type `scryne.inbox`. **The Inbox is attention management** (owner's decisi
 - **Headers** sort by each project's most urgent row: projects with a needs-you row first, the one that has waited longest at the top; then projects with a done row, the same way; then the rest by name. A header moves only when that changes, and not while the pointer is over the list. A project with no rows has no header (owner: "the inbox should only be for things that need human input"); it is still in the Projects panel (section 6).
 - The owner can collapse a header, which then shows its counts and most urgent badge; nothing collapses or expands by itself. With one project the header is hidden.
 - **Agents always get their own row.** Every agent that needs the owner or is done (read or not) has its own one-line Inbox row, never merged with others. Every agent, in the Inbox or not, also has a row under its project in the Projects panel.
-- **One state, wherever it shows** (owner, 2026-11-01: "if I deal with something that needs my attention from the inbox or the project panel it takes me to the same place and the "needs attention" is resolved in the inbox from each path"). Attention belongs to the session, not to a row: its status and unread (Session states, above; spec 004 R2 and R4) drive its Inbox row, its Projects panel row, its tab badge and the title-bar counts alike. A click on either panel's row goes to the same place, the session's tab or the preview tab. A row leaves when its session's state does, whichever panel the owner came from: a needs-you row when the status changes (spec 004 R2.1), which for an agent is its next 7501 report, Enter for a watch-pattern status (R2.4), typing or a new `working` for `error`, and restart or close for an abnormal exit; a Done row when the owner types in the session, it reports `working` or `blocked`, or the owner dismisses the row. Reading it (1 s of keyboard focus, R4.2) only clears its bold title.
+- **One state, wherever it shows** (owner, 2026-11-01: "if I deal with something that needs my attention from the inbox or the project panel it takes me to the same place and the "needs attention" is resolved in the inbox from each path"). Attention belongs to the session, not to a row: its status and unread (Session states, above; spec 006 R2 and R4) drive its Inbox row, its Projects panel row, its tab badge and the title-bar counts alike. A click on either panel's row goes to the same place, the session's tab or the preview tab. A row leaves when its session's state does, whichever panel the owner came from: a needs-you row when the status changes (spec 006 R2.1), which for an agent is its next 7501 report, Enter for a watch-pattern status (R2.4), typing or a new `working` for `error`, and restart or close for an abnormal exit; a Done row when the owner types in the session, it reports `working` or `blocked`, or the owner dismisses the row. Reading it (1 s of keyboard focus, R4.2) only clears its bold title.
 - **An agent typed by hand is an agent** (owner's request, section 12, fourth round). A session counts as an agent when it was started from an agent profile, or once it has sent an OSC 7501 report since its shell last started a command. So `claude` typed into a plain terminal gets the 7501 `app=` icon, an Inbox row while it needs the owner or is done (read or not), and a place in the quit prompt. It stops counting when the agent exits back to the shell (section 2, Session states) [proposal].
 - **Starting agents from the Inbox** (owner's request) [proposal]. The header has a **New session** button, which opens the New session picker (section 3). When no project has a row, the Inbox lists the agent profiles as one-click rows that start in the default directory. Each agent row's context menu has **New session here**, which lists the profiles and starts the chosen one in that row's cwd.
 - **Group by repo**, a toggle off by default, nests rows within each project under collapsible repository headers from `group_path` (section 1).
@@ -255,11 +255,11 @@ The owner uses **Claude Code, Codex, Copilot, pi and Antigravity**. By the owner
 
 ### Launch profiles, icons and labels (Phase 0)
 
-A sea of identical terminals is the problem the owner named. Two separate things solve it [proposal]:
+A sea of identical terminals is the problem the owner named. Two separate things solve it:
 
 **A launch profile says how a session starts.** It is a named entry in the user's config: what to run, an icon, a default label, where it opens, and how it resumes. Examples: `claude` runs Claude on this machine; `claude-devbox` runs `devbox claude`, the Claude in the owner's work Docker sandbox; `tunnel` runs `tunnel-bastion.sh` straight away. New session (Ctrl+Shift+N) asks for a profile, then a directory.
 
-**Profiles are the user's data, never code** (owner's request: "Make sure the launch profile isn't hardcoded"). Outside the starter-file template, a JSONC data file (`assets/starter-settings.jsonc`, embedded with `include_str!`), Scryne's code names no profile and no agent command. Any user can add, change or delete profiles in `settings.jsonc`, and the New session picker lists them in file order [proposal]:
+**Profiles are the user's data, never code** (owner's request: "Make sure the launch profile isn't hardcoded"). Outside the starter-file template, a JSONC data file (`assets/starter-settings.jsonc`, embedded with `include_str!`), Scryne's code names no profile and no agent command. Any user can add, change or delete profiles in `settings.jsonc`, and the New session picker lists them in file order:
 
 | Kind | What it runs | Fields |
 | --- | --- | --- |
@@ -284,7 +284,7 @@ Every kind also takes `icon`, `label`, `color`, `area` and `shift_enter`.
 
 - A typed name is pinned; the program can no longer replace it. Clearing it returns to the automatic label.
 - The tab shows the icon and the label, truncated; the tooltip adds the profile and cwd. Two sessions with the same label get the repository appended, then a number.
-- **Icons** are bundled monochrome glyphs for the known agents plus a few generic ones (terminal, server, tunnel, database). `icon` also takes a path to the owner's own SVG. Scryne does not ship other companies' logos [proposal].
+- **Icons** are bundled monochrome glyphs for the known agents plus a few generic ones (terminal, server, tunnel, database). `icon` also takes a path to the owner's own SVG. Scryne does not ship other companies' logos.
 - Optional per-profile `color` tints the icon, so for example everything in the devbox sandbox can be orange.
 - The icon, label and profile persist with the session in the layout.
 
@@ -798,6 +798,8 @@ External-command hooks come in Phase 3g; configuration as code is not planned.
 | Phase | Days | The owner can then |
 | --- | --- | --- |
 | 0 | 3.5–4 | On Linux, then the Mac: open and close the folders they pick, define their own profiles for terminals, agents and programs, start sessions from them with icons and labels, rename tabs, quit and get Claude sessions back in their conversations (other agents as their templates allow, or a Resume button), edit and preview files, review diffs |
+| Projects lite (spec 003, part of 1b) | about 2.5 | Name projects, each with its folders and the sessions started in it, in the Explorer's place; start sessions in a project; find a session by its project |
+| Repo status (spec 004, part of 2) | about 1 | See on a collapsed repository row that an agent changed something |
 | 0b | about 0.5 | Read a diff with the whole file around it, collapsed runs and side by side |
 | 1a | about 2 | See on every tab whether it needs them, finished or failed, including an agent typed by hand; jump to the next one |
 | 1b | 6–7 | Work in several projects at once; see each project's agents, terminals and folders in the Projects panel and only what needs them in the Inbox; start agents from either; keep the number of tabs small with preview tabs; close a session's tab with X without ending the session, which stays under its project |
@@ -808,9 +810,9 @@ External-command hooks come in Phase 3g; configuration as code is not planned.
 | 1e | about 1.5 | On the Mac, see an agent return to the shell; get a desktop notification while the Scryne window is unfocused; see status in the window title, status bar and collapsed areas |
 | 3 | pick items | Fix daily pain one item at a time |
 
-The rows are in build order (decided 2026-10-31). Phase 1e is the part of the original Phase 1a that waits until after Phase 2b; it moves earlier if the Mac needs it first. Phase 4 (projects) is now part of Phase 1b.
+The rows are in build order (decided 2026-10-31; the two work-ready rows moved first on 2026-11-02, so the owner can move to Scryne at work after about 3–4 days instead of about 10). Phase 1e is the part of the original Phase 1a that waits until after Phase 2b; it moves earlier if the Mac needs it first. Phase 4 (projects) is now part of Phase 1b.
 
-**Spec order** (decided 2026-10-31). Each spec is kept to about 1,000 words. Specs are numbered in build order. **003** is diff in context (Phase 0b), a lightweight spec. **004** is agent status and attention (`specs/004-attention-spec.md`, renumbered from 003), Phase 1a: OSC 7501 and 3008, agents typed by hand, unread, tab badges, title-bar counts and Next attention. Phase 1b has two specs. The first covers the project model, the Projects panel in the Explorer's place, New project, Close project, Move to project and New session here. The second covers the Inbox by project and tabs (preview tabs, X hides, End session, Split right and down). Then come Phases 1c, 1d, 2 and 2b, and Phase 1e last. Until Phase 1e, Scryne on the Mac can tell that an agent returned to the shell only from its 7501 `clear`.
+**Spec order** (decided 2026-10-31, reordered 2026-11-02). Each spec is kept to about 1,000 words. Specs are numbered in build order, and the work-ready path renumbered them. **003** is projects lite, the part of Phase 1b's first spec the owner needs to work: projects in the Explorer's place with their folders and sessions, New project…, and New session in the selected project. **004** is status on collapsed repository rows, Phase 2's P12 drawn from the panel's own Git state, which Phase 2 later moves onto `Repos`. **005** is diff in context (Phase 0b), a lightweight spec. **006** is agent status and attention (`specs/006-attention-spec.md`), Phase 1a: OSC 7501 and 3008, agents typed by hand, unread, tab badges, title-bar counts and Next attention. After 006 the owner uses Scryne at work and daily pain picks what follows; the default is the rest of Phase 1b in two specs (the rest of the project model, the Projects panel with sessions without tabs, Close project, Move to project and New session here; then the Inbox by project and tabs), then Phases 1c, 1d, 2 and 2b, and Phase 1e last. Until Phase 1e, Scryne on the Mac can tell that an agent returned to the shell only from its 7501 `clear`.
 
 **Why Phase 0 grew.** The owner's answers move three things into it: the Mac build (the work machine), launch profiles with icons and labels (the "sea of terminals"), and resume on relaunch (warn and resume, for every agent). All three shape what is persisted, so they are cheapest before anything else is built on top. User-defined profiles (the starter file, Edit profiles and Reload settings) and Close folder add about half a day.
 
@@ -845,7 +847,18 @@ The rows are in build order (decided 2026-10-31). Phase 1e is the part of the or
 - [ ] After dragging the Explorer to the right dock, Ctrl+Shift+B toggles the right dock and the Inbox stays visible. It survives a restart, and Reset layout puts it back on the left.
 - [ ] Every new chord works on the owner's GNOME session, and on the owner's first Mac pull (Cmd+Shift), including inside a terminal panel.
 
-### Phase 0b: diff in context (about half a day)
+### The work-ready path (decided 2026-11-02)
+
+The owner wants to move to Scryne at work as soon as possible: projects, a file browser, an editor, shells and Markdown preview are needed; launching agents, seeing that an agent changed something and the Inbox are wanted. Running agents and tunnels by hand in a shell is acceptable for now. Phase 0 has all but projects and Git status on collapsed repositories, so two slices of later phases come first.
+
+| Slice | Task | Files |
+| --- | --- | --- |
+| Projects lite (spec 003, about 2.5 days, with folders shared between projects) | Projects as the Explorer's top-level nodes: a name, folders or files, and the sessions started in it; New project…, Add folder…, Rename, Remove from project; New session and New terminal in the selected project; a session row focuses its tab; Phase 0's folders become the first project; `workspace.json` holds projects | `src/workspace/folders.rs` → `src/workspace/projects.rs`; `src/panels/explorer/`; `src/workspace/new_session.rs`; `src/sessions/terminal.rs` |
+| Repo status (spec 004, about 1 day) | A repository row shows its status dot and `+ ~ ?` counts while collapsed, from the panel's `GitState`, on a timer and on file changes | `src/panels/explorer/git.rs`; `src/panels/explorer/mod.rs` |
+
+Projects lite lets any folder or file be in any number of projects, nested or not (owner, 2026-11-02: research in `~/src` while working in `~/src/scryne`); Scryne keeps one listing, watch and Git status per directory behind them. What it leaves to the rest of Phase 1b: Close project and Open recent for projects, Move to project…, New session here on every row, sessions with no tab, and the Inbox.
+
+### Phase 0b: diff in context (about half a day; spec 005)
 
 | Task | Files |
 | --- | --- |
@@ -855,7 +868,7 @@ The rows are in build order (decided 2026-10-31). Phase 1e is the part of the or
 
 - [ ] A one-line change in a 500-line file shows that line with its neighbours, and the rest as collapsed runs that open in place. Whole file shows every line; Side by side shows the two versions in columns.
 
-### Phase 1a: agent status and attention (about 2 days; spec 004)
+### Phase 1a: agent status and attention (about 2 days; spec 006)
 
 | Task | Files |
 | --- | --- |
@@ -881,6 +894,8 @@ The rows are in build order (decided 2026-10-31). Phase 1e is the part of the or
 - [ ] **Typed by hand.** `claude` typed into a plain terminal shows Claude's icon and `idle` within 2 s; after `/exit` it shows the terminal icon and leaves the quit prompt.
 
 ### Phase 1b: projects, the Projects panel and the Inbox (6–7 days; two specs)
+
+Spec 003 (projects lite, above) builds the start of the Projects task; this phase builds the rest.
 
 | Task | Files |
 | --- | --- |
@@ -933,7 +948,7 @@ This phase does not replace VS Code for everything: there is no repository-wide 
 | Document change tracking, before/after counts, conflict and deleted rows, refresh on save and reload | `src/documents.rs` |
 | Diff targets `Head` (default), `Staged`, `Unstaged`, `Range { base }`, `Untracked`; deleted files as diff-only view | `src/panels/file/git.rs`; `src/panels/file.rs`; `OpenFile` in `src/actions.rs` |
 | Repos to review and Changed files rows; agent badges; commits list for ahead and local-only rows | `src/panels/inbox.rs`; `src/repos/mod.rs` |
-| The Projects panel reads `Repos` instead of its own `GitState` (formerly Phase 3k): collapsed repository rows show the status dot, branch and counts | `src/panels/projects/mod.rs`; `src/panels/projects/git.rs` |
+| The Projects panel reads `Repos` instead of its own `GitState` (formerly Phase 3k): collapsed repository rows, which show their dot and counts since spec 004, gain the branch | `src/panels/projects/mod.rs`; `src/panels/projects/git.rs` |
 | Inline comments with a label picker, Reply under an existing labelled comment, callout rendering, checkbox toggles in Preview | `src/panels/file/preview.rs`; `src/panels/file.rs` |
 
 **Acceptance:**
@@ -1114,7 +1129,7 @@ And, correcting how question 1 was first read:
 >
 > I agree with the idea of using Project as my UI word for my projects.
 
-**Where these landed:** `claude` typed by hand → section 2 (The Inbox panel: an agent typed by hand is an agent), section 3 (Quitting and resuming) and Phase 1a (spec 004); opening agents from the Inbox and the Explorer → section 2 (Starting agents from the Inbox), section 6 (The Projects panel: New session here) and Phase 1b; defining agents is Phase 0's profiles in `settings.jsonc` (section 3), already built; a pending change in the Inbox → Phase 2's Repos to review, unchanged; Git status on collapsed Explorer rows → section 6, moved from Phase 3k into Phase 2; managing Git operations → section 4 (Actions, Git view). The later messages, on gitoxide, worktrees, workspaces, diff in context and projects, → questions 1–10, since answered in the fifth and sixth rounds below; the Inbox and Explorer as the main dashboard on the left → Status.
+**Where these landed:** `claude` typed by hand → section 2 (The Inbox panel: an agent typed by hand is an agent), section 3 (Quitting and resuming) and Phase 1a (spec 006); opening agents from the Inbox and the Explorer → section 2 (Starting agents from the Inbox), section 6 (The Projects panel: New session here) and Phase 1b; defining agents is Phase 0's profiles in `settings.jsonc` (section 3), already built; a pending change in the Inbox → Phase 2's Repos to review, unchanged; Git status on collapsed Explorer rows → section 6, moved from Phase 3k into Phase 2; managing Git operations → section 4 (Actions, Git view). The later messages, on gitoxide, worktrees, workspaces, diff in context and projects, → questions 1–10, since answered in the fifth and sixth rounds below; the Inbox and Explorer as the main dashboard on the left → Status.
 
 ### Fifth round: answers to section 13 (2026-10-31)
 
@@ -1176,7 +1191,7 @@ Question 15 asked when a Done row leaves the Inbox. The owner, verbatim:
 
 > A done row should stay until I type into an agent, it starts working again, or I explicitly clear the inbox item.  I'll have to experiment with how an agent behaves using sub-agents.   Sometimes claude desktop shows a sub-agent as being under the main agent and sometimes you don't see anything in the left panel while the agent prompt comes back and you can type, there is still something running in the background.
 
-**Where this landed:** section 2 (Session states, When unread clears, the Group table, keys, One state), section 5's indicator table, Ctrl+Shift+A's order, spec 004 R4.3 and R5.1, and Phase 1b's task and acceptance. Background sub-agents are for the owner's experiment; section 3's hook table already keeps a Claude session `working` while `background_tasks` is non-empty (Phase 3), and the 7501 path has no such signal yet.
+**Where this landed:** section 2 (Session states, When unread clears, the Group table, keys, One state), section 5's indicator table, Ctrl+Shift+A's order, spec 006 R4.3 and R5.1, and Phase 1b's task and acceptance. Background sub-agents are for the owner's experiment; section 3's hook table already keeps a Claude session `working` while `background_tasks` is non-empty (Phase 3), and the 7501 path has no such signal yet.
 
 ### Tenth round: levels of agent autonomy (2026-11-01)
 
@@ -1186,15 +1201,27 @@ The owner, verbatim:
 
 **Where this landed:** the [requirements](requirements.md) (Git review and commit workflows) and [TODO.md](../TODO.md) (Decide: levels of agent autonomy). Not yet in the design; it bears on section 3's worktree agents (Phase 1d) and the comparison's "Isolation in levels".
 
+### Eleventh round: worktrees, workspace folders, one Scryne (2026-11-01)
+
+The owner answered questions 11 and 12 (section 13) and added, verbatim:
+
+> For the kelper and worktree issue.  I think when creating a project you can pick 0 or more folders.  If you pick folders that are git repos we might want the default or optional behavior to be creating a worktree for each.  I think that AI work should at the very least branch by default and likely make a worktree.  There are cases you are just doing research and don't need a worktree.  Also might have folders without a git repo (I'm doing that now in a digitalgragon folder but getting nervous about not using git).  At the very least if you start agents in the same directory there should be warnings and suggestions about worktrees.
+
+> One thing I am wondering about is the whole "workspace" needing a folder choice.  I wonder if this is a leftover concept from when you needed to pick a folder to work in and/or a legacy from my specific preference of using `~/src` for where my repos are.  Honestly we don't need to ask for a place for the generic place to use as a workspace.  We can just use something like `~/.scryne` like there is a `~/.claude`.  I intentionally don't want to have multiple copies of scryne running as it defeats the point of having a central place to do my work and not forget all the projects.  I'm tired of having 4 different vs code windows open with one for each project and sometimes loosing track of which onem has that shell window I was doing something in.  I want one place for my projects so I can define a project and open tools I need for that project.
+
+On the proposals: "I'm actually having trouble responding to all the proposals because they are scattered all over."
+
+**Where this landed:** questions 16 (worktrees by default) and 17 (workspace folders after projects, and one running Scryne) in section 13, and a single list of the proposals that wait on the owner at the end of section 13.
+
 ## 13. Open questions
 
 11. **Keeping a tunnel quiet in the Inbox.** The owner wants a tunnel in the Inbox when it exits, asks for the bastion login, or wants to open the browser for Okta, and never for its log lines. What do the profile settings do?
 
     Recommendation:
-    - **Output alone never makes a session unread or gives a plain shell a row.** Only a watch pattern, BEL (which marks only the tab) or an exit does (spec 004 R4.1); with `monitor`, a command's end would too (below). The tunnel's log lines need nothing.
-    - **Every exit of a `program` profile gives a row:** Needs you for an abnormal exit (a non-zero code, or a signal other than SIGINT, SIGTERM or SIGHUP after the owner typed, spec 004 R2.6), Done for exit 0. ssh exits 255 when the connection drops; the script passes that on if it ends with ssh (`exec ssh …`). Section 9's tunnel is a `program` profile, so it needs no other setting.
+    - **Output alone never makes a session unread or gives a plain shell a row.** Only a watch pattern, BEL (which marks only the tab) or an exit does (spec 006 R4.1); with `monitor`, a command's end would too (below). The tunnel's log lines need nothing.
+    - **Every exit of a `program` profile gives a row:** Needs you for an abnormal exit (a non-zero code, or a signal other than SIGINT, SIGTERM or SIGHUP after the owner typed, spec 006 R2.6), Done for exit 0. ssh exits 255 when the connection drops; the script passes that on if it ends with ssh (`exec ssh …`). Section 9's tunnel is a `program` profile, so it needs no other setting.
     - **`monitor: true` gives a row when a command typed at the shell's prompt ends** (from OSC 3008, on macOS from Phase 1e through OSC 133): Done for exit 0, Needs you (`error`) for any other code, and none while it runs. Neither happens while the session has keyboard focus, and an end with code 130 or 143 after the owner typed counts as exit 0, as R2.6 treats SIGINT and SIGTERM. So a failing `grep` or a Ctrl+C in a focused terminal gives nothing. It suits a terminal where the owner runs long builds, and a tunnel typed in through `command`, whose end is a command's end. It is rejected on a `program` profile, which has no prompt; its exit already gives a row.
-    - **A watch rule can have `until`**, a pattern whose match ends the rule's status. Typing Enter still ends it too (spec 004 R2.4); `until` is for a prompt the owner answers outside the terminal. The bastion login needs no `until`. The Okta prompt does, since the owner signs in in the browser:
+    - **A watch rule can have `until`**, a pattern whose match ends the rule's status. Typing Enter still ends it too (spec 006 R2.4); `until` is for a prompt the owner answers outside the terminal. The bastion login needs no `until`. The Okta prompt does, since the owner signs in in the browser:
 
       ```jsonc
       "watch": [
@@ -1203,7 +1230,9 @@ The owner, verbatim:
           "until": "<the line it prints once signed in>" } ]
       ```
 
-    If accepted: spec 004 gains `until` in R2.4, monitor's end-of-command status in R2.1 (with the focus and R2.6 exemptions) and its unread in R4.1; section 10's Phase 1a gains a task for both and an acceptance check that a monitored command ending unfocused with exit 1 gives Needs you and that the Okta rule clears on its `until` line; `config.rs` adds `until` to `WatchRule`, carries it per rule into the session, and rejects `monitor` with `program` as it rejects `shell` (its test `every_profile_field_parses` moves `monitor` to a `command` profile); section 3's profile table and spec 001 R3 list `monitor` for the Terminal kind and for a Program with `command`, and spec 001 R3.1 adds `monitor` with `program` to the rejected loads; section 9's example tunnel gets the Okta rule. Cost if wrong: small; these are profile fields, and the owner fills in the two Okta patterns from the script's real output.
+    If accepted: spec 006 gains `until` in R2.4, monitor's end-of-command status in R2.1 (with the focus and R2.6 exemptions) and its unread in R4.1; section 10's Phase 1a gains a task for both and an acceptance check that a monitored command ending unfocused with exit 1 gives Needs you and that the Okta rule clears on its `until` line; `config.rs` adds `until` to `WatchRule`, carries it per rule into the session, and rejects `monitor` with `program` as it rejects `shell` (its test `every_profile_field_parses` moves `monitor` to a `command` profile); section 3's profile table and spec 001 R3 list `monitor` for the Terminal kind and for a Program with `command`, and spec 001 R3.1 adds `monitor` with `program` to the rejected loads; section 9's example tunnel gets the Okta rule. Cost if wrong: small; these are profile fields, and the owner fills in the two Okta patterns from the script's real output.
+
+  > Decision: Accept recommendation.
 
 12. **Can a project be empty?** The owner: "It would need a folder, shell, agent, or something for me to make a project."
 
@@ -1214,7 +1243,67 @@ The owner, verbatim:
     - Phase 1b's first run puts Phase 0's open folders and every restored session into one project, and makes none when there are neither; the Projects panel then offers New project… and Open folder….
 
     If accepted: section 1 (Projects) changes the first-run sentence to Phase 0's folders and restored sessions, adds the no-project-open case to the New session rule, and puts this rule under New project…; section 10's Phase 1b project task and acceptance gain New project… refusing to finish empty and the automatic close; the Status bullet on projects and decisions.md say a project is never empty.
-
     This refines "0 or more of each": zero of any one kind, but not zero of everything. Cost if wrong: small; an empty project could be allowed later with no change to the data.
 
+  > Decision: A project needs something... a folder (maybe just a file), an agent, a terminal.  There needs to be a reason you have a project.  One of my projects at work is going to be two shells running my tunnels.  Other projects would be work.
+
+16. **Worktrees by default.** The owner (section 12, eleventh round): AI work should "at the very least branch by default and likely make a worktree"; research needs none; some folders are not in Git; agents started in the same directory should get "warnings and suggestions about worktrees". Section 3 has a worktree only when the owner ticks **In a new worktree** (Phase 1d).
+
+    Recommendation:
+    - **An agent profile starts in a new worktree by default** when its start directory is inside a Git repository: the New session picker shows **In a new worktree** ticked, and **Here** is one click away. A profile sets `"worktree": false` to make Here its default, for research or review agents. Terminal and program profiles default to Here. A worktree always makes a branch (`scryne/<name>`), so "branch by default" comes with it; Scryne offers no branch-in-place choice, since switching branches in the main checkout moves the owner's own files and blocks a second agent there.
+    - **Outside Git**, the picker says the folder is not in a Git repository, so Scryne cannot show the agent's changes or undo them, and offers **git init** on the owner's click. Starting anyway is allowed.
+    - **Another agent in the same place:** when any agent session that has not exited has its cwd in the same repository (or, outside Git, the same directory), the picker names it and ticks In a new worktree even for a `"worktree": false` profile; outside Git it shows the warning only. This widens section 3's rule, which looks only at a `working` agent: a waiting agent will still edit.
+    - **Worktrees across a project's repositories** (the Kepler model, where one task holds a branch in each of several repositories) stay open until the Kepler research in [TODO.md](../TODO.md), before Phase 1d. It cannot be the default for every repository in a project, since a project may hold all of `~/src`. Until then a worktree covers one repository.
+    - **Merging back** stays with levels of agent autonomy (TODO.md).
+
+    If accepted: section 3's worktree subsection and Phase 1d's task and acceptance change as above, the profile table gains `worktree`, and Phase 1d grows by about a quarter day [estimate]. Cost if wrong: small; it is a default in the picker.
+
+17. **Workspace folders after projects, and one running Scryne.** The owner asks whether picking a workspace folder is a leftover, suggests something like `~/.scryne` for Scryne's own files, and wants exactly one Scryne running (section 12, eleventh round).
+
+    What is true today: Scryne never asks for a folder to store its own data. Settings live in `~/.config/scryne/settings.jsonc`, and layout, open folders and review marks in one state directory (`~/.local/state/scryne/` on Linux, `~/Library/Application Support/scryne/` on macOS; section 9), the way `~/.claude` holds Claude Code's. The workspace folder list is Phase 0's stand-in for projects: the first run shows an empty Explorer with **Open folder…**, and nothing else waits on a folder. One window already holds everything, but nothing stops a second copy from starting.
+
+    Recommendation:
+    - **From Phase 1b there is no workspace folder list**, only projects. Folders belong to projects (Add folder… on a project), `workspace.json` holds projects and Open recent, and "workspace folder" leaves the UI and this document; "Workspace" stays the code's name for the window (section 1). Open folder… with no project selected makes a new project from that folder.
+    - **A session in a project with no folder** (the owner's two tunnel shells) starts in its profile's `cwd`, or the home directory.
+    - **Keep the current paths** rather than `~/.scryne`: they are built and tested, they follow each system's convention, and keeping settings apart from state lets a dotfiles repository carry settings without layout churn.
+    - **One Scryne** (Phase 1c, about half a day [estimate]): at start, Scryne connects to a socket in the state directory. If another Scryne answers, it passes on its command-line folders, that Scryne raises its window and adds them, and the new process exits. A stale socket from a crash is removed. Phase 3b's `scryne` CLI later uses the same socket.
+
+    If accepted: section 1's Workspace folders subsection folds into Projects, the Status bullet "The owner picks the folders" changes to say folders belong to projects, and Phase 1b (folders) and Phase 1c (one Scryne) gain the tasks. Cost if wrong: small; `~/.scryne` would be a path change in `paths.rs`.
+
 Phase 0's probe still checks some facts: each agent's `--help` on the Mac, whether `agy` accepts a conversation id at launch, and whether OSC 7501 passes through devbox.
+
+### Proposals waiting on the owner
+
+Every behaviour the owner would notice that is marked [proposal] and not yet built, in one place, by phase. Answer under an item with `> Decision:`, as for the questions above. **Recommended:** a proposal left unmarked is accepted when its phase's spec is reviewed, so only the ones to change need an answer. Engineering choices also marked [proposal] are left to the specs and not listed: the grouping rules (section 1), the Projects panel's limits on walking and Git work (section 6), Git behind a trait (section 8), how the macOS shell integration reports (section 3) and the hook fallback without a socket (section 3).
+
+Now:
+
+- **P1. The Mac's first pull** (section 10, How the Mac gets tested): done 2026-11-02; the owner reports the Mac good enough to continue.
+
+Phase 1a (spec 006):
+
+- **P2. A hand-typed agent is an agent** (section 2, The Inbox panel): `claude` typed in a plain terminal gets the agent's icon, Inbox rows and a place in the quit prompt once it sends an OSC 7501 report, and stops counting when it exits to the shell.
+- **P3. An agent that had already exited at quit** (section 3, Quitting and resuming): its tab comes back with the "agent not running" banner instead of resuming.
+- **P4. Restoring a hand-typed agent** (same place): the tab comes back as a shell with the banner, and Resume runs the matching profile's `resume_pick`; it never resumes by itself.
+
+Phase 1b (projects):
+
+- **P5. Starting agents from the Inbox** (section 2, The Inbox panel): a **New session** button in the Inbox header, and profile rows to click when no project has a row.
+- **P6. The default layout** (section 6, the diagram).
+- **P7. New session here and New terminal here** on every directory row of the Projects panel, and Remove folder from project on a folder's row (section 6, The Projects panel).
+
+Phase 1d (worktrees; see also question 16):
+
+- **P8. The owner names each worktree**, with a default filled in (section 3, An agent in its own worktree).
+- **P9. Worktrees…** on a repository's row lists the worktrees Scryne made, with branch and changes, and offers Remove (same place).
+
+Phase 2 and 2b (Git review and the Git view; P12's dot and counts come first, in spec 004):
+
+- **P10. Refresh index off by default**, with a one-click button on a slow repository (section 4, Index refresh).
+- **P11. Commits to review**: expanding a repository that is only ahead lists the files its local commits changed (section 4, Rows).
+- **P12. A collapsed repository row in the Projects panel** shows its status dot, branch and counts (section 6, The Projects panel).
+- **P13. The context rail** on the right for the focused session (section 6; also in TODO.md, Decide).
+
+Phase 3:
+
+- **P14. Styled source mode** for Markdown (section 7).

@@ -41,9 +41,11 @@ Updated: 2026-11-01. Start here when continuing in a new project session.
   and pushed (5ae9a4e). `phase-0`, with the design rounds and the ADE
   analysis, was merged into `main` and pushed on 2026-11-01.
 - MIT license is already present from the owner's initial repository creation.
-- The design's MVP phases are the plan. Phase 0 is done; next is spec 003
-  (diff in context, Phase 0b), then `specs/004-attention-spec.md` (Phase 1a).
-  The design's section 10 sets the order after that.
+- The design's MVP phases are the plan. Phase 0 is done and passed the
+  owner's first Mac pull (2026-11-02). Next is the work-ready path (design
+  section 10): spec 003 (projects lite), spec 004 (status on collapsed
+  repository rows), spec 005 (diff in context) and spec 006 (attention).
+  After that, daily use at work picks the order.
 - The docs were reorganized on 2026-10-31: `docs/` holds only the requirements,
   decisions, glossary, design and this handoff. Trial records and Electron-era
   research moved under `prototypes/*/docs/`.
@@ -134,11 +136,12 @@ The [design](design.md) is the plan, revised after the owner's answers. Its cent
 
 ## Suggested next implementation work
 
-Follow the design's MVP phases. Phase 0 is built in `app/`. Next: spec 003,
-diff in context (Phase 0b); then spec 004, agent status and attention
-(Phase 1a). Then projects with the Projects panel, the Inbox and tabs (1b),
-polish (1c), worktree agents (1d), Git review (2), the Git view (2b), and the
-rest of the attention work (1e).
+Follow the design's MVP phases. Phase 0 is built in `app/`. Next, the
+work-ready path: spec 003, projects lite; spec 004, status on collapsed
+repository rows; spec 005, diff in context (Phase 0b); spec 006, agent status
+and attention (Phase 1a). Then the rest of projects with the Projects
+panel, the Inbox and tabs (1b), polish (1c), worktree agents (1d), Git
+review (2), the Git view (2b), and the rest of the attention work (1e).
 
 Still worth checking by hand: real agent CLIs and TUIs in the GPUI terminal,
 the first macOS build, a later Windows build, and the resize redraw both trials

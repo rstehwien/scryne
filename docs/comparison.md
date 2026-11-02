@@ -33,6 +33,30 @@ The [requirements](requirements.md) describe this way of working without the
 name: development through existing agents, with the human writing specs,
 reviewing plans and changes, and steering sessions.
 
+### What a vendor guide expects
+
+[AIDEN's guide to ADEs](https://aidenapp.org/agentic-development-environment)
+(read 2026-11-02) is marketing for AIDEN, a paid macOS app, but it lists what
+it says an ADE must have. It treats the ADE as an agent harness inside a
+workspace: a task board, a spec approved before code, a branch per agent,
+optional review by a second model, and a pull request at the end. It says
+nothing about several repositories in one project or about notifications.
+
+| It expects | In Scryne |
+| --- | --- |
+| A branch or worktree per agent, never a shared directory | Phase 1d, worktree by default for agents (question 16). Until then the owner manages branches by hand |
+| A spec gate no one can skip | Not enforced. The owner's spec workflow runs in the agent; Scryne makes the Markdown easy to read and answer (Phase 2's Preview comments) |
+| Local CLIs and the user's own keys | Built: profiles run the owner's own agent CLIs, devbox included |
+| One board instead of terminal sprawl | The Projects panel (spec 003) and the Inbox with per-agent status (spec 006, Phase 1b) |
+| An editor, terminal, browser and Git view inside, and the CLI's MCP settings | Editor and terminal built; Git view Phase 2b; browser later; MCP settings stay the CLI's own, since Scryne runs the CLI unchanged |
+
+Left out on purpose: analysing the repository before agents run, review by a
+second model, and opening a pull request from a card. Those are harness work,
+and the owner keeps merges, pushes and pull requests (levels of agent
+autonomy, TODO.md). Scryne's difference from it: a project spans repositories,
+several projects are open at once, and attention, not a task board, decides
+what the owner looks at next.
+
 ## How Scryne relates to Orca
 
 Scryne was designed on its own from the owner's workflow. The owner found Orca
@@ -217,6 +241,7 @@ half that attention alone does not cover.
 | [Nimbalyst](https://github.com/nimbalyst/nimbalyst) (formerly [Crystal](https://github.com/stravu/crystal)) | TypeScript; MIT; 2,011 | Parallel sessions in worktrees; WYSIWYG Markdown and mockups shared with the agent |
 | [Aperant](https://github.com/AndyMik90/Aperant) (formerly Auto Claude) | TypeScript; 14,585 | Describe a goal; agents plan, implement and validate it |
 | [Localix](https://github.com/rsaryev/localix) | TypeScript; MIT; 24 | Small; local or remote models linked to the editor, browsers and sandboxes |
+| [AIDEN](https://aidenapp.org/) | macOS app; proprietary, paid tiers | Task board, approved spec per task, worktree per agent, optional AI review, pull request from the card; runs the user's Claude Code or Codex CLI |
 | [Warp](https://www.warp.dev/) | Proprietary terminal turned ADE | Credited in some write-ups with starting the category; cloud workspace and background agents |
 
 ### Terminal tools
@@ -252,3 +277,7 @@ In rough order of value to Scryne's plan. None is decided.
 9. **What's next per project** (after the MVP, if at all): see the
    [requirements](requirements.md). Lanes and kandev show a board; a lighter
    start is reading the open plan's unchecked items into the Projects panel.
+10. **Branch on each session row** (after spec 006 tracks the cwd): AIDEN's
+    board shows which branch each agent owns. While the owner manages
+    branches by hand, the branch beside an agent's row in the Projects panel
+    would show at a glance which agents share one.
