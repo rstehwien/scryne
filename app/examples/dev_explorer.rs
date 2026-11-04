@@ -19,13 +19,13 @@ use scryne::{
     actions::OpenFile,
     fixture::{self, make_fixture},
     headless::Headless,
-    panels::ExplorerPanel,
-    workspace::folders::WorkspaceFolders,
+    panels::ProjectsPanel,
+    workspace::projects::Projects,
 };
 
 /// Wraps the explorer and records the OpenFile actions that bubble out of it.
 struct Harness {
-    explorer: Entity<ExplorerPanel>,
+    explorer: Entity<ProjectsPanel>,
     opened: Rc<RefCell<Vec<PathBuf>>>,
 }
 
@@ -42,17 +42,17 @@ impl Render for Harness {
 struct Dev {
     h: Headless,
     window: AnyWindowHandle,
-    explorer: Entity<ExplorerPanel>,
+    explorer: Entity<ProjectsPanel>,
     shots: usize,
 }
 
 impl Dev {
-    fn read<R>(&mut self, f: impl FnOnce(&ExplorerPanel) -> R) -> R {
+    fn read<R>(&mut self, f: impl FnOnce(&ProjectsPanel) -> R) -> R {
         let explorer = self.explorer.clone();
         self.h.update(self.window, |_, cx| f(explorer.read(cx))).expect("window")
     }
 
-    fn with<R>(&mut self, f: impl FnOnce(&mut ExplorerPanel, &mut Window, &mut Context<ExplorerPanel>) -> R) -> R {
+    fn with<R>(&mut self, f: impl FnOnce(&mut ProjectsPanel, &mut Window, &mut Context<ProjectsPanel>) -> R) -> R {
         let explorer = self.explorer.clone();
         self.h.update(self.window, |window, cx| explorer.update(cx, |e, cx| f(e, window, cx))).expect("window")
     }
@@ -69,7 +69,7 @@ impl Dev {
     }
 
     /// Settle until `cond` holds, failing after `max`.
-    fn until(&mut self, what: &str, max: Duration, cond: impl Fn(&ExplorerPanel) -> bool) -> anyhow::Result<()> {
+    fn until(&mut self, what: &str, max: Duration, cond: impl Fn(&ProjectsPanel) -> bool) -> anyhow::Result<()> {
         let deadline = Instant::now() + max;
         while !self.read(&cond) {
             ensure!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -134,9 +134,10 @@ fn main() -> anyhow::Result<()> {
     let opened = Rc::new(RefCell::new(Vec::new()));
     let mut explorer = None;
     let window = h.open(size(px(340.), px(640.)), |window, cx| {
-        let folders = cx.new(|_| WorkspaceFolders::new(None, Vec::new(), Some(root.clone()), None));
-        WorkspaceFolders::set_global(folders, cx);
-        let e = ExplorerPanel::new(window, cx);
+        let mut projects = Projects::new(None, Vec::new(), None);
+        projects.open_path(&root);
+        Projects::set_global(projects, cx);
+        let e = ProjectsPanel::new(window, cx);
         explorer = Some(e.clone());
         cx.new(|_| Harness { explorer: e, opened: opened.clone() })
     })?;
@@ -149,12 +150,14 @@ fn main() -> anyhow::Result<()> {
     let rows = dev.read(|e| e.visible_row_count());
     println!("first display: {listings} listing(s), {rows} rows");
     ensure!(listings == 1, "expected exactly 1 listing at first display, got {listings}");
-    // The folder's own row, then 200 repos, docs/, and the .scryne-fixture
-    // marker (only .git is hidden).
-    ensure!(rows == fixture::REPO_COUNT + 3, "expected {} rows, got {rows}", fixture::REPO_COUNT + 3);
+    // The project's row, the folder's own row, then 200 repos, docs/, and
+    // the .scryne-fixture marker (only .git is hidden).
+    ensure!(rows == fixture::REPO_COUNT + 4, "expected {} rows, got {rows}", fixture::REPO_COUNT + 4);
     let explorer = dev.explorer.clone();
     dev.h.update(dev.window, |window, cx| explorer.read(cx).focus_handle(cx).focus(window, cx))?;
+    dev.key("down")?; // the project's row
     dev.key("down")?;
+    ensure!(dev.selected().as_deref() == Some(root.as_path()), "down from the project selects the folder");
     dev.shot("root")?;
 
     // 2. Expand the Git repository and its source folders.
@@ -282,7 +285,7 @@ fn main() -> anyhow::Result<()> {
     let child = dev.selected();
     ensure!(child.as_ref().is_some_and(|p| p.parent() == Some(java.as_path())), "right should descend: {child:?}");
     dev.key("home")?;
-    ensure!(dev.selected().as_deref() == Some(root.as_path()), "home selects the folder");
+    ensure!(dev.selected().is_none() && dev.read(|e| e.selected_row()) == Some(0), "home selects the project's row");
     dev.key("pagedown")?;
     let pd = dev.read(|e| e.selected_row());
     println!("pagedown -> row {pd:?}");
@@ -298,15 +301,15 @@ fn main() -> anyhow::Result<()> {
     //    double-click on a file opens it.
     let docs = root.join("docs");
     let before = dev.read(|e| e.listing_count());
-    dev.click_row(1, 1)?; // row 0 is the folder itself
+    dev.click_row(2, 1)?; // row 0 is the project, row 1 the folder itself
     dev.idle(Duration::from_secs(2));
     ensure!(dev.read(|e| e.is_expanded(&docs)), "click did not expand docs/");
     ensure!(dev.read(|e| e.listing_count()) == before + 1, "expanding docs/ should list once");
-    dev.click_row(3, 1)?; // row 2 is docs/assets, row 3 docs/code.md
+    dev.click_row(4, 1)?; // row 3 is docs/assets, row 4 docs/code.md
     let clicked = dev.selected();
     ensure!(clicked.as_deref() == Some(docs.join("code.md").as_path()), "single click selects: {clicked:?}");
     ensure!(opened.borrow().len() == 1, "single click must not open");
-    dev.click_row(4, 2)?; // docs/crlf.md
+    dev.click_row(5, 2)?; // docs/crlf.md
     let got = opened.borrow().last().cloned();
     println!("double-click opened {got:?}");
     ensure!(got.as_deref() == Some(docs.join("crlf.md").as_path()), "double-click did not open crlf.md");
@@ -329,12 +332,16 @@ fn main() -> anyhow::Result<()> {
         println!("non-UTF-8 name opened {got:?}");
         ensure!(got.as_deref() == Some(odd.as_path()), "OpenFile should carry the real non-UTF-8 path");
 
-        // Beside the fixture: a folder inside an open one is not opened.
+        // Beside the fixture: a non-UTF-8 folder as a project item.
         let odd_root = root.parent().context("fixture parent")?.join(OsStr::from_bytes(b"folder-\xff"));
         std::fs::create_dir_all(&odd_root)?;
         dev.h.update(dev.window, |_, cx| {
-            let folders = WorkspaceFolders::global(cx).context("folders")?;
-            folders.update(cx, |folders, cx| folders.add([odd_root.clone()], cx));
+            let projects = Projects::global(cx).context("projects")?;
+            projects.update(cx, |projects, cx| {
+                let first = projects.projects()[0].id;
+                projects.add_items(first, [odd_root.clone()]);
+                projects.changed(cx);
+            });
             anyhow::Ok(())
         })??;
         dev.h.settle(dev.window, Duration::from_millis(50));
@@ -351,7 +358,7 @@ fn main() -> anyhow::Result<()> {
 /// an in-place write, staging, and a commit, without re-listing anything.
 fn git_status(dev: &mut Dev, repo: &Path) -> anyhow::Result<()> {
     let letter = |dev: &mut Dev, rel: &str| dev.read(|e| e.git_status_letter(&repo.join(rel)));
-    let marks = |e: &ExplorerPanel| {
+    let marks = |e: &ProjectsPanel| {
         ["README.md", "NOTES.md", "pom.xml"].map(|rel| e.git_status_letter(&repo.join(rel)))
     };
     dev.until("initial git status", Duration::from_secs(5), |e| marks(e) == [Some("M"), Some("U"), None])?;

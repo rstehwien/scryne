@@ -9,8 +9,11 @@
 mod chrome;
 pub mod folders;
 mod layout;
+pub mod new_project;
 pub mod new_session;
+pub mod projects;
 pub mod quit;
+pub mod window_state;
 mod skin;
 
 use std::{
@@ -25,20 +28,27 @@ use gpui_kit::component::{
     ActiveTheme as _, Placement, WindowExt as _,
     dock::{
         BasePanelView, ClosePanel, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget,
-        NodeId, PaneNode, PaneRef, PanelId, ToggleZoom, panel_handle,
+        NodeId, PaneNode, PaneRef, PanelEvent, PanelId, ToggleZoom, panel_handle,
     },
 };
 use gpui_kit::*;
 
-use self::folders::{FolderList, WorkspaceFolders, display_path, folder_of};
+use self::{
+    folders::display_path,
+    projects::{ProjectId, Projects, ProjectsFile},
+    window_state::SavedWindow,
+};
 use crate::{
     actions::{
-        CloseFolder, EditProfiles, NewSession, NewTerminal, NextAttention, OpenFile, OpenFolder, OpenPicker, Quit, ReloadSettings,
-        ResetLayout, SaveLayout, ToggleExplorer, ToggleTheme, ToggleUtilities,
+        EditProfiles, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
+        ResetLayout, SaveLayout, ShowSession, ToggleExplorer, ToggleTheme, ToggleUtilities,
     },
     attention::{Attention, AttentionEntry},
     config::ConfigError,
-    panels::{EXPLORER_KEY, ExplorerPanel, FilePanel, InboxPanel, PanelKind, ScrynePanel, TerminalPanel},
+    panels::{
+        EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
+        image::image_format,
+    },
     picker::Picker,
     platform::{self, primary},
     sessions::{Sessions, ShellSpec, TerminalSession, launch},
@@ -162,7 +172,8 @@ pub fn relative_to_folders(detail: &str, folders: &[PathBuf]) -> SharedString {
 pub enum PanelEntity {
     Terminal(Entity<TerminalPanel>),
     File(Entity<FilePanel>),
-    Explorer(Entity<ExplorerPanel>),
+    Image(Entity<ImagePanel>),
+    Explorer(Entity<ProjectsPanel>),
     Inbox(Entity<InboxPanel>),
 }
 
@@ -171,6 +182,7 @@ impl std::fmt::Debug for PanelEntity {
         let (kind, id) = match self {
             Self::Terminal(e) => ("Terminal", e.entity_id()),
             Self::File(e) => ("File", e.entity_id()),
+            Self::Image(e) => ("Image", e.entity_id()),
             Self::Explorer(e) => ("Explorer", e.entity_id()),
             Self::Inbox(e) => ("Inbox", e.entity_id()),
         };
@@ -190,7 +202,11 @@ impl PanelEntity {
             Ok(panel) => return Some(Self::File(panel)),
             Err(view) => view,
         };
-        let view = match view.downcast::<ExplorerPanel>() {
+        let view = match view.downcast::<ImagePanel>() {
+            Ok(panel) => return Some(Self::Image(panel)),
+            Err(view) => view,
+        };
+        let view = match view.downcast::<ProjectsPanel>() {
             Ok(panel) => return Some(Self::Explorer(panel)),
             Err(view) => view,
         };
@@ -201,6 +217,7 @@ impl PanelEntity {
         match self {
             Self::Terminal(panel) => f(panel.read(cx)),
             Self::File(panel) => f(panel.read(cx)),
+            Self::Image(panel) => f(panel.read(cx)),
             Self::Explorer(panel) => f(panel.read(cx)),
             Self::Inbox(panel) => f(panel.read(cx)),
         }
@@ -213,7 +230,7 @@ impl PanelEntity {
     pub fn kind(&self) -> PanelKind {
         match self {
             Self::Terminal(_) => PanelKind::Terminal,
-            Self::File(_) => PanelKind::File,
+            Self::File(_) | Self::Image(_) => PanelKind::File,
             Self::Explorer(_) => PanelKind::Explorer,
             Self::Inbox(_) => PanelKind::Inbox,
         }
@@ -241,6 +258,7 @@ impl PanelEntity {
         match self {
             Self::Terminal(panel) => panel.read(cx).focus_handle(cx),
             Self::File(panel) => panel.read(cx).focus_handle(cx),
+            Self::Image(panel) => panel.read(cx).focus_handle(cx),
             Self::Explorer(panel) => panel.read(cx).focus_handle(cx),
             Self::Inbox(panel) => panel.read(cx).focus_handle(cx),
         }
@@ -251,8 +269,18 @@ impl PanelEntity {
         match self {
             Self::Terminal(panel) => panel_handle(panel.clone()),
             Self::File(panel) => panel_handle(panel.clone()),
+            Self::Image(panel) => panel_handle(panel.clone()),
             Self::Explorer(panel) => panel_handle(panel.clone()),
             Self::Inbox(panel) => panel_handle(panel.clone()),
+        }
+    }
+
+    /// The file a file or image panel shows.
+    pub fn file_path(&self, cx: &App) -> Option<PathBuf> {
+        match self {
+            Self::File(panel) => Some(panel.read(cx).path().clone()),
+            Self::Image(panel) => Some(panel.read(cx).path().clone()),
+            _ => None,
         }
     }
 }
@@ -291,16 +319,17 @@ pub enum MoveTarget {
 /// Where a workspace keeps its state, and the folder named on the command
 /// line.
 pub struct WorkspaceOptions {
-    /// Opened first, for this run only.
+    /// Selected in the first project holding it, else in a new project of
+    /// its own (see [`Projects::open_path`]).
     pub folder: Option<PathBuf>,
     /// The layout file; `None` neither loads nor saves a layout.
     pub layout_path: Option<PathBuf>,
-    /// `workspace.json`; `None` neither loads nor saves the folder list.
+    /// `workspace.json`; `None` neither loads nor saves the projects.
     pub folders_path: Option<PathBuf>,
 }
 
 pub struct Workspace {
-    folders: Entity<WorkspaceFolders>,
+    projects: Entity<Projects>,
     dock_area: Entity<DockArea>,
     skin: Rc<DockSkin>,
     focus_handle: FocusHandle,
@@ -309,9 +338,16 @@ pub struct Workspace {
     layout_path: Option<PathBuf>,
     last_saved: Option<String>,
     save_task: Option<Task<()>>,
+    /// The Explorer whose view changes (expansion) are saved, and that
+    /// subscription.
+    explorer_watch: Option<(EntityId, Subscription)>,
+    /// The window's bounds and mode, saved with the layout.
+    window: Option<SavedWindow>,
     /// The last panel that held focus, for the status bar and for choosing
     /// the tab group a newly opened file joins.
     last_active: Option<SharedString>,
+    /// The New project dialog, while it may be open.
+    new_project: Option<WeakEntity<new_project::NewProjectDialog>>,
     /// The session the default layout started, reused by
     /// [`Self::reset_layout`] so resetting never orphans a running shell.
     default_session: Option<Entity<TerminalSession>>,
@@ -327,14 +363,12 @@ pub struct Workspace {
     focus_counted: Option<SharedString>,
     /// The open quit prompt, cleared when it closes.
     quit_prompt: Option<quit::QuitPrompt>,
-    /// The "close folder?" prompts, while one is open.
-    folder_prompt: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
-    /// The workspace of the saved folders, with `folder` (from the command
-    /// line) first. The layout is restored from [`default_layout_path`],
+    /// The workspace of the saved projects, with `folder` (from the command
+    /// line) selected. The layout is restored from [`default_layout_path`],
     /// else the default layout is built.
     pub fn new(folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let options = WorkspaceOptions {
@@ -345,8 +379,8 @@ impl Workspace {
         Self::open(options, window, cx)
     }
 
-    /// A workspace on `root` alone, saving no folder list; `layout_path`
-    /// `None` neither loads nor saves a layout. For the trial.
+    /// A workspace whose one project holds `root`, saving no projects;
+    /// `layout_path` `None` neither loads nor saves a layout. For the trial.
     pub fn with_layout_path(
         root: PathBuf,
         layout_path: Option<PathBuf>,
@@ -359,18 +393,20 @@ impl Workspace {
     pub fn open(options: WorkspaceOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let WorkspaceOptions { folder, layout_path, folders_path } = options;
         let folder = folder.map(|folder| folder.canonicalize().unwrap_or(folder));
-        let saved = folders_path.as_deref().and_then(FolderList::load);
+        let saved = folders_path.as_deref().and_then(ProjectsFile::load);
         let first_run = saved.is_none();
+        let migrated = saved.as_ref().is_some_and(|file| !file.is_current());
         // The config's `folders` seed only a first run.
         let seed = match first_run && folders_path.is_some() {
             true => existing_dirs(crate::config::settings(cx).folders.iter().cloned()),
             false => Vec::new(),
         };
-        let folders = cx.new(|_| WorkspaceFolders::new(saved, seed, folder, folders_path));
-        if first_run && let Err(err) = folders.read(cx).save() {
-            eprintln!("scryne: could not save the folder list: {err:#}");
+        let mut projects = Projects::new(saved, seed, folders_path);
+        let opened = folder.map(|folder| (projects.open_path(&folder), folder));
+        if (first_run || migrated || opened.is_some()) && let Err(err) = projects.save() {
+            eprintln!("scryne: could not save the projects: {err:#}");
         }
-        WorkspaceFolders::set_global(folders.clone(), cx);
+        let projects = Projects::set_global(projects, cx);
         let (dock_area, skin) = skin::dock_area(window, cx);
         let picker = {
             let workspace = cx.weak_entity();
@@ -380,6 +416,7 @@ impl Workspace {
         let subscriptions = vec![
             cx.subscribe_in(&dock_area, window, |this, _, event: &DockEvent, window, cx| {
                 if let DockEvent::LayoutChanged = event {
+                    this.watch_explorer(window, cx);
                     this.on_layout_changed(cx);
                     this.schedule_save(window, cx);
                     cx.notify();
@@ -389,14 +426,21 @@ impl Workspace {
                 this.prune_attention(cx);
                 cx.notify();
             }),
-            cx.observe(&folders, |_, _, cx| cx.notify()),
+            cx.observe(&projects, |_, _, cx| cx.notify()),
             // A session renamed (see `TerminalSession::rename`) changes what
             // the layout saves.
             cx.observe_in(&Sessions::global(cx), window, |this, _, window, cx| this.schedule_save(window, cx)),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let saved = Some(SavedWindow::from_bounds(window.window_bounds()));
+                if this.window != saved {
+                    this.window = saved;
+                    this.schedule_save(window, cx);
+                }
+            }),
         ];
 
         let mut this = Self {
-            folders,
+            projects,
             dock_area,
             skin,
             focus_handle: cx.focus_handle(),
@@ -404,13 +448,15 @@ impl Workspace {
             layout_path,
             last_saved: None,
             save_task: None,
+            explorer_watch: None,
+            window: Some(SavedWindow::from_bounds(window.window_bounds())),
             last_active: None,
+            new_project: None,
             default_session: None,
             last_agent_group: None,
             shown_sessions: BTreeSet::new(),
             focus_counted: None,
             quit_prompt: None,
-            folder_prompt: None,
             _subscriptions: subscriptions,
         };
 
@@ -432,6 +478,7 @@ impl Workspace {
         }
 
         this.shown_sessions = this.shown_session_ids(cx);
+        this.watch_explorer(window, cx);
 
         // Quitting cannot be refused from here; the Quit action and closing
         // the window ask about unsaved documents before it gets this far.
@@ -455,8 +502,11 @@ impl Workspace {
             Some(_) => cx.global_mut::<OpenWorkspaces>().0.push(entry),
             None => cx.set_global(OpenWorkspaces(vec![entry])),
         }
-        cx.defer_in(window, |this, window, cx| {
+        cx.defer_in(window, move |this, window, cx| {
             this.focus_initial(window, cx);
+            if let Some((project, folder)) = &opened {
+                this.reveal_in_project(*project, folder, cx);
+            }
             if let Some(err) = crate::config::take_startup_error(cx) {
                 show_settings_error(&err, "Scryne started with no profiles.", window, cx);
             }
@@ -464,14 +514,99 @@ impl Workspace {
         this
     }
 
-    /// The open folders, in order.
+    /// Every project's items, once each, in order.
     pub fn folders(&self, cx: &App) -> Vec<PathBuf> {
-        self.folders.read(cx).open()
+        self.projects.read(cx).items()
     }
 
-    /// The folder list, for its recent folders and changes.
-    pub fn folder_list(&self) -> &Entity<WorkspaceFolders> {
-        &self.folders
+    /// The projects.
+    pub fn projects(&self) -> &Entity<Projects> {
+        &self.projects
+    }
+
+    /// The Explorer, wherever it is.
+    fn explorer(&self, cx: &App) -> Option<Entity<ProjectsPanel>> {
+        self.panels(cx).into_iter().find_map(|info| match info.entity {
+            PanelEntity::Explorer(explorer) => Some(explorer),
+            _ => None,
+        })
+    }
+
+    /// Select and reveal `path` in the Explorer, under `project`.
+    pub fn reveal_in_project(&mut self, project: ProjectId, path: &Path, cx: &mut Context<Self>) {
+        if let Some(explorer) = self.explorer(cx) {
+            explorer.update(cx, |explorer, cx| {
+                // The Explorer follows the projects on its next update; take
+                // them now, so a project just made is there to reveal in.
+                explorer.sync_projects(cx);
+                explorer.reveal_for(path, Some(project), cx);
+            });
+        }
+    }
+
+    /// Reveal `path` in the Projects panel (spec R2.9): in the focused
+    /// session's project when it holds the path, else in the first project
+    /// that does. A path in no project gets a notice.
+    pub fn reveal_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.active_panel(window, cx).and_then(|info| match &info.entity {
+            PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.project,
+            _ => None,
+        });
+        let Some(explorer) = self.explorer(cx) else { return };
+        if !explorer.update(cx, |explorer, cx| explorer.reveal_for(path, focused, cx)) {
+            window.push_notification(format!("{} is in no project.", display_path(path, &self.folders(cx))), cx);
+        }
+    }
+
+    /// The project `id`'s sessions.
+    fn project_sessions(&self, id: ProjectId, cx: &App) -> Vec<Entity<TerminalSession>> {
+        let sessions = Sessions::global(cx).read(cx).all();
+        sessions.into_iter().filter(|session| session.read(cx).spec.project == Some(id)).collect()
+    }
+
+    /// Remove a project while none of its sessions runs (spec R2.5): close
+    /// its exited sessions' tabs and forget them; open files stay. False,
+    /// with nothing changed, while one runs.
+    pub fn remove_project(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let sessions = self.project_sessions(id, cx);
+        if sessions.iter().any(|session| session.read(cx).is_alive()) {
+            return false;
+        }
+        let ids: BTreeSet<u64> = sessions.iter().map(|session| session.read(cx).id).collect();
+        let tabs: Vec<Entity<TerminalPanel>> = self
+            .panels(cx)
+            .into_iter()
+            .filter_map(|info| match info.entity {
+                PanelEntity::Terminal(panel) if ids.contains(&panel.read(cx).session().read(cx).id) => Some(panel),
+                _ => None,
+            })
+            .collect();
+        self.dock_area.update(cx, |area, cx| {
+            for tab in tabs {
+                area.remove_panel(tab, window, cx);
+            }
+        });
+        for session in ids {
+            Sessions::close(session, cx);
+        }
+        self.projects.update(cx, |projects, cx| {
+            projects.remove(id);
+            projects.changed(cx);
+        });
+        true
+    }
+
+    /// What `scryne PATH` does (spec R1.9): select it in the first project
+    /// holding it, else in a new project of its own. Returns the project.
+    pub fn open_path_arg(&mut self, path: &Path, cx: &mut Context<Self>) -> ProjectId {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let project = self.projects.update(cx, |projects, cx| {
+            let project = projects.open_path(&path);
+            projects.changed(cx);
+            project
+        });
+        self.reveal_in_project(project, &path, cx);
+        project
     }
 
     /// Where a session starts when nothing says otherwise: the first folder,
@@ -744,17 +879,35 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<FilePanel>> {
-        let path = self.absolute(path.as_ref(), cx);
-        let existing = self.panels(cx).into_iter().find_map(|info| match &info.entity {
-            PanelEntity::File(panel) if panel.read(cx).path() == &path => Some((info.key.clone(), panel.clone())),
+        match self.open_any_file(path, window, cx)? {
+            PanelEntity::File(panel) => Some(panel),
             _ => None,
-        });
-        if let Some((key, panel)) = existing {
-            self.focus_key(&key, window, cx);
-            return Some(panel);
+        }
+    }
+
+    /// Open `path` in an image panel when it is an image, else in a file
+    /// panel, or focus the panel already showing it.
+    pub fn open_any_file(
+        &mut self,
+        path: impl AsRef<Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PanelEntity> {
+        let path = self.absolute(path.as_ref(), cx);
+        let existing = self
+            .panels(cx)
+            .into_iter()
+            .find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
+        if let Some(info) = existing {
+            self.focus_key(&info.key, window, cx);
+            return Some(info.entity);
         }
 
-        let panel = match FilePanel::open(path.clone(), window, cx) {
+        let panel = match image_format(&path) {
+            Some(_) => ImagePanel::open(path.clone(), cx).map(PanelEntity::Image),
+            None => FilePanel::open(path.clone(), window, cx).map(PanelEntity::File),
+        };
+        let panel = match panel {
             Ok(panel) => panel,
             Err(err) => {
                 eprintln!("scryne: cannot open {}: {err:#}", path.display());
@@ -763,7 +916,7 @@ impl Workspace {
             }
         };
         let target = self.center_target_group(window, cx);
-        self.place(PanelEntity::File(panel.clone()), DockPlacement::Center, target, window, cx);
+        self.place(panel.clone(), DockPlacement::Center, target, window, cx);
         Some(panel)
     }
 
@@ -798,6 +951,7 @@ impl Workspace {
         let panel_id = PanelId::from(match &panel {
             PanelEntity::Terminal(p) => p.entity_id(),
             PanelEntity::File(p) => p.entity_id(),
+            PanelEntity::Image(p) => p.entity_id(),
             PanelEntity::Explorer(p) => p.entity_id(),
             PanelEntity::Inbox(p) => p.entity_id(),
         });
@@ -949,6 +1103,7 @@ impl Workspace {
             match &info.entity {
                 PanelEntity::Terminal(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::File(p) => area.remove_panel(p.clone(), window, cx),
+                PanelEntity::Image(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Explorer(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Inbox(p) => area.remove_panel(p.clone(), window, cx),
             }
@@ -962,7 +1117,7 @@ impl Workspace {
 
     /// The current layout as versioned JSON (see [`LAYOUT_VERSION`]).
     pub fn layout_json(&self, cx: &App) -> String {
-        layout::to_json(&self.dock_area.read(cx).dump(cx))
+        layout::to_json(&self.dock_area.read(cx).dump(cx), self.window)
     }
 
     /// Replace the layout with one from [`Self::layout_json`]. Panels are
@@ -1010,7 +1165,7 @@ impl Workspace {
         let session = self.default_session(spec, cx);
         let main = session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)));
         let inbox = InboxPanel::new(cx);
-        let explorer = ExplorerPanel::new(window, cx);
+        let explorer = ProjectsPanel::new(window, cx);
 
         let left = DockLayout::v_split()
             .child(layout::tabs([panel_handle(inbox)], cx), None)
@@ -1071,6 +1226,24 @@ impl Workspace {
         Ok(())
     }
 
+    /// Save when the Explorer's view changes: the dock does not pass a
+    /// panel's `LayoutChanged` on.
+    fn watch_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(explorer) = self.explorer(cx) else {
+            self.explorer_watch = None;
+            return;
+        };
+        if self.explorer_watch.as_ref().is_some_and(|(id, _)| *id == explorer.entity_id()) {
+            return;
+        }
+        let subscription = cx.subscribe_in(&explorer, window, |this, _, event: &PanelEvent, window, cx| {
+            if let PanelEvent::LayoutChanged = event {
+                this.schedule_save(window, cx);
+            }
+        });
+        self.explorer_watch = Some((explorer.entity_id(), subscription));
+    }
+
     /// `LayoutChanged` fires on every tab switch and drag step, so writes
     /// are debounced.
     fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1096,13 +1269,25 @@ impl Workspace {
         let panels = self.panels(cx);
         let detached = self.detached_sessions(cx);
         let folders = self.folders(cx);
-        let recent = self.folders.read(cx).recent();
-        self.picker
-            .update(cx, |picker, cx| picker.open(panels, detached, folders, recent, window, cx));
+        self.picker.update(cx, |picker, cx| picker.open(panels, detached, folders, window, cx));
     }
 
     fn on_open_file(&mut self, action: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_file(&action.path, window, cx);
+        self.open_any_file(&action.path, window, cx);
+    }
+
+    fn on_new_project(&mut self, _: &NewProject, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            self.open_new_project(window, cx);
+        }
+    }
+
+    fn on_show_session(&mut self, action: &ShowSession, window: &mut Window, cx: &mut Context<Self>) {
+        self.reattach_session(action.id, window, cx);
+    }
+
+    fn on_remove_project(&mut self, action: &RemoveProject, window: &mut Window, cx: &mut Context<Self>) {
+        self.remove_project(action.project, window, cx);
     }
 
     fn on_open_picker(&mut self, _: &OpenPicker, window: &mut Window, cx: &mut Context<Self>) {
@@ -1124,7 +1309,7 @@ impl Workspace {
     pub fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.panels(cx).into_iter().find(|info| info.kind == PanelKind::Explorer) {
             None => {
-                let explorer = ExplorerPanel::new(window, cx);
+                let explorer = ProjectsPanel::new(window, cx);
                 self.place(PanelEntity::Explorer(explorer), DockPlacement::Left, None, window, cx);
                 self.focus_key(EXPLORER_KEY, window, cx);
             }
@@ -1179,23 +1364,39 @@ impl Workspace {
             self.last_active = Some(info.key);
         }
         let settings = crate::config::settings(cx);
+        let project = Projects::name(self.session_target(window, cx).project, cx).map(SharedString::from);
         self.picker
-            .update(cx, |picker, cx| picker.open_new_session(&settings.profiles, window, cx));
+            .update(cx, |picker, cx| picker.open_new_session(&settings.profiles, project, window, cx));
     }
 
-    /// The directory New session offers first (see
-    /// [`new_session::default_dir`]).
+    /// The directory New session offers first (see [`Self::session_target`]).
     pub fn new_session_dir(&self, window: &Window, cx: &App) -> PathBuf {
-        let panels = self.panels(cx);
-        let selected = panels.iter().find_map(|info| match &info.entity {
-            PanelEntity::Explorer(explorer) => explorer.read(cx).selected_path().map(Path::to_path_buf),
+        self.session_target(window, cx).dir
+    }
+
+    /// The project a session started now joins, and the directory it
+    /// offers first (see [`new_session::target`]).
+    pub fn session_target(&self, window: &Window, cx: &App) -> new_session::Target {
+        let active = self.active_panel(window, cx);
+        let explorer = self.explorer(cx);
+        let explorer = explorer.as_ref().map(|explorer| explorer.read(cx));
+        let row = explorer.and_then(|explorer| Some((explorer.selected_project()?, explorer.selected_path())));
+        let session = active.as_ref().and_then(|info| match &info.entity {
+            PanelEntity::Terminal(panel) => {
+                let spec = &panel.read(cx).session().read(cx).spec;
+                Some((spec.project?, spec.cwd.as_deref()))
+            }
             _ => None,
         });
-        let focused_cwd = self.active_panel(window, cx).and_then(|info| match &info.entity {
-            PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.cwd.clone(),
-            _ => None,
-        });
-        new_session::default_dir(selected.as_deref(), focused_cwd.as_deref(), &self.folders(cx), &crate::paths::home())
+        let origin = new_session::Origin {
+            from_panel: active.as_ref().is_some_and(|info| info.kind == PanelKind::Explorer),
+            row,
+            session,
+        };
+        let projects = self.projects.read(cx);
+        let first = projects.projects().first().map(|project| project.id);
+        let items = |id| projects.get(id).map(|project| project.items.clone()).unwrap_or_default();
+        new_session::target(origin, first, items, &crate::paths::home())
     }
 
     /// Start the profile `name` in `dir`, where [`Self::start_session`]
@@ -1207,12 +1408,110 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalPanel>> {
+        self.start_profile_in(name, dir, None, window, cx)
+    }
+
+    /// [`Self::start_profile`] in `project` (`None`: R4.1's project).
+    pub fn start_profile_in(
+        &mut self,
+        name: &str,
+        dir: PathBuf,
+        project: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalPanel>> {
         let settings = crate::config::settings(cx);
         let Some(profile) = settings.profiles.get(name) else {
             window.push_notification(format!("No profile named {name} in settings.jsonc."), cx);
             return None;
         };
-        self.start_or_say(launch::spec_for(name, profile, dir), window, cx)
+        let mut spec = launch::spec_for(name, profile, dir);
+        spec.project = project;
+        self.start_or_say(spec, window, cx)
+    }
+
+    /// New project… (spec R3): open the dialog.
+    pub fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<new_project::NewProjectDialog> {
+        let dialog = new_project::NewProjectDialog::open(cx.weak_entity(), window, cx);
+        self.new_project = Some(dialog.downgrade());
+        dialog
+    }
+
+    /// The New project dialog, while it is open.
+    pub fn new_project_dialog(&self) -> Option<Entity<new_project::NewProjectDialog>> {
+        self.new_project.as_ref()?.upgrade()
+    }
+
+    /// Make a project of `items`, select it, and start `profile` in R4.2's
+    /// directory for it (its first folder, else home).
+    pub fn create_project(
+        &mut self,
+        name: &str,
+        items: Vec<PathBuf>,
+        profile: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ProjectId {
+        let id = self.projects.update(cx, |projects, cx| {
+            let id = projects.create(name, items);
+            projects.changed(cx);
+            id
+        });
+        if let Some(explorer) = self.explorer(cx) {
+            explorer.update(cx, |explorer, cx| {
+                explorer.sync_projects(cx);
+                explorer.select_project(id, cx);
+            });
+        }
+        if let Some(profile) = profile {
+            let items = self.projects.read(cx).get(id).map(|project| project.items.clone()).unwrap_or_default();
+            let origin = new_session::Origin { from_panel: true, row: Some((id, None)), session: None };
+            let dir = new_session::target(origin, Some(id), |_| items.clone(), &crate::paths::home()).dir;
+            self.start_profile_in(profile, dir, Some(id), window, cx);
+        }
+        id
+    }
+
+    /// Add folder… from the palette: the native picker, then the folders
+    /// join the project a new session would (spec R2.8).
+    pub fn add_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.session_target(window, cx).project;
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(err)) => {
+                    eprintln!("scryne: the folder picker failed: {err:#}");
+                    return;
+                }
+            };
+            _ = this.update(cx, |this, cx| this.add_folders(project, paths, cx));
+        })
+        .detach();
+    }
+
+    /// Add `folders` to `project`; with none (or a gone one), to a new
+    /// project named after the first folder. Returns the project.
+    pub fn add_folders(&mut self, project: Option<ProjectId>, folders: Vec<PathBuf>, cx: &mut Context<Self>) -> Option<ProjectId> {
+        let folders: Vec<PathBuf> = folders.into_iter().map(|path| path.canonicalize().unwrap_or(path)).collect();
+        let first = folders.first()?.clone();
+        Some(self.projects.update(cx, |projects, cx| {
+            let id = match project.filter(|&id| projects.get(id).is_some()) {
+                Some(id) => {
+                    projects.add_items(id, folders);
+                    id
+                }
+                None => projects.create(&projects::name_of(&first), folders),
+            };
+            projects.changed(cx);
+            id
+        }))
     }
 
     /// [`Self::start_session`], saying why when the session cannot start.
@@ -1229,7 +1528,8 @@ impl Workspace {
 
     /// Start a session in its profile's area (see [`new_session::placement`]).
     /// An agent in the center joins the group that last held a focused agent,
-    /// anything else in the center joins the active center group.
+    /// anything else in the center joins the active center group. Unless its
+    /// spec names a project, it joins R4.1's (see [`Self::session_target`]).
     pub fn start_session(
         &mut self,
         spec: ShellSpec,
@@ -1244,6 +1544,10 @@ impl Workspace {
             DockPlacement::Center => self.center_target_group(window, cx),
             _ => None,
         };
+        let mut spec = spec;
+        if spec.project.is_none() {
+            spec.project = self.session_target(window, cx).project;
+        }
         let session = Sessions::spawn(spec, cx)?;
         let panel = TerminalPanel::new(session, window, cx);
         self.place(PanelEntity::Terminal(panel.clone()), placement, group, window, cx);
@@ -1278,195 +1582,6 @@ impl Workspace {
             return None;
         }
         self.open_file(file, window, cx)
-    }
-
-    fn on_open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_folder_dialog(window, cx);
-    }
-
-    fn on_close_folder(&mut self, action: &CloseFolder, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_folder(&action.path, window, cx);
-    }
-
-    // MARK: Folders
-
-    /// Ask the native picker for folders to add.
-    pub fn open_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: true,
-            prompt: Some("Open".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let paths = match chosen.await {
-                Ok(Ok(Some(paths))) => paths,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(err)) => {
-                    eprintln!("scryne: the folder picker failed: {err:#}");
-                    return;
-                }
-            };
-            _ = this.update_in(cx, |this, window, cx| this.open_chosen_folders(paths, window, cx));
-        })
-        .detach();
-    }
-
-    /// Open the folders chosen in Open folder… or Open recent. One inside an
-    /// open folder is already in the Explorer, so it is revealed there
-    /// instead.
-    fn open_chosen_folders(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let dirs = existing_dirs(paths);
-        let open = self.folders(cx);
-        let inside = dirs.iter().find(|dir| folder_of(dir, &open).is_some_and(|folder| folder != *dir)).cloned();
-        self.add_folders(dirs, cx);
-        let Some(dir) = inside else { return };
-        let explorer = self.panels(cx).into_iter().find(|info| matches!(info.entity, PanelEntity::Explorer(_)));
-        if let Some(PanelInfo { key, entity: PanelEntity::Explorer(explorer), .. }) = explorer {
-            // The Explorer follows the folder list on its next update; take
-            // it now, so the reveal walks the folders just opened.
-            explorer.update(cx, |explorer, cx| {
-                explorer.sync_folders(cx);
-                explorer.reveal(&dir, window, cx);
-            });
-            self.focus_key(&key, window, cx);
-        }
-    }
-
-    /// Add folders after the open ones; paths that are not directories are
-    /// skipped. One inside an open folder is not added; one holding open
-    /// folders takes their place.
-    pub fn add_folders(&mut self, paths: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) {
-        let dirs = existing_dirs(paths);
-        self.folders.update(cx, |folders, cx| folders.add(dirs, cx));
-    }
-
-    /// Open a recent folder again.
-    pub fn reopen_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if !path.is_dir() {
-            window.push_notification(format!("{} no longer exists.", path.display()), cx);
-            return;
-        }
-        self.open_chosen_folders(vec![path], window, cx);
-    }
-
-    /// The tabs that belong to `folder`: files in it and terminals started in
-    /// it, but not those of a folder open inside it.
-    fn tabs_in(&self, folder: &Path, cx: &App) -> Vec<PanelInfo> {
-        let open = self.folders(cx);
-        self.panels(cx)
-            .into_iter()
-            .filter(|info| {
-                let path = match &info.entity {
-                    PanelEntity::File(panel) => Some(panel.read(cx).path().clone()),
-                    PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.cwd.clone(),
-                    PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => None,
-                };
-                path.is_some_and(|path| folder_of(&path, &open).is_some_and(|of| of == folder))
-            })
-            .collect()
-    }
-
-    /// Close a folder. With tabs in it, first ask whether to close only the
-    /// folder (the default) or its tabs too.
-    pub fn close_folder(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if self.folder_prompt.is_some() {
-            return;
-        }
-        let tabs = self.tabs_in(folder, cx);
-        if tabs.is_empty() {
-            self.folders.update(cx, |folders, cx| folders.close(folder, cx));
-            return;
-        }
-        let message = format!("Close {}?", folder_name(folder));
-        let detail = match tabs.len() {
-            1 => "1 tab is open in it. Closing only the folder keeps it open.".to_string(),
-            n => format!("{n} tabs are open in it. Closing only the folder keeps them open."),
-        };
-        let answer = window.prompt(
-            PromptLevel::Info,
-            &message,
-            Some(&detail),
-            &["Close folder only", "Close folder and its tabs", "Cancel"],
-            cx,
-        );
-        let folder = folder.to_path_buf();
-        self.folder_prompt = Some(cx.spawn_in(window, async move |this, cx| {
-            let choice = answer.await.ok();
-            _ = this.update_in(cx, |this, window, cx| {
-                this.folder_prompt = None;
-                match choice {
-                    Some(0) => _ = this.folders.update(cx, |folders, cx| folders.close(&folder, cx)),
-                    Some(1) => this.close_folder_and_tabs(folder, window, cx),
-                    _ => {}
-                }
-            });
-        }));
-    }
-
-    /// Close a folder's tabs, then the folder. Unsaved documents and running
-    /// agents among them are named in a warning first.
-    fn close_folder_and_tabs(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let tabs = self.tabs_in(&folder, cx);
-        let folders = self.folders(cx);
-        let mut losses = Vec::new();
-        for info in &tabs {
-            match &info.entity {
-                PanelEntity::File(panel) if panel.read(cx).document().read(cx).is_dirty() => {
-                    let path = display_path(panel.read(cx).path(), &folders);
-                    losses.push(format!("Unsaved changes to {path} are discarded."));
-                }
-                PanelEntity::Terminal(panel) if is_running_agent(panel.read(cx).session().read(cx)) => {
-                    losses.push(format!("The agent in {} is stopped.", info.label));
-                }
-                _ => {}
-            }
-        }
-        if losses.is_empty() {
-            self.close_tabs_and_folder(&folder, window, cx);
-            return;
-        }
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Close the tabs in {}?", folder_name(&folder)),
-            Some(&losses.join("\n")),
-            &["Discard and Close", "Cancel"],
-            cx,
-        );
-        self.folder_prompt = Some(cx.spawn_in(window, async move |this, cx| {
-            let close = answer.await == Ok(0);
-            _ = this.update_in(cx, |this, window, cx| {
-                this.folder_prompt = None;
-                if close {
-                    this.close_tabs_and_folder(&folder, window, cx);
-                }
-            });
-        }));
-    }
-
-    /// Close the tabs in `folder` without asking: files are discarded and
-    /// sessions stopped. Then close the folder.
-    fn close_tabs_and_folder(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        for info in self.tabs_in(folder, cx) {
-            self.dock_area.update(cx, |area, cx| match &info.entity {
-                PanelEntity::Terminal(panel) => area.remove_panel(panel.clone(), window, cx),
-                PanelEntity::File(panel) => area.remove_panel(panel.clone(), window, cx),
-                PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => {}
-            });
-            match &info.entity {
-                PanelEntity::File(panel) => {
-                    let path = panel.read(cx).path().clone();
-                    crate::documents::Documents::global(cx).update(cx, |documents, cx| _ = documents.close(&path, cx));
-                }
-                PanelEntity::Terminal(panel) => {
-                    let id = panel.read(cx).session().read(cx).id;
-                    Sessions::close(id, cx);
-                }
-                PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => {}
-            }
-        }
-        self.folders.update(cx, |folders, cx| folders.close(folder, cx));
-        cx.notify();
     }
 
     fn on_save_layout(&mut self, _: &SaveLayout, window: &mut Window, cx: &mut Context<Self>) {
@@ -1598,14 +1713,15 @@ fn existing_dirs(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-fn folder_name(folder: &Path) -> String {
-    folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string())
-}
-
 /// An agent session counts as running if it was started from an agent
 /// profile and has not exited.
 pub(super) fn is_running_agent(session: &TerminalSession) -> bool {
-    session.is_alive() && session.spec.profile.as_ref().is_some_and(|profile| profile.profile.agent)
+    session.is_alive() && is_agent(&session.spec)
+}
+
+/// Whether the session runs an agent: its profile says so.
+pub fn is_agent(spec: &ShellSpec) -> bool {
+    spec.profile.as_ref().is_some_and(|profile| profile.profile.agent)
 }
 
 fn first_tab_group(node: &PaneNode) -> Option<NodeId> {
@@ -1648,6 +1764,9 @@ impl Render for Workspace {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_open_file))
+            .on_action(cx.listener(Self::on_new_project))
+            .on_action(cx.listener(Self::on_show_session))
+            .on_action(cx.listener(Self::on_remove_project))
             .on_action(cx.listener(Self::on_open_picker))
             .on_action(cx.listener(Self::on_toggle_utilities))
             .on_action(cx.listener(Self::on_toggle_explorer))
@@ -1655,8 +1774,6 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_new_session))
             .on_action(cx.listener(Self::on_edit_profiles))
-            .on_action(cx.listener(Self::on_open_folder))
-            .on_action(cx.listener(Self::on_close_folder))
             .on_action(cx.listener(Self::on_save_layout))
             .on_action(cx.listener(Self::on_reset_layout))
             .on_action(cx.listener(Self::on_reload_settings))

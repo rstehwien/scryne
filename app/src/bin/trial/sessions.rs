@@ -8,7 +8,7 @@ use gpui_kit::component::dock::NodeId;
 use gpui_kit::*;
 use scryne::{
     config::Config,
-    panels::{ExplorerPanel, FilePanel, TerminalPanel},
+    panels::{FilePanel, PanelKind, ProjectsPanel, TerminalPanel},
     picker::PickerTarget,
     sessions::identity::{IconSource, color},
     workspace::{MoveTarget, PanelEntity, area_name},
@@ -53,20 +53,22 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     let highlighted = |t: &mut Trial| t.app(|_, cx| picker.read(cx).highlighted(cx));
     let mut started: Vec<String> = Vec::new();
 
-    // The default directory comes from the Explorer's selection.
+    // With the Projects panel focused, the default directory is its
+    // selection (spec R4.2).
     let selected = t.root.join("docs");
     let explorer = t.panels().into_iter().find_map(|info| match info.entity {
         PanelEntity::Explorer(explorer) => Some(explorer),
         _ => None,
     });
     let selected_ok = match &explorer {
-        Some(explorer) => t.app(|_, cx| explorer.update(cx, |e: &mut ExplorerPanel, cx| e.select_path(&selected, cx))),
+        Some(explorer) => t.app(|_, cx| explorer.update(cx, |e: &mut ProjectsPanel, cx| e.select_path(&selected, cx))),
         None => false,
     };
 
     // Ctrl+Shift+N: the profiles in file order, then Edit profiles….
     let agent = t.shared.agent_key.clone();
-    t.focus_key(&agent);
+    let projects_key = t.panels().into_iter().find(|info| info.kind == PanelKind::Explorer).map(|info| info.key.to_string());
+    t.focus_key(projects_key.as_deref().unwrap_or_default());
     t.key("ctrl-shift-n")?;
     t.settle(200);
     let first_step = step(t);
@@ -132,7 +134,7 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     t.check(
         "sessions.new-session-directory",
         AREA,
-        "Choosing a profile asks for a directory with the Explorer's selection first and highlighted; Enter starts the agent there in Main, and a typed directory (with a space) works too",
+        "Choosing a profile, with the Projects panel focused, asks for a directory with its selection first and highlighted; Enter starts the agent there in Main, and a typed directory (with a space) works too",
         Some(
             selected_ok
                 && second_step == Some(Some("alpha".into()))

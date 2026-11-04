@@ -89,6 +89,9 @@ pub struct ShellSpec {
     /// When the session was last focused, as a count shared by all
     /// sessions (see [`Sessions::next_focus`]); 0 if never.
     pub last_focused: u64,
+    /// The project the session belongs to (see
+    /// [`crate::workspace::projects`]); `None` until it joins one.
+    pub project: Option<u64>,
 }
 
 impl Default for ShellSpec {
@@ -106,6 +109,7 @@ impl Default for ShellSpec {
             agent_session: None,
             command: None,
             last_focused: 0,
+            project: None,
         }
     }
 }
@@ -129,6 +133,7 @@ impl ShellSpec {
             "profile": self.profile,
             "agent_session": self.agent_session,
             "last_focused": self.last_focused,
+            "project": self.project,
         })
     }
 
@@ -152,6 +157,7 @@ impl ShellSpec {
             profile: field(info, "profile"),
             agent_session: field(info, "agent_session"),
             last_focused: field(info, "last_focused").unwrap_or_default(),
+            project: field(info, "project"),
             ..Self::default()
         };
         if let Some(id) = field(info, "session_id") {
@@ -911,7 +917,10 @@ impl Sessions {
                 _theme: theme,
             }
         });
-        Self::global(cx).update(cx, |s, _| s.sessions.insert(id, session.clone()));
+        Self::global(cx).update(cx, |s, cx| {
+            s.sessions.insert(id, session.clone());
+            cx.notify();
+        });
         Ok(session)
     }
 
@@ -958,7 +967,10 @@ impl Sessions {
     /// Stop a session's process and forget it. Panels still holding the
     /// entity keep showing its final output.
     pub fn close(id: u64, cx: &mut App) {
-        let removed = Self::global(cx).update(cx, |s, _| s.sessions.remove(&id));
+        let removed = Self::global(cx).update(cx, |s, cx| {
+            cx.notify();
+            s.sessions.remove(&id)
+        });
         if let Some(session) = removed {
             session.update(cx, |s, _| s.shutdown());
             let key = key_for(id);

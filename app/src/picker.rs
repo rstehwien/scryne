@@ -35,7 +35,7 @@ use crate::{
         TerminalSession,
         identity,
     },
-    workspace::{PanelEntity, PanelInfo, Workspace, area_name},
+    workspace::{PanelInfo, Workspace, area_name},
 };
 
 pub fn init(_cx: &mut App) {}
@@ -52,10 +52,6 @@ pub enum PickerTarget {
     Reattach(u64),
     /// Run a workspace command.
     Command(PickerCommand),
-    /// Close this workspace folder.
-    CloseFolder(PathBuf),
-    /// Open this recently closed folder again.
-    ReopenFolder(PathBuf),
     /// New session: go on to the directory step with this profile.
     Profile(String),
     /// New session: open `settings.jsonc`.
@@ -78,13 +74,15 @@ enum Mode {
 /// A workspace command the picker lists after the panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerCommand {
-    OpenFolder,
+    NewProject,
+    /// Add folders to the project a new session would join (spec R4.1).
+    AddFolder,
     ReloadSettings,
     ResetLayout,
 }
 
 impl PickerCommand {
-    pub const ALL: [Self; 3] = [Self::OpenFolder, Self::ReloadSettings, Self::ResetLayout];
+    pub const ALL: [Self; 4] = [Self::NewProject, Self::AddFolder, Self::ReloadSettings, Self::ResetLayout];
 }
 
 /// One row of the picker.
@@ -119,6 +117,8 @@ pub struct Picker {
     mode: Mode,
     /// The directory step's default, which relative typed paths start from.
     default_dir: Option<PathBuf>,
+    /// The project New session's session joins, by name (`None`: a new one).
+    project: Option<SharedString>,
 }
 
 impl Picker {
@@ -134,6 +134,7 @@ impl Picker {
             escape: None,
             mode: Mode::Panels,
             default_dir: None,
+            project: None,
         }
     }
 
@@ -181,25 +182,22 @@ impl Picker {
                 workspace.focus_key(&key, window, cx);
             }
             PickerTarget::OpenPath(path) => {
-                workspace.open_file(path, window, cx);
+                workspace.open_any_file(path, window, cx);
             }
             PickerTarget::Reattach(id) => {
                 workspace.reattach_session(id, window, cx);
+            }
+            PickerTarget::Command(PickerCommand::NewProject) => {
+                workspace.open_new_project(window, cx);
+            }
+            PickerTarget::Command(PickerCommand::AddFolder) => {
+                workspace.add_folder_dialog(window, cx);
             }
             PickerTarget::Command(PickerCommand::ReloadSettings) => {
                 workspace.reload_settings(window, cx);
             }
             PickerTarget::Command(PickerCommand::ResetLayout) => {
                 workspace.reset_layout(window, cx);
-            }
-            PickerTarget::Command(PickerCommand::OpenFolder) => {
-                workspace.open_folder_dialog(window, cx);
-            }
-            PickerTarget::CloseFolder(path) => {
-                workspace.close_folder(&path, window, cx);
-            }
-            PickerTarget::ReopenFolder(path) => {
-                workspace.reopen_folder(path, window, cx);
             }
             PickerTarget::EditProfiles => {
                 workspace.edit_profiles(window, cx);
@@ -220,23 +218,19 @@ impl Picker {
     }
 
     /// Show the picker over `panels`, plus `detached` sessions that no panel
-    /// shows, then the commands: one to close each of `folders`, and one to
-    /// reopen each of `recent`. Called by the workspace.
+    /// shows, then the commands. `folders` (every project's items) make
+    /// paths relative. Called by the workspace.
     pub fn open(
         &mut self,
         panels: Vec<PanelInfo>,
         detached: Vec<Entity<TerminalSession>>,
         folders: Vec<PathBuf>,
-        recent: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.open_paths = panels
             .iter()
-            .filter_map(|info| match &info.entity {
-                PanelEntity::File(panel) => Some(panel.read(cx).path().clone()),
-                _ => None,
-            })
+            .filter_map(|info| info.entity.file_path(cx))
             .collect();
         self.all = panels.iter().map(|info| panel_entry(info, &folders)).collect();
         let attention = Attention::global(cx);
@@ -258,8 +252,6 @@ impl Picker {
             }
         }));
         self.all.extend(PickerCommand::ALL.map(command_entry));
-        self.all.extend(folders.iter().map(|folder| folder_entry(PickerTarget::CloseFolder(folder.clone()))));
-        self.all.extend(recent.iter().map(|folder| folder_entry(PickerTarget::ReopenFolder(folder.clone()))));
         self.folders = folders;
         self.mode = Mode::Panels;
         self.default_dir = None;
@@ -319,6 +311,12 @@ impl Picker {
 
     /// Which New session step is showing, if any: `Some(None)` for the
     /// profiles, `Some(Some(profile))` for the directory.
+    /// The project New session names, while it is open.
+    pub fn new_session_project(&self) -> Option<&str> {
+        self.new_session_step()?;
+        self.project.as_deref()
+    }
+
     pub fn new_session_step(&self) -> Option<Option<&str>> {
         match &self.mode {
             Mode::Panels => None,
@@ -382,9 +380,17 @@ impl Picker {
     }
 
     /// New session, first step: the profiles in file order, then Edit
-    /// profiles….
-    pub fn open_new_session(&mut self, profiles: &IndexMap<String, Profile>, window: &mut Window, cx: &mut Context<Self>) {
+    /// profiles…. Both steps name `project`, the one the session joins
+    /// (`None`: a new one).
+    pub fn open_new_session(
+        &mut self,
+        profiles: &IndexMap<String, Profile>,
+        project: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.mode = Mode::Profiles;
+        self.project = project;
         self.open_paths.clear();
         self.default_dir = None;
         self.all = profiles.iter().map(|(name, profile)| profile_entry(name, profile)).collect();
@@ -431,6 +437,18 @@ impl Picker {
     /// The highlighted row of [`Self::entries`], which Enter chooses.
     pub fn highlighted(&self, cx: &App) -> Option<usize> {
         self.state.read(cx).selected_index().map(|index| index.row)
+    }
+
+    fn placeholder(&self) -> SharedString {
+        let project = match &self.project {
+            Some(name) => format!("in {name}"),
+            None => "in a new project".to_string(),
+        };
+        match self.mode {
+            Mode::Panels => "Go to a panel, run a command, or type a path to open…".into(),
+            Mode::Profiles => format!("New session {project}: choose a profile…").into(),
+            Mode::Directory(_) => format!("Start {project} in: choose or type a directory…").into(),
+        }
     }
 
     fn item(entry: &PickerEntry) -> CommandItem {
@@ -491,7 +509,8 @@ fn directory_entry(dir: PathBuf, area: &'static str) -> PickerEntry {
 
 fn command_entry(command: PickerCommand) -> PickerEntry {
     let (label, detail) = match command {
-        PickerCommand::OpenFolder => ("Open folder…", "add folders to the workspace"),
+        PickerCommand::NewProject => ("New project…", "a name, its folders or files, and a first session"),
+        PickerCommand::AddFolder => ("Add folder…", "to the project a new session would join"),
         PickerCommand::ReloadSettings => ("Reload settings", "read settings.jsonc again"),
         PickerCommand::ResetLayout => ("Reset layout", "discard the saved layout"),
     };
@@ -501,30 +520,6 @@ fn command_entry(command: PickerCommand) -> PickerEntry {
         label: label.into(),
         detail: detail.into(),
         area: "Command".into(),
-        attention: None,
-        hidden: false,
-        glyph: None,
-    }
-}
-
-/// "Close folder <name>" for an open folder, or the name of a recent one.
-fn folder_entry(target: PickerTarget) -> PickerEntry {
-    let (path, area) = match &target {
-        PickerTarget::CloseFolder(path) => (path, "Folder"),
-        PickerTarget::ReopenFolder(path) => (path, "Recent"),
-        _ => unreachable!("not a folder target"),
-    };
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let label = match &target {
-        PickerTarget::CloseFolder(_) => format!("Close folder {name}"),
-        _ => name,
-    };
-    PickerEntry {
-        label: label.into(),
-        detail: path.display().to_string().into(),
-        target,
-        kind: None,
-        area: area.into(),
         attention: None,
         hidden: false,
         glyph: None,
@@ -591,8 +586,8 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let icon = match (&entry.target, entry.kind) {
         (PickerTarget::OpenPath(_), _) => IconName::Plus,
-        (PickerTarget::Command(PickerCommand::OpenFolder) | PickerTarget::ReopenFolder(_), _) => IconName::FolderOpen,
-        (PickerTarget::CloseFolder(_), _) => IconName::Folder,
+        (PickerTarget::Command(PickerCommand::NewProject), _) => IconName::Plus,
+        (PickerTarget::Command(PickerCommand::AddFolder), _) => IconName::FolderOpen,
         (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
         (PickerTarget::EditProfiles, _) => IconName::Settings,
@@ -692,11 +687,7 @@ impl Render for Picker {
                 .bordered(false)
                 .filterable(false)
                 .rounded(cx.theme().radius_lg)
-                .placeholder(match self.mode {
-                    Mode::Panels => "Go to a panel, run a command, or type a path to open…",
-                    Mode::Profiles => "New session: choose a profile…",
-                    Mode::Directory(_) => "Start in: choose or type a directory…",
-                })
+                .placeholder(self.placeholder())
                 .min_h(px(120.))
                 .max_h(px(440.))
                 .items(self.entries.iter().map(Self::item))
@@ -738,9 +729,7 @@ impl Render for Picker {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, folder_entry, rank};
+    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, rank};
     use crate::panels::PanelKind;
 
     fn panel(label: &str) -> PickerEntry {
@@ -768,24 +757,19 @@ mod tests {
 
     #[test]
     fn commands_follow_the_panels() {
-        assert_eq!(labels(&all(), ""), ["agent", "shell", "logs", "Open folder…", "Reload settings", "Reset layout"]);
-    }
-
-    #[test]
-    fn folders_are_closed_and_reopened_by_name() {
-        let mut all = all();
-        all.push(folder_entry(PickerTarget::CloseFolder(PathBuf::from("/w/alpha"))));
-        all.push(folder_entry(PickerTarget::ReopenFolder(PathBuf::from("/w/beta"))));
-        assert_eq!(labels(&all, "close alpha"), ["Close folder alpha"]);
-        assert_eq!(labels(&all, "recent beta"), ["beta"]);
-        assert_eq!(labels(&all, "open folder")[0], "Open folder…");
+        assert_eq!(
+            labels(&all(), ""),
+            ["agent", "shell", "logs", "New project…", "Add folder…", "Reload settings", "Reset layout"]
+        );
     }
 
     #[test]
     fn commands_are_found_by_name() {
         assert_eq!(labels(&all(), "reload")[0], "Reload settings");
         assert_eq!(labels(&all(), "reset lay")[0], "Reset layout");
-        assert_eq!(labels(&all(), "command"), ["Open folder…", "Reload settings", "Reset layout"]);
+        assert_eq!(labels(&all(), "new proj")[0], "New project…");
+        assert_eq!(labels(&all(), "add fold")[0], "Add folder…");
+        assert_eq!(labels(&all(), "command"), ["New project…", "Add folder…", "Reload settings", "Reset layout"]);
     }
 
     #[test]

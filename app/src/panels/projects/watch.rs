@@ -34,7 +34,19 @@ impl DirWatcher {
         Ok((Self { watcher, watched: HashSet::new() }, rx))
     }
 
-    pub fn watch(&mut self, dir: &Path) {
+    /// Watch exactly `wanted`: each directory once, however many places
+    /// list it.
+    pub fn sync(&mut self, wanted: &HashSet<PathBuf>) {
+        let stale: Vec<PathBuf> = self.watched.difference(wanted).cloned().collect();
+        for dir in stale {
+            self.unwatch(&dir);
+        }
+        for dir in wanted {
+            self.watch(dir);
+        }
+    }
+
+    fn watch(&mut self, dir: &Path) {
         if self.watched.contains(dir) {
             return;
         }
@@ -46,7 +58,7 @@ impl DirWatcher {
         }
     }
 
-    pub fn unwatch(&mut self, dir: &Path) {
+    fn unwatch(&mut self, dir: &Path) {
         if self.watched.remove(dir) {
             // Fails harmlessly when the directory is already gone.
             let _ = self.watcher.unwatch(dir);

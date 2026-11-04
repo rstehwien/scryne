@@ -3,7 +3,7 @@
 # bundle with its own CFBundleIdentifier. Notifications need a bundle, and
 # starting from the Dock needs one too.
 #
-# Usage: scripts/bundle-mac.sh            (from app/ or anywhere)
+# Usage: scripts/mac-bundle.sh            (from app/ or anywhere)
 # Prints the bundle's path on success.
 set -euo pipefail
 
@@ -14,13 +14,13 @@ app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$app_dir"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
-    echo "bundle-mac.sh: builds only on macOS (this is $(uname -s))" >&2
+    echo "mac-bundle.sh: builds only on macOS (this is $(uname -s))" >&2
     exit 1
 fi
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 if [[ -z "$version" ]]; then
-    echo "bundle-mac.sh: no package version in Cargo.toml" >&2
+    echo "mac-bundle.sh: no package version in Cargo.toml" >&2
     exit 1
 fi
 cargo build --release --bin scryne
@@ -60,7 +60,7 @@ PLIST
 
 # An ad-hoc signature: Apple Silicon runs only signed code, and a stable
 # signature may help macOS keep permissions between builds [unverified].
-codesign --force --sign - "$bundle" >/dev/null || echo "bundle-mac.sh: codesign failed (above); the bundle is unsigned" >&2
+codesign --force --sign - "$bundle" >/dev/null || echo "mac-bundle.sh: codesign failed (above); the bundle is unsigned" >&2
 
 case "$bundle" in
     /*) echo "$bundle" ;;

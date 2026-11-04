@@ -10,7 +10,7 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::*;
 use scryne::{
     fixture,
-    panels::{ExplorerPanel, PanelKind},
+    panels::{PanelKind, ProjectsPanel, projects::model::RowKey},
     workspace::PanelEntity,
 };
 use serde_json::json;
@@ -21,7 +21,7 @@ const AREA: &str = "tree";
 /// Explorer row height (`ROW_HEIGHT` in the panel).
 const ROW_PX: f32 = 24.;
 
-fn explorer(t: &mut Trial) -> anyhow::Result<(String, Entity<ExplorerPanel>)> {
+fn explorer(t: &mut Trial) -> anyhow::Result<(String, Entity<ProjectsPanel>)> {
     let info = t.panels().into_iter().find(|p| p.kind == PanelKind::Explorer).context("explorer panel")?;
     match info.entity {
         PanelEntity::Explorer(e) => Ok((info.key.to_string(), e)),
@@ -29,11 +29,11 @@ fn explorer(t: &mut Trial) -> anyhow::Result<(String, Entity<ExplorerPanel>)> {
     }
 }
 
-fn read<R>(t: &mut Trial, e: &Entity<ExplorerPanel>, f: impl FnOnce(&ExplorerPanel) -> R) -> R {
+fn read<R>(t: &mut Trial, e: &Entity<ProjectsPanel>, f: impl FnOnce(&ProjectsPanel) -> R) -> R {
     t.h.cx.read_entity(e, |e, _| f(e))
 }
 
-fn idle(t: &mut Trial, e: &Entity<ExplorerPanel>, max: Duration) -> Option<Duration> {
+fn idle(t: &mut Trial, e: &Entity<ProjectsPanel>, max: Duration) -> Option<Duration> {
     let e = e.clone();
     t.wait_until(max, move |t| !t.h.cx.read_entity(&e, |e, _| e.is_loading()))
 }
@@ -44,13 +44,24 @@ pub fn startup(t: &mut Trial) -> anyhow::Result<()> {
     let idle_ms = idle(t, &e, Duration::from_secs(5));
     let listings = read(t, &e, |e| e.listing_count());
     let rows = read(t, &e, |e| e.visible_row_count());
+    let watched = read(t, &e, |e| e.watched_count());
+    let (dirs, git_dirs) = read(t, &e, |e| e.watch_needs());
+    let header_rows = read(t, &e, |e| e.project_rows().len() + e.session_rows().len());
+    t.check(
+        "tree.watch-count",
+        AREA,
+        "The explorer watches each listed directory once, plus one Git directory per tracked repository",
+        Some(watched == dirs + git_dirs && dirs >= 1),
+        json!({"watched": watched, "listed_dirs": dirs, "git_dirs": git_dirs}),
+    );
     t.check(
         "tree.startup",
         AREA,
         "First display lists only the fixture folder (1 listing), not the 200 repos",
-        // The folder's own row, then its repos, `docs` and the fixture marker.
-        Some(listings == 1 && rows == fixture::REPO_COUNT + 3),
-        json!({"listings": listings, "rows": rows, "idle_ms": ms_opt(idle_ms)}),
+        // The project's row and its sessions, then the folder's own row, its
+        // repos, `docs` and the fixture marker.
+        Some(listings == 1 && rows == header_rows + fixture::REPO_COUNT + 3),
+        json!({"listings": listings, "rows": rows, "project_and_session_rows": header_rows, "idle_ms": ms_opt(idle_ms)}),
     );
     Ok(())
 }
@@ -98,7 +109,7 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
             "visible_items": rows, "items_before_expand": rows_small,
             "rendered_row_count": rendered, "bound_rows": bound,
             "frame_ms_202_items": frame_small, "frame_ms_5216_items": frame_big,
-            "note": "rendered_row_count is ExplorerPanel::last_rendered_rows (the range uniform_list last asked the panel to build); frame times are wall time of refresh+draw+capture of the whole window",
+            "note": "rendered_row_count is ProjectsPanel::last_rendered_rows (the range uniform_list last asked the panel to build); frame times are wall time of refresh+draw+capture of the whole window",
         }),
     );
 
@@ -175,13 +186,20 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
         shot,
     );
 
-    // --- Keyboard: Home, Down, Down, Down, Right.
+    // --- Keyboard: Home, Down to the folder and three more, Right.
     t.focus_key(&ekey);
     let before = read(t, &e, |e| e.listing_count());
-    for k in ["home", "down", "down", "down", "right"] {
-        t.key(k)?;
+    t.key("home")?;
+    t.settle(20);
+    let home = read(t, &e, |e| e.selected_key().cloned());
+    let first_project = read(t, &e, |e| e.project_rows().first().copied());
+    let root_row = read(t, &e, |e| e.first_row_showing(&root)).unwrap_or(0);
+    for _ in 0..root_row + 3 {
+        t.key("down")?;
         t.settle(20);
     }
+    t.key("right")?;
+    t.settle(20);
     idle(t, &e, Duration::from_secs(2));
     let sel = read(t, &e, |e| e.selected_path().map(Path::to_path_buf));
     let repo2 = root.join("repo-002");
@@ -191,9 +209,10 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
     t.check(
         "tree.keyboard",
         AREA,
-        "Home, Down, Down, Down, Right: selection on repo-002, expanded (rows here start the fixture folder, docs/, repo-001, repo-002)",
-        Some(sel.as_deref() == Some(repo2.as_path()) && expanded),
-        json!({"selected": sel.map(|p| rel(&root, &p)), "expanded": expanded, "listings": listed, "first_row": first_row}),
+        "Home selects the project's row; Down past its sessions to the fixture folder and three more (docs/, repo-001, repo-002), then Right: selection on repo-002, expanded",
+        Some(home.is_some() && home == first_project.map(RowKey::Project) && sel.as_deref() == Some(repo2.as_path()) && expanded),
+        json!({"home": format!("{home:?}"), "downs": root_row + 3, "selected": sel.map(|p| rel(&root, &p)), "expanded": expanded,
+               "listings": listed, "first_row": first_row}),
     );
 
     // --- Enter on a file that is already open focuses its panel.
@@ -241,7 +260,7 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn wait_path(t: &mut Trial, e: &Entity<ExplorerPanel>, p: &Path, present: bool) -> Option<Duration> {
+fn wait_path(t: &mut Trial, e: &Entity<ProjectsPanel>, p: &Path, present: bool) -> Option<Duration> {
     let p: PathBuf = p.to_path_buf();
     let e = e.clone();
     t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&e, |e, _| e.visible_paths().contains(&p) == present))

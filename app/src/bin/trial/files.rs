@@ -4,7 +4,11 @@
 use std::{path::Path, process::Command, time::{Duration, Instant}};
 
 use gpui_kit::*;
-use scryne::panels::{FilePanel, file::FileMode};
+use anyhow::Context as _;
+use scryne::{
+    panels::{FilePanel, PanelKind, file::FileMode},
+    workspace::PanelEntity,
+};
 use serde_json::json;
 
 use crate::harness::*;
@@ -160,6 +164,112 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
     if let Err(e) = unseen_change_then_saved(t) {
         t.check("files.save-unseen-change", AREA, "External write, then save", Some(false), json!({"error": format!("{e:#}")}));
     }
+    if let Err(e) = image(t) {
+        t.check("files.image", AREA, "An image opens in an image tab", Some(false), json!({"error": format!("{e:#}")}));
+    }
+    Ok(())
+}
+
+/// A PNG opens in an image tab that draws it, opening it again focuses that
+/// tab, a layout reload brings it back, and a rewrite on disk shows when
+/// the tab is shown again.
+fn image(t: &mut Trial) -> anyhow::Result<()> {
+    let path = t.root.join("docs/red.png");
+    let write = |rgb: [u8; 3]| image::RgbImage::from_pixel(96, 96, image::Rgb(rgb)).save(&path);
+    write([230, 20, 20])?;
+    let agent = t.shared.agent_key.clone();
+    t.focus_key(&agent);
+    let files_before = t.file_count();
+    let opened = t.with_ws(|ws, window, cx| ws.open_any_file(&path, window, cx)).context("open the PNG")?;
+    let PanelEntity::Image(panel) = opened else {
+        anyhow::bail!("the PNG opened as {opened:?}");
+    };
+    t.settle(400);
+    let key = format!("file:{}", path.canonicalize()?.display());
+    let info = t.panel(&key);
+    let kind_is_file = info.as_ref().is_some_and(|i| i.kind == PanelKind::File);
+    let focused = t.focused_key().as_deref() == Some(key.as_str());
+    // The red pixels' count and box (left, top, right, bottom) as fractions
+    // of the window.
+    let red = |t: &mut Trial| -> anyhow::Result<(usize, [f32; 4])> {
+        let w = t.w;
+        let shot = t.h.cx.capture_screenshot(w)?;
+        let (mut count, mut b) = (0, [u32::MAX, u32::MAX, 0, 0]);
+        for (x, y, p) in shot.enumerate_pixels() {
+            if p[0] > 200 && p[1] < 60 && p[2] < 60 {
+                count += 1;
+                b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+            }
+        }
+        let (sw, sh) = (shot.width() as f32, shot.height() as f32);
+        Ok((count, [b[0] as f32 / sw, b[1] as f32 / sh, b[2] as f32 / sw, b[3] as f32 / sh]))
+    };
+    let (red_pixels, red_box) = red(t)?;
+    // Square (not clipped) and centred in the main area, above its footer
+    // and the bottom area (which starts about two thirds down).
+    let (box_w, box_h) = ((red_box[2] - red_box[0]) * WINDOW.0, (red_box[3] - red_box[1]) * WINDOW.1);
+    let placed = (box_w - box_h).abs() < 3. && (red_box[1] + red_box[3]) / 2. < 0.5;
+    let shot = t.shot("files-image");
+
+    // Wider than the area: scaled down whole, keeping its shape.
+    let wide = t.root.join("docs/wide.png");
+    image::RgbImage::from_pixel(4000, 400, image::Rgb([230, 20, 20])).save(&wide)?;
+    let wide_panel = t.with_ws(|ws, window, cx| ws.open_any_file(&wide, window, cx)).context("open the wide PNG")?;
+    t.settle(400);
+    let (_, wide_box) = red(t)?;
+    let ratio = (wide_box[2] - wide_box[0]) * WINDOW.0 / ((wide_box[3] - wide_box[1]) * WINDOW.1);
+    let wide_fits = (ratio - 10.).abs() < 0.3 && wide_box[0] > 0.2 && wide_box[2] < 1.;
+    if let PanelEntity::Image(wide_panel) = wide_panel {
+        let ws = t.ws.clone();
+        t.app(|window, cx| {
+            let area = ws.read(cx).dock_area().clone();
+            area.update(cx, |a, cx| a.remove_panel(wide_panel, window, cx));
+        });
+        t.settle(100);
+    }
+    std::fs::remove_file(&wide)?;
+
+    t.focus_key(&agent);
+    t.with_ws(|ws, window, cx| ws.open_any_file(&path, window, cx));
+    t.settle(100);
+    let one_tab = t.file_count() == files_before + 1 && t.focused_key().as_deref() == Some(key.as_str());
+
+    let json = t.read(|ws, cx| ws.layout_json(cx));
+    t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
+    t.settle(400);
+    let restored = matches!(t.panel(&key).map(|i| i.entity), Some(PanelEntity::Image(_)));
+
+    // Rewritten blue on disk: shown once its tab is shown again.
+    let panel = match t.panel(&key).map(|i| i.entity) {
+        Some(PanelEntity::Image(panel)) => panel,
+        _ => panel,
+    };
+    let before = t.h.cx.read_entity(&panel, |p, _| p.image().ok().map(|i| i.bytes().to_vec()));
+    std::thread::sleep(Duration::from_millis(20));
+    write([20, 20, 230])?;
+    t.focus_key(&agent);
+    t.focus_key(&key);
+    t.settle(400);
+    let after = t.h.cx.read_entity(&panel, |p, _| p.image().ok().map(|i| i.bytes().to_vec()));
+    let reloaded = before.is_some() && after.is_some() && before != after;
+    let (red_after, _) = red(t)?;
+
+    t.check_shot(
+        "files.image",
+        AREA,
+        "A PNG opens in a focused image tab (a file tab) that draws it whole, centred above its footer, and scales a wider one down to fit, keeping its shape; opening it again focuses that tab; a layout reload brings it back; a rewrite on disk shows when the tab is shown again",
+        Some(kind_is_file && focused && red_pixels > 1000 && placed && wide_fits && one_tab && restored && reloaded && red_after < red_pixels / 10),
+        json!({"kind_is_file": kind_is_file, "focused": focused, "red_pixels": red_pixels, "red_box": red_box, "placed": placed, "wide_box": wide_box, "wide_ratio": ratio, "wide_fits": wide_fits, "one_tab": one_tab,
+               "restored_after_reload": restored, "reloaded_after_rewrite": reloaded, "red_pixels_after_rewrite": red_after}),
+        shot,
+    );
+    let ws = t.ws.clone();
+    t.app(|window, cx| {
+        let area = ws.read(cx).dock_area().clone();
+        area.update(cx, |a, cx| a.remove_panel(panel, window, cx));
+    });
+    t.settle(100);
+    std::fs::remove_file(&path)?;
     Ok(())
 }
 

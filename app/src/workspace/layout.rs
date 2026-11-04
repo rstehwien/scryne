@@ -18,10 +18,11 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-use super::folders::WorkspaceFolders;
+use super::{projects::Projects, window_state::SavedWindow};
 use crate::{
     panels::{
-        EXPLORER_PANEL, ExplorerPanel, FILE_PANEL, FilePanel, INBOX_PANEL, InboxPanel, TERMINAL_PANEL, TerminalPanel,
+        EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL, InboxPanel,
+        TERMINAL_PANEL, TerminalPanel,
     },
     sessions::{Sessions, ShellSpec},
 };
@@ -35,16 +36,20 @@ pub fn default_layout_path() -> PathBuf {
     crate::paths::layout_file()
 }
 
-/// What is written to disk: the Kit dock state and the file's version. The
-/// folders are in `workspace.json`, so the layout belongs to no folder.
+/// What is written to disk: the Kit dock state, the window and the file's
+/// version. The folders are in `workspace.json`, so the layout belongs to no
+/// folder.
 #[derive(Serialize, Deserialize)]
 struct LayoutFile {
     version: usize,
     dock: DockAreaState,
+    /// Read before the window opens (see [`super::window_state::read`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<SavedWindow>,
 }
 
-pub(super) fn to_json(dock: &DockAreaState) -> String {
-    let file = LayoutFile { version: LAYOUT_VERSION, dock: dock.clone() };
+pub(super) fn to_json(dock: &DockAreaState, window: Option<SavedWindow>) -> String {
+    let file = LayoutFile { version: LAYOUT_VERSION, dock: dock.clone(), window };
     serde_json::to_string_pretty(&file).unwrap_or_else(|err| {
         eprintln!("scryne: cannot serialize the layout: {err}");
         String::new()
@@ -69,10 +74,10 @@ pub(super) fn tabs(panels: impl IntoIterator<Item = Arc<dyn BasePanelView>>, cx:
         .fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
 }
 
-/// Where a session starts when nothing says otherwise: the first workspace
+/// Where a session starts when nothing says otherwise: the first project
 /// folder that still exists, else the home directory.
 pub fn start_dir(cx: &App) -> PathBuf {
-    WorkspaceFolders::current(cx).into_iter().find(|folder| folder.is_dir()).unwrap_or_else(crate::paths::home)
+    Projects::paths(cx).into_iter().find(|folder| folder.is_dir()).unwrap_or_else(crate::paths::home)
 }
 
 /// Where a terminal saved in `cwd` restores: there, or the start
@@ -96,7 +101,7 @@ pub(super) fn register_panels(cx: &mut App) {
     register_panel(cx, TERMINAL_PANEL, |context, window, cx| {
         let mut info = panel_json(&context);
         // A saved directory that no longer exists starts in the first
-        // workspace folder, so the bad path is not saved again.
+        // project folder, so the bad path is not saved again.
         let saved = info.get("cwd").and_then(|v| v.as_str()).map(str::to_string);
         if let Some(saved) = saved
             && let Some(object) = info.as_object_mut()
@@ -142,13 +147,23 @@ pub(super) fn register_panels(cx: &mut App) {
             }
         }
     });
+    register_panel(cx, IMAGE_PANEL, |context, window, cx| {
+        let info = panel_json(&context);
+        match ImagePanel::restore(&info, window, cx) {
+            Some(panel) => panel_handle(panel),
+            None => {
+                let path = info.get("path").and_then(|p| p.as_str()).unwrap_or("?");
+                unavailable(context.state(), format!("{path} could not be opened."), cx)
+            }
+        }
+    });
     register_panel(cx, INBOX_PANEL, |context, window, cx| match InboxPanel::restore(&panel_json(&context), window, cx) {
         Some(panel) => panel_handle(panel),
         None => unavailable(context.state(), "The Inbox could not be restored.".into(), cx),
     });
     register_panel(cx, EXPLORER_PANEL, |context, window, cx| {
         let info = panel_json(&context);
-        match ExplorerPanel::restore(&info, window, cx) {
+        match ProjectsPanel::restore(&info, window, cx) {
             Some(panel) => panel_handle(panel),
             None => unavailable(context.state(), "The explorer could not be restored.".into(), cx),
         }
@@ -241,9 +256,10 @@ mod tests {
                                              "resume": "agent --resume {agent_session}", "restore": "ask",
                                              "shift_enter": "\n", "watch": [{ "pattern": "y/n" }] } } }"#;
         let settings = config::parse(text, Path::new("settings.jsonc"), &|_| None).unwrap();
-        let spec = launch::spec_for("a", &settings.profiles["a"], "/w/repo".into());
+        let mut spec = launch::spec_for("a", &settings.profiles["a"], "/w/repo".into());
+        spec.project = Some(7);
 
-        let json = to_json(&dock_with(&spec));
+        let json = to_json(&dock_with(&spec), None);
         let restored = saved_spec(&from_json(&json).unwrap());
 
         assert_eq!(restored.session_id, spec.session_id);
@@ -252,13 +268,14 @@ mod tests {
         assert_eq!(restored.profile, spec.profile);
         assert_eq!(restored.cwd, spec.cwd);
         assert_eq!(restored.watch, spec.watch);
+        assert_eq!(restored.project, Some(7));
         // The typed command is not replayed by a restore.
         assert_eq!(restored.command, None);
     }
 
     #[test]
     fn a_layout_of_another_version_is_ignored() {
-        let json = to_json(&dock_with(&ShellSpec::default()));
+        let json = to_json(&dock_with(&ShellSpec::default()), None);
         assert!(from_json(&json).is_ok());
         assert!(!json.contains("\"root\""));
         let old = json.replacen(&format!("\"version\": {LAYOUT_VERSION}"), "\"version\": 1", 1);

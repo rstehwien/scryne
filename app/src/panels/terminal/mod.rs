@@ -34,6 +34,7 @@ use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
 use crate::attention::{Attention, AttentionKind};
 use crate::platform::{self, primary};
 use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch, restore};
+use crate::workspace::projects::Projects;
 use element::{GridLayout, TerminalElement};
 pub use palette::Palette as TerminalPalette;
 
@@ -547,7 +548,7 @@ impl Panel for TerminalPanel {
         let session = self.session.read(cx);
         let label = session.label();
         let suffix = label_suffix(&self.session, &label, cx);
-        let tooltip: SharedString = identity::tooltip(&session.spec).into();
+        let tooltip: SharedString = identity::tooltip(&session.spec, Projects::name(session.spec.project, cx).as_deref()).into();
         let tint = identity::tint(&session.spec);
         let icon = self.icon.svg(identity::icon(&session.spec));
         let muted = cx.theme().muted_foreground;

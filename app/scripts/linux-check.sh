@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# The owner's check on the Ubuntu machine: builds the release binary and its
+# desktop entry, runs the unit tests, backs up Scryne's state, launches the
+# app once, and prints what to try by hand. The headless trial covers what
+# needs no display; this is for what does. Paste back anything that fails.
+#
+# Usage: scripts/linux-check.sh
+set -euo pipefail
+
+app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$app_dir"
+
+step() { printf '\n== %s\n' "$*"; }
+
+# Two Scrynes would both write layout.json and workspace.json.
+if pgrep -x scryne >/dev/null; then
+    echo "linux-check.sh: Scryne is running; quit it (Ctrl+Q) first" >&2
+    exit 1
+fi
+
+step "System"
+if [[ -r /etc/os-release ]]; then
+    # shellcheck source=/dev/null
+    (. /etc/os-release && echo "$PRETTY_NAME")
+fi
+uname -sr
+echo "session: ${XDG_SESSION_TYPE:-unknown}, desktop: ${XDG_CURRENT_DESKTOP:-unknown}"
+rustc --version
+cargo --version
+
+step "Bundle"
+start=$SECONDS
+binary="$("$app_dir/scripts/linux-bundle.sh" --install | tail -n 1)"
+echo "built $binary in $((SECONDS - start)) s"
+
+step "Unit tests"
+tests_ok=1
+cargo test --lib || {
+    tests_ok=0
+    echo "UNIT TESTS FAILED: paste the output above" >&2
+}
+
+step "State"
+# This build migrates workspace.json to version 2, which older builds do not
+# read; keep a copy to go back to.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scryne"
+if [[ -d "$state" ]] && compgen -G "$state/*.json" >/dev/null; then
+    backup="$state/backup-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$backup"
+    cp "$state"/*.json "$backup/"
+    echo "backed up $state/*.json to $backup"
+else
+    echo "no state yet in $state (a first run)"
+fi
+
+step "Launch"
+# `gio launch` starts the desktop entry the way Activities does, except that
+# it keeps this terminal's environment; the checklist starts it from
+# Activities too. Not gtk-launch: on Ubuntu 26.04 its GTK 3 aborts on a
+# GNOME settings schema that no longer has the key it reads.
+entry="${binary%/*}/scryne.desktop"
+if ! { command -v gio >/dev/null && gio launch "$entry"; }; then
+    echo "linux-check.sh: gio launch failed; starting $binary directly" >&2
+    nohup "$binary" >/dev/null 2>&1 &
+fi
+echo "Scryne is starting. Quit it with Ctrl+Q when the checks below are done."
+
+cat <<'CHECKLIST'
+
+== By hand (note any that fail, and whether over remote desktop)
+In a terminal tab, Ctrl+K, Ctrl+B, Ctrl+W and Ctrl+Q go to the program; add
+Shift (Ctrl+Shift+K and so on) for Scryne's.
+
+Projects (spec 003)
+[ ] The Projects panel is where the Explorer was. Its header reads PROJECTS
+    with New project… (+), Collapse All and Refresh. A workspace.json from an
+    earlier build became one project named after its first folder, holding
+    those folders and the restored sessions.
+[ ] Each project row is expanded, with its sessions under it (agents first,
+    with their tab icons and labels), then its folders as file trees with Git
+    status. Clicking a session row focuses its tab; with the tab closed and
+    the session still running, the click opens the tab again.
+[ ] New project… : Add folders or files… shows the system picker, and
+    choosing a folder and a file lists both. Create stays disabled until
+    there is a name and an item or a profile. Create with claude chosen shows
+    the project, its items, and the Claude session under it, started in the
+    first folder. Escape makes nothing.
+[ ] A project row's right-click menu: New session… and New terminal start
+    in that project (the tab tooltip names it after the profile and
+    directory); Add folder… and Add file… add to it; Rename edits the name
+    in the row (Enter keeps it, Escape cancels, empty is refused). Remove
+    project is greyed out while one of its sessions runs.
+[ ] Add the same folder to two projects, and a subfolder of it to a third:
+    each shows it; a file saved in one shows its Git mark in all of them.
+[ ] An item row's right-click menu: Remove from project; its open files
+    and running terminals stay.
+[ ] Ctrl+K: New project… and Add folder… are offered; Open folder…, Close
+    folder and Open recent are gone. Ctrl+Shift+N names the project the
+    session will join.
+[ ] `scryne SOME_FOLDER` from a shell (with no Scryne running) selects
+    and reveals it in the first project holding it, or makes a project
+    named after it.
+[ ] Quit and relaunch: the projects, their names, items and order, each
+    session's project, and which projects and folders were open are back.
+    ~/.local/state/scryne/workspace.json says "version": 2.
+[ ] Resize the window, quit and relaunch: it opens at that size (GNOME
+    chooses where: Wayland lets no app place its window). Maximized comes
+    back maximized.
+[ ] A .png, .jpg or .svg opens in an image tab: shown whole, scaled down
+    to fit and never up, with its type and size below it.
+
+The desktop
+[ ] Start Scryne from Activities (type Scryne): the window opens, and the
+    dock shows it as Scryne, not as an unknown app. In a new terminal there,
+    `command -v claude` finds claude.
+[ ] Ctrl+K picker, Ctrl+B Projects panel, Ctrl+W close tab, Ctrl+Shift+T
+    terminal, Ctrl+Shift+N new session, Ctrl+` Utilities, Shift+Esc zoom,
+    from a file panel and (with Shift added) from a terminal.
+[ ] In a terminal: Ctrl+Shift+C copies a selection, Ctrl+Shift+V and
+    Shift+Insert paste, Ctrl+C interrupts, Shift+Enter starts a new line in
+    Claude. Middle-click pastes the primary selection, or note that it
+    does not.
+[ ] Typing fast, and holding a key: no doubled or repeated characters. Do
+    this at the machine and over remote desktop, and note which shows it.
+[ ] Resize the window and drag panel splits: no stale or torn drawing. Again
+    at the machine and over remote desktop.
+[ ] Ctrl+Q with a running agent lists it; relaunch resumes it.
+
+Not in this build yet: notifications (Phase 1a), an icon of Scryne's own.
+CHECKLIST
+
+if [[ $tests_ok != 1 ]]; then
+    echo "linux-check.sh: the unit tests failed (see above)" >&2
+    exit 1
+fi

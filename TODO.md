@@ -85,12 +85,74 @@ with [docs/handoff.md](docs/handoff.md); this list is what to pick up.
   project… could make a worktree in each Git repository it picks, so the
   project is the task. Question 16 has the open part. Search notes in
   `tmp/spec-driven-ADE.md` (untracked).
-- [ ] **SSH projects.** How a project on a remote machine could show its
-  files, agents, diffs and Git status as if local: a small Scryne agent on
-  the remote over SSH (the way Zed's remote development and VS Code
-  Remote-SSH work), or a mounted file system and remote shells. Orca's SSH
-  targets and Arbor's remote daemon are references
-  ([comparison](docs/comparison.md)). Not planned; research only.
+- [ ] **Remote Scryne: drive one machine's Scryne from another** (owner,
+  2026-11-03; future work, not planned). The owner works on the Ubuntu
+  machine over remote desktop from the personal and work Macs, and remote
+  desktop draws badly and sometimes repeats typed characters. The goal is that
+  Scryne on the Mac connects to the Scryne on the Ubuntu machine, and that
+  machine's projects show in the Projects list beside the local ones. They
+  work exactly as if local (files, sessions, agents, diffs, Git status) and
+  their sessions keep running there. They disappear from the list on
+  disconnect and come back on reconnect. SSH to a machine without a GUI should
+  work the same way. This points to a Scryne agent (a daemon) that owns
+  projects, sessions and file watching, with the window as a client of it.
+  Locally the window may be a client of a local agent too, so that local and
+  remote are one code path. The owner's framing (2026-11-03): a
+  **workspace** is a machine running the Scryne agent. The window connects to
+  one or more workspaces, the local one included, and each workspace's agent
+  manages its own projects. The window would then hold only its own layout.
+  Today "workspace" names the window (`Workspace`) and the projects file
+  (`workspace.json`), so taking the word for this means renaming those.
+  Decided by the owner (2026-11-03): the agent survives disconnects. Each
+  machine has one agent, and every window reconnects to it and resumes where
+  it was, the way `emacsclient` resumes a running `emacs --daemon`. Only the
+  machine going down loses the sessions. The agent is a separate process
+  locally too, so closing the window never closes sessions; it should feel
+  like `emacsclient`, not `emacs`. The first window starts the agent if none
+  is running. Stopping the agent is easy but deliberate: a command in the
+  window and on the command line, which says which sessions it will end.
+
+  The owner's machines, each one a workspace:
+
+  | Machine | Role | Drives |
+  | --- | --- | --- |
+  | Ubuntu desktop | most development | itself |
+  | Personal Mac mini | other things; reaches Ubuntu by remote desktop today | itself, Ubuntu |
+  | Work Mac laptop | work projects | itself, Ubuntu, work EC2 instances, its devbox container |
+  | Work EC2 instances | development work has talked about, headless | (driven from the work Mac) |
+  | devbox container on the work Mac | sandboxed development | (driven from the work Mac) |
+
+  A workspace's paths are its own. The window never assumes that a path in a
+  container or on another machine exists on its own machine. An agent inside
+  the devbox container would make that container's sessions start in its own
+  directories, which is the devbox follow-up below, solved in general.
+  Things to settle:
+  - the protocol: one protocol over any byte stream, with each transport only
+    opening the stream:
+
+    | Transport | For | Stream |
+    | --- | --- | --- |
+    | local | the window's own machine | a Unix socket (a named pipe on Windows) |
+    | Docker | the devbox container | `docker exec -i` into the container, the agent on stdin and stdout (Zed's dev containers run its server this way) |
+    | SSH | EC2 instances, the Ubuntu desktop from a Mac | `ssh host scryne-agent --stdio`, or a socket forwarded over SSH |
+
+    Also how a client authenticates beyond what SSH and Docker already give;
+    and how the agent binary gets onto a machine and is kept at the window's
+    version (Zed uploads its server on connect);
+  - containers: Zed reads the project's `.devcontainer/devcontainer.json`,
+    builds and starts the container with the devcontainer CLI, then runs its
+    server inside over `docker exec`. The work devbox already makes and runs
+    its container, so Scryne attaching to a running container comes first;
+    starting containers from `devcontainer.json` can wait;
+  - what moves into the agent (the `Sessions` global and the shared listing,
+    watching and Git status per directory) and what stays in the window;
+  - how a remote project is marked and named when two machines hold the same
+    path;
+  - how it fits question 17's single Scryne.
+
+  References: Zed's remote development, VS Code Remote-SSH, Orca's SSH targets
+  and Arbor's remote daemon ([comparison](docs/comparison.md)). Research
+  before any spec.
 
 ## Experiment
 
@@ -110,10 +172,9 @@ with [docs/handoff.md](docs/handoff.md); this list is what to pick up.
 The goal is to move to Scryne at work after about 3–4 days. Each spec is
 written when its turn comes, against the code as it stands.
 
-- [ ] **Spec 003, projects lite** (part of Phase 1b, about 2.5 days). Spec
-  written (`specs/003-projects-spec.md`), waiting for the owner's review.
-  Prompt: `Use the human-gated-spec-driven-ai-development skill to
-  review-spec 003-projects-spec.md`.
+- [x] **Spec 003, projects lite** (part of Phase 1b). Built 2026-11-03 on
+  `phase-0` (`specs/003-projects-plan.md`, every phase done); the owner
+  tried it on Ubuntu. Not yet tried on the Mac.
 - [ ] **Spec 004, status on collapsed repository rows** (P12's dot and counts,
   part of Phase 2, about 1 day). Not written yet.
 - [ ] **Spec 005, diff in context** (Phase 0b, about half a day, lightweight).
@@ -149,6 +210,36 @@ written when its turn comes, against the code as it stands.
   session still cannot report its cwd from inside the container.
 - A `block v0.1.6` future-incompatibility warning comes from a dependency;
   nothing to do now.
+
+## Ubuntu follow-ups (first `scripts/linux-check.sh`, 2026-11-03)
+
+- [ ] **The last tab of a dock cannot be dragged out.** The bottom area's
+  only shell cannot be dragged to the center. gpui-base forbids it so a dock
+  never empties by drag (`TabGroup::draggable` is
+  `!is_locked && !is_last_panel` in `gpui-base` `dock/tab_group.rs`).
+  `DockArea::move_panel` has no such rule. Add Move to Center / Left / Right /
+  Bottom to a tab's right-click menu and the palette, collapsing the emptied
+  dock, or ask upstream for the drag.
+- [ ] **A default area for each kind of panel.** The areas are center, left,
+  right and bottom (the bottom one is Utilities). Profiles already choose
+  theirs (`"area"` in `settings.jsonc`: the starter puts terminals at the
+  bottom and agents in the center). Files always open in the center, and the
+  Projects panel and Inbox go left only through Reset layout. Add the same
+  setting for files, Projects and the Inbox, and have Reset layout follow it.
+- [x] **Tree expansion is restored** (2026-11-03): the layout saves the
+  collapsed projects and each item's expanded folders when they change, and a
+  relaunch restores them (`projects.expansion` in the trial).
+- [x] **The window's size and state are restored** (2026-11-03): saved in
+  `layout.json` when they change, and the next launch opens with them
+  (`projects.window-size`). On Wayland only the size and maximized state
+  come back; the compositor chooses the place.
+- [x] **Images open in an image tab** (2026-11-03): PNG, JPEG, GIF, WebP,
+  SVG, BMP, TIFF, ICO and PNM, scaled down to fit, read again when the tab
+  is shown after the file changed (`files.image`). Other binary files still
+  fail with "not UTF-8 text".
+- [ ] **R2.9's link reveal has no trigger.** `Workspace::reveal_path` works
+  and the trial checks it, but terminals have no clickable links yet and a
+  Markdown preview link opens the file without revealing it.
 
 ## Not to forget
 

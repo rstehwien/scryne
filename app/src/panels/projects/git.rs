@@ -8,7 +8,7 @@
 //! the files below them.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -17,7 +17,7 @@ use std::{
 use gpui_kit::component::Theme;
 use gpui_kit::*;
 
-use super::ExplorerPanel;
+use super::ProjectsPanel;
 use crate::platform::path_from_bytes;
 
 /// Most status entries kept per repository.
@@ -81,6 +81,8 @@ struct RepoStatus {
 
 #[derive(Default)]
 pub struct GitState {
+    /// The repositories some place wants, each once (see [`Self::sync`]).
+    tracked: HashSet<PathBuf>,
     repos: HashMap<PathBuf, RepoStatus>,
     /// Latest request per repository, so a stale result is dropped. Its keys
     /// are the repositories whose status has been requested.
@@ -88,7 +90,7 @@ pub struct GitState {
     /// Repositories with a debounced refresh waiting to run.
     scheduled: HashSet<PathBuf>,
     /// Git directory (usually `<repo>/.git`) to repository root, for the
-    /// repositories whose `index` and `HEAD` are watched.
+    /// tracked repositories whose `index` and `HEAD` are watched.
     git_dirs: HashMap<PathBuf, PathBuf>,
 }
 
@@ -100,26 +102,42 @@ impl GitState {
         if is_dir { repo.dirs.get(path).copied() } else { repo.files.get(path).copied() }
     }
 
-    /// Drop the state of `repo` (a listed directory that disappeared).
-    /// Returns its Git directory when that was watched, to unwatch.
-    pub fn forget(&mut self, repo: &Path) -> Option<PathBuf> {
-        self.repos.remove(repo);
-        self.generation.remove(repo);
-        self.scheduled.remove(repo);
-        let git_dir = self.git_dirs.iter().find(|(_, r)| *r == repo).map(|(d, _)| d.clone())?;
-        self.git_dirs.remove(&git_dir);
-        Some(git_dir)
+    /// Track exactly the repositories in `wanted`, however many places want
+    /// each: drop the state of the others, and start tracking new ones.
+    /// Returns the new ones, whose status the caller reads.
+    pub fn sync(&mut self, wanted: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+        let dropped: Vec<PathBuf> = self.tracked.iter().filter(|repo| !wanted.contains(*repo)).cloned().collect();
+        for repo in dropped {
+            self.tracked.remove(&repo);
+            self.repos.remove(&repo);
+            self.generation.remove(&repo);
+            self.scheduled.remove(&repo);
+            self.git_dirs.retain(|_, r| *r != repo);
+        }
+        let mut added = Vec::new();
+        for repo in wanted {
+            if self.tracked.insert(repo.clone()) {
+                if let Some(git_dir) = git_dir(repo) {
+                    self.git_dirs.insert(git_dir, repo.clone());
+                }
+                added.push(repo.clone());
+            }
+        }
+        added
     }
 
-    /// The Git directory of `repo` when it is not tracked yet (the caller
-    /// watches it); `None` when already tracked or not resolvable.
-    pub fn track(&mut self, repo: &Path) -> Option<PathBuf> {
-        if self.git_dirs.values().any(|r| r == repo) {
-            return None;
-        }
-        let git_dir = git_dir(repo)?;
-        self.git_dirs.insert(git_dir.clone(), repo.to_path_buf());
-        Some(git_dir)
+    /// The Git directories of the tracked repositories, to watch.
+    pub fn git_dirs(&self) -> impl Iterator<Item = &PathBuf> {
+        self.git_dirs.keys()
+    }
+
+    /// The innermost tracked repository holding `path`.
+    pub fn repo_containing(&self, path: &Path) -> Option<&Path> {
+        self.tracked
+            .iter()
+            .filter(|repo| path.starts_with(repo))
+            .max_by_key(|repo| repo.as_os_str().len())
+            .map(PathBuf::as_path)
     }
 
     /// The repository whose status a change to `path` may affect: the
@@ -137,14 +155,14 @@ impl GitState {
 
     /// Refresh `repo` after [`REFRESH_DEBOUNCE`]; further requests until
     /// then are absorbed into that one refresh.
-    pub fn schedule(&mut self, repo: PathBuf, cx: &mut Context<ExplorerPanel>) {
+    pub fn schedule(&mut self, repo: PathBuf, cx: &mut Context<ProjectsPanel>) {
         if !self.scheduled.insert(repo.clone()) {
             return;
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REFRESH_DEBOUNCE).await;
             let _ = this.update(cx, |this, cx| {
-                // Forgotten meanwhile: the repository's directory is gone.
+                // Dropped meanwhile: no place wants the repository now.
                 if this.git.scheduled.remove(&repo) {
                     this.git.refresh(repo, cx);
                 }
@@ -154,7 +172,7 @@ impl GitState {
     }
 
     /// Run `git status` for `repo` in the background and apply the result.
-    pub fn refresh(&mut self, repo: PathBuf, cx: &mut Context<ExplorerPanel>) {
+    pub fn refresh(&mut self, repo: PathBuf, cx: &mut Context<ProjectsPanel>) {
         let generation = self.generation.entry(repo.clone()).or_default();
         *generation += 1;
         let generation = *generation;
@@ -186,12 +204,19 @@ fn longest_root<'a, V>(roots: impl Iterator<Item = (&'a PathBuf, V)>, path: &Pat
     roots.filter(|(root, _)| path.starts_with(root)).max_by_key(|(root, _)| root.as_os_str().len())
 }
 
-/// `<repo>/.git` when it is a directory; for a linked worktree or a
-/// submodule, where `.git` is a file holding `gitdir: <path>`, that path.
+/// The repository holding `path` (a file or directory): the nearest of it
+/// and its ancestors with a valid Git directory.
+pub fn repo_root(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find(|dir| git_dir(dir).is_some()).map(Path::to_path_buf)
+}
+
+/// `<repo>/.git` when it is a directory with a `HEAD`; for a linked
+/// worktree or a submodule, where `.git` is a file holding `gitdir: <path>`,
+/// that path.
 fn git_dir(repo: &Path) -> Option<PathBuf> {
     let dot_git = repo.join(".git");
     if dot_git.is_dir() {
-        return Some(dot_git);
+        return Some(dot_git).filter(|dir| dir.join("HEAD").is_file());
     }
     let text = std::fs::read_to_string(&dot_git).ok()?;
     let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
@@ -244,9 +269,9 @@ fn parse_status(repo: &Path, stdout: &[u8]) -> RepoStatus {
 mod tests {
     // Not `super::*`: with test-support, gpui_kit's glob exports a `test`
     // macro that shadows the built-in `#[test]`.
-    use std::path::PathBuf;
+    use std::{collections::BTreeSet, path::PathBuf};
 
-    use super::{GitState, Path, RepoStatus, Status, parse_status};
+    use super::{GitState, Path, RepoStatus, Status, parse_status, repo_root};
 
     #[test]
     fn parses_porcelain_z() {
@@ -299,5 +324,58 @@ mod tests {
         let s = parse_status(Path::new("/r"), b"?? caf\xe9.txt\0");
         let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
         assert_eq!(s.files[&Path::new("/r").join(name)], Status::Untracked);
+    }
+
+    /// A scratch directory holding a repository `repo` (with a `HEAD`), a
+    /// linked worktree `wt` (a `gitdir:` file) and `fake` (a `.git` without
+    /// a `HEAD`).
+    fn repos(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("scryne-git-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let git = root.join("repo/.git");
+        std::fs::create_dir_all(git.join("worktrees/wt")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(root.join("repo/app/src")).unwrap();
+        std::fs::write(root.join("repo/app/Cargo.toml"), "").unwrap();
+        std::fs::create_dir_all(root.join("wt")).unwrap();
+        std::fs::write(root.join("wt/.git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        std::fs::create_dir_all(root.join("fake/.git")).unwrap();
+        std::fs::create_dir_all(root.join("fake/x")).unwrap();
+        root
+    }
+
+    #[test]
+    fn an_item_inside_a_repository_finds_it() {
+        let root = repos("root");
+        let repo = root.join("repo");
+        assert_eq!(repo_root(&repo.join("app/src")), Some(repo.clone()));
+        assert_eq!(repo_root(&repo.join("app/Cargo.toml")), Some(repo.clone()));
+        assert_eq!(repo_root(&repo), Some(repo.clone()));
+        assert_eq!(repo_root(&root.join("wt")), Some(root.join("wt")));
+        // A `.git` with no `HEAD` is not a repository.
+        assert_eq!(repo_root(&root.join("fake/x")), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_repository_stays_tracked_while_any_place_wants_it() {
+        let root = repos("sync");
+        let (repo, wt) = (root.join("repo"), root.join("wt"));
+        let mut git = GitState::default();
+        // Two places want the repository: it is tracked, and watched, once.
+        let both = BTreeSet::from([repo.clone(), wt.clone()]);
+        assert_eq!(git.sync(&both), [repo.clone(), wt.clone()]);
+        assert_eq!(git.git_dirs().count(), 2);
+        assert!(git.sync(&both).is_empty());
+        // One place goes: the other repository keeps its Git directory.
+        git.generation.insert(repo.clone(), 1);
+        assert!(git.sync(&BTreeSet::from([repo.clone()])).is_empty());
+        assert_eq!(git.git_dirs().cloned().collect::<Vec<_>>(), [repo.join(".git")]);
+        assert_eq!(git.repo_for_change(&repo.join("app/src/main.rs")), Some(repo.clone()));
+        assert_eq!(git.repo_containing(&repo.join("app")), Some(repo.as_path()));
+        git.sync(&BTreeSet::new());
+        assert_eq!(git.git_dirs().count(), 0);
+        assert_eq!(git.repo_for_change(&repo.join("app/src/main.rs")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -35,7 +35,10 @@ use crate::{
     attention::Attention,
     documents::{Document, DocumentEvent, Documents, SaveConflict},
     platform::{self, primary},
-    workspace::folders::{WorkspaceFolders, display_path, folder_of},
+    workspace::{
+        folders::{display_path, folder_of},
+        projects::Projects,
+    },
 };
 use git::GitDiff;
 
@@ -711,7 +714,7 @@ fn blockquote_style(theme: &gpui_kit::component::Theme) -> StyleRefinement {
 }
 
 /// `<repo dir>/<path in repo>` when the file is inside a git work tree.
-fn repo_relative(path: &Path) -> Option<SharedString> {
+pub(super) fn repo_relative(path: &Path) -> Option<SharedString> {
     let root = path.ancestors().skip(1).find(|dir| dir.join(".git").exists())?;
     let inner = path.strip_prefix(root).ok()?;
     let name = root.file_name()?;
@@ -733,7 +736,7 @@ impl ScrynePanel for FilePanel {
             .into()
     }
     fn detail(&self, cx: &App) -> SharedString {
-        let folders = WorkspaceFolders::current(cx);
+        let folders = Projects::paths(cx);
         if folder_of(&self.path, &folders).is_some() {
             return display_path(&self.path, &folders).into();
         }

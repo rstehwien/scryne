@@ -1,13 +1,15 @@
 //! Automated headless trial: Scryne's integration suite.
 //!
-//! Expected failures (3 of 75):
+//! Expected failures (3 of 98):
 //! - `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`: bash
 //!   redraws a wrapped prompt over earlier output when narrowed. That is shell
 //!   behavior, found in the Electron trial as well.
 //! - `restore.restart-dirty-doc`: unsaved edits are not persisted across a
 //!   restart.
 //!
-//! Removed checks: none.
+//! Removed checks: `folders.open-two`, `folders.close-keeps-terminal`,
+//! `folders.open-recent` and `folders.no-nesting`, with the folder list that
+//! projects replaced (spec 003; see `projects.*`).
 //!
 //! `cargo run -q --features trial --bin trial` runs the whole trial twice,
 //! each run in its own process (`trial --single N`), and writes
@@ -20,8 +22,6 @@
 
 #[path = "trial/files.rs"]
 mod files;
-#[path = "trial/folders.rs"]
-mod folders;
 #[path = "trial/harness.rs"]
 mod harness;
 #[path = "trial/layout.rs"]
@@ -30,6 +30,8 @@ mod layout;
 mod paste;
 #[path = "trial/profiles.rs"]
 mod profiles;
+#[path = "trial/projects.rs"]
+mod projects;
 #[path = "trial/restart.rs"]
 mod restart;
 #[path = "trial/resume.rs"]
@@ -205,7 +207,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     t.section("attention.partial", "attention", terminal::partial_prompt);
     t.section("settings", "settings", settings::reload);
     t.section("profiles", "profiles", profiles::profiles);
-    t.section("folders", "folders", folders::folders);
+    t.section("projects", "projects", projects::projects);
     t.section("sessions.new", "sessions", sessions::new_session);
     t.section("sessions.resume", "restore", resume::resume);
 

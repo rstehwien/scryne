@@ -134,13 +134,12 @@ fn file_name(program: &str) -> String {
     program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
 }
 
-/// The tab's tooltip: the profile and the directory.
-pub fn tooltip(spec: &ShellSpec) -> String {
+/// The tab's tooltip: the profile, the directory, and the session's
+/// `project` (its name).
+pub fn tooltip(spec: &ShellSpec, project: Option<&str>) -> String {
     let profile = spec.profile.as_ref().map_or("no profile", |p| p.name.as_str());
-    match &spec.cwd {
-        Some(cwd) => format!("{profile} · {}", cwd.display()),
-        None => profile.to_string(),
-    }
+    let cwd = spec.cwd.as_ref().map(|cwd| cwd.display().to_string());
+    [Some(profile.to_string()), cwd, project.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// The repository holding `dir`: the nearest directory with a `.git`, else
@@ -222,12 +221,15 @@ mod tests {
     }
 
     #[test]
-    fn the_tooltip_is_the_profile_and_the_directory() {
+    fn the_tooltip_is_the_profile_the_directory_and_the_project() {
         let mut spec = spec("", Some(Profile::default()));
         spec.cwd = Some("/w/api".into());
-        assert_eq!(tooltip(&spec), "p · /w/api");
+        assert_eq!(tooltip(&spec, Some("B")), "p · /w/api · B");
+        assert_eq!(tooltip(&spec, None), "p · /w/api");
         spec.profile = None;
-        assert_eq!(tooltip(&spec), "no profile · /w/api");
+        assert_eq!(tooltip(&spec, Some("B")), "no profile · /w/api · B");
+        spec.cwd = None;
+        assert_eq!(tooltip(&spec, Some("B")), "no profile · B");
     }
 
     #[test]

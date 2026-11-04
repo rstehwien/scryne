@@ -189,7 +189,7 @@ pub(super) fn status_bar(
                 DockPlacement::Bottom => IconName::PanelBottom,
                 _ => IconName::PanelLeft,
             },
-            "Explorer",
+            "Projects",
             dock_open(explorer_area),
             hidden_attention(explorer_area),
             Box::new(ToggleExplorer),

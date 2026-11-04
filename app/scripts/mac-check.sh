@@ -24,7 +24,7 @@ cargo --version
 
 step "Bundle"
 start=$SECONDS
-bundle="$("$app_dir/scripts/bundle-mac.sh" | tail -n 1)"
+bundle="$("$app_dir/scripts/mac-bundle.sh" | tail -n 1)"
 echo "built $bundle in $((SECONDS - start)) s"
 
 step "Unit tests"
@@ -43,19 +43,21 @@ echo "Scryne is starting. Quit it with Cmd+Q when the checks below are done."
 cat <<'CHECKLIST'
 
 == By hand (note any that fail)
-[ ] The window opens with the title Scryne and an Explorer that offers
-    Open folder… (no folder is open on a first run without `folders` in
-    settings.jsonc), and Cmd+Q quits (asking about unsaved files and running agents).
+[ ] The window opens with the title Scryne and a Projects panel (PROJECTS,
+    with "No project yet" and New project… on a first run without `folders`
+    in settings.jsonc), and Cmd+Q quits (asking about unsaved files and
+    running agents).
 [ ] In a new terminal, `command -v claude` finds claude (the Dock start has
     launchd's PATH; the login shell must fix it), and exiting claude leaves a
     live shell in the tab.
 [ ] With a terminal focused, and again with a file focused: Cmd+K opens the
-    picker; Cmd+B toggles the Explorer; Cmd+W closes a tab; Cmd+Shift+T opens
+    picker; Cmd+B toggles the Projects panel; Cmd+W closes a tab; Cmd+Shift+T opens
     a terminal; Cmd+Shift+A goes to the next attention; Ctrl+` toggles
     Utilities; Shift+Esc zooms the group.
-[ ] Drag the Explorer to the right dock: Cmd+B now collapses and reveals the
-    right dock, and the Inbox stays on the left. Quit and relaunch: the
-    Explorer is still on the right. Reset layout (Cmd+K) puts it back.
+[ ] Drag the Projects panel to the right dock: Cmd+B now collapses and
+    reveals the right dock, and the Inbox stays on the left. Quit and
+    relaunch: the panel is still on the right. Reset layout (Cmd+K) puts it
+    back.
 [ ] Each terminal tab shows its profile's icon (Claude's is a sparkle) and a
     label: the program's own title when it sets one (Claude's title, or
     user@host: cwd for a shell), else the profile's label; hovering shows the
@@ -78,11 +80,22 @@ cat <<'CHECKLIST'
 [ ] Paste and multi-line paste into Claude; mouse selection and scrolling; resizing the window.
 [ ] In a file panel: Cmd+1 / Cmd+2 / Cmd+3 switch Source / Preview / Diff;
     Cmd+S saves; a .java, .ts, .py or .yaml file is highlighted.
-[ ] Open folder… (the folder-plus button in the Explorer header) shows the
-    native picker; choosing several folders adds each as a top-level node.
-    Close folder in a folder's right-click menu closes it, and Cmd+K lists it
-    under Recent.
-[ ] After quitting, layout.json and workspace.json are in the state directory:
+[ ] A .png, .jpg or .svg opens in an image tab: shown whole, scaled down
+    to fit and never up, with its type and size below it.
+[ ] Move and resize the window, quit and relaunch: it opens where and as
+    big as it was; maximized (double-click the title bar) comes back
+    maximized.
+[ ] New project… (the + in the Projects header): Add folders or files…
+    shows the native picker, and choosing a folder and a file lists both in
+    the dialog; Create stays disabled until there is a name and an item or a
+    profile; Create with claude chosen shows the project, its two items and
+    the Claude session under it; Escape makes nothing.
+[ ] A project row's right-click menu: Add folder… and Add file… show the
+    native picker and add to that project; Rename edits the name in the row;
+    Remove project is greyed out while one of its sessions runs. Cmd+K, Add
+    folder… adds to the focused session's project.
+[ ] After quitting, layout.json and workspace.json (version 2, with the
+    projects) are in the state directory:
     `ls ~/Library/Application\ Support/scryne/`.
 [ ] ~/.config/scryne/settings.jsonc was written on first launch with the agents on your PATH.
 

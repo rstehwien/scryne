@@ -25,7 +25,8 @@ use gpui_kit::*;
 
 use super::{
     LAYOUT_VERSION, PanelEntity,
-    folders::{WorkspaceFolders, display_path, folder_of},
+    folders::{display_path, folder_of},
+    projects::Projects,
 };
 use crate::{attention::Attention, panels::PanelKind};
 
@@ -154,7 +155,7 @@ struct TabRow {
 fn tab_rows(group: &TabGroupContext, cx: &App) -> Vec<TabRow> {
     let active = group.active_panel().map(|panel| panel.panel_id(cx));
     let attention = Attention::global(cx).read(cx);
-    let folders = WorkspaceFolders::current(cx);
+    let folders = Projects::paths(cx);
     group
         .panels()
         .iter()

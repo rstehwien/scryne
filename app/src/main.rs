@@ -1,11 +1,12 @@
-//! `scryne [FOLDER]`: the Scryne app. It opens the workspace folders saved in
-//! `workspace.json`; FOLDER is opened first, for this run only.
+//! `scryne [FOLDER]`: the Scryne app. It opens the projects saved in
+//! `workspace.json`, and selects FOLDER in the first project holding it, else
+//! in a new project of its own.
 
 use std::path::PathBuf;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
-use scryne::Workspace;
+use scryne::{Workspace, workspace::window_state};
 
 fn main() {
     let folder = std::env::args_os().nth(1).map(PathBuf::from);
@@ -43,9 +44,18 @@ fn main() {
                 }
                 None => window_size,
             };
+            let min_size = size(px(760.), px(480.));
+            // As the window was last left, else centred on the primary display.
+            let primary = cx.primary_display().map(|display| display.id());
+            let mut displays: Vec<_> = cx.displays().iter().map(|display| (display.id(), display.bounds())).collect();
+            displays.sort_by_key(|(id, _)| Some(*id) != primary);
+            let displays: Vec<_> = displays.into_iter().map(|(_, bounds)| bounds).collect();
+            let window_bounds = window_state::read(&scryne::workspace::default_layout_path())
+                .map(|saved| saved.to_bounds(&displays, min_size))
+                .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, window_size, cx)));
             let options = scryne::platform::window_options(WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, window_size, cx))),
-                window_min_size: Some(size(px(760.), px(480.))),
+                window_bounds: Some(window_bounds),
+                window_min_size: Some(min_size),
                 app_id: Some("scryne".into()),
                 kind: WindowKind::Normal,
                 ..TitleBar::window_options()

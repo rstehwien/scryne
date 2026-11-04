@@ -399,6 +399,7 @@ pub fn eid(e: &PanelEntity) -> u64 {
     match e {
         PanelEntity::Terminal(p) => p.entity_id().as_u64(),
         PanelEntity::File(p) => p.entity_id().as_u64(),
+        PanelEntity::Image(p) => p.entity_id().as_u64(),
         PanelEntity::Explorer(p) => p.entity_id().as_u64(),
         PanelEntity::Inbox(p) => p.entity_id().as_u64(),
     }
@@ -462,7 +463,6 @@ pub fn last_id(e: &ElementSnapshot) -> String {
 pub struct RecordedPrompt {
     pub message: String,
     pub detail: String,
-    pub answers: Vec<String>,
     focus: FocusHandle,
 }
 
@@ -484,11 +484,10 @@ impl Focusable for RecordedPrompt {
 /// [`stop_prompt_recording`].
 pub fn record_prompts(t: &mut Trial, prompts: Rc<RefCell<Vec<Entity<RecordedPrompt>>>>) {
     t.app(move |_, cx| {
-        cx.set_prompt_builder(move |_, message, detail, answers, handle, window, cx| {
+        cx.set_prompt_builder(move |_, message, detail, _, handle, window, cx| {
             let view = cx.new(|cx| RecordedPrompt {
                 message: message.to_string(),
                 detail: detail.unwrap_or_default().to_string(),
-                answers: answers.iter().map(|answer| answer.label().to_string()).collect(),
                 focus: cx.focus_handle(),
             });
             prompts.borrow_mut().push(view.clone());

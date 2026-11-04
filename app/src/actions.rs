@@ -13,12 +13,21 @@ pub struct OpenFile {
     pub path: PathBuf,
 }
 
-/// Close a workspace folder, asking first when tabs are open under it.
-/// Dispatched by the explorer; handled by the workspace.
+/// Focus a session's tab, or show the session again when no tab does.
+/// Dispatched by the Projects panel; handled by the workspace.
 #[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = scryne, no_json)]
-pub struct CloseFolder {
-    pub path: PathBuf,
+pub struct ShowSession {
+    pub id: u64,
+}
+
+/// Remove a project none of whose sessions runs, closing its exited
+/// sessions' tabs. Dispatched by the Projects panel; handled by the
+/// workspace.
+#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[action(namespace = scryne, no_json)]
+pub struct RemoveProject {
+    pub project: u64,
 }
 
 gpui_kit::actions!(
@@ -39,11 +48,10 @@ gpui_kit::actions!(
         /// Choose a launch profile, then a directory, and start a session
         /// (Ctrl/Cmd+Shift+N).
         NewSession,
+        /// Make a project: a name, its items and a first session.
+        NewProject,
         /// Open `settings.jsonc` in a file panel. In the New session picker.
         EditProfiles,
-        /// Add folders to the workspace through the native picker. In the
-        /// explorer and the picker.
-        OpenFolder,
         /// Write the current layout to disk now.
         SaveLayout,
         /// Discard the saved layout and rebuild the default one. Also in the

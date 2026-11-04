@@ -206,6 +206,20 @@ The other examples are `dev_explorer`, `dev_file`, and `dev_shell`. Unit tests:
 cargo test --lib
 ```
 
+## On Ubuntu
+
+The trial covers what needs no display. For what does, on the Ubuntu desktop:
+
+```bash
+scripts/linux-check.sh
+```
+
+It builds the release binary and a desktop entry with `scripts/linux-bundle.sh
+--install` (the entry goes to `~/.local/share/applications/scryne.desktop`),
+runs `cargo test --lib`, copies `~/.local/state/scryne/*.json` to a dated
+backup directory beside them, launches Scryne, and prints a checklist of what
+to try by hand.
+
 ## On a Mac
 
 The Mac build cannot be checked from Linux. After pulling on a Mac:
@@ -214,7 +228,7 @@ The Mac build cannot be checked from Linux. After pulling on a Mac:
 scripts/mac-check.sh
 ```
 
-It builds `target/release/Scryne.app` with `scripts/bundle-mac.sh` (bundle id
+It builds `target/release/Scryne.app` with `scripts/mac-bundle.sh` (bundle id
 `io.github.rstehwien.scryne`, ad-hoc signed), runs `cargo test --lib`, opens
 the app the way the Dock does, and prints a checklist of what to try by hand.
 
@@ -240,7 +254,7 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 | `src/picker.rs`, `src/attention.rs`, `src/theme.rs` | Panel picker, attention store, Scryne themes (`assets/themes/scryne.json`). |
 | `src/fixture.rs`, `src/bin/make-fixture.rs` | Fixture generator. |
 | `src/platform/` | What differs between operating systems: login shell, process id, signals, raw paths, `primary!` chords, window options. |
-| `scripts/` | `bundle-mac.sh` and `mac-check.sh`, for the owner's Mac; `ptyprobe.py`, which runs an agent in a PTY and prints its OSC 7501 reports (`--help`). |
+| `scripts/` | `mac-bundle.sh` and `mac-check.sh` for the owner's Mac, `linux-bundle.sh` and `linux-check.sh` for the Ubuntu desktop; `ptyprobe.py`, which runs an agent in a PTY and prints its OSC 7501 reports (`--help`). |
 | `src/headless.rs`, `src/bin/trial*` | Headless rendering helper (feature `trial`) and the automated trial. |
 | `examples/dev_*.rs` | Per-module headless checks used while building. |
 
