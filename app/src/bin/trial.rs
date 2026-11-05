@@ -203,6 +203,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     t.section("paste", "paste", paste::paste);
     t.section("tree", "tree", tree::tree);
     t.section("files", "files", files::files);
+    t.section("diff", "files", files::diff_context);
     t.section("keys", "keys", workspace::terminal_keys);
     t.section("attention.partial", "attention", terminal::partial_prompt);
     t.section("settings", "settings", settings::reload);

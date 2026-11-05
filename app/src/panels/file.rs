@@ -18,10 +18,11 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
-    diff::{Diff, DiffFile, DiffHoverHighlight, DiffState},
+    diff::{Diff, DiffFile, DiffHoverHighlight, DiffMode, DiffState},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
     input::Editor,
+    switch::Switch,
     tab::{Tab, TabBar},
     text::{TextView, TextViewState},
     tooltip::Tooltip,
@@ -47,6 +48,12 @@ const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Comfortable reading measure for the preview column.
 const PREVIEW_MAX_WIDTH: f32 = 760.;
 const PREVIEW_MIN_GUTTER: f32 = 28.;
+/// Unchanged lines shown either side of a change in the Diff.
+const DIFF_CONTEXT: usize = 3;
+/// Lines a fold row's up or down disclosure opens.
+const DIFF_EXPANSION: usize = 20;
+/// Shortest unchanged run that folds: 2 lines or fewer always show.
+const DIFF_MIN_FOLD: usize = 3;
 
 gpui_kit::actions!(
     file_panel,
@@ -116,6 +123,10 @@ pub struct FilePanel {
     diff_task: Option<Task<()>>,
     /// Observes the current `DiffState`; replaced on each refresh.
     _diff_subscription: Option<Subscription>,
+    /// The Diff header's Whole file switch: every unchanged line, no folds.
+    diff_whole_file: bool,
+    /// The Diff header's Side by side switch.
+    diff_side_by_side: bool,
     save_error: Option<SharedString>,
     /// `repo-033/README.md`-style label derived from the git root, if any.
     repo_relative: Option<SharedString>,
@@ -176,6 +187,8 @@ impl FilePanel {
                 diff_running: false,
                 diff_task: None,
                 _diff_subscription: None,
+                diff_whole_file: false,
+                diff_side_by_side: false,
                 save_error: None,
                 repo_relative,
                 _subscriptions: subscriptions,
@@ -271,6 +284,40 @@ impl FilePanel {
     /// to show.
     pub fn diff_available(&self) -> bool {
         matches!(self.diff, DiffView::Ready { .. })
+    }
+
+    /// The view of the last `git diff` with changes, if any.
+    pub fn diff_state(&self) -> Option<&Entity<DiffState>> {
+        match &self.diff {
+            DiffView::Ready { state, .. } => Some(state),
+            _ => None,
+        }
+    }
+
+    /// The Diff header's (Whole file, Side by side) switches.
+    pub fn diff_switches(&self) -> (bool, bool) {
+        (self.diff_whole_file, self.diff_side_by_side)
+    }
+
+    /// Show every unchanged line, or fold the unchanged runs again (closing
+    /// any opened by hand).
+    pub fn set_diff_whole_file(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.diff_whole_file = on;
+        if let Some(state) = self.diff_state().cloned() {
+            state.update(cx, |state, cx| {
+                if on { state.expand_unchanged(cx) } else { state.collapse_unchanged(cx) }
+            });
+        }
+        cx.notify();
+    }
+
+    /// Show the old and new versions in two columns, or one.
+    pub fn set_diff_side_by_side(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.diff_side_by_side = on;
+        if let Some(state) = self.diff_state().cloned() {
+            state.update(cx, |state, cx| state.set_mode(diff_mode(on), cx));
+        }
+        cx.notify();
     }
 
     /// No `git diff` result yet.
@@ -377,7 +424,20 @@ impl FilePanel {
                             let (additions, deletions) = files
                                 .iter()
                                 .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
-                            let state = cx.new(|cx| DiffState::new(files, cx));
+                            // A new state each time: `set_files` would reset
+                            // the folds and scroll anyway. The switches carry over.
+                            let (whole_file, side_by_side) = this.diff_switches();
+                            let state = cx.new(|cx| {
+                                let mut state = DiffState::new(files, cx)
+                                    .with_context_lines(Some(DIFF_CONTEXT))
+                                    .with_expansion_lines(DIFF_EXPANSION)
+                                    .with_min_collapsed_lines(DIFF_MIN_FOLD)
+                                    .with_mode(diff_mode(side_by_side));
+                                if whole_file {
+                                    state.expand_unchanged(cx);
+                                }
+                                state
+                            });
                             this._diff_subscription = Some(cx.observe(&state, |_, _, cx| cx.notify()));
                             DiffView::Ready {
                                 state,
@@ -676,6 +736,22 @@ impl FilePanel {
                         .child(div().text_color(theme.success).child(format!("+{additions}")))
                         .child(div().text_color(theme.danger).child(format!("−{deletions}")))
                         .when(*untracked, |this| this.child("Untracked: shown as all added"))
+                        .child(
+                            Switch::new("diff-whole-file")
+                                .xsmall()
+                                .label("Whole file")
+                                .checked(self.diff_whole_file)
+                                .tooltip("Show every unchanged line")
+                                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_diff_whole_file(*on, cx))),
+                        )
+                        .child(
+                            Switch::new("diff-side-by-side")
+                                .xsmall()
+                                .label("Side by side")
+                                .checked(self.diff_side_by_side)
+                                .tooltip("Show the old and new versions in two columns")
+                                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_diff_side_by_side(*on, cx))),
+                        )
                         .when_some(dirty_note, |this, note| this.child(note))
                         .child(div().flex_1())
                         .child(
@@ -697,6 +773,10 @@ impl FilePanel {
                 .into_any_element(),
         }
     }
+}
+
+fn diff_mode(side_by_side: bool) -> DiffMode {
+    if side_by_side { DiffMode::Split } else { DiffMode::Unified }
 }
 
 /// Blockquotes carry the owner's `> Decision:` notes, so they read as callouts:

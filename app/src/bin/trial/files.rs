@@ -356,6 +356,114 @@ fn unseen_change_then_saved(t: &mut Trial) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Fold rows on screen in the Diff, by the first source pair each one hides
+/// (gpui-kit gives each fold row an `("expand", pair)` button).
+fn fold_rows(t: &mut Trial) -> Vec<usize> {
+    let mut folds: Vec<usize> = t
+        .elements()
+        .iter()
+        .filter_map(|e| last_id(e).strip_prefix("NamedInteger(\"expand\", ")?.strip_suffix(')')?.parse().ok())
+        .collect();
+    folds.sort();
+    folds
+}
+
+/// DIFF: a one-line change in a 500-line file shows in context with fold
+/// rows; the Whole file and Side by side switches, and both kept on save.
+pub fn diff_context(t: &mut Trial) -> anyhow::Result<()> {
+    let repo = t.out.join("diff-context");
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo)?;
+    let path = repo.join("long.txt");
+    let lines: Vec<String> = (1..=500).map(|n| format!("line {n}")).collect();
+    std::fs::write(&path, lines.join("\n") + "\n")?;
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(["-c", "user.name=trial", "-c", "user.email=trial@example.com", "-c", "commit.gpgsign=false", "-C"])
+            .arg(&repo)
+            .args(args)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    anyhow::ensure!(git(&["init", "-q"]) && git(&["add", "."]) && git(&["commit", "-qm", "init"]), "git setup failed");
+    let mut changed = lines.clone();
+    changed[249] = "line 250, changed".into();
+    std::fs::write(&path, changed.join("\n") + "\n")?;
+
+    let agent = t.shared.agent_key.clone();
+    t.focus_key(&agent);
+    let (key, panel) = t.open_file(&path)?;
+    t.focus_key(&key);
+    set_mode(t, &panel, FileMode::Diff);
+    let p2 = panel.clone();
+    t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| p.diff_stats().is_some()));
+    t.settle(100);
+    let stats = t.h.cx.read_entity(&panel, |p, _| p.diff_stats());
+    let folds = fold_rows(t);
+    let shot = t.shot("diff-context-folds");
+    // Pairs 0..246 and 253..500 fold: line 250 (pair 249) keeps 3 lines either side.
+    t.check_shot(
+        "diff.context-folds",
+        AREA,
+        "A one-line change in a 500-line file shows with 3 unchanged lines either side and two fold rows; the counts are +1 -1",
+        Some(stats == Some((1, 1)) && folds == [0, 253]),
+        json!({"panel_added_deleted": stats, "fold_rows_at_pair": folds}),
+        shot,
+    );
+
+    t.app(|_, cx| panel.update(cx, |p, cx| p.set_diff_whole_file(true, cx)));
+    t.settle(100);
+    let folds = fold_rows(t);
+    let shot = t.shot("diff-context-whole-file");
+    t.check_shot(
+        "diff.whole-file",
+        AREA,
+        "Whole file shows every unchanged line: no fold rows",
+        Some(folds.is_empty()),
+        json!({"fold_rows_at_pair": folds}),
+        shot,
+    );
+
+    t.app(|_, cx| panel.update(cx, |p, cx| p.set_diff_side_by_side(true, cx)));
+    t.settle(100);
+    let mode = t.app(|_, cx| panel.read(cx).diff_state().map(|s| format!("{:?}", s.read(cx).mode())));
+    let shot = t.shot("diff-context-side-by-side");
+    t.check_shot(
+        "diff.side-by-side",
+        AREA,
+        "Side by side shows the old and new versions in two columns",
+        Some(mode.as_deref() == Some("Split")),
+        json!({"diff_mode": mode}),
+        shot,
+    );
+
+    let before = t.app(|_, cx| panel.read(cx).diff_state().map(|s| s.entity_id().as_u64()));
+    save(t, &panel)?;
+    let p2 = panel.clone();
+    let refreshed = t.wait_until(Duration::from_secs(5), move |t| {
+        t.app(|_, cx| {
+            let p = p2.read(cx);
+            p.diff_stats().is_some() && p.diff_state().map(|s| s.entity_id().as_u64()) != before
+        })
+    });
+    t.settle(100);
+    let switches = t.h.cx.read_entity(&panel, |p, _| p.diff_switches());
+    let mode = t.app(|_, cx| panel.read(cx).diff_state().map(|s| format!("{:?}", s.read(cx).mode())));
+    let folds = fold_rows(t);
+    let shot = t.shot("diff-context-after-save");
+    t.check_shot(
+        "diff.switches-kept",
+        AREA,
+        "After a save rebuilds the diff, Whole file and Side by side are still on",
+        Some(refreshed.is_some() && switches == (true, true) && mode.as_deref() == Some("Split") && folds.is_empty()),
+        json!({"refreshed_ms": ms_opt(refreshed), "whole_file_side_by_side": switches, "diff_mode": mode,
+               "fold_rows_at_pair": folds}),
+        shot,
+    );
+    close_panel(t, &panel);
+    Ok(())
+}
+
 fn numstat(repo: &Path, file: &str) -> Option<(u64, u64)> {
     let out = Command::new("git").current_dir(repo).args(["diff", "--numstat", "HEAD", "--", file]).output().ok()?;
     let s = String::from_utf8_lossy(&out.stdout);
