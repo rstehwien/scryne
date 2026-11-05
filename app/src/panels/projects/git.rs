@@ -1,18 +1,21 @@
-//! Lightweight Git status for repositories the explorer has listed.
+//! Lightweight Git status for the tracked repositories: those the explorer
+//! has listed, those holding a place's root, and those a search found.
 //!
 //! One `git status --porcelain=v2 --branch -z` per repository, on the
-//! background executor, re-run (debounced) when a file in a listed directory
-//! inside it changes, and when its `index` or `HEAD` changes (staging,
-//! commits, checkouts). Output is capped so a huge working tree cannot stall
-//! the UI; directories (the repository root included) get the strongest
-//! status of the files below them. The same read gives the repository's
-//! [`RepoSummary`]: branch, commits ahead, counts and operation.
+//! background executor, at most [`MAX_RUNNING`] at once and one per
+//! repository ([`StatusQueue`]). It re-runs (debounced) when a file in a
+//! listed directory inside it changes and when a watched `index` or `HEAD`
+//! changes, when a poll of its Git directory's [`POLLED`] files sees a
+//! change, and on every full sweep. Output is capped so a huge working tree
+//! cannot stall the UI; directories (the repository root included) get the
+//! strongest status of the files below them. The same read gives the
+//! repository's [`RepoSummary`]: branch, commits ahead, counts and operation.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use gpui_kit::component::Theme;
@@ -26,6 +29,30 @@ const MAX_ENTRIES: usize = 10_000;
 /// How long a change-triggered refresh waits, so a burst of saves (or an
 /// agent rewriting many files) runs `git status` once.
 const REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
+/// Most statuses running at once (spec R2.1), fewer with fewer cores.
+const MAX_RUNNING: usize = 8;
+/// How long a status runs before its row shows `slow` (spec R2.6).
+pub const SLOW_AFTER: Duration = Duration::from_secs(10);
+/// The files in a Git directory whose change can change a status (spec
+/// R2.2): staging, commits, checkouts, stashes, fetches, merges, rebases
+/// and upstream changes, and the state of an operation in progress.
+const POLLED: [&str; 13] = [
+    "HEAD",
+    "index",
+    "config",
+    "FETCH_HEAD",
+    "ORIG_HEAD",
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "BISECT_LOG",
+    "rebase-merge",
+    "rebase-apply",
+    "logs/HEAD",
+    "refs/stash",
+];
+/// Of [`POLLED`], the files a linked worktree keeps in the common Git directory.
+const POLLED_COMMON: [&str; 2] = ["config", "refs/stash"];
 
 /// Ordered weakest to strongest; a directory shows its strongest child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -105,7 +132,6 @@ pub enum Operation {
     Bisecting,
 }
 
-#[expect(dead_code, reason = "repository rows read it")]
 impl Operation {
     pub fn label(self) -> &'static str {
         match self {
@@ -120,7 +146,6 @@ impl Operation {
 }
 
 /// A repository row's dot.
-#[cfg_attr(not(test), expect(dead_code, reason = "repository rows read it"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dot {
     File(Status),
@@ -128,7 +153,6 @@ pub enum Dot {
     Ahead,
 }
 
-#[expect(dead_code, reason = "repository rows read it")]
 impl Dot {
     pub fn color(self, theme: &Theme) -> Hsla {
         match self {
@@ -139,7 +163,6 @@ impl Dot {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "repository rows read it"))]
 impl RepoSummary {
     /// The strongest file status, else an operation, else commits ahead.
     pub fn dot(&self) -> Option<Dot> {
@@ -161,19 +184,111 @@ struct RepoStatus {
     summary: RepoSummary,
 }
 
+/// Which statuses run: at most `limit` at once and one per repository. A
+/// repository asked for while its status runs runs once more after it.
+pub struct StatusQueue {
+    limit: usize,
+    waiting: VecDeque<PathBuf>,
+    /// Each running status's id and start.
+    running: HashMap<PathBuf, (u64, Instant)>,
+    again: HashSet<PathBuf>,
+    slow: HashSet<PathBuf>,
+    runs: u64,
+}
+
+impl Default for StatusQueue {
+    fn default() -> Self {
+        Self::with_limit(std::thread::available_parallelism().map_or(1, |cores| cores.get()).min(MAX_RUNNING))
+    }
+}
+
+impl StatusQueue {
+    pub fn with_limit(limit: usize) -> Self {
+        Self { limit, waiting: VecDeque::new(), running: HashMap::new(), again: HashSet::new(), slow: HashSet::new(), runs: 0 }
+    }
+
+    pub fn request(&mut self, repo: PathBuf) {
+        if self.running.contains_key(&repo) {
+            self.again.insert(repo);
+        } else if !self.waiting.contains(&repo) {
+            self.waiting.push_back(repo);
+        }
+    }
+
+    /// Start what may start now: each repository with its run's id.
+    pub fn start(&mut self, now: Instant) -> Vec<(PathBuf, u64)> {
+        let mut started = Vec::new();
+        while self.running.len() < self.limit
+            && let Some(repo) = self.waiting.pop_front()
+        {
+            self.runs += 1;
+            self.running.insert(repo.clone(), (self.runs, now));
+            started.push((repo, self.runs));
+        }
+        started
+    }
+
+    /// `repo`'s status finished at `now`. Under [`SLOW_AFTER`] clears
+    /// `slow`; longer sets it.
+    pub fn finish(&mut self, repo: &Path, now: Instant) {
+        let Some((_, started)) = self.running.remove(repo) else { return };
+        if now.duration_since(started) < SLOW_AFTER {
+            self.slow.remove(repo);
+        } else {
+            self.slow.insert(repo.to_path_buf());
+        }
+        if self.again.remove(repo) {
+            self.waiting.push_back(repo.to_path_buf());
+        }
+    }
+
+    /// Run `run` of `repo` reached [`SLOW_AFTER`]: true, and `slow` set,
+    /// when it is still running.
+    pub fn overdue(&mut self, repo: &Path, run: u64) -> bool {
+        let running = self.running.get(repo).is_some_and(|&(id, _)| id == run);
+        if running {
+            self.slow.insert(repo.to_path_buf());
+        }
+        running
+    }
+
+    /// `repo` is no longer tracked: drop what waits for it. A status
+    /// running for it finishes, unseen.
+    pub fn forget(&mut self, repo: &Path) {
+        self.waiting.retain(|r| r != repo);
+        self.again.remove(repo);
+        self.slow.remove(repo);
+    }
+
+    pub fn is_slow(&self, repo: &Path) -> bool {
+        self.slow.contains(repo)
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.waiting.is_empty() && self.running.is_empty()
+    }
+}
+
+/// A Git directory's [`POLLED`] files, as last seen.
+pub type Stamp = Vec<Option<(SystemTime, u64, u64)>>;
+
 #[derive(Default)]
 pub struct GitState {
-    /// The repositories some place wants, each once (see [`Self::sync`]).
+    /// The repositories some place wants, or a search found, each once
+    /// (see [`Self::sync`]).
     tracked: HashSet<PathBuf>,
+    /// The tracked repositories whose Git directories are watched: those
+    /// listed, and those holding a place's root.
+    watched: HashSet<PathBuf>,
     repos: HashMap<PathBuf, RepoStatus>,
-    /// Latest request per repository, so a stale result is dropped. Its keys
-    /// are the repositories whose status has been requested.
-    generation: HashMap<PathBuf, u64>,
+    queue: StatusQueue,
     /// Repositories with a debounced refresh waiting to run.
     scheduled: HashSet<PathBuf>,
-    /// Git directory (usually `<repo>/.git`) to repository root, for the
-    /// tracked repositories whose `index` and `HEAD` are watched.
+    /// Git directory (usually `<repo>/.git`) to repository root, for every
+    /// tracked repository.
     git_dirs: HashMap<PathBuf, PathBuf>,
+    /// Each tracked repository's Git directory files at the last poll.
+    stamps: HashMap<PathBuf, Stamp>,
 }
 
 impl GitState {
@@ -184,20 +299,46 @@ impl GitState {
         if is_dir { repo.dirs.get(path).copied() } else { repo.files.get(path).copied() }
     }
 
-    /// Track exactly the repositories in `wanted`, however many places want
-    /// each: drop the state of the others, and start tracking new ones.
+    /// `repo`'s row values, once its status has been read.
+    pub fn summary(&self, repo: &Path) -> Option<&RepoSummary> {
+        self.repos.get(repo).map(|status| &status.summary)
+    }
+
+    /// Whether `repo`'s status has run for over [`SLOW_AFTER`] (spec R2.6).
+    pub fn is_slow(&self, repo: &Path) -> bool {
+        self.queue.is_slow(repo)
+    }
+
+    /// The tracked repositories, sorted.
+    pub fn tracked(&self) -> Vec<PathBuf> {
+        let mut tracked: Vec<PathBuf> = self.tracked.iter().cloned().collect();
+        tracked.sort();
+        tracked
+    }
+
+    /// Whether no status is waiting or running.
+    pub fn is_idle(&self) -> bool {
+        self.queue.is_idle() && self.scheduled.is_empty()
+    }
+
+    /// Track exactly the repositories in `watched` and `found`, however
+    /// many places want each, watching the Git directories of `watched`
+    /// only: drop the state of the others, and start tracking new ones.
     /// Returns the new ones, whose status the caller reads.
-    pub fn sync(&mut self, wanted: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
-        let dropped: Vec<PathBuf> = self.tracked.iter().filter(|repo| !wanted.contains(*repo)).cloned().collect();
+    pub fn sync(&mut self, watched: &BTreeSet<PathBuf>, found: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+        let dropped: Vec<PathBuf> =
+            self.tracked.iter().filter(|repo| !watched.contains(*repo) && !found.contains(*repo)).cloned().collect();
         for repo in dropped {
             self.tracked.remove(&repo);
             self.repos.remove(&repo);
-            self.generation.remove(&repo);
+            self.queue.forget(&repo);
             self.scheduled.remove(&repo);
+            self.stamps.remove(&repo);
             self.git_dirs.retain(|_, r| *r != repo);
         }
+        self.watched = watched.iter().cloned().collect();
         let mut added = Vec::new();
-        for repo in wanted {
+        for repo in watched.union(found) {
             if self.tracked.insert(repo.clone()) {
                 if let Some(git_dir) = git_dir(repo) {
                     self.git_dirs.insert(git_dir, repo.clone());
@@ -208,9 +349,9 @@ impl GitState {
         added
     }
 
-    /// The Git directories of the tracked repositories, to watch.
+    /// The Git directories of the watched repositories.
     pub fn git_dirs(&self) -> impl Iterator<Item = &PathBuf> {
-        self.git_dirs.keys()
+        self.git_dirs.iter().filter(|(_, repo)| self.watched.contains(*repo)).map(|(dir, _)| dir)
     }
 
     /// The innermost tracked repository holding `path`.
@@ -223,16 +364,35 @@ impl GitState {
     }
 
     /// The repository whose status a change to `path` may affect: the
-    /// owner of a changed `index` or `HEAD`, else the innermost repository
-    /// with a requested status that contains `path`. Other changes inside a
-    /// Git directory (objects, locks, logs) are ignored.
+    /// owner of a changed `index` or `HEAD`, else the innermost tracked
+    /// repository that contains `path`. Other changes inside a Git
+    /// directory (objects, locks, logs) are ignored.
     pub fn repo_for_change(&self, path: &Path) -> Option<PathBuf> {
         if let Some((git_dir, repo)) = longest_root(self.git_dirs.iter(), path) {
             let name = path.file_name()?;
             let meta = path.parent() == Some(git_dir.as_path()) && (name == "index" || name == "HEAD");
             return meta.then(|| repo.clone());
         }
-        longest_root(self.generation.iter(), path).map(|(repo, _)| repo.clone())
+        self.repo_containing(path).map(Path::to_path_buf)
+    }
+
+    /// Every tracked repository with its Git directory, to [`stamp`] off
+    /// the UI thread.
+    pub fn poll_targets(&self) -> Vec<(PathBuf, PathBuf)> {
+        self.git_dirs.iter().map(|(dir, repo)| (repo.clone(), dir.clone())).collect()
+    }
+
+    /// Keep fresh stamps; a repository whose stamp changed gets a status.
+    /// A first stamp only records: its status was read when it was tracked.
+    pub fn apply_stamps(&mut self, stamps: Vec<(PathBuf, Stamp)>, cx: &mut Context<ProjectsPanel>) {
+        for (repo, stamp) in stamps {
+            if !self.tracked.contains(&repo) {
+                continue;
+            }
+            if self.stamps.insert(repo.clone(), stamp.clone()).is_some_and(|old| old != stamp) {
+                self.request(repo, cx);
+            }
+        }
     }
 
     /// Refresh `repo` after [`REFRESH_DEBOUNCE`]; further requests until
@@ -246,38 +406,66 @@ impl GitState {
             let _ = this.update(cx, |this, cx| {
                 // Dropped meanwhile: no place wants the repository now.
                 if this.git.scheduled.remove(&repo) {
-                    this.git.refresh(repo, cx);
+                    this.git.request(repo, cx);
                 }
             });
         })
         .detach();
     }
 
-    /// Run `git status` for `repo` in the background and apply the result.
-    pub fn refresh(&mut self, repo: PathBuf, cx: &mut Context<ProjectsPanel>) {
-        let generation = self.generation.entry(repo.clone()).or_default();
-        *generation += 1;
-        let generation = *generation;
-        let task = cx.background_spawn({
-            let repo = repo.clone();
-            async move { read_status(&repo) }
-        });
-        cx.spawn(async move |this, cx| {
-            let status = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.git.generation.get(&repo) != Some(&generation) {
-                    return;
-                }
-                match status {
-                    Ok(status) => {
-                        this.git.repos.insert(repo, status);
-                        cx.notify();
-                    }
-                    Err(err) => eprintln!("explorer: git status in {}: {err:#}", repo.display()),
-                }
+    /// Read every tracked repository's status (a full sweep's half).
+    pub fn request_all(&mut self, cx: &mut Context<ProjectsPanel>) {
+        for repo in self.tracked() {
+            self.queue.request(repo);
+        }
+        self.pump(cx);
+    }
+
+    /// Queue `repo`'s status.
+    pub fn request(&mut self, repo: PathBuf, cx: &mut Context<ProjectsPanel>) {
+        self.queue.request(repo);
+        self.pump(cx);
+    }
+
+    /// Start what the queue allows: each status in the background, with a
+    /// timer that marks it `slow`.
+    fn pump(&mut self, cx: &mut Context<ProjectsPanel>) {
+        for (repo, run) in self.queue.start(Instant::now()) {
+            let task = cx.background_spawn({
+                let repo = repo.clone();
+                async move { read_status(&repo) }
             });
-        })
-        .detach();
+            cx.spawn({
+                let repo = repo.clone();
+                async move |this, cx| {
+                    cx.background_executor().timer(SLOW_AFTER).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.git.queue.overdue(&repo, run) {
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+            cx.spawn(async move |this, cx| {
+                let status = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    let git = &mut this.git;
+                    git.queue.finish(&repo, Instant::now());
+                    match status {
+                        // Not tracked any more: the result is dropped.
+                        Ok(status) if git.tracked.contains(&repo) => _ = git.repos.insert(repo, status),
+                        Ok(_) => {}
+                        // Deleted: the sweep's search drops it.
+                        Err(_) if !repo.exists() => {}
+                        Err(err) => eprintln!("explorer: git status in {}: {err:#}", repo.display()),
+                    }
+                    git.pump(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 }
 
@@ -303,6 +491,34 @@ fn git_dir(repo: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(&dot_git).ok()?;
     let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
     Some(repo.join(target)).filter(|dir| dir.is_dir())
+}
+
+/// The modification time, length and inode of each of `git_dir`'s
+/// [`POLLED`] files (`None` for one that is missing). Git replaces most of
+/// them by renaming a lock file, so the inode changes even when the clock
+/// is too coarse to.
+pub fn stamp(git_dir: &Path) -> Stamp {
+    let common = std::fs::read_to_string(git_dir.join("commondir")).ok().map(|rel| git_dir.join(rel.trim()));
+    let shared = common.iter().flat_map(|common| POLLED_COMMON.iter().map(move |name| common.join(name)));
+    POLLED
+        .iter()
+        .map(|name| git_dir.join(name))
+        .chain(shared)
+        .map(|path| {
+            let meta = std::fs::metadata(path).ok()?;
+            Some((meta.modified().ok()?, meta.len(), inode(&meta)))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn inode(meta: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(meta)
+}
+
+#[cfg(not(unix))]
+fn inode(_: &std::fs::Metadata) -> u64 {
+    0
 }
 
 /// Run Git in `repo`, returning its stdout.
@@ -429,7 +645,12 @@ mod tests {
     // macro that shadows the built-in `#[test]`.
     use std::{collections::BTreeSet, path::PathBuf};
 
-    use super::{Ahead, Dot, GitState, Operation, Path, RepoStatus, RepoSummary, Status, parse_status, read_status, repo_root};
+    use std::time::{Duration, Instant};
+
+    use super::{
+        Ahead, Dot, GitState, Operation, Path, RepoStatus, RepoSummary, Status, StatusQueue, parse_status, read_status, repo_root,
+        stamp,
+    };
 
     #[test]
     fn parses_porcelain_z() {
@@ -466,7 +687,7 @@ mod tests {
     #[test]
     fn changes_inside_git_dir_only_count_for_index_and_head() {
         let mut git = GitState::default();
-        git.generation.insert("/r".into(), 1);
+        git.tracked.insert("/r".into());
         git.git_dirs.insert("/r/.git".into(), "/r".into());
         let repo = Some(PathBuf::from("/r"));
         assert_eq!(git.repo_for_change(Path::new("/r/src/a.rs")), repo);
@@ -522,21 +743,123 @@ mod tests {
         let root = repos("sync");
         let (repo, wt) = (root.join("repo"), root.join("wt"));
         let mut git = GitState::default();
+        let none = BTreeSet::new();
         // Two places want the repository: it is tracked, and watched, once.
         let both = BTreeSet::from([repo.clone(), wt.clone()]);
-        assert_eq!(git.sync(&both), [repo.clone(), wt.clone()]);
+        assert_eq!(git.sync(&both, &both), [repo.clone(), wt.clone()]);
         assert_eq!(git.git_dirs().count(), 2);
-        assert!(git.sync(&both).is_empty());
+        assert!(git.sync(&both, &none).is_empty());
         // One place goes: the other repository keeps its Git directory.
-        git.generation.insert(repo.clone(), 1);
-        assert!(git.sync(&BTreeSet::from([repo.clone()])).is_empty());
+        assert!(git.sync(&BTreeSet::from([repo.clone()]), &none).is_empty());
         assert_eq!(git.git_dirs().cloned().collect::<Vec<_>>(), [repo.join(".git")]);
         assert_eq!(git.repo_for_change(&repo.join("app/src/main.rs")), Some(repo.clone()));
         assert_eq!(git.repo_containing(&repo.join("app")), Some(repo.as_path()));
-        git.sync(&BTreeSet::new());
+        git.sync(&none, &none);
         assert_eq!(git.git_dirs().count(), 0);
         assert_eq!(git.repo_for_change(&repo.join("app/src/main.rs")), None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_repository_found_only_by_the_search_is_tracked_but_not_watched() {
+        let root = repos("found");
+        let (repo, wt) = (root.join("repo"), root.join("wt"));
+        let mut git = GitState::default();
+        let watched = BTreeSet::from([repo.clone()]);
+        let found = BTreeSet::from([repo.clone(), wt.clone()]);
+        assert_eq!(git.sync(&watched, &found), [repo.clone(), wt.clone()]);
+        assert_eq!(git.git_dirs().cloned().collect::<Vec<_>>(), [repo.join(".git")]);
+        // Both are polled, the watched one too: its watch sees only `index` and `HEAD`.
+        let mut polled: Vec<PathBuf> = git.poll_targets().into_iter().map(|(repo, _)| repo).collect();
+        polled.sort();
+        assert_eq!(polled, [repo.clone(), wt.clone()]);
+        // Listed, the found repository is watched as well.
+        assert!(git.sync(&found, &BTreeSet::new()).is_empty());
+        assert_eq!(git.git_dirs().count(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn started(queue: &mut StatusQueue, now: Instant) -> Vec<PathBuf> {
+        queue.start(now).into_iter().map(|(repo, _)| repo).collect()
+    }
+
+    #[test]
+    fn the_queue_runs_a_few_at_once_and_one_per_repository() {
+        let mut q = StatusQueue::with_limit(2);
+        let now = Instant::now();
+        for repo in ["/a", "/b", "/c", "/a"] {
+            q.request(repo.into());
+        }
+        assert_eq!(started(&mut q, now), [Path::new("/a"), Path::new("/b")]);
+        assert!(started(&mut q, now).is_empty());
+        // Asked for while it runs, twice: it runs once more, after.
+        q.request("/a".into());
+        q.request("/a".into());
+        q.finish(Path::new("/a"), now);
+        assert_eq!(started(&mut q, now), [Path::new("/c")]);
+        q.finish(Path::new("/b"), now);
+        assert_eq!(started(&mut q, now), [Path::new("/a")]);
+        q.finish(Path::new("/c"), now);
+        q.finish(Path::new("/a"), now);
+        assert!(started(&mut q, now).is_empty());
+        assert!(q.is_idle());
+        assert!(StatusQueue::default().limit <= 8);
+    }
+
+    #[test]
+    fn slow_shows_from_ten_seconds_until_a_status_finishes_in_under_ten() {
+        let mut q = StatusQueue::with_limit(8);
+        let t0 = Instant::now();
+        let a = Path::new("/a");
+        q.request(a.into());
+        let [(_, first)] = q.start(t0)[..] else { panic!("one start") };
+        assert!(!q.is_slow(a));
+        assert!(q.overdue(a, first));
+        assert!(q.is_slow(a));
+        // A slow status finishing leaves `slow`, as does one that took 10 s.
+        q.finish(a, t0 + Duration::from_secs(12));
+        assert!(q.is_slow(a));
+        q.request(a.into());
+        let [(_, second)] = q.start(t0 + Duration::from_secs(12))[..] else { panic!("one start") };
+        // The first run's timer is stale.
+        assert!(!q.overdue(a, first));
+        q.finish(a, t0 + Duration::from_secs(22));
+        assert!(q.is_slow(a));
+        // Only a status under 10 s clears it.
+        q.request(a.into());
+        q.start(t0 + Duration::from_secs(22));
+        q.finish(a, t0 + Duration::from_secs(25));
+        assert!(!q.is_slow(a));
+        assert!(!q.overdue(a, second));
+    }
+
+    /// Run `args` in `repo` and assert the poll sees it.
+    fn polled(repo: &Path, last: &mut Vec<Option<(std::time::SystemTime, u64, u64)>>, args: &[&str]) {
+        git(repo, args);
+        let now = stamp(&repo.join(".git"));
+        assert_ne!(&now, last, "git {} changed no polled file", args.join(" "));
+        *last = now;
+    }
+
+    #[test]
+    fn each_command_that_changes_a_status_changes_a_polled_file() {
+        let s = Scratch::new("polled");
+        let origin = s.repo("origin");
+        git(&s.0, &["clone", "--quiet", origin.to_str().unwrap(), "clone"]);
+        let clone = s.0.join("clone");
+        let mut last = stamp(&clone.join(".git"));
+        write(&clone, "a.txt", "staged\n");
+        polled(&clone, &mut last, &["add", "a.txt"]);
+        polled(&clone, &mut last, &["commit", "--quiet", "--no-verify", "-m", "local"]);
+        polled(&clone, &mut last, &["checkout", "--quiet", "-b", "side"]);
+        write(&clone, "a.txt", "stashed\n");
+        polled(&clone, &mut last, &["stash", "--quiet"]);
+        write(&origin, "b.txt", "upstream\n");
+        commit(&origin, "upstream");
+        polled(&clone, &mut last, &["fetch", "--quiet"]);
+        polled(&clone, &mut last, &["merge", "--quiet", "--no-edit", "origin/main"]);
+        polled(&clone, &mut last, &["rebase", "--quiet", "origin/main"]);
+        polled(&clone, &mut last, &["branch", "--unset-upstream", "main"]);
     }
 
     /// A scratch directory for real repositories, removed on drop.

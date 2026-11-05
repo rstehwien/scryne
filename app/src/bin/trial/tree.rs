@@ -59,8 +59,9 @@ pub fn startup(t: &mut Trial) -> anyhow::Result<()> {
         AREA,
         "First display lists only the fixture folder (1 listing), not the 200 repos",
         // The project's row and its sessions, then the folder's own row, its
-        // repos, `docs` and the fixture marker.
-        Some(listings == 1 && rows == header_rows + fixture::REPO_COUNT + 3),
+        // repos, `docs`, the other repositories' directories and the fixture
+        // marker.
+        Some(listings == 1 && rows == header_rows + fixture::REPO_COUNT + fixture::MORE_TOP_DIRS + 3),
         json!({"listings": listings, "rows": rows, "project_and_session_rows": header_rows, "idle_ms": ms_opt(idle_ms)}),
     );
     Ok(())

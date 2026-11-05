@@ -59,8 +59,10 @@ cargo run --release -- .fixture
 `make-fixture` writes a synthetic workspace: `repo-001` to `repo-200`, a
 5000-file directory in `repo-007/generated`, Markdown samples in `docs/` (tables,
 an image, `> Decision:` comments, a 2000-line document, CRLF and
-no-final-newline files), and a real Git repository in `repo-001` with uncommitted
-changes. It refuses to write into a non-empty directory that lacks its marker file.
+no-final-newline files), a real Git repository in `repo-001` with uncommitted
+changes, a clean repository in `sandbox`, one with an untracked file three
+levels down in `work/team/deep`, and `upstream/clone`, a clone of the bare
+`upstream/origin.git`. It refuses to write into a non-empty directory that lacks its marker file.
 
 Scryne opens the workspace folders saved in `workspace.json` in the state
 directory; on the first run, the `folders` in `settings.jsonc`. A folder named

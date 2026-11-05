@@ -15,11 +15,20 @@
 //! Directory listings run on the background executor. Each listed directory
 //! is watched ([`watch::DirWatcher`]); changes re-list only those
 //! directories and merge the result, so expansion, selection, and scroll
-//! position survive. Repositories among the listed directories get a
-//! bounded `git status` in the background ([`git`]) for subtle name colors,
-//! re-run (debounced) when a file in them is written and when their `index`
-//! or `HEAD` changes.
+//! position survive.
+//!
+//! Every repository under a project's folders is tracked, listed or not: a
+//! bounded search ([`discover`]) finds them when a folder joins and on
+//! every full sweep. Each tracked repository gets a bounded `git status` in
+//! the background ([`git`]) for subtle name colors and its row's values. A
+//! listed repository's status re-runs (debounced) when a file in it is
+//! written and when its watched `index` or `HEAD` changes; any tracked
+//! repository's when a poll of its Git directory sees a change. A full
+//! sweep re-runs the search and every status: every 60 s while the window
+//! is focused, every 5 min while it is not, and on regaining focus when the
+//! last is over 60 s old.
 
+mod discover;
 mod git;
 pub mod model;
 mod watch;
@@ -29,7 +38,7 @@ use std::{
     sync::Arc,
     ops::Range,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::component::{
@@ -46,7 +55,9 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::Deserialize;
 
+pub use self::git::{Ahead, Dot, Operation, RepoSummary};
 use self::{
+    discover::Discovered,
     git::GitState,
     model::{PlaceId, PlaceSpec, PlaceholderKind, Row, RowKey, SavedPlace, TreeModel},
     watch::{Changes, DirWatcher},
@@ -75,6 +86,14 @@ const ROW_PAD_LEFT: Pixels = px(3.);
 const CHEVRON_WIDTH: Pixels = px(16.);
 /// How long watcher events are gathered before re-listing.
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(60);
+/// How often the tracked repositories' Git directories are polled (spec R2.2).
+const POLL_EVERY: Duration = Duration::from_secs(2);
+/// How often a full sweep runs while the window is focused, and while it
+/// is not (spec R2.4).
+const SWEEP_FOCUSED: Duration = Duration::from_secs(60);
+const SWEEP_UNFOCUSED: Duration = Duration::from_secs(5 * 60);
+/// How long one folder's search may take (spec R1.4).
+const WALK_TIME: Duration = Duration::from_secs(2);
 
 gpui_kit::actions!(
     scryne_explorer,
@@ -169,6 +188,13 @@ pub struct ProjectsPanel {
     git: GitState,
     /// The repository holding each place's root, looked up once per root.
     root_repos: HashMap<PathBuf, Option<PathBuf>>,
+    /// What the searches of the project folders found.
+    discovered: Discovered,
+    /// When the last full sweep started.
+    last_sweep: Instant,
+    window_active: bool,
+    /// A poll of the Git directories is in flight.
+    polling: bool,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -184,11 +210,11 @@ impl ProjectsPanel {
     fn with_view(
         collapsed: HashSet<ProjectId>,
         expansion: Vec<SavedPlace>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| {
-            let mut tasks = Vec::new();
+            let mut tasks = vec![Self::tick_loop(cx)];
             let watcher = match DirWatcher::new() {
                 Ok((watcher, events)) => {
                     tasks.push(Self::watch_loop(events, cx));
@@ -202,6 +228,12 @@ impl ProjectsPanel {
             let mut subscriptions = vec![
                 cx.observe(&Attention::global(cx), |_, _, cx| cx.notify()),
                 cx.observe(&Sessions::global(cx), |this, _, cx| this.sync_sessions(cx)),
+                cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                    this.window_active = window.is_window_active();
+                    if this.window_active && this.last_sweep.elapsed() > SWEEP_FOCUSED {
+                        this.sweep(cx);
+                    }
+                }),
             ];
             if let Some(projects) = Projects::global(cx) {
                 subscriptions.push(cx.observe(&projects, |this, _, cx| this.sync_projects(cx)));
@@ -225,6 +257,11 @@ impl ProjectsPanel {
                 watcher,
                 git: GitState::default(),
                 root_repos: HashMap::new(),
+                discovered: Discovered::default(),
+                // The folders' first searches are the startup sweep.
+                last_sweep: Instant::now(),
+                window_active: window.is_window_active(),
+                polling: false,
                 _tasks: tasks,
                 _subscriptions: subscriptions,
             };
@@ -307,13 +344,15 @@ impl ProjectsPanel {
         self.set_places(&specs, cx);
     }
 
-    /// Show `specs` as the top-level rows, opening the new folders.
+    /// Show `specs` as the top-level rows, opening and searching the new
+    /// folders.
     fn set_places(&mut self, specs: &[PlaceSpec], cx: &mut Context<Self>) {
         for id in self.model.set_places(specs) {
             // The root is listed even when collapsed, so its changes and Git
             // status are followed; then each expanded directory.
             if let Some(root) = self.model.place(id).filter(|place| place.is_dir).map(|place| place.path.clone()) {
                 self.open_dir(id, &root, cx);
+                self.walk(root, cx);
             }
             for dir in self.model.expanded_dirs(id) {
                 self.open_dir(id, &dir, cx);
@@ -384,7 +423,7 @@ impl ProjectsPanel {
         self.watcher.as_ref().map_or(0, DirWatcher::watched_count)
     }
 
-    /// Distinct directories listed, and Git directories of tracked
+    /// Distinct directories listed, and Git directories of watched
     /// repositories: what [`Self::watched_count`] should be.
     pub fn watch_needs(&self) -> (usize, usize) {
         (self.model.listed_dirs().count(), self.git.git_dirs().count())
@@ -511,6 +550,27 @@ impl ProjectsPanel {
     /// viewport's worth, however many rows are visible in total.
     pub fn last_rendered_rows(&self) -> usize {
         self.rendered_rows
+    }
+
+    /// The row values of the repository at `repo`, once its status has
+    /// been read.
+    pub fn repo_summary(&self, repo: &Path) -> Option<&RepoSummary> {
+        self.git.summary(repo)
+    }
+
+    /// Whether `repo`'s status has been running for over 10 s.
+    pub fn is_repo_slow(&self, repo: &Path) -> bool {
+        self.git.is_slow(repo)
+    }
+
+    /// Every tracked repository, sorted.
+    pub fn tracked_repos(&self) -> Vec<PathBuf> {
+        self.git.tracked()
+    }
+
+    /// True while a search or a status is waiting or running.
+    pub fn is_git_busy(&self) -> bool {
+        self.discovered.is_walking() || !self.git.is_idle()
     }
 
     /// Git status letter shown for a listed file (`M`, `U`, ...), if any.
@@ -696,23 +756,95 @@ impl ProjectsPanel {
     }
 
     /// Watch every listed directory, and track every repository the places
-    /// need, once each: repositories listed, and those holding a place's
-    /// root. A newly tracked repository has its status read.
+    /// need, once each: repositories listed and those holding a place's
+    /// root, whose Git directories are watched, and those the searches
+    /// found. A newly tracked repository has its status read.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.model.places().iter().map(|place| place.path.clone()).collect();
         self.root_repos.retain(|root, _| roots.contains(root));
-        let mut repos: BTreeSet<PathBuf> = self.model.repo_dirs().cloned().collect();
+        self.discovered.retain(&roots.iter().cloned().collect());
+        let mut watched: BTreeSet<PathBuf> = self.model.repo_dirs().cloned().collect();
         for root in roots {
-            repos.extend(self.root_repos.entry(root).or_insert_with_key(|root| git::repo_root(root)).clone());
+            watched.extend(self.root_repos.entry(root).or_insert_with_key(|root| git::repo_root(root)).clone());
         }
-        let added = self.git.sync(&repos);
+        let added = self.git.sync(&watched, &self.discovered.repos());
         if let Some(watcher) = self.watcher.as_mut() {
             let wanted: HashSet<PathBuf> = self.model.listed_dirs().chain(self.git.git_dirs()).cloned().collect();
             watcher.sync(&wanted);
         }
         for repo in added {
-            self.git.refresh(repo, cx);
+            self.git.request(repo, cx);
         }
+    }
+
+    /// Search `folder` for repositories off the UI thread, with the
+    /// `discovery` settings in force now.
+    fn walk(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let settings = crate::config::settings(cx).discovery.clone();
+        let walk = self.discovered.start(&folder);
+        let found = cx.background_spawn({
+            let folder = folder.clone();
+            async move { discover::discover(&folder, &settings, Instant::now() + WALK_TIME) }
+        });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.discovered.finish(&folder, walk, found) {
+                    this.sync(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A full sweep (spec R2.4): search every project folder again, and
+    /// read every tracked repository's status.
+    pub fn sweep(&mut self, cx: &mut Context<Self>) {
+        self.last_sweep = Instant::now();
+        let folders: BTreeSet<PathBuf> =
+            self.model.places().iter().filter(|place| place.is_dir).map(|place| place.path.clone()).collect();
+        for folder in folders {
+            self.walk(folder, cx);
+        }
+        self.git.request_all(cx);
+    }
+
+    /// Every [`POLL_EVERY`]: a full sweep when one is due, else a poll.
+    fn tick_loop(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_EVERY).await;
+                let tick = this.update(cx, |this, cx| {
+                    let every = if this.window_active { SWEEP_FOCUSED } else { SWEEP_UNFOCUSED };
+                    if this.last_sweep.elapsed() >= every { this.sweep(cx) } else { this.poll(cx) }
+                });
+                if tick.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// Stamp every tracked repository's Git directory off the UI thread;
+    /// a change queues its status.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        let targets = self.git.poll_targets();
+        let stamps = cx.background_spawn(async move {
+            targets.into_iter().map(|(repo, git_dir)| (repo, git::stamp(&git_dir))).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let stamps = stamps.await;
+            let _ = this.update(cx, |this, cx| {
+                this.polling = false;
+                this.git.apply_stamps(stamps, cx);
+            });
+        })
+        .detach();
     }
 
     fn watch_loop(events: async_channel::Receiver<notify::Event>, cx: &mut Context<Self>) -> Task<()> {

@@ -39,6 +39,8 @@ pub struct Settings {
     /// Launch profiles, in file order.
     pub profiles: IndexMap<String, Profile>,
     pub terminal: TerminalSettings,
+    /// How the Projects panel finds repositories under a project's folders.
+    pub discovery: Discovery,
     /// Removed from Scryne's own environment at startup when it was started
     /// from inside an agent (`CLAUDECODE` is set).
     pub scrub_parent_agent_env: Vec<String>,
@@ -95,6 +97,7 @@ impl Default for Settings {
             default_profile: None,
             profiles: IndexMap::new(),
             terminal: TerminalSettings::default(),
+            discovery: Discovery::default(),
             scrub_parent_agent_env: DEFAULT_SCRUB.map(String::from).to_vec(),
         }
     }
@@ -110,6 +113,23 @@ pub struct TerminalSettings {
 impl Default for TerminalSettings {
     fn default() -> Self {
         Self { shift_enter: "\x1b\r".into() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Discovery {
+    /// Levels below a project's folder the search looks for repositories.
+    pub max_depth: usize,
+    /// Directories the search never enters: absolute or `~/` paths.
+    pub exclude: Vec<PathBuf>,
+    /// Directories listed per project folder before the search stops.
+    pub dir_budget: usize,
+}
+
+impl Default for Discovery {
+    fn default() -> Self {
+        Self { max_depth: 6, exclude: Vec::new(), dir_budget: 20_000 }
     }
 }
 
@@ -328,6 +348,17 @@ impl Settings {
                 }
             }
         }
+        if let Some(relative) =
+            self.discovery.exclude.iter().find(|path| !path.is_absolute() && !path.starts_with("~"))
+        {
+            return Err(Invalid {
+                path: vec!["discovery".into(), "exclude".into()],
+                message: format!(
+                    "discovery.exclude has \"{}\"; give an absolute path or one starting with ~/",
+                    relative.display()
+                ),
+            });
+        }
         if let Some(default) = &self.default_profile
             && !self.profiles.contains_key(default)
         {
@@ -339,10 +370,11 @@ impl Settings {
         Ok(())
     }
 
-    /// Expand `~` and `$VAR` where the value is a path: `folders`, and each
-    /// profile's `program`, `shell` and `icon`. Commands are left to the shell.
+    /// Expand `~` and `$VAR` where the value is a path: `folders`,
+    /// `discovery.exclude`, and each profile's `program`, `shell` and `icon`.
+    /// Commands are left to the shell.
     fn expand_paths(&mut self, vars: Vars) {
-        for folder in &mut self.folders {
+        for folder in self.folders.iter_mut().chain(&mut self.discovery.exclude) {
             *folder = expand(&folder.to_string_lossy(), vars).into();
         }
         for profile in self.profiles.values_mut() {
@@ -811,6 +843,31 @@ mod tests {
 
         let e = err("{\n  \"terminal\": { \"shell_integration\": true }\n}");
         assert_eq!(line(&e), 2);
+    }
+
+    #[test]
+    fn discovery_has_defaults_and_rejects_unknown_keys() {
+        let d = ok("{}").discovery;
+        assert_eq!((d.max_depth, d.dir_budget), (6, 20_000));
+        assert!(d.exclude.is_empty());
+
+        let d = ok(r#"{ "discovery": { "max_depth": 2, "exclude": ["~/big", "/abs/x"], "dir_budget": 50 } }"#).discovery;
+        assert_eq!((d.max_depth, d.dir_budget), (2, 50));
+        assert_eq!(d.exclude, [PathBuf::from("/home/u/big"), PathBuf::from("/abs/x")]);
+        // A key left out keeps its default.
+        assert_eq!(ok(r#"{ "discovery": { "max_depth": 3 } }"#).discovery.dir_budget, 20_000);
+
+        let e = err("{\n  \"discovery\": {\n    \"depth\": 3\n  }\n}");
+        assert_eq!(line(&e), 3);
+        assert!(e.message.contains("unknown field `depth`"), "{e}");
+    }
+
+    #[test]
+    fn discovery_exclude_takes_absolute_or_home_paths() {
+        let e = err("{\n  \"discovery\": {\n    \"exclude\": [\"/ok\", \"src/big\"]\n  }\n}");
+        assert_eq!(line(&e), 3);
+        assert!(e.message.contains("\"src/big\""), "{e}");
+        err(r#"{ "discovery": { "exclude": ["$WORK/x"] } }"#);
     }
 
     #[test]

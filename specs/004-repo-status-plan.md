@@ -39,9 +39,9 @@ Goal: one status read per repository gives its file statuses and its row values:
 Goal: a bounded walk finds every repository under a project's folder, configured by `discovery` (R1.2–R1.5).
 
 ### Tasks
-- [ ] Failing tests first, on temp trees: depth 6 found and 7 not; symlinks, dot-directories, heavy names and `exclude` entries not entered; a repository not entered, and a project folder that is a repository not walked; a `gitdir:` file counts; the directory budget stops the walk and names the direct child whose subtree took the most directories.
-- [ ] `src/panels/projects/discover.rs`: a pure walk taking a folder and the settings, returning repositories and, when a budget ran out, that child. The 2 s budget is a deadline passed in, so tests can use a short one.
-- [ ] `config.rs`: `discovery` with `max_depth`, `exclude` (absolute or `~/`) and `dir_budget`, its defaults, and a test that an unknown key inside it is rejected.
+- [x] Failing tests first, on temp trees: depth 6 found and 7 not; symlinks, dot-directories, heavy names and `exclude` entries not entered; a repository not entered, and a project folder that is a repository not walked; a `gitdir:` file counts; the directory budget stops the walk and names the direct child whose subtree took the most directories.
+- [x] `src/panels/projects/discover.rs`: a pure walk taking a folder and the settings, returning repositories and, when a budget ran out, that child. The 2 s budget is a deadline passed in, so tests can use a short one.
+- [x] `config.rs`: `discovery` with `max_depth`, `exclude` (absolute or `~/`) and `dir_budget`, its defaults, and a test that an unknown key inside it is rejected.
 
 ### Acceptance criteria
 - The tests above pass; `cargo test --lib` and `cargo clippy` pass.
@@ -49,17 +49,25 @@ Goal: a bounded walk finds every repository under a project's folder, configured
 ### Out of scope
 - Running the walk from the panel.
 
+### Implementation evidence
+- Status: implemented, awaiting the owner's review.
+- Red/green: 7 tests in `discover::tests` failed against a stub walk and pass now: `finds_repositories_six_levels_deep_and_not_seven`, `skips_symlinks_dot_directories_and_heavy_names`, `does_not_enter_excluded_paths`, `does_not_enter_a_repository`, `a_gitdir_file_counts_and_a_git_directory_without_head_does_not`, `the_directory_budget_names_the_heaviest_child`, `the_deadline_stops_the_walk`. The 2 `config::tests` (`discovery_has_defaults_and_rejects_unknown_keys`, `discovery_exclude_takes_absolute_or_home_paths`) were written with the settings and never observed red.
+- `cargo test --lib`: 157 passed. `cargo clippy --all-targets --features trial`: 14 warnings, none in files this phase touched.
+- The budget counts directories listed, repository roots included; the folder's own listing always runs. A walk that stops before any child is listed names the first child in path order.
+- Deviation: `exclude` rejects an entry that is neither absolute nor `~`-rooted, with its line, rather than ignoring it.
+- `discover` carries `expect(dead_code)` until phase 03 runs it.
+
 ## Phase 03 - Tracking and keeping status current
 
 Goal: found repositories are tracked and their status kept current within the spec's times, without file watches (R1.1, R1.6, R2).
 
 ### Tasks
-- [ ] Failing tests first: the status queue runs at most `min(8, cores)` at once and one per repository, re-running a repository asked for while it ran; `slow` is set at 10 s and cleared only by a status finishing under 10 s; removing a folder drops only the repositories it alone found; each R2.2 command (stage, commit, checkout, stash, fetch, merge, rebase) changes a polled file.
-- [ ] `git.rs`: the queue and `slow`; the tracked set is the walk's results plus today's listed and enclosing repositories; only listed and enclosing ones have their Git directories watched.
-- [ ] A metadata poll every 2 s over the tracked repositories that are not watched: the modification times of `HEAD`, `index`, `FETCH_HEAD`, `ORIG_HEAD`, `MERGE_HEAD`, `logs/HEAD` and `refs/stash`, and the operation files; a change queues a status (R2.2).
-- [ ] `mod.rs`: full sweeps (walk plus every status) at startup, on a folder joining, every 60 s focused and 5 min unfocused, and on regaining focus when the last is over 60 s old, using `observe_window_activation` as the terminal panel does. The walk runs off the UI thread; Reload settings applies at the next sweep.
-- [ ] Fixture: a clean repository, a dirty one three levels down, and a clone of a bare repository with its upstream set. Update the `tree.*` and `projects.*` counts it moves.
-- [ ] Trial checks reading the panel's summary for a path: acceptance 3, 4 and 5 (5 within one forced sweep), and `exclude` after Reload settings.
+- [x] Failing tests first: the status queue runs at most `min(8, cores)` at once and one per repository, re-running a repository asked for while it ran; `slow` is set at 10 s and cleared only by a status finishing under 10 s; removing a folder drops only the repositories it alone found; each R2.2 command (stage, commit, checkout, stash, fetch, merge, rebase) changes a polled file.
+- [x] `git.rs`: the queue and `slow`; the tracked set is the walk's results plus today's listed and enclosing repositories; only listed and enclosing ones have their Git directories watched.
+- [x] A metadata poll every 2 s over the tracked repositories that are not watched: the modification times of `HEAD`, `index`, `FETCH_HEAD`, `ORIG_HEAD`, `MERGE_HEAD`, `logs/HEAD` and `refs/stash`, and the operation files; a change queues a status (R2.2).
+- [x] `mod.rs`: full sweeps (walk plus every status) at startup, on a folder joining, every 60 s focused and 5 min unfocused, and on regaining focus when the last is over 60 s old, using `observe_window_activation` as the terminal panel does. The walk runs off the UI thread; Reload settings applies at the next sweep.
+- [x] Fixture: a clean repository, a dirty one three levels down, and a clone of a bare repository with its upstream set. Update the `tree.*` and `projects.*` counts it moves.
+- [x] Trial checks reading the panel's summary for a path: acceptance 3, 4 and 5 (5 within one forced sweep), and `exclude` after Reload settings.
 
 ### Acceptance criteria
 - The tests and trial checks above pass; the watch count is unchanged when the deep repository is found.
@@ -69,6 +77,17 @@ Goal: found repositories are tracked and their status kept current within the sp
 
 ### Risks / blockers
 - A Git command that changes none of the polled files shows only at the next sweep, missing R2.2's 5 s.
+
+### Implementation evidence
+- Status: implemented, awaiting the owner's review.
+- Red/green: `the_queue_runs_a_few_at_once_and_one_per_repository`, `slow_shows_from_ten_seconds_until_a_status_finishes_in_under_ten`, `a_repository_found_only_by_the_search_is_tracked_but_not_watched` and `each_command_that_changes_a_status_changes_a_polled_file` were written first and failed to compile against the old `GitState`; they pass now. `removing_a_folder_drops_only_the_repositories_it_alone_found` was written with `Discovered` and never observed red.
+- `cargo test --lib`: 162 passed. `cargo build`: no warnings. `cargo clippy --all-targets --features trial`: 14 warnings, none from this phase.
+- Trial: 104 of 107, identical across both runs; the three failures are the expected `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt` and `restore.restart-dirty-doc`. New: `repos.found`, `repos.stage-commit` (add 144 ms, commit 2.1 s), `repos.ahead` (2.1 s each), `repos.sweep` (10 watches before and after the sweep finds a new repository), `repos.exclude`.
+- Deviation: the poll covers every tracked repository, watched ones too, since a watch sees only `index` and `HEAD`.
+- Deviation: `config` is polled as well, so unsetting an upstream shows within 5 s.
+- Deviation: a folder joining is searched on its own, as R1.6 says, rather than starting a full sweep; at startup the folders' first searches, and the statuses read as repositories are tracked, are the sweep.
+- `repos.*` waits advance the headless clock by the real time that passes; `Trial::wait_until` lets it fall about three times behind, which put the 2 s poll past 5 s.
+- `RepoSummary`, `Ahead`, `Dot` and `Operation` are re-exported from the panel, with `repo_summary`, `is_repo_slow`, `tracked_repos`, `sweep` and `is_git_busy`. `Discovered::stopped_in` carries `expect(dead_code)` until phase 04's notice line reads it.
 
 ## Phase 04 - The row
 

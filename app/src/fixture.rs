@@ -9,6 +9,11 @@
 //! - `repo-007/generated`: 5000 empty Java files (virtualization and lazy load).
 //! - `repo-001`: a Git repository with one commit, then a modified README.md,
 //!   a modified App.java, and an untracked `NOTES.md` (diff mode content).
+//! - `sandbox`: a clean Git repository.
+//! - `work/team/deep`: a Git repository with an untracked file, three levels
+//!   down, so only a search finds it while its directories are collapsed.
+//! - `upstream/origin.git`: a bare repository, and `upstream/clone` a clone
+//!   of it with `main` tracking `origin/main`, clean and even with it.
 //! - `docs/`: Markdown samples: tables, an image, decision comments, code
 //!   fences, links, a ~2000 line document, a CRLF file, and a file without a
 //!   trailing newline.
@@ -41,6 +46,16 @@ pub const BIG_DIR_FILES: usize = 5000;
 pub const BIG_DIR: &str = "repo-007/generated";
 /// The repository that is a real Git repository with uncommitted changes.
 pub const GIT_REPO: &str = "repo-001";
+/// A clean Git repository.
+pub const CLEAN_REPO: &str = "sandbox";
+/// A Git repository with an untracked file, three levels down.
+pub const DEEP_REPO: &str = "work/team/deep";
+/// A clone of [`BARE_REPO`] whose `main` tracks `origin/main`.
+pub const CLONE_REPO: &str = "upstream/clone";
+pub const BARE_REPO: &str = "upstream/origin.git";
+/// Directories at the fixture root besides `repo-NNN` and `docs`, sorting
+/// after the repositories.
+pub const MORE_TOP_DIRS: usize = 3;
 
 /// What [`make_fixture`] wrote.
 #[derive(Debug, Clone)]
@@ -87,7 +102,7 @@ pub fn make_fixture(dir: &Path) -> anyhow::Result<FixtureSummary> {
     }
 
     write_docs(&mut w)?;
-    let git_repo = match make_git_repo(&root.join(GIT_REPO), &mut w) {
+    let git_repo = match make_git_repo(&root.join(GIT_REPO), &mut w).and_then(|()| make_more_repos(&root, &mut w)) {
         Ok(()) => true,
         Err(err) => {
             eprintln!("make-fixture: {GIT_REPO} is not a Git repository: {err:#}");
@@ -159,12 +174,51 @@ fn write_docs(w: &mut Writer) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Turn `repo` into a Git repository with one commit and uncommitted changes.
-fn make_git_repo(repo: &Path, w: &mut Writer) -> anyhow::Result<()> {
+/// Make `repo` (created if missing) a Git repository on `main` that commits
+/// as the trial.
+fn init_repo(repo: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(repo)?;
     git(repo, &["init", "--quiet", "--initial-branch=main"])?;
+    commits_as_trial(repo)
+}
+
+fn commits_as_trial(repo: &Path) -> anyhow::Result<()> {
     git(repo, &["config", "user.name", "Scryne Trial"])?;
     git(repo, &["config", "user.email", "trial@example.invalid"])?;
-    git(repo, &["config", "commit.gpgsign", "false"])?;
+    git(repo, &["config", "commit.gpgsign", "false"])
+}
+
+fn commit_all(repo: &Path, message: &str) -> anyhow::Result<()> {
+    git(repo, &["add", "--all"])?;
+    git(repo, &["commit", "--quiet", "--no-verify", "-m", message])
+}
+
+/// [`CLEAN_REPO`], [`DEEP_REPO`], and [`CLONE_REPO`] of [`BARE_REPO`].
+fn make_more_repos(root: &Path, w: &mut Writer) -> anyhow::Result<()> {
+    w.write(&format!("{CLEAN_REPO}/README.md"), "# Sandbox\n\nA clean repository.\n")?;
+    init_repo(&root.join(CLEAN_REPO))?;
+    commit_all(&root.join(CLEAN_REPO), "Sandbox")?;
+
+    w.write(&format!("{DEEP_REPO}/README.md"), "# Deep\n\nThree levels down.\n")?;
+    init_repo(&root.join(DEEP_REPO))?;
+    commit_all(&root.join(DEEP_REPO), "Deep")?;
+    w.write(&format!("{DEEP_REPO}/scratch.txt"), "Untracked.\n")?;
+
+    let bare = root.join(BARE_REPO);
+    fs::create_dir_all(&bare)?;
+    git(&bare, &["init", "--quiet", "--bare", "--initial-branch=main"])?;
+    let clone = root.join(CLONE_REPO);
+    git(root, &["clone", "--quiet", BARE_REPO, CLONE_REPO])?;
+    commits_as_trial(&clone)?;
+    w.write(&format!("{CLONE_REPO}/README.md"), "# Clone\n\nA clone of origin.git.\n")?;
+    commit_all(&clone, "Clone")?;
+    git(&clone, &["push", "--quiet", "--set-upstream", "origin", "main"])?;
+    Ok(())
+}
+
+/// Turn `repo` into a Git repository with one commit and uncommitted changes.
+fn make_git_repo(repo: &Path, w: &mut Writer) -> anyhow::Result<()> {
+    init_repo(repo)?;
     git(repo, &["add", "--all"])?;
     git(repo, &["commit", "--quiet", "--no-verify", "-m", "Initial fixture commit"])?;
 

@@ -1,6 +1,6 @@
 //! Automated headless trial: Scryne's integration suite.
 //!
-//! Expected failures (3 of 98):
+//! Expected failures (3 of 107):
 //! - `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`: bash
 //!   redraws a wrapped prompt over earlier output when narrowed. That is shell
 //!   behavior, found in the Electron trial as well.
@@ -32,6 +32,8 @@ mod paste;
 mod profiles;
 #[path = "trial/projects.rs"]
 mod projects;
+#[path = "trial/repos.rs"]
+mod repos;
 #[path = "trial/restart.rs"]
 mod restart;
 #[path = "trial/resume.rs"]
@@ -209,6 +211,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     t.section("settings", "settings", settings::reload);
     t.section("profiles", "profiles", profiles::profiles);
     t.section("projects", "projects", projects::projects);
+    t.section("repos", "repos", repos::repos);
     t.section("sessions.new", "sessions", sessions::new_session);
     t.section("sessions.resume", "restore", resume::resume);
 
