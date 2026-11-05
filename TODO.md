@@ -175,17 +175,28 @@ written when its turn comes, against the code as it stands.
 - [x] **Spec 003, projects lite** (part of Phase 1b). Built 2026-11-03 on
   `phase-0` (`specs/003-projects-plan.md`, every phase done); the owner
   tried it on Ubuntu. Not yet tried on the Mac.
-- [ ] **Spec 004, status on collapsed repository rows** (P12's dot and counts,
-  part of Phase 2, about 1 day). Not written yet.
+- [ ] **Spec 004, status on repository rows** (P12's dot and counts, plus
+  repository discovery, part of Phase 2, about 1.5 days). Drafted and reviewed
+  2026-11-04 (`specs/004-repo-status-spec.md`); questions 01 folded and
+  the plan written 2026-11-05 (`specs/004-repo-status-plan.md`, four
+  phases). Spec 007 counts on its discovery. Review the plan, then prompt:
+  `Use the human-gated-spec-driven-ai-development skill to
+  implement-next-phase for 004-repo-status-plan.md`.
 - [ ] **Spec 005, diff in context** (Phase 0b, about half a day, lightweight).
-  Spec and plan written (`specs/005-diff-spec.md`, `specs/005-diff-plan.md`),
-  waiting for the owner's review. Prompt: `Use the
-  human-gated-spec-driven-ai-development skill to implement-next-phase for
-  005-diff-plan.md`.
+  Built 2026-11-03 on `phase-0` (`specs/005-diff-plan.md`, its one phase
+  done); the owner has looked at it, and has not yet used it on real work.
+  Follow-up: the Side by side columns are too wide (gpui-kit halves the
+  wider of the longest line and the panel).
 - [ ] **Spec 006, attention** (Phase 1a, about 2 days). Written, not yet
   reviewed; question 11 is answered (accepted), so the review folds it in.
   Prompt: `Use the human-gated-spec-driven-ai-development skill to
   review-spec 006-attention-spec.md`.
+- [ ] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Spec
+  ready to plan (2026-11-04, questions 01 folded): a Changed only toggle in
+  the Projects panel, a Diff-only view for deleted files, and Next and
+  Previous file across a project. Builds on spec 004's discovery. Prompt:
+  `Use the human-gated-spec-driven-ai-development skill to generate-plan for
+  007-changes-spec.md`.
 - [ ] Then use Scryne at work and let daily pain pick the order. The default
   is the rest of Phase 1b (6–7 days less projects lite), 1c, 1d, 2, 2b and 1e.
 
@@ -240,6 +251,30 @@ written when its turn comes, against the code as it stands.
 - [ ] **R2.9's link reveal has no trigger.** `Workspace::reveal_path` works
   and the trial checks it, but terminals have no clickable links yet and a
   Markdown preview link opens the file without revealing it.
+
+## Ideas for later (owner, 2026-11-04)
+
+Not designed yet. Each needs a design pass before it gets a spec.
+
+- **`scryned`, a rootless daemon.** It keeps sessions alive and does the
+  monitoring; the `scryne` UI does all the presentation. A workspace is the
+  set of projects on one machine or container that a `scryned` manages,
+  reached locally, over SSH, or in a Docker or Podman container; one UI can
+  open several workspaces. A UI connects, subscribes to notifications, and
+  tells `scryned` which files and folders it is looking at. File editing
+  stays local: `scryned` hands the UI a local path and handles whether the
+  file is really local or a downloaded copy. Containers are not a concern
+  yet. Open: how to stream terminal I/O; how to stay snappy; several UIs on
+  one `scryned`. Touches design section 3 (quitting, and the supervisor
+  listed under Not in the MVP) and open question 3 (agents and quitting).
+- **Focus mode.** Show only the panels of the current project; the others
+  stay under their projects in the Projects panel, and clicking one switches
+  project. Each panel is preview, shown in focus, or always shown (pinned).
+  Goes with preview tabs (design section 6, Tabs; Phase 1b) as a way to keep
+  tabs down.
+- **Find in files** could use ripgrep's crates (`grep-searcher`,
+  `grep-regex`, and `ignore` for the walk). Nothing in the design plans a
+  text search yet.
 
 ## Not to forget
 
