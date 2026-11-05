@@ -12,9 +12,9 @@
 Goal: one status read per repository gives its file statuses and its row values: branch, ahead, counts and operation (row values table, R3.2, R3.5).
 
 ### Tasks
-- [ ] Failing tests first, against real repositories in a temp directory: staged plus unstaged on one file counts in both; an untracked directory counts as one; a dirty submodule counts as unstaged; ignored files never count; detached HEAD gives `detached @` and 7 characters; ahead of an upstream; `local` with a remote and no upstream; no remote, never ahead; each operation, with `CONFLICT` over the operation it happens in.
-- [ ] `git.rs`: `read_status` runs `--porcelain=v2 --branch -z`; the parser keeps today's per-file `Status` and adds a summary. `↑N local` comes from a count of commits on no remote, run only when there is a remote and no upstream. Operations come from the Git directory's state files.
-- [ ] The summary's dot (row values table): the strongest file status, else `danger` for an operation, else `info` when ahead, else none.
+- [x] Failing tests first, against real repositories in a temp directory: staged plus unstaged on one file counts in both; an untracked directory counts as one; a dirty submodule counts as unstaged; ignored files never count; detached HEAD gives `detached @` and 7 characters; ahead of an upstream; `local` with a remote and no upstream; no remote, never ahead; each operation, with `CONFLICT` over the operation it happens in.
+- [x] `git.rs`: `read_status` runs `--porcelain=v2 --branch -z`; the parser keeps today's per-file `Status` and adds a summary. `↑N local` comes from a count of commits on no remote, run only when there is a remote and no upstream. Operations come from the Git directory's state files.
+- [x] The summary's dot (row values table): the strongest file status, else `danger` for an operation, else `info` when ahead, else none.
 
 ### Acceptance criteria
 - The tests above pass; the existing `git.rs` tests and the trial's `files.*` and `projects.*` checks pass unchanged.
@@ -24,6 +24,15 @@ Goal: one status read per repository gives its file statuses and its row values:
 
 ### Risks / blockers
 - A linked worktree keeps `HEAD`, `index` and its operation files in its own Git directory and the refs in the common one; one test covers a worktree.
+
+### Implementation evidence
+- Status: implemented, awaiting the owner's review.
+- Red/green: 12 new tests in `git::tests` failed against the v1 parser and pass now: `staged_and_unstaged_changes_to_one_file_count_in_both`, `an_untracked_directory_counts_as_one`, `a_dirty_submodule_counts_as_unstaged`, `ignored_files_never_count`, `a_detached_head_shows_seven_characters_of_the_commit`, `a_new_repository_shows_its_branch`, `commits_ahead_of_the_upstream`, `with_a_remote_and_no_upstream_commits_on_no_remote_are_local`, `with_no_remote_a_repository_is_never_ahead`, `a_conflict_shows_over_the_operation_it_happens_in` (merge, cherry-pick, revert, rebase), `an_operation_with_a_clean_tree_shows_the_danger_dot` (rebase, bisect), `a_linked_worktree_reads_its_own_operation_and_branch`.
+- `cargo test --lib`: 148 passed. `cargo build`: no warnings. `cargo clippy --all-targets --features trial`: 14 warnings, all in files this phase did not touch.
+- Trial: 99 of 102, identical across both runs; the three failures are the expected `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt` and `restore.restart-dirty-doc`. Every `files.*` and `projects.*` check passes.
+- Deviation: `parses_porcelain_z` and `keeps_non_utf8_paths` keep their assertions but now feed v2 bytes, since the parser no longer reads v1.
+- Deviation: an unmerged file counts in `~N` as well as raising `CONFLICT`; the row values table does not name unmerged files.
+- `RepoSummary::dot`, `Operation::label` and `Dot::color` carry `expect(dead_code)` until phase 04 reads them.
 
 ## Phase 02 - Finding repositories
 
