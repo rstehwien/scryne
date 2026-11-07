@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Workspace;
-use crate::sessions::{Sessions, TerminalSession, identity};
+use crate::sessions::{Sessions, TerminalSession, identity, status::Status};
 
 /// Files listed by name; the rest are counted.
 const SHOWN: usize = 12;
@@ -22,6 +22,8 @@ pub struct QuitPrompt {
     pub files: Vec<String>,
     /// Running agent sessions' labels.
     pub agents: Vec<SharedString>,
+    /// Each agent's status, in the order of `agents`.
+    pub statuses: Vec<Status>,
 }
 
 impl QuitPrompt {
@@ -55,6 +57,7 @@ struct AgentRow {
     icon: Arc<[u8]>,
     tint: Option<Hsla>,
     label: SharedString,
+    status: Status,
 }
 
 /// Open the prompt. Quit runs `quit`; closing it in any way (Cancel,
@@ -71,9 +74,10 @@ pub(super) fn open(
         .map(|entity| {
             let session = entity.read(cx);
             AgentRow {
-                icon: identity::icon(&session.spec).svg().into(),
+                icon: session.icon_source().svg().into(),
                 tint: identity::tint(&session.spec),
                 label: shown_label(entity, cx),
+                status: session.status().status(),
             }
         })
         .collect();
@@ -108,6 +112,7 @@ pub(super) fn open(
                         .text_sm()
                         .child(Icon::default().data(&row.icon).xsmall().when_some(row.tint, |icon, tint| icon.text_color(tint)))
                         .child(row.label.clone())
+                        .child(div().text_color(muted).child(row.status.label()))
                 })))
             });
         alert

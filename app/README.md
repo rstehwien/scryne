@@ -90,8 +90,9 @@ The layout is saved to `layout.json` in the state directory (or to
 restart are new processes.
 
 Quitting asks first when files have unsaved changes or agent sessions are
-running, listing both; an agent session is one started from an agent profile
-whose shell is still running. On the next start each agent session follows its
+running, listing both with each agent's status; an agent session is one
+started from an agent profile, or any session that has sent an OSC 7501
+report, until it returns to its shell. On the next start each agent session follows its
 profile's `restore`: `resume` (the default when the profile has a `resume`)
 types `<resume> || <resume_fallback>` in bash, zsh and fish and the resume
 alone in other shells, or the fallback when `{agent_session}` is unknown;
@@ -102,6 +103,24 @@ agent profile without `resume` gets the banner with Restart, which types
 banner. With `resume_latest`, only the session focused last among those with
 the same profile and directory resumes; the others get the Resume banner.
 Terminal and program sessions start again from their profiles.
+
+### Agent status
+
+Every session shows what its agent reports, with no setup, from OSC 7501
+(and OSC 3008 and 7 for command boundaries and the directory), even for an
+agent typed by hand into a plain terminal. Scryne answers the `7501;?` query
+itself. A badge on the session's icon, on its tab, in the tab menu and on its
+row in the Projects panel, shows its state: an amber lock, `?` or key when it
+needs you, a red ✕ when it failed, a green check when it finished (filled
+until you look, outlined after a second of keyboard focus), a blue dot for a
+bell or a watch match, a grey ring while it works and a grey square after an
+exit. The title bar counts the sessions that need you or failed (amber) and
+the finished ones you have not looked at (green); clicking either, or
+Ctrl+Shift+A, goes to the next one. The tab's tooltip names the status and
+its source. A profile's `watch` rules take a `state` (`needs-permission`,
+`needs-input` or `needs-auth`) and an `until` pattern that ends the status;
+`monitor: true` on a shell profile gives a typed command's end `done` or
+`error` while you are elsewhere.
 
 ### Settings and state
 

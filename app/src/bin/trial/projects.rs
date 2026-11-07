@@ -330,7 +330,7 @@ fn session_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let tooltip = match &started {
         Some((_, _, key)) => {
             let session = t.terminal_session(key)?;
-            t.app(|_, cx| identity::tooltip(&session.read(cx).spec, Projects::name(session.read(cx).spec.project, cx).as_deref()))
+            t.app(|_, cx| identity::tooltip(&session.read(cx).spec, Projects::name(session.read(cx).spec.project, cx).as_deref(), None))
         }
         None => String::new(),
     };

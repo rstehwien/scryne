@@ -6,6 +6,7 @@
 //! second registry, so closing a tab, dragging it to another dock, or loading
 //! a layout can never leave a stale entry behind.
 
+pub mod badges;
 mod chrome;
 pub mod folders;
 mod layout;
@@ -43,7 +44,7 @@ use crate::{
         EditProfiles, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
         ResetLayout, SaveLayout, ShowSession, ToggleExplorer, ToggleTheme, ToggleUtilities,
     },
-    attention::{Attention, AttentionEntry},
+    attention::{self, Attention, AttentionEntry},
     config::ConfigError,
     panels::{
         EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
@@ -225,6 +226,15 @@ impl PanelEntity {
 
     pub fn key(&self, cx: &App) -> SharedString {
         self.with(cx, |panel| panel.key())
+    }
+
+    /// What the panel's session needs of the owner, if it is a session that
+    /// does.
+    pub fn attention(&self, cx: &App) -> Option<AttentionEntry> {
+        match self {
+            Self::Terminal(panel) => panel.read(cx).session().read(cx).attention(),
+            _ => None,
+        }
     }
 
     pub fn kind(&self) -> PanelKind {
@@ -422,10 +432,7 @@ impl Workspace {
                     cx.notify();
                 }
             }),
-            cx.observe(&Attention::global(cx), |this, _, cx| {
-                this.prune_attention(cx);
-                cx.notify();
-            }),
+            cx.observe(&Attention::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&projects, |_, _, cx| cx.notify()),
             // A session renamed (see `TerminalSession::rename`) changes what
             // the layout saves.
@@ -634,7 +641,6 @@ impl Workspace {
     /// right; depth-first within a region).
     pub fn panels(&self, cx: &App) -> Vec<PanelInfo> {
         let area = self.dock_area.read(cx);
-        let attention = Attention::global(cx).read(cx);
         let mut out = Vec::new();
         for placement in [
             DockPlacement::Center,
@@ -660,7 +666,7 @@ impl Workspace {
                     let key = entity.key(cx);
                     let selected = ix == active_ix;
                     out.push(PanelInfo {
-                        attention: attention.get(&key).cloned(),
+                        attention: entity.attention(cx),
                         key,
                         kind: entity.kind(),
                         label: entity.label(cx),
@@ -762,8 +768,8 @@ impl Workspace {
     // MARK: Navigation
 
     /// Show the panel with this key and give it focus: reveal its dock if
-    /// collapsed, leave a zoom that hides it, select its tab. Clears its
-    /// attention entry, since the person is now looking at it.
+    /// collapsed, leave a zoom that hides it, select its tab. Focus changes
+    /// no status; a second of it reads the session.
     pub fn focus_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(info) = self.panel(key, cx) else {
             return false;
@@ -777,68 +783,60 @@ impl Workspace {
         });
         info.entity.focus_handle(cx).focus(window, cx);
         self.last_active = Some(info.key.clone());
-        Attention::global(cx).update(cx, |attention, cx| attention.clear(&info.key, cx));
         cx.notify();
         true
     }
 
-    /// Focus the panel behind the oldest attention entry. An entry for a
-    /// session whose tab was closed shows that session again in Utilities.
+    /// Next attention (R4.3): show the session after the focused one in the
+    /// order of [`attention::next`], revealing its area. A session whose tab
+    /// was closed is shown again in Utilities. Changes no status.
     pub fn next_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.prune_attention(cx);
-        let ordered = self.reachable_attention(cx);
-        ordered.into_iter().any(|(key, _)| {
-            if self.focus_key(&key, window, cx) {
-                return true;
+        let entries = self.session_entries(cx);
+        let focused = self.focused_panel(window, cx).map(|info| info.key);
+        let Some(key) = attention::next(&entries, focused.as_ref()) else { return false };
+        if self.focus_key(&key, window, cx) {
+            return true;
+        }
+        let session = self.detached_sessions(cx).into_iter().find(|session| session.read(cx).key() == key);
+        match session {
+            Some(session) => {
+                let id = session.read(cx).id;
+                self.reattach_session(id, window, cx)
             }
-            let session = self
-                .detached_sessions(cx)
-                .into_iter()
-                .find(|session| session.read(cx).key() == key);
-            match session {
-                Some(session) => {
-                    let id = session.read(cx).id;
-                    self.reattach_session(id, window, cx)
-                }
-                None => false,
-            }
-        })
+            None => false,
+        }
     }
 
-    /// Attention entries the person can get to, oldest first: those of a
-    /// panel in the dock, or of a session no panel shows (which
+    /// The status and unread mark of every session the person can get to:
+    /// one with a panel in the dock, or one no panel shows (which
     /// [`Self::next_attention`] and the picker show again).
-    pub fn reachable_attention(&self, cx: &App) -> Vec<(SharedString, AttentionEntry)> {
-        let mut keys: BTreeSet<SharedString> = self.panels(cx).into_iter().map(|info| info.key).collect();
-        keys.extend(self.detached_sessions(cx).iter().map(|session| session.read(cx).key()));
-        Attention::global(cx)
-            .read(cx)
-            .ordered()
+    pub fn session_entries(&self, cx: &App) -> Vec<(SharedString, AttentionEntry)> {
+        let mut sessions: Vec<Entity<TerminalSession>> = self
+            .panels(cx)
             .into_iter()
-            .filter(|(key, _)| keys.contains(key))
+            .filter_map(|info| match info.entity {
+                PanelEntity::Terminal(panel) => Some(panel.read(cx).session().clone()),
+                _ => None,
+            })
+            .collect();
+        sessions.extend(self.detached_sessions(cx));
+        sessions
+            .iter()
+            .map(|session| {
+                let session = session.read(cx);
+                (session.key(), AttentionEntry::of(session.status()))
+            })
             .collect()
     }
 
-    /// Drop attention entries that nothing can show any more: no panel has
-    /// the key and no session in [`Sessions`] does.
-    fn prune_attention(&mut self, cx: &mut Context<Self>) {
-        let mut keys: BTreeSet<SharedString> = self.panels(cx).into_iter().map(|info| info.key).collect();
-        keys.extend(Sessions::global(cx).read(cx).all().iter().map(|session| session.read(cx).key()));
-        let attention = Attention::global(cx);
-        let stale: Vec<SharedString> = attention
-            .read(cx)
-            .ordered()
-            .into_iter()
-            .map(|(key, _)| key)
-            .filter(|key| !keys.contains(key))
-            .collect();
-        if !stale.is_empty() {
-            attention.update(cx, |attention, cx| {
-                for key in &stale {
-                    attention.clear(key, cx);
-                }
-            });
-        }
+    /// The title bar's two counts (R5.3).
+    pub fn attention_counts(&self, cx: &App) -> attention::Counts {
+        attention::Counts::of(self.session_entries(cx).into_iter().map(|(_, entry)| entry))
+    }
+
+    /// The sessions among [`Self::session_entries`] that need the owner.
+    pub fn reachable_attention(&self, cx: &App) -> Vec<(SharedString, AttentionEntry)> {
+        self.session_entries(cx).into_iter().filter(|(_, entry)| entry.is_attention()).collect()
     }
 
     fn shown_session_ids(&self, cx: &App) -> BTreeSet<u64> {
@@ -868,7 +866,6 @@ impl Workspace {
                 Sessions::close(id, cx);
             }
         }
-        self.prune_attention(cx);
     }
 
     /// Open `path` in a file panel, or focus the panel that already shows it.
@@ -1016,8 +1013,6 @@ impl Workspace {
         }
         let panel = TerminalPanel::new(session, window, cx);
         self.place(PanelEntity::Terminal(panel), DockPlacement::Bottom, None, window, cx);
-        // Shown and focused, as `focus_key` leaves a panel.
-        Attention::global(cx).update(cx, |attention, cx| attention.clear(&key, cx));
         true
     }
 
@@ -1025,15 +1020,13 @@ impl Workspace {
     /// ones that still need attention (they exited after their tab closed).
     pub fn detached_sessions(&self, cx: &App) -> Vec<Entity<TerminalSession>> {
         let shown: Vec<SharedString> = self.panels(cx).into_iter().map(|info| info.key).collect();
-        let attention = Attention::global(cx).read(cx);
         Sessions::global(cx)
             .read(cx)
             .all()
             .into_iter()
             .filter(|session| {
                 let session = session.read(cx);
-                let key = session.key();
-                (session.is_alive() || attention.get(&key).is_some()) && !shown.contains(&key)
+                (session.is_alive() || session.attention().is_some()) && !shown.contains(&session.key())
             })
             .collect()
     }
@@ -1381,17 +1374,18 @@ impl Workspace {
         let explorer = self.explorer(cx);
         let explorer = explorer.as_ref().map(|explorer| explorer.read(cx));
         let row = explorer.and_then(|explorer| Some((explorer.selected_project()?, explorer.selected_path())));
+        // The session's live directory, else the one it started in.
         let session = active.as_ref().and_then(|info| match &info.entity {
             PanelEntity::Terminal(panel) => {
                 let spec = &panel.read(cx).session().read(cx).spec;
-                Some((spec.project?, spec.cwd.as_deref()))
+                Some((spec.project?, spec.current_dir()))
             }
             _ => None,
         });
         let origin = new_session::Origin {
             from_panel: active.as_ref().is_some_and(|info| info.kind == PanelKind::Explorer),
             row,
-            session,
+            session: session.as_ref().map(|(project, dir)| (*project, dir.as_deref())),
         };
         let projects = self.projects.read(cx);
         let first = projects.projects().first().map(|project| project.id);
@@ -1638,6 +1632,7 @@ impl Workspace {
         let prompt = quit::QuitPrompt {
             files: dirty.iter().map(|path| display_path(path, &folders)).collect(),
             agents: agents.iter().map(|session| quit::shown_label(session, cx)).collect(),
+            statuses: agents.iter().map(|session| session.read(cx).status().status()).collect(),
         };
         if prompt.is_empty() {
             return false;
@@ -1713,15 +1708,10 @@ fn existing_dirs(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// An agent session counts as running if it was started from an agent
-/// profile and has not exited.
+/// An agent session counts as running if it is an agent (see
+/// [`crate::sessions::status::Model::is_agent`]) and has not exited.
 pub(super) fn is_running_agent(session: &TerminalSession) -> bool {
-    session.is_alive() && is_agent(&session.spec)
-}
-
-/// Whether the session runs an agent: its profile says so.
-pub fn is_agent(spec: &ShellSpec) -> bool {
-    spec.profile.as_ref().is_some_and(|profile| profile.profile.agent)
+    session.is_alive() && session.status().is_agent()
 }
 
 fn first_tab_group(node: &PaneNode) -> Option<NodeId> {

@@ -11,6 +11,12 @@ pub fn login_shell() -> String {
     "powershell.exe".into()
 }
 
+/// This machine's name (see the Unix `hostname`).
+pub fn hostname() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into()))
+}
+
 /// How the first run asks the shell which agents are installed. The probe
 /// script is POSIX `command -v`, which PowerShell lacks, so on Windows it
 /// finds nothing and the starter file has only the terminal profile.

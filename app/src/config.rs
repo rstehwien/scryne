@@ -220,7 +220,43 @@ pub enum Area {
 pub struct WatchRule {
     /// A regular expression matched against each output line.
     pub pattern: String,
-    pub state: Option<String>,
+    /// The status a match sets; `needs-input` when absent.
+    pub state: Option<WatchState>,
+    /// A regular expression that ends the status when a line matches it,
+    /// as Enter does.
+    pub until: Option<String>,
+}
+
+impl WatchRule {
+    /// A rule with just a pattern.
+    pub fn new(pattern: impl Into<String>) -> Self {
+        Self { pattern: pattern.into(), state: None, until: None }
+    }
+
+    /// The status a match sets.
+    pub fn status(&self) -> crate::sessions::status::Status {
+        self.state.unwrap_or(WatchState::NeedsInput).status()
+    }
+}
+
+/// What a watch rule's match says the session needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WatchState {
+    NeedsPermission,
+    NeedsInput,
+    NeedsAuth,
+}
+
+impl WatchState {
+    pub fn status(self) -> crate::sessions::status::Status {
+        use crate::sessions::status::Status;
+        match self {
+            Self::NeedsPermission => Status::NeedsPermission,
+            Self::NeedsInput => Status::NeedsInput,
+            Self::NeedsAuth => Status::NeedsAuth,
+        }
+    }
 }
 
 /// `"fish"` or `["fish", "-l"]`; `null` leaves it unset.
@@ -335,6 +371,12 @@ impl Settings {
                         format!("profile \"{name}\" sets `shell`, but `program` runs without one"),
                     ));
                 }
+            }
+            if profile.monitor && profile.program.is_some() {
+                return Err(invalid(
+                    "monitor",
+                    format!("profile \"{name}\" sets `monitor`, but `program` runs without a shell prompt to watch"),
+                ));
             }
             for (key, template) in profile.templates() {
                 if let Some(unknown) = placeholders(template).into_iter().find(|name| !PLACEHOLDERS.contains(name)) {
@@ -710,7 +752,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        Area, Config, ConfigError, DEFAULT_SCRUB, Position, ProfileKind, Restore, Settings, expand, locate, parse, placeholders,
+        Area, Config, ConfigError, DEFAULT_SCRUB, Position, ProfileKind, Restore, Settings, WatchState, expand, locate, parse, placeholders,
     };
 
     fn vars(name: &str) -> Option<String> {
@@ -791,8 +833,9 @@ mod tests {
                    "shell": ["fish", "-l"], "resume": "r {agent_session}", "resume_fallback": "f",
                    "resume_latest": true, "resume_pick": "p", "restore": "ask",
                    "icon": "robot", "label": "A", "color": "orange", "area": "center", "shift_enter": "\n" },
-            "p": { "program": "/bin/tail", "monitor": true,
-                   "watch": [ { "pattern": "[Pp]assword:", "state": "needs-auth" }, { "pattern": "x" } ] },
+            "p": { "program": "/bin/tail",
+                   "watch": [ { "pattern": "[Pp]assword:", "state": "needs-auth", "until": "ok" }, { "pattern": "x" } ] },
+            "m": { "monitor": true },
             "s": { "shell": "nu" },
         } }"#);
         let a = &s.profiles["a"];
@@ -804,9 +847,11 @@ mod tests {
             ["command", "resume", "resume_fallback", "resume_pick"]
         );
         let p = &s.profiles["p"];
-        assert!(p.monitor);
+        assert!(s.profiles["m"].monitor);
+        assert_eq!(p.watch[0].until.as_deref(), Some("ok"));
         assert_eq!(p.watch.len(), 2);
-        assert_eq!(p.watch[0].state.as_deref(), Some("needs-auth"));
+        assert_eq!(p.watch[0].state, Some(WatchState::NeedsAuth));
+        assert_eq!(p.watch[1].status(), crate::sessions::status::Status::NeedsInput);
         assert_eq!(s.profiles["s"].shell.as_deref(), Some(&["nu".to_string()][..]));
     }
 
@@ -885,6 +930,27 @@ mod tests {
         let e = err("{ \"profiles\": {\n  \"x\": { \"program\": \"b\",\n    \"shell\": \"fish\" }\n} }");
         assert_eq!(line(&e), 3);
         assert!(e.message.contains("`shell`"), "{e}");
+    }
+
+    #[test]
+    fn monitor_with_program_is_rejected() {
+        let e = err("{ \"profiles\": {\n  \"t\": { \"program\": \"tail\",\n    \"monitor\": true }\n} }");
+        assert_eq!(line(&e), 3);
+        assert!(e.message.contains("`monitor`") && e.message.contains("\"t\""), "{e}");
+        // On a shell, with or without a command, it is fine.
+        ok(r#"{ "profiles": { "a": { "monitor": true }, "b": { "command": "make", "monitor": true } } }"#);
+    }
+
+    #[test]
+    fn a_watch_rules_state_must_be_a_needs_status() {
+        for state in ["needs-permission", "needs-input", "needs-auth"] {
+            ok(&format!(r#"{{ "profiles": {{ "a": {{ "watch": [{{ "pattern": "x", "state": "{state}" }}] }} }} }}"#));
+        }
+        for bad in ["done", "idle", "needs_input", ""] {
+            let e = err(&format!("{{ \"profiles\": {{ \"a\": {{ \"watch\": [\n{{ \"pattern\": \"x\",\n \"state\": \"{bad}\" }}] }} }} }}"));
+            assert_eq!(line(&e), 3, "{bad}: {e}");
+            assert!(e.message.contains("unknown variant"), "{e}");
+        }
     }
 
     #[test]

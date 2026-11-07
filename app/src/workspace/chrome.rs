@@ -35,9 +35,9 @@ pub(super) fn title_bar(
         }
         None => "no folder".to_string(),
     };
-    // Only entries the person can get to: a stale one would leave the badge
-    // lit with nothing for NextAttention to show.
-    let attention = workspace.reachable_attention(cx).len();
+    // Only sessions the person can get to: one nobody can show would leave a
+    // count lit with nothing for Next attention to show.
+    let counts = workspace.attention_counts(cx);
     // The picker shortcut that works where focus is: ctrl-k, or in a
     // terminal (which keeps ctrl-k for the shell) ctrl-shift-k. Focus outside
     // the workspace (a dialog) shows the workspace's own.
@@ -85,27 +85,30 @@ pub(super) fn title_bar(
         .child(div().flex_1().truncate().child("Go to panel or file"))
         .children(shortcut.map(|kbd| kbd.outline()));
 
-    let attention_button = Button::new("next-attention")
-        .icon(IconName::Bell)
-        .small()
-        .tooltip_with_action(
-            if attention == 0 { "Nothing needs you" } else { "Show the next panel that needs you" },
-            &NextAttention,
-            Some(super::KEY_CONTEXT),
-        )
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(NextAttention), cx))
-        .map(|button| {
-            if attention == 0 {
-                button.ghost()
-            } else {
-                button.label(attention.to_string()).custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(theme.warning.opacity(0.16))
-                        .foreground(theme.warning)
-                        .hover(theme.warning.opacity(0.24))
-                        .active(theme.warning.opacity(0.3)),
-                )
-            }
+    // The counts of sessions that wait for the owner or failed (amber), and
+    // of finished ones not yet looked at (green); each hidden at zero, and
+    // both run Next attention.
+    let count_button = |id: &'static str, count: usize, color: Hsla, tooltip: &'static str| {
+        Button::new(id)
+            .label(count.to_string())
+            .small()
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(color.opacity(0.16))
+                    .foreground(color)
+                    .hover(color.opacity(0.24))
+                    .active(color.opacity(0.3)),
+            )
+            .tooltip_with_action(tooltip, &NextAttention, Some(super::KEY_CONTEXT))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NextAttention), cx))
+    };
+    let counts_row = h_flex()
+        .gap_1()
+        .when(counts.needs > 0, |this| {
+            this.child(count_button("count-needs", counts.needs, theme.warning, "Sessions that need you or failed"))
+        })
+        .when(counts.finished > 0, |this| {
+            this.child(count_button("count-done", counts.finished, theme.green, "Sessions that finished since you looked"))
         });
 
     let theme_button = Button::new("toggle-theme")
@@ -136,7 +139,7 @@ pub(super) fn title_bar(
                 .gap_1()
                 .pr_2()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(attention_button)
+                .child(counts_row)
                 .child(theme_button),
         )
 }

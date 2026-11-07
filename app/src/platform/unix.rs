@@ -10,6 +10,24 @@ pub fn login_shell() -> String {
     std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
 }
 
+/// This machine's name, which tells a session's own directory reports from
+/// a remote shell's. Read once.
+pub fn hostname() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let read = std::fs::read_to_string("/proc/sys/kernel/hostname").ok();
+        let ran = || {
+            let output = std::process::Command::new("hostname").output().ok()?;
+            String::from_utf8(output.stdout).ok()
+        };
+        read.or_else(ran)
+            .or_else(|| std::env::var("HOSTNAME").ok())
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "localhost".into())
+    })
+}
+
 /// How the first run asks the login shell which agents are installed: an
 /// interactive login shell, so that PATH is what the owner's terminals see,
 /// even when Scryne was started from a desktop launcher.

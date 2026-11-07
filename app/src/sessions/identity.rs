@@ -67,8 +67,31 @@ pub fn icon_source(value: &str) -> IconSource {
 /// A session's icon: its own setting, else its profile's, else the
 /// terminal glyph.
 pub fn icon(spec: &ShellSpec) -> IconSource {
+    icon_for(spec, None)
+}
+
+/// [`icon`], with the glyph of the agent that reported itself (OSC 7501
+/// `app`) before the terminal glyph.
+pub fn icon_for(spec: &ShellSpec, app: Option<&str>) -> IconSource {
     let profile = spec.profile.as_ref().and_then(|p| p.profile.icon.as_deref());
-    spec.icon.as_deref().or(profile).map_or(IconSource::Glyph("terminal"), icon_source)
+    match spec.icon.as_deref().or(profile) {
+        Some(icon) => icon_source(icon),
+        None => app.and_then(app_glyph).map_or(IconSource::Glyph("terminal"), IconSource::Glyph),
+    }
+}
+
+/// The agent glyphs, by the names a report's `app` and an `icon` use.
+const AGENT_GLYPHS: [&str; 5] = ["claude", "codex", "copilot", "pi", "antigravity"];
+
+/// The bundled glyph of an agent that named itself `app`.
+pub fn app_glyph(app: &str) -> Option<&'static str> {
+    AGENT_GLYPHS.into_iter().find(|name| name.eq_ignore_ascii_case(app))
+}
+
+/// Whether `profile`'s icon is the glyph of the agent `app`.
+pub fn icon_matches_app(profile: &Profile, app: &str) -> bool {
+    let (Some(icon), Some(glyph)) = (profile.icon.as_deref(), app_glyph(app)) else { return false };
+    icon_source(icon) == IconSource::Glyph(glyph)
 }
 
 /// A profile's icon, else the terminal glyph.
@@ -111,14 +134,17 @@ pub fn color(value: &str) -> Option<Hsla> {
 }
 
 /// A session's label: the name the owner typed, else the title the program
-/// set (OSC 0/2), else the profile's `label`, else the program the session
-/// runs (the first word of its `command`, or its shell).
-pub fn label(spec: &ShellSpec, program_title: Option<&str>) -> SharedString {
+/// set (OSC 0/2), else the `title` an agent reported (OSC 7501), else the
+/// profile's `label`, else the program the session runs (the first word of
+/// its `command`, or its shell).
+pub fn label(spec: &ShellSpec, program_title: Option<&str>, report_title: Option<&str>) -> SharedString {
     if !spec.title.is_empty() {
         return spec.title.clone();
     }
-    if let Some(title) = program_title.filter(|title| !title.trim().is_empty()) {
-        return title.to_string().into();
+    for title in [program_title, report_title].into_iter().flatten() {
+        if !title.trim().is_empty() {
+            return title.to_string().into();
+        }
     }
     let profile = spec.profile.as_ref().map(|p| &p.profile);
     if let Some(label) = profile.and_then(|p| p.label.as_deref()).filter(|label| !label.is_empty()) {
@@ -134,12 +160,17 @@ fn file_name(program: &str) -> String {
     program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
 }
 
-/// The tab's tooltip: the profile, the directory, and the session's
-/// `project` (its name).
-pub fn tooltip(spec: &ShellSpec, project: Option<&str>) -> String {
+/// The tab's tooltip: the session's status and where it came from (see
+/// [`super::status::describe`]), the profile, the directory, and the
+/// session's `project` (its name).
+pub fn tooltip(spec: &ShellSpec, project: Option<&str>, status: Option<&str>) -> String {
     let profile = spec.profile.as_ref().map_or("no profile", |p| p.name.as_str());
     let cwd = spec.cwd.as_ref().map(|cwd| cwd.display().to_string());
-    [Some(profile.to_string()), cwd, project.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [status.map(str::to_string), Some(profile.to_string()), cwd, project.map(str::to_string)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// The repository holding `dir`: the nearest directory with a `.git`, else
@@ -192,12 +223,44 @@ mod tests {
     #[test]
     fn the_label_is_the_typed_name_then_the_title_then_the_profile_then_the_program() {
         let profile = Profile { label: Some("Claude".into()), command: Some("claude --resume x".into()), ..Default::default() };
-        assert_eq!(label(&spec("mine", Some(profile.clone())), Some("osc")), "mine");
-        assert_eq!(label(&spec("", Some(profile.clone())), Some("osc")), "osc");
-        assert_eq!(label(&spec("", Some(profile.clone())), Some("  ")), "Claude");
+        assert_eq!(label(&spec("mine", Some(profile.clone())), Some("osc"), None), "mine");
+        assert_eq!(label(&spec("", Some(profile.clone())), Some("osc"), None), "osc");
+        assert_eq!(label(&spec("", Some(profile.clone())), Some("  "), None), "Claude");
         let unlabelled = Profile { label: None, ..profile };
-        assert_eq!(label(&spec("", Some(unlabelled)), None), "claude");
-        assert_eq!(label(&spec("", None), None), "zsh");
+        assert_eq!(label(&spec("", Some(unlabelled)), None, None), "claude");
+        assert_eq!(label(&spec("", None), None, None), "zsh");
+    }
+
+    #[test]
+    fn a_reported_title_comes_after_the_programs_and_before_the_profiles() {
+        let profile = Profile { label: Some("Claude".into()), ..Default::default() };
+        let with = |name: &str| spec(name, Some(profile.clone()));
+        assert_eq!(label(&with("mine"), Some("osc"), Some("reported")), "mine");
+        assert_eq!(label(&with(""), Some("osc"), Some("reported")), "osc");
+        assert_eq!(label(&with(""), None, Some("reported")), "reported");
+        assert_eq!(label(&with(""), Some(" "), Some("reported")), "reported");
+        assert_eq!(label(&with(""), None, Some(" ")), "Claude");
+    }
+
+    #[test]
+    fn a_reported_agent_has_its_glyph_unless_the_session_or_profile_has_an_icon() {
+        let none = spec("", None);
+        assert_eq!(icon_for(&none, Some("claude")), IconSource::Glyph("claude"));
+        assert_eq!(icon_for(&none, Some("Codex")), IconSource::Glyph("codex"));
+        assert_eq!(icon_for(&none, Some("pi")), IconSource::Glyph("pi"));
+        assert_eq!(icon_for(&none, Some("unheard-of")), IconSource::Glyph("terminal"));
+        assert_eq!(icon_for(&none, Some("server")), IconSource::Glyph("terminal"), "only the agents' glyphs");
+        assert_eq!(icon_for(&none, None), IconSource::Glyph("terminal"));
+        let profile = Profile { icon: Some("server".into()), ..Default::default() };
+        assert_eq!(icon_for(&spec("", Some(profile)), Some("claude")), IconSource::Glyph("server"));
+        let own = ShellSpec { icon: Some("codex".into()), ..none };
+        assert_eq!(icon_for(&own, Some("claude")), IconSource::Glyph("codex"));
+        let claude = Profile { icon: Some("claude".into()), ..Default::default() };
+        assert!(icon_matches_app(&claude, "claude"));
+        assert!(icon_matches_app(&claude, "CLAUDE"));
+        assert!(!icon_matches_app(&claude, "codex"));
+        assert!(!icon_matches_app(&Profile::default(), "claude"));
+        assert!(!icon_matches_app(&Profile { icon: Some("terminal".into()), ..Default::default() }, "terminal"));
     }
 
     #[test]
@@ -224,12 +287,13 @@ mod tests {
     fn the_tooltip_is_the_profile_the_directory_and_the_project() {
         let mut spec = spec("", Some(Profile::default()));
         spec.cwd = Some("/w/api".into());
-        assert_eq!(tooltip(&spec, Some("B")), "p · /w/api · B");
-        assert_eq!(tooltip(&spec, None), "p · /w/api");
+        assert_eq!(tooltip(&spec, Some("B"), None), "p · /w/api · B");
+        assert_eq!(tooltip(&spec, None, None), "p · /w/api");
+        assert_eq!(tooltip(&spec, None, Some("Done (inferred)")), "Done (inferred) · p · /w/api");
         spec.profile = None;
-        assert_eq!(tooltip(&spec, Some("B")), "no profile · /w/api · B");
+        assert_eq!(tooltip(&spec, Some("B"), None), "no profile · /w/api · B");
         spec.cwd = None;
-        assert_eq!(tooltip(&spec, Some("B")), "no profile · B");
+        assert_eq!(tooltip(&spec, Some("B"), None), "no profile · B");
     }
 
     #[test]

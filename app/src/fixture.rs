@@ -496,7 +496,7 @@ pub fn layout(workspace: &Entity<Workspace>, root: &Path, window: &mut Window, c
         let spec = ShellSpec {
             title: title.to_string().into(),
             cwd: Some(root.to_path_buf()),
-            watch: watch.iter().map(|w| w.to_string()).collect(),
+            watch: watch.iter().map(|w| crate::config::WatchRule::new(*w)).collect(),
             ..Default::default()
         };
         let session = Sessions::spawn(spec, cx)?;

@@ -21,7 +21,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use scryne::{
-    attention::{Attention, AttentionKind},
     headless::Headless,
     panels::TerminalPanel,
     sessions::{Sessions, ShellSpec, TerminalSession},
@@ -69,7 +68,7 @@ fn bash_spec(title: &str, watch: &[&str]) -> ShellSpec {
         args: vec!["--norc".into(), "--noprofile".into()],
         cwd: Some("/".into()),
         env: vec![("PS1".into(), "$ ".into()), ("HISTFILE".into(), "/dev/null".into())],
-        watch: watch.iter().map(|s| s.to_string()).collect(),
+        watch: watch.iter().map(|s| scryne::config::WatchRule::new(*s)).collect(),
         ..Default::default()
     }
 }
@@ -166,11 +165,9 @@ fn main() -> anyhow::Result<()> {
     h.update(w, |window, cx| window.focus(&panel.read(cx).focus_handle(cx), cx))?;
     println!("workspace keys: shell got ^W ^K ^B ^Q; outside the terminal they fired {hits:?}");
 
-    // --- Attention while the window is in the background: focus alone does
-    // not clear it; activating the window with the terminal focused does.
-    let attention_of = |h: &mut Headless, key: &SharedString| {
-        h.update(w, |_, cx| Attention::global(cx).read(cx).get(key).map(|e| e.kind)).ok().flatten()
-    };
+    // --- Unread while the window is in the background: focus alone does not
+    // read it; a second of focus in the active window does.
+    let attention_of = |h: &mut Headless, key: &SharedString| attention_kind(h, w, key);
     ensure!(!h.update(w, |window, _| window.is_window_active())?, "headless window starts inactive");
     write(&mut h, &session, "printf '\\a'\n");
     ensure!(wait_attention(&mut h, w, &key, AttentionKind::Bell), "bell in a focused terminal of an inactive window");
@@ -179,7 +176,9 @@ fn main() -> anyhow::Result<()> {
     h.update(w, |window, _| window.activate_window())?;
     h.settle(w, Duration::from_millis(100));
     ensure!(h.update(w, |window, _| window.is_window_active())?, "window activated");
-    ensure!(attention_of(&mut h, &key).is_none(), "activating the window clears the focused terminal's attention");
+    ensure!(attention_of(&mut h, &key) == Some(AttentionKind::Bell), "activating the window does not read it at once");
+    h.settle(w, Duration::from_millis(1300));
+    ensure!(attention_of(&mut h, &key).is_none(), "a second of focus in the active window reads the focused terminal");
     write(&mut h, &session, "printf '\\a'\n");
     h.settle(w, Duration::from_millis(300));
     ensure!(attention_of(&mut h, &key).is_none(), "bell while focused in the active window is moot");
@@ -385,52 +384,13 @@ fn main() -> anyhow::Result<()> {
     ensure!(wait_attention(&mut h, w, &other_key, AttentionKind::Bell), "bell raises attention");
     write(&mut h, &other, "printf 'Agent NEEDS_%s now\\n' INPUT\n");
     ensure!(wait_attention(&mut h, w, &other_key, AttentionKind::NeedsInput), "watch pattern raises NeedsInput");
-    let detail = h.update(w, |_, cx| Attention::global(cx).read(cx).get(&other_key).map(|e| e.detail.clone()))?;
-    println!("watch detail: {detail:?}");
-
-    // A prompt without a trailing newline raises once output pauses.
-    let clear = |h: &mut Headless, key: &SharedString| {
-        let key = key.clone();
-        h.update(w, move |_, cx| Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx)))
-    };
-    let entry = |h: &mut Headless, key: &SharedString| {
-        h.update(w, |_, cx| Attention::global(cx).read(cx).get(key).cloned()).ok().flatten()
-    };
-    clear(&mut h, &other_key)?;
-    write(&mut h, &other, "printf 'Proceed NEEDS_%s? ' INPUT; read answer\n");
-    ensure!(wait_attention(&mut h, w, &other_key, AttentionKind::NeedsInput), "partial-line prompt raises NeedsInput");
-    let detail = entry(&mut h, &other_key).map(|e| e.detail);
-    println!("partial prompt detail: {detail:?}");
-    ensure!(detail.as_deref() == Some("Proceed NEEDS_INPUT?"), "detail is the prompt: {detail:?}");
-    // Answering completes that line; it does not raise again.
-    clear(&mut h, &other_key)?;
-    write(&mut h, &other, "y\n");
-    ensure!(wait_for(&mut h, w, &other, |t| t.ends_with("$"), 5), "read returned");
-    h.settle(w, Duration::from_millis(200));
-    ensure!(entry(&mut h, &other_key).is_none(), "the answered prompt line does not raise again");
-    // The shell's echo of a typed command containing the pattern is ignored.
-    write(&mut h, &other, "true NEEDS_INPUT\n");
-    ensure!(wait_for(&mut h, w, &other, |t| t.ends_with("true NEEDS_INPUT\n$"), 5), "typed command ran");
-    h.settle(w, Duration::from_millis(200));
-    ensure!(entry(&mut h, &other_key).is_none(), "echo of a typed command does not raise");
-
-    // Floods of bells and matching lines are coalesced: a handful of raises.
-    let seq = |h: &mut Headless| entry(h, &other_key).map_or(0, |e| e.seq);
-    write(&mut h, &other, "printf '\\a'\n");
-    ensure!(wait_attention(&mut h, w, &other_key, AttentionKind::Bell), "bell before the flood");
-    let before = seq(&mut h);
+    // Partial-line prompts, typed lines and floods of bells or matching
+    // lines are the unit tests' (`LineWatcher`, `OscTee`); here the session
+    // must stay usable through a flood.
     write(&mut h, &other, "for i in $(seq 20000); do printf '\\a'; done; echo BELLS_$((1+1))\n");
     ensure!(wait_for(&mut h, w, &other, |t| t.contains("BELLS_2"), 30), "bell flood finished");
-    h.settle(w, Duration::from_millis(100));
-    let bells = seq(&mut h) - before;
-    let before = seq(&mut h);
     write(&mut h, &other, "yes NEEDS_INPUT | head -n 50000; echo LINES_$((1+1))\n");
     ensure!(wait_for(&mut h, w, &other, |t| t.contains("LINES_2"), 30), "watch flood finished");
-    h.settle(w, Duration::from_millis(100));
-    let matches = seq(&mut h) - before;
-    println!("coalescing: 20000 bells -> {bells} raises, 50000 matching lines -> {matches} raises");
-    ensure!(bells >= 1 && bells < 500, "bell flood coalesced ({bells} raises)");
-    ensure!(matches >= 1 && matches < 2_000, "watch flood coalesced ({matches} raises)");
 
     // Color queries are answered before any panel paints the session, and
     // follow the theme while it stays hidden.
@@ -484,15 +444,13 @@ fn main() -> anyhow::Result<()> {
     let same = h.cx.read_entity(&restored, |p, _| p.session().clone()) == session;
     ensure!(same, "restore reattaches to the live session");
 
-    // Show the exited session's panel alone: set_active clears its attention.
+    // Show the exited session's panel alone.
     h.update(w, |window, cx| {
         let layout = DockLayout::tabs().panel_view(panel_handle(other_panel.clone()), cx);
         dock.update(cx, |d, cx| d.set_center(layout, window, cx));
         other_panel.update(cx, |p, cx| gpui_kit::component::dock::BasePanel::set_active(p, true, window, cx));
     })?;
     h.settle(w, Duration::from_millis(200));
-    let cleared = h.update(w, |_, cx| Attention::global(cx).read(cx).get(&other_key).is_none())?;
-    ensure!(cleared, "showing the panel clears its attention");
     shot(&mut h, w, "terminal-exited")?;
 
     // Restore after "restart": an unknown id spawns a fresh session under it.
@@ -536,12 +494,34 @@ fn wait_for(
     false
 }
 
+/// What a session asks of the owner, in the terms these checks use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AttentionKind {
+    Bell,
+    NeedsInput,
+    Exited,
+}
+
+fn attention_kind(h: &mut Headless, w: AnyWindowHandle, key: &SharedString) -> Option<AttentionKind> {
+    use scryne::sessions::status::Status;
+    h.update(w, |_, cx| {
+        let session = Sessions::global(cx).read(cx).all().into_iter().find(|s| s.read(cx).key() == *key)?;
+        let entry = session.read(cx).attention()?;
+        Some(match entry.status {
+            Status::NeedsPermission | Status::NeedsInput | Status::NeedsAuth => AttentionKind::NeedsInput,
+            Status::Error | Status::Exited => AttentionKind::Exited,
+            _ => AttentionKind::Bell,
+        })
+    })
+    .ok()
+    .flatten()
+}
+
 fn wait_attention(h: &mut Headless, w: AnyWindowHandle, key: &SharedString, kind: AttentionKind) -> bool {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         h.settle(w, Duration::from_millis(30));
-        let got = h.update(w, |_, cx| Attention::global(cx).read(cx).get(key).map(|e| e.kind)).ok().flatten();
-        if got == Some(kind) {
+        if attention_kind(h, w, key) == Some(kind) {
             return true;
         }
     }

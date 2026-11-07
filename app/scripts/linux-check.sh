@@ -128,6 +128,34 @@ repositories (the fixture from make-fixture works)
     rows on screen fill first. Scrolling and the arrow keys stay smooth
     while the rest fill, and again after Refresh. rm -rf /tmp/many after.
 
+Agent status (spec 006), in a plain terminal tab unless it says otherwise
+[ ] `claude` typed into the terminal's login shell: within 2 s the tab shows
+    Claude's sparkle and the tooltip starts "Idle (OSC 7501)"; the quit
+    prompt (Ctrl+Q, then Cancel) lists it with "idle". After `/exit` the
+    tab shows the terminal icon again and the quit prompt no longer lists it.
+[ ] Send Claude a prompt that runs a command, then look away (another tab or
+    another window): the tab shows working (a small grey ring), then a green
+    check badge and a bold title when it finishes; the amber/green counts in
+    the title bar follow, and Ctrl+Shift+A goes to it. A second of keyboard
+    focus makes the check an outline and the title regular; typing in it
+    goes back to idle.
+[ ] A permission request (ask for something Claude must approve) shows an
+    amber badge with a lock, and the amber count, whatever has the focus
+    (the badge stays while the tab is focused); approving it changes it.
+[ ] After `cd /tmp` in the login shell, Ctrl+Shift+N offers /tmp when that
+    tab is focused; quit and relaunch: the shell comes back in /tmp.
+[ ] A hand-typed `claude` running at quit comes back after a relaunch as a
+    plain shell with the "agent not running" banner and a Resume button
+    (when settings.jsonc has an agent profile with `"icon": "claude"`).
+[ ] Codex, pi and Antigravity (`agy`), typed into plain terminals with no
+    profile: each shows its icon and idle through OSC 7501 with no
+    configuration; Codex shows no done before you send it a prompt.
+[ ] A tunnel profile with a `Password:` watch rule: needs-auth (amber, with
+    a key) holds until you press Enter in that tab; a rule with an `until`
+    pattern clears when a line matches it. With `"monitor": true` on a
+    terminal profile, a long command that finishes while you are in another
+    tab gives a green check (exit 0) or a red ✕ (any other exit).
+
 The desktop
 [ ] Start Scryne from Activities (type Scryne): the window opens, and the
     dock shows it as Scryne, not as an unknown app. In a new terminal there,

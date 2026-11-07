@@ -33,7 +33,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{FILE_PANEL, PanelKind, ScrynePanel};
 use crate::{
-    attention::Attention,
     documents::{Document, DocumentEvent, Documents, SaveConflict},
     platform::{self, primary},
     workspace::{
@@ -165,10 +164,8 @@ impl FilePanel {
                 cx.new(|cx| TextViewState::markdown(&text, cx))
             });
             let preview_revision = preview.as_ref().map(|_| document.read(cx).revision());
-            let attention = Attention::global(cx);
             let subscriptions = vec![
                 cx.subscribe(&document, Self::on_document_event),
-                cx.observe(&attention, |_, _, cx| cx.notify()),
                 cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
                     this.focus_mode_target(window, cx)
                 }),
@@ -841,8 +838,6 @@ impl BasePanel for FilePanel {
 
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         if active {
-            let key = self.key();
-            Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx));
             // A commit or checkout elsewhere changes the diff without touching
             // the file, so check again whenever the tab is shown.
             if !self.diff_running {
@@ -862,7 +857,6 @@ impl Panel for FilePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let dirty = self.document.read(cx).is_dirty();
-        let attention = Attention::global(cx).read(cx).get(&self.key()).is_some();
         // Another open document with the same file name: show the parent
         // folder too, so duplicate `README.md` tabs can be told apart.
         let label = self.label(cx);
@@ -884,9 +878,6 @@ impl Panel for FilePanel {
             })
             .when(dirty, |this| {
                 this.child(div().text_xs().text_color(theme.muted_foreground).child("●"))
-            })
-            .when(attention, |this| {
-                this.child(div().size(px(7.)).rounded_full().bg(theme.warning))
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
     }

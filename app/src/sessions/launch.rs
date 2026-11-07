@@ -38,7 +38,7 @@ pub fn spec_for(name: &str, profile: &Profile, cwd: PathBuf) -> ShellSpec {
         spec.program = Some(program.clone());
         spec.args = args.to_vec();
     }
-    spec.watch = profile.watch.iter().map(|rule| rule.pattern.clone()).collect();
+    spec.watch = profile.watch.clone();
     if let Some(command) = &profile.command {
         if config::placeholders(command).contains(&"agent_session") {
             spec.agent_session = Some(Uuid::new_v4().to_string());
@@ -66,7 +66,7 @@ impl ShellSpec {
     pub(crate) fn placeholder(&self, name: &str) -> Option<String> {
         match name {
             "agent_session" => self.agent_session.clone(),
-            "cwd" => Some(self.cwd.as_ref()?.to_string_lossy().into_owned()),
+            "cwd" => Some(self.current_dir()?.to_string_lossy().into_owned()),
             "session" => Some(self.session_id.to_string()),
             _ => None,
         }
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(s.program.as_deref(), Some("/home/me/bin/tunnel.sh"));
         assert!(s.args.is_empty());
         assert_eq!(s.command, None);
-        assert_eq!(s.watch, ["Password:"]);
+        assert_eq!(s.watch, [config::WatchRule::new("Password:")]);
     }
 
     #[test]

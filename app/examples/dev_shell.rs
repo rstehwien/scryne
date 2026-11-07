@@ -13,7 +13,6 @@ use gpui_kit::*;
 use anyhow::Context as _;
 use scryne::{
     actions::OpenPicker,
-    attention::{Attention, AttentionKind},
     headless::Headless,
     panels::PanelKind,
     sessions::Sessions,
@@ -125,17 +124,12 @@ fn main() -> anyhow::Result<()> {
     let open = h.update(w, |window, cx| window.has_active_dialog(cx))?;
     checks.check("escape closes the picker with a query typed", !open);
 
-    // Attention on a hidden area: collapse Utilities, raise on "tunnel". The
-    // key checks above may have rung the agent shell's bell (ctrl-b at the
-    // start of a line), and the headless window is never active, so focus
-    // does not clear that; start from no attention.
-    clear_attention(&mut h, w)?;
+    // Attention on a hidden area: collapse Utilities, and have "tunnel" report
+    // that it needs the owner.
     let tunnel = panels.iter().find(|p| p.label.as_ref() == "tunnel").map(|p| p.key.clone());
     h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.toggle_dock(DockPlacement::Bottom, window, cx)))?;
     if let Some(key) = tunnel.clone() {
-        h.update(w, |_, cx| {
-            Attention::global(cx).update(cx, |a, cx| a.raise(key, AttentionKind::NeedsInput, "Password:", cx))
-        })?;
+        report_blocked(&mut h, w, &ws, &key)?;
     }
     h.settle(w, Duration::from_millis(300));
     h.screenshot(w, format!("{OUT}/shell-attention-hidden.png"))?;
@@ -158,7 +152,7 @@ fn main() -> anyhow::Result<()> {
             ws.is_dock_open(DockPlacement::Bottom, cx),
             tunnel.as_ref().is_some_and(|p| p.selected && p.visible),
             ws.focused_panel(window, cx).map(|p| p.label),
-            Attention::global(cx).read(cx).len(),
+            ws.reachable_attention(cx).len(),
         )
     })?;
     checks.check(&format!("next attention opens Utilities, selects and focuses tunnel {state:?}"), state.0 && state.1 && state.2.as_deref() == Some("tunnel"));
@@ -318,12 +312,18 @@ fn picker_hint(h: &mut Headless, w: AnyWindowHandle) -> anyhow::Result<Option<St
     })
 }
 
-fn clear_attention(h: &mut Headless, w: AnyWindowHandle) -> anyhow::Result<()> {
-    h.update(w, |_, cx| {
-        let attention = Attention::global(cx);
-        let keys: Vec<_> = attention.read(cx).ordered().into_iter().map(|(key, _)| key).collect();
-        attention.update(cx, |a, cx| keys.iter().for_each(|key| a.clear(key, cx)));
-    })
+/// The session behind the panel `key` reports, over OSC 7501, that it is
+/// blocked on the owner, and then keeps running for a while: a report from a
+/// command that has already ended is dropped with it (spec 006 R2.5).
+fn report_blocked(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, key: &SharedString) -> anyhow::Result<()> {
+    let session = h.update(w, |_, cx| match ws.read(cx).panel(key, cx)?.entity {
+        PanelEntity::Terminal(panel) => Some(panel.read(cx).session().clone()),
+        _ => None,
+    })?;
+    if let Some(session) = session {
+        h.update(w, |_, cx| session.read(cx).write(b"printf '\\033]7501;state=blocked\\033\\\\'; sleep 4\n"))?;
+    }
+    Ok(())
 }
 
 fn focus_label(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, label: &str) -> anyhow::Result<bool> {
@@ -392,21 +392,14 @@ fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspac
     checks.check("ctrl-shift-w closes the terminal tab; the session runs on detached", detached);
 
     let key = new.key.clone();
-    clear_attention(h, w)?;
-    h.update(w, |_, cx| {
-        Attention::global(cx).update(cx, |a, cx| {
-            a.raise(key.clone(), AttentionKind::Bell, "Bell", cx);
-            a.raise("terminal:999999".into(), AttentionKind::Bell, "Bell", cx);
-        })
-    })?;
-    h.settle(w, Duration::from_millis(100));
-    let (reachable, total) = h.update(w, |_, cx| (ws.read(cx).reachable_attention(cx).len(), Attention::global(cx).read(cx).len()))?;
-    checks.check(&format!("detached session's attention counts; an unknown key is dropped ({reachable}, {total})"), reachable == 1 && total == 1);
+    h.update(w, |_, cx| session.read(cx).write(b"printf '\\033]7501;state=blocked\\033\\\\'; sleep 4\n"))?;
+    h.settle(w, Duration::from_millis(300));
+    let reachable = h.update(w, |_, cx| ws.read(cx).reachable_attention(cx).iter().any(|(k, _)| *k == key))?;
+    checks.check(&format!("a detached session that needs the owner is counted ({reachable})"), reachable);
     h.key(w, "ctrl-shift-a")?;
     h.settle(w, Duration::from_millis(300));
     let shown = h.update(w, |window, cx| ws.read(cx).focused_panel(window, cx).map(|p| (p.key, p.placement)))?;
-    let total = h.update(w, |_, cx| Attention::global(cx).read(cx).len())?;
-    checks.check(&format!("NextAttention reattaches it in Utilities and clears it ({shown:?}, {total})"), shown == Some((key.clone(), DockPlacement::Bottom)) && total == 0);
+    checks.check(&format!("NextAttention reattaches it in Utilities ({shown:?})"), shown == Some((key.clone(), DockPlacement::Bottom)));
 
     h.update(w, |_, cx| session.read(cx).write(b"exit\n"))?;
     let mut exited = false;
@@ -421,10 +414,8 @@ fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspac
     h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.focus_key(&key, window, cx)))?;
     h.key(w, "ctrl-shift-w")?;
     h.settle(w, Duration::from_millis(200));
-    let (gone, attention) = h.update(w, |_, cx| {
-        (Sessions::global(cx).read(cx).get(id).is_none(), Attention::global(cx).read(cx).get(&key).is_some())
-    })?;
-    checks.check("closing an exited session's tab forgets the session and its attention", gone && !attention);
+    let gone = h.update(w, |_, cx| Sessions::global(cx).read(cx).get(id).is_none())?;
+    checks.check("closing an exited session's tab forgets the session", gone);
     Ok(())
 }
 

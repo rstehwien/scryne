@@ -31,7 +31,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
-use crate::attention::{Attention, AttentionKind};
+use crate::sessions::status;
+use crate::workspace::badges;
 use crate::platform::{self, primary};
 use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch, restore};
 use crate::workspace::projects::Projects;
@@ -139,27 +140,17 @@ impl TerminalPanel {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             let key = session.read(cx).key();
-            let attention = Attention::global(cx);
             let subscriptions = vec![
                 cx.observe(&session, |_, _, cx| cx.notify()),
-                cx.observe_in(&attention, window, |this: &mut Self, _, window, cx| {
-                    // Attention raised while the person is already typing here is moot.
-                    if this.person_is_here(window) {
-                        this.clear_attention(cx);
-                    }
-                    cx.notify();
-                }),
-                cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
-                    if window.is_window_active() {
-                        this.clear_attention(cx);
-                    }
-                }),
+                cx.on_focus(&focus, window, |this: &mut Self, window, cx| this.sync_focus(window, cx)),
+                cx.on_blur(&focus, window, |this: &mut Self, window, cx| this.sync_focus(window, cx)),
                 // Coming back to the window with this terminal focused is
-                // seeing it; attention raised while away waited for this.
-                cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-                    if this.person_is_here(window) {
-                        this.clear_attention(cx);
-                    }
+                // seeing it.
+                cx.observe_window_activation(window, |this: &mut Self, window, cx| this.sync_focus(window, cx)),
+                // A panel that goes away no longer has the focus.
+                cx.on_release({
+                    let session = session.clone();
+                    move |_: &mut Self, cx: &mut App| session.update(cx, |session, cx| session.set_focused(false, cx))
                 }),
             ];
             Self {
@@ -196,7 +187,7 @@ impl TerminalPanel {
         }
         let mut spec = ShellSpec::from_layout(info);
         let latest = Sessions::global(cx).read(cx).is_latest(&spec.session_id);
-        let banner = restore::apply(&mut spec, latest);
+        let banner = restore::apply(&mut spec, latest, &crate::config::settings(cx).profiles);
         match Sessions::spawn_as(id, spec, cx) {
             Ok(session) => {
                 session.update(cx, |session, cx| session.set_banner(banner, cx));
@@ -227,19 +218,20 @@ impl TerminalPanel {
         window.is_window_active() && self.focus.is_focused(window)
     }
 
-    fn clear_attention(&self, cx: &mut App) {
-        let key = self.key.clone();
-        let attention = Attention::global(cx);
-        if attention.read(cx).get(&key).is_some() {
-            attention.update(cx, |a, cx| a.clear(&key, cx));
-        }
+    /// Tell the session whether it has keyboard focus in the active window.
+    fn sync_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let here = self.person_is_here(window);
+        self.session.update(cx, |session, cx| session.set_focused(here, cx));
     }
 
     /// Press the relaunch banner's button: type its line and drop the banner.
     pub fn press_banner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let line = self.session.read(cx).banner().and_then(|banner| banner.line.clone());
         match line {
-            Some(line) => self.write(format!("{line}\r").as_bytes(), cx),
+            Some(line) => {
+                self.session.update(cx, |session, cx| session.start_agent(cx));
+                self.write(format!("{line}\r").as_bytes(), cx);
+            }
             None => self.session.update(cx, |session, cx| session.set_banner(None, cx)),
         }
         window.focus(&self.focus, cx);
@@ -251,7 +243,7 @@ impl TerminalPanel {
         let session = self.session.read(cx);
         let banner = session.banner()?.clone();
         let tint = identity::tint(&session.spec);
-        let icon = self.icon.svg(identity::icon(&session.spec));
+        let icon = self.icon.svg(session.icon_source());
         let theme = cx.theme();
         Some(
             h_flex()
@@ -292,9 +284,16 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// Send a line Scryne types itself (the banner's button): not typing.
     fn write(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         self.before_input(cx);
         self.session.read(cx).write(bytes);
+    }
+
+    /// Send what the owner typed, by key or by IME.
+    fn type_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        self.before_input(cx);
+        self.session.update(cx, |session, cx| session.type_input(bytes, cx));
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -304,7 +303,7 @@ impl TerminalPanel {
         let shift_enter = launch::shift_enter(session.spec.profile.as_ref(), &settings.terminal.shift_enter);
         if let Some(bytes) = keys::to_esc(&event.keystroke, mode, shift_enter.as_bytes()) {
             cx.stop_propagation();
-            self.write(&bytes, cx);
+            self.type_input(&bytes, cx);
         }
     }
 
@@ -318,7 +317,7 @@ impl TerminalPanel {
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.before_input(cx);
-            self.session.read(cx).paste(&text);
+            self.session.update(cx, |session, cx| session.paste(&text, cx));
         }
     }
 
@@ -471,13 +470,6 @@ impl TerminalPanel {
         self.session.read(cx).write(&bytes);
     }
 
-    fn attention_color(&self, cx: &App) -> Option<Hsla> {
-        let theme = cx.theme();
-        Attention::global(cx).read(cx).get(&self.key).map(|entry| match entry.kind {
-            AttentionKind::Exited => theme.danger,
-            AttentionKind::NeedsInput | AttentionKind::Bell => theme.warning,
-        })
-    }
 }
 
 fn layout_contains(layout: &GridLayout, pos: Point<Pixels>) -> bool {
@@ -523,11 +515,9 @@ impl BasePanel for TerminalPanel {
         TERMINAL_PANEL
     }
 
-    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // A tab shown while the window is in the background is not seen yet.
-        if active && window.is_window_active() {
-            self.clear_attention(cx);
-        }
+    fn set_active(&mut self, _: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A tab shown or hidden changes whether its terminal has the focus.
+        self.sync_focus(window, cx);
     }
 
     fn dump(&self, cx: &App) -> PanelState {
@@ -535,6 +525,9 @@ impl BasePanel for TerminalPanel {
         let mut info = session.spec.to_layout();
         if let Some(object) = info.as_object_mut() {
             object.insert("session".into(), session.id.into());
+            // What a relaunch needs to know of the agent (spec 006 R3.4).
+            object.insert("agent".into(), session.status().is_agent().into());
+            object.insert("app".into(), session.status().app().into());
         }
         let mut state = PanelState::new(self.panel_name());
         state.info = PanelInfo::panel(info);
@@ -544,23 +537,32 @@ impl BasePanel for TerminalPanel {
 
 impl Panel for TerminalPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dot = self.attention_color(cx);
         let session = self.session.read(cx);
         let label = session.label();
         let suffix = label_suffix(&self.session, &label, cx);
-        let tooltip: SharedString = identity::tooltip(&session.spec, Projects::name(session.spec.project, cx).as_deref()).into();
+        let (status, source, unread) = (session.status().status(), session.status().source(), session.status().unread());
+        let described = status::describe(status, source);
+        let tooltip: SharedString =
+            identity::tooltip(&session.spec, Projects::name(session.spec.project, cx).as_deref(), described.as_deref()).into();
         let tint = identity::tint(&session.spec);
-        let icon = self.icon.svg(identity::icon(&session.spec));
+        let icon = self.icon.svg(session.icon_source());
         let muted = cx.theme().muted_foreground;
+        let style = badges::title_style(status, unread);
         let session = self.session.clone();
         h_flex()
             .id(SharedString::from(format!("tab-{}", self.key)))
             .gap_1p5()
             .items_center()
-            .child(Icon::default().data(&icon).xsmall().when_some(tint, |icon, tint| icon.text_color(tint)))
-            .child(div().max_w(px(220.)).truncate().child(label))
+            .child(badges::icon_with_badge("tab", &self.key, &icon, tint, badges::badge(status, unread), cx))
+            .child(
+                div()
+                    .max_w(px(220.))
+                    .truncate()
+                    .when(style.semibold, |this| this.font_weight(FontWeight::SEMIBOLD))
+                    .when(style.dimmed, |this| this.text_color(muted))
+                    .child(label),
+            )
             .when_some(suffix, |this, suffix| this.child(div().text_color(muted).child(suffix)))
-            .when_some(dot, |this, color| this.child(div().size(px(7.)).rounded_full().bg(color)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_mouse_down(MouseButton::Left, {
                 let session = session.clone();
@@ -582,7 +584,7 @@ impl Panel for TerminalPanel {
     }
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide
-    // the attention dot.
+    // the status badge.
 
     fn inner_padding(&self, _: &App) -> bool {
         false
@@ -625,7 +627,7 @@ impl EntityInputHandler for TerminalPanel {
         if !text.is_empty() {
             // Committed text: typed characters and finished IME compositions.
             let text = text.replace('\n', "\r");
-            self.write(text.as_bytes(), cx);
+            self.type_input(text.as_bytes(), cx);
         }
         cx.notify();
     }

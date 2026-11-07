@@ -68,14 +68,26 @@ use self::{
 use super::{EXPLORER_PANEL, PanelKind, ScrynePanel};
 use crate::{
     actions::{NewProject, NewSession, NewTerminal, OpenFile, RemoveProject, ShowSession},
-    attention::Attention,
     sessions::{Sessions, TerminalSession, identity},
     workspace::{
-        is_agent,
         projects::{ProjectId, Projects},
+        badges,
         quit::shown_label,
     },
 };
+
+/// What a session row shows that can change.
+#[derive(Clone, PartialEq)]
+struct Mark {
+    label: SharedString,
+    alive: bool,
+    agent: bool,
+    icon: identity::IconSource,
+    badge: Option<badges::Badge>,
+    style: badges::TitleStyle,
+    /// The status as the tooltip words it.
+    status: Option<String>,
+}
 
 /// Key context of the explorer; its bindings apply only while it has focus.
 pub const KEY_CONTEXT: &str = "ScryneExplorer";
@@ -207,7 +219,7 @@ pub struct ProjectsPanel {
     renaming: Option<Rename>,
     /// Each session's label and whether it runs, as last drawn, to redraw
     /// only when one changes.
-    marks: HashMap<u64, (SharedString, bool)>,
+    marks: HashMap<u64, Mark>,
     session_watch: HashMap<u64, Subscription>,
     scroll: UniformListScrollHandle,
     /// First listings of directories (the laziness measure).
@@ -265,7 +277,6 @@ impl ProjectsPanel {
                 }
             };
             let mut subscriptions = vec![
-                cx.observe(&Attention::global(cx), |_, _, cx| cx.notify()),
                 cx.observe(&Sessions::global(cx), |this, _, cx| this.sync_sessions(cx)),
                 cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                     this.window_active = window.is_window_active();
@@ -429,7 +440,12 @@ impl ProjectsPanel {
             let watch = cx.observe(&session, move |this, session, cx| {
                 let mark = Self::mark(&session, cx);
                 if this.marks.get(&id) != Some(&mark) {
+                    // An agent sorts ahead of the terminals.
+                    let order_changed = this.marks.get(&id).is_some_and(|old| old.agent != mark.agent);
                     this.marks.insert(id, mark);
+                    if order_changed {
+                        this.rebuild_rows(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -439,10 +455,20 @@ impl ProjectsPanel {
         cx.notify();
     }
 
-    /// What a session row shows that can change: its label, and whether
-    /// it runs.
-    fn mark(session: &Entity<TerminalSession>, cx: &App) -> (SharedString, bool) {
-        (shown_label(session, cx), session.read(cx).is_alive())
+    /// What a session row shows that can change: its label, whether it
+    /// runs, whether it is an agent, and its icon.
+    fn mark(session: &Entity<TerminalSession>, cx: &App) -> Mark {
+        let read = session.read(cx);
+        let (status, unread) = (read.status().status(), read.status().unread());
+        Mark {
+            label: shown_label(session, cx),
+            alive: read.is_alive(),
+            agent: read.status().is_agent(),
+            icon: read.icon_source(),
+            badge: badges::badge(status, unread),
+            style: badges::title_style(status, unread),
+            status: crate::sessions::status::describe(status, read.status().source()),
+        }
     }
 
     /// How many directories have been listed for the first time (folders included).
@@ -1117,7 +1143,7 @@ impl ProjectsPanel {
             .iter()
             .filter_map(|session| {
                 let session = session.read(cx);
-                Some((session.spec.project?, !is_agent(&session.spec), session.id))
+                Some((session.spec.project?, !session.status().is_agent(), session.id))
             })
             .collect();
         sessions.sort();
@@ -1658,16 +1684,27 @@ impl ProjectsPanel {
                 let Some(entity) = Sessions::global(cx).read(cx).get(session) else {
                     return row_div.into_any_element();
                 };
-                let (label, alive) = self.marks.get(&session).cloned().unwrap_or_else(|| Self::mark(&entity, cx));
+                let Mark { label, alive, icon, badge, style, status, .. } =
+                    self.marks.get(&session).cloned().unwrap_or_else(|| Self::mark(&entity, cx));
+                let key = entity.read(cx).key();
                 let spec = &entity.read(cx).spec;
-                let icon: Arc<[u8]> = identity::icon(spec).svg().into();
+                let icon: Arc<[u8]> = icon.svg().into();
                 let tint = identity::tint(spec);
-                let tooltip: SharedString = identity::tooltip(spec, Projects::name(spec.project, cx).as_deref()).into();
+                let tooltip: SharedString =
+                    identity::tooltip(spec, Projects::name(spec.project, cx).as_deref(), status.as_deref()).into();
                 row_div
                     .child(
                         pill.child(chevron(None))
-                            .child(Icon::default().data(&icon).xsmall().when_some(tint, |icon, tint| icon.text_color(tint)))
-                            .child(div().flex_1().min_w_0().truncate().when(!alive, |this| this.text_color(theme.muted_foreground)).child(label))
+                            .child(badges::icon_with_badge("row", &key, &icon, tint, badge, cx))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(!alive || style.dimmed, |this| this.text_color(theme.muted_foreground))
+                                    .when(style.semibold, |this| this.font_weight(FontWeight::SEMIBOLD))
+                                    .child(label),
+                            )
                             .when(!alive, |this| this.child(div().text_xs().text_color(theme.muted_foreground).mr_1().child("exited"))),
                     )
                     .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
@@ -1926,13 +1963,6 @@ impl BasePanel for ProjectsPanel {
         EXPLORER_PANEL
     }
 
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        if active {
-            let key = self.key();
-            Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx));
-        }
-    }
-
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
         // The projects live in `workspace.json`; the layout keeps the view.
@@ -1943,11 +1973,7 @@ impl BasePanel for ProjectsPanel {
 
 impl Panel for ProjectsPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let attention = Attention::global(cx).read(cx).get(&self.key()).is_some();
-        h_flex()
-            .gap_1p5()
-            .child(self.label(cx))
-            .when(attention, |this| this.child(div().size(px(6.)).rounded_full().bg(cx.theme().warning)))
+        h_flex().gap_1p5().child(self.label(cx))
     }
 
     fn inner_padding(&self, _: &App) -> bool {

@@ -101,6 +101,18 @@ cat <<'CHECKLIST'
     untracked". Narrowing the panel shortens the branch first, then the
     counts go, then the name shortens. `git add README.md` in repo-001
     shows +1 ~1 ?1 within 5 s.
+[ ] Agent status (spec 006): `claude` typed into a plain terminal shows
+    Claude's sparkle and "Idle (OSC 7501)" in the tab's tooltip within 2 s,
+    and is listed, with its status, by Cmd+Q. `/exit` returns the tab to the
+    terminal icon (the Mac has no OSC 3008 yet, so only Claude's own `clear`
+    does this; quitting an agent in another way leaves the icon until a
+    later report). A finished prompt in another tab shows a green check and a
+    bold title, and the green count in the title bar; Cmd+Shift+A goes to
+    it; a second of focus reads it. A permission request shows an amber lock
+    badge whatever has the focus. Codex, pi and Antigravity (`agy`) typed
+    into plain terminals reach idle with no configuration; Codex shows no
+    done before a prompt. A `Password:` tunnel rule holds amber with a key
+    until Enter.
 [ ] After quitting, layout.json and workspace.json (version 2, with the
     projects) are in the state directory:
     `ls ~/Library/Application\ Support/scryne/`.

@@ -5,9 +5,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use gpui_kit::component::dock::DockPlacement;
 use scryne::{
-    attention::{Attention, AttentionKind},
     panels::file::FileMode,
-    sessions::{Sessions, ShellSpec},
+    sessions::{Sessions, ShellSpec, status::Status},
     workspace::MoveTarget,
 };
 use gpui_kit::AppContext as _;
@@ -220,14 +219,13 @@ pub fn partial_prompt(t: &mut Trial) -> anyhow::Result<()> {
     t.wait_text(&s, Duration::from_secs(5), |x| x.trim_end().ends_with('$'));
     t.set_dock(DockPlacement::Bottom, false);
     t.focus_key(&agent);
-    t.app(|_, cx| Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx)));
     // %s keeps the command's echo from containing the prompt text.
     t.write(&s, "printf 'Pass%s: ' word; read answer\n");
     let k = key.clone();
     let raised = t.wait_until(Duration::from_secs(5), move |t| {
-        t.app(|_, cx| Attention::global(cx).read(cx).get(&k).is_some_and(|e| e.kind == AttentionKind::NeedsInput))
+        t.panel(&k).is_some_and(|info| info.attention.is_some_and(|entry| entry.status == Status::NeedsInput))
     });
-    let detail = t.app(|_, cx| Attention::global(cx).read(cx).get(&key).map(|e| e.detail.to_string()));
+    let status = t.panel(&key).and_then(|info| info.attention).map(|entry| entry.status.label());
     let hidden = t.read(|ws, cx| ws.hidden_attention(DockPlacement::Bottom, cx));
     let screen = t.screen(&s);
     let last = screen.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or_default().to_string();
@@ -236,7 +234,7 @@ pub fn partial_prompt(t: &mut Trial) -> anyhow::Result<()> {
         "attention",
         "Watch pattern ^Password: *$ raises NeedsInput for a prompt without a trailing newline (printf 'Password: '; read) in a terminal in collapsed Utilities",
         Some(raised.is_some() && hidden >= 1),
-        json!({"attn_ms": ms_opt(raised), "detail": detail, "hidden_attention_utilities": hidden, "last_screen_line": last}),
+        json!({"attn_ms": ms_opt(raised), "status": status, "hidden_attention_utilities": hidden, "last_screen_line": last}),
     );
     t.write(&s, "x\n");
     t.settle(100);

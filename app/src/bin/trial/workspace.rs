@@ -7,7 +7,6 @@ use anyhow::Context as _;
 use gpui_kit::component::dock::DockPlacement;
 use scryne::{
     actions::OpenFile,
-    attention::Attention,
     panels::{PanelKind, file::FileMode},
     sessions::Sessions,
 };
@@ -19,12 +18,6 @@ pub fn attention(t: &mut Trial) -> anyhow::Result<()> {
     let tunnel = t.panel_by_label("tunnel").context("tunnel panel")?.key.to_string();
     let s = t.terminal_session(&tunnel)?;
     let (_, pid_before, _) = t.sess_info(&s);
-    // Start from a clean attention store so NextAttention has one target.
-    t.app(|_, cx| {
-        let attention = Attention::global(cx);
-        let keys: Vec<_> = attention.read(cx).ordered().into_iter().map(|(k, _)| k).collect();
-        attention.update(cx, |a, cx| keys.iter().for_each(|k| a.clear(k, cx)));
-    });
     let agent = t.shared.agent_key.clone();
     t.focus_key(&agent);
     t.set_dock(DockPlacement::Bottom, false);
@@ -32,7 +25,7 @@ pub fn attention(t: &mut Trial) -> anyhow::Result<()> {
     let key = tunnel.clone();
     let raised = t.wait_until(Duration::from_secs(5), move |t| {
         let k = key.clone();
-        t.app(|_, cx| Attention::global(cx).read(cx).get(&k).is_some())
+        t.panel(&k).is_some_and(|info| info.attention.is_some())
     });
     t.settle(200);
     let hidden = t.read(|ws, cx| ws.hidden_attention(DockPlacement::Bottom, cx));
@@ -226,7 +219,6 @@ pub fn close_terminal(t: &mut Trial, key: &str) -> anyhow::Result<()> {
         let area = ws.read(cx).dock_area().clone();
         area.update(cx, |a, cx| a.remove_panel(panel, window, cx));
         Sessions::close(sid, cx);
-        Attention::global(cx).update(cx, |a, cx| a.clear(key, cx));
     });
     t.settle(100);
     Ok(())

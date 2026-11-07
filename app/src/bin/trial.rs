@@ -1,6 +1,6 @@
 //! Automated headless trial: Scryne's integration suite.
 //!
-//! Expected failures (3 of 107):
+//! Expected failures (3 of 128):
 //! - `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`: bash
 //!   redraws a wrapped prompt over earlier output when narrowed. That is shell
 //!   behavior, found in the Electron trial as well.
@@ -34,6 +34,8 @@ mod profiles;
 mod projects;
 #[path = "trial/repos.rs"]
 mod repos;
+#[path = "trial/reports.rs"]
+mod reports;
 #[path = "trial/restart.rs"]
 mod restart;
 #[path = "trial/resume.rs"]
@@ -154,6 +156,15 @@ fn summary(checks: &[Value]) -> Value {
     json!({"passed": count(json!(true)), "failed": count(json!(false)), "blocked": count(Value::Null), "total": checks.len()})
 }
 
+/// Runs the section unless `TRIAL_ONLY` names a different one: a prefix of
+/// section names, for running a single group while developing it.
+fn section(t: &mut Trial, name: &str, area: &str, f: impl FnOnce(&mut Trial) -> anyhow::Result<()>) {
+    match std::env::var("TRIAL_ONLY") {
+        Ok(only) if !name.starts_with(&only) && name != "tree.startup" => {}
+        _ => t.section(name, area, f),
+    }
+}
+
 fn run_single(n: usize) -> anyhow::Result<()> {
     let out = out_dir();
     std::fs::create_dir_all(&out)?;
@@ -190,30 +201,31 @@ fn run_single(n: usize) -> anyhow::Result<()> {
         shot,
     );
 
-    t.section("tree.startup", "tree", tree::startup);
+    section(&mut t, "tree.startup", "tree", tree::startup);
     let rss_setup = rss_kb();
     t.metrics.insert("rss_kb_after_setup".into(), json!(rss_setup));
 
-    t.section("layout.baseline", "layout", layout::baseline);
-    t.section("layout.lifecycle", "layout", layout::lifecycle);
-    t.section("layout.drag", "layout", layout::pointer_drag);
-    t.section("layout.rebuild", "layout", layout::rebuild);
-    t.section("attention", "attention", workspace::attention);
-    t.section("tabs", "tabs", workspace::crowded);
-    t.section("terminal.flood", "terminal", terminal::flood);
-    t.section("terminal.redraw", "terminal", terminal::resize_redraw);
-    t.section("paste", "paste", paste::paste);
-    t.section("tree", "tree", tree::tree);
-    t.section("files", "files", files::files);
-    t.section("diff", "files", files::diff_context);
-    t.section("keys", "keys", workspace::terminal_keys);
-    t.section("attention.partial", "attention", terminal::partial_prompt);
-    t.section("settings", "settings", settings::reload);
-    t.section("profiles", "profiles", profiles::profiles);
-    t.section("projects", "projects", projects::projects);
-    t.section("repos", "repos", repos::repos);
-    t.section("sessions.new", "sessions", sessions::new_session);
-    t.section("sessions.resume", "restore", resume::resume);
+    section(&mut t, "layout.baseline", "layout", layout::baseline);
+    section(&mut t, "layout.lifecycle", "layout", layout::lifecycle);
+    section(&mut t, "layout.drag", "layout", layout::pointer_drag);
+    section(&mut t, "layout.rebuild", "layout", layout::rebuild);
+    section(&mut t, "attention", "attention", workspace::attention);
+    section(&mut t, "tabs", "tabs", workspace::crowded);
+    section(&mut t, "terminal.flood", "terminal", terminal::flood);
+    section(&mut t, "terminal.redraw", "terminal", terminal::resize_redraw);
+    section(&mut t, "paste", "paste", paste::paste);
+    section(&mut t, "tree", "tree", tree::tree);
+    section(&mut t, "files", "files", files::files);
+    section(&mut t, "diff", "files", files::diff_context);
+    section(&mut t, "keys", "keys", workspace::terminal_keys);
+    section(&mut t, "attention.partial", "attention", terminal::partial_prompt);
+    section(&mut t, "settings", "settings", settings::reload);
+    section(&mut t, "profiles", "profiles", profiles::profiles);
+    section(&mut t, "projects", "projects", projects::projects);
+    section(&mut t, "repos", "repos", repos::repos);
+    section(&mut t, "sessions.new", "sessions", sessions::new_session);
+    section(&mut t, "sessions.resume", "restore", resume::resume);
+    section(&mut t, "reports", "attention", reports::reports);
 
     let rss_end = rss_kb();
     t.check(
@@ -224,7 +236,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
         json!({"rss_kb_process_start": rss_start, "rss_kb_after_setup": rss_setup,
                "rss_kb_after_flood": t.metrics.get("rss_kb_after_flood"), "rss_kb_before_restart": rss_end}),
     );
-    t.section("restore.restart", "restore", restart::restart);
+    section(&mut t, "restore.restart", "restore", restart::restart);
 
     let checks: Vec<Value> = t.checks.iter().map(|c| c.to_json()).collect();
     let result = json!({

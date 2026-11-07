@@ -15,11 +15,10 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 
 use super::{IMAGE_PANEL, PanelKind, ScrynePanel};
 use crate::{
-    attention::Attention,
     workspace::{
         folders::{display_path, folder_of},
         projects::Projects,
@@ -170,8 +169,6 @@ impl BasePanel for ImagePanel {
 
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         if active {
-            let key = self.key();
-            Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx));
             // A regenerated image shows when its tab is shown again.
             self.reload_if_changed(cx);
         }
@@ -186,15 +183,12 @@ impl BasePanel for ImagePanel {
 
 impl Panel for ImagePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let attention = Attention::global(cx).read(cx).get(&self.key()).is_some();
-        let warning = cx.theme().warning;
         let tooltip: SharedString = self.path.display().to_string().into();
         h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
             .items_center()
             .child(self.label(cx))
-            .when(attention, |this| this.child(div().size(px(7.)).rounded_full().bg(warning)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
     }
 

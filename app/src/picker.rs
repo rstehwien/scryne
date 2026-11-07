@@ -28,12 +28,13 @@ use gpui_kit::*;
 use indexmap::IndexMap;
 
 use crate::{
-    attention::{Attention, AttentionKind},
+    attention::AttentionEntry,
     config::Profile,
     panels::PanelKind,
     sessions::{
         TerminalSession,
         identity,
+        status::Status,
     },
     workspace::{PanelInfo, Workspace, area_name},
 };
@@ -94,7 +95,7 @@ pub struct PickerEntry {
     pub label: SharedString,
     pub detail: SharedString,
     pub area: SharedString,
-    pub attention: Option<AttentionKind>,
+    pub attention: Option<AttentionEntry>,
     /// Not on screen: a background tab, or in a collapsed dock.
     pub hidden: bool,
     /// A profile's icon and tint, drawn in place of the kind's icon.
@@ -233,7 +234,6 @@ impl Picker {
             .filter_map(|info| info.entity.file_path(cx))
             .collect();
         self.all = panels.iter().map(|info| panel_entry(info, &folders)).collect();
-        let attention = Attention::global(cx);
         self.all.extend(detached.iter().map(|session| {
             let session = session.read(cx);
             let state = if session.is_alive() { "running" } else { "exited" };
@@ -246,7 +246,7 @@ impl Picker {
                     None => format!("{state}, no panel").into(),
                 },
                 area: "Detached".into(),
-                attention: attention.read(cx).get(&session.key()).map(|entry| entry.kind),
+                attention: session.attention(),
                 hidden: true,
                 glyph: None,
             }
@@ -468,7 +468,7 @@ fn panel_entry(info: &PanelInfo, folders: &[PathBuf]) -> PickerEntry {
         label: info.label.clone(),
         detail,
         area: area_name(info.placement).into(),
-        attention: info.attention.as_ref().map(|entry| entry.kind),
+        attention: info.attention,
         hidden: !info.visible,
         glyph: None,
     }
@@ -598,10 +598,10 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (_, Some(PanelKind::Explorer) | None) => IconName::FolderOpen,
         (_, Some(PanelKind::Inbox)) => IconName::Bell,
     };
-    let attention = entry.attention.map(|kind| match kind {
-        AttentionKind::NeedsInput => "needs input",
-        AttentionKind::Bell => "bell",
-        AttentionKind::Exited => "exited",
+    let attention = entry.attention.map(|attention| match attention.status {
+        status if status.is_needs() => status.label(),
+        status @ (Status::Error | Status::Done | Status::Exited) => status.label(),
+        _ => "unread",
     });
 
     let muted = if attention.is_some() { theme.warning } else { theme.muted_foreground };

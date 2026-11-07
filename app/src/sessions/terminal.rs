@@ -37,9 +37,10 @@ use uuid::Uuid;
 use super::{
     identity,
     launch::{self, SessionProfile},
-    restore,
+    osc, restore, status,
 };
-use crate::attention::{Attention, AttentionKind};
+use crate::attention::{Attention, AttentionEntry};
+use crate::config::WatchRule;
 use crate::platform::{self, child_pid, login_shell};
 use crate::panels::terminal::TerminalPalette;
 
@@ -69,19 +70,26 @@ pub struct ShellSpec {
     pub program: Option<String>,
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
+    /// Where the session's shell last said it was (OSC 3008 or 7), if it has
+    /// said so. A session restores here, and `{cwd}` and New session use it.
+    pub live_cwd: Option<PathBuf>,
     /// Extra environment variables. The session's own (see
     /// [`launch::session_env`]) are set after these and win.
     pub env: Vec<(String, String)>,
-    /// Regex patterns matched against output lines; a match raises
-    /// `AttentionKind::NeedsInput` for this session. Lines are tested when
-    /// complete and, for prompts that end without a newline, whenever output
-    /// pauses (see `LineWatcher`).
-    pub watch: Vec<String>,
+    /// Rules matched against output lines; a match sets the rule's status
+    /// on the session. Lines are tested when complete and, for prompts that
+    /// end without a newline, whenever output pauses (see `LineWatcher`).
+    pub watch: Vec<WatchRule>,
     /// The profile the session started from, if any.
     pub profile: Option<SessionProfile>,
     /// The agent's conversation id, made at launch when the profile's
     /// `command` uses `{agent_session}`.
     pub agent_session: Option<String>,
+    /// Whether the session was an agent when the layout it was restored from
+    /// was saved, and the `app` it had reported. Hints for what a relaunch
+    /// does (see [`restore::decide_with`]); not saved with the spec.
+    pub was_agent: Option<bool>,
+    pub last_app: Option<String>,
     /// Typed into the shell once it is ready (see
     /// [`launch::wait_before_typing`]). Not persisted: what a restored
     /// session types is decided when it is restored.
@@ -103,11 +111,14 @@ impl Default for ShellSpec {
             program: None,
             args: Vec::new(),
             cwd: None,
+            live_cwd: None,
             env: Vec::new(),
             watch: Vec::new(),
             profile: None,
             agent_session: None,
             command: None,
+            was_agent: None,
+            last_app: None,
             last_focused: 0,
             project: None,
         }
@@ -120,6 +131,12 @@ impl ShellSpec {
         self.program.clone().unwrap_or_else(login_shell)
     }
 
+    /// The directory the session is in: where its shell last said it was,
+    /// while that exists, else the one it started in.
+    pub fn current_dir(&self) -> Option<PathBuf> {
+        self.live_cwd.clone().filter(|dir| dir.is_dir()).or_else(|| self.cwd.clone())
+    }
+
     /// What the layout keeps of this spec, as a terminal panel's saved state.
     pub fn to_layout(&self) -> serde_json::Value {
         serde_json::json!({
@@ -129,6 +146,7 @@ impl ShellSpec {
             "program": self.program,
             "args": self.args,
             "cwd": self.cwd,
+            "live_cwd": self.live_cwd,
             "watch": self.watch,
             "profile": self.profile,
             "agent_session": self.agent_session,
@@ -153,9 +171,12 @@ impl ShellSpec {
             program: field(info, "program"),
             args: field(info, "args").unwrap_or_default(),
             cwd: field(info, "cwd"),
-            watch: field(info, "watch").unwrap_or_default(),
+            live_cwd: field(info, "live_cwd"),
+            watch: saved_watch(info),
             profile: field(info, "profile"),
             agent_session: field(info, "agent_session"),
+            was_agent: field(info, "agent"),
+            last_app: field(info, "app"),
             last_focused: field(info, "last_focused").unwrap_or_default(),
             project: field(info, "project"),
             ..Self::default()
@@ -167,6 +188,21 @@ impl ShellSpec {
     }
 }
 
+/// A layout's watch rules: objects, or the plain patterns an older Scryne
+/// saved.
+fn saved_watch(info: &serde_json::Value) -> Vec<WatchRule> {
+    let Some(rules) = info.get("watch").and_then(|watch| watch.as_array()) else { return Vec::new() };
+    rules
+        .iter()
+        .filter_map(|rule| match rule.as_str() {
+            Some(pattern) => Some(WatchRule::new(pattern)),
+            None => serde_json::from_value(rule.clone())
+                .map_err(|err| eprintln!("scryne: ignoring a saved watch rule: {err}"))
+                .ok(),
+        })
+        .collect()
+}
+
 /// The concrete `Term` a session drives. Exposed so the panel's element can
 /// lock and render it.
 pub type SessionTerm = Term<Listener>;
@@ -176,6 +212,19 @@ pub type SessionTerm = Term<Listener>;
 pub struct ExitInfo {
     /// Exit code, or `None` when killed by a signal or unknown.
     pub code: Option<i32>,
+    /// The signal that ended it, if one did.
+    pub signal: Option<i32>,
+}
+
+#[cfg(unix)]
+fn signal_of(status: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt as _;
+    status.signal()
+}
+
+#[cfg(not(unix))]
+fn signal_of(_: &std::process::ExitStatus) -> Option<i32> {
+    None
 }
 
 pub struct TerminalSession {
@@ -190,6 +239,8 @@ pub struct TerminalSession {
     /// "agent not running", shown until used or typed over (spec R5).
     banner: Option<restore::Banner>,
     exit: Option<ExitInfo>,
+    /// What the session's reports, patterns, typing and exit say it is doing.
+    status: status::Model,
     size: WindowSize,
     /// Colors answered to OSC 4/10/11 queries: from the theme at spawn and
     /// on theme changes, then from whoever renders.
@@ -200,6 +251,8 @@ pub struct TerminalSession {
     _events: Task<()>,
     /// Types the profile's command once the shell is ready.
     _typing: Option<Task<()>>,
+    /// Reads the session after a second of keyboard focus.
+    _read_timer: Option<Task<()>>,
     _theme: Subscription,
 }
 
@@ -223,7 +276,8 @@ impl TerminalSession {
 
     /// The tab label (see [`identity::label`]).
     pub fn label(&self) -> SharedString {
-        identity::label(&self.spec, self.osc_title.as_deref())
+        let report_title = self.status.title().filter(|_| self.status.is_agent());
+        identity::label(&self.spec, self.osc_title.as_deref(), report_title)
     }
 
     /// The repository the session started in, which tells apart sessions
@@ -258,6 +312,68 @@ impl TerminalSession {
         self.exit
     }
 
+    /// What the session's reports, patterns, typing and exit say it is doing.
+    pub fn status(&self) -> &status::Model {
+        &self.status
+    }
+
+    /// The owner typed (key, IME or paste input from the panel): send it,
+    /// and tell the status model. Lines Scryne types itself use
+    /// [`Self::write`].
+    pub fn type_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        if bytes.is_empty() {
+            return;
+        }
+        let enter = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
+        self.changing_status(cx, |this, _| this.status.typed(enter, Instant::now()));
+        self.write(bytes);
+    }
+
+    /// The session has, or has lost, keyboard focus in the active window.
+    /// Focus for a second reads it.
+    pub fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.changing_status(cx, |this, cx| {
+            this.status.set_focused(focused, Instant::now());
+            this.schedule_read(cx);
+        });
+    }
+
+    /// Wait out what is left of the second of focus that reads the session.
+    fn schedule_read(&mut self, cx: &mut Context<Self>) {
+        self._read_timer = None;
+        let Some(wait) = self.status.read_due(Instant::now()) else { return };
+        self._read_timer = Some(cx.spawn(async move |this: WeakEntity<TerminalSession>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(wait).await;
+            _ = this.update(cx, |session, cx| {
+                session.changing_status(cx, |this, cx| {
+                    this.status.tick(Instant::now());
+                    this.schedule_read(cx);
+                });
+            });
+        }));
+    }
+
+    /// The banner's button typed the line that starts the agent again.
+    pub fn start_agent(&mut self, cx: &mut Context<Self>) {
+        self.changing_status(cx, |this, _| this.status.start_agent());
+    }
+
+    /// The session's status and unread mark, if it needs the owner.
+    pub fn attention(&self) -> Option<AttentionEntry> {
+        crate::attention::entry(self)
+    }
+
+    /// The icon to draw: the session's own, its profile's, the glyph of the
+    /// agent that reported itself, else the terminal's.
+    pub fn icon_source(&self) -> identity::IconSource {
+        identity::icon_for(&self.spec, self.agent_app())
+    }
+
+    /// The `app` a reporting agent named, while the session is an agent.
+    fn agent_app(&self) -> Option<&str> {
+        self.status.app().filter(|_| self.status.is_agent())
+    }
+
     /// Send bytes to the PTY as if typed. The watch-pattern scanner treats
     /// the current output line as the person's own (echo) from here on.
     pub fn write(&self, bytes: &[u8]) {
@@ -277,16 +393,17 @@ impl TerminalSession {
     }
 
     /// Paste text (bracketed when the application enabled bracketed paste).
-    pub fn paste(&self, text: &str) {
+    /// Pasting is typing.
+    pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
         let bracketed = self.mode().contains(TermMode::BRACKETED_PASTE);
         // Terminals send line breaks as CR, like the Enter key.
         let body = text.replace("\r\n", "\r").replace('\n', "\r");
         if bracketed {
             // Strip a nested end marker so pasted text cannot end the paste early.
             let body = body.replace("\x1b[201~", "");
-            self.write(format!("\x1b[200~{body}\x1b[201~").as_bytes());
+            self.type_input(format!("\x1b[200~{body}\x1b[201~").as_bytes(), cx);
         } else {
-            self.write(body.as_bytes());
+            self.type_input(body.as_bytes(), cx);
         }
     }
 
@@ -365,7 +482,31 @@ impl TerminalSession {
         }
     }
 
+    /// What the indicators and the layout show of the status model.
+    fn shown(&self) -> (status::Status, status::Source, bool, bool, Option<String>, Option<String>) {
+        let m = &self.status;
+        (m.status(), m.source(), m.unread(), m.is_agent(), m.app().map(str::to_string), m.title().map(str::to_string))
+    }
+
+    /// Run `change` on the status model; when what is shown of it changed,
+    /// redraw, tell the registry (which saves the layout) and the observers
+    /// of attention.
+    fn changing_status<R>(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self, &mut Context<Self>) -> R) -> R {
+        let before = self.shown();
+        let result = change(self, cx);
+        if self.shown() != before {
+            cx.notify();
+            Sessions::global(cx).update(cx, |_, cx| cx.notify());
+            Attention::changed(cx);
+        }
+        result
+    }
+
     fn handle_events(&mut self, events: Vec<SessionEvent>, cx: &mut Context<Self>) {
+        self.changing_status(cx, |this, cx| this.handle_events_inner(events, cx));
+    }
+
+    fn handle_events_inner(&mut self, events: Vec<SessionEvent>, cx: &mut Context<Self>) {
         // Clear before reading the grid: output parsed after this point sends
         // a fresh wakeup instead of being lost. Bell and Watch likewise clear
         // their flag before acting, so a later one queues a new event.
@@ -375,12 +516,19 @@ impl TerminalSession {
                 SessionEvent::Wakeup => {}
                 SessionEvent::Bell => {
                     self.shared.bell.store(false, Ordering::Release);
-                    self.raise(AttentionKind::Bell, "Bell", cx);
+                    self.status.bell(Instant::now());
                 }
                 SessionEvent::Watch => {
-                    let line = self.shared.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    if let Some(line) = line {
-                        self.raise(AttentionKind::NeedsInput, line, cx);
+                    let hits = std::mem::take(&mut *self.shared.watch.lock().unwrap_or_else(|e| e.into_inner()));
+                    for hit in hits {
+                        self.handle_hit(hit, cx);
+                    }
+                }
+                SessionEvent::Osc => {
+                    self.shared.osc_queued.store(false, Ordering::Release);
+                    let events = std::mem::take(&mut *self.shared.osc.lock().unwrap_or_else(|e| e.into_inner()));
+                    for event in events {
+                        self.handle_osc(event, cx);
                     }
                 }
                 SessionEvent::Term(event) => self.handle_term_event(event, cx),
@@ -389,26 +537,50 @@ impl TerminalSession {
         cx.notify();
     }
 
+    fn handle_hit(&mut self, hit: WatchHit, _cx: &mut Context<Self>) {
+        match hit {
+            WatchHit::Match { rule, .. } => {
+                if let Some(rule_state) = self.spec.watch.get(rule).map(WatchRule::status) {
+                    self.status.pattern(rule, rule_state, Instant::now());
+                }
+            }
+            WatchHit::Until { rule } => self.status.until(rule, Instant::now()),
+        }
+    }
+
+    fn handle_osc(&mut self, event: osc::Event, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        match event {
+            osc::Event::Cwd(dir) => {
+                if self.spec.live_cwd.as_ref() != Some(&dir) {
+                    self.spec.live_cwd = Some(dir);
+                    // The registry is notified so that workspaces save the layout.
+                    Sessions::global(cx).update(cx, |_, cx| cx.notify());
+                }
+            }
+            osc::Event::Report(report) => self.status.report(&report, now),
+            osc::Event::CommandStart { id } => self.status.command_start(&id, now),
+            osc::Event::CommandEnd { id, exit } => self.status.command_end(&id, exit.code, now),
+            // The reader answers the query.
+            osc::Event::Query => {}
+        }
+    }
+
     fn handle_term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         match event {
             TermEvent::Title(title) => self.osc_title = Some(title.into()),
             TermEvent::ResetTitle => self.osc_title = None,
             // Sent as `SessionEvent::Bell` by the listener; kept for completeness.
-            TermEvent::Bell => self.raise(AttentionKind::Bell, "Bell", cx),
+            TermEvent::Bell => self.status.bell(Instant::now()),
             TermEvent::ChildExit(status) => {
-                self.exit = Some(ExitInfo { code: status.code() });
-                let detail = match status.code() {
-                    Some(code) => format!("Exited with status {code}"),
-                    None => "Terminated by signal".to_string(),
-                };
-                self.raise(AttentionKind::Exited, detail, cx);
+                let exit = ExitInfo { code: status.code(), signal: signal_of(&status) };
+                self.exit = Some(exit);
+                self.status.exited(exit.code, exit.signal, Instant::now());
             }
             TermEvent::Exit => {
                 if self.exit.is_none() {
-                    self.exit = Some(ExitInfo { code: None });
-                    if !self.shut_down {
-                        self.raise(AttentionKind::Exited, "Exited", cx);
-                    }
+                    self.exit = Some(ExitInfo { code: None, signal: None });
+                    self.status.exited(None, None, Instant::now());
                 }
             }
             TermEvent::ClipboardStore(_, text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -429,11 +601,17 @@ impl TerminalSession {
             | TermEvent::CursorBlinkingChange => {}
         }
     }
+}
 
-    fn raise(&self, kind: AttentionKind, detail: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let key = self.key();
-        let detail = detail.into();
-        Attention::global(cx).update(cx, |a, cx| a.raise(key, kind, detail, cx));
+/// What a session started as, for its status model.
+fn status_setup(spec: &ShellSpec) -> status::Setup {
+    let profile = spec.profile.as_ref().map(|p| &p.profile);
+    // A restored session whose agent is not started again (it shows the
+    // banner, or is a plain shell) runs no agent yet.
+    status::Setup {
+        agent: profile.is_some_and(|p| p.agent) && spec.was_agent != Some(false),
+        command: spec.command.is_some(),
+        monitor: profile.is_some_and(|p| p.monitor),
     }
 }
 
@@ -460,6 +638,9 @@ enum SessionEvent {
     /// A watch pattern matched; the line is in `Shared::watch`. Sent at most
     /// once until handled (a newer match replaces the stored line).
     Watch,
+    /// Escape sequences were read; they are in `Shared::osc`. Sent at most
+    /// once until handled.
+    Osc,
     Term(TermEvent),
 }
 
@@ -468,8 +649,11 @@ enum SessionEvent {
 struct Shared {
     wakeup: AtomicBool,
     bell: AtomicBool,
-    /// Latest watch match not yet raised.
-    watch: Mutex<Option<String>>,
+    /// Watch hits not yet handled, oldest first (see [`push_hit`]).
+    watch: Mutex<Vec<WatchHit>>,
+    /// OSC events read and not yet handled, oldest first.
+    osc: Mutex<Vec<osc::Event>>,
+    osc_queued: AtomicBool,
     /// Bumped on every [`TerminalSession::write`]: lets the watcher tell a
     /// line the person typed on (shell echo) from program output.
     typed: AtomicU64,
@@ -552,6 +736,80 @@ impl Dimensions for GridSize {
     }
 }
 
+/// What a watch rule saw in a line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WatchHit {
+    /// The rule's pattern matched this line.
+    Match { rule: usize, line: String },
+    /// The rule's `until` pattern matched.
+    Until { rule: usize },
+}
+
+/// Queue a hit, so that a flood of lines cannot grow the queue: a match
+/// takes the place of the one before it from the same rule, and a repeated
+/// `until` adds nothing. Returns whether the queue was empty, when the
+/// session needs waking.
+fn push_hit(queue: &mut Vec<WatchHit>, hit: WatchHit) -> bool {
+    let was_empty = queue.is_empty();
+    let merged = match (queue.last_mut(), &hit) {
+        (Some(WatchHit::Match { rule, line }), WatchHit::Match { rule: new, line: text }) if rule == new => {
+            line.clone_from(text);
+            true
+        }
+        (Some(WatchHit::Until { rule }), WatchHit::Until { rule: new }) => rule == new,
+        _ => false,
+    };
+    if !merged && queue.len() < MAX_QUEUED_OSC {
+        queue.push(hit);
+    }
+    was_empty
+}
+
+/// The most OSC events held for the session at once. A program printing
+/// reports faster than the UI takes them loses the newest ones.
+const MAX_QUEUED_OSC: usize = 1024;
+
+/// Reads every session's raw output for OSC sequences, answers the 7501
+/// query at once, and queues the rest for the session.
+struct OscTee {
+    scanner: osc::Scanner,
+    shared: Arc<Shared>,
+    tx: async_channel::Sender<SessionEvent>,
+    /// The PTY's input channel, set before the event loop starts.
+    pty: Arc<OnceLock<EventLoopSender>>,
+}
+
+impl OscTee {
+    fn new(shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>, pty: Arc<OnceLock<EventLoopSender>>) -> Self {
+        Self { scanner: osc::Scanner::new(platform::hostname()), shared, tx, pty }
+    }
+
+    /// Called from inside the read, before the bytes reach the terminal
+    /// emulator. The emulator's own replies (device attributes, cursor
+    /// position) go into the same input channel while it parses them, so a
+    /// reply queued here is written ahead of the ones to bytes read with it.
+    fn feed(&mut self, bytes: &[u8]) {
+        let mut events = Vec::new();
+        self.scanner.feed(bytes, &mut events);
+        let mut queue = None;
+        for event in events {
+            if event == osc::Event::Query {
+                if let Some(pty) = self.pty.get() {
+                    let _ = pty.send(Msg::Input(osc::QUERY_REPLY.to_vec().into()));
+                }
+                continue;
+            }
+            let queue = queue.get_or_insert_with(|| self.shared.osc.lock().unwrap_or_else(|e| e.into_inner()));
+            if queue.len() < MAX_QUEUED_OSC {
+                queue.push(event);
+            }
+        }
+        if queue.take().is_some() && !self.shared.osc_queued.swap(true, Ordering::AcqRel) {
+            let _ = self.tx.try_send(SessionEvent::Osc);
+        }
+    }
+}
+
 /// The PTY with a reader that also feeds the watch-pattern line scanner and
 /// notes when output arrived. alacritty's `EventLoop` only exposes parsed
 /// state, so scanning raw output for lines needs this tee at the reader. It
@@ -561,6 +819,7 @@ struct WatchedPty(WatchReader);
 
 struct WatchReader {
     pty: tty::Pty,
+    osc: OscTee,
     watcher: Option<LineWatcher>,
     shared: Arc<Shared>,
 }
@@ -568,8 +827,11 @@ struct WatchReader {
 impl Read for WatchReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let result = self.pty.reader().read(buf);
-        if matches!(result, Ok(n) if n > 0) {
+        if let Ok(n) = result
+            && n > 0
+        {
             self.shared.note_output();
+            self.osc.feed(&buf[..n]);
         }
         if let Some(watcher) = &mut self.watcher {
             match &result {
@@ -650,14 +912,20 @@ impl OnResize for WatchedPty {
 /// person is evidently present. This is a heuristic: typing ahead while a
 /// program is still printing also marks the line being printed as typed.
 struct LineWatcher {
+    /// Each rule's pattern, in rule order.
     patterns: regex::RegexSet,
+    /// The `until` patterns of the rules that have one, and which rule each
+    /// belongs to.
+    untils: regex::RegexSet,
+    until_rules: Vec<usize>,
     line: Vec<u8>,
     pending_cr: bool,
     state: EscState,
     /// `Shared::typed` when the current line started.
     typed_at_start: u64,
-    /// The current line already raised.
+    /// The current line already matched a pattern, or an `until`.
     fired: bool,
+    until_fired: bool,
     /// Output arrived since the partial line was last tested.
     dirty: bool,
     shared: Arc<Shared>,
@@ -680,19 +948,24 @@ enum EscState {
 const MAX_WATCH_LINE: usize = 4096;
 
 impl LineWatcher {
-    fn new(patterns: regex::RegexSet, shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>) -> Self {
+    fn new(rules: &[WatchRule], shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>) -> Result<Self, regex::Error> {
         let typed_at_start = shared.typed.load(Ordering::Acquire);
-        Self {
-            patterns,
+        let untils: Vec<(usize, &str)> =
+            rules.iter().enumerate().filter_map(|(rule, r)| Some((rule, r.until.as_deref()?))).collect();
+        Ok(Self {
+            patterns: regex::RegexSet::new(rules.iter().map(|rule| rule.pattern.as_str()))?,
+            untils: regex::RegexSet::new(untils.iter().map(|(_, until)| *until))?,
+            until_rules: untils.iter().map(|(rule, _)| *rule).collect(),
             line: Vec::new(),
             pending_cr: false,
             state: EscState::Ground,
             typed_at_start,
             fired: false,
+            until_fired: false,
             dirty: false,
             shared,
             tx,
-        }
+        })
     }
 
     fn feed(&mut self, bytes: &[u8]) {
@@ -767,20 +1040,32 @@ impl LineWatcher {
         self.pending_cr = false;
         self.line.clear();
         self.fired = false;
+        self.until_fired = false;
         self.dirty = false;
         self.typed_at_start = self.shared.typed.load(Ordering::Acquire);
     }
 
     fn test_line(&mut self) {
-        if self.fired || self.line.is_empty() || self.shared.typed.load(Ordering::Acquire) != self.typed_at_start {
+        if self.line.is_empty() || self.shared.typed.load(Ordering::Acquire) != self.typed_at_start {
             return;
         }
         let text = String::from_utf8_lossy(&self.line);
-        if self.patterns.is_match(&text) {
+        let mut hits = Vec::new();
+        if !self.fired
+            && let Some(rule) = self.patterns.matches(&text).iter().next()
+        {
             self.fired = true;
-            let text = text.trim().to_string();
-            let mut slot = self.shared.watch.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.replace(text).is_none() {
+            hits.push(WatchHit::Match { rule, line: text.trim().to_string() });
+        }
+        if !self.until_fired
+            && let Some(ix) = self.untils.matches(&text).iter().next()
+        {
+            self.until_fired = true;
+            hits.push(WatchHit::Until { rule: self.until_rules[ix] });
+        }
+        for hit in hits {
+            let mut queue = self.shared.watch.lock().unwrap_or_else(|e| e.into_inner());
+            if push_hit(&mut queue, hit) {
                 let _ = self.tx.try_send(SessionEvent::Watch);
             }
         }
@@ -822,9 +1107,14 @@ impl Sessions {
     }
 
     fn spawn_with_id(id: u64, spec: ShellSpec, cx: &mut App) -> anyhow::Result<Entity<TerminalSession>> {
-        let patterns = regex::RegexSet::new(&spec.watch)?;
         let (tx, rx) = async_channel::unbounded();
         let shared = Arc::new(Shared::default());
+        // Built first, so that a pattern that is not a regex fails before a
+        // child is started.
+        let watcher = match spec.watch.is_empty() {
+            true => None,
+            false => Some(LineWatcher::new(&spec.watch, shared.clone(), tx.clone())?),
+        };
         let pty_slot = Arc::new(OnceLock::new());
         let listener = Listener { tx: tx.clone(), shared: shared.clone(), pty: pty_slot.clone() };
 
@@ -844,12 +1134,12 @@ impl Sessions {
         for (k, v) in spec.env.iter().cloned().chain(launch::session_env(&spec)) {
             env.insert(k, v);
         }
-        let options = platform::pty_options(tty::Shell::new(program, args), spec.cwd.clone(), env);
+        let options = platform::pty_options(tty::Shell::new(program, args), spec.current_dir(), env);
         let launched = Instant::now();
         let pty = tty::new(&options, size, id)?;
         let pid = child_pid(&pty);
-        let watcher = (!patterns.is_empty()).then(|| LineWatcher::new(patterns, shared.clone(), tx.clone()));
-        let pty = WatchedPty(WatchReader { pty, watcher, shared: shared.clone() });
+        let osc = OscTee::new(shared.clone(), tx.clone(), pty_slot.clone());
+        let pty = WatchedPty(WatchReader { pty, osc, watcher, shared: shared.clone() });
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let pty_tx = event_loop.channel();
         let _ = pty_slot.set(pty_tx.clone());
@@ -898,6 +1188,7 @@ impl Sessions {
                     });
                 })
             });
+            let status = status::Model::new(status_setup(&spec), Instant::now());
             TerminalSession {
                 id,
                 repo: spec.cwd.as_deref().and_then(identity::repo_name),
@@ -908,12 +1199,14 @@ impl Sessions {
                 osc_title: None,
                 banner: None,
                 exit: None,
+                status,
                 size,
                 palette: initial_palette,
                 shut_down: false,
                 shared,
                 _events: events,
                 _typing: typing,
+                _read_timer: None,
                 _theme: theme,
             }
         });
@@ -973,8 +1266,7 @@ impl Sessions {
         });
         if let Some(session) = removed {
             session.update(cx, |s, _| s.shutdown());
-            let key = key_for(id);
-            Attention::global(cx).update(cx, |a, cx| a.clear(&key, cx));
+            Attention::changed(cx);
         }
     }
 }
@@ -983,7 +1275,7 @@ impl Sessions {
 mod tests {
     use std::sync::{Arc, atomic::Ordering};
 
-    use super::{LineWatcher, SessionEvent, Shared, ShellSpec};
+    use super::{LineWatcher, MAX_QUEUED_OSC, OscTee, SessionEvent, Shared, ShellSpec, WatchHit, WatchRule, osc};
 
     struct Probe {
         watcher: LineWatcher,
@@ -993,20 +1285,36 @@ mod tests {
 
     impl Probe {
         fn new(patterns: &[&str]) -> Self {
+            let rules: Vec<WatchRule> = patterns.iter().map(|pattern| WatchRule::new(*pattern)).collect();
+            Self::with(&rules)
+        }
+
+        fn with(rules: &[WatchRule]) -> Self {
             let shared = Arc::new(Shared::default());
             let (tx, rx) = async_channel::unbounded();
-            let watcher = LineWatcher::new(regex::RegexSet::new(patterns).unwrap(), shared.clone(), tx);
+            let watcher = LineWatcher::new(rules, shared.clone(), tx).unwrap();
             Self { watcher, shared, rx }
         }
 
-        /// Matches raised so far (draining the coalesced slot like the UI does).
-        fn take(&self) -> Vec<String> {
+        /// Hits raised so far (draining the coalesced queue like the UI does).
+        fn hits(&self) -> Vec<WatchHit> {
             let mut out = Vec::new();
             while let Ok(event) = self.rx.try_recv() {
                 assert!(matches!(event, SessionEvent::Watch));
-                out.extend(self.shared.watch.lock().unwrap().take());
+                out.extend(std::mem::take(&mut *self.shared.watch.lock().unwrap()));
             }
             out
+        }
+
+        /// The lines of the matches raised so far.
+        fn take(&self) -> Vec<String> {
+            self.hits()
+                .into_iter()
+                .filter_map(|hit| match hit {
+                    WatchHit::Match { line, .. } => Some(line),
+                    WatchHit::Until { .. } => None,
+                })
+                .collect()
         }
 
         fn typed(&self) {
@@ -1093,7 +1401,7 @@ mod tests {
                                       "cwd": "/w", "watch": ["Password:"] });
         let spec = ShellSpec::from_layout(&old);
         assert_eq!(spec.title.as_ref(), "tunnel");
-        assert_eq!(spec.watch, ["Password:"]);
+        assert_eq!(spec.watch, [WatchRule::new("Password:")]);
         assert_eq!(spec.profile, None);
         assert_eq!(spec.session_id.get_version_num(), 4);
         // A profile this Scryne cannot read is dropped, not fatal.
@@ -1101,5 +1409,158 @@ mod tests {
         let spec = ShellSpec::from_layout(&odd);
         assert_eq!(spec.profile, None);
         assert_eq!(spec.session_id.get_version_num(), 4);
+    }
+
+    fn tee() -> (OscTee, Arc<Shared>, async_channel::Receiver<SessionEvent>) {
+        let shared = Arc::new(Shared::default());
+        let (tx, rx) = async_channel::unbounded();
+        (OscTee::new(shared.clone(), tx, Arc::default()), shared, rx)
+    }
+
+    #[test]
+    fn reports_queue_in_order_and_wake_the_session_once() {
+        let (mut tee, shared, rx) = tee();
+        tee.feed(b"\x1b]7501;state=working\x1b\\\x1b]7501;state=done\x1b\\");
+        tee.feed(b"\x1b]7501;state=idle\x07");
+        assert_eq!(rx.len(), 1, "one wakeup however many events");
+        assert!(matches!(rx.try_recv(), Ok(SessionEvent::Osc)));
+        let queued = std::mem::take(&mut *shared.osc.lock().unwrap());
+        let states: Vec<_> = queued
+            .iter()
+            .map(|event| match event {
+                osc::Event::Report(report) => report.state,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(states, [osc::ReportState::Working, osc::ReportState::Done, osc::ReportState::Idle]);
+        // Once the session took them, the next event wakes it again.
+        shared.osc_queued.store(false, Ordering::Release);
+        tee.feed(b"\x1b]3008;start=c;type=command\x1b\\");
+        assert_eq!(rx.len(), 1);
+    }
+
+    #[test]
+    fn the_query_is_answered_not_queued() {
+        let (mut tee, shared, rx) = tee();
+        tee.feed(b"\x1b]7501;?\x1b\\");
+        assert!(shared.osc.lock().unwrap().is_empty());
+        assert_eq!(rx.len(), 0);
+    }
+
+    #[test]
+    fn a_flood_of_reports_stops_growing_the_queue() {
+        let (mut tee, shared, rx) = tee();
+        for _ in 0..MAX_QUEUED_OSC * 3 {
+            tee.feed(b"\x1b]7501;state=working\x07");
+        }
+        assert_eq!(shared.osc.lock().unwrap().len(), MAX_QUEUED_OSC);
+        assert_eq!(rx.len(), 1);
+    }
+
+    #[test]
+    fn the_live_directory_is_saved_and_restored_and_used_while_it_exists() {
+        let dir = std::env::temp_dir().join(format!("scryne-live-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut spec = ShellSpec { cwd: Some("/start".into()), ..Default::default() };
+        assert_eq!(spec.current_dir(), Some("/start".into()), "no live directory yet");
+        spec.live_cwd = Some(dir.clone());
+        assert_eq!(spec.current_dir(), Some(dir.clone()));
+        assert_eq!(spec.placeholder("cwd"), Some(dir.display().to_string()));
+        let saved = ShellSpec::from_layout(&spec.to_layout());
+        assert_eq!((saved.cwd.clone(), saved.live_cwd.clone()), (Some("/start".into()), Some(dir.clone())));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(spec.current_dir(), Some("/start".into()), "a live directory that is gone falls back to the start");
+        // A layout from before live directories has none.
+        assert_eq!(ShellSpec::from_layout(&serde_json::json!({ "cwd": "/w" })).live_cwd, None);
+    }
+
+    #[test]
+    fn a_match_names_its_rule_and_an_until_line_is_its_own_hit() {
+        let rules = [
+            WatchRule::new("never"),
+            WatchRule { pattern: "Password:".into(), state: None, until: Some("^Welcome".into()) },
+            WatchRule { pattern: "other".into(), state: None, until: Some("^Bye".into()) },
+        ];
+        let mut p = Probe::with(&rules);
+        p.watcher.feed(b"Password:\r\nWelcome back\r\nBye now\r\nBye again\r\n");
+        assert_eq!(
+            p.hits(),
+            [
+                WatchHit::Match { rule: 1, line: "Password:".into() },
+                WatchHit::Until { rule: 1 },
+                WatchHit::Until { rule: 2 },
+            ],
+            "the second Bye joins the first"
+        );
+        // A rule with `until` and no pattern match still ends on its line.
+        p.watcher.feed(b"Welcome\n");
+        assert_eq!(p.hits(), [WatchHit::Until { rule: 1 }]);
+    }
+
+    #[test]
+    fn an_until_on_a_typed_line_does_not_count_and_one_line_ends_once() {
+        let rules = [WatchRule { pattern: "x".into(), state: None, until: Some("done".into()) }];
+        let mut p = Probe::with(&rules);
+        p.watcher.feed(b"$ ");
+        p.watcher.idle();
+        p.typed();
+        p.watcher.feed(b"echo done");
+        p.watcher.idle();
+        p.watcher.feed(b"\r\n");
+        assert_eq!(p.hits(), [], "the shell's echo does not end it");
+        p.watcher.feed(b"all done");
+        p.watcher.idle();
+        p.watcher.idle();
+        p.watcher.feed(b"\r\n");
+        assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }], "a partial line ends it once");
+    }
+
+    #[test]
+    fn a_flood_of_until_lines_queues_one_hit() {
+        let rules = [WatchRule { pattern: "x".into(), state: None, until: Some("done".into()) }];
+        let mut p = Probe::with(&rules);
+        for _ in 0..10_000 {
+            p.watcher.feed(b"done\n");
+        }
+        assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }]);
+    }
+
+    #[test]
+    fn a_pattern_that_is_not_a_regex_fails_before_anything_starts() {
+        let (tx, _rx) = async_channel::unbounded();
+        let bad = [WatchRule::new("(")];
+        assert!(LineWatcher::new(&bad, Arc::new(Shared::default()), tx.clone()).is_err());
+        let bad = [WatchRule { pattern: "x".into(), state: None, until: Some("(".into()) }];
+        assert!(LineWatcher::new(&bad, Arc::new(Shared::default()), tx).is_err());
+    }
+
+    #[test]
+    fn a_layout_from_before_watch_rules_keeps_its_patterns() {
+        let old = serde_json::json!({ "watch": ["Password:", { "pattern": "ok", "state": "needs-auth", "until": "^done" }, 7] });
+        let spec = ShellSpec::from_layout(&old);
+        assert_eq!(spec.watch.len(), 2, "a rule that is neither is dropped");
+        assert_eq!(spec.watch[0], WatchRule::new("Password:"));
+        assert_eq!(spec.watch[1].until.as_deref(), Some("^done"));
+        assert_eq!(ShellSpec::from_layout(&spec.to_layout()).watch, spec.watch);
+    }
+
+    #[test]
+    fn a_session_starts_as_an_agent_only_from_an_agent_profile_that_runs() {
+        use super::{SessionProfile, status_setup};
+        use crate::config::Profile;
+        let with = |profile: Profile, was_agent: Option<bool>, command: Option<&str>| ShellSpec {
+            profile: Some(SessionProfile { name: "p".into(), profile }),
+            was_agent,
+            command: command.map(str::to_string),
+            ..Default::default()
+        };
+        let agent = Profile { agent: true, monitor: true, command: Some("agent".into()), ..Default::default() };
+        let setup = status_setup(&with(agent.clone(), None, Some("agent")));
+        assert!(setup.agent && setup.command && setup.monitor);
+        assert!(!status_setup(&with(agent.clone(), Some(false), None)).agent, "a banner or plain shell after a relaunch");
+        let resumed = status_setup(&with(agent, Some(true), Some("agent --resume")));
+        assert!(resumed.agent && resumed.command);
+        assert!(!status_setup(&with(Profile::default(), None, None)).agent);
+        assert!(!status_setup(&ShellSpec::default()).agent);
     }
 }

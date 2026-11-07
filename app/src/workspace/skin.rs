@@ -24,11 +24,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{
-    LAYOUT_VERSION, PanelEntity,
+    LAYOUT_VERSION, PanelEntity, badges,
     folders::{display_path, folder_of},
     projects::Projects,
 };
-use crate::{attention::Attention, panels::PanelKind};
+use crate::{panels::PanelKind, sessions::identity};
 
 const DOCK_AREA_ID: &str = "scryne-main";
 
@@ -148,13 +148,21 @@ struct TabRow {
     kind: Option<PanelKind>,
     label: SharedString,
     detail: SharedString,
-    attention: bool,
+    /// A session's panel: its key, icon, tint and status.
+    session: Option<SessionRow>,
     selected: bool,
+}
+
+struct SessionRow {
+    key: SharedString,
+    icon: Arc<[u8]>,
+    tint: Option<Hsla>,
+    badge: Option<badges::Badge>,
+    style: badges::TitleStyle,
 }
 
 fn tab_rows(group: &TabGroupContext, cx: &App) -> Vec<TabRow> {
     let active = group.active_panel().map(|panel| panel.panel_id(cx));
-    let attention = Attention::global(cx).read(cx);
     let folders = Projects::paths(cx);
     group
         .panels()
@@ -163,16 +171,30 @@ fn tab_rows(group: &TabGroupContext, cx: &App) -> Vec<TabRow> {
         .filter(|(_, panel)| panel.visible(cx))
         .map(|(ix, panel)| {
             let entity = PanelEntity::from_view(panel.view());
-            let (kind, label, detail, key) = match &entity {
-                Some(entity) => (Some(entity.kind()), entity.label(cx), entity.detail(cx), Some(entity.key(cx))),
-                None => (None, panel.panel_name(cx).into(), SharedString::default(), None),
+            let (kind, label, detail) = match &entity {
+                Some(entity) => (Some(entity.kind()), entity.label(cx), entity.detail(cx)),
+                None => (None, panel.panel_name(cx).into(), SharedString::default()),
+            };
+            let session = match &entity {
+                Some(PanelEntity::Terminal(panel)) => {
+                    let session = panel.read(cx).session().read(cx);
+                    let (status, unread) = (session.status().status(), session.status().unread());
+                    Some(SessionRow {
+                        key: session.key(),
+                        icon: session.icon_source().svg().into(),
+                        tint: identity::tint(&session.spec),
+                        badge: badges::badge(status, unread),
+                        style: badges::title_style(status, unread),
+                    })
+                }
+                _ => None,
             };
             TabRow {
                 ix,
                 kind,
                 label,
                 detail: relative_detail(&detail, &folders),
-                attention: key.is_some_and(|key| attention.get(&key).is_some()),
+                session,
                 selected: Some(panel.panel_id(cx)) == active,
             }
         })
@@ -229,15 +251,17 @@ fn overflow_button(group: &TabGroupContext, count: usize) -> impl IntoElement {
 
 fn tab_row_element(row: &TabRow, cx: &App) -> AnyElement {
     let theme = cx.theme();
+    let style = row.session.as_ref().map(|session| session.style);
     h_flex()
         .w_full()
         .gap_2()
         .py_0p5()
-        .child(
-            Icon::new(kind_icon(row.kind))
-                .size_3p5()
-                .text_color(if row.attention { theme.warning } else { theme.muted_foreground }),
-        )
+        .child(match &row.session {
+            Some(session) => {
+                badges::icon_with_badge("menu", &session.key, &session.icon, session.tint, session.badge, cx).into_any_element()
+            }
+            None => Icon::new(kind_icon(row.kind)).size_3p5().text_color(theme.muted_foreground).into_any_element(),
+        })
         .child(
             v_flex()
                 .flex_1()
@@ -246,7 +270,9 @@ fn tab_row_element(row: &TabRow, cx: &App) -> AnyElement {
                     div()
                         .text_sm()
                         .truncate()
-                        .when(row.selected, |this| this.font_weight(FontWeight::SEMIBOLD).text_color(theme.primary))
+                        .when(row.selected || style.is_some_and(|style| style.semibold), |this| this.font_weight(FontWeight::SEMIBOLD))
+                        .when(row.selected, |this| this.text_color(theme.primary))
+                        .when(style.is_some_and(|style| style.dimmed) && !row.selected, |this| this.text_color(theme.muted_foreground))
                         .child(row.label.clone()),
                 )
                 .when(!row.detail.is_empty(), |this| {
@@ -259,8 +285,5 @@ fn tab_row_element(row: &TabRow, cx: &App) -> AnyElement {
                     )
                 }),
         )
-        .when(row.attention, |this| {
-            this.child(div().size(px(7.)).rounded_full().bg(theme.warning))
-        })
         .into_any_element()
 }
