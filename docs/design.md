@@ -2,7 +2,7 @@
 
 Date: 2026-10-30. Prototype: `prototypes/gpui-trial` on branch `gpui-trial` at `d3086e9`. The trial's results are in [GPUI trial results](../prototypes/gpui-trial/docs/results.md), and how this design was reached is in [GPUI design process](../prototypes/gpui-trial/docs/design-process.md).
 
-This is Scryne's plan. The owner's decisions are listed under Status and recorded in their own words in section 12. Everything else, including the scope of the phases after Phase 0, is a recommendation that the owner can change. Phase 0 is built (specs 001 and 002, branch `phase-0`); the owner's first Mac pull passed (2026-11-02). Next comes the work-ready path (section 10): spec 003 (projects lite), spec 004 (status on collapsed repository rows), spec 005 (diff in context, Phase 0b) and spec 006 (attention, Phase 1a); after that the owner uses Scryne at work and daily pain picks the order. Questions 11 and 12 are answered and wait to be folded in (11 with spec 006's review, 12 with Phase 1b); questions 16 and 17 are open, and the proposals that wait on the owner are listed at the end of section 13.
+This is Scryne's plan. The owner's decisions are listed under Status and recorded in their own words in section 12. Everything else, including the scope of the phases after Phase 0, is a recommendation that the owner can change. Phase 0 is built (specs 001 and 002, branch `phase-0`); the owner's first Mac pull passed (2026-11-02). Next comes the work-ready path (section 10): spec 003 (projects lite), spec 004 (status on collapsed repository rows), spec 005 (diff in context, Phase 0b) and spec 006 (attention, Phase 1a); after that the owner uses Scryne at work and daily pain picks the order. Question 11 is folded into spec 006, and question 12 is answered and waits to be folded in with Phase 1b; questions 16 and 17 are open, and the proposals that wait on the owner are listed at the end of section 13.
 
 ## Status
 
@@ -263,9 +263,9 @@ A sea of identical terminals is the problem the owner named. Two separate things
 
 | Kind | What it runs | Fields |
 | --- | --- | --- |
-| **Terminal** | just a shell | no `command` or `program`; optional `shell` |
+| **Terminal** | just a shell | no `command` or `program`; optional `shell`, `monitor`, `watch` |
 | **Agent** | a command typed into the shell, watched as an agent | `command`, `agent: true`, optional `shell`, `resume`, `resume_fallback`, `resume_latest`, `resume_pick`, `restore` |
-| **Program** | a script or program, typed into the shell (`command`) or replacing it (`program`) | `command` (optional `shell`) or `program`, optional `monitor`, `watch` |
+| **Program** | a script or program, typed into the shell (`command`) or replacing it (`program`) | `command` (optional `shell`, `monitor`) or `program`, optional `watch`; `monitor` with `program` is rejected, since it has no prompt |
 
 Every kind also takes `icon`, `label`, `color`, `area` and `shift_enter`.
 
@@ -764,7 +764,10 @@ The owner is "good with declarative json config". **Recommendation: JSONC now**,
     "pi":     { "command": "pi", "agent": true, "icon": "pi" },
     "tunnel": { "program": "~/bin/tunnel-bastion.sh", "icon": "tunnel", "label": "bastion",
                 "area": "bottom",
-                "watch": [ { "pattern": "[Pp]assword:", "state": "needs-auth" } ] }
+                "watch": [ { "pattern": "[Pp]assword:", "state": "needs-auth" },
+                           // The owner fills in the script's real lines for the Okta sign-in.
+                           { "pattern": "<line before the browser opens>", "state": "needs-auth",
+                             "until": "<line once signed in>" } ] }
   },
   "terminal": { "shift_enter": "\u001b\r", "shell_integration": true },
   "markdown": { "comment_labels": ["Decision", "Question", "TODO", "Note"] },
@@ -879,8 +882,9 @@ Projects lite lets any folder or file be in any number of projects, nested or no
 | Stop focus from clearing needs-*; 1 s focus-to-read timer | `src/panels/terminal/mod.rs` |
 | Tab indicator helper | new `src/workspace/badges.rs`; `skin.rs`; `panels/terminal/mod.rs` |
 | Title-bar counts; Next attention in the new order | `src/workspace/chrome.rs`; `src/workspace/mod.rs` |
-| A session is an agent from an agent-profile spawn or its first 7501 report until it returns to the shell (section 2); the quit prompt, Close folder's warning and where a new agent's tab opens (section 6, New panels) use this test; the quit prompt shows status; relaunch gives a report-only agent the banner of the profile with the same glyph (section 3) | `src/sessions/terminal.rs`; `src/sessions/restore.rs`; `src/workspace/quit.rs` |
+| A session is an agent from an agent-profile spawn or its first 7501 report until it returns to the shell (section 2); the quit prompt, the Projects panel's agents-first session order and where a new agent's tab opens (section 6, New panels) use this test; the quit prompt shows status; relaunch gives a report-only agent the banner of the profile with the same glyph (section 3) | `src/sessions/terminal.rs`; `src/sessions/restore.rs`; `src/workspace/quit.rs` |
 | Icon from OSC 7501 `app=` when the profile gives none; the 7501 `title` joins the label chain (section 3) after the OSC 0/2 title and before the profile label | `src/sessions/osc.rs`; `src/sessions/terminal.rs` |
+| `monitor`: a typed command's end gives `done` or `error` when unfocused; a watch rule's `until`; `WatchRule` gains `until` and a checked `state`, and `monitor` with `program` is rejected (spec 006 R2.7, R2.8) | `src/config.rs`; `src/sessions/terminal.rs` |
 
 **Acceptance:**
 
@@ -891,6 +895,7 @@ Projects lite lets any folder or file be in any number of projects, nested or no
 - [ ] **Shell return.** On Linux, quit Claude: the session goes back to `unknown`, not `exited`, through OSC 3008; after `cd`, a new session from it starts in the live cwd.
 - [ ] **Owner's agents.** pi and Antigravity reach `idle` through OSC 7501 with no setup, as the owner reports they should.
 - [ ] **Tunnel pattern.** `Password:` shows `needs-auth (pattern)` until Enter is typed.
+- [ ] **Monitor and `until`.** A monitored command ending unfocused with exit 1 gives `error`; the Okta rule's status clears on its `until` line.
 - [ ] **Typed by hand.** `claude` typed into a plain terminal shows Claude's icon and `idle` within 2 s; after `/exit` it shows the terminal icon and leaves the quit prompt.
 
 ### Phase 1b: projects, the Projects panel and the Inbox (6–7 days; two specs)
