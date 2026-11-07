@@ -834,11 +834,6 @@ impl Workspace {
         attention::Counts::of(self.session_entries(cx).into_iter().map(|(_, entry)| entry))
     }
 
-    /// The sessions among [`Self::session_entries`] that need the owner.
-    pub fn reachable_attention(&self, cx: &App) -> Vec<(SharedString, AttentionEntry)> {
-        self.session_entries(cx).into_iter().filter(|(_, entry)| entry.is_attention()).collect()
-    }
-
     fn shown_session_ids(&self, cx: &App) -> BTreeSet<u64> {
         self.panels(cx)
             .into_iter()

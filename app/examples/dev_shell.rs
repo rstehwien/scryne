@@ -152,7 +152,7 @@ fn main() -> anyhow::Result<()> {
             ws.is_dock_open(DockPlacement::Bottom, cx),
             tunnel.as_ref().is_some_and(|p| p.selected && p.visible),
             ws.focused_panel(window, cx).map(|p| p.label),
-            ws.reachable_attention(cx).len(),
+            ws.session_entries(cx).iter().filter(|(_, entry)| entry.is_attention()).count(),
         )
     })?;
     checks.check(&format!("next attention opens Utilities, selects and focuses tunnel {state:?}"), state.0 && state.1 && state.2.as_deref() == Some("tunnel"));
@@ -394,7 +394,7 @@ fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspac
     let key = new.key.clone();
     h.update(w, |_, cx| session.read(cx).write(b"printf '\\033]7501;state=blocked\\033\\\\'; sleep 4\n"))?;
     h.settle(w, Duration::from_millis(300));
-    let reachable = h.update(w, |_, cx| ws.read(cx).reachable_attention(cx).iter().any(|(k, _)| *k == key))?;
+    let reachable = h.update(w, |_, cx| ws.read(cx).session_entries(cx).iter().any(|(k, entry)| *k == key && entry.needs_owner()))?;
     checks.check(&format!("a detached session that needs the owner is counted ({reachable})"), reachable);
     h.key(w, "ctrl-shift-a")?;
     h.settle(w, Duration::from_millis(300));

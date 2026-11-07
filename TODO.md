@@ -187,10 +187,12 @@ written when its turn comes, against the code as it stands.
   done); the owner has looked at it, and has not yet used it on real work.
   Follow-up: the Side by side columns are too wide (gpui-kit halves the
   wider of the longest line and the panel).
-- [ ] **Spec 006, attention** (Phase 1a, about 2 days). Written, not yet
-  reviewed; question 11 is answered (accepted), so the review folds it in.
-  Prompt: `Use the human-gated-spec-driven-ai-development skill to
-  review-spec 006-attention-spec.md`.
+- [ ] **Spec 006, attention** (Phase 1a, about 2 days). Built and
+  reviewed (`specs/006-attention-final-review.md`); open until the owner has
+  run the checks in `scripts/linux-check.sh` ("Agent status") and
+  `mac-check.sh`: `claude` typed by hand, a permission request, Codex, pi and
+  Antigravity, the tunnel's `Password:`. Then tick Phase 1a's acceptance in
+  `docs/design.md`.
 - [ ] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Spec
   ready to plan (2026-11-04, questions 01 folded): a Changed only toggle in
   the Projects panel, a Diff-only view for deleted files, and Next and

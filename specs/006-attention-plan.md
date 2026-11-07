@@ -144,3 +144,28 @@ Goal: the badge, tooltip and title-bar counts show each session's status and unr
 - `scripts/linux-check.sh` and `mac-check.sh` list the owner checks (on the Mac, with the note that only 7501 `clear` returns a session to its shell until Phase 1e).
 - README gains an "Agent status" section.
 
+
+## Phase 05 - Improvement pass
+
+Goal: the review's critical finding and cleanup items are fixed (`006-attention-final-review.md`: C1, D1, D2, D3, D4's `TODO.md` entry).
+
+### Tasks
+- [x] C1: failing tests first (a non-UTF-8 3008 `cwd` and a percent-encoded non-UTF-8 OSC 7 path give no event); then `Scanner` drops them.
+- [x] D1: `WatchHit::Match` loses its unused line; the watcher tests assert rules.
+- [x] D2: remove `Model::is_focused`, `AttentionEntry.source`, `identity::icon` and `Workspace::reachable_attention`; `dev_shell` and the tests use what stays.
+- [x] D3: failing test first (a revision of the model's app and title changes only when they do); `TerminalSession::shown` compares the revision instead of cloning strings.
+- [x] D4 (half): `TODO.md`'s spec 006 entry says it is built; the `docs/design.md` Phase 1a boxes wait for the owner's checks and stay.
+
+### Acceptance criteria
+- `cargo test --lib`, clippy and the full trial pass, the same in both runs; the trial's expected failures are unchanged.
+
+### Out of scope
+- T1 to T5 of the final review, which have owners.
+
+### Risks / blockers
+- None.
+
+### Implementation evidence
+- Status: implemented, awaiting the owner's review. Evidence per item is in `006-attention-phase-05-review.md`.
+- Red/green: `a_directory_that_is_not_utf8_is_ignored` and `the_identity_revision_changes_only_with_the_app_or_the_title` failed first, then passed. D1 and D2 are removals covered by the existing tests.
+- `cargo test --lib`: 268 passed. `cargo build`: no warnings. Clippy: no change from before the spec. Trial: 125 of 128, identical across both runs, the three failures the expected ones; it ran before one clippy-driven `if` restructure in `osc.rs`.

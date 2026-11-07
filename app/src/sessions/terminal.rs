@@ -483,9 +483,9 @@ impl TerminalSession {
     }
 
     /// What the indicators and the layout show of the status model.
-    fn shown(&self) -> (status::Status, status::Source, bool, bool, Option<String>, Option<String>) {
+    fn shown(&self) -> (status::Status, status::Source, bool, bool, u64) {
         let m = &self.status;
-        (m.status(), m.source(), m.unread(), m.is_agent(), m.app().map(str::to_string), m.title().map(str::to_string))
+        (m.status(), m.source(), m.unread(), m.is_agent(), m.identity_revision())
     }
 
     /// Run `change` on the status model; when what is shown of it changed,
@@ -740,23 +740,20 @@ impl Dimensions for GridSize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WatchHit {
     /// The rule's pattern matched this line.
-    Match { rule: usize, line: String },
+    Match { rule: usize },
     /// The rule's `until` pattern matched.
     Until { rule: usize },
 }
 
-/// Queue a hit, so that a flood of lines cannot grow the queue: a match
-/// takes the place of the one before it from the same rule, and a repeated
-/// `until` adds nothing. Returns whether the queue was empty, when the
+/// Queue a hit, so that a flood of lines cannot grow the queue: a repeated
+/// match or `until` from the same rule adds nothing. Returns whether the queue was empty, when the
 /// session needs waking.
 fn push_hit(queue: &mut Vec<WatchHit>, hit: WatchHit) -> bool {
     let was_empty = queue.is_empty();
-    let merged = match (queue.last_mut(), &hit) {
-        (Some(WatchHit::Match { rule, line }), WatchHit::Match { rule: new, line: text }) if rule == new => {
-            line.clone_from(text);
-            true
+    let merged = match (queue.last(), &hit) {
+        (Some(WatchHit::Match { rule }), WatchHit::Match { rule: new }) | (Some(WatchHit::Until { rule }), WatchHit::Until { rule: new }) => {
+            rule == new
         }
-        (Some(WatchHit::Until { rule }), WatchHit::Until { rule: new }) => rule == new,
         _ => false,
     };
     if !merged && queue.len() < MAX_QUEUED_OSC {
@@ -1055,7 +1052,7 @@ impl LineWatcher {
             && let Some(rule) = self.patterns.matches(&text).iter().next()
         {
             self.fired = true;
-            hits.push(WatchHit::Match { rule, line: text.trim().to_string() });
+            hits.push(WatchHit::Match { rule });
         }
         if !self.until_fired
             && let Some(ix) = self.untils.matches(&text).iter().next()
@@ -1306,12 +1303,12 @@ mod tests {
             out
         }
 
-        /// The lines of the matches raised so far.
-        fn take(&self) -> Vec<String> {
+        /// The rules of the matches raised so far.
+        fn take(&self) -> Vec<usize> {
             self.hits()
                 .into_iter()
                 .filter_map(|hit| match hit {
-                    WatchHit::Match { line, .. } => Some(line),
+                    WatchHit::Match { rule } => Some(rule),
                     WatchHit::Until { .. } => None,
                 })
                 .collect()
@@ -1326,7 +1323,7 @@ mod tests {
     fn complete_lines_match() {
         let mut p = Probe::new(&["NEEDS_INPUT"]);
         p.watcher.feed(b"hello\r\nagent NEEDS_INPUT now\r\nbye\n");
-        assert_eq!(p.take(), vec!["agent NEEDS_INPUT now"]);
+        assert_eq!(p.take(), vec![0]);
     }
 
     #[test]
@@ -1337,7 +1334,7 @@ mod tests {
         assert!(p.take().is_empty());
         p.watcher.feed(b"word: ");
         p.watcher.idle();
-        assert_eq!(p.take(), vec!["user@host's password:"]);
+        assert_eq!(p.take(), vec![0]);
         // Further pauses and the eventual newline do not raise it again.
         p.watcher.idle();
         p.watcher.feed(b"\x1b[0m");
@@ -1347,7 +1344,7 @@ mod tests {
         // The next line can raise again.
         p.watcher.feed(b"Password: ");
         p.watcher.idle();
-        assert_eq!(p.take(), vec!["Password:"]);
+        assert_eq!(p.take(), vec![0]);
     }
 
     #[test]
@@ -1363,7 +1360,7 @@ mod tests {
         assert!(p.take().is_empty(), "the shell's echo does not raise");
         // Program output on the next line does.
         p.watcher.feed(b"Password:\r\n");
-        assert_eq!(p.take(), vec!["Password:"]);
+        assert_eq!(p.take(), vec![0]);
     }
 
     #[test]
@@ -1373,7 +1370,7 @@ mod tests {
             p.watcher.feed(format!("NEEDS_INPUT {i}\n").as_bytes());
         }
         assert_eq!(p.rx.len(), 1, "one queued event however many matches");
-        assert_eq!(p.take(), vec!["NEEDS_INPUT 9999"], "the latest match wins");
+        assert_eq!(p.take(), vec![0], "one hit however many matches");
     }
 
     #[test]
@@ -1381,9 +1378,9 @@ mod tests {
         let mut p = Probe::new(&["^ready$"]);
         // `tput sgr0` emits ESC ( B; a charset designation must not leave a `B`.
         p.watcher.feed(b"\x1b(Bready\x1b(B\x1b[m\n");
-        assert_eq!(p.take(), vec!["ready"]);
+        assert_eq!(p.take(), vec![0]);
         p.watcher.feed(b"\x1b)0\x1b#8ready\x1b%G\n");
-        assert_eq!(p.take(), vec!["ready"]);
+        assert_eq!(p.take(), vec![0]);
     }
 
     #[test]
@@ -1392,7 +1389,7 @@ mod tests {
         p.watcher.feed(b"50%\r");
         p.watcher.idle();
         p.watcher.feed(b"done\n");
-        assert_eq!(p.take(), vec!["done"]);
+        assert_eq!(p.take(), vec![0]);
     }
 
     #[test]
@@ -1486,7 +1483,7 @@ mod tests {
         assert_eq!(
             p.hits(),
             [
-                WatchHit::Match { rule: 1, line: "Password:".into() },
+                WatchHit::Match { rule: 1 },
                 WatchHit::Until { rule: 1 },
                 WatchHit::Until { rule: 2 },
             ],

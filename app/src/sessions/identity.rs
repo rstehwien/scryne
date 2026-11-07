@@ -64,14 +64,8 @@ pub fn icon_source(value: &str) -> IconSource {
     IconSource::Glyph("terminal")
 }
 
-/// A session's icon: its own setting, else its profile's, else the
-/// terminal glyph.
-pub fn icon(spec: &ShellSpec) -> IconSource {
-    icon_for(spec, None)
-}
-
-/// [`icon`], with the glyph of the agent that reported itself (OSC 7501
-/// `app`) before the terminal glyph.
+/// A session's icon: its own setting, else its profile's, else the glyph of
+/// the agent that reported itself (OSC 7501 `app`), else the terminal's.
 pub fn icon_for(spec: &ShellSpec, app: Option<&str>) -> IconSource {
     let profile = spec.profile.as_ref().and_then(|p| p.profile.icon.as_deref());
     match spec.icon.as_deref().or(profile) {
@@ -266,10 +260,10 @@ mod tests {
     #[test]
     fn the_icon_is_the_sessions_then_the_profiles_then_the_terminal() {
         let profile = Profile { icon: Some("claude".into()), ..Default::default() };
-        assert_eq!(icon(&spec("", Some(profile.clone()))), IconSource::Glyph("claude"));
+        assert_eq!(icon_for(&spec("", Some(profile.clone())), None), IconSource::Glyph("claude"));
         let own = ShellSpec { icon: Some("codex".into()), ..spec("", Some(profile)) };
-        assert_eq!(icon(&own), IconSource::Glyph("codex"));
-        assert_eq!(icon(&spec("", None)), IconSource::Glyph("terminal"));
+        assert_eq!(icon_for(&own, None), IconSource::Glyph("codex"));
+        assert_eq!(icon_for(&spec("", None), None), IconSource::Glyph("terminal"));
         assert_eq!(profile_icon(&Profile { icon: Some("server".into()), ..Default::default() }), IconSource::Glyph("server"));
         assert_eq!(profile_icon(&Profile::default()), IconSource::Glyph("terminal"));
         assert_eq!(icon_source("nonsense"), IconSource::Glyph("terminal"));

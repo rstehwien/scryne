@@ -201,12 +201,11 @@ impl Scanner {
                 out.push(Event::CommandStart { id });
             }
             let local = host.as_deref().is_none_or(|host| std::str::from_utf8(host).is_ok_and(|host| self.is_local(host)));
-            if let (true, Some(cwd)) = (local, cwd) {
-                let path = crate::platform::path_from_bytes(&cwd);
-                if path.is_absolute() {
-                    self.cwd_from_3008 = true;
-                    out.push(Event::Cwd(path));
-                }
+            if let (true, Some(cwd)) = (local, cwd)
+                && let Some(path) = directory(&cwd)
+            {
+                self.cwd_from_3008 = true;
+                out.push(Event::Cwd(path));
             }
         } else if let Some(id) = end {
             let id = String::from_utf8_lossy(&id).into_owned();
@@ -228,7 +227,7 @@ impl Scanner {
         if path.is_empty() || !std::str::from_utf8(host).is_ok_and(|host| self.is_local(host)) {
             return;
         }
-        out.push(Event::Cwd(crate::platform::path_from_bytes(&percent_decode(path))));
+        out.extend(directory(&percent_decode(path)).map(Event::Cwd));
     }
 
     /// Whether `host` names this machine.
@@ -239,6 +238,13 @@ impl Scanner {
             || host.eq_ignore_ascii_case(&self.host)
             || first(host) == first(&self.host)
     }
+}
+
+/// An absolute directory from bytes. One that is not UTF-8 is dropped: the
+/// layout keeps the directory as JSON text, which cannot hold it.
+fn directory(bytes: &[u8]) -> Option<PathBuf> {
+    let path = PathBuf::from(std::str::from_utf8(bytes).ok()?);
+    path.is_absolute().then_some(path)
 }
 
 fn parse_report(text: &str) -> Option<Report> {
@@ -602,6 +608,17 @@ mod tests {
         // After a 3008 cwd, OSC 7 is ignored.
         let events = scan(&[b"\x1b]3008;start=s;type=shell;cwd=/a\x1b\\\x1b]7;file://here/b\x07\x1b]3008;start=c;type=command;cwd=/c\x1b\\"]);
         assert_eq!(cwds(events), ["/a", "/c"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn a_directory_that_is_not_utf8_is_ignored() {
+        // The layout is JSON, which cannot hold it.
+        assert_eq!(cwds(scan(&[b"\x1b]3008;start=c;type=command;cwd=/tmp/caf\xe9\x1b\\"])), Vec::<PathBuf>::new());
+        assert_eq!(cwds(scan(&[b"\x1b]3008;start=c;type=command;cwd=/tmp/caf\\xe9\x1b\\"])), Vec::<PathBuf>::new(), "escaped");
+        assert_eq!(cwds(scan(&[b"\x1b]7;file://here/tmp/caf%E9\x07"])), Vec::<PathBuf>::new());
+        // It does not shut out the next, valid one.
+        let events = scan(&[b"\x1b]7;file://here/tmp/caf%E9\x07\x1b]7;file://here/tmp/cafe%CC%81\x07"]);
+        assert_eq!(cwds(events), [PathBuf::from("/tmp/cafe\u{301}")]);
     }
 
     #[test]

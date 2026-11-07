@@ -175,6 +175,8 @@ pub struct Model {
     agent: bool,
     app: Option<String>,
     title: Option<String>,
+    /// Counts the changes of `app` and `title`.
+    identity_rev: u64,
     last_report: Option<Instant>,
     held: Option<Held>,
     /// The owner typed since the last 7501 `idle`.
@@ -208,6 +210,7 @@ impl Model {
             agent: setup.agent,
             app: None,
             title: None,
+            identity_rev: 0,
             last_report: None,
             held: None,
             typed_since_idle: false,
@@ -232,9 +235,10 @@ impl Model {
         self.source
     }
 
-    /// Whether the session has keyboard focus in the active window.
-    pub fn is_focused(&self) -> bool {
-        self.focused
+    /// A number that changes whenever `app` or `title` does, so that a caller
+    /// can tell without comparing the strings.
+    pub fn identity_revision(&self) -> u64 {
+        self.identity_rev
     }
 
     /// When the status was entered.
@@ -335,11 +339,13 @@ impl Model {
             ReportState::Error => Record::Error,
             ReportState::Blocked(kind) => Record::Blocked(kind),
         };
-        if let Some(app) = &report.app {
-            self.app = Some(app.clone());
+        if report.app.is_some() && report.app != self.app {
+            self.app.clone_from(&report.app);
+            self.identity_rev += 1;
         }
-        if let Some(title) = &report.title {
-            self.title = Some(title.clone());
+        if report.title.is_some() && report.title != self.title {
+            self.title.clone_from(&report.title);
+            self.identity_rev += 1;
         }
         if !self.records.contains_key(&report.id) && self.records.len() >= MAX_RECORDS {
             let least = self.records.iter().min_by_key(|(_, (record, seq))| (record.urgency(), *seq)).map(|(id, _)| id.clone());
@@ -470,8 +476,9 @@ impl Model {
         self.agent_command = None;
         self.awaiting_command = false;
         self.held = None;
-        self.app = None;
-        self.title = None;
+        if self.app.take().is_some() | self.title.take().is_some() {
+            self.identity_rev += 1;
+        }
         self.last_report = None;
         self.typed_since_idle = false;
         self.unread = false;
@@ -751,6 +758,28 @@ mod tests {
         t.report_id(ASK, "blocked");
         assert_eq!(t.m.records.len(), MAX_RECORDS);
         assert_eq!(t.status(), Status::NeedsInput);
+    }
+
+    #[test]
+    fn the_identity_revision_changes_only_with_the_app_or_the_title() {
+        let mut t = T::new();
+        let start = t.m.identity_revision();
+        t.report(WORKING).report(DONE);
+        assert_eq!(t.m.identity_revision(), start, "reports that name nothing");
+        let named = Report { app: Some("claude".into()), title: Some("A".into()), ..rep(IDLE, "") };
+        t.m.report(&named, t.now);
+        let after_name = t.m.identity_revision();
+        assert_ne!(after_name, start);
+        t.m.report(&named, t.now);
+        assert_eq!(t.m.identity_revision(), after_name, "the same app and title again");
+        t.m.report(&Report { title: Some("B".into()), ..named.clone() }, t.now);
+        let after_title = t.m.identity_revision();
+        assert_ne!(after_title, after_name);
+        t.report(CLEAR);
+        assert_ne!(t.m.identity_revision(), after_title, "returning to the shell drops them");
+        let back = t.m.identity_revision();
+        t.report(CLEAR);
+        assert_eq!(t.m.identity_revision(), back, "nothing left to drop");
     }
 
     #[test]

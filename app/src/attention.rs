@@ -9,7 +9,7 @@ use gpui_kit::{App, AppContext as _, Entity, Global};
 
 use crate::sessions::{
     TerminalSession,
-    status::{Model, Source, Status},
+    status::{Model, Status},
 };
 
 /// A session's status and unread mark, as the indicators and Next attention
@@ -17,7 +17,6 @@ use crate::sessions::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttentionEntry {
     pub status: Status,
-    pub source: Source,
     pub unread: bool,
     /// When the status was entered.
     pub since: Instant,
@@ -25,7 +24,7 @@ pub struct AttentionEntry {
 
 impl AttentionEntry {
     pub fn of(model: &Model) -> Self {
-        Self { status: model.status(), source: model.source(), unread: model.unread(), since: model.since() }
+        Self { status: model.status(), unread: model.unread(), since: model.since() }
     }
 
     /// Whether the session needs the owner: it waits for something, it
@@ -118,11 +117,11 @@ impl Attention {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttentionEntry, Counts, Instant, Source, Status, next};
+    use super::{AttentionEntry, Counts, Instant, Status, next};
     use std::time::Duration;
 
     fn entry(status: Status, unread: bool, at: Instant, secs: u64) -> AttentionEntry {
-        AttentionEntry { status, source: Source::Report, unread, since: at + Duration::from_secs(secs) }
+        AttentionEntry { status, unread, since: at + Duration::from_secs(secs) }
     }
 
     #[test]

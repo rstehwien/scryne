@@ -38,20 +38,25 @@
 - Reports, titles and directories come from raw output and can be forged (R1.8 settles that nothing acts on them); the directory is the one forged value that is restored and used (debt 2).
 
 ## Critical issues
-- [ ] C1. A non-UTF-8 live directory panics the layout save. `ShellSpec::to_layout` builds its JSON with `json!`, which unwraps serialization, and `Path` refuses non-UTF-8. `live_cwd` comes from OSC 3008 or 7 bytes through `path_from_bytes`, so the path can be non-UTF-8. Example: in a login shell, `mkdir $'/tmp/caf\xe9' && cd $'/tmp/caf\xe9'`; the next layout save (the debounced one, or quit) panics, and every later save would. Confirmed by a throwaway test that panicked with `path contains invalid UTF-8 characters`. Fix: accept only UTF-8 directories in `Scanner` (drop the event otherwise), and add a test that a non-UTF-8 `cwd` is ignored.
+- [x] C1. Fixed in phase 05 (C1 row of `006-attention-phase-05-review.md`). Was: A non-UTF-8 live directory panics the layout save. `ShellSpec::to_layout` builds its JSON with `json!`, which unwraps serialization, and `Path` refuses non-UTF-8. `live_cwd` comes from OSC 3008 or 7 bytes through `path_from_bytes`, so the path can be non-UTF-8. Example: in a login shell, `mkdir $'/tmp/caf\xe9' && cd $'/tmp/caf\xe9'`; the next layout save (the debounced one, or quit) panics, and every later save would. Confirmed by a throwaway test that panicked with `path contains invalid UTF-8 characters`. Fix: accept only UTF-8 directories in `Scanner` (drop the event otherwise), and add a test that a non-UTF-8 `cwd` is ignored.
 
 ## Important improvements
 - None.
 
 ## Cleanup opportunities
-- [ ] D1. `WatchHit::Match` still carries the matched line, which only tests read; the session ignores it (`handle_hit`). Drop the field and its `trim`/allocation per match, or show it in the tooltip.
-- [ ] D2. Dead or test-only code: `Model::is_focused` (added while debugging), `AttentionEntry.source`, `identity::icon` (the product uses `icon_for`), and `Workspace::reachable_attention` (only `dev_shell` calls it).
-- [ ] D3. `TerminalSession::shown()` clones `app` and `title` twice per event batch, which includes every output wakeup; compare without cloning, or only when a report or status event is in the batch.
-- [ ] D4. Docs say spec 006 is unwritten: `TODO.md` ("Written, not yet reviewed") and the unchecked Phase 1a acceptance boxes in `docs/design.md`. Update them when the owner has run the checks.
+- [x] D1. Fixed in phase 05 (D1 row). Was: `WatchHit::Match` still carries the matched line, which only tests read; the session ignores it (`handle_hit`). Drop the field and its `trim`/allocation per match, or show it in the tooltip.
+- [x] D2. Fixed in phase 05 (D2 row). Was: Dead or test-only code: `Model::is_focused` (added while debugging), `AttentionEntry.source`, `identity::icon` (the product uses `icon_for`), and `Workspace::reachable_attention` (only `dev_shell` calls it).
+- [x] D3. Fixed in phase 05 (D3 row). Was: `TerminalSession::shown()` clones `app` and `title` twice per event batch, which includes every output wakeup; compare without cloning, or only when a report or status event is in the batch.
+- [-] D4. `TODO.md` fixed in phase 05 (D4 row); the `docs/design.md` boxes are deferred, owner: after the owner has run the checks. Was: docs say spec 006 is unwritten: `TODO.md` ("Written, not yet reviewed") and the unchecked Phase 1a acceptance boxes in `docs/design.md`. Update them when the owner has run the checks.
 
 ## Technical debt register
-- [ ] T1. `terminal.rs` at 1,566 lines. Owner: the next spec that touches sessions; split `LineWatcher` and `OscTee` into `sessions/watch.rs` and the registry into its own file.
-- [ ] T2. The OSC and watch queues keep the first 1,024 events and drop the newest. Dropping a `CommandEnd` or `clear` would leave an agent's status stale. Not reachable by a normal agent; a flood of reports could do it. Owner: Phase 1e, when command boundaries become the readiness signal.
-- [ ] T3. A restored session's directory, title and agent state come from forged-able output (R1.8 covers the display, not this). The `{cwd}` is shell-quoted, so no injection; a hostile `cat` can still choose where a relaunch starts. Owner: decide with Phase 1e's shell integration.
-- [ ] T4. `dev_terminal` and `dev_shell` lost their checks on prompt-line raising, raise counts and attention detail when the store went. The unit tests cover `LineWatcher` and `OscTee`. Owner: none, unless those examples are kept.
-- [ ] T5. A panel rebuilt by a layout load tells its session it lost focus (`on_release`) and learns of regaining it only on the next focus event, so unread can be set under a focused rebuilt panel until then. Not seen in a run. Owner: Phase 1e's focus reports.
+- [-] T1. Deferred, owner: the next spec that touches sessions. Was: `terminal.rs` at 1,566 lines. Owner: the next spec that touches sessions; split `LineWatcher` and `OscTee` into `sessions/watch.rs` and the registry into its own file.
+- [-] T2. Deferred; owner as stated. Was: The OSC and watch queues keep the first 1,024 events and drop the newest. Dropping a `CommandEnd` or `clear` would leave an agent's status stale. Not reachable by a normal agent; a flood of reports could do it. Owner: Phase 1e, when command boundaries become the readiness signal.
+- [-] T3. Deferred; owner as stated. Was: A restored session's directory, title and agent state come from forged-able output (R1.8 covers the display, not this). The `{cwd}` is shell-quoted, so no injection; a hostile `cat` can still choose where a relaunch starts. Owner: decide with Phase 1e's shell integration.
+- [-] T4. Deferred; owner as stated. Was: `dev_terminal` and `dev_shell` lost their checks on prompt-line raising, raise counts and attention detail when the store went. The unit tests cover `LineWatcher` and `OscTee`. Owner: none, unless those examples are kept.
+- [-] T5. Deferred; owner as stated. Was: A panel rebuilt by a layout load tells its session it lost focus (`on_release`) and learns of regaining it only on the next focus event, so unread can be set under a focused rebuilt panel until then. Not seen in a run. Owner: Phase 1e's focus reports.
+
+## Resolution
+- Phase 05 (`006-attention-plan.md`, `006-attention-phase-05-review.md`) fixed C1 and D1 to D3 and the `TODO.md` half of D4. Commit: the one after `34e948f`, "Fix spec 006's final review findings".
+- Deferred with owners: the `docs/design.md` boxes (D4) and T1 to T5.
+- After the phase: `cargo test --lib` 268 passed; trial 125 of 128, the three expected failures; clippy unchanged from before the spec.
