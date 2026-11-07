@@ -23,6 +23,8 @@ The headless trial (below) checks:
 - saving and restoring the layout (in-process rebuild and simulated restart);
 - whether live terminal sessions and unsaved documents survive all of the above;
 - a lazy, virtualized explorer over a 200-repository fixture;
+- repository rows: branch, counts, operation and dot, kept current by Git
+  commands, sweeps and `discovery` settings;
 - Markdown Source / Preview / Diff modes on one file panel, with byte-exact saves;
 - pastes, an output flood, and resize redraw.
 
@@ -187,7 +189,7 @@ cargo run --features trial --bin trial
 
 The trial runs the real views headlessly: GPUI's test platform with a real text
 system and wgpu's headless renderer, so no window appears and the screenshots
-show real fonts and GPU output. It generates `trial-output/fixture`, runs 102
+show real fonts and GPU output. It generates `trial-output/fixture`, runs 112
 checks twice, and writes the following to `trial-output/`:
 
 - `results.json`, plus `results-run1.json` and `results-run2.json`;

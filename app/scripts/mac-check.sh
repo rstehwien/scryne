@@ -94,6 +94,13 @@ cat <<'CHECKLIST'
     native picker and add to that project; Rename edits the name in the row;
     Remove project is greyed out while one of its sessions runs. Cmd+K, Add
     folder… adds to the focused session's project.
+[ ] Repository status (spec 004), with a project holding the fixture
+    from make-fixture: collapsed, repo-001 shows main, ~2 ?1 (amber, grey)
+    and an amber dot at the row's right; sandbox shows nothing; work/
+    shows a dot and no counts. Hovering ~2 ?1 shows "2 unstaged, 1
+    untracked". Narrowing the panel shortens the branch first, then the
+    counts go, then the name shortens. `git add README.md` in repo-001
+    shows +1 ~1 ?1 within 5 s.
 [ ] After quitting, layout.json and workspace.json (version 2, with the
     projects) are in the state directory:
     `ls ~/Library/Application\ Support/scryne/`.

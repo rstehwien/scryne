@@ -109,6 +109,25 @@ Projects (spec 003)
 [ ] A .png, .jpg or .svg opens in an image tab: shown whole, scaled down
     to fit and never up, with its type and size below it.
 
+Repository status (spec 004), with a project holding a folder of Git
+repositories (the fixture from make-fixture works)
+[ ] Collapsed, a repository with changes shows its branch, then ↑ and the
+    counts (+ green, ~ amber, ? grey), any operation in red, and the dot,
+    in that order at the row's right. A clean repository shows nothing.
+[ ] Hovering the counts shows them in words, such as "2 unstaged, 1
+    untracked"; for a clone that is ahead, "1 ahead of origin/main".
+[ ] Narrow the panel slowly: the branch shortens first, then the counts
+    go, and the name shortens last. Nothing overlaps or jumps back.
+[ ] A collapsed folder that is not a repository, such as work/ in the
+    fixture, shows the dot of the strongest repository below it and no
+    counts; expanding it moves the dot to the rows below.
+[ ] `git add` and `git commit` in a terminal show on the row within 5 s.
+[ ] Make 200 repositories:
+      mkdir -p /tmp/many && for i in $(seq -w 1 200); do git init -q /tmp/many/r$i; touch /tmp/many/r$i/new; done
+    Add /tmp/many to a project, expand it and scroll to the middle: the
+    rows on screen fill first. Scrolling and the arrow keys stay smooth
+    while the rest fill, and again after Refresh. rm -rf /tmp/many after.
+
 The desktop
 [ ] Start Scryne from Activities (type Scryne): the window opens, and the
     dock shows it as Scryne, not as an unknown app. In a new terminal there,

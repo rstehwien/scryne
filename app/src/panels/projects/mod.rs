@@ -19,7 +19,8 @@
 //!
 //! Every repository under a project's folders is tracked, listed or not: a
 //! bounded search ([`discover`]) finds them when a folder joins and on
-//! every full sweep. Each tracked repository gets a bounded `git status` in
+//! every full sweep, and a listing notices those directly inside a listed
+//! directory, such as submodules, which the search does not enter. Each tracked repository gets a bounded `git status` in
 //! the background ([`git`]) for subtle name colors and its row's values. A
 //! listed repository's status re-runs (debounced) when a file in it is
 //! written and when its watched `index` or `HEAD` changes; any tracked
@@ -31,6 +32,7 @@
 mod discover;
 mod git;
 pub mod model;
+mod row;
 mod watch;
 
 use std::{
@@ -55,11 +57,12 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::Deserialize;
 
-pub use self::git::{Ahead, Dot, Operation, RepoSummary};
+pub use self::git::{Ahead, Count, Dot, Operation, RepoSummary};
 use self::{
     discover::Discovered,
     git::GitState,
     model::{PlaceId, PlaceSpec, PlaceholderKind, Row, RowKey, SavedPlace, TreeModel},
+    row::Widths,
     watch::{Changes, DirWatcher},
 };
 use super::{EXPLORER_PANEL, PanelKind, ScrynePanel};
@@ -84,6 +87,13 @@ const ROW_INSET: Pixels = px(4.);
 /// Left padding inside the row highlight, before indentation.
 const ROW_PAD_LEFT: Pixels = px(3.);
 const CHEVRON_WIDTH: Pixels = px(16.);
+const ICON_SIZE: Pixels = px(15.);
+/// Space between a row's parts.
+const GAP: Pixels = px(4.);
+const NAME_TEXT: Pixels = px(13.);
+/// A repository row's branch, counts, operation and `slow`.
+const BADGE_TEXT: Pixels = px(11.);
+const DOT_SIZE: Pixels = px(6.);
 /// How long watcher events are gathered before re-listing.
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(60);
 /// How often the tracked repositories' Git directories are polled (spec R2.2).
@@ -114,6 +124,32 @@ gpui_kit::actions!(
         Refresh,
     ]
 );
+
+/// What a directory row shows after its name (spec R3): a repository's
+/// branch, `↑` and counts, operation, `slow` and dot; any other
+/// directory's dot. Empty for a repository with nothing to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowBadges {
+    pub branch: Option<String>,
+    pub counts: Vec<(Count, String)>,
+    /// The counts in words, for their tooltip.
+    pub words: String,
+    pub operation: Option<Operation>,
+    pub slow: bool,
+    pub dot: Option<Dot>,
+}
+
+/// What a directory row drew after its name in the last frame (for the
+/// trial): the branch and whether it was shortened, the `↑` and counts
+/// (none when the row was too narrow), the operation's label and colour,
+/// and the dot's colour.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DrawnRow {
+    pub branch: Option<(String, bool)>,
+    pub counts: Vec<String>,
+    pub operation: Option<(&'static str, Hsla)>,
+    pub dot: Option<Hsla>,
+}
 
 /// Add folders (or files) to a project through the native picker.
 #[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -184,6 +220,9 @@ pub struct ProjectsPanel {
     pending_reveal: Option<(PlaceId, PathBuf)>,
     /// Rows the virtual list rendered in its last frame (instrumentation).
     rendered_rows: usize,
+    /// What each directory row on screen drew after its name (instrumentation).
+    #[cfg(feature = "trial")]
+    drawn: std::cell::RefCell<HashMap<PathBuf, DrawnRow>>,
     watcher: Option<DirWatcher>,
     git: GitState,
     /// The repository holding each place's root, looked up once per root.
@@ -254,6 +293,8 @@ impl ProjectsPanel {
                 in_flight: 0,
                 pending_reveal: None,
                 rendered_rows: 0,
+                #[cfg(feature = "trial")]
+                drawn: Default::default(),
                 watcher,
                 git: GitState::default(),
                 root_repos: HashMap::new(),
@@ -376,6 +417,7 @@ impl ProjectsPanel {
     fn sync_sessions(&mut self, cx: &mut Context<Self>) {
         let sessions = Sessions::global(cx).read(cx).all();
         let ids: HashSet<u64> = sessions.iter().map(|session| session.read(cx).id).collect();
+        self.git.set_session_dirs(sessions.iter().filter_map(|session| session.read(cx).spec.cwd.clone()).collect());
         self.session_watch.retain(|id, _| ids.contains(id));
         self.marks.retain(|id, _| ids.contains(id));
         for session in sessions {
@@ -563,6 +605,20 @@ impl ProjectsPanel {
         self.git.is_slow(repo)
     }
 
+    /// The tracked repositories whose statuses start first (spec R2.7):
+    /// those with a row on screen, or holding a session's directory.
+    #[cfg(feature = "trial")]
+    pub fn first_repos(&self) -> Vec<PathBuf> {
+        self.git.first_repos()
+    }
+
+    /// The id of the latest status started for `repo`; ids increase (for
+    /// the trial's check of the order, spec R2.7).
+    #[cfg(feature = "trial")]
+    pub fn status_run(&self, repo: &Path) -> Option<u64> {
+        self.git.status_run(repo)
+    }
+
     /// Every tracked repository, sorted.
     pub fn tracked_repos(&self) -> Vec<PathBuf> {
         self.git.tracked()
@@ -571,6 +627,65 @@ impl ProjectsPanel {
     /// True while a search or a status is waiting or running.
     pub fn is_git_busy(&self) -> bool {
         self.discovered.is_walking() || !self.git.is_idle()
+    }
+
+    /// What the row of the directory `path` shows after its name, in the
+    /// first place holding it.
+    pub fn row_badges(&self, path: &Path) -> RowBadges {
+        self.place_of(path).map(|place| self.badges(place, path, self.git.status(path, true))).unwrap_or_default()
+    }
+
+    /// What the directory row of `path` drew after its name in the last
+    /// frame, when it is on screen.
+    #[cfg(feature = "trial")]
+    pub fn drawn_row(&self, path: &Path) -> Option<DrawnRow> {
+        self.drawn.borrow().get(path).cloned()
+    }
+
+    /// Keep what `path`'s row drew, for [`Self::drawn_row`].
+    #[cfg(feature = "trial")]
+    fn note_drawn(&self, path: &Path, drawn: DrawnRow) {
+        self.drawn.borrow_mut().insert(path.to_path_buf(), drawn);
+    }
+
+    #[cfg(not(feature = "trial"))]
+    fn note_drawn(&self, _: &Path, _: DrawnRow) {}
+
+    /// The text of the budget notice under `folder`'s row, when one shows.
+    pub fn budget_notice(&self, folder: &Path) -> Option<SharedString> {
+        self.rows
+            .iter()
+            .any(|row| matches!(row, Row::Placeholder { parent, kind: PlaceholderKind::Budget, .. } if parent == folder))
+            .then(|| self.budget_text(folder))
+    }
+
+    /// What the directory row of `path` in `place`, whose own status is
+    /// `own`, shows: a repository's values, else its own status's dot and,
+    /// collapsed, the strongest repository below it (spec R3.6).
+    fn badges(&self, place: PlaceId, path: &Path, own: Option<git::Status>) -> RowBadges {
+        let slow = self.git.is_slow(path);
+        if let Some(summary) = self.git.summary(path) {
+            let Some(dot) = summary.dot() else { return RowBadges { slow, ..RowBadges::default() } };
+            return RowBadges {
+                branch: Some(summary.branch.clone()),
+                counts: summary.counts(),
+                words: summary.counts_words(),
+                operation: summary.operation,
+                slow,
+                dot: Some(dot),
+            };
+        }
+        let own = own.map(Dot::File);
+        let below = if self.model.is_expanded(place, path) { None } else { self.git.strongest_below(path) };
+        RowBadges { slow, dot: own.max(below), ..RowBadges::default() }
+    }
+
+    /// The budget notice under `folder`'s row (spec R1.4).
+    fn budget_text(&self, folder: &Path) -> SharedString {
+        match self.discovered.stopped_in(folder).filter(|child| *child != folder).and_then(Path::file_name) {
+            Some(child) => format!("{}/ is too big to search for repositories", child.to_string_lossy()).into(),
+            None => "Too big to search for repositories".into(),
+        }
     }
 
     /// Git status letter shown for a listed file (`M`, `U`, ...), if any.
@@ -758,8 +873,16 @@ impl ProjectsPanel {
     /// Watch every listed directory, and track every repository the places
     /// need, once each: repositories listed and those holding a place's
     /// root, whose Git directories are watched, and those the searches
-    /// found. A newly tracked repository has its status read.
+    /// found or a listing shows, which get no watches (spec R1.1, R2.5);
+    /// none under an `exclude` entry (R1.5). A newly tracked repository
+    /// has its status read.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.sync_with(Vec::new(), cx);
+    }
+
+    /// [`Self::sync`], first recording `stamps` of the repositories it may
+    /// start tracking, so their order knows how recently each was active.
+    fn sync_with(&mut self, stamps: Vec<(PathBuf, git::Stamp)>, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.model.places().iter().map(|place| place.path.clone()).collect();
         self.root_repos.retain(|root, _| roots.contains(root));
         self.discovered.retain(&roots.iter().cloned().collect());
@@ -767,14 +890,19 @@ impl ProjectsPanel {
         for root in roots {
             watched.extend(self.root_repos.entry(root).or_insert_with_key(|root| git::repo_root(root)).clone());
         }
-        let added = self.git.sync(&watched, &self.discovered.repos());
+        let mut found = self.discovered.repos();
+        found.extend(self.model.child_repos());
+        let exclude = &crate::config::settings(cx).discovery.exclude;
+        let kept = |repo: &PathBuf| !discover::excluded(repo, exclude);
+        watched.retain(kept);
+        found.retain(kept);
+        let added = self.git.sync(&watched, &found);
         if let Some(watcher) = self.watcher.as_mut() {
             let wanted: HashSet<PathBuf> = self.model.listed_dirs().chain(self.git.git_dirs()).cloned().collect();
             watcher.sync(&wanted);
         }
-        for repo in added {
-            self.git.request(repo, cx);
-        }
+        self.git.apply_stamps(stamps, cx);
+        self.git.request_many(added, cx);
     }
 
     /// Search `folder` for repositories off the UI thread, with the
@@ -784,13 +912,18 @@ impl ProjectsPanel {
         let walk = self.discovered.start(&folder);
         let found = cx.background_spawn({
             let folder = folder.clone();
-            async move { discover::discover(&folder, &settings, Instant::now() + WALK_TIME) }
+            async move {
+                let found = discover::discover(&folder, &settings, Instant::now() + WALK_TIME);
+                let stamps = found.repos.iter().filter_map(|repo| Some((repo.clone(), git::repo_stamp(repo)?))).collect();
+                (found, stamps)
+            }
         });
         cx.spawn(async move |this, cx| {
-            let found = found.await;
+            let (found, stamps) = found.await;
             let _ = this.update(cx, |this, cx| {
                 if this.discovered.finish(&folder, walk, found) {
-                    this.sync(cx);
+                    this.sync_with(stamps, cx);
+                    this.rebuild_rows(cx);
                     cx.notify();
                 }
             });
@@ -997,7 +1130,12 @@ impl ProjectsPanel {
             let mine = sessions.iter().filter(|(owner, ..)| *owner == project);
             rows.extend(mine.map(|&(_, _, session)| Row::Session { project, session }));
             for place in self.model.places().iter().filter(|place| place.owner == project) {
+                let at = rows.len() + 1;
                 self.model.push_rows(place.id, 1, &mut rows);
+                if place.is_dir && self.discovered.stopped_in(&place.path).is_some() {
+                    let parent = place.path.clone();
+                    rows.insert(at, Row::Placeholder { place: place.id, parent, depth: 2, kind: PlaceholderKind::Budget });
+                }
             }
         }
         self.rows = rows;
@@ -1378,17 +1516,31 @@ impl ProjectsPanel {
 
     fn render_rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let focused = self.focus.contains_focused(window, cx);
+        #[cfg(feature = "trial")]
+        self.drawn.get_mut().clear();
         let rows: Vec<AnyElement> = range
             .filter_map(|ix| self.rows.get(ix).cloned().map(|row| (ix, row)))
-            .map(|(ix, row)| self.render_row(ix, row, focused, cx))
+            .map(|(ix, row)| self.render_row(ix, row, focused, window, cx))
             .collect();
         // uniform_list measures with a one-row call before rendering the
         // visible range, so the last call of a frame is the visible range.
         self.rendered_rows = rows.len();
+        self.note_on_screen();
         rows
     }
 
-    fn render_row(&self, ix: usize, row: Row, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Tell the status queue which rows are on screen (spec R2.7). From
+    /// the scroll position, not the range drawn, which includes
+    /// uniform_list's one-row measuring call.
+    fn note_on_screen(&mut self) {
+        let height = self.scroll.0.borrow().base_handle.bounds().size.height;
+        let top = self.scroll_top_row();
+        let shown = (height / ROW_HEIGHT).ceil() as usize + 1;
+        let paths = self.rows.iter().skip(top).take(shown).filter_map(|row| row.node().map(|(_, path)| path.to_path_buf()));
+        self.git.set_on_screen(paths.collect());
+    }
+
+    fn render_row(&self, ix: usize, row: Row, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let indent = row.depth();
         // Rows are a full-width hit target holding an inset, rounded "pill"
@@ -1411,8 +1563,8 @@ impl ProjectsPanel {
             .border_color(transparent_black())
             .pl(ROW_PAD_LEFT + INDENT * indent as f32)
             .pr_1()
-            .gap(px(4.))
-            .text_size(px(13.));
+            .gap(GAP)
+            .text_size(NAME_TEXT);
 
         let Some(key) = row.key() else {
             let Row::Placeholder { parent, kind, .. } = row else { unreachable!("only placeholders have no key") };
@@ -1426,6 +1578,10 @@ impl ProjectsPanel {
                 PlaceholderKind::Error => (
                     Icon::new(IconName::CircleAlert).xsmall().text_color(theme.danger).into_any_element(),
                     self.model.error(&parent).cloned().unwrap_or_else(|| "Cannot read folder".into()),
+                ),
+                PlaceholderKind::Budget => (
+                    Icon::new(IconName::TriangleAlert).xsmall().text_color(theme.warning).into_any_element(),
+                    self.budget_text(&parent),
                 ),
             };
             return row_div
@@ -1525,14 +1681,15 @@ impl ProjectsPanel {
                 let item = self.model.place(place).filter(|p| p.path == path).map(|p| p.owner);
                 let pill = pill
                     .child(chevron(is_dir.then_some(expanded)))
-                    .child(file_icon(&name, is_dir, expanded).size(px(15.)).text_color(icon_color))
-                    .child(div().flex_1().min_w_0().truncate().text_color(name_color).child(name))
-                    .when_some(status.filter(|_| is_dir), |this, s| {
-                        this.child(div().size(px(6.)).mr_1().rounded_full().flex_shrink_0().bg(s.color(theme).opacity(0.8)))
-                    })
-                    .when_some(status.filter(|_| !is_dir), |this, s| {
-                        this.child(div().text_xs().text_color(s.color(theme)).mr_1().child(s.letter()))
-                    });
+                    .child(file_icon(&name, is_dir, expanded).size(ICON_SIZE).text_color(icon_color));
+                let pill = pill.child(div().flex_1().min_w_0().truncate().text_color(name_color).child(name.clone()));
+                let pill = if is_dir {
+                    let (pill, drawn) = self.render_badges(pill, &name, self.badges(place, &path, status), indent, window, cx);
+                    self.note_drawn(&path, drawn);
+                    pill
+                } else {
+                    pill.when_some(status, |this, s| this.child(div().text_xs().text_color(s.color(theme)).mr_1().child(s.letter())))
+                };
                 let row = row_div.child(pill);
                 // An item's own row: its full path, and its menu.
                 let Some(project) = item else { return row.into_any_element() };
@@ -1546,6 +1703,81 @@ impl ProjectsPanel {
             }
             Row::Placeholder { .. } => unreachable!("placeholders have no key"),
         }
+    }
+
+    /// A directory row's badges after its `name`, in the table's order:
+    /// branch, `↑` and counts, operation, `slow`, dot. Fitted to the list's
+    /// width as last laid out ([`row::fit`]).
+    fn render_badges(
+        &self,
+        pill: Div,
+        name: &str,
+        badges: RowBadges,
+        depth: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, DrawnRow) {
+        let theme = cx.theme();
+        let style = window.text_style();
+        let measure = |text: &str, size: Pixels| {
+            if text.is_empty() {
+                return px(0.);
+            }
+            window.text_system().layout_line(text, size, &[style.to_run(text.len())], None).width
+        };
+        let counts = &badges.counts;
+        let counts_width = if counts.is_empty() {
+            px(0.)
+        } else {
+            counts.iter().map(|(_, text)| GAP + measure(text, BADGE_TEXT)).fold(px(0.), |a, b| a + b)
+        };
+        let fixed = badges.operation.map_or(px(0.), |op| GAP + measure(op.label(), BADGE_TEXT))
+            + if badges.slow { GAP + measure("slow", BADGE_TEXT) } else { px(0.) }
+            + if badges.dot.is_some() { GAP + DOT_SIZE + GAP } else { px(0.) };
+        let widths = Widths {
+            name: measure(name, NAME_TEXT),
+            branch: badges.branch.as_deref().map_or(px(0.), |branch| GAP + measure(branch, BADGE_TEXT)),
+            counts: counts_width,
+            fixed,
+        };
+        // The pill's insets, chevron, icon and their gaps; before the
+        // list's first layout, room for everything.
+        let width = self.scroll.0.borrow().base_handle.bounds().size.width;
+        let available = if width > px(0.) {
+            width - ROW_INSET * 2. - px(2.) - ROW_PAD_LEFT - INDENT * depth as f32 - px(4.) - CHEVRON_WIDTH - ICON_SIZE - GAP * 2.
+        } else {
+            Pixels::MAX
+        };
+        let fit = row::fit(available, widths);
+        let badge = || div().flex_shrink_0().text_size(BADGE_TEXT);
+        let drawn = DrawnRow {
+            branch: badges.branch.clone().map(|branch| (branch, fit.branch < widths.branch)),
+            counts: if fit.counts { counts.iter().map(|(_, text)| text.clone()).collect() } else { Vec::new() },
+            operation: badges.operation.map(|op| (op.label(), theme.danger)),
+            dot: badges.dot.map(|dot| dot.color(theme)),
+        };
+        let words: SharedString = badges.words.into();
+        let pill = pill.when_some(badges.branch, |this, branch| {
+                // The measured width, plus a pixel against rounding.
+                this.child(badge().min_w_0().max_w(fit.branch - GAP + px(1.)).truncate().text_color(theme.muted_foreground).child(branch))
+            })
+            .when(fit.counts && !counts.is_empty(), |this| {
+                this.child(
+                    h_flex()
+                        .id("counts")
+                        .flex_shrink_0()
+                        .gap(GAP)
+                        .text_size(BADGE_TEXT)
+                        .children(counts.iter().map(|(count, text)| div().text_color(count.color(theme)).child(text.clone())))
+                        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx)),
+                )
+            })
+            .when_some(badges.operation, |this, op| this.child(badge().text_color(theme.danger).child(op.label())))
+            .when(badges.slow, |this| this.child(badge().italic().text_color(theme.muted_foreground).child("slow")))
+            .when_some(badges.dot, |this, dot| {
+                this.child(div().size(DOT_SIZE).mr_1().rounded_full().flex_shrink_0().bg(dot.color(theme).opacity(0.8)))
+            });
+        (pill, drawn)
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {

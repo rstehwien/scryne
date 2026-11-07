@@ -47,17 +47,20 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// The directory holds a `.git` entry (it is a repository root).
     pub is_repo: bool,
+    /// The entries that are repositories themselves, sorted (spec R1.1).
+    pub repos: Vec<OsString>,
 }
 
 /// List `dir`: hides `.git`, follows symlinks to tell directories from files,
-/// sorts directories first, then by case-insensitive name.
+/// sorts directories first, then by case-insensitive name. Notes which
+/// directories (not symlinks, as the search) are repositories.
 pub fn list_dir(dir: &Path) -> io::Result<Listing> {
     let mut listing = Listing::default();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         if name == ".git" {
-            listing.is_repo = true;
+            listing.is_repo = super::discover::is_git_entry(&entry.path());
             continue;
         }
         let file_type = entry.file_type()?;
@@ -66,9 +69,13 @@ pub fn list_dir(dir: &Path) -> io::Result<Listing> {
         } else {
             file_type.is_dir()
         };
+        if file_type.is_dir() && super::discover::is_git_entry(&entry.path().join(".git")) {
+            listing.repos.push(name.clone());
+        }
         listing.entries.push(Entry::new(name, is_dir));
     }
     listing.entries.sort_by(compare_entries);
+    listing.repos.sort();
     Ok(listing)
 }
 
@@ -123,7 +130,8 @@ pub enum Row {
     Session { project: u64, session: u64 },
     /// A place's root or an entry below it.
     Node { place: PlaceId, path: PathBuf, name: SharedString, is_dir: bool, depth: usize },
-    /// Shown under an expanded directory whose listing is in flight, empty, or failed.
+    /// Shown under an expanded directory whose listing is in flight, empty,
+    /// or failed, and under a project folder whose search ran out of budget.
     Placeholder { place: PlaceId, parent: PathBuf, depth: usize, kind: PlaceholderKind },
 }
 
@@ -132,6 +140,7 @@ pub enum PlaceholderKind {
     Loading,
     Empty,
     Error,
+    Budget,
 }
 
 /// What a selectable row shows: the selection is one of these.
@@ -324,6 +333,12 @@ impl TreeModel {
         self.dirs.iter().filter(|(_, dir)| dir.listing.is_some()).map(|(path, _)| path)
     }
 
+    /// The repositories directly inside a listed directory, whose own
+    /// directories need not be listed.
+    pub fn child_repos(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.dirs.iter().flat_map(|(dir, state)| state.listing.iter().flat_map(move |listing| listing.repos.iter().map(move |name| dir.join(name))))
+    }
+
     /// Listed directories that are repository roots.
     pub fn repo_dirs(&self) -> impl Iterator<Item = &PathBuf> {
         self.dirs
@@ -461,7 +476,7 @@ mod tests {
     fn listing(names: &[(&str, bool)]) -> Listing {
         let mut entries: Vec<_> = names.iter().map(|(n, d)| Entry::new((*n).into(), *d)).collect();
         entries.sort_by(compare_entries);
-        Listing { entries, is_repo: false }
+        Listing { entries, ..Listing::default() }
     }
 
     fn paths(m: &TreeModel) -> Vec<String> {
@@ -476,6 +491,32 @@ mod tests {
                 other => format!("{other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_listing_names_the_repositories_directly_inside_it() {
+        let root = std::env::temp_dir().join(format!("scryne-model-repos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("repo/.git")).unwrap();
+        std::fs::write(root.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(root.join("wt")).unwrap();
+        std::fs::write(root.join("wt/.git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        std::fs::create_dir_all(root.join("fake/.git")).unwrap();
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        std::fs::write(root.join("file.txt"), "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("repo"), root.join("link")).unwrap();
+        let listed = super::list_dir(&root).unwrap();
+        assert_eq!(listed.repos, ["repo", "wt"].map(std::ffi::OsString::from));
+        let mut m = TreeModel::new();
+        let r = m.set_places(&[PlaceSpec { owner: 0, path: root.clone(), is_dir: true }])[0];
+        m.open(r, &root);
+        m.apply_listing(&root, listed);
+        assert_eq!(m.child_repos().collect::<Vec<_>>(), [root.join("repo"), root.join("wt")]);
+        // The same test makes a listed directory a repository root.
+        let roots = ["repo", "wt", "fake"].map(|name| super::list_dir(&root.join(name)).unwrap().is_repo);
+        assert_eq!(roots, [true, true, false]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -642,7 +683,7 @@ mod tests {
         let mut m = TreeModel::new();
         let r = m.set_places(&[dir("/r")])[0];
         m.open(r, Path::new("/r"));
-        m.apply_listing(Path::new("/r"), Listing { entries: entries.to_vec(), is_repo: false });
+        m.apply_listing(Path::new("/r"), Listing { entries: entries.to_vec(), ..Listing::default() });
         assert_eq!(m.is_dir_in(r, &Path::new("/r").join(a)), Some(false));
         assert_eq!(m.is_dir_in(r, &Path::new("/r").join(b)), Some(false));
     }

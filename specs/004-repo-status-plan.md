@@ -91,21 +91,64 @@ Goal: found repositories are tracked and their status kept current within the sp
 
 ## Phase 04 - The row
 
-Goal: repository rows, collapsed folders and the budget notice show it all, and 200 repositories load without stalls (R1.4, R3, acceptance 2, 6 and 8).
+Goal: repository rows, collapsed folders and the budget notice show it all, and statuses start in R2.7's order so 200 repositories load without stalls (R1.4, R2.7, R3, acceptance 2, 6 and 8).
 
 ### Tasks
-- [ ] Repository rows show branch, `↑`, counts, operation, `slow` and dot in the table's order and colours, collapsed or expanded; nothing for a repository with nothing to show.
-- [ ] Narrowing: branch shortens, then counts go, then the name shortens. Hovering the counts shows them in words with the upstream's name.
-- [ ] A collapsed plain directory shows the strongest dot of the tracked repositories below it.
-- [ ] The budget notice line under a project folder's row.
-- [ ] Trial checks: acceptance 2 and 6; the 200-repository folder found and filled within 2 s warm, while the check scrolls and moves the selection and measures frame gaps.
-- [ ] `scripts/mac-check.sh` and `linux-check.sh`: the row's look, narrowing and hover by hand.
+- [x] Repository rows show branch, `↑`, counts, operation, `slow` and dot in the table's order and colours, collapsed or expanded; nothing for a repository with nothing to show.
+- [x] Narrowing: branch shortens, then counts go, then the name shortens. Hovering the counts shows them in words with the upstream's name.
+- [x] A collapsed plain directory shows the strongest dot of the tracked repositories below it.
+- [x] The budget notice line under a project folder's row.
+- [x] Failing tests first, then the status queue in R2.7's order: on-screen and session repositories, then listed, then the rest, each most recently active first, from the poll's times of `HEAD`, `index` and `logs/HEAD`. A newly tracked repository is stamped in the background so it has a time.
+- [x] Trial checks: acceptance 2 and 6; the 200-repository folder found and filled, and a full sweep starting the on-screen repositories first and then the most recently active.
+- [x] `scripts/mac-check.sh` and `linux-check.sh`: the row's look, narrowing and hover, and no stalls while rows fill, by hand.
 
 ### Acceptance criteria
 - Every spec acceptance item passes; `cargo test --lib`, `cargo clippy` and the full trial pass, the same in both runs.
 
 ### Risks / blockers
-- Making 200 repositories in the trial takes several seconds; build them once per run, before the timed part.
+- GPUI's test mode draws the window at every effect flush, about 41 ms per status result in a debug build, so the trial cannot time loading; stalls are a by-hand check.
 
 ### Notes
 - Spec 007's Changed only toggle reads this phase's tracked set and summaries; keep them reachable from the panel.
+
+### Implementation evidence
+- Status: implemented, awaiting the owner's review.
+- Red/green: `a_rows_counts_follow_the_table_order_and_read_as_words`, `a_directory_shows_the_strongest_repository_below_it` (`git::tests`), `the_branch_shortens_first_then_the_counts_go` and `a_short_branch_never_grows_to_the_minimum` (`row::tests`) failed against stubs and pass now; `a_wide_row_shows_everything_in_full` and `narrowing_never_widens_anything` passed against the stub too. `the_queue_starts_the_best_ranked_first` and `statuses_start_on_screen_then_listed_then_most_recently_active` failed against a first-in, first-out queue and pass now.
+- `cargo test --lib`: 172 passed, after the review's fixes. `cargo build`: no warnings. `cargo clippy --all-targets --features trial`: 14 warnings, none from this phase.
+- Trial: 109 of 112, identical across both runs; the expected failures are `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt` and `restore.restart-dirty-doc`. New: `repos.rows` (acceptance 2), `repos.conflict` (acceptance 6), `repos.budget`, `repos.nested`, and `repos.many` (acceptance 8): scrolled to repo-150, a sweep started repo-143 to repo-158 first, then repo-010, the most recently active.
+- `↑` and the counts go together and share one tooltip; the branch shortens to 28 px and stays. Across repositories a dot ranks ahead < file statuses < operation.
+- The budget notice reads "`<child>`/ is too big to search for repositories", so the child's name shows in a 340 px dock.
+- A session's directory is its launch directory; sessions keep no live one.
+- `scripts/linux-check.sh` and `mac-check.sh` list the row's look, narrowing and hover, and `linux-check.sh` a 200-repository folder for stalls; not yet run by hand.
+
+## Phase 05 - Final review fixes
+
+Goal: close final review items I1-I5, C1-C3 and D2 (`004-repo-status-final-review.md`).
+
+### Tasks
+- [x] Failing tests first: a folder searched again keeps its last repositories until the new walk arrives (I2); a first stamp queues a status (I4); a local branch as upstream with no remote is never ahead (I5); a status finishing after `forget` leaves no `slow` (C1); a `.git` with no `HEAD` makes no repository root (C2); exclude entries drop the paths under them (I1).
+- [x] I1: the tracked set leaves out every repository under an `exclude` entry, listed or found; trial `repos.exclude` also excludes `sandbox`, a repository directly in the project folder.
+- [x] I2: `Discovered` keeps a folder's last result while its next walk runs.
+- [x] I3: each status runs on a thread of its own, sending its result back, so no executor thread blocks on `git`.
+- [x] I4: a repository's first stamp queues a status.
+- [x] I5: with no remote, a repository is never ahead, whatever its upstream.
+- [x] C1-C3: `slow` ignores forgotten repositories; listings use `is_git_entry`; `repo_dirs` gets its doc comment back.
+- [x] D2: `drawn`, `runs`, `status_run` and `first_repos` exist only with the `trial` feature or in tests.
+
+### Acceptance criteria
+- The tests above pass, with `cargo test --lib`, clippy and the full trial, the same in both runs.
+
+### Out of scope
+- C4, settled afterwards by a spec edit; D1 and D3.
+
+### Risks / blockers
+- I3 adds a thread per running status, at most `min(8, cores)` at once.
+
+### Implementation evidence
+- Status: implemented, awaiting the owner's review.
+- Red/green: `a_folder_searched_again_keeps_its_last_repositories_until_the_walk_arrives`, `an_exclude_entry_covers_the_paths_under_it` (`discover::tests`), `changed_and_first_stamps_are_returned_together`, `a_local_branch_as_upstream_with_no_remote_is_never_ahead`, `a_status_finishing_after_forget_leaves_no_slow` (`git::tests`) and the `is_repo` assertions in `a_listing_names_the_repositories_directly_inside_it` (`model::tests`) failed against the old code or a stub and pass now. `repos.exclude`'s `sandbox` case was written with the fix.
+- I3 has no test: it changes where a status runs, not what it reads; every `repos.*` check passes with it.
+- `cargo test --lib`: 176 passed. `cargo build`, with and without `trial`: no warnings. `cargo clippy --all-targets --features trial`: 14 warnings, none on this spec's lines; `cargo clippy --lib` without `trial`: none in the projects panel.
+- Trial: 109 of 112, identical across both runs, the same expected three failing.
+- Deviation: the exclude filter applies at the next sync, which can come before the next sweep.
+- `DrawnRow` is still built per row without `trial`, then dropped; only the map and its use are gated.

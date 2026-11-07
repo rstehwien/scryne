@@ -1,7 +1,10 @@
 //! Repository status (spec 004): every repository under the fixture's
 //! folder is tracked, listed or not, and its row values follow Git
 //! commands within 5 s, a shell's edits within one full sweep, and
-//! `discovery.exclude` from the next sweep after Reload settings.
+//! `discovery.exclude` from the next sweep after Reload settings. Rows
+//! show those values, a collapsed directory the strongest dot below it,
+//! and a folder whose search ran out of budget a notice line; in a folder
+//! of 200 repositories, statuses start with the rows on screen.
 
 use std::{
     path::{Path, PathBuf},
@@ -10,13 +13,13 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui_kit::*;
+use gpui_kit::{component::ActiveTheme as _, *};
 use scryne::{
     config::Config,
     fixture,
     panels::{
         ProjectsPanel,
-        projects::{Ahead, Dot, RepoSummary},
+        projects::{Ahead, Dot, DrawnRow, Operation, RepoSummary, RowBadges},
     },
     workspace::PanelEntity,
 };
@@ -27,6 +30,8 @@ use crate::harness::*;
 const AREA: &str = "repos";
 /// Spec R2.2: a Git command shows within this.
 const COMMAND_SHOWS: Duration = Duration::from_secs(5);
+/// Acceptance 8: repositories in the trial's folder.
+const MANY: usize = 200;
 
 fn explorer(t: &mut Trial) -> anyhow::Result<Entity<ProjectsPanel>> {
     t.panels()
@@ -36,6 +41,51 @@ fn explorer(t: &mut Trial) -> anyhow::Result<Entity<ProjectsPanel>> {
             _ => None,
         })
         .context("projects panel")
+}
+
+fn badges(t: &mut Trial, e: &Entity<ProjectsPanel>, path: &Path) -> RowBadges {
+    t.h.cx.read_entity(e, |e, _| e.row_badges(path))
+}
+
+/// What `path`'s row drew after its name in the last frame.
+fn drawn(t: &mut Trial, e: &Entity<ProjectsPanel>, path: &Path) -> Option<DrawnRow> {
+    t.h.cx.read_entity(e, |e, _| e.drawn_row(path))
+}
+
+fn show_drawn(d: &Option<DrawnRow>) -> serde_json::Value {
+    match d {
+        Some(d) => json!({"branch": d.branch.as_ref().map(|(b, short)| json!({"text": b, "shortened": short})), "counts": d.counts,
+                          "operation": d.operation.map(|(label, color)| json!({"label": label, "color": format!("{color:?}")})),
+                          "dot": d.dot.map(|color| format!("{color:?}"))}),
+        None => json!(null),
+    }
+}
+
+/// Select `path`'s row and scroll it into view, for a screenshot.
+fn reveal(t: &mut Trial, e: &Entity<ProjectsPanel>, path: &Path) {
+    let path = path.to_path_buf();
+    t.app(|window, cx| e.update(cx, |e, cx| e.reveal(&path, window, cx)));
+    t.settle(60);
+}
+
+/// Use `settings` (JSON) as `settings.jsonc` and reload it; returns the
+/// file to go back to with [`restore_settings`].
+fn use_settings(t: &mut Trial, name: &str, settings: serde_json::Value) -> anyhow::Result<(PathBuf, bool)> {
+    let dir = t.out.join("repos");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(name);
+    std::fs::write(&file, settings.to_string())?;
+    let previous = t.app(|_, cx| {
+        let previous = cx.global::<Config>().file().to_path_buf();
+        cx.set_global(Config::empty(file.clone()));
+        previous
+    });
+    let reloaded = t.app(|_, cx| scryne::config::reload(cx).is_ok());
+    Ok((previous, reloaded))
+}
+
+fn restore_settings(t: &mut Trial, previous: PathBuf) {
+    t.app(|_, cx| cx.set_global(Config::empty(previous)));
 }
 
 fn summary(t: &mut Trial, e: &Entity<ProjectsPanel>, repo: &Path) -> Option<RepoSummary> {
@@ -110,10 +160,242 @@ pub fn repos(t: &mut Trial) -> anyhow::Result<()> {
     let (repo1, clean, deep, clone) =
         (path(fixture::GIT_REPO), path(fixture::CLEAN_REPO), path(fixture::DEEP_REPO), path(fixture::CLONE_REPO));
     found(t, &e, &root, [&repo1, &clean, &deep, &clone])?;
+    rows(t, &e, &root, &repo1, &clean, &deep)?;
     stage_and_commit(t, &e, &repo1);
     ahead(t, &e, &clone);
+    conflict(t, &e, &clean);
     shell_edit(t, &e, &root, &deep)?;
-    exclude(t, &e, &root, &deep)?;
+    exclude(t, &e, &root, &deep, &clean)?;
+    budget(t, &e, &root)?;
+    many(t, &e)?;
+    nested(t, &e, &clean)?;
+    Ok(())
+}
+
+/// Acceptance 2: with nothing expanded, repo-001's row shows `main`,
+/// `~2 ?1` and the warning dot; the deep repository's top collapsed
+/// ancestor shows its dot and no counts; the clean repository's row
+/// shows nothing.
+fn rows(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, repo1: &Path, clean: &Path, deep: &Path) -> anyhow::Result<()> {
+    let first = deep.strip_prefix(root)?.components().next().context("deep repository's top directory")?;
+    let top = root.join(first);
+    let collapsed = !t.h.cx.read_entity(e, |e, _| e.is_expanded(&top) || e.is_expanded(repo1));
+    let b1 = badges(t, e, repo1);
+    let deep_dot = summary(t, e, deep).and_then(|s| s.dot());
+    let (deep_color, warning) = t.app(|_, cx| (deep_dot.map(|dot| dot.color(cx.theme())), cx.theme().warning));
+    reveal(t, e, repo1);
+    let shot = t.shot("repos-rows");
+    let d1 = drawn(t, e, repo1);
+    reveal(t, e, &top);
+    let dt = drawn(t, e, &top);
+    reveal(t, e, clean);
+    let dc = drawn(t, e, clean);
+    t.check_shot(
+        "repos.rows",
+        AREA,
+        "With nothing expanded, repo-001's row shows main, ~2 ?1 and the warning dot; work/, above the deep repository, shows its dot and no counts; sandbox shows nothing",
+        Some(
+            collapsed
+                && d1.as_ref().is_some_and(|d| {
+                    d.branch == Some(("main".into(), false)) && d.counts == ["~2", "?1"] && d.operation.is_none() && d.dot == Some(warning)
+                })
+                && b1.words == "2 unstaged, 1 untracked"
+                && deep_color.is_some()
+                && dt.as_ref().is_some_and(|d| d.dot == deep_color && d.counts.is_empty() && d.branch.is_none())
+                && dc == Some(DrawnRow::default()),
+        ),
+        json!({"collapsed": collapsed, "repo-001": show_drawn(&d1), "words": b1.words, "work": show_drawn(&dt),
+               "deep_dot": format!("{deep_dot:?}"), "sandbox": show_drawn(&dc)}),
+        shot,
+    );
+    Ok(())
+}
+
+/// Acceptance 6: a merge conflict shows `CONFLICT` in the danger colour.
+/// The clean repository is put back as it was.
+fn conflict(t: &mut Trial, e: &Entity<ProjectsPanel>, repo: &Path) {
+    let branch = "trial-conflict";
+    let write = |text: &str| std::fs::write(repo.join("conflict.txt"), text).is_ok();
+    let made = git(repo, &["checkout", "--quiet", "-b", branch])
+        && write("theirs\n")
+        && git(repo, &["add", "conflict.txt"])
+        && git(repo, &["commit", "--quiet", "--no-verify", "-m", "theirs"])
+        && git(repo, &["checkout", "--quiet", "-"])
+        && write("ours\n")
+        && git(repo, &["add", "conflict.txt"])
+        && git(repo, &["commit", "--quiet", "--no-verify", "-m", "ours"]);
+    // The merge fails: that is the conflict.
+    let merged = git(repo, &["merge", "--quiet", "--no-edit", branch]);
+    let shown_in = wait_summary(t, e, repo, COMMAND_SHOWS, |s| s.operation == Some(Operation::Conflict));
+    let danger = t.app(|_, cx| cx.theme().danger);
+    reveal(t, e, repo);
+    let shot = t.shot("repos-conflict");
+    let d = drawn(t, e, repo);
+    let restored = git(repo, &["merge", "--abort"])
+        && git(repo, &["reset", "--quiet", "--hard", "HEAD~1"])
+        && git(repo, &["branch", "--quiet", "-D", branch]);
+    let restored_in = wait_summary(t, e, repo, COMMAND_SHOWS, |s| s.dot().is_none());
+    t.check_shot(
+        "repos.conflict",
+        AREA,
+        "A merge conflict in sandbox shows CONFLICT, in the danger colour, with the danger dot, within 5 s",
+        Some(
+            made && !merged
+                && shown_in.is_some()
+                && d.as_ref().is_some_and(|d| d.operation == Some(("CONFLICT", danger)) && d.dot == Some(danger))
+                && restored
+                && restored_in.is_some(),
+        ),
+        json!({"made": made, "shown_ms": ms_opt(shown_in), "row": show_drawn(&d), "restored": restored,
+               "restored_ms": ms_opt(restored_in)}),
+        shot,
+    );
+}
+
+/// Spec R1.4: a search that runs out of budget puts a line under its
+/// folder's row naming the direct child that took the most directories.
+fn budget(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path) -> anyhow::Result<()> {
+    let (previous, reloaded) = use_settings(t, "budget.jsonc", json!({"discovery": {"dir_budget": 50}}))?;
+    let swept = sweep(t, e);
+    let notice = t.h.cx.read_entity(e, |e, _| e.budget_notice(root));
+    let child = notice.as_ref().and_then(|text| text.split_once("/ is too big")).map(|(child, _)| child.to_string());
+    let named_child = child.as_ref().is_some_and(|child| root.join(child).is_dir());
+    reveal(t, e, root);
+    let shot = t.shot("repos-budget");
+    restore_settings(t, previous);
+    sweep(t, e);
+    let after = t.h.cx.read_entity(e, |e, _| e.budget_notice(root));
+    t.check_shot(
+        "repos.budget",
+        AREA,
+        "With dir_budget 50, the fixture folder's row has a line naming the direct child whose subtree took the most directories; with the budget back, the line goes",
+        Some(reloaded && swept.is_some() && named_child && after.is_none()),
+        json!({"notice": notice, "child": child, "after_restore": after, "sweep_ms": ms_opt(swept)}),
+        shot,
+    );
+    Ok(())
+}
+
+/// Acceptance 8: a folder of 200 repositories made by the trial is found
+/// and every row filled; then, scrolled to the middle of them, a full
+/// sweep starts the repositories on screen first, and of the rest the
+/// most recently active first. Not timed: GPUI's test mode draws the
+/// window at every effect flush, about 41 ms a status result in a debug
+/// build, which a real window does once a frame. Stalls are checked by
+/// hand (`scripts/linux-check.sh`).
+fn many(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
+    let dir = t.out.join("many-repos");
+    let _ = std::fs::remove_dir_all(&dir);
+    for i in 1..=MANY {
+        let repo = dir.join(format!("repo-{i:03}"));
+        std::fs::create_dir_all(&repo)?;
+        anyhow::ensure!(git(&repo, &["init", "--quiet", "--initial-branch=main"]), "git init {}", repo.display());
+        std::fs::write(repo.join("new.txt"), "new\n")?;
+    }
+    let dir = dir.canonicalize()?;
+    let repos: Vec<PathBuf> = (1..=MANY).map(|i| dir.join(format!("repo-{i:03}"))).collect();
+    let project = t.h.cx.read_entity(e, |e, _| e.project_rows().first().copied()).context("a project")?;
+
+    // Found and filled.
+    let d = dir.clone();
+    t.app(|_, cx| e.update(cx, |e, cx| e.add_items(project, vec![d.clone()], cx)));
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &d, true, cx)));
+    let filled = |t: &mut Trial, repos: &[PathBuf]| {
+        t.h.cx.read_entity(e, |e, _| repos.iter().filter(|repo| e.row_badges(repo).branch.as_deref() == Some("main")).count())
+    };
+    let all = repos.clone();
+    let filled_in = t.wait_until(Duration::from_secs(60), move |t| filled(t, &all) == MANY);
+    let shown = filled(t, &repos);
+
+    // repo-010 is the most recently active; the rows on screen are around repo-150.
+    let active = repos[9].clone();
+    let added = git(&active, &["add", "new.txt"]);
+    let active_in = wait_summary(t, e, &active, COMMAND_SHOWS, |s| s.staged == 1);
+    reveal(t, e, &repos[149]);
+    let first: Vec<PathBuf> = t.h.cx.read_entity(e, |e, _| e.first_repos()).into_iter().filter(|repo| repo.starts_with(&dir)).collect();
+    let swept = sweep(t, e);
+    let shot = t.shot("repos-many");
+    let runs: Vec<(PathBuf, Option<u64>)> = t.h.cx.read_entity(e, |e, _| repos.iter().map(|repo| (repo.clone(), e.status_run(repo))).collect());
+    let run = |repo: &PathBuf| runs.iter().find(|(r, _)| r == repo).and_then(|(_, run)| *run);
+    let rest: Vec<&PathBuf> = repos.iter().filter(|repo| !first.contains(repo)).collect();
+    let last_first = first.iter().map(&run).max().flatten();
+    let first_rest = rest.iter().map(|repo| run(repo)).min().flatten();
+    let next = rest.iter().min_by_key(|repo| run(repo)).map(|repo| repo.file_name().unwrap_or_default().to_string_lossy().to_string());
+    let all_ran = runs.iter().all(|(_, run)| run.is_some());
+    let name = |repo: &PathBuf| repo.file_name().unwrap_or_default().to_string_lossy().to_string();
+
+    let d = dir.clone();
+    t.app(|_, cx| e.update(cx, |e, cx| e.remove_item(project, &d, cx)));
+    let gone = repos[0].clone();
+    t.wait_until(Duration::from_secs(5), move |t| !t.h.cx.read_entity(e, |e, _| e.tracked_repos().contains(&gone)));
+    std::fs::remove_dir_all(&dir)?;
+    t.check_shot(
+        "repos.many",
+        AREA,
+        "200 repositories are found and every row filled; scrolled to repo-150, a full sweep starts the repositories on screen first, then repo-010, the most recently active",
+        Some(
+            filled_in.is_some()
+                && shown == MANY
+                && added
+                && active_in.is_some()
+                && swept.is_some()
+                && first.contains(&repos[149])
+                && !first.contains(&active)
+                && all_ran
+                && last_first.zip(first_rest).is_some_and(|(last, next)| last < next)
+                && next.as_deref() == Some("repo-010"),
+        ),
+        json!({"filled_ms": ms_opt(filled_in), "rows_filled": shown, "on_screen": first.iter().map(name).collect::<Vec<_>>(),
+               "last_on_screen_run": last_first, "first_other_run": first_rest, "first_other": next, "sweep_ms": ms_opt(swept),
+               "note": "not timed: the headless window draws at every effect flush (about 41 ms a status result in debug); stalls are checked by hand"}),
+        shot,
+    );
+    Ok(())
+}
+
+/// A repository inside a listed repository, which no search enters, is
+/// tracked once its parent's listing shows it, and its collapsed row
+/// draws its branch and counts with no file watch of its own.
+fn nested(t: &mut Trial, e: &Entity<ProjectsPanel>, parent: &Path) -> anyhow::Result<()> {
+    let project = t.h.cx.read_entity(e, |e, _| e.project_rows().first().copied()).context("a project")?;
+    let p = parent.to_path_buf();
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &p, true, cx)));
+    let e2 = e.clone();
+    t.wait_until(Duration::from_secs(10), move |t| !t.h.cx.read_entity(&e2, |e, _| e.is_loading() || e.is_git_busy()));
+    let (_, git_dirs_before) = t.h.cx.read_entity(e, |e, _| e.watch_needs());
+
+    // Made outside, then renamed in: the parent's listing sees one change.
+    let stage = t.out.join("nested-stage");
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage)?;
+    let made = git(&stage, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(stage.join("new.txt"), "new\n")?;
+    let nested = parent.join("nested");
+    std::fs::rename(&stage, &nested)?;
+    let tracked_in = wait_summary(t, e, &nested, COMMAND_SHOWS, |s| s.untracked == 1);
+    reveal(t, e, &nested);
+    let drawn = drawn(t, e, &nested);
+    let (_, git_dirs_after) = t.h.cx.read_entity(e, |e, _| e.watch_needs());
+
+    std::fs::remove_dir_all(&nested)?;
+    let gone = nested.clone();
+    t.wait_until(Duration::from_secs(10), move |t| !t.h.cx.read_entity(e, |e, _| e.tracked_repos().contains(&gone)));
+    let untracked = !t.h.cx.read_entity(e, |e, _| e.tracked_repos().contains(&nested));
+    let p = parent.to_path_buf();
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &p, false, cx)));
+    t.check(
+        "repos.nested",
+        AREA,
+        "A repository made inside the expanded sandbox repository is tracked from the sandbox's listing; its collapsed row draws main and ?1, and it adds no Git watch",
+        Some(
+            made && tracked_in.is_some()
+                && drawn.as_ref().is_some_and(|d| d.branch == Some(("main".into(), false)) && d.counts == ["?1"])
+                && git_dirs_after == git_dirs_before
+                && untracked,
+        ),
+        json!({"tracked_ms": ms_opt(tracked_in), "drawn": show_drawn(&drawn), "git_dirs_before": git_dirs_before,
+               "git_dirs_after": git_dirs_after, "untracked_after_removal": untracked}),
+    );
     Ok(())
 }
 
@@ -230,32 +512,29 @@ fn shell_edit(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path
 
 /// An `exclude` entry, after Reload settings, keeps its repository off
 /// every row from the next sweep; taking it out brings it back.
-fn exclude(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path) -> anyhow::Result<()> {
-    let dir = t.out.join("repos");
-    std::fs::create_dir_all(&dir)?;
-    let file = dir.join("settings.jsonc");
-    let excluded = root.join("work");
-    std::fs::write(&file, json!({"discovery": {"exclude": [excluded]}}).to_string())?;
-    let previous = t.app(|_, cx| {
-        let previous = cx.global::<Config>().file().to_path_buf();
-        cx.set_global(Config::empty(file.clone()));
-        previous
-    });
-    let reloaded = t.app(|_, cx| scryne::config::reload(cx).is_ok());
+fn exclude(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path, clean: &Path) -> anyhow::Result<()> {
+    // work/ holds the deep repository; sandbox is a repository the root's
+    // listing shows directly.
+    let excluded = [root.join("work"), clean.to_path_buf()];
+    let (previous, reloaded) = use_settings(t, "settings.jsonc", json!({"discovery": {"exclude": excluded}}))?;
     let tracked_before_sweep = t.h.cx.read_entity(e, |e, _| e.tracked_repos().contains(&deep.to_path_buf()));
     let swept = sweep(t, e);
-    let (tracked, shown) =
-        t.h.cx.read_entity(e, |e, _| (e.tracked_repos().contains(&deep.to_path_buf()), e.repo_summary(deep).is_some()));
-    t.app(|_, cx| cx.set_global(Config::empty(previous)));
+    let off = |t: &mut Trial, repo: &Path| {
+        t.h.cx.read_entity(e, |e, _| {
+            !e.tracked_repos().contains(&repo.to_path_buf()) && e.repo_summary(repo).is_none() && e.row_badges(repo) == RowBadges::default()
+        })
+    };
+    let (deep_off, clean_off) = (off(t, deep), off(t, clean));
+    restore_settings(t, previous);
     sweep(t, e);
-    let back = t.h.cx.read_entity(e, |e, _| e.tracked_repos().contains(&deep.to_path_buf()));
+    let back = t.h.cx.read_entity(e, |e, _| [deep, clean].iter().all(|repo| e.tracked_repos().contains(&repo.to_path_buf())));
     t.check(
         "repos.exclude",
         AREA,
-        "discovery.exclude naming work/, after Reload settings, keeps the deep repository untracked from the next sweep; without it, the following sweep tracks it again",
-        Some(reloaded && tracked_before_sweep && swept.is_some() && !tracked && !shown && back),
-        json!({"reloaded": reloaded, "tracked_until_sweep": tracked_before_sweep, "tracked_after_sweep": tracked,
-               "summary_after_sweep": shown, "tracked_without_exclude": back, "sweep_ms": ms_opt(swept)}),
+        "discovery.exclude naming work/ and sandbox, after Reload settings, keeps the deep repository and sandbox, which sits directly in the project folder, off every row by the next sweep; without it, the following sweep tracks both again",
+        Some(reloaded && swept.is_some() && deep_off && clean_off && back),
+        json!({"reloaded": reloaded, "deep_tracked_until_sweep": tracked_before_sweep, "deep_off": deep_off,
+               "sandbox_off": clean_off, "tracked_without_exclude": back, "sweep_ms": ms_opt(swept)}),
     );
     Ok(())
 }

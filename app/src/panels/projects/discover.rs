@@ -48,7 +48,7 @@ pub struct Found {
 /// and none after `deadline`. A folder that is a repository is the one found.
 pub fn discover(folder: &Path, settings: &Discovery, deadline: Instant) -> Found {
     let mut found = Found::default();
-    if settings.exclude.iter().any(|excluded| folder.starts_with(excluded)) {
+    if excluded(folder, &settings.exclude) {
         return found;
     }
     // Each queued directory's depth below `folder` and the direct child of
@@ -111,7 +111,7 @@ pub fn discover(folder: &Path, settings: &Discovery, deadline: Instant) -> Found
     found
 }
 
-/// The latest walk of each project folder, and what it found.
+/// The latest walk of each project folder, and what the last one found.
 #[derive(Default)]
 pub struct Discovered {
     folders: HashMap<PathBuf, Walks>,
@@ -122,8 +122,9 @@ pub struct Discovered {
 struct Walks {
     /// The latest walk started.
     latest: u64,
-    /// The latest walk's result, once it has arrived.
+    /// The last result to arrive, kept while the next walk runs.
     found: Option<Found>,
+    walking: bool,
 }
 
 impl Discovered {
@@ -138,7 +139,7 @@ impl Discovered {
         self.walks += 1;
         let walks = self.folders.entry(folder.to_path_buf()).or_default();
         walks.latest = self.walks;
-        walks.found = None;
+        walks.walking = true;
         self.walks
     }
 
@@ -148,27 +149,32 @@ impl Discovered {
         match self.folders.get_mut(folder) {
             Some(walks) if walks.latest == walk => {
                 walks.found = Some(found);
+                walks.walking = false;
                 true
             }
             _ => false,
         }
     }
 
-    /// Every repository the folders' latest walks found, each once.
+    /// Every repository in the folders' last results, each once.
     pub fn repos(&self) -> BTreeSet<PathBuf> {
         self.folders.values().filter_map(|walks| walks.found.as_ref()).flat_map(|found| found.repos.iter().cloned()).collect()
     }
 
     /// Whether a walk has started and not finished.
     pub fn is_walking(&self) -> bool {
-        self.folders.values().any(|walks| walks.found.is_none())
+        self.folders.values().any(|walks| walks.walking)
     }
 
-    /// Where `folder`'s latest walk ran out of budget (spec R1.4).
-    #[expect(dead_code, reason = "the budget notice line reads it")]
+    /// Where `folder`'s last walk ran out of budget (spec R1.4).
     pub fn stopped_in(&self, folder: &Path) -> Option<&Path> {
         self.folders.get(folder)?.found.as_ref()?.stopped_in.as_deref()
     }
+}
+
+/// Whether `path` is an `exclude` entry or under one (spec R1.5).
+pub(super) fn excluded(path: &Path, exclude: &[PathBuf]) -> bool {
+    exclude.iter().any(|entry| path.starts_with(entry))
 }
 
 fn skipped(name: &OsStr) -> bool {
@@ -177,7 +183,7 @@ fn skipped(name: &OsStr) -> bool {
 
 /// Whether `dot_git` makes its directory a repository: a directory with a
 /// `HEAD`, or a file starting `gitdir:`.
-fn is_git_entry(dot_git: &Path) -> bool {
+pub(super) fn is_git_entry(dot_git: &Path) -> bool {
     if dot_git.is_dir() {
         return dot_git.join("HEAD").is_file();
     }
@@ -193,7 +199,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{Discovered, Found, discover};
+    use super::{Discovered, Found, discover, excluded};
     use crate::config::Discovery;
 
     /// A scratch tree, removed on drop.
@@ -357,6 +363,32 @@ mod tests {
         assert!(!d.finish(&inner, first, Found::default()));
         assert!(d.is_walking());
         assert!(d.finish(&inner, second, walk_default(&inner)));
+    }
+
+    #[test]
+    fn a_folder_searched_again_keeps_its_last_repositories_until_the_walk_arrives() {
+        let t = Tree::new("again");
+        let repo = t.repo("a/r");
+        let folder = t.path("a");
+        let mut d = Discovered::default();
+        let walk = d.start(&folder);
+        assert!(d.repos().is_empty());
+        assert!(d.finish(&folder, walk, walk_default(&folder)));
+        let walk = d.start(&folder);
+        assert!(d.is_walking());
+        assert_eq!(d.repos().into_iter().collect::<Vec<_>>(), [repo]);
+        assert!(d.finish(&folder, walk, Found::default()));
+        assert!(!d.is_walking());
+        assert!(d.repos().is_empty());
+    }
+
+    #[test]
+    fn an_exclude_entry_covers_the_paths_under_it() {
+        let exclude = [PathBuf::from("/src/huge")];
+        assert!(excluded(Path::new("/src/huge"), &exclude));
+        assert!(excluded(Path::new("/src/huge/sub"), &exclude));
+        assert!(!excluded(Path::new("/src/huger"), &exclude));
+        assert!(!excluded(Path::new("/src"), &exclude));
     }
 
     fn walk_default(folder: &Path) -> Found {

@@ -1,8 +1,8 @@
 //! Lightweight Git status for the tracked repositories: those the explorer
 //! has listed, those holding a place's root, and those a search found.
 //!
-//! One `git status --porcelain=v2 --branch -z` per repository, on the
-//! background executor, at most [`MAX_RUNNING`] at once and one per
+//! One `git status --porcelain=v2 --branch -z` per repository, each on a
+//! thread of its own, at most [`MAX_RUNNING`] at once and one per
 //! repository ([`StatusQueue`]). It re-runs (debounced) when a file in a
 //! listed directory inside it changes and when a watched `index` or `HEAD`
 //! changes, when a poll of its Git directory's [`POLLED`] files sees a
@@ -12,6 +12,7 @@
 //! repository's [`RepoSummary`]: branch, commits ahead, counts and operation.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     process::Command,
@@ -51,6 +52,9 @@ const POLLED: [&str; 13] = [
     "logs/HEAD",
     "refs/stash",
 ];
+/// Of [`POLLED`], the files whose latest change says how recently a
+/// repository was active (spec R2.7).
+const ACTIVITY: [&str; 3] = ["HEAD", "index", "logs/HEAD"];
 /// Of [`POLLED`], the files a linked worktree keeps in the common Git directory.
 const POLLED_COMMON: [&str; 2] = ["config", "refs/stash"];
 
@@ -145,12 +149,33 @@ impl Operation {
     }
 }
 
-/// A repository row's dot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A repository row's dot. Ordered weakest to strongest, so a collapsed
+/// directory shows the strongest repository below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Dot {
+    Ahead,
     File(Status),
     Operation,
+}
+
+/// One of a repository row's counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Count {
     Ahead,
+    Staged,
+    Unstaged,
+    Untracked,
+}
+
+impl Count {
+    pub fn color(self, theme: &Theme) -> Hsla {
+        match self {
+            Count::Ahead => theme.info,
+            Count::Staged => theme.success,
+            Count::Unstaged => theme.warning,
+            Count::Untracked => theme.muted_foreground,
+        }
+    }
 }
 
 impl Dot {
@@ -174,6 +199,30 @@ impl RepoSummary {
         }
         self.ahead.map(|_| Dot::Ahead)
     }
+
+    /// The row's `↑` and counts, in the row's order; none that are zero.
+    pub fn counts(&self) -> Vec<(Count, String)> {
+        let ahead = self.ahead.map(|ahead| {
+            let local = if ahead.local { " local" } else { "" };
+            (Count::Ahead, format!("↑{}{local}", ahead.commits))
+        });
+        let files = [(Count::Staged, '+', self.staged), (Count::Unstaged, '~', self.unstaged), (Count::Untracked, '?', self.untracked)];
+        ahead.into_iter().chain(files.into_iter().filter(|&(.., n)| n > 0).map(|(count, sign, n)| (count, format!("{sign}{n}")))).collect()
+    }
+
+    /// The counts in words, for their tooltip: "1 staged, 2 ahead of
+    /// origin/main".
+    pub fn counts_words(&self) -> String {
+        let files = [(self.staged, "staged"), (self.unstaged, "unstaged"), (self.untracked, "untracked")];
+        let mut words: Vec<String> = files.into_iter().filter(|&(n, _)| n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        if let Some(ahead) = self.ahead {
+            words.push(match (&self.upstream, ahead.local) {
+                (Some(upstream), false) => format!("{} ahead of {upstream}", ahead.commits),
+                _ => format!("{} on no remote", ahead.commits),
+            });
+        }
+        words.join(", ")
+    }
 }
 
 #[derive(Default)]
@@ -193,6 +242,8 @@ pub struct StatusQueue {
     running: HashMap<PathBuf, (u64, Instant)>,
     again: HashSet<PathBuf>,
     slow: HashSet<PathBuf>,
+    /// Running, but no longer tracked: no `slow` when they finish.
+    forgotten: HashSet<PathBuf>,
     runs: u64,
 }
 
@@ -204,10 +255,19 @@ impl Default for StatusQueue {
 
 impl StatusQueue {
     pub fn with_limit(limit: usize) -> Self {
-        Self { limit, waiting: VecDeque::new(), running: HashMap::new(), again: HashSet::new(), slow: HashSet::new(), runs: 0 }
+        Self {
+            limit,
+            waiting: VecDeque::new(),
+            running: HashMap::new(),
+            again: HashSet::new(),
+            slow: HashSet::new(),
+            forgotten: HashSet::new(),
+            runs: 0,
+        }
     }
 
     pub fn request(&mut self, repo: PathBuf) {
+        self.forgotten.remove(&repo);
         if self.running.contains_key(&repo) {
             self.again.insert(repo);
         } else if !self.waiting.contains(&repo) {
@@ -215,11 +275,13 @@ impl StatusQueue {
         }
     }
 
-    /// Start what may start now: each repository with its run's id.
-    pub fn start(&mut self, now: Instant) -> Vec<(PathBuf, u64)> {
+    /// Start what may start now, lowest `rank` first and, of equals, the
+    /// first asked for: each repository with its run's id.
+    pub fn start<R: Ord>(&mut self, now: Instant, rank: impl Fn(&Path) -> R) -> Vec<(PathBuf, u64)> {
         let mut started = Vec::new();
         while self.running.len() < self.limit
-            && let Some(repo) = self.waiting.pop_front()
+            && let Some(best) = (0..self.waiting.len()).min_by_key(|&ix| rank(&self.waiting[ix]))
+            && let Some(repo) = self.waiting.remove(best)
         {
             self.runs += 1;
             self.running.insert(repo.clone(), (self.runs, now));
@@ -232,6 +294,9 @@ impl StatusQueue {
     /// `slow`; longer sets it.
     pub fn finish(&mut self, repo: &Path, now: Instant) {
         let Some((_, started)) = self.running.remove(repo) else { return };
+        if self.forgotten.remove(repo) {
+            return;
+        }
         if now.duration_since(started) < SLOW_AFTER {
             self.slow.remove(repo);
         } else {
@@ -245,7 +310,7 @@ impl StatusQueue {
     /// Run `run` of `repo` reached [`SLOW_AFTER`]: true, and `slow` set,
     /// when it is still running.
     pub fn overdue(&mut self, repo: &Path, run: u64) -> bool {
-        let running = self.running.get(repo).is_some_and(|&(id, _)| id == run);
+        let running = self.running.get(repo).is_some_and(|&(id, _)| id == run) && !self.forgotten.contains(repo);
         if running {
             self.slow.insert(repo.to_path_buf());
         }
@@ -255,6 +320,9 @@ impl StatusQueue {
     /// `repo` is no longer tracked: drop what waits for it. A status
     /// running for it finishes, unseen.
     pub fn forget(&mut self, repo: &Path) {
+        if self.running.contains_key(repo) {
+            self.forgotten.insert(repo.to_path_buf());
+        }
         self.waiting.retain(|r| r != repo);
         self.again.remove(repo);
         self.slow.remove(repo);
@@ -271,6 +339,10 @@ impl StatusQueue {
 
 /// A Git directory's [`POLLED`] files, as last seen.
 pub type Stamp = Vec<Option<(SystemTime, u64, u64)>>;
+
+/// Where a repository's status comes in the queue (spec R2.7): its tier,
+/// then the most recently active first.
+type Rank = (u8, Reverse<Option<SystemTime>>);
 
 #[derive(Default)]
 pub struct GitState {
@@ -289,19 +361,103 @@ pub struct GitState {
     git_dirs: HashMap<PathBuf, PathBuf>,
     /// Each tracked repository's Git directory files at the last poll.
     stamps: HashMap<PathBuf, Stamp>,
+    /// The paths of the rows on screen, and the sessions' directories.
+    on_screen: Vec<PathBuf>,
+    session_dirs: Vec<PathBuf>,
+    /// The tracked repositories holding one of those: their statuses start first.
+    focus: HashSet<PathBuf>,
+    /// The id of each repository's latest status started; ids increase.
+    #[cfg(feature = "trial")]
+    runs: HashMap<PathBuf, u64>,
+    /// Each directory above a repository with a dot: the strongest such
+    /// dot below it (spec R3.6). Rebuilt when a repository's dot changes.
+    below: HashMap<PathBuf, Dot>,
 }
 
 impl GitState {
     pub fn status(&self, path: &Path, is_dir: bool) -> Option<Status> {
         // The innermost repository wins, so nested repositories and
         // submodules show their own status rather than the outer one's.
-        let repo = longest_root(self.repos.iter(), path)?.1;
+        let repo = innermost(&self.repos, path)?.1;
         if is_dir { repo.dirs.get(path).copied() } else { repo.files.get(path).copied() }
     }
 
     /// `repo`'s row values, once its status has been read.
     pub fn summary(&self, repo: &Path) -> Option<&RepoSummary> {
         self.repos.get(repo).map(|status| &status.summary)
+    }
+
+    /// The strongest dot of the repositories below `dir`, `dir` itself not
+    /// included (spec R3.6).
+    pub fn strongest_below(&self, dir: &Path) -> Option<Dot> {
+        self.below.get(dir).copied()
+    }
+
+    /// Keep `repo`'s newly read status.
+    fn set_status(&mut self, repo: PathBuf, status: RepoStatus) {
+        let changed = self.repos.get(&repo).and_then(|old| old.summary.dot()) != status.summary.dot();
+        self.repos.insert(repo, status);
+        if changed {
+            self.rebuild_below();
+        }
+    }
+
+    fn rebuild_below(&mut self) {
+        let Self { repos, below, .. } = self;
+        below.clear();
+        for (repo, status) in repos.iter() {
+            let Some(dot) = status.summary.dot() else { continue };
+            for dir in repo.ancestors().skip(1) {
+                match below.get_mut(dir) {
+                    // Each directory holds at least what any below it holds,
+                    // so the rest of the way up already has this dot.
+                    Some(strongest) if *strongest >= dot => break,
+                    Some(strongest) => *strongest = dot,
+                    None => _ = below.insert(dir.to_path_buf(), dot),
+                }
+            }
+        }
+    }
+
+    /// The rows on screen show `paths`.
+    pub fn set_on_screen(&mut self, paths: Vec<PathBuf>) {
+        if paths != self.on_screen {
+            self.on_screen = paths;
+            self.refocus();
+        }
+    }
+
+    /// The sessions' directories are `dirs`.
+    pub fn set_session_dirs(&mut self, dirs: Vec<PathBuf>) {
+        if dirs != self.session_dirs {
+            self.session_dirs = dirs;
+            self.refocus();
+        }
+    }
+
+    fn refocus(&mut self) {
+        let paths = self.on_screen.iter().chain(&self.session_dirs);
+        self.focus = paths.filter_map(|path| self.repo_containing(path)).map(Path::to_path_buf).collect();
+    }
+
+    /// Where `repo`'s status comes in the queue.
+    #[cfg(test)]
+    fn rank(&self, repo: &Path) -> Rank {
+        rank(&self.focus, &self.watched, &self.stamps, repo)
+    }
+
+    /// The repositories whose statuses start first, sorted.
+    #[cfg(feature = "trial")]
+    pub fn first_repos(&self) -> Vec<PathBuf> {
+        let mut repos: Vec<PathBuf> = self.focus.iter().cloned().collect();
+        repos.sort();
+        repos
+    }
+
+    /// The id of the latest status started for `repo` (for the trial).
+    #[cfg(feature = "trial")]
+    pub fn status_run(&self, repo: &Path) -> Option<u64> {
+        self.runs.get(repo).copied()
     }
 
     /// Whether `repo`'s status has run for over [`SLOW_AFTER`] (spec R2.6).
@@ -328,12 +484,15 @@ impl GitState {
     pub fn sync(&mut self, watched: &BTreeSet<PathBuf>, found: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
         let dropped: Vec<PathBuf> =
             self.tracked.iter().filter(|repo| !watched.contains(*repo) && !found.contains(*repo)).cloned().collect();
+        let dots_dropped = dropped.iter().any(|repo| self.repos.get(repo).is_some_and(|status| status.summary.dot().is_some()));
         for repo in dropped {
             self.tracked.remove(&repo);
             self.repos.remove(&repo);
             self.queue.forget(&repo);
             self.scheduled.remove(&repo);
             self.stamps.remove(&repo);
+            #[cfg(feature = "trial")]
+            self.runs.remove(&repo);
             self.git_dirs.retain(|_, r| *r != repo);
         }
         self.watched = watched.iter().cloned().collect();
@@ -346,6 +505,10 @@ impl GitState {
                 added.push(repo.clone());
             }
         }
+        if dots_dropped {
+            self.rebuild_below();
+        }
+        self.refocus();
         added
     }
 
@@ -356,11 +519,7 @@ impl GitState {
 
     /// The innermost tracked repository holding `path`.
     pub fn repo_containing(&self, path: &Path) -> Option<&Path> {
-        self.tracked
-            .iter()
-            .filter(|repo| path.starts_with(repo))
-            .max_by_key(|repo| repo.as_os_str().len())
-            .map(PathBuf::as_path)
+        path.ancestors().find_map(|dir| self.tracked.get(dir)).map(PathBuf::as_path)
     }
 
     /// The repository whose status a change to `path` may affect: the
@@ -368,7 +527,7 @@ impl GitState {
     /// repository that contains `path`. Other changes inside a Git
     /// directory (objects, locks, logs) are ignored.
     pub fn repo_for_change(&self, path: &Path) -> Option<PathBuf> {
-        if let Some((git_dir, repo)) = longest_root(self.git_dirs.iter(), path) {
+        if let Some((git_dir, repo)) = innermost(&self.git_dirs, path) {
             let name = path.file_name()?;
             let meta = path.parent() == Some(git_dir.as_path()) && (name == "index" || name == "HEAD");
             return meta.then(|| repo.clone());
@@ -382,17 +541,27 @@ impl GitState {
         self.git_dirs.iter().map(|(dir, repo)| (repo.clone(), dir.clone())).collect()
     }
 
-    /// Keep fresh stamps; a repository whose stamp changed gets a status.
-    /// A first stamp only records: its status was read when it was tracked.
+    /// Keep fresh stamps; the repositories whose stamps changed get their
+    /// statuses, queued together so they start in order.
     pub fn apply_stamps(&mut self, stamps: Vec<(PathBuf, Stamp)>, cx: &mut Context<ProjectsPanel>) {
+        let changed = self.take_stamps(stamps);
+        self.request_many(changed, cx);
+    }
+
+    /// Keep fresh stamps of tracked repositories, returning those whose
+    /// stamp changed or is the first: the status read when a repository
+    /// was tracked may predate a change the first stamp holds.
+    fn take_stamps(&mut self, stamps: Vec<(PathBuf, Stamp)>) -> Vec<PathBuf> {
+        let mut changed = Vec::new();
         for (repo, stamp) in stamps {
             if !self.tracked.contains(&repo) {
                 continue;
             }
-            if self.stamps.insert(repo.clone(), stamp.clone()).is_some_and(|old| old != stamp) {
-                self.request(repo, cx);
+            if self.stamps.insert(repo.clone(), stamp.clone()).is_none_or(|old| old != stamp) {
+                changed.push(repo);
             }
         }
+        changed
     }
 
     /// Refresh `repo` after [`REFRESH_DEBOUNCE`]; further requests until
@@ -415,26 +584,43 @@ impl GitState {
 
     /// Read every tracked repository's status (a full sweep's half).
     pub fn request_all(&mut self, cx: &mut Context<ProjectsPanel>) {
-        for repo in self.tracked() {
-            self.queue.request(repo);
-        }
-        self.pump(cx);
+        self.request_many(self.tracked(), cx);
     }
 
     /// Queue `repo`'s status.
     pub fn request(&mut self, repo: PathBuf, cx: &mut Context<ProjectsPanel>) {
-        self.queue.request(repo);
+        self.request_many(vec![repo], cx);
+    }
+
+    /// Queue the statuses of `repos`, all before any starts, so they start
+    /// in order.
+    pub fn request_many(&mut self, repos: Vec<PathBuf>, cx: &mut Context<ProjectsPanel>) {
+        for repo in repos {
+            self.queue.request(repo);
+        }
         self.pump(cx);
     }
 
     /// Start what the queue allows: each status in the background, with a
     /// timer that marks it `slow`.
     fn pump(&mut self, cx: &mut Context<ProjectsPanel>) {
-        for (repo, run) in self.queue.start(Instant::now()) {
-            let task = cx.background_spawn({
-                let repo = repo.clone();
-                async move { read_status(&repo) }
+        let Self { queue, focus, watched, stamps, .. } = self;
+        let started = queue.start(Instant::now(), |repo| rank(focus, watched, stamps, repo));
+        for (repo, run) in started {
+            #[cfg(feature = "trial")]
+            self.runs.insert(repo.clone(), run);
+            // A thread of its own: `git` blocks, and a slow status would
+            // otherwise hold an executor thread that listings and walks need.
+            let (tx, rx) = async_channel::bounded(1);
+            let thread = std::thread::Builder::new().name("git-status".into()).spawn({
+                let (repo, tx) = (repo.clone(), tx.clone());
+                move || {
+                    let _ = tx.send_blocking(read_status(&repo));
+                }
             });
+            if let Err(err) = thread {
+                let _ = tx.try_send(Err(anyhow::anyhow!("cannot start a thread: {err}")));
+            }
             cx.spawn({
                 let repo = repo.clone();
                 async move |this, cx| {
@@ -448,13 +634,13 @@ impl GitState {
             })
             .detach();
             cx.spawn(async move |this, cx| {
-                let status = task.await;
+                let status = rx.recv().await.unwrap_or_else(|_| Err(anyhow::anyhow!("its thread ended without a result")));
                 let _ = this.update(cx, |this, cx| {
                     let git = &mut this.git;
                     git.queue.finish(&repo, Instant::now());
                     match status {
                         // Not tracked any more: the result is dropped.
-                        Ok(status) if git.tracked.contains(&repo) => _ = git.repos.insert(repo, status),
+                        Ok(status) if git.tracked.contains(&repo) => git.set_status(repo, status),
                         Ok(_) => {}
                         // Deleted: the sweep's search drops it.
                         Err(_) if !repo.exists() => {}
@@ -469,9 +655,27 @@ impl GitState {
     }
 }
 
-/// The entry of `roots` with the longest key that is a prefix of `path`.
-fn longest_root<'a, V>(roots: impl Iterator<Item = (&'a PathBuf, V)>, path: &Path) -> Option<(&'a PathBuf, V)> {
-    roots.filter(|(root, _)| path.starts_with(root)).max_by_key(|(root, _)| root.as_os_str().len())
+/// Where `repo`'s status comes in the queue (spec R2.7): first those in
+/// `focus`, then the `watched`, then the rest; within each, the latest
+/// change to `HEAD`, `index` or `logs/HEAD` first.
+fn rank(focus: &HashSet<PathBuf>, watched: &HashSet<PathBuf>, stamps: &HashMap<PathBuf, Stamp>, repo: &Path) -> Rank {
+    let tier = if focus.contains(repo) {
+        0
+    } else if watched.contains(repo) {
+        1
+    } else {
+        2
+    };
+    let active = stamps.get(repo).and_then(|stamp| {
+        ACTIVITY.iter().filter_map(|name| POLLED.iter().position(|polled| polled == name)).filter_map(|slot| stamp.get(slot)?.map(|(time, ..)| time)).max()
+    });
+    (tier, Reverse(active))
+}
+
+/// The entry of `roots` whose key is `path` or its nearest ancestor: a
+/// lookup per ancestor, however many roots there are.
+fn innermost<'a, V>(roots: &'a HashMap<PathBuf, V>, path: &Path) -> Option<(&'a PathBuf, &'a V)> {
+    path.ancestors().find_map(|dir| roots.get_key_value(dir))
 }
 
 /// The repository holding `path` (a file or directory): the nearest of it
@@ -491,6 +695,11 @@ fn git_dir(repo: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(&dot_git).ok()?;
     let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
     Some(repo.join(target)).filter(|dir| dir.is_dir())
+}
+
+/// `repo`'s Git directory's [`POLLED`] files, when it has a Git directory.
+pub fn repo_stamp(repo: &Path) -> Option<Stamp> {
+    git_dir(repo).map(|git_dir| stamp(&git_dir))
 }
 
 /// The modification time, length and inode of each of `git_dir`'s
@@ -534,7 +743,11 @@ fn read_status(repo: &Path) -> anyhow::Result<RepoStatus> {
     let out = run_git(repo, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])?;
     let mut status = parse_status(repo, &out);
     let summary = &mut status.summary;
-    if summary.upstream.is_none() && run_git(repo, &["remote"]).is_ok_and(|out| !out.is_empty()) {
+    // An upstream can be a local branch: with no remote, nothing is ahead.
+    let has_remote = || run_git(repo, &["remote"]).is_ok_and(|out| !out.is_empty());
+    if summary.ahead.is_some() && !has_remote() {
+        summary.ahead = None;
+    } else if summary.upstream.is_none() && has_remote() {
         // Fails on a branch with no commits yet, which has nothing ahead.
         let local = run_git(repo, &["rev-list", "--count", "HEAD", "--not", "--remotes"]).ok();
         let commits = local.and_then(|out| String::from_utf8_lossy(&out).trim().parse().ok()).unwrap_or(0);
@@ -648,7 +861,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Ahead, Dot, GitState, Operation, Path, RepoStatus, RepoSummary, Status, StatusQueue, parse_status, read_status, repo_root,
+        Ahead, Count, Dot, GitState, POLLED, Operation, Path, RepoStatus, RepoSummary, Status, StatusQueue, parse_status, read_status, repo_root,
         stamp,
     };
 
@@ -696,6 +909,64 @@ mod tests {
         assert_eq!(git.repo_for_change(Path::new("/r/.git/index.lock")), None);
         assert_eq!(git.repo_for_change(Path::new("/r/.git/objects/ab")), None);
         assert_eq!(git.repo_for_change(Path::new("/elsewhere/a.rs")), None);
+    }
+
+    #[test]
+    fn a_rows_counts_follow_the_table_order_and_read_as_words() {
+        let shown = |s: &RepoSummary| s.counts().into_iter().map(|(_, text)| text).collect::<Vec<_>>();
+        let s = RepoSummary {
+            upstream: Some("origin/main".into()),
+            ahead: Some(Ahead { commits: 2, local: false }),
+            staged: 1,
+            unstaged: 3,
+            untracked: 1,
+            ..RepoSummary::default()
+        };
+        assert_eq!(shown(&s), ["↑2", "+1", "~3", "?1"]);
+        assert_eq!(s.counts().iter().map(|(count, _)| *count).collect::<Vec<_>>(), [
+            Count::Ahead,
+            Count::Staged,
+            Count::Unstaged,
+            Count::Untracked
+        ]);
+        assert_eq!(s.counts_words(), "1 staged, 3 unstaged, 1 untracked, 2 ahead of origin/main");
+        let local = RepoSummary { ahead: Some(Ahead { commits: 1, local: true }), unstaged: 2, ..RepoSummary::default() };
+        assert_eq!(shown(&local), ["↑1 local", "~2"]);
+        assert_eq!(local.counts_words(), "2 unstaged, 1 on no remote");
+        assert!(RepoSummary::default().counts().is_empty());
+        assert_eq!(RepoSummary::default().counts_words(), "");
+    }
+
+    #[test]
+    fn a_directory_shows_the_strongest_repository_below_it() {
+        assert!(Dot::Ahead < Dot::File(Status::Untracked));
+        assert!(Dot::File(Status::Untracked) < Dot::File(Status::Modified));
+        assert!(Dot::File(Status::Conflict) < Dot::Operation);
+        let ahead = RepoSummary { ahead: Some(Ahead { commits: 1, local: false }), ..RepoSummary::default() };
+        let untracked = RepoSummary { untracked: 1, strongest: Some(Status::Untracked), ..RepoSummary::default() };
+        let merging = RepoSummary { operation: Some(Operation::Merging), ..RepoSummary::default() };
+        let repos = ["/p/a/x", "/p/a/y/z", "/p/b", "/p/ab"];
+        let mut git = GitState::default();
+        let none = BTreeSet::new();
+        git.sync(&none, &repos.map(PathBuf::from).into_iter().collect());
+        let status = |summary: &RepoSummary| RepoStatus { summary: summary.clone(), ..RepoStatus::default() };
+        git.set_status("/p/a/x".into(), status(&ahead));
+        git.set_status("/p/a/y/z".into(), status(&untracked));
+        git.set_status("/p/b".into(), status(&RepoSummary::default()));
+        git.set_status("/p/ab".into(), status(&merging));
+        assert_eq!(git.strongest_below(Path::new("/p/a")), Some(Dot::File(Status::Untracked)));
+        assert_eq!(git.strongest_below(Path::new("/p/a/y")), Some(Dot::File(Status::Untracked)));
+        assert_eq!(git.strongest_below(Path::new("/p")), Some(Dot::Operation));
+        // A clean repository shows nothing, and a repository is not below itself.
+        assert_eq!(git.strongest_below(Path::new("/p/b")), None);
+        assert_eq!(git.strongest_below(Path::new("/p/a/x")), None);
+        // The untracked file goes: the ahead repository is the strongest left.
+        git.set_status("/p/a/y/z".into(), status(&RepoSummary::default()));
+        assert_eq!(git.strongest_below(Path::new("/p/a")), Some(Dot::Ahead));
+        assert_eq!(git.strongest_below(Path::new("/p/a/y")), None);
+        // Untracked, a repository's dot goes from the directories above it.
+        git.sync(&none, &["/p/a/x", "/p/b"].map(PathBuf::from).into_iter().collect());
+        assert_eq!(git.strongest_below(Path::new("/p")), Some(Dot::Ahead));
     }
 
     #[cfg(unix)]
@@ -780,7 +1051,7 @@ mod tests {
     }
 
     fn started(queue: &mut StatusQueue, now: Instant) -> Vec<PathBuf> {
-        queue.start(now).into_iter().map(|(repo, _)| repo).collect()
+        queue.start(now, |_| ()).into_iter().map(|(repo, _)| repo).collect()
     }
 
     #[test]
@@ -807,12 +1078,100 @@ mod tests {
     }
 
     #[test]
+    fn changed_and_first_stamps_are_returned_together() {
+        let mut git = GitState::default();
+        for repo in ["/r/a", "/r/b", "/r/c"] {
+            git.tracked.insert(repo.into());
+        }
+        let stamp = |n: u64| vec![Some((std::time::UNIX_EPOCH + Duration::from_secs(n), 0, 0)); POLLED.len()];
+        let all = |n: u64| ["/r/a", "/r/b", "/r/c", "/r/untracked"].map(|repo| (PathBuf::from(repo), stamp(n))).to_vec();
+        // A first stamp may follow a change the first status missed.
+        assert_eq!(git.take_stamps(all(1)), [PathBuf::from("/r/a"), PathBuf::from("/r/b"), PathBuf::from("/r/c")]);
+        assert!(git.take_stamps(all(1)).is_empty());
+        let mut changed = all(1);
+        changed[0].1 = stamp(2);
+        changed[2].1 = stamp(2);
+        changed[3].1 = stamp(2);
+        assert_eq!(git.take_stamps(changed), [PathBuf::from("/r/a"), PathBuf::from("/r/c")]);
+        assert!(!git.stamps.contains_key(Path::new("/r/untracked")));
+    }
+
+    #[test]
+    fn the_queue_starts_the_best_ranked_first() {
+        let mut q = StatusQueue::with_limit(2);
+        let now = Instant::now();
+        for repo in ["/a", "/b", "/c", "/d"] {
+            q.request(repo.into());
+        }
+        let rank = |repo: &Path| match repo.to_str() {
+            Some("/c") => 0,
+            Some("/d") => 1,
+            _ => 2,
+        };
+        let started = |q: &mut StatusQueue| q.start(now, rank).into_iter().map(|(repo, _)| repo).collect::<Vec<_>>();
+        assert_eq!(started(&mut q), [Path::new("/c"), Path::new("/d")]);
+        q.finish(Path::new("/c"), now);
+        // Of equals, the first asked for.
+        assert_eq!(started(&mut q), [Path::new("/a")]);
+    }
+
+    #[test]
+    fn statuses_start_on_screen_then_listed_then_most_recently_active() {
+        let at = |slot: usize, secs: u64| {
+            let mut stamp = vec![None; POLLED.len()];
+            stamp[slot] = Some((std::time::UNIX_EPOCH + Duration::from_secs(secs), 0, 0));
+            stamp
+        };
+        let slot = |name: &str| POLLED.iter().position(|polled| *polled == name).unwrap();
+        let mut git = GitState::default();
+        for repo in ["/r/a", "/r/b", "/r/c", "/r/d", "/r/e", "/r/f"] {
+            git.tracked.insert(repo.into());
+        }
+        git.watched.insert("/r/b".into());
+        git.stamps.insert("/r/d".into(), at(slot("logs/HEAD"), 300));
+        git.stamps.insert("/r/e".into(), at(slot("index"), 200));
+        git.stamps.insert("/r/f".into(), at(slot("HEAD"), 100));
+        git.stamps.insert("/r/a".into(), at(slot("HEAD"), 50));
+        // A row inside c is on screen; a session started in f.
+        git.set_on_screen(vec!["/r/c/src/main.rs".into(), "/r".into()]);
+        git.set_session_dirs(vec!["/r/f/sub".into()]);
+        let mut repos = git.tracked();
+        repos.sort_by_key(|repo| git.rank(repo));
+        assert_eq!(repos, ["/r/f", "/r/c", "/r/b", "/r/d", "/r/e", "/r/a"].map(PathBuf::from));
+        // A change of a file the order does not read leaves it.
+        git.stamps.insert("/r/e".into(), at(slot("FETCH_HEAD"), 900));
+        repos.sort_by_key(|repo| git.rank(repo));
+        assert_eq!(repos, ["/r/f", "/r/c", "/r/b", "/r/d", "/r/a", "/r/e"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn a_status_finishing_after_forget_leaves_no_slow() {
+        let mut q = StatusQueue::with_limit(8);
+        let t0 = Instant::now();
+        let a = Path::new("/a");
+        q.request(a.into());
+        let [(_, run)] = q.start(t0, |_| ())[..] else { panic!("one start") };
+        q.forget(a);
+        assert!(!q.overdue(a, run));
+        q.finish(a, t0 + Duration::from_secs(12));
+        assert!(!q.is_slow(a));
+        // Tracked again while it ran: the late run still counts.
+        q.request(a.into());
+        let [(_, run)] = q.start(t0, |_| ())[..] else { panic!("one start") };
+        q.forget(a);
+        q.request(a.into());
+        assert!(q.overdue(a, run));
+        q.finish(a, t0 + Duration::from_secs(12));
+        assert!(q.is_slow(a));
+    }
+
+    #[test]
     fn slow_shows_from_ten_seconds_until_a_status_finishes_in_under_ten() {
         let mut q = StatusQueue::with_limit(8);
         let t0 = Instant::now();
         let a = Path::new("/a");
         q.request(a.into());
-        let [(_, first)] = q.start(t0)[..] else { panic!("one start") };
+        let [(_, first)] = q.start(t0, |_| ())[..] else { panic!("one start") };
         assert!(!q.is_slow(a));
         assert!(q.overdue(a, first));
         assert!(q.is_slow(a));
@@ -820,14 +1179,14 @@ mod tests {
         q.finish(a, t0 + Duration::from_secs(12));
         assert!(q.is_slow(a));
         q.request(a.into());
-        let [(_, second)] = q.start(t0 + Duration::from_secs(12))[..] else { panic!("one start") };
+        let [(_, second)] = q.start(t0 + Duration::from_secs(12), |_| ())[..] else { panic!("one start") };
         // The first run's timer is stale.
         assert!(!q.overdue(a, first));
         q.finish(a, t0 + Duration::from_secs(22));
         assert!(q.is_slow(a));
         // Only a status under 10 s clears it.
         q.request(a.into());
-        q.start(t0 + Duration::from_secs(22));
+        q.start(t0 + Duration::from_secs(22), |_| ());
         q.finish(a, t0 + Duration::from_secs(25));
         assert!(!q.is_slow(a));
         assert!(!q.overdue(a, second));
@@ -1049,6 +1408,17 @@ mod tests {
         assert_eq!(summary.dot(), None);
     }
 
+    #[test]
+    fn a_local_branch_as_upstream_with_no_remote_is_never_ahead() {
+        let s = Scratch::new("localupstream");
+        let repo = s.repo("r");
+        git(&repo, &["checkout", "--quiet", "-b", "x", "--track", "main"]);
+        commit(&repo, "two");
+        let summary = read_summary(&repo);
+        assert_eq!(summary.ahead, None);
+        assert_eq!(summary.dot(), None);
+    }
+
     /// Start an operation that conflicts on `a.txt`: `CONFLICT` until the
     /// file is resolved, then the operation itself.
     fn conflict_then(name: &str, start: &[&str], operation: Operation) {
@@ -1061,6 +1431,8 @@ mod tests {
         let summary = read_summary(&repo);
         assert_eq!(summary.operation, Some(Operation::Conflict), "{name}");
         assert_eq!(summary.dot(), Some(Dot::File(Status::Conflict)));
+        // A conflicted file counts as unstaged too (row values table).
+        assert_eq!(summary.unstaged, 1, "{name}");
         write(&repo, "a.txt", "resolved\n");
         git(&repo, &["add", "a.txt"]);
         assert_eq!(read_summary(&repo).operation, Some(operation), "{name}");

@@ -13,7 +13,7 @@ Every Git repository under a project's folders shows on its Projects panel row w
 | `↑N` | commits ahead of the upstream | `info` |
 | `↑N local` | with no upstream, commits on no remote | `info` |
 | `+N` | files with staged changes | `success` |
-| `~N` | files with unstaged changes: modified, deleted or type-changed, or a dirty submodule | `warning` |
+| `~N` | files with unstaged changes: modified, deleted or type-changed, a dirty submodule, or a conflicted file | `warning` |
 | `?N` | untracked entries; an untracked directory counts as one | `muted_foreground` |
 | Operation | `CONFLICT`, `MERGING`, `REBASING`, `CHERRY-PICKING`, `REVERTING` or `BISECTING` | `danger` |
 
@@ -38,6 +38,7 @@ Order on the row: name, branch, `↑`, counts, operation, dot.
 4. A full sweep re-runs the search and every tracked repository's status. It runs at startup, every 60 s while the window is focused, every 5 min unfocused, and on regaining focus when the last one is over 60 s old.
 5. A repository found only by the search gets no file watches.
 6. A status is never stopped. One still running after 10 s puts `slow` on the row until a status finishes in under 10 s.
+7. Statuses start in this order: repositories whose row, or a row inside them, is on screen, or that hold a session's directory; then those with a listed directory; then the rest. Within each, the most recently active goes first: the latest change to its `HEAD`, `index` or `logs/HEAD`.
 
 ### R3 The row
 
@@ -57,4 +58,4 @@ Order on the row: name, branch, `↑`, counts, operation, dot.
 - A file written into the deep repository by a shell shows on its row within one full sweep, and the number of file watches does not grow when the repository is found.
 - A merge conflict shows `CONFLICT` in the danger colour.
 - An `exclude` entry, after Reload settings, keeps its repository off every row from the next sweep.
-- In a folder of 200 Git repositories made by the trial, every one is found and its row filled within 2 s warm, and the panel scrolls and moves its selection without stalls while they load.
+- In a folder of 200 Git repositories made by the trial, every one is found and its row filled. A full sweep starts the repositories with rows on screen first, and of the rest the most recently active first. The panel scrolls and moves its selection without stalls while they load.
