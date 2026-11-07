@@ -176,12 +176,11 @@ written when its turn comes, against the code as it stands.
   `phase-0` (`specs/003-projects-plan.md`, every phase done); the owner
   tried it on Ubuntu. Not yet tried on the Mac.
 - [ ] **Spec 004, status on repository rows** (P12's dot and counts, plus
-  repository discovery, part of Phase 2, about 1.5 days). Drafted and reviewed
-  2026-11-04 (`specs/004-repo-status-spec.md`); questions 01 folded and
-  the plan written 2026-11-05 (`specs/004-repo-status-plan.md`, four
-  phases). Spec 007 counts on its discovery. Review the plan, then prompt:
-  `Use the human-gated-spec-driven-ai-development skill to
-  implement-next-phase for 004-repo-status-plan.md`.
+  repository discovery, part of Phase 2, about 1.5 days). Built and
+  reviewed (`specs/004-repo-status-final-review.md`, phase 05 fixed its
+  findings); open until the owner has run the by-hand checks in
+  `scripts/linux-check.sh` and `mac-check.sh`: the row's look, narrowing,
+  the counts tooltip, and no stalls while 200 repositories fill.
 - [ ] **Spec 005, diff in context** (Phase 0b, about half a day, lightweight).
   Built 2026-11-03 on `phase-0` (`specs/005-diff-plan.md`, its one phase
   done); the owner has looked at it, and has not yet used it on real work.
@@ -194,11 +193,12 @@ written when its turn comes, against the code as it stands.
   Antigravity, the tunnel's `Password:`. Then tick Phase 1a's acceptance in
   `docs/design.md`.
 - [ ] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Spec
-  ready to plan (2026-11-04, questions 01 folded): a Changed only toggle in
+  written 2026-11-04, questions 01 folded: a Changed only toggle in
   the Projects panel, a Diff-only view for deleted files, and Next and
-  Previous file across a project. Builds on spec 004's discovery. Prompt:
-  `Use the human-gated-spec-driven-ai-development skill to generate-plan for
-  007-changes-spec.md`.
+  Previous file across a project. Builds on spec 004's discovery. Planned
+  2026-11-07 (`specs/007-changes-plan.md`, four phases). Review the plan,
+  then prompt: `Use the human-gated-spec-driven-ai-development skill to
+  implement-next-phase for 007-changes-plan.md`.
 - [ ] Then use Scryne at work and let daily pain pick the order. The default
   is the rest of Phase 1b (6–7 days less projects lite), 1c, 1d, 2, 2b and 1e.
 
