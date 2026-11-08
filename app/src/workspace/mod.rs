@@ -8,17 +8,20 @@
 
 pub mod badges;
 mod chrome;
+pub mod focus;
 pub mod folders;
 mod layout;
 pub mod new_project;
 pub mod new_session;
+pub mod preview;
 pub mod projects;
 pub mod quit;
+pub mod tabs;
 pub mod window_state;
 mod skin;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -28,7 +31,7 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Placement, WindowExt as _,
     dock::{
-        BasePanelView, ClosePanel, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget,
+        BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget,
         NodeId, PaneNode, PaneRef, PanelEvent, PanelId, ToggleZoom, panel_handle,
     },
 };
@@ -41,14 +44,16 @@ use self::{
 };
 use crate::{
     actions::{
-        EditProfiles, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
-        ResetLayout, SaveLayout, ShowSession, ToggleExplorer, ToggleTheme, ToggleUtilities,
+        CloseTab, EditProfiles, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
+        ResetLayout, SaveLayout, ShowSession, StepFile, ToggleExplorer, ToggleFocusMode, ToggleTheme, ToggleUtilities,
     },
     attention::{self, Attention, AttentionEntry},
     config::ConfigError,
     panels::{
         EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
+        file::FileMode,
         image::image_format,
+        tab::{TabFilter, TabFlags},
     },
     picker::Picker,
     platform::{self, primary},
@@ -87,8 +92,6 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("ctrl-shift-k", OpenPicker, ctx),
             KeyBinding::new("ctrl-shift-b", ToggleExplorer, ctx),
             KeyBinding::new("ctrl-shift-q", Quit, ctx),
-            // From the Kit dock; handled by the focused tab group.
-            KeyBinding::new("ctrl-shift-w", ClosePanel, ctx),
         ]);
     }
     cx.bind_keys([
@@ -99,7 +102,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(primary!("shift-t"), NewTerminal, ctx),
         KeyBinding::new(primary!("shift-n"), NewSession, ctx),
         KeyBinding::new(primary!("q"), Quit, ctx),
-        KeyBinding::new(primary!("w"), ClosePanel, ctx),
+        KeyBinding::new(primary!("shift-w"), CloseTab, ctx),
+        KeyBinding::new(primary!("shift-o"), ToggleFocusMode, ctx),
+        KeyBinding::new(primary!("w"), CloseTab, ctx),
         KeyBinding::new("shift-escape", ToggleZoom, ctx),
     ]);
     // Reached when Quit is dispatched where no workspace handles it (from an
@@ -119,6 +124,23 @@ pub fn init(cx: &mut App) {
             None => cx.quit(),
         });
     });
+}
+
+/// Run `f` on the workspace in `window`, if it holds one: for a panel's tab
+/// chrome, which has no handle on its workspace.
+pub fn update_workspace<R>(
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+) -> Option<R> {
+    let workspace = workspace_in(window, cx)?;
+    Some(workspace.update(cx, |workspace, cx| f(workspace, window, cx)))
+}
+
+/// The workspace in `window`, if it holds one.
+pub fn workspace_in(window: &Window, cx: &mut App) -> Option<Entity<Workspace>> {
+    let handle = window.window_handle();
+    workspaces(cx).into_iter().find(|(window, _)| *window == handle).map(|(_, workspace)| workspace)
 }
 
 /// Every workspace still open, with its window.
@@ -285,6 +307,47 @@ impl PanelEntity {
         }
     }
 
+    /// The dock's id for the panel.
+    pub fn panel_id(&self) -> PanelId {
+        PanelId::from(match self {
+            Self::Terminal(p) => p.entity_id(),
+            Self::File(p) => p.entity_id(),
+            Self::Image(p) => p.entity_id(),
+            Self::Explorer(p) => p.entity_id(),
+            Self::Inbox(p) => p.entity_id(),
+        })
+    }
+
+    /// The tab's flags; the Projects panel and the Inbox have none.
+    pub fn flags(&self, cx: &App) -> TabFlags {
+        match self {
+            Self::Terminal(panel) => panel.read(cx).flags(),
+            Self::File(panel) => panel.read(cx).flags(),
+            Self::Image(panel) => panel.read(cx).flags(),
+            Self::Explorer(_) | Self::Inbox(_) => TabFlags::default(),
+        }
+    }
+
+    /// Make the tab the preview, or an ordinary tab.
+    pub fn set_preview(&self, preview: bool, cx: &mut App) {
+        match self {
+            Self::Terminal(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
+            Self::File(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
+            Self::Image(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
+            Self::Explorer(_) | Self::Inbox(_) => {}
+        }
+    }
+
+    /// Pin the tab, or unpin it.
+    pub fn set_pinned(&self, pinned: bool, cx: &mut App) {
+        match self {
+            Self::Terminal(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
+            Self::File(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
+            Self::Image(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
+            Self::Explorer(_) | Self::Inbox(_) => {}
+        }
+    }
+
     /// The file a file or image panel shows.
     pub fn file_path(&self, cx: &App) -> Option<PathBuf> {
         match self {
@@ -373,6 +436,18 @@ pub struct Workspace {
     focus_counted: Option<SharedString>,
     /// The open quit prompt, cleared when it closes.
     quit_prompt: Option<quit::QuitPrompt>,
+    /// The open prompt about unsaved files that closing tabs raised.
+    close_prompt: Option<tabs::ClosePrompt>,
+    /// The session the open End session prompt asks about.
+    end_prompt: Option<SharedString>,
+    /// The center group that last held a focused session or file, where a
+    /// file or a preview opens.
+    last_center_group: Option<NodeId>,
+    /// Each preview tab's group at the last layout change, to notice a
+    /// preview dragged to another group (see [`preview::dragged`]).
+    preview_groups: HashMap<SharedString, NodeId>,
+    /// Focus mode and the current project (spec 008 R4).
+    focus: focus::FocusState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -428,20 +503,26 @@ impl Workspace {
                 if let DockEvent::LayoutChanged = event {
                     this.watch_explorer(window, cx);
                     this.on_layout_changed(cx);
-                    this.schedule_save(window, cx);
+                    this.keep_dragged_previews(cx);
+                    this.refresh_filter(cx);
+                    this.schedule_save(cx);
                     cx.notify();
                 }
             }),
             cx.observe(&Attention::global(cx), |_, _, cx| cx.notify()),
-            cx.observe(&projects, |_, _, cx| cx.notify()),
+            // A file's project follows the projects' items.
+            cx.observe(&projects, |this, _, cx| {
+                this.refresh_filter(cx);
+                cx.notify();
+            }),
             // A session renamed (see `TerminalSession::rename`) changes what
             // the layout saves.
-            cx.observe_in(&Sessions::global(cx), window, |this, _, window, cx| this.schedule_save(window, cx)),
+            cx.observe(&Sessions::global(cx), |this, _, cx| this.schedule_save(cx)),
             cx.observe_window_bounds(window, |this, window, cx| {
                 let saved = Some(SavedWindow::from_bounds(window.window_bounds()));
                 if this.window != saved {
                     this.window = saved;
-                    this.schedule_save(window, cx);
+                    this.schedule_save(cx);
                 }
             }),
         ];
@@ -464,6 +545,11 @@ impl Workspace {
             shown_sessions: BTreeSet::new(),
             focus_counted: None,
             quit_prompt: None,
+            close_prompt: None,
+            end_prompt: None,
+            last_center_group: None,
+            preview_groups: HashMap::new(),
+            focus: focus::FocusState::default(),
             _subscriptions: subscriptions,
         };
 
@@ -717,7 +803,10 @@ impl Workspace {
             .update(cx, |area, cx| area.toggle_dock(placement, window, cx));
         if self.is_dock_open(placement, cx) {
             // Opening a dock is a request to work in it.
-            if let Some(info) = self.panels(cx).into_iter().find(|i| i.placement == placement && i.selected) {
+            // Not a tab focus mode hides.
+            if let Some(info) =
+                self.panels(cx).into_iter().find(|i| i.placement == placement && i.selected && TabFilter::shows(&i.key, cx))
+            {
                 info.entity.focus_handle(cx).focus(window, cx);
             }
         } else if had_focus {
@@ -737,7 +826,8 @@ impl Workspace {
         let target = self
             .panels(cx)
             .into_iter()
-            .find(|info| info.placement == DockPlacement::Center && info.selected);
+            // Not a tab focus mode hides, which would make its project current.
+            .find(|info| info.placement == DockPlacement::Center && info.selected && TabFilter::shows(&info.key, cx));
         match target {
             Some(info) => info.entity.focus_handle(cx).focus(window, cx),
             None => self.focus_handle.focus(window, cx),
@@ -774,6 +864,10 @@ impl Workspace {
         let Some(info) = self.panel(key, cx) else {
             return false;
         };
+        // A hidden tab shows by making its project current (spec 008 R4.6).
+        if !TabFilter::shows(key, cx) {
+            self.show_hidden_tab(&info.entity, cx);
+        }
         self.set_dock_open(info.placement, true, window, cx);
         self.dock_area.update(cx, |area, cx| {
             if area.zoomed_group().is_some_and(|group| group != info.group) {
@@ -912,6 +1006,68 @@ impl Workspace {
         Some(panel)
     }
 
+    /// Open a file in Diff, or focus its panel and switch it to Diff (spec
+    /// 007 R3.1). A file not on disk opens as a Diff-only panel (R3.2).
+    pub fn open_diff(&mut self, path: impl AsRef<Path>, window: &mut Window, cx: &mut Context<Self>) -> Option<PanelEntity> {
+        self.open_diff_in(path.as_ref(), None, window, cx)
+    }
+
+    /// [`Self::open_diff`], a new panel joining `group` when given.
+    fn open_diff_in(
+        &mut self,
+        path: &Path,
+        group: Option<(DockPlacement, NodeId)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PanelEntity> {
+        let path = self.absolute(path, cx);
+        let open = self.panels(cx).into_iter().find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
+        let panel = match open {
+            Some(info) => {
+                self.focus_key(&info.key, window, cx);
+                info.entity
+            }
+            None => {
+                let panel = if path.exists() {
+                    match image_format(&path) {
+                        Some(_) => ImagePanel::open(path.clone(), cx).map(PanelEntity::Image),
+                        None => FilePanel::open(path.clone(), window, cx).map(PanelEntity::File),
+                    }
+                } else {
+                    Ok(PanelEntity::File(FilePanel::open_deleted(path.clone(), window, cx)))
+                };
+                let panel = match panel {
+                    Ok(panel) => panel,
+                    Err(err) => {
+                        window.push_notification(format!("Cannot open {}: {err}", path.display()), cx);
+                        return None;
+                    }
+                };
+                let (placement, target) = match group {
+                    Some((placement, group)) => (placement, Some(group)),
+                    None => (DockPlacement::Center, self.center_target_group(window, cx)),
+                };
+                self.place(panel.clone(), placement, target, window, cx);
+                panel
+            }
+        };
+        if let PanelEntity::File(file) = &panel {
+            file.update(cx, |file, cx| file.set_mode(FileMode::Diff, window, cx));
+        }
+        Some(panel)
+    }
+
+    /// Next or Previous file (spec 007 R4.3, spec 008 R1.4): `to` in Diff
+    /// in the preview tab of `from`'s group, or focused where it is open.
+    fn on_step_file(&mut self, action: &StepFile, window: &mut Window, cx: &mut Context<Self>) {
+        let group = self
+            .panels(cx)
+            .into_iter()
+            .find(|info| info.placement == DockPlacement::Center && info.entity.file_path(cx).as_deref() == Some(action.from.as_path()))
+            .map(|info| info.group);
+        self.preview_file(&action.to, true, group, window, cx);
+    }
+
     fn absolute(&self, path: &Path, cx: &App) -> PathBuf {
         let path = if path.is_absolute() { path.to_path_buf() } else { self.start_dir(cx).join(path) };
         path.canonicalize().unwrap_or(path)
@@ -923,10 +1079,13 @@ impl Workspace {
     fn center_target_group(&self, window: &Window, cx: &App) -> Option<NodeId> {
         let holds_work =
             |info: &PanelInfo| info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File);
+        let panels = self.panels(cx);
+        let last = self.last_center_group.filter(|group| panels.iter().any(|info| info.group == *group && holds_work(info)));
         self.active_panel(window, cx)
             .filter(holds_work)
-            .or_else(|| self.panels(cx).into_iter().find(holds_work))
             .map(|info| info.group)
+            .or(last)
+            .or_else(|| panels.into_iter().find(holds_work).map(|info| info.group))
     }
 
     /// Add a new panel to a region (into `group` when given), select and
@@ -940,13 +1099,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let handle = panel.dock_handle();
-        let panel_id = PanelId::from(match &panel {
-            PanelEntity::Terminal(p) => p.entity_id(),
-            PanelEntity::File(p) => p.entity_id(),
-            PanelEntity::Image(p) => p.entity_id(),
-            PanelEntity::Explorer(p) => p.entity_id(),
-            PanelEntity::Inbox(p) => p.entity_id(),
-        });
+        let panel_id = panel.panel_id();
         self.dock_area.update(cx, |area, cx| {
             area.add_panel_view(handle, placement, None, window, cx);
             // `add_panel_view` joins the region's first group; move it to the
@@ -1105,14 +1258,14 @@ impl Workspace {
 
     /// The current layout as versioned JSON (see [`LAYOUT_VERSION`]).
     pub fn layout_json(&self, cx: &App) -> String {
-        layout::to_json(&self.dock_area.read(cx).dump(cx), self.window)
+        layout::to_json(&self.dock_area.read(cx).dump(cx), self.window, self.focus)
     }
 
     /// Replace the layout with one from [`Self::layout_json`]. Panels are
     /// rebuilt through their `restore` constructors; terminals reattach to
     /// their sessions, so no process is restarted.
     pub fn load_layout_json(&mut self, json: &str, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let state = layout::from_json(json)?;
+        let (state, focus) = layout::from_json(json)?;
         // Restored agents need the whole layout to tell which resumes with
         // a `resume_latest` command (spec R5.3).
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
@@ -1127,6 +1280,10 @@ impl Workspace {
             }
             anyhow::Ok(())
         })?;
+        // A load gives every group a new id: that is not a drag.
+        self.preview_groups = self.previews(cx).into_iter().collect();
+        self.focus = focus;
+        self.refresh_filter(cx);
         self.last_saved = Some(self.layout_json(cx));
         cx.notify();
         Ok(())
@@ -1224,9 +1381,9 @@ impl Workspace {
         if self.explorer_watch.as_ref().is_some_and(|(id, _)| *id == explorer.entity_id()) {
             return;
         }
-        let subscription = cx.subscribe_in(&explorer, window, |this, _, event: &PanelEvent, window, cx| {
+        let subscription = cx.subscribe_in(&explorer, window, |this, _, event: &PanelEvent, _, cx| {
             if let PanelEvent::LayoutChanged = event {
-                this.schedule_save(window, cx);
+                this.schedule_save(cx);
             }
         });
         self.explorer_watch = Some((explorer.entity_id(), subscription));
@@ -1234,11 +1391,11 @@ impl Workspace {
 
     /// `LayoutChanged` fires on every tab switch and drag step, so writes
     /// are debounced.
-    fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_save(&mut self, cx: &mut Context<Self>) {
         if self.layout_path.is_none() {
             return;
         }
-        self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
+        self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             _ = this.update(cx, |this, cx| {
                 if let Err(err) = this.save_layout(cx) {
@@ -1252,6 +1409,9 @@ impl Workspace {
 
     pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(info) = self.focused_panel(window, cx) {
+            if info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File) {
+                self.last_center_group = Some(info.group);
+            }
             self.last_active = Some(info.key);
         }
         let panels = self.panels(cx);
@@ -1261,7 +1421,18 @@ impl Workspace {
     }
 
     fn on_open_file(&mut self, action: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_any_file(&action.path, window, cx);
+        let panel = match (action.preview, action.diff) {
+            (true, diff) => {
+                self.preview_file(&action.path, diff, None, window, cx);
+                return;
+            }
+            (false, true) => self.open_diff(&action.path, window, cx),
+            (false, false) => self.open_any_file(&action.path, window, cx),
+        };
+        // Opening it on purpose keeps a preview (spec 008 R1.5).
+        if let Some(panel) = panel {
+            panel.set_preview(false, cx);
+        }
     }
 
     fn on_new_project(&mut self, _: &NewProject, window: &mut Window, cx: &mut Context<Self>) {
@@ -1271,7 +1442,16 @@ impl Workspace {
     }
 
     fn on_show_session(&mut self, action: &ShowSession, window: &mut Window, cx: &mut Context<Self>) {
+        if action.preview {
+            self.preview_session(action.id, window, cx);
+            return;
+        }
         self.reattach_session(action.id, window, cx);
+        // Showing it on purpose keeps a preview (spec 008 R1.5).
+        if let Some(session) = Sessions::global(cx).read(cx).get(action.id) {
+            let key = session.read(cx).key();
+            self.keep_open(&key, cx);
+        }
     }
 
     fn on_remove_project(&mut self, action: &RemoveProject, window: &mut Window, cx: &mut Context<Self>) {
@@ -1740,6 +1920,9 @@ impl Render for Workspace {
                 let count = Sessions::global(cx).update(cx, |sessions, _| sessions.next_focus());
                 session.update(cx, |session, _| session.spec.last_focused = count);
             }
+            if info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File) {
+                self.last_center_group = Some(info.group);
+            }
             self.last_active = Some(info.key);
         }
         let panels = self.panels(cx);
@@ -1749,6 +1932,7 @@ impl Render for Workspace {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_open_file))
+            .on_action(cx.listener(Self::on_step_file))
             .on_action(cx.listener(Self::on_new_project))
             .on_action(cx.listener(Self::on_show_session))
             .on_action(cx.listener(Self::on_remove_project))
@@ -1764,6 +1948,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_reload_settings))
             .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(Self::on_quit))
+            .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(|this, _: &ToggleFocusMode, _, cx| this.toggle_focus_mode(cx)))
             .size_full()
             .flex()
             .flex_col()

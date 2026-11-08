@@ -101,6 +101,24 @@ cat <<'CHECKLIST'
     untracked". Narrowing the panel shortens the branch first, then the
     counts go, then the name shortens. `git add README.md` in repo-001
     shows +1 ~1 ?1 within 5 s.
+[ ] Changed files (spec 007), with the fixture project: the Projects
+    header's Changed only button shows as pressed while on, and the tree
+    shows only repo-001's three changed files and the deep repository's
+    scratch.txt; turning it off brings back the tree as you left it. Enter
+    on a changed file opens it in Diff. In the Diff, the header's ↑ and ↓
+    buttons show ⌥↑ and ⌥↓ in their tooltips, and Option+Up and
+    Option+Down go to the previous and next changed file; ↑ is greyed out on
+    the first and ↓ on the last. With the Projects panel's tab closed, both
+    are greyed out.
+[ ] Tabs (spec 008): a terminal, file or image tab's X sits where the Kit
+    X did and closes it; on an unsaved file it asks Save, Discard or Cancel,
+    and so does Cmd+Shift+W. Right-clicking a tab's title opens its menu
+    (the Close items, Pin, Split right, Split down, End session). A single
+    click on a file row shows it in an italic tab that the next single
+    click replaces. The Projects header's Focus button and Cmd+Shift+O turn
+    focus mode on and off, and its tooltip shows ⌘⇧O; while on, the header
+    reads PROJECTS · FOCUS, and a click on another project's file leaves
+    only that project's tabs and pinned ones, which have a pin icon.
 [ ] Agent status (spec 006): `claude` typed into a plain terminal shows
     Claude's sparkle and "Idle (OSC 7501)" in the tab's tooltip within 2 s,
     and is listed, with its status, by Cmd+Q. `/exit` returns the tab to the

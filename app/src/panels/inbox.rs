@@ -61,7 +61,9 @@ impl BasePanel for InboxPanel {
 
 impl Panel for InboxPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.label(cx)
+        // Kit's X stays: closing the Inbox asks nothing.
+        let title = div().id("tab-inbox").child(self.label(cx));
+        super::tab::chrome(self.key(), title, Default::default(), false, super::tab::no_items, cx)
     }
 }
 

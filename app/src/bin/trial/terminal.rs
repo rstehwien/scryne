@@ -30,7 +30,7 @@ pub fn flood(t: &mut Trial) -> anyhow::Result<()> {
     t.settle(150);
     t.key("ctrl-end")?;
     t.key("enter")?;
-    let doc = t.h.cx.read_entity(&doc_panel, |p, _| p.document().clone());
+    let doc = t.h.cx.read_entity(&doc_panel, |p, _| p.document().cloned().expect("a document"));
     let rss_before = rss_kb();
 
     // Baseline: the same keystroke + 16 ms settle loop with no flood running.

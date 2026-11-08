@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Scryne</title>
+  <desc id="desc">A copper gear with verdigris suspended in a dark crystal ball on a copper stand.</desc>
+  <defs>
+    <radialGradient id="glass" cx="36%" cy="24%" r="82%">
+      <stop stop-color="#1E6B66"/>
+      <stop offset=".35" stop-color="#141826"/>
+      <stop offset=".7" stop-color="#0D0221"/>
+      <stop offset=".93" stop-color="#141826"/>
+      <stop offset="1" stop-color="#43B3AE"/>
+    </radialGradient>
+    <linearGradient id="copper" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#FFC29A"/>
+      <stop offset=".3" stop-color="#F07A42"/>
+      <stop offset=".6" stop-color="#C9572B"/>
+      <stop offset=".8" stop-color="#F07A42"/>
+      <stop offset="1" stop-color="#7E2B18"/>
+    </linearGradient>
+    <linearGradient id="stand">
+      <stop stop-color="#7E2B18"/>
+      <stop offset=".3" stop-color="#F07A42"/>
+      <stop offset=".43" stop-color="#FFC29A"/>
+      <stop offset=".55" stop-color="#C9572B"/>
+      <stop offset="1" stop-color="#7E2B18"/>
+    </linearGradient>
+    <linearGradient id="reflection" x2=".8" y2="1">
+      <stop stop-color="#E4FAFF" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#E4FAFF" stop-opacity="0"/>
+    </linearGradient>
+    <path id="gear" fill-rule="evenodd" d="M232 89H280L290 130L314 140L350 118L384 152L362 188L372 212L413 222V270L372 280L362 304L384 340L350 374L314 352L290 362L280 403H232L222 362L198 352L162 374L128 340L150 304L140 280L99 270V222L140 212L150 188L128 152L162 118L198 140L222 130ZM256 173A73 73 0 1 0 256 319A73 73 0 1 0 256 173Z"/>
+    <clipPath id="patinaClip"><use href="#gear"/></clipPath>
+  </defs>
+  <!-- A low stand keeps the crystal-ball silhouette legible at small sizes. -->
+  <path d="M147 424H365L374 447Q385 462 389 476Q389 490 256 490Q123 490 123 476Q127 462 138 447Z" fill="url(#stand)" stroke="#7E2B18" stroke-width="5"/>
+  <ellipse cx="256" cy="428" rx="110" ry="18" fill="url(#copper)" stroke="#7E2B18" stroke-width="5"/>
+  <circle cx="256" cy="230" r="207" fill="url(#glass)" stroke="#1E6B66" stroke-width="10"/>
+  <circle cx="256" cy="230" r="207" fill="none" stroke="#43B3AE" stroke-width="4"/>
+  <path d="M66 179A199 199 0 0 1 355 57" fill="none" stroke="#00F0FF" stroke-width="4" stroke-linecap="round"/>
+  <g transform="translate(17 3) scale(.935)">
+    <use href="#gear" transform="translate(0 7)" fill="#7E2B18" stroke="#7E2B18" stroke-width="7" stroke-linejoin="round"/>
+    <use href="#gear" fill="url(#copper)" stroke="#FFC29A" stroke-width="3" stroke-linejoin="round"/>
+    <g clip-path="url(#patinaClip)">
+      <path d="M263 85L304 90L320 126L350 119L385 149L368 173L345 182L329 170L318 181L292 160L299 144L278 132L285 113L270 108Z" fill="#43B3AE"/>
+      <path d="M99 252L125 240L143 252L157 244L178 265L170 289L183 309L167 329L178 350L159 376L126 349L139 318L121 287L100 280Z" fill="#43B3AE"/>
+      <path d="M320 327L341 314L361 322L377 340L354 368L338 356L322 360L308 342Z" fill="#5CC28A"/>
+      <path d="M278 94L292 119L284 132L301 150M117 265L145 273L156 301" fill="none" stroke="#5CC28A" stroke-width="9" stroke-linecap="round"/>
+    </g>
+  </g>
+  <path d="M81 167C98 96 175 49 239 48C253 48 266 51 274 57C187 73 122 120 85 181C80 188 78 181 81 167Z" fill="url(#reflection)"/>
+  <path d="M421 175C444 271 404 359 344 393" fill="none" stroke="#43B3AE" stroke-width="7" stroke-linecap="round" opacity=".35"/>
+</svg>

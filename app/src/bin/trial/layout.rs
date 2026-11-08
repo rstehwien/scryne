@@ -71,7 +71,7 @@ pub fn baseline(t: &mut Trial) -> anyhow::Result<()> {
 pub fn doc_state(t: &mut Trial) -> anyhow::Result<(String, bool, usize)> {
     let panel = t.file_panel(&t.shared.doc_key.clone())?;
     Ok(t.app(|_, cx| {
-        let doc = panel.read(cx).document().clone();
+        let doc = panel.read(cx).document().cloned().expect("a document");
         let doc = doc.read(cx);
         let cursor = doc.editor().read(cx).cursor();
         (doc.text(cx), doc.is_dirty(), cursor)
@@ -437,7 +437,7 @@ pub fn rebuild(t: &mut Trial) -> anyhow::Result<()> {
 
 fn doc_entity(t: &mut Trial) -> anyhow::Result<u64> {
     let panel = t.file_panel(&t.shared.doc_key.clone())?;
-    Ok(t.app(|_, cx| panel.read(cx).document().entity_id().as_u64()))
+    Ok(t.app(|_, cx| panel.read(cx).document().expect("a document").entity_id().as_u64()))
 }
 
 /// The split holding `group` in `placement`: (split node, index, children).

@@ -194,7 +194,7 @@ pub fn crowded(t: &mut Trial) -> anyhow::Result<()> {
     let before = t.file_count();
     let agent = t.shared.agent_key.clone();
     t.focus_key(&agent);
-    t.app(|window, cx| window.dispatch_action(Box::new(OpenFile { path: target.clone() }), cx));
+    t.app(|window, cx| window.dispatch_action(Box::new(OpenFile { path: target.clone(), diff: false, preview: false }), cx));
     t.settle(200);
     let after = t.file_count();
     let focused = t.focused_key();

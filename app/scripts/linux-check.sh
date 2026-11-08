@@ -58,7 +58,7 @@ step "Launch"
 # it keeps this terminal's environment; the checklist starts it from
 # Activities too. Not gtk-launch: on Ubuntu 26.04 its GTK 3 aborts on a
 # GNOME settings schema that no longer has the key it reads.
-entry="${binary%/*}/scryne.desktop"
+entry="${binary%/*}/scryne-dev.desktop"
 if ! { command -v gio >/dev/null && gio launch "$entry"; }; then
     echo "linux-check.sh: gio launch failed; starting $binary directly" >&2
     nohup "$binary" >/dev/null 2>&1 &
@@ -92,8 +92,10 @@ Projects (spec 003)
     project is greyed out while one of its sessions runs.
 [ ] Add the same folder to two projects, and a subfolder of it to a third:
     each shows it; a file saved in one shows its Git mark in all of them.
-[ ] An item row's right-click menu: Remove from project; its open files
-    and running terminals stay.
+[ ] An item row's right-click menu: Copy path, then Remove from project;
+    its open files and running terminals stay.
+[ ] Right-click a file below an item: Copy path pastes its full path,
+    Copy relative path its path from the item's folder.
 [ ] Ctrl+K: New project… and Add folder… are offered; Open folder…, Close
     folder and Open recent are gone. Ctrl+Shift+N names the project the
     session will join.
@@ -127,6 +129,45 @@ repositories (the fixture from make-fixture works)
     Add /tmp/many to a project, expand it and scroll to the middle: the
     rows on screen fill first. Scrolling and the arrow keys stay smooth
     while the rest fill, and again after Refresh. rm -rf /tmp/many after.
+
+Changed files (spec 007), with the fixture project
+[ ] The Projects header's Changed only button (a file with a diff mark)
+    shows as pressed while on. The tree then shows only repo-001's three
+    changed files and the deep repository's scratch.txt, with M and U in
+    their colours; Collapse All and the chevrons fold it; turning it off
+    brings back the tree as you left it. A new project made while it is
+    on, with only a clean folder, still shows until you turn it off.
+[ ] Enter on a changed file opens it in Diff; `rm repo-001/pom.xml` shows a
+    red D row, and Enter on it opens a Diff with no Source tab.
+    `git checkout -- pom.xml` after.
+[ ] In a Diff, the header's ↑ and ↓ buttons, and Alt+Up and Alt+Down, go
+    to the previous and next changed file in the same tab group; ↑ is
+    greyed out on the first file and ↓ on the last. Close the Projects
+    panel (Ctrl+B to hide it is not enough: close its tab): both are greyed
+    out and the keys do nothing.
+
+Tabs (spec 008), with two projects each holding a terminal and a file
+[ ] A terminal, file or image tab's X sits where the Kit X did, grey at
+    rest and stronger on hover; it closes the tab. On a running terminal the
+    session keeps running under its project. On an unsaved file it asks
+    Save, Discard or Cancel; so does Ctrl+Shift+W.
+[ ] Right-clicking a tab's title opens its menu: Close, Close others, Close
+    to the right, Close saved, Close all (greyed out with nothing to close),
+    Pin, Split right, Split down, and End session on a running session. A
+    terminal's menu also has Rename….
+[ ] A single click on a file row shows it in an italic tab; a second single
+    click on another file replaces it. Typing in it, or a double click on
+    its tab or row, makes the title upright and keeps it. Keep open in the
+    menu does the same.
+[ ] The Projects header's Focus button (a frame around a dot) and
+    Ctrl+Shift+O turn focus mode on and off; the button shows as pressed
+    while on, the header reads PROJECTS · FOCUS, and the current project's
+    row has the same mark as the button, in the accent colour while on.
+    With it on, a click on the other project's file leaves only that
+    project's tabs; clicking a tab, or hiding and showing Utilities, does
+    not change the project. Pin in a tab's menu puts a pin icon on
+    the tab, and that tab stays in every project. A tab group with nothing
+    of the current project shows its name and "Nothing open here".
 
 Agent status (spec 006), in a plain terminal tab unless it says otherwise
 [ ] `claude` typed into the terminal's login shell: within 2 s the tab shows
@@ -173,7 +214,7 @@ The desktop
     at the machine and over remote desktop.
 [ ] Ctrl+Q with a running agent lists it; relaunch resumes it.
 
-Not in this build yet: notifications (Phase 1a), an icon of Scryne's own.
+Not in this build yet: notifications (Phase 1a).
 CHECKLIST
 
 if [[ $tests_ok != 1 ]]; then

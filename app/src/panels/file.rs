@@ -16,7 +16,7 @@ use std::{
 };
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     diff::{Diff, DiffFile, DiffHoverHighlight, DiffMode, DiffState},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
@@ -31,8 +31,9 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::{Deserialize, Serialize};
 
-use super::{FILE_PANEL, PanelKind, ScrynePanel};
+use super::{FILE_PANEL, PanelKind, ProjectsPanel, ScrynePanel, tab::{self, TabFlags}};
 use crate::{
+    actions::StepFile,
     documents::{Document, DocumentEvent, Documents, SaveConflict},
     platform::{self, primary},
     workspace::{
@@ -65,6 +66,10 @@ gpui_kit::actions!(
         ShowDiff,
         /// Write the buffer to disk.
         Save,
+        /// The project's previous changed file, in Diff (spec 007 R4).
+        PreviousFile,
+        /// The project's next changed file, in Diff (spec 007 R4).
+        NextFile,
     ]
 );
 
@@ -76,6 +81,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(primary!("2"), ShowPreview, Some(CONTEXT)),
         KeyBinding::new(primary!("3"), ShowDiff, Some(CONTEXT)),
         KeyBinding::new(primary!("s"), Save, Some(CONTEXT)),
+        KeyBinding::new("alt-up", PreviousFile, Some(CONTEXT)),
+        KeyBinding::new("alt-down", NextFile, Some(CONTEXT)),
     ]);
 }
 
@@ -106,7 +113,9 @@ enum DiffView {
 pub struct FilePanel {
     focus: FocusHandle,
     path: PathBuf,
-    document: Entity<Document>,
+    /// `None` for a Diff-only panel: a deleted file, not on disk (spec 007
+    /// R3.2).
+    document: Option<Entity<Document>>,
     mode: FileMode,
     /// Markdown only.
     preview: Option<Entity<TextViewState>>,
@@ -122,6 +131,10 @@ pub struct FilePanel {
     diff_task: Option<Task<()>>,
     /// Observes the current `DiffState`; replaced on each refresh.
     _diff_subscription: Option<Subscription>,
+    /// The shown `DiffState` held focus at the last frame, so a refresh,
+    /// which drops it, hands focus to the new one.
+    diff_focused: bool,
+    refocus_diff: bool,
     /// The Diff header's Whole file switch: every unchanged line, no folds.
     diff_whole_file: bool,
     /// The Diff header's Side by side switch.
@@ -129,6 +142,7 @@ pub struct FilePanel {
     save_error: Option<SharedString>,
     /// `repo-033/README.md`-style label derived from the git root, if any.
     repo_relative: Option<SharedString>,
+    flags: TabFlags,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,20 +170,29 @@ impl FilePanel {
             None if markdown => FileMode::Preview,
             None => FileMode::Source,
         };
+        Ok(Self::new(path, Some(document), mode, window, cx))
+    }
+
+    /// A Diff-only panel for `path`, a deleted file (spec 007 R3.2): every
+    /// line removed, no Source or Preview.
+    pub fn open_deleted(path: PathBuf, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        Self::new(path, None, FileMode::Diff, window, cx)
+    }
+
+    fn new(path: PathBuf, document: Option<Entity<Document>>, mode: FileMode, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let markdown = document.as_ref().is_some_and(|doc| doc.read(cx).is_markdown());
         let repo_relative = repo_relative(&path);
-        Ok(cx.new(|cx| {
+        cx.new(|cx| {
             let focus = cx.focus_handle();
-            let preview = markdown.then(|| {
+            let preview = document.as_ref().filter(|_| markdown).map(|document| {
                 let text = document.read(cx).text(cx);
                 cx.new(|cx| TextViewState::markdown(&text, cx))
             });
-            let preview_revision = preview.as_ref().map(|_| document.read(cx).revision());
-            let subscriptions = vec![
-                cx.subscribe(&document, Self::on_document_event),
-                cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
-                    this.focus_mode_target(window, cx)
-                }),
-            ];
+            let preview_revision = preview.as_ref().zip(document.as_ref()).map(|(_, doc)| doc.read(cx).revision());
+            let mut subscriptions = vec![cx.on_focus(&focus, window, |this: &mut Self, window, cx| this.focus_mode_target(window, cx))];
+            if let Some(document) = &document {
+                subscriptions.push(cx.subscribe(document, Self::on_document_event));
+            }
             let mut this = Self {
                 focus,
                 path,
@@ -184,25 +207,56 @@ impl FilePanel {
                 diff_running: false,
                 diff_task: None,
                 _diff_subscription: None,
+                diff_focused: false,
+                refocus_diff: false,
                 diff_whole_file: false,
                 diff_side_by_side: false,
                 save_error: None,
                 repo_relative,
+                flags: TabFlags::default(),
                 _subscriptions: subscriptions,
             };
             // Run even outside Diff mode: the result decides whether the Diff
             // tab is offered at all.
             this.refresh_diff(cx);
             this
-        }))
+        })
     }
 
     pub fn path(&self) -> &PathBuf {
         &self.path
     }
 
-    pub fn document(&self) -> &Entity<Document> {
-        &self.document
+    pub fn flags(&self) -> TabFlags {
+        self.flags
+    }
+
+    /// Make the tab the preview, or an ordinary tab (spec 008 R1).
+    pub fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.flags.preview != preview {
+            self.flags.preview = preview;
+            tab::flags_changed(cx);
+            cx.notify();
+        }
+    }
+
+    /// Pin the tab, or unpin it (spec 008 R4.4).
+    pub fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
+        if self.flags.pinned != pinned {
+            self.flags.pinned = pinned;
+            tab::flags_changed(cx);
+            cx.notify();
+        }
+    }
+
+    /// The open document; `None` for a Diff-only panel.
+    pub fn document(&self) -> Option<&Entity<Document>> {
+        self.document.as_ref()
+    }
+
+    /// A deleted file's panel: Diff only (spec 007 R3.2).
+    pub fn is_diff_only(&self) -> bool {
+        self.document.is_none()
     }
 
     pub fn mode(&self) -> FileMode {
@@ -214,7 +268,11 @@ impl FilePanel {
         let path = PathBuf::from(info.get("path")?.as_str()?);
         let mode = info.get("mode").and_then(|m| serde_json::from_value(m.clone()).ok());
         match Self::open_with_mode(path, mode, window, cx) {
-            Ok(panel) => Some(panel),
+            Ok(panel) => {
+                let flags = TabFlags::from_layout(info);
+                panel.update(cx, |panel, _| panel.flags = flags);
+                Some(panel)
+            }
             Err(err) => {
                 eprintln!("file panel: cannot restore: {err:#}");
                 None
@@ -227,7 +285,7 @@ impl FilePanel {
     /// unchanged, or failed). While the first diff is still running Diff is
     /// accepted, and falls back if the result has nothing to show.
     pub fn set_mode(&mut self, mode: FileMode, window: &mut Window, cx: &mut Context<Self>) {
-        if mode == FileMode::Preview && self.preview.is_none() {
+        if mode == FileMode::Preview && self.preview.is_none() || mode != FileMode::Diff && self.is_diff_only() {
             return;
         }
         if mode == FileMode::Diff && !self.diff_available() && !self.diff_pending() {
@@ -243,10 +301,20 @@ impl FilePanel {
         cx.notify();
     }
 
+    /// Open or focus the project's next (or previous) changed file in Diff,
+    /// in this panel's tab group (spec 007 R4). Nothing at either end, or
+    /// with no Projects panel.
+    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(to) = ProjectsPanel::changed_neighbour(&self.path, forward, cx) {
+            window.dispatch_action(Box::new(StepFile { from: self.path.clone(), to }), cx);
+        }
+    }
+
     /// Save the document; a failure is shown in the panel. A disk change
     /// found by the save shows as the conflict banner instead.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        let result = self.document.update(cx, |doc, cx| doc.save(cx));
+        let Some(document) = self.document.clone() else { return };
+        let result = document.update(cx, |doc, cx| doc.save(cx));
         self.save_error = result
             .err()
             .filter(|err| !err.is::<SaveConflict>())
@@ -256,7 +324,8 @@ impl FilePanel {
 
     /// Save over whatever is on disk (the conflict banner's "Save mine").
     pub fn force_save(&mut self, cx: &mut Context<Self>) {
-        let result = self.document.update(cx, |doc, cx| doc.force_save(cx));
+        let Some(document) = self.document.clone() else { return };
+        let result = document.update(cx, |doc, cx| doc.force_save(cx));
         self.save_error = result.err().map(|err| format!("{err:#}").into());
         cx.notify();
     }
@@ -329,14 +398,16 @@ impl FilePanel {
 
     /// Whether the preview has caught up with the buffer (for tests).
     pub fn preview_is_current(&self, cx: &App) -> bool {
-        self.preview_revision == Some(self.document.read(cx).revision())
+        self.document.as_ref().is_some_and(|doc| self.preview_revision == Some(doc.read(cx).revision()))
     }
 
     fn focus_mode_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.mode {
             FileMode::Source => {
-                let editor = self.document.read(cx).editor().clone();
-                editor.update(cx, |editor, cx| editor.focus(window, cx));
+                if let Some(document) = &self.document {
+                    let editor = document.read(cx).editor().clone();
+                    editor.update(cx, |editor, cx| editor.focus(window, cx));
+                }
             }
             FileMode::Diff => {
                 if let DiffView::Ready { state, .. } = &self.diff {
@@ -364,7 +435,14 @@ impl FilePanel {
                 self.save_error = None;
                 self.invalidate_diff(cx);
             }
-            DocumentEvent::DirtyChanged | DocumentEvent::ConflictChanged => {}
+            // Editing a preview keeps it, so a preview is never dirty
+            // (spec 008 R1.5).
+            DocumentEvent::DirtyChanged => {
+                if self.document.as_ref().is_some_and(|doc| doc.read(cx).is_dirty()) {
+                    self.set_preview(false, cx);
+                }
+            }
+            DocumentEvent::ConflictChanged => {}
         }
         cx.notify();
     }
@@ -381,13 +459,13 @@ impl FilePanel {
     }
 
     fn sync_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(preview) = self.preview.clone() else { return };
+        let (Some(preview), Some(document)) = (self.preview.clone(), self.document.clone()) else { return };
         self.preview_task = None;
-        let revision = self.document.read(cx).revision();
+        let revision = document.read(cx).revision();
         if self.preview_revision == Some(revision) {
             return;
         }
-        let text = self.document.read(cx).text(cx);
+        let text = document.read(cx).text(cx);
         preview.update(cx, |state, cx| state.set_text(&text, cx));
         self.preview_revision = Some(revision);
         cx.notify();
@@ -412,6 +490,7 @@ impl FilePanel {
             let _ = this.update(cx, |this, cx| {
                 this.diff_running = false;
                 this._diff_subscription = None;
+                this.refocus_diff = this.diff_focused;
                 this.diff = match result {
                     Ok(GitDiff::NotRepo) => DiffView::NotRepo,
                     Ok(GitDiff::Ignored) => DiffView::Ignored,
@@ -449,7 +528,8 @@ impl FilePanel {
                 };
                 // Nothing to diff any more (committed, reverted, or never in a
                 // repository): leave Diff mode rather than show an empty view.
-                if this.mode == FileMode::Diff && !this.diff_available() {
+                // A Diff-only panel has no other mode and says so instead.
+                if this.mode == FileMode::Diff && !this.diff_available() && !this.is_diff_only() {
                     this.mode = this.default_mode();
                 }
                 cx.notify();
@@ -460,9 +540,9 @@ impl FilePanel {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let doc = self.document.read(cx);
+        let doc = self.document.as_ref().map(|doc| doc.read(cx));
         let markdown = self.preview.is_some();
-        let mut modes = vec![FileMode::Source];
+        let mut modes = if doc.is_some() { vec![FileMode::Source] } else { Vec::new() };
         if markdown {
             modes.push(FileMode::Preview);
         }
@@ -470,8 +550,8 @@ impl FilePanel {
             modes.push(FileMode::Diff);
         }
         let selected = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
-        let facts = doc.format().labels();
-        let dirty = doc.is_dirty();
+        let facts = doc.map(|doc| doc.format().labels()).unwrap_or_default();
+        let dirty = doc.is_some_and(|doc| doc.is_dirty());
         let panel = cx.entity().downgrade();
         let tabs = TabBar::new("file-mode")
             .segmented()
@@ -544,7 +624,8 @@ impl FilePanel {
 
     fn render_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let doc = self.document.read(cx);
+        let conflict = self.document.as_ref().and_then(|doc| doc.read(cx).conflict().cloned());
+        let dirty = self.document.as_ref().is_some_and(|doc| doc.read(cx).is_dirty());
         let banner = |id: &'static str, color: Hsla, icon: IconName, message: SharedString| {
             h_flex()
                 .id(id)
@@ -562,9 +643,9 @@ impl FilePanel {
         };
         v_flex()
             .flex_none()
-            .when_some(doc.conflict(), |this, conflict| {
+            .when_some(conflict, |this, conflict| {
                 let message: SharedString = if conflict.disk_text.is_some() {
-                    if doc.is_dirty() {
+                    if dirty {
                         "This file changed on disk while you have unsaved edits.".into()
                     } else {
                         "This file changed on disk before it could be saved.".into()
@@ -582,8 +663,8 @@ impl FilePanel {
                                     .outline()
                                     .label("Reload from disk")
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        let result =
-                                            this.document.update(cx, |doc, cx| doc.reload_from_disk(window, cx));
+                                        let Some(document) = this.document.clone() else { return };
+                                        let result = document.update(cx, |doc, cx| doc.reload_from_disk(window, cx));
                                         if let Err(err) = result {
                                             this.save_error = Some(format!("{err:#}").into());
                                         }
@@ -605,7 +686,9 @@ impl FilePanel {
                                 .ghost()
                                 .label("Keep my version")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.document.update(cx, |doc, cx| doc.dismiss_conflict(cx));
+                                    if let Some(document) = &this.document {
+                                        document.update(cx, |doc, cx| doc.dismiss_conflict(cx));
+                                    }
                                 })),
                         ),
                 )
@@ -616,8 +699,9 @@ impl FilePanel {
     }
 
     fn render_source(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(document) = &self.document else { return self.render_diff(cx) };
         let theme = cx.theme();
-        let editor = self.document.read(cx).editor().clone();
+        let editor = document.read(cx).editor().clone();
         div()
             .id("source")
             .size_full()
@@ -694,8 +778,8 @@ impl FilePanel {
         };
         let dirty_note = self
             .document
-            .read(cx)
-            .is_dirty()
+            .as_ref()
+            .is_some_and(|doc| doc.read(cx).is_dirty())
             .then(|| SharedString::from("Unsaved edits are not included until you save."));
         match &self.diff {
             DiffView::Idle | DiffView::Loading => message("Running git diff…", None),
@@ -751,6 +835,27 @@ impl FilePanel {
                         )
                         .when_some(dirty_note, |this, note| this.child(note))
                         .child(div().flex_1())
+                        .map(|this| {
+                            let (previous, next) = ProjectsPanel::changed_neighbours(&self.path, cx);
+                            this.child(
+                                Button::new("previous-file")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::ArrowUp)
+                                    .disabled(previous.is_none())
+                                    .tooltip(format!("Previous file ({})", platform::shortcut_label_alt("↑")))
+                                    .on_click(cx.listener(|this, _, window, cx| this.step(false, window, cx))),
+                            )
+                            .child(
+                                Button::new("next-file")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::ArrowDown)
+                                    .disabled(next.is_none())
+                                    .tooltip(format!("Next file ({})", platform::shortcut_label_alt("↓")))
+                                    .on_click(cx.listener(|this, _, window, cx| this.step(true, window, cx))),
+                            )
+                        })
                         .child(
                             Button::new("refresh-diff")
                                 .xsmall()
@@ -836,6 +941,16 @@ impl BasePanel for FilePanel {
         FILE_PANEL
     }
 
+    /// Scryne closes it (see [`super::tab`]).
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    /// Focus mode may hide it (see [`super::tab::TabFilter`]).
+    fn visible(&self, cx: &App) -> bool {
+        tab::TabFilter::visible(&self.key(), cx)
+    }
+
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         if active {
             // A commit or checkout elsewhere changes the diff without touching
@@ -848,7 +963,9 @@ impl BasePanel for FilePanel {
 
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        state.info = PanelInfo::panel(serde_json::json!({ "path": self.path, "mode": self.mode }));
+        let mut info = serde_json::json!({ "path": self.path, "mode": self.mode });
+        self.flags.to_layout(&mut info);
+        state.info = PanelInfo::panel(info);
         state
     }
 }
@@ -856,7 +973,7 @@ impl BasePanel for FilePanel {
 impl Panel for FilePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let dirty = self.document.read(cx).is_dirty();
+        let dirty = self.document.as_ref().is_some_and(|doc| doc.read(cx).is_dirty());
         // Another open document with the same file name: show the parent
         // folder too, so duplicate `README.md` tabs can be told apart.
         let label = self.label(cx);
@@ -868,7 +985,7 @@ impl Panel for FilePanel {
             .then(|| self.path.parent()?.file_name().map(|n| n.to_string_lossy().to_string()))
             .flatten();
         let tooltip: SharedString = self.path.display().to_string().into();
-        h_flex()
+        let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
             .items_center()
@@ -879,7 +996,8 @@ impl Panel for FilePanel {
             .when(dirty, |this| {
                 this.child(div().text_xs().text_color(theme.muted_foreground).child("●"))
             })
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+        tab::chrome(self.key(), title, self.flags, true, tab::no_items, cx)
     }
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide
@@ -892,9 +1010,10 @@ impl Panel for FilePanel {
 
 impl Render for FilePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.diff_focused = self.diff_state().is_some_and(|state| state.focus_handle(cx).is_focused(window));
         // The dock focuses the panel itself; hand focus to the mode's content.
         // (`on_focus` alone misses a focus set before the first frame.)
-        if self.focus.is_focused(window) {
+        if self.focus.is_focused(window) || std::mem::take(&mut self.refocus_diff) {
             let this = cx.entity();
             window.defer(cx, move |window, cx| {
                 this.update(cx, |this, cx| this.focus_mode_target(window, cx));
@@ -915,6 +1034,8 @@ impl Render for FilePanel {
             .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.set_mode(FileMode::Preview, window, cx)))
             .on_action(cx.listener(|this, _: &ShowDiff, window, cx| this.set_mode(FileMode::Diff, window, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
+            .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.step(false, window, cx)))
+            .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step(true, window, cx)))
             .child(self.render_toolbar(cx))
             .child(self.render_banners(cx))
             .child(div().flex_1().min_h_0().child(body))

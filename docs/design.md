@@ -122,7 +122,7 @@ These rules keep grouping cheap to change [proposal]:
 
 1. Cross-references use the stable keys above, never entity handles.
 2. Grouping goes through one function, `group_path(key) -> Vec<GroupLabel>`, which returns a path in a tree: `[repo]` now, `[project, repo]` once projects exist. Sessions outside any repository group under "No repo". Every grouped view (the Inbox's Group by repo toggle, Repos to review) renders that path as nested, collapsible headers, so adding a level later changes no view.
-3. Counts are always for everything. Nothing narrows what the Inbox shows by project; a collapsed project header still shows its counts.
+3. Counts are always for everything. Nothing narrows what the Inbox shows by project; a collapsed project header still shows its counts. Focus mode (spec 008) narrows tabs only, so a project out of focus still reports in the Inbox, and choosing its row makes it the current project (owner, 2026-11-07).
 
 The UI says "project", the owner's word, and the [glossary](glossary.md)'s Project entry follows this section. "Workspace" stays the code's name for the whole window.
 

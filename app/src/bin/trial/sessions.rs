@@ -234,7 +234,7 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     let opened = file_panel(t, &missing);
     let mut reloaded = Vec::new();
     if let Some((key, panel)) = &opened {
-        let doc = t.h.cx.read_entity(panel, |p, _| p.document().clone());
+        let doc = t.h.cx.read_entity(panel, |p, _| p.document().cloned().expect("a document"));
         let editor = t.app(|_, cx| doc.read(cx).editor().clone());
         t.app(|window, cx| {
             editor.update(cx, |e, cx| e.set_value("{ \"profiles\": { \"edited\": {} } }\n", window, cx))

@@ -23,14 +23,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    menu::{PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{PanelKind, ScrynePanel, TERMINAL_PANEL};
+use super::{PanelKind, ScrynePanel, TERMINAL_PANEL, tab};
 use crate::sessions::status;
 use crate::workspace::badges;
 use crate::platform::{self, primary};
@@ -98,6 +98,7 @@ pub struct TerminalPanel {
     /// IME composition in progress, drawn at the cursor.
     marked_text: Option<String>,
     icon: IconCache,
+    flags: tab::TabFlags,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -163,6 +164,7 @@ impl TerminalPanel {
                 scroll_remainder: 0.,
                 marked_text: None,
                 icon: IconCache::default(),
+                flags: tab::TabFlags::default(),
                 _subscriptions: subscriptions,
             }
         })
@@ -177,10 +179,39 @@ impl TerminalPanel {
         &self.session
     }
 
+    pub fn flags(&self) -> tab::TabFlags {
+        self.flags
+    }
+
+    /// Make the tab the preview, or an ordinary tab (spec 008 R1).
+    pub fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.flags.preview != preview {
+            self.flags.preview = preview;
+            tab::flags_changed(cx);
+            cx.notify();
+        }
+    }
+
+    /// Pin the tab, or unpin it (spec 008 R4.4).
+    pub fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
+        if self.flags.pinned != pinned {
+            self.flags.pinned = pinned;
+            tab::flags_changed(cx);
+            cx.notify();
+        }
+    }
+
     /// Rebuild from the JSON written by `dump`: reattach to the live session
     /// with that id, or (after an app restart) start a new one from the
     /// stored spec under the same id so the panel key is unchanged.
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
+        let panel = Self::restore_session(info, window, cx)?;
+        let flags = tab::TabFlags::from_layout(info);
+        panel.update(cx, |panel, _| panel.flags = flags);
+        Some(panel)
+    }
+
+    fn restore_session(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
         let id = info.get("session")?.as_u64()?;
         if let Some(session) = Sessions::global(cx).read(cx).get(id) {
             return Some(Self::new(session, window, cx));
@@ -292,6 +323,8 @@ impl TerminalPanel {
 
     /// Send what the owner typed, by key or by IME.
     fn type_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        // Typing in a preview keeps it (spec 008 R1.5).
+        self.set_preview(false, cx);
         self.before_input(cx);
         self.session.update(cx, |session, cx| session.type_input(bytes, cx));
     }
@@ -316,6 +349,7 @@ impl TerminalPanel {
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.set_preview(false, cx);
             self.before_input(cx);
             self.session.update(cx, |session, cx| session.paste(&text, cx));
         }
@@ -515,6 +549,16 @@ impl BasePanel for TerminalPanel {
         TERMINAL_PANEL
     }
 
+    /// Scryne closes it (see [`super::tab`]).
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    /// Focus mode may hide it (see [`super::tab::TabFilter`]).
+    fn visible(&self, cx: &App) -> bool {
+        tab::TabFilter::visible(&self.key(), cx)
+    }
+
     fn set_active(&mut self, _: bool, window: &mut Window, cx: &mut Context<Self>) {
         // A tab shown or hidden changes whether its terminal has the focus.
         self.sync_focus(window, cx);
@@ -529,6 +573,7 @@ impl BasePanel for TerminalPanel {
             object.insert("agent".into(), session.status().is_agent().into());
             object.insert("app".into(), session.status().app().into());
         }
+        self.flags.to_layout(&mut info);
         let mut state = PanelState::new(self.panel_name());
         state.info = PanelInfo::panel(info);
         state
@@ -549,7 +594,8 @@ impl Panel for TerminalPanel {
         let muted = cx.theme().muted_foreground;
         let style = badges::title_style(status, unread);
         let session = self.session.clone();
-        h_flex()
+        let preview = self.flags.preview;
+        let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key)))
             .gap_1p5()
             .items_center()
@@ -567,12 +613,18 @@ impl Panel for TerminalPanel {
             .on_mouse_down(MouseButton::Left, {
                 let session = session.clone();
                 move |event, window, cx| {
-                    if event.click_count == 2 {
+                    // On a preview, a double click keeps it instead.
+                    if event.click_count == 2 && !preview {
                         rename::open(session.clone(), window, cx);
                     }
                 }
-            })
-            .context_menu(move |menu: PopupMenu, _, _| {
+            });
+        tab::chrome(
+            self.key.clone(),
+            title,
+            self.flags,
+            true,
+            move |menu: PopupMenu, _, _| {
                 let session = session.clone();
                 // Deferred until the menu has closed and given focus back, so
                 // the dialog returns focus to the terminal, not the menu.
@@ -580,7 +632,9 @@ impl Panel for TerminalPanel {
                     let session = session.clone();
                     window.defer(cx, move |window, cx| rename::open(session, window, cx));
                 }))
-            })
+            },
+            cx,
+        )
     }
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide

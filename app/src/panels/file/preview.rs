@@ -100,7 +100,7 @@ pub fn link_handler(
         }
         let path = local_path(&base_dir, raw);
         if path.is_file() {
-            window.dispatch_action(Box::new(OpenFile { path }), cx);
+            window.dispatch_action(Box::new(OpenFile { path, diff: false, preview: false }), cx);
         } else {
             eprintln!("preview: link target not found: {}", path.display());
         }

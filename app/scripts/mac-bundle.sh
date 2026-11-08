@@ -31,6 +31,19 @@ rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$release/scryne" "$bundle/Contents/MacOS/scryne"
 
+# iconutil expects both standard and Retina representations in an iconset.
+iconset="$(mktemp -d)/Scryne.iconset"
+mkdir -p "$iconset"
+trap 'rm -rf "${iconset%/*}"' EXIT
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$app_dir/assets/icons/app/scryne.png" \
+        --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    retina=$((size * 2))
+    sips -z "$retina" "$retina" "$app_dir/assets/icons/app/scryne.png" \
+        --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil --convert icns --output "$bundle/Contents/Resources/Scryne.icns" "$iconset"
+
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -44,6 +57,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <string>$NAME</string>
     <key>CFBundleExecutable</key>
     <string>scryne</string>
+    <key>CFBundleIconFile</key>
+    <string>Scryne.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

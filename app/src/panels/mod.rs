@@ -13,6 +13,7 @@ pub mod projects;
 pub mod file;
 pub mod image;
 pub mod inbox;
+pub mod tab;
 pub mod terminal;
 
 use gpui_kit::*;

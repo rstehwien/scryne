@@ -25,7 +25,7 @@ The owner keeps each piece of work as a named project in one Scryne window: its 
 3. Clicking a session row focuses its tab, reopening one if it has none.
 4. A project row's menu has New session…, New terminal, Add folder…, Add file…, Rename and Remove project. Rename edits the name in place and refuses an empty one.
 5. Remove project is enabled only while none of the project's sessions is running. Removing closes its exited sessions' tabs; open files stay open.
-6. An item row's menu has Remove from project; the item's open files and running sessions stay.
+6. A file or directory row's menu has Copy path and, below an item, Copy relative path, relative to that item. An item row's menu also has Remove from project; the item's open files and running sessions stay.
 7. With no project, the panel shows "No project yet" and a New project… button.
 8. The command palette offers New project… and Add folder…, which adds to the project a new session would join (R4.1). Nothing offers Open folder…, Close folder or Open recent.
 9. A link reveals its path in the focused session's project when that project holds it, else in the first project that does, under the deepest item holding it. A path in no project gets a notice.

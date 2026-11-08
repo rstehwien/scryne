@@ -22,7 +22,7 @@ use std::{
 use gpui_kit::component::Theme;
 use gpui_kit::*;
 
-use super::ProjectsPanel;
+use super::{ProjectsPanel, changes::Change};
 use crate::platform::path_from_bytes;
 
 /// Most status entries kept per repository.
@@ -393,13 +393,17 @@ impl GitState {
         self.below.get(dir).copied()
     }
 
-    /// Keep `repo`'s newly read status.
-    fn set_status(&mut self, repo: PathBuf, status: RepoStatus) {
-        let changed = self.repos.get(&repo).and_then(|old| old.summary.dot()) != status.summary.dot();
+    /// Keep `repo`'s newly read status. Returns whether its changed files
+    /// differ from the last read.
+    fn set_status(&mut self, repo: PathBuf, status: RepoStatus) -> bool {
+        let old = self.repos.get(&repo);
+        let dot_changed = old.and_then(|old| old.summary.dot()) != status.summary.dot();
+        let files_changed = old.is_none_or(|old| old.files != status.files);
         self.repos.insert(repo, status);
-        if changed {
+        if dot_changed {
             self.rebuild_below();
         }
+        files_changed
     }
 
     fn rebuild_below(&mut self) {
@@ -510,6 +514,30 @@ impl GitState {
         }
         self.refocus();
         added
+    }
+
+    /// The changed entries at or below `path`, each under its innermost
+    /// tracked repository (spec 007 R1). An untracked directory that holds a
+    /// tracked repository is left out: that repository's changes show instead.
+    pub fn changes_under(&self, path: &Path) -> Vec<Change> {
+        let mut changes = Vec::new();
+        for (repo, status) in &self.repos {
+            if !repo.starts_with(path) && !path.starts_with(repo) {
+                continue;
+            }
+            for (file, &kind) in &status.files {
+                if !file.starts_with(path) || self.repo_containing(file) != Some(repo.as_path()) {
+                    continue;
+                }
+                // Only an untracked directory is both an entry and a directory.
+                let is_dir = status.dirs.contains_key(file);
+                if is_dir && self.tracked.iter().any(|other| other != repo && other.starts_with(file)) {
+                    continue;
+                }
+                changes.push(Change { path: file.clone(), status: kind, is_dir });
+            }
+        }
+        changes
     }
 
     /// The Git directories of the watched repositories.
@@ -638,15 +666,22 @@ impl GitState {
                 let _ = this.update(cx, |this, cx| {
                     let git = &mut this.git;
                     git.queue.finish(&repo, Instant::now());
-                    match status {
+                    let files_changed = match status {
                         // Not tracked any more: the result is dropped.
                         Ok(status) if git.tracked.contains(&repo) => git.set_status(repo, status),
-                        Ok(_) => {}
+                        Ok(_) => false,
                         // Deleted: the sweep's search drops it.
-                        Err(_) if !repo.exists() => {}
-                        Err(err) => eprintln!("explorer: git status in {}: {err:#}", repo.display()),
-                    }
+                        Err(_) if !repo.exists() => false,
+                        Err(err) => {
+                            eprintln!("explorer: git status in {}: {err:#}", repo.display());
+                            false
+                        }
+                    };
                     git.pump(cx);
+                    // The changed-only view's rows are the changed files.
+                    if files_changed && this.changed_only {
+                        this.rebuild_rows(cx);
+                    }
                     cx.notify();
                 });
             })
@@ -861,8 +896,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Ahead, Count, Dot, GitState, POLLED, Operation, Path, RepoStatus, RepoSummary, Status, StatusQueue, parse_status, read_status, repo_root,
-        stamp,
+        Ahead, Change, Count, Dot, GitState, POLLED, Operation, Path, RepoStatus, RepoSummary, Status, StatusQueue, parse_status, read_status,
+        repo_root, stamp,
     };
 
     #[test]
@@ -1219,6 +1254,44 @@ mod tests {
         polled(&clone, &mut last, &["merge", "--quiet", "--no-edit", "origin/main"]);
         polled(&clone, &mut last, &["rebase", "--quiet", "origin/main"]);
         polled(&clone, &mut last, &["branch", "--unset-upstream", "main"]);
+    }
+
+    #[test]
+    fn changes_show_under_their_innermost_repository() {
+        let s = Scratch::new("changes");
+        let outer = s.repo("outer");
+        write(&outer, "b.txt", "two\n");
+        write(&outer, "c.txt", "three\n");
+        commit(&outer, "b and c");
+        write(&outer, "a.txt", "changed\n");
+        git(&outer, &["rm", "--quiet", "b.txt"]);
+        git(&outer, &["mv", "c.txt", "d.txt"]);
+        // An untracked repository inside: Git reports `deep/` to the outer one.
+        let deep = s.repo("outer/work/deep");
+        write(&deep, "x.txt", "new\n");
+        write(&outer, "loose/y.txt", "new\n");
+        let mut state = GitState::default();
+        let repos: BTreeSet<PathBuf> = [outer.clone(), deep.clone()].into();
+        state.sync(&repos, &BTreeSet::new());
+        for repo in [&outer, &deep] {
+            state.set_status(repo.clone(), read_status(repo).unwrap());
+        }
+        let mut changes = state.changes_under(&s.0);
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        let change = |path: &Path, status, is_dir| Change { path: path.to_path_buf(), status, is_dir };
+        assert_eq!(
+            changes,
+            [
+                change(&outer.join("a.txt"), Status::Modified, false),
+                change(&outer.join("b.txt"), Status::Deleted, false),
+                change(&outer.join("d.txt"), Status::Renamed, false),
+                change(&outer.join("loose"), Status::Untracked, true),
+                change(&deep.join("x.txt"), Status::Untracked, false),
+            ]
+        );
+        // Below a folder inside a repository, only that folder's changes.
+        let inner: Vec<PathBuf> = state.changes_under(&outer.join("work")).into_iter().map(|c| c.path).collect();
+        assert_eq!(inner, [deep.join("x.txt")]);
     }
 
     /// A scratch directory for real repositories, removed on drop.

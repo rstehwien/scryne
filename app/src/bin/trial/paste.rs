@@ -61,7 +61,7 @@ pub fn paste(t: &mut Trial) -> anyhow::Result<()> {
     t.focus_key(&ekey);
     t.settle(150);
     t.key("ctrl-end")?;
-    let doc = t.h.cx.read_entity(&epanel, |p, _| p.document().clone());
+    let doc = t.h.cx.read_entity(&epanel, |p, _| p.document().cloned().expect("a document"));
     let count_in_doc = |t: &mut Trial| t.h.cx.read_entity(&doc, |d, cx| d.text(cx).matches(CLONE).count());
     t.clipboard(&format!("{CLONE}\n"));
     for _ in 0..50 {

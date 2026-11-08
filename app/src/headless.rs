@@ -4,7 +4,8 @@
 //! renderer, so screenshots show real fonts and real GPU output without a
 //! visible window. Real I/O (PTY threads, file reads) runs on real time, so
 //! [`Headless::settle`] interleaves the deterministic scheduler with short
-//! real sleeps.
+//! real sleeps, and keeps the simulated clock level with real time: the app
+//! measures some waits with `Instant::now()` and sleeps on timers.
 
 use std::{path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -13,6 +14,8 @@ use gpui_kit::*;
 
 pub struct Headless {
     pub cx: HeadlessAppContext,
+    /// When the simulated clock was last brought level with real time.
+    clock: Instant,
 }
 
 impl Headless {
@@ -26,7 +29,7 @@ impl Headless {
         );
         cx.allow_parking();
         cx.update(|cx| crate::init(cx));
-        Self { cx }
+        Self { cx, clock: Instant::now() }
     }
 
     /// Open a window whose root view is built by `build`, wrapped in a Kit `Root`
@@ -42,6 +45,15 @@ impl Headless {
         })
     }
 
+    /// Advance the simulated clock by the real time since it was last
+    /// advanced. A fixed step per settle would let it fall behind whenever
+    /// drawing is slow, as on a busy machine, and timers would fire late.
+    pub fn catch_up(&mut self) {
+        let now = Instant::now();
+        self.cx.advance_clock(now - self.clock);
+        self.clock = now;
+    }
+
     /// Run scheduled work for about `real` wall-clock time, advancing the
     /// simulated clock alongside so timers fire, then redraw.
     pub fn settle(&mut self, window: AnyWindowHandle, real: Duration) {
@@ -52,7 +64,7 @@ impl Headless {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
-            self.cx.advance_clock(Duration::from_millis(10));
+            self.catch_up();
         }
         let _ = self.cx.update_window(window, |_, window, _| window.refresh());
         self.cx.run_until_parked();

@@ -82,11 +82,13 @@ pub fn list_dir(dir: &Path) -> io::Result<Listing> {
 /// Directories first, then case-insensitive name, then exact name for a
 /// stable order between names that differ only in case.
 pub fn compare_entries(a: &Entry, b: &Entry) -> Ordering {
+    compare_names((&a.name, a.is_dir), (&b.name, b.is_dir))
+}
+
+/// [`compare_entries`] for a name and whether it is a directory.
+pub fn compare_names(a: (&OsStr, bool), b: (&OsStr, bool)) -> Ordering {
     let lower = |name: &OsStr| name.to_string_lossy().to_lowercase();
-    b.is_dir
-        .cmp(&a.is_dir)
-        .then_with(|| lower(&a.name).cmp(&lower(&b.name)))
-        .then_with(|| a.name.cmp(&b.name))
+    b.1.cmp(&a.1).then_with(|| lower(a.0).cmp(&lower(b.0))).then_with(|| a.0.cmp(b.0))
 }
 
 /// What is known of one directory.
@@ -428,11 +430,20 @@ impl TreeModel {
             depth,
         });
         if place.is_dir && place.expanded.contains(&place.path) {
-            self.push_children(place, &place.path, depth + 1, rows);
+            self.push_children(place, &place.path, depth + 1, rows, &|path| place.expanded.contains(path));
         }
     }
 
-    fn push_children(&self, place: &Place, dir: &Path, depth: usize, rows: &mut Vec<Row>) {
+    /// The rows below directory `dir` of `place` as its listings show them,
+    /// opening the directories `expanded` names rather than the place's own
+    /// expanded ones.
+    pub fn push_listing(&self, place: PlaceId, dir: &Path, depth: usize, rows: &mut Vec<Row>, expanded: &dyn Fn(&Path) -> bool) {
+        if let Some(place) = self.place(place) {
+            self.push_children(place, dir, depth, rows, expanded);
+        }
+    }
+
+    fn push_children(&self, place: &Place, dir: &Path, depth: usize, rows: &mut Vec<Row>, expanded: &dyn Fn(&Path) -> bool) {
         let placeholder = |kind| Row::Placeholder { place: place.id, parent: dir.to_path_buf(), depth, kind };
         let state = self.dirs.get(dir);
         let Some(listing) = state.and_then(|state| state.listing.as_ref()) else {
@@ -446,10 +457,10 @@ impl TreeModel {
         }
         for entry in &listing.entries {
             let path = dir.join(&entry.name);
-            let expanded = entry.is_dir && place.expanded.contains(&path);
+            let open = entry.is_dir && expanded(&path);
             rows.push(Row::Node { place: place.id, path: path.clone(), name: entry.display.clone(), is_dir: entry.is_dir, depth });
-            if expanded {
-                self.push_children(place, &path, depth + 1, rows);
+            if open {
+                self.push_children(place, &path, depth + 1, rows, expanded);
             }
         }
     }

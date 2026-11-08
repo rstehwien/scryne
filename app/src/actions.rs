@@ -11,6 +11,23 @@ use serde::Deserialize;
 #[action(namespace = scryne, no_json)]
 pub struct OpenFile {
     pub path: PathBuf,
+    /// Show it in Diff, a deleted file as a Diff-only panel.
+    #[serde(default)]
+    pub diff: bool,
+    /// Show it in the preview tab (spec 008 R1); else in an ordinary tab,
+    /// keeping a preview that already shows it.
+    #[serde(default)]
+    pub preview: bool,
+}
+
+/// Next or Previous file (spec 007 R4, spec 008 R1.4): show `to` in Diff in
+/// the preview tab of `from`'s group, or focus it where it is open.
+/// Dispatched by a file panel; handled by the workspace.
+#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[action(namespace = scryne, no_json)]
+pub struct StepFile {
+    pub from: PathBuf,
+    pub to: PathBuf,
 }
 
 /// Focus a session's tab, or show the session again when no tab does.
@@ -19,6 +36,10 @@ pub struct OpenFile {
 #[action(namespace = scryne, no_json)]
 pub struct ShowSession {
     pub id: u64,
+    /// Show it in the preview tab when no tab shows it (spec 008 R1);
+    /// else in an ordinary tab, keeping a preview that already shows it.
+    #[serde(default)]
+    pub preview: bool,
 }
 
 /// Remove a project none of whose sessions runs, closing its exited
@@ -65,5 +86,11 @@ gpui_kit::actions!(
         /// Quit, asking first about unsaved documents (Ctrl/Cmd+Q;
         /// Ctrl+Shift+Q anywhere).
         Quit,
+        /// Close the focused tab, asking first about an unsaved file
+        /// (Ctrl/Cmd+W; Ctrl+Shift+W anywhere).
+        CloseTab,
+        /// Focus mode on or off: the center and bottom areas show only the
+        /// current project's tabs and pinned ones (Ctrl/Cmd+Shift+O).
+        ToggleFocusMode,
     ]
 );

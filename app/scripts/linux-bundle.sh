@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Builds the release binary on Linux and writes a desktop entry for it,
-# target/release/scryne.desktop. The entry's name matches the window's
-# app_id ("scryne"), so the desktop shows Scryne's name on its window and
-# can start it from Activities.
+# target/release/scryne-dev.desktop, named "Scryne (dev)". Its window class
+# matches the window's app_id ("scryne"), so the desktop can start the
+# development build from Activities. It runs the binary in the build tree,
+# which every release build replaces; scripts/linux-install.sh installs a
+# stable copy instead.
 #
 # Usage: scripts/linux-bundle.sh [--install]   (from app/ or anywhere)
 #   --install  also copies the entry to ~/.local/share/applications
-#              (remove it with: rm ~/.local/share/applications/scryne.desktop)
+#              (remove it with: rm ~/.local/share/applications/scryne-dev.desktop)
 # Prints the binary's path on success.
 set -euo pipefail
 
@@ -44,17 +46,29 @@ case "$release" in
     *) release="$app_dir/$release" ;;
 esac
 binary="$release/scryne"
-entry="$release/$APP_ID.desktop"
+entry="$release/$APP_ID-dev.desktop"
 
-# Scryne has no icon of its own yet; the theme's terminal icon stands in.
+# An uninstalled desktop entry can resolve its icon directly from the build.
+cp "$app_dir/assets/icons/app/scryne.svg" "$release/$APP_ID.svg"
+icon="$release/$APP_ID.svg"
+if [[ $install == 1 ]]; then
+    icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+    mkdir -p "$icons/scalable/apps"
+    cp "$release/$APP_ID.svg" "$icons/scalable/apps/$APP_ID.svg"
+    touch "$icons"
+    if command -v gtk-update-icon-cache >/dev/null; then
+        gtk-update-icon-cache --force --ignore-theme-index "$icons" >/dev/null 2>&1 || true
+    fi
+    icon="$APP_ID"
+fi
 cat > "$entry" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=$NAME
+Name=$NAME (dev)
 Comment=Agentic development environment ($version, development build)
 Exec="$binary" %f
-Icon=utilities-terminal
+Icon=$icon
 Terminal=false
 Categories=Development;
 StartupWMClass=$APP_ID
@@ -68,11 +82,11 @@ fi
 if [[ $install == 1 ]]; then
     applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     mkdir -p "$applications"
-    cp "$entry" "$applications/$APP_ID.desktop"
+    cp "$entry" "$applications/$APP_ID-dev.desktop"
     if command -v update-desktop-database >/dev/null; then
         update-desktop-database "$applications" >/dev/null 2>&1 || true
     fi
-    echo "installed $applications/$APP_ID.desktop" >&2
+    echo "installed $applications/$APP_ID-dev.desktop" >&2
 fi
 
 echo "$binary"

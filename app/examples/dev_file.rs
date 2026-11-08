@@ -55,7 +55,7 @@ fn main() -> anyhow::Result<()> {
 
     // Type through the real key path: the editor is focused after ShowSource.
     type_text(&mut h, w, "Typed headlessly. ")?;
-    let doc = h.cx.read_entity(&panel, |p, _| p.document().clone());
+    let doc = h.cx.read_entity(&panel, |p, _| p.document().cloned().expect("a document"));
     let (dirty, text) = h.cx.read_entity(&doc, |d, cx| (d.is_dirty(), d.text(cx)));
     ensure!(dirty, "typing marks the document dirty");
     ensure!(
@@ -88,7 +88,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::Ok(panel)
     })??;
     h.settle(w, Duration::from_millis(300));
-    let doc2 = h.cx.read_entity(&rebuilt, |p, _| p.document().clone());
+    let doc2 = h.cx.read_entity(&rebuilt, |p, _| p.document().cloned().expect("a document"));
     ensure!(doc2 == doc, "restore reattaches to the same Document");
     let (dirty, text2) = h.cx.read_entity(&doc2, |d, cx| (d.is_dirty(), d.text(cx)));
     ensure!(dirty && text2 == text, "unsaved text and dirty flag survive a rebuild");
@@ -151,7 +151,7 @@ fn main() -> anyhow::Result<()> {
     let (gw, _, gpanel) = open_in_dock(&mut h, size, &gone)?;
     let gw: AnyWindowHandle = gw.into();
     h.settle(gw, Duration::from_millis(200));
-    let gdoc = h.cx.read_entity(&gpanel, |p, _| p.document().clone());
+    let gdoc = h.cx.read_entity(&gpanel, |p, _| p.document().cloned().expect("a document"));
     std::fs::remove_file(&gone)?;
     h.settle(gw, Duration::from_millis(1300));
     let (deleted, banner) = h.cx.read_entity(&gdoc, |d, _| {
@@ -197,7 +197,7 @@ fn main() -> anyhow::Result<()> {
     let (kw, _, kpanel) = open_in_dock(&mut h, size, &kpath)?;
     let kw: AnyWindowHandle = kw.into();
     h.settle(kw, Duration::from_millis(200));
-    let kdoc = h.cx.read_entity(&kpanel, |p, _| p.document().clone());
+    let kdoc = h.cx.read_entity(&kpanel, |p, _| p.document().cloned().expect("a document"));
     type_text(&mut h, kw, "Z")?;
     ensure!(h.cx.read_entity(&kdoc, |d, _| d.is_dirty()), "typed into conflict-crlf.txt");
     std::fs::write(&kpath, b"external\n")?;
@@ -257,7 +257,7 @@ fn main() -> anyhow::Result<()> {
     let (cw, _, cpanel) = open_in_dock(&mut h, size, &crlf)?;
     let cw: AnyWindowHandle = cw.into();
     h.settle(cw, Duration::from_millis(200));
-    let cdoc = h.cx.read_entity(&cpanel, |p, _| p.document().clone());
+    let cdoc = h.cx.read_entity(&cpanel, |p, _| p.document().cloned().expect("a document"));
     h.update(cw, |_, cx| cdoc.update(cx, |d, cx| d.save(cx)))??;
     ensure!(std::fs::read(&crlf)? == original, "unedited save is byte-identical");
     let (pf, ef) = h.update(cw, |window, cx| {
@@ -293,7 +293,7 @@ fn main() -> anyhow::Result<()> {
     let opened = started.elapsed();
     h.settle(lw, Duration::from_millis(50));
     let first_frame = started.elapsed();
-    let ldoc = h.cx.read_entity(&lpanel, |p, _| p.document().clone());
+    let ldoc = h.cx.read_entity(&lpanel, |p, _| p.document().cloned().expect("a document"));
     let load = h.cx.read_entity(&ldoc, |d, _| d.load_time());
     h.settle(lw, Duration::from_millis(500));
     shot(&mut h, lw, "file-long-preview")?;

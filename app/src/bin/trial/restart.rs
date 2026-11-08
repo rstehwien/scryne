@@ -165,7 +165,7 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         .find(|p| p.key.as_ref() == doc_key)
         .and_then(|p| match &p.entity {
             PanelEntity::File(f) => Some(h.cx.read_entity(f, |f, cx| {
-                let d = f.document().read(cx);
+                let d = f.document().expect("a document").read(cx);
                 (d.text(cx), d.is_dirty())
             })),
             _ => None,

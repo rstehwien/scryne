@@ -29,6 +29,7 @@
 //! is focused, every 5 min while it is not, and on regaining focus when the
 //! last is over 60 s old.
 
+mod changes;
 mod discover;
 mod git;
 pub mod model;
@@ -44,7 +45,7 @@ use std::{
 };
 
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable, StyledExt,
+    ActiveTheme, Icon, IconName, Selectable as _, Sizable, StyledExt,
     button::{Button, ButtonVariants},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
@@ -57,24 +58,35 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::Deserialize;
 
-pub use self::git::{Ahead, Count, Dot, Operation, RepoSummary};
+pub use self::{
+    git::{Ahead, Count, Dot, Operation, RepoSummary},
+};
 use self::{
+    changes::{ChangedExpansion, Node},
     discover::Discovered,
     git::GitState,
     model::{PlaceId, PlaceSpec, PlaceholderKind, Row, RowKey, SavedPlace, TreeModel},
     row::Widths,
     watch::{Changes, DirWatcher},
 };
-use super::{EXPLORER_PANEL, PanelKind, ScrynePanel};
+use super::{EXPLORER_PANEL, PanelKind, ScrynePanel, tab};
 use crate::{
-    actions::{NewProject, NewSession, NewTerminal, OpenFile, RemoveProject, ShowSession},
+    actions::{NewProject, NewSession, NewTerminal, OpenFile, RemoveProject, ShowSession, ToggleFocusMode},
     sessions::{Sessions, TerminalSession, identity},
     workspace::{
+        self,
         projects::{ProjectId, Projects},
         badges,
         quit::shown_label,
     },
 };
+
+/// The live Projects panels, for the file panels' Next and Previous file
+/// (spec 007 R4): the first one answers.
+#[derive(Default)]
+struct OpenPanels(Vec<WeakEntity<ProjectsPanel>>);
+
+impl Global for OpenPanels {}
 
 /// What a session row shows that can change.
 #[derive(Clone, PartialEq)]
@@ -114,6 +126,9 @@ const POLL_EVERY: Duration = Duration::from_secs(2);
 /// is not (spec R2.4).
 const SWEEP_FOCUSED: Duration = Duration::from_secs(60);
 const SWEEP_UNFOCUSED: Duration = Duration::from_secs(5 * 60);
+/// How often the changed-only view reads every status again while the
+/// window is focused, so an edit shows within 5 s (spec 007 R1.3).
+const CHANGED_READ_EVERY: Duration = Duration::from_secs(4);
 /// How long one folder's search may take (spec R1.4).
 const WALK_TIME: Duration = Duration::from_secs(2);
 
@@ -186,6 +201,18 @@ pub struct RemoveItem {
     pub item: PathBuf,
 }
 
+/// Put `path` on the clipboard (spec 003 R2.6).
+#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[action(namespace = scryne_explorer, no_json)]
+pub struct CopyPath {
+    pub path: PathBuf,
+}
+
+/// `path` relative to its item `root`; None for the item's own row.
+pub fn relative_path(root: &Path, path: &Path) -> Option<PathBuf> {
+    path.strip_prefix(root).ok().filter(|rel| !rel.as_os_str().is_empty()).map(Path::to_path_buf)
+}
+
 pub fn init(cx: &mut App) {
     let ctx = Some(KEY_CONTEXT);
     cx.bind_keys([
@@ -212,6 +239,23 @@ pub struct ProjectsPanel {
     selected: Option<RowKey>,
     /// Projects whose rows are collapsed (all start expanded).
     collapsed: HashSet<ProjectId>,
+    /// Only the changed files show (spec 007 R2).
+    changed_only: bool,
+    /// Which directories the changed-only view shows open.
+    changed_open: ChangedExpansion,
+    /// The untracked directories the changed-only view shows, as last
+    /// built: they and the directories below them list from disk.
+    untracked: HashSet<(PlaceId, PathBuf)>,
+    /// Ticks since one last read every status for the changed-only view
+    /// (R1.3). Counted in ticks, so a read at another moment (turning the
+    /// view on) does not push the next one past the limit.
+    changed_ticks: u32,
+    /// The projects this panel has shown, to notice a new one; `None`
+    /// before the first sync.
+    known_projects: Option<HashSet<ProjectId>>,
+    /// Projects made while the changed-only view is on: they show in it,
+    /// changes or not, until it goes off (spec 007 R2.3).
+    new_in_view: HashSet<ProjectId>,
     /// What the layout saves of this panel, as last saved: a change asks
     /// the workspace to save again.
     view: serde_json::Value,
@@ -253,18 +297,20 @@ pub struct ProjectsPanel {
 impl ProjectsPanel {
     /// An explorer over the global [`Projects`].
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        Self::with_view(HashSet::new(), Vec::new(), window, cx)
+        Self::with_view(HashSet::new(), Vec::new(), false, window, cx)
     }
 
-    /// An explorer whose projects in `collapsed` start collapsed and whose
-    /// places take `expansion`'s expanded directories.
+    /// An explorer whose projects in `collapsed` start collapsed, whose
+    /// places take `expansion`'s expanded directories, and that shows only
+    /// changed files when `changed_only`.
     fn with_view(
         collapsed: HashSet<ProjectId>,
         expansion: Vec<SavedPlace>,
+        changed_only: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx| {
+        let panel = cx.new(|cx| {
             let mut tasks = vec![Self::tick_loop(cx)];
             let watcher = match DirWatcher::new() {
                 Ok((watcher, events)) => {
@@ -294,6 +340,12 @@ impl ProjectsPanel {
                 rows: Vec::new(),
                 selected: None,
                 collapsed,
+                changed_only,
+                changed_open: ChangedExpansion::default(),
+                untracked: HashSet::new(),
+                changed_ticks: 0,
+                known_projects: None,
+                new_in_view: HashSet::new(),
                 view: serde_json::Value::Null,
                 renaming: None,
                 marks: HashMap::new(),
@@ -322,7 +374,27 @@ impl ProjectsPanel {
             this.sync_projects(cx);
             this.view = this.view_state();
             this
-        })
+        });
+        let open = &mut cx.default_global::<OpenPanels>().0;
+        open.retain(|panel| panel.upgrade().is_some());
+        open.push(panel.downgrade());
+        panel
+    }
+
+    /// The changed file after `path` (before it when not `forward`) in its
+    /// project, in the order the changed-only view lists them (spec 007
+    /// R4.2). `None` at either end, or with no Projects panel open.
+    pub fn changed_neighbour(path: &Path, forward: bool, cx: &App) -> Option<PathBuf> {
+        let (previous, next) = Self::changed_neighbours(path, cx);
+        if forward { next } else { previous }
+    }
+
+    /// [`Self::changed_neighbour`] both ways, from one listing.
+    pub fn changed_neighbours(path: &Path, cx: &App) -> (Option<PathBuf>, Option<PathBuf>) {
+        let panel = cx.try_global::<OpenPanels>().and_then(|panels| panels.0.iter().find_map(WeakEntity::upgrade));
+        let Some(panel) = panel else { return (None, None) };
+        let files = panel.read(cx).changed_files_for(path);
+        (changes::neighbour(&files, path, false), changes::neighbour(&files, path, true))
     }
 
     /// Rebuild after a restart. The projects come from `workspace.json`;
@@ -355,11 +427,13 @@ impl ProjectsPanel {
                     .collect()
             })
             .unwrap_or_default();
-        Some(Self::with_view(collapsed, expansion, window, cx))
+        let changed_only = info.get("changed_only").and_then(|v| v.as_bool()).unwrap_or(false);
+        Some(Self::with_view(collapsed, expansion, changed_only, window, cx))
     }
 
-    /// What the layout saves: the collapsed projects, and each folder
-    /// item's expanded directories (its own path when it is expanded).
+    /// What the layout saves: the collapsed projects, each folder item's
+    /// expanded directories (its own path when it is expanded), and the
+    /// Changed only toggle.
     /// Paths that are not UTF-8 are left out.
     fn view_state(&self) -> serde_json::Value {
         let mut collapsed: Vec<ProjectId> = self.collapsed.iter().copied().collect();
@@ -373,7 +447,7 @@ impl ProjectsPanel {
                 Some(serde_json::json!({"project": place.owner, "item": place.path.to_str()?, "expanded": expanded}))
             })
             .collect();
-        serde_json::json!({"collapsed": collapsed, "places": places})
+        serde_json::json!({"collapsed": collapsed, "places": places, "changed_only": self.changed_only})
     }
 
     /// The items shown, in order.
@@ -385,6 +459,14 @@ impl ProjectsPanel {
     /// listings, watches and Git state no place needs any more.
     pub(crate) fn sync_projects(&mut self, cx: &mut Context<Self>) {
         let Some(projects) = Projects::global(cx) else { return };
+        let ids: HashSet<ProjectId> = projects.read(cx).projects().iter().map(|project| project.id).collect();
+        if let Some(known) = &self.known_projects
+            && self.changed_only
+        {
+            self.new_in_view.extend(ids.difference(known));
+        }
+        self.new_in_view.retain(|id| ids.contains(id));
+        self.known_projects = Some(ids);
         let specs: Vec<PlaceSpec> = projects
             .read(cx)
             .projects()
@@ -505,7 +587,7 @@ impl ProjectsPanel {
     /// The selected node, while it is still in its place.
     fn selected_node(&self) -> Option<(PlaceId, PathBuf)> {
         match &self.selected {
-            Some(RowKey::Node(place, path)) if self.model.is_dir_in(*place, path).is_some() => Some((*place, path.clone())),
+            Some(RowKey::Node(place, path)) if self.node_is_dir(*place, path).is_some() => Some((*place, path.clone())),
             _ => None,
         }
     }
@@ -513,7 +595,7 @@ impl ProjectsPanel {
     /// The selected node's project and path.
     pub fn selected(&self) -> Option<(ProjectId, &Path)> {
         let Some(RowKey::Node(place, path)) = &self.selected else { return None };
-        self.model.is_dir_in(*place, path)?;
+        self.node_is_dir(*place, path)?;
         Some((self.model.place(*place)?.owner, path.as_path()))
     }
 
@@ -566,6 +648,11 @@ impl ProjectsPanel {
             .collect()
     }
 
+    /// The visible row of session `id`.
+    pub fn session_row(&self, id: u64) -> Option<usize> {
+        self.rows.iter().position(|row| matches!(row, Row::Session { session, .. } if *session == id))
+    }
+
     /// The first visible row showing `path`.
     pub fn first_row_showing(&self, path: &Path) -> Option<usize> {
         self.rows.iter().position(|row| row.node().is_some_and(|(_, p)| p == path))
@@ -593,7 +680,7 @@ impl ProjectsPanel {
             .iter()
             .filter(|place| place.owner == project)
             .map(|place| place.id)
-            .find(|&place| self.model.is_dir_in(place, path).is_some())
+            .find(|&place| self.node_is_dir(place, path).is_some())
     }
 
     /// Whether directory `path` is expanded under `project`.
@@ -609,9 +696,9 @@ impl ProjectsPanel {
         }
     }
 
-    /// The first place holding `path`.
+    /// The first place holding `path`, in the view shown.
     fn place_of(&self, path: &Path) -> Option<PlaceId> {
-        self.model.places().iter().map(|place| place.id).find(|&place| self.model.is_dir_in(place, path).is_some())
+        self.model.places().iter().map(|place| place.id).find(|&place| self.node_is_dir(place, path).is_some())
     }
 
     /// How many rows the virtual list rendered in its last frame: about a
@@ -643,6 +730,146 @@ impl ProjectsPanel {
     #[cfg(feature = "trial")]
     pub fn status_run(&self, repo: &Path) -> Option<u64> {
         self.git.status_run(repo)
+    }
+
+    /// The places of `project` with changes, in order, each with its tree
+    /// of changes (spec 007 R2.2). A file item shows when it has changed,
+    /// with an empty tree.
+    fn changed_places(&self, project: ProjectId) -> Vec<(PlaceId, Vec<Node>)> {
+        self.model
+            .places()
+            .iter()
+            .filter(|place| place.owner == project)
+            .filter_map(|place| {
+                let changes = self.git.changes_under(&place.path);
+                if place.is_dir {
+                    let nodes = changes::tree(&place.path, &changes);
+                    (!nodes.is_empty()).then_some((place.id, nodes))
+                } else {
+                    changes.iter().any(|change| change.path == place.path).then(|| (place.id, Vec::new()))
+                }
+            })
+            .collect()
+    }
+
+    /// The changed files of the first project holding `path`, in the order
+    /// the changed-only view lists them (spec 007 R4.2).
+    pub fn changed_files_for(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(&(project, _)) = self.places_holding(path).first() else { return Vec::new() };
+        let trees: Vec<Vec<Node>> = self
+            .changed_places(project)
+            .into_iter()
+            .map(|(place, nodes)| match self.model.place(place) {
+                // A changed file item walks as a tree of itself.
+                Some(item) if !item.is_dir => vec![Node {
+                    path: item.path.clone(),
+                    name: Default::default(),
+                    is_dir: false,
+                    changed: true,
+                    children: Vec::new(),
+                }],
+                _ => nodes,
+            })
+            .collect();
+        changes::files_in_order(trees.iter().map(Vec::as_slice))
+    }
+
+    /// A place's row in the changed-only view, then its tree of changes,
+    /// noting the untracked directories shown in `untracked`.
+    fn push_changed(&self, place: PlaceId, nodes: &[Node], rows: &mut Vec<Row>, untracked: &mut HashSet<(PlaceId, PathBuf)>) {
+        let Some(item) = self.model.place(place) else { return };
+        rows.push(Row::Node { place, path: item.path.clone(), name: item.name.clone(), is_dir: item.is_dir, depth: 1 });
+        if item.is_dir && self.changed_open.is_open(place, &item.path, false) {
+            self.push_changed_nodes(place, nodes, 2, rows, untracked);
+        }
+    }
+
+    fn push_changed_nodes(
+        &self,
+        place: PlaceId,
+        nodes: &[Node],
+        depth: usize,
+        rows: &mut Vec<Row>,
+        untracked: &mut HashSet<(PlaceId, PathBuf)>,
+    ) {
+        for node in nodes {
+            let name = node.name.to_string_lossy().into_owned().into();
+            rows.push(Row::Node { place, path: node.path.clone(), name, is_dir: node.is_dir, depth });
+            if !node.is_dir {
+                continue;
+            }
+            if node.changed {
+                // Spec 007 R2.4: an untracked directory lists from disk.
+                untracked.insert((place, node.path.clone()));
+                if self.changed_open.is_open(place, &node.path, true) {
+                    let open = |dir: &Path| self.changed_open.is_open(place, dir, true);
+                    self.model.push_listing(place, &node.path, depth + 1, rows, &open);
+                }
+            } else if self.changed_open.is_open(place, &node.path, false) {
+                self.push_changed_nodes(place, &node.children, depth + 1, rows, untracked);
+            }
+        }
+    }
+
+    /// Whether `path` in `place` is an untracked directory of the changed
+    /// view, or below one: then it lists from disk.
+    fn lists_from_disk(&self, place: PlaceId, path: &Path) -> bool {
+        path.ancestors().any(|dir| self.untracked.contains(&(place, dir.to_path_buf())))
+    }
+
+    /// Whether `path` in `place` is a directory, as the rows show it
+    /// (`None` when no row shows it): the changed view's rows include
+    /// deleted files no listing has.
+    fn node_is_dir(&self, place: PlaceId, path: &Path) -> Option<bool> {
+        if !self.changed_only {
+            return self.model.is_dir_in(place, path);
+        }
+        self.rows.iter().find_map(|row| match row {
+            Row::Node { place: p, path: q, is_dir, .. } if *p == place && q == path => Some(*is_dir),
+            _ => None,
+        })
+    }
+
+    /// Whether directory `path` in `place` is open in the view shown.
+    fn node_expanded(&self, place: PlaceId, path: &Path) -> bool {
+        if self.changed_only {
+            self.changed_open.is_open(place, path, self.lists_from_disk(place, path))
+        } else {
+            self.model.is_expanded(place, path)
+        }
+    }
+
+    /// What the layout saves of this panel (for the trial).
+    #[cfg(feature = "trial")]
+    pub fn saved_view(&self) -> serde_json::Value {
+        self.view_state()
+    }
+
+    /// Whether only changed files show (spec 007 R2.1).
+    pub fn is_changed_only(&self) -> bool {
+        self.changed_only
+    }
+
+    /// Show only changed files, or the normal tree again. Turning it on
+    /// opens every directory leading to changes and reads every status.
+    pub fn set_changed_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.changed_only == on {
+            return;
+        }
+        self.changed_only = on;
+        if on {
+            self.changed_open.reset();
+            self.read_changes(cx);
+        } else {
+            self.new_in_view.clear();
+        }
+        self.rebuild_rows(cx);
+        cx.notify();
+    }
+
+    /// Read every tracked repository's status again (spec 007 R1.3).
+    fn read_changes(&mut self, cx: &mut Context<Self>) {
+        self.git.request_all(cx);
     }
 
     /// Every tracked repository, sorted.
@@ -702,7 +929,7 @@ impl ProjectsPanel {
             };
         }
         let own = own.map(Dot::File);
-        let below = if self.model.is_expanded(place, path) { None } else { self.git.strongest_below(path) };
+        let below = if self.node_expanded(place, path) { None } else { self.git.strongest_below(path) };
         RowBadges { slow, dot: own.max(below), ..RowBadges::default() }
     }
 
@@ -727,6 +954,16 @@ impl ProjectsPanel {
     /// Whether `path` is expanded in the first place holding it.
     pub fn is_expanded(&self, path: &Path) -> bool {
         self.place_of(path).is_some_and(|place| self.model.is_expanded(place, path))
+    }
+
+    /// Activate `path`'s row, in the first place holding it, as Enter
+    /// would (false if no row shows it).
+    pub fn activate_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(place) = self.place_of(path) else { return false };
+        let key = RowKey::Node(place, path.to_path_buf());
+        self.select(key.clone(), None, cx);
+        self.activate(key, window, cx);
+        true
     }
 
     /// Select a listed path, in the first place holding it, without
@@ -966,7 +1203,7 @@ impl ProjectsPanel {
         for folder in folders {
             self.walk(folder, cx);
         }
-        self.git.request_all(cx);
+        self.read_changes(cx);
     }
 
     /// Every [`POLL_EVERY`]: a full sweep when one is due, else a poll.
@@ -976,7 +1213,17 @@ impl ProjectsPanel {
                 cx.background_executor().timer(POLL_EVERY).await;
                 let tick = this.update(cx, |this, cx| {
                     let every = if this.window_active { SWEEP_FOCUSED } else { SWEEP_UNFOCUSED };
-                    if this.last_sweep.elapsed() >= every { this.sweep(cx) } else { this.poll(cx) }
+                    this.changed_ticks += 1;
+                    if this.last_sweep.elapsed() >= every {
+                        this.changed_ticks = 0;
+                        this.sweep(cx);
+                        return;
+                    }
+                    this.poll(cx);
+                    if this.changed_only && this.window_active && POLL_EVERY * this.changed_ticks >= CHANGED_READ_EVERY {
+                        this.changed_ticks = 0;
+                        this.read_changes(cx);
+                    }
                 });
                 if tick.is_err() {
                     break;
@@ -1148,13 +1395,26 @@ impl ProjectsPanel {
             .collect();
         sessions.sort();
         let mut rows = Vec::with_capacity(self.rows.len());
+        let mut untracked = HashSet::new();
         for project in projects {
+            let mine: Vec<u64> = sessions.iter().filter(|(owner, ..)| *owner == project).map(|&(_, _, session)| session).collect();
+            let changed = self.changed_only.then(|| self.changed_places(project));
+            // Spec 007 R2.3: a project with no sessions and no changes is
+            // hidden, unless it was made while the view is on.
+            if changed.as_ref().is_some_and(Vec::is_empty) && mine.is_empty() && !self.new_in_view.contains(&project) {
+                continue;
+            }
             rows.push(Row::Project { project });
             if self.collapsed.contains(&project) {
                 continue;
             }
-            let mine = sessions.iter().filter(|(owner, ..)| *owner == project);
-            rows.extend(mine.map(|&(_, _, session)| Row::Session { project, session }));
+            rows.extend(mine.iter().map(|&session| Row::Session { project, session }));
+            if let Some(places) = changed {
+                for (place, nodes) in places {
+                    self.push_changed(place, &nodes, &mut rows, &mut untracked);
+                }
+                continue;
+            }
             for place in self.model.places().iter().filter(|place| place.owner == project) {
                 let at = rows.len() + 1;
                 self.model.push_rows(place.id, 1, &mut rows);
@@ -1165,6 +1425,7 @@ impl ProjectsPanel {
             }
         }
         self.rows = rows;
+        self.untracked = untracked;
         if let Some(RowKey::Project(id) | RowKey::Session(id)) = &self.selected {
             let gone = match &self.selected {
                 Some(RowKey::Project(_)) => !self.rows.contains(&Row::Project { project: *id }),
@@ -1216,10 +1477,17 @@ impl ProjectsPanel {
     }
 
     fn set_expanded(&mut self, place: PlaceId, dir: &Path, expanded: bool, cx: &mut Context<Self>) {
-        if self.model.is_dir_in(place, dir) != Some(true) || self.model.is_expanded(place, dir) == expanded {
+        if self.node_is_dir(place, dir) != Some(true) || self.node_expanded(place, dir) == expanded {
             return;
         }
-        if self.model.set_expanded(place, dir, expanded) {
+        if self.changed_only {
+            // Spec 007 R2.6: the normal tree's expansion stays as it was.
+            let from_disk = self.lists_from_disk(place, dir);
+            self.changed_open.set_open(place, dir, from_disk, expanded);
+            if from_disk && expanded {
+                self.open_dir(place, dir, cx);
+            }
+        } else if self.model.set_expanded(place, dir, expanded) {
             self.list(dir.to_path_buf(), cx);
         }
         self.rebuild_rows(cx);
@@ -1227,7 +1495,7 @@ impl ProjectsPanel {
     }
 
     fn toggle(&mut self, place: PlaceId, dir: &Path, cx: &mut Context<Self>) {
-        let expanded = self.model.is_expanded(place, dir);
+        let expanded = self.node_expanded(place, dir);
         self.set_expanded(place, dir, !expanded, cx);
     }
 
@@ -1253,17 +1521,29 @@ impl ProjectsPanel {
     }
 
     fn open(&mut self, place: PlaceId, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.is_dir_in(place, path) == Some(true) {
+        if self.node_is_dir(place, path) == Some(true) {
             self.toggle(place, path, cx);
             return;
         }
-        self.dispatch(OpenFile { path: path.to_path_buf() }, window, cx);
+        self.open_file(path, false, window, cx);
+    }
+
+    /// Open a file row's file, in the preview tab when `preview` (spec 008
+    /// R1.2). Spec 007 R3.1: the changed-only view opens it in Diff.
+    fn open_file(&mut self, path: &Path, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(OpenFile { path: path.to_path_buf(), diff: self.changed_only, preview }, window, cx);
     }
 
     /// Focus a session's tab, or show the session again (spec R2.3).
     pub fn show_session(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_session_in(id, false, window, cx);
+    }
+
+    /// [`Self::show_session`], in the preview tab when `preview` and no tab
+    /// shows it (spec 008 R1.2).
+    fn show_session_in(&mut self, id: u64, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.select(RowKey::Session(id), None, cx);
-        self.dispatch(ShowSession { id }, window, cx);
+        self.dispatch(ShowSession { id, preview }, window, cx);
     }
 
     /// Dispatch `action` from the panel, after this update: a handler that
@@ -1336,11 +1616,18 @@ impl ProjectsPanel {
             Some(RowKey::Session(_)) => {}
             _ => {
                 let Some((place, path)) = self.selected_node() else { return self.select_row(0, true, cx) };
-                if self.model.is_dir_in(place, &path) != Some(true) {
+                if self.node_is_dir(place, &path) != Some(true) {
                     return;
                 }
-                if !self.model.is_expanded(place, &path) {
+                if !self.node_expanded(place, &path) {
                     self.set_expanded(place, &path, true, cx);
+                } else if self.changed_only {
+                    // The changed view's children are the rows below, not a listing.
+                    if let Some(row) = self.selected_row()
+                        && self.rows.get(row + 1).is_some_and(|next| next.depth() > self.rows[row].depth() && next.key().is_some())
+                    {
+                        self.select_row(row + 1, true, cx);
+                    }
                 } else if let Some(first) = self.model.listing(&path).and_then(|listing| listing.entries.first()) {
                     let child = path.join(&first.name);
                     self.select(RowKey::Node(place, child), Some(ScrollStrategy::Nearest), cx);
@@ -1361,7 +1648,7 @@ impl ProjectsPanel {
             _ => {
                 let Some((place, path)) = self.selected_node() else { return self.select_row(0, true, cx) };
                 let root = self.model.place(place).is_some_and(|p| p.path == path);
-                if self.model.is_dir_in(place, &path) == Some(true) && self.model.is_expanded(place, &path) {
+                if self.node_is_dir(place, &path) == Some(true) && self.node_expanded(place, &path) {
                     self.set_expanded(place, &path, false, cx);
                 } else if root {
                     if let Some(project) = project {
@@ -1380,12 +1667,29 @@ impl ProjectsPanel {
             other => other,
         };
         if let Some(key) = key {
+            self.make_current(&key, window, cx);
             self.activate(key, window, cx);
         }
     }
 
     fn on_collapse_all(&mut self, _: &CollapseAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.model.collapse_all();
+        if self.changed_only {
+            // Spec 007 R2.6: the normal tree keeps its expansion.
+            let dirs: Vec<(PlaceId, PathBuf)> = self
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Node { place, path, is_dir: true, .. } => Some((*place, path.clone())),
+                    _ => None,
+                })
+                .collect();
+            for (place, dir) in dirs {
+                let from_disk = self.lists_from_disk(place, &dir);
+                self.changed_open.set_open(place, &dir, from_disk, false);
+            }
+        } else {
+            self.model.collapse_all();
+        }
         self.rebuild_rows(cx);
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         if let Some(RowKey::Node(place, _)) = self.selected.clone()
@@ -1402,25 +1706,45 @@ impl ProjectsPanel {
         self.refresh_all(cx);
     }
 
-    fn on_row_click(&mut self, key: &RowKey, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Click visible row `ix`, `clicks` times in a row (2 is a double
+    /// click), as the mouse would.
+    pub fn click_row(&mut self, ix: usize, clicks: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.rows.get(ix).and_then(Row::key) else { return false };
+        self.on_row_click(&key, clicks, window, cx);
+        true
+    }
+
+    fn on_row_click(&mut self, key: &RowKey, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        self.make_current(key, window, cx);
         match key {
             RowKey::Project(project) => {
                 self.select(key.clone(), None, cx);
                 let expanded = self.is_project_expanded(*project);
                 self.set_project_expanded(*project, !expanded, cx);
             }
-            RowKey::Session(id) => self.show_session(*id, window, cx),
+            // A single click previews; the second of a double click keeps
+            // the preview it made (spec 008 R1.2, R1.5).
+            RowKey::Session(id) => self.show_session_in(*id, clicks == 1, window, cx),
             RowKey::Node(place, path) => {
                 // A stale row's path may be gone by now.
-                let Some(is_dir) = self.model.is_dir_in(*place, path) else { return };
+                let Some(is_dir) = self.node_is_dir(*place, path) else { return };
                 self.select(key.clone(), None, cx);
-                match (is_dir, event.click_count()) {
+                match (is_dir, clicks) {
                     (true, 1) => self.toggle(*place, path, cx),
-                    (false, n) if n >= 2 => self.open(*place, path, window, cx),
+                    (false, n) => self.open_file(path, n == 1, window, cx),
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// The project a row belongs to.
+    fn row_project(&self, key: &RowKey, cx: &App) -> Option<ProjectId> {
+        match key {
+            RowKey::Project(project) => Some(*project),
+            RowKey::Session(id) => Sessions::global(cx).read(cx).get(*id)?.read(cx).spec.project,
+            RowKey::Node(place, _) => self.model.place(*place).map(|place| place.owner),
         }
     }
 
@@ -1429,6 +1753,16 @@ impl ProjectsPanel {
     fn on_row_menu(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.select(key.clone(), None, cx);
+        self.make_current(key, window, cx);
+    }
+
+    /// Make a clicked row's project the current one (spec 008 R4.3).
+    fn make_current(&self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.row_project(key, cx) {
+            window.defer(cx, move |window, cx| {
+                workspace::update_workspace(window, cx, |ws, _, cx| ws.set_current_project(Some(project), cx));
+            });
+        }
     }
 
     // ---- project commands ----
@@ -1475,6 +1809,16 @@ impl ProjectsPanel {
                 }
             });
         }
+    }
+
+    fn on_copy_path(&mut self, action: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(action.path.display().to_string()));
+    }
+
+    /// What a node row's Copy path and Copy relative path copy.
+    pub fn row_paths(&self, place: PlaceId, path: &Path) -> (PathBuf, Option<PathBuf>) {
+        let relative = self.model.place(place).and_then(|item| relative_path(&item.path, path));
+        (path.to_path_buf(), relative)
     }
 
     fn on_remove_item(&mut self, action: &RemoveItem, _: &mut Window, cx: &mut Context<Self>) {
@@ -1637,7 +1981,7 @@ impl ProjectsPanel {
             .cursor_pointer()
             .on_click(cx.listener({
                 let key = key.clone();
-                move |this, event: &ClickEvent, window, cx| this.on_row_click(&key, event, window, cx)
+                move |this, event: &ClickEvent, window, cx| this.on_row_click(&key, event.click_count(), window, cx)
             }))
             .on_mouse_down(MouseButton::Right, cx.listener({
                 let key = key.clone();
@@ -1664,8 +2008,13 @@ impl ProjectsPanel {
                         .into_any_element(),
                     _ => div().flex_1().min_w_0().truncate().font_semibold().child(name).into_any_element(),
                 };
+                // The current project (spec 008 R4.3), stronger in focus mode.
+                let current = tab::TabFilter::get(cx).filter(|filter| filter.current == Some(project)).map(|filter| {
+                    let color = if filter.on { theme.primary } else { theme.muted_foreground };
+                    Icon::default().data(tab::FOCUS_SVG).xsmall().text_color(color).mr_1()
+                });
                 row_div
-                    .child(pill.child(chevron(Some(self.is_project_expanded(project)))).child(title))
+                    .child(pill.child(chevron(Some(self.is_project_expanded(project)))).child(title).children(current))
                     .context_menu(move |menu: PopupMenu, _, cx| {
                         let runs = Self::project_runs(project, cx);
                         menu.action_context(focus.clone())
@@ -1711,7 +2060,7 @@ impl ProjectsPanel {
                     .into_any_element()
             }
             Row::Node { place, path, name, is_dir, .. } => {
-                let expanded = is_dir && self.model.is_expanded(place, &path);
+                let expanded = is_dir && self.node_expanded(place, &path);
                 let status = self.git.status(&path, is_dir);
                 let name_color = status.map_or(theme.foreground, |s| s.color(theme));
                 let icon_color = if is_dir { theme.blue.opacity(0.85) } else { theme.muted_foreground };
@@ -1727,16 +2076,29 @@ impl ProjectsPanel {
                 } else {
                     pill.when_some(status, |this, s| this.child(div().text_xs().text_color(s.color(theme)).mr_1().child(s.letter())))
                 };
+                let (full, relative) = self.row_paths(place, &path);
+                let menu = move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                    let menu = menu
+                        .action_context(focus.clone())
+                        .menu("Copy path", Box::new(CopyPath { path: full.clone() }))
+                        .when_some(relative.clone(), |menu, path| menu.menu("Copy relative path", Box::new(CopyPath { path })));
+                    match item {
+                        Some(project) => menu
+                            .separator()
+                            .menu("Remove from project", Box::new(RemoveItem { project, item: full.clone() })),
+                        None => menu,
+                    }
+                };
                 let row = row_div.child(pill);
-                // An item's own row: its full path, and its menu.
-                let Some(project) = item else { return row.into_any_element() };
-                let text: SharedString = path.display().to_string().into();
-                row.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
-                    .context_menu(move |menu: PopupMenu, _, _| {
-                        menu.action_context(focus.clone())
-                            .menu("Remove from project", Box::new(RemoveItem { project, item: path.clone() }))
-                    })
-                    .into_any_element()
+                // An item's own row: its full path.
+                let row = match item {
+                    Some(_) => {
+                        let text: SharedString = path.display().to_string().into();
+                        row.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+                    }
+                    None => row,
+                };
+                row.context_menu(menu).into_any_element()
             }
             Row::Placeholder { .. } => unreachable!("placeholders have no key"),
         }
@@ -1818,6 +2180,7 @@ impl ProjectsPanel {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus_on = tab::TabFilter::get(cx).is_some_and(|filter| filter.on);
         let theme = cx.theme();
         h_flex()
             .h(px(30.))
@@ -1828,14 +2191,16 @@ impl ProjectsPanel {
             .border_b_1()
             .border_color(theme.border.opacity(0.6))
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .gap_1()
                     .text_size(px(11.))
                     .font_semibold()
                     .text_color(theme.muted_foreground)
-                    .child("PROJECTS"),
+                    .child(div().flex_shrink_0().child("PROJECTS"))
+                    // Focus mode, in words as well as by its button (spec 008 R4.1).
+                    .when(focus_on, |this| this.child(div().min_w_0().truncate().text_color(theme.primary).child("· FOCUS"))),
             )
             .child(
                 Button::new("explorer-new-project")
@@ -1844,6 +2209,29 @@ impl ProjectsPanel {
                     .icon(IconName::Plus)
                     .tooltip("New project…")
                     .on_click(cx.listener(|this, _, window, cx| this.dispatch(NewProject, window, cx))),
+            )
+            .child(
+                Button::new("explorer-focus")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::default().data(tab::FOCUS_SVG))
+                    .selected(focus_on)
+                    .toggled(focus_on)
+                    .tooltip_with_action("Focus", &ToggleFocusMode, None)
+                    .on_click(cx.listener(|this, _, window, cx| this.dispatch(ToggleFocusMode, window, cx))),
+            )
+            .child(
+                Button::new("explorer-changed-only")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::default().data(FILE_DIFF_SVG))
+                    .selected(self.changed_only)
+                    .toggled(self.changed_only)
+                    .tooltip("Changed only")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let on = !this.changed_only;
+                        this.set_changed_only(on, cx);
+                    })),
             )
             .child(
                 Button::new("explorer-collapse-all")
@@ -1865,8 +2253,21 @@ impl ProjectsPanel {
 }
 
 impl ProjectsPanel {
-    /// With no project: a line of text and New project….
-    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// With no project: a line of text and New project…. With projects
+    /// and Changed only on, nothing has changed (spec 007 R2.3).
+    fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        let any_project = Projects::global(cx).is_some_and(|projects| !projects.read(cx).projects().is_empty());
+        if self.changed_only && any_project {
+            return v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .px_4()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child("No changes")
+                .into_any_element();
+        }
         v_flex()
             .flex_1()
             .items_center()
@@ -1882,6 +2283,7 @@ impl ProjectsPanel {
                     .label("New project…")
                     .on_click(cx.listener(|this, _, window, cx| this.dispatch(NewProject, window, cx))),
             )
+            .into_any_element()
     }
 }
 
@@ -1928,6 +2330,8 @@ fn file_icon(name: &str, is_dir: bool, expanded: bool) -> Icon {
 // https://lucide.dev.
 const FILE_CODE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/></svg>"#;
 const FILE_IMAGE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><circle cx="10" cy="12" r="2"/><path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22"/></svg>"#;
+/// Lucide's `file-diff`, for Changed only.
+const FILE_DIFF_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg>"#;
 const CHEVRONS_DOWN_UP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>"#;
 
 impl ScrynePanel for ProjectsPanel {
@@ -1973,7 +2377,9 @@ impl BasePanel for ProjectsPanel {
 
 impl Panel for ProjectsPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex().gap_1p5().child(self.label(cx))
+        // Kit's X stays: closing the Projects panel asks nothing.
+        let title = h_flex().id("tab-explorer").gap_1p5().child(self.label(cx));
+        super::tab::chrome(self.key(), title, Default::default(), false, super::tab::no_items, cx)
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -2002,6 +2408,7 @@ impl Render for ProjectsPanel {
             .on_action(cx.listener(Self::on_add_items))
             .on_action(cx.listener(Self::on_rename_project))
             .on_action(cx.listener(Self::on_remove_item))
+            .on_action(cx.listener(Self::on_copy_path))
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .child(self.render_header(cx))
@@ -2020,5 +2427,20 @@ impl Render for ProjectsPanel {
                     )
                     .vertical_scrollbar(&self.scroll),
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::relative_path;
+
+    #[test]
+    fn a_rows_relative_path_is_from_its_item() {
+        let root = Path::new("/w/scryne");
+        assert_eq!(relative_path(root, Path::new("/w/scryne/app/src/main.rs")), Some(PathBuf::from("app/src/main.rs")));
+        assert_eq!(relative_path(root, root), None, "the item's own row");
+        assert_eq!(relative_path(root, Path::new("/w/other/a.rs")), None);
     }
 }

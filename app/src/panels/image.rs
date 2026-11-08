@@ -17,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use super::{IMAGE_PANEL, PanelKind, ScrynePanel};
+use super::{IMAGE_PANEL, PanelKind, ScrynePanel, tab::{self, TabFlags}};
 use crate::{
     workspace::{
         folders::{display_path, folder_of},
@@ -50,6 +50,7 @@ pub struct ImagePanel {
     image: Result<Arc<Image>, SharedString>,
     modified: Option<SystemTime>,
     repo_relative: Option<SharedString>,
+    flags: TabFlags,
 }
 
 impl ImagePanel {
@@ -68,6 +69,7 @@ impl ImagePanel {
                 image: Err(SharedString::default()),
                 modified: None,
                 repo_relative,
+                flags: TabFlags::default(),
             };
             this.load();
             this
@@ -77,7 +79,11 @@ impl ImagePanel {
     pub fn restore(info: &serde_json::Value, _window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
         let path = PathBuf::from(info.get("path")?.as_str()?);
         match Self::open(path, cx) {
-            Ok(panel) => Some(panel),
+            Ok(panel) => {
+                let flags = TabFlags::from_layout(info);
+                panel.update(cx, |panel, _| panel.flags = flags);
+                Some(panel)
+            }
             Err(err) => {
                 eprintln!("image panel: cannot restore: {err:#}");
                 None
@@ -87,6 +93,28 @@ impl ImagePanel {
 
     pub fn path(&self) -> &PathBuf {
         &self.path
+    }
+
+    pub fn flags(&self) -> TabFlags {
+        self.flags
+    }
+
+    /// Make the tab the preview, or an ordinary tab (spec 008 R1).
+    pub fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.flags.preview != preview {
+            self.flags.preview = preview;
+            tab::flags_changed(cx);
+            cx.notify();
+        }
+    }
+
+    /// Pin the tab, or unpin it (spec 008 R4.4).
+    pub fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
+        if self.flags.pinned != pinned {
+            self.flags.pinned = pinned;
+            tab::flags_changed(cx);
+            cx.notify();
+        }
     }
 
     /// The image as last read, or why it could not be.
@@ -167,6 +195,16 @@ impl BasePanel for ImagePanel {
         IMAGE_PANEL
     }
 
+    /// Scryne closes it (see [`super::tab`]).
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    /// Focus mode may hide it (see [`super::tab::TabFilter`]).
+    fn visible(&self, cx: &App) -> bool {
+        tab::TabFilter::visible(&self.key(), cx)
+    }
+
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         if active {
             // A regenerated image shows when its tab is shown again.
@@ -176,7 +214,9 @@ impl BasePanel for ImagePanel {
 
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        state.info = PanelInfo::panel(serde_json::json!({ "path": self.path }));
+        let mut info = serde_json::json!({ "path": self.path });
+        self.flags.to_layout(&mut info);
+        state.info = PanelInfo::panel(info);
         state
     }
 }
@@ -184,12 +224,13 @@ impl BasePanel for ImagePanel {
 impl Panel for ImagePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tooltip: SharedString = self.path.display().to_string().into();
-        h_flex()
+        let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
             .items_center()
             .child(self.label(cx))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+        tab::chrome(self.key(), title, self.flags, true, tab::no_items, cx)
     }
 
     fn inner_padding(&self, _: &App) -> bool {

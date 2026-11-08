@@ -20,7 +20,7 @@ fn set_mode(t: &mut Trial, panel: &Entity<FilePanel>, mode: FileMode) {
 }
 
 fn save(t: &mut Trial, panel: &Entity<FilePanel>) -> anyhow::Result<()> {
-    let doc = t.h.cx.read_entity(panel, |p, _| p.document().clone());
+    let doc = t.h.cx.read_entity(panel, |p, _| p.document().cloned().expect("a document"));
     t.app(|_, cx| doc.update(cx, |d, cx| d.save(cx)))
 }
 
@@ -33,7 +33,7 @@ fn round_trip(t: &mut Trial, rel: &str, label: &str) -> anyhow::Result<()> {
     let (key, panel) = t.open_file(&path)?;
     t.settle(200);
     let format = t.app(|_, cx| {
-        let f = panel.read(cx).document().read(cx).format();
+        let f = panel.read(cx).document().expect("a document").read(cx).format();
         format!("{:?}", f)
     });
     save(t, &panel)?;
@@ -52,7 +52,7 @@ fn round_trip(t: &mut Trial, rel: &str, label: &str) -> anyhow::Result<()> {
     t.key("ctrl-home")?;
     t.type_text("X\n")?;
     t.settle(100);
-    let doc = t.h.cx.read_entity(&panel, |p, _| p.document().clone());
+    let doc = t.h.cx.read_entity(&panel, |p, _| p.document().cloned().expect("a document"));
     let dirty = t.h.cx.read_entity(&doc, |d, _| d.is_dirty());
 
     // Preview renders the unsaved buffer.
@@ -139,7 +139,7 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
     let _ = t.h.cx.capture_screenshot(w);
     let first_frame = start.elapsed();
     let (lines, load) = t.app(|_, cx| {
-        let d = lpanel.read(cx).document().read(cx);
+        let d = lpanel.read(cx).document().expect("a document").read(cx);
         (d.text(cx).lines().count(), d.load_time())
     });
     t.focus_key(&lkey);
@@ -295,7 +295,7 @@ fn deleted_then_saved(t: &mut Trial) -> anyhow::Result<()> {
     t.focus_key(&agent);
     let (key, panel) = t.open_file(&path)?;
     t.settle(100);
-    let doc = t.h.cx.read_entity(&panel, |p, _| p.document().clone());
+    let doc = t.h.cx.read_entity(&panel, |p, _| p.document().cloned().expect("a document"));
     std::fs::remove_file(&path)?;
     let d2 = doc.clone();
     let seen = t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&d2, |d, _| d.is_deleted()));
@@ -339,7 +339,7 @@ fn unseen_change_then_saved(t: &mut Trial) -> anyhow::Result<()> {
     t.key("ctrl-s")?;
     t.settle(50);
     let on_disk = std::fs::read(&path)?;
-    let doc = t.h.cx.read_entity(&panel, |p, _| p.document().clone());
+    let doc = t.h.cx.read_entity(&panel, |p, _| p.document().cloned().expect("a document"));
     let (conflict, dirty) = t.h.cx.read_entity(&doc, |d, _| (d.conflict().and_then(|c| c.disk_text.clone()), d.is_dirty()));
     let shot = t.shot("files-unseen-change-conflict");
     t.check_shot(

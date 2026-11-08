@@ -98,9 +98,8 @@ fn counts(s: &RepoSummary) -> (usize, usize, usize) {
 }
 
 /// Wait up to `max` for `repo`'s summary to satisfy `pred`, advancing
-/// the simulated clock by the real time that passes. [`Trial::wait_until`]
-/// lets it fall well behind, and the poll that notices Git commands runs on
-/// it.
+/// the simulated clock by the real time that passes: the poll that notices
+/// Git commands runs on it.
 fn wait_summary(
     t: &mut Trial,
     e: &Entity<ProjectsPanel>,
@@ -109,7 +108,6 @@ fn wait_summary(
     pred: impl Fn(&RepoSummary) -> bool,
 ) -> Option<Duration> {
     let start = Instant::now();
-    let mut last = start;
     loop {
         t.h.cx.run_until_parked();
         if t.h.cx.read_entity(e, |e, _| e.repo_summary(repo).is_some_and(&pred)) {
@@ -119,9 +117,7 @@ fn wait_summary(
             return None;
         }
         std::thread::sleep(Duration::from_millis(15));
-        let now = Instant::now();
-        t.h.cx.advance_clock(now - last);
-        last = now;
+        t.h.catch_up();
     }
 }
 

@@ -192,13 +192,21 @@ written when its turn comes, against the code as it stands.
   `mac-check.sh`: `claude` typed by hand, a permission request, Codex, pi and
   Antigravity, the tunnel's `Password:`. Then tick Phase 1a's acceptance in
   `docs/design.md`.
-- [ ] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Spec
-  written 2026-11-04, questions 01 folded: a Changed only toggle in
-  the Projects panel, a Diff-only view for deleted files, and Next and
-  Previous file across a project. Builds on spec 004's discovery. Planned
-  2026-11-07 (`specs/007-changes-plan.md`, four phases). Review the plan,
-  then prompt: `Use the human-gated-spec-driven-ai-development skill to
-  implement-next-phase for 007-changes-plan.md`.
+- [ ] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Built
+  2026-11-07 (`specs/007-changes-plan.md`, four phases, evidence in each):
+  a Changed only toggle in the Projects panel, a Diff-only view for deleted
+  files, and Next and Previous file across a project. Not yet reviewed;
+  open until the owner has run the checks in `scripts/linux-check.sh`
+  ("Changed files") and `mac-check.sh`: the toggle's look, the D row, the
+  Diff header's buttons, Alt/Option+↑/↓, and both disabled with no Projects
+  panel.
+- [ ] **Spec 008, tab management** (part of Phase 1b, about 2–3 days).
+  Built 2026-11-07 (`specs/008-tabs-plan.md`, three phases, evidence in
+  each): preview tabs, focus mode with pins, a tab menu with bulk close, and
+  only unsaved files asking on close. Not yet reviewed; open until the owner
+  has run the "Tabs" checks in `scripts/linux-check.sh` and `mac-check.sh`.
+  When the Inbox lists rows, a click on one makes its project current (spec
+  008 R4.3 and R4.6); focus mode never filters the Inbox.
 - [ ] Then use Scryne at work and let daily pain pick the order. The default
   is the rest of Phase 1b (6–7 days less projects lite), 1c, 1d, 2, 2b and 1e.
 
@@ -269,11 +277,7 @@ Not designed yet. Each needs a design pass before it gets a spec.
   yet. Open: how to stream terminal I/O; how to stay snappy; several UIs on
   one `scryned`. Touches design section 3 (quitting, and the supervisor
   listed under Not in the MVP) and open question 3 (agents and quitting).
-- **Focus mode.** Show only the panels of the current project; the others
-  stay under their projects in the Projects panel, and clicking one switches
-  project. Each panel is preview, shown in focus, or always shown (pinned).
-  Goes with preview tabs (design section 6, Tabs; Phase 1b) as a way to keep
-  tabs down.
+- **Focus mode** is now part of spec 008, tab management.
 - **Find in files** could use ripgrep's crates (`grep-searcher`,
   `grep-regex`, and `ignore` for the walk). Nothing in the design plans a
   text search yet.

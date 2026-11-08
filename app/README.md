@@ -238,10 +238,11 @@ scripts/linux-check.sh
 ```
 
 It builds the release binary and a desktop entry with `scripts/linux-bundle.sh
---install` (the entry goes to `~/.local/share/applications/scryne.desktop`),
-runs `cargo test --lib`, copies `~/.local/state/scryne/*.json` to a dated
-backup directory beside them, launches Scryne, and prints a checklist of what
-to try by hand.
+--install` (the entry, "Scryne (dev)", goes to
+`~/.local/share/applications/scryne-dev.desktop`), runs `cargo test --lib`,
+copies `~/.local/state/scryne/*.json` to a dated backup directory beside them,
+launches Scryne, and prints a checklist of what to try by hand. It uses the
+real state directory, so quit an installed Scryne first (see below).
 
 ## On a Mac
 
@@ -254,6 +255,62 @@ scripts/mac-check.sh
 It builds `target/release/Scryne.app` with `scripts/mac-bundle.sh` (bundle id
 `io.github.rstehwien.scryne`, ad-hoc signed), runs `cargo test --lib`, opens
 the app the way the Dock does, and prints a checklist of what to try by hand.
+
+## Application icons
+
+The [icon assets](assets/icons/app/README.md) use Cybergyre's copper and
+verdigris palette: a patinated gear in a crystal ball. Linux installers put
+the scalable SVG in `$XDG_DATA_HOME/icons/hicolor/scalable/apps/scryne.svg`
+(default `~/.local/share/icons/...`) and use `Icon=scryne`. The Mac bundler
+converts the 1024 px PNG to `Scryne.icns` with `sips` and `iconutil`, embeds
+it in the app, and declares it in `Info.plist` before signing.
+
+A multi-resolution `scryne.ico` is also included for Windows. Windows
+packaging is not implemented yet; the ICO is ready for a future executable
+resource or shortcut.
+
+## Using Scryne while developing it
+
+Scryne runs the sessions you work in, so the copy you work in should not be
+the one you are changing. Work in an installed copy, and run the build you
+are changing beside it with a state directory of its own.
+
+1. Install a stable copy from a commit that passes the trial:
+
+   ```bash
+   scripts/linux-install.sh
+   ```
+
+   It builds the release binary, copies it to `~/.local/bin/scryne`
+   (`--prefix DIR` for elsewhere), keeps the copy it replaces as
+   `scryne.previous`, and points the `Scryne` desktop entry at it. Later
+   builds leave it alone. `--rollback` swaps the previous copy back in;
+   `~/.local/share/scryne/installed.txt` names the commit installed, with
+   `+uncommitted` when the tree had changes. On a Mac, `scripts/mac-install.sh`
+   does the same with `~/Applications/Scryne.app` (`--dir DIR`), keeping
+   `.Scryne.previous.app` beside it.
+
+2. Start the build you are changing with its own state, from a terminal in
+   the installed copy:
+
+   ```bash
+   SCRYNE_STATE_DIR=~/.local/state/scryne-dev cargo run --release
+   ```
+
+   Two copies on one state directory overwrite each other's `layout.json`
+   and `workspace.json`: the last to save wins. Settings can be shared; set
+   `$SCRYNE_CONFIG` too when changing them.
+
+3. Restart the installed copy only to update it, when no long session is
+   running: its sessions end with it. Test a fix in the development copy.
+
+4. Fix Scryne in a Git worktree of its own, added to the Scryne project as a
+   folder, so an agent's fix and your own edits stay apart. Each worktree
+   has its own `target/`, so its first build is a full one.
+
+The automated trial opens no saved layout or project list, so it is safe to
+run beside either copy. It is CPU-heavy, though, and slows the others while
+it runs.
 
 ## Syntax highlighting
 
@@ -277,7 +334,7 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 | `src/picker.rs`, `src/attention.rs`, `src/theme.rs` | Panel picker, attention store, Scryne themes (`assets/themes/scryne.json`). |
 | `src/fixture.rs`, `src/bin/make-fixture.rs` | Fixture generator. |
 | `src/platform/` | What differs between operating systems: login shell, process id, signals, raw paths, `primary!` chords, window options. |
-| `scripts/` | `mac-bundle.sh` and `mac-check.sh` for the owner's Mac, `linux-bundle.sh` and `linux-check.sh` for the Ubuntu desktop; `ptyprobe.py`, which runs an agent in a PTY and prints its OSC 7501 reports (`--help`). |
+| `scripts/` | `mac-bundle.sh`, `mac-install.sh` and `mac-check.sh` for the owner's Mac, `linux-bundle.sh`, `linux-install.sh` and `linux-check.sh` for the Ubuntu desktop; `ptyprobe.py`, which runs an agent in a PTY and prints its OSC 7501 reports (`--help`). |
 | `src/headless.rs`, `src/bin/trial*` | Headless rendering helper (feature `trial`) and the automated trial. |
 | `examples/dev_*.rs` | Per-module headless checks used while building. |
 

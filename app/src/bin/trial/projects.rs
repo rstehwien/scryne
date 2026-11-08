@@ -13,7 +13,7 @@ use scryne::{
     actions::NewTerminal,
     config::{Config, Profile},
     headless::Headless,
-    panels::{PanelKind, ProjectsPanel, projects::model::RowKey},
+    panels::{PanelKind, ProjectsPanel, projects::{CopyPath, model::RowKey}},
     picker::PickerTarget,
     sessions::{Sessions, TerminalSession, identity, launch::SessionProfile},
     workspace::{
@@ -129,6 +129,7 @@ pub fn projects(t: &mut Trial) -> anyhow::Result<()> {
     file_item(t, &base)?;
     rename(t)?;
     reveal(t, &base)?;
+    copy_path(t, &base)?;
     with_profiles(t, &base, |t| {
         new_project(t, &base)?;
         session_project(t, &base)
@@ -754,6 +755,51 @@ fn reveal(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     exit(t, &shell);
     close_tab(t, &key)?;
     remove_projects(t, &[a, b]);
+    Ok(())
+}
+
+/// Spec R2.6: a file row's menu copies its full path, or its path
+/// relative to its item; the item's own row copies only the full path.
+fn copy_path(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
+    let (item, target) = (base.join("src/scryne"), base.join("src/scryne/app/Cargo.toml"));
+    let e = explorer(t)?;
+    let p = create(t, "Copy", vec![item.clone()]);
+    let (ti, tt) = (item.clone(), target.clone());
+    let revealed = t.app(|_, cx| e.update(cx, |e, cx| e.reveal_in_item(p, &ti, &tt, cx)));
+    t.settle(200);
+    let paths_of = |t: &mut Trial, path: &Path| {
+        let path = path.to_path_buf();
+        t.app(|_, cx| {
+            let e = e.read(cx);
+            let place = match e.selected_key() {
+                Some(RowKey::Node(place, at)) if *at == path => Some(*place),
+                _ => None,
+            };
+            place.map(|place| e.row_paths(place, &path))
+        })
+    };
+    let file = paths_of(t, &target);
+    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    t.focus_key(&ekey);
+    let focus = t.app(|_, cx| e.read(cx).focus_handle(cx));
+    let mut copied = Vec::new();
+    for path in file.iter().flat_map(|(full, rel)| std::iter::once(full.clone()).chain(rel.clone())) {
+        t.app(|window, cx| focus.dispatch_action(&CopyPath { path }, window, cx));
+        t.settle(30);
+        copied.push(t.app(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).unwrap_or_default());
+    }
+    t.app(|_, cx| e.update(cx, |e, cx| e.select_path(&item, cx)));
+    t.settle(30);
+    let item_row = paths_of(t, &item);
+    let want = [target.display().to_string(), "app/Cargo.toml".to_string()];
+    t.check(
+        "projects.copy-path",
+        AREA,
+        "A file row's menu copies its full path and its path relative to its item; the item's own row offers only the full path",
+        Some(revealed && copied == want && item_row.as_ref().is_some_and(|(full, rel)| *full == item && rel.is_none())),
+        json!({"revealed": revealed, "copied": copied, "item_row_relative": item_row.and_then(|(_, rel)| rel)}),
+    );
+    remove_projects(t, &[p]);
     Ok(())
 }
 

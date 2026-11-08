@@ -20,6 +20,8 @@
 //! Everything runs headless (GPUI test platform + wgpu headless renderer) in a
 //! debug build: timings are coarse and labelled as such.
 
+#[path = "trial/changes.rs"]
+mod changes;
 #[path = "trial/files.rs"]
 mod files;
 #[path = "trial/harness.rs"]
@@ -44,6 +46,8 @@ mod resume;
 mod sessions;
 #[path = "trial/settings.rs"]
 mod settings;
+#[path = "trial/tabs.rs"]
+mod tabs;
 #[path = "trial/terminal.rs"]
 mod terminal;
 #[path = "trial/tree.rs"]
@@ -223,9 +227,11 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     section(&mut t, "profiles", "profiles", profiles::profiles);
     section(&mut t, "projects", "projects", projects::projects);
     section(&mut t, "repos", "repos", repos::repos);
+    section(&mut t, "changes", "changes", changes::changes);
     section(&mut t, "sessions.new", "sessions", sessions::new_session);
     section(&mut t, "sessions.resume", "restore", resume::resume);
     section(&mut t, "reports", "attention", reports::reports);
+    section(&mut t, "tabs.close", "tabs", tabs::tabs);
 
     let rss_end = rss_kb();
     t.check(

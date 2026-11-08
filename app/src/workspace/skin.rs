@@ -28,7 +28,10 @@ use super::{
     folders::{display_path, folder_of},
     projects::Projects,
 };
-use crate::{panels::PanelKind, sessions::identity};
+use crate::{
+    panels::{PanelKind, tab::TabFilter},
+    sessions::identity,
+};
 
 const DOCK_AREA_ID: &str = "scryne-main";
 
@@ -104,6 +107,10 @@ impl TabGroupRenderer for OverflowTabs {
     }
 
     fn render_tab_bar(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {
+        // A group standing in for its hidden tabs has no tab bar (spec 008 R4.5).
+        if stand_in(group, cx).is_some() {
+            return div().into_any_element();
+        }
         let bar = self.inner.render_tab_bar(group, window, cx);
         let visible = group.panels().iter().filter(|panel| panel.visible(cx)).count();
         if visible < 2 || group.is_collapsed() {
@@ -130,7 +137,10 @@ impl TabGroupRenderer for OverflowTabs {
     }
 
     fn render_active_panel(&self, panel: AnyView, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {
-        self.inner.render_active_panel(panel, group, window, cx)
+        match stand_in(group, cx) {
+            Some(project) => nothing_open(project, cx),
+            None => self.inner.render_active_panel(panel, group, window, cx),
+        }
     }
 
     fn render_drop_indicator(&self, indicator: DropIndicator, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -140,6 +150,33 @@ impl TabGroupRenderer for OverflowTabs {
     fn render_empty(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+/// The project name to show when every tab of `group` is hidden by focus
+/// mode: the dock then draws only the tab standing in for them.
+fn stand_in(group: &TabGroupContext, cx: &App) -> Option<SharedString> {
+    let mut visible = group.panels().iter().filter(|panel| panel.visible(cx));
+    let only = visible.next()?;
+    if visible.next().is_some() {
+        return None;
+    }
+    let key = PanelEntity::from_view(only.view())?.key(cx);
+    TabFilter::stand_in(&key, cx)
+}
+
+/// What a group whose tabs are all hidden shows (spec 008 R4.5).
+fn nothing_open(project: SharedString, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    v_flex()
+        .id("focus-nothing-open")
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .bg(theme.background)
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(project))
+        .child(div().text_sm().text_color(theme.muted_foreground).child("Nothing open here"))
+        .into_any_element()
 }
 
 /// What a tab row in the menu shows.

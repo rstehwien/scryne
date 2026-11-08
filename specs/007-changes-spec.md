@@ -16,7 +16,7 @@ The Projects panel can show only the files with pending Git changes, and the own
 
 1. The Projects panel header has a **Changed only** toggle. It is off when the panel is first made, and the layout keeps it.
 2. With it on, each project shows its sessions as usual, then under each folder only the paths of changed files and the directories leading to them, every directory expanded. Each changed row has the normal tree's status letter and colour.
-3. A folder with no changes is hidden. A project with no sessions and no changes is hidden. With nothing to show, the panel says "No changes".
+3. A folder with no changes is hidden. A project with no sessions and no changes is hidden, except a project made while the toggle is on, which shows until the toggle goes off. With nothing to show, the panel says "No changes".
 4. An untracked directory is one row; expanding it lists its contents from disk.
 5. A deleted file has a row, marked `D`, though it is not on disk.
 6. Collapsing a directory in the changed-only view does not change the normal tree. It lasts until the toggle goes off, and the layout does not save it; turning the toggle on shows every directory expanded. Turning it off shows the normal tree with the rows it had expanded before.
@@ -32,7 +32,7 @@ The Projects panel can show only the files with pending Git changes, and the own
 1. The Diff header has Previous file and Next file buttons. Alt+↑ and Alt+↓ (Option on macOS) do the same while the file panel has focus.
 2. They move through the changed files of the current file's project, across its repositories, in the order the changed-only view lists them, whether or not that view is shown. A file in several projects uses the first of them in panel order.
 3. Each opens or focuses the file in Diff, in the same tab group.
-4. The first file has no Previous and the last has no Next: the button is disabled and the key does nothing.
+4. The first file has no Previous and the last has no Next: the button is disabled and the key does nothing. With no Projects panel open, both buttons are disabled and both keys do nothing.
 5. The panel they leave closes when Next or Previous opened it and it has no unsaved edits. Panels that were open before stay open.
 
 ## Acceptance

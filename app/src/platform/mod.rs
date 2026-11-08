@@ -42,6 +42,15 @@ fn shortcut_label_on(key: &str, macos: bool) -> String {
     if macos { format!("⌘{key}") } else { format!("Ctrl+{key}") }
 }
 
+/// How `alt-<key>` is written on this platform: Option on macOS.
+pub fn shortcut_label_alt(key: &str) -> String {
+    shortcut_label_alt_on(key, MACOS)
+}
+
+fn shortcut_label_alt_on(key: &str, macos: bool) -> String {
+    if macos { format!("⌥{key}") } else { format!("Alt+{key}") }
+}
+
 /// The main window's options on this platform. On Linux Scryne draws its own
 /// decorations over a transparent background (rounded corners); elsewhere
 /// the system's are used.
@@ -57,12 +66,14 @@ pub fn window_options(options: WindowOptions) -> WindowOptions {
 
 #[cfg(test)]
 mod tests {
-    use super::shortcut_label_on;
+    use super::{shortcut_label_alt_on, shortcut_label_on};
 
     #[test]
     fn shortcut_labels_follow_the_platform() {
         assert_eq!(shortcut_label_on("S", true), "⌘S");
         assert_eq!(shortcut_label_on("S", false), "Ctrl+S");
+        assert_eq!(shortcut_label_alt_on("↓", true), "⌥↓");
+        assert_eq!(shortcut_label_alt_on("↓", false), "Alt+↓");
     }
 
     #[test]

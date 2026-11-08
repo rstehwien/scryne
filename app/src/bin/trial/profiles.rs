@@ -81,8 +81,7 @@ pub fn profiles(t: &mut Trial) -> anyhow::Result<()> {
     // The line is typed a quiet second after the prompt (less the polling
     // granularity of these waits).
     // The 5 s cap runs on real time from launch, so a line typed by the cap
-    // rather than the quiet second shows at 5 s or later. (The trial's
-    // simulated clock fires the 1 s timer late, at about 3 s real.)
+    // rather than the quiet second shows at 5 s or later.
     let after_quiet = matches!((prompt_ms, typed_ms), (Some(p), Some(o)) if o - p >= 900.0 && o < 5000.0);
     let shot = t.shot("profile-command-typed");
     let screen = t.screen(&s);

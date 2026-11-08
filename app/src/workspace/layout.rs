@@ -18,7 +18,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-use super::{projects::Projects, window_state::SavedWindow};
+use super::{focus::FocusState, projects::Projects, window_state::SavedWindow};
 use crate::{
     panels::{
         EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL, InboxPanel,
@@ -46,17 +46,19 @@ struct LayoutFile {
     /// Read before the window opens (see [`super::window_state::read`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window: Option<SavedWindow>,
+    #[serde(default, skip_serializing_if = "FocusState::is_default")]
+    focus: FocusState,
 }
 
-pub(super) fn to_json(dock: &DockAreaState, window: Option<SavedWindow>) -> String {
-    let file = LayoutFile { version: LAYOUT_VERSION, dock: dock.clone(), window };
+pub(super) fn to_json(dock: &DockAreaState, window: Option<SavedWindow>, focus: FocusState) -> String {
+    let file = LayoutFile { version: LAYOUT_VERSION, dock: dock.clone(), window, focus };
     serde_json::to_string_pretty(&file).unwrap_or_else(|err| {
         eprintln!("scryne: cannot serialize the layout: {err}");
         String::new()
     })
 }
 
-pub(super) fn from_json(json: &str) -> anyhow::Result<DockAreaState> {
+pub(super) fn from_json(json: &str) -> anyhow::Result<(DockAreaState, FocusState)> {
     let file: LayoutFile = serde_json::from_str(json).context("parse layout")?;
     if file.version != LAYOUT_VERSION {
         bail!("layout version {} is not {LAYOUT_VERSION}", file.version);
@@ -64,7 +66,7 @@ pub(super) fn from_json(json: &str) -> anyhow::Result<DockAreaState> {
     if file.dock.version != Some(LAYOUT_VERSION) {
         bail!("dock state version {:?} is not {LAYOUT_VERSION}", file.dock.version);
     }
-    Ok(file.dock)
+    Ok((file.dock, file.focus))
 }
 
 /// A tab group holding `panels`, in order.
@@ -229,7 +231,7 @@ mod tests {
 
     use gpui_kit::component::dock::{DockAreaState, PanelInfo, PanelState};
 
-    use super::{LAYOUT_VERSION, from_json, to_json};
+    use super::{FocusState, LAYOUT_VERSION, from_json, to_json};
     use crate::{
         config,
         panels::TERMINAL_PANEL,
@@ -259,9 +261,12 @@ mod tests {
         let mut spec = launch::spec_for("a", &settings.profiles["a"], "/w/repo".into());
         spec.project = Some(7);
 
-        let json = to_json(&dock_with(&spec), None);
-        let restored = saved_spec(&from_json(&json).unwrap());
+        let focus = FocusState { on: true, current: Some(7) };
+        let json = to_json(&dock_with(&spec), None, focus);
+        let (dock, restored_focus) = from_json(&json).unwrap();
+        let restored = saved_spec(&dock);
 
+        assert_eq!(restored_focus, focus);
         assert_eq!(restored.session_id, spec.session_id);
         assert!(restored.agent_session.is_some());
         assert_eq!(restored.agent_session, spec.agent_session);
@@ -275,8 +280,9 @@ mod tests {
 
     #[test]
     fn a_layout_of_another_version_is_ignored() {
-        let json = to_json(&dock_with(&ShellSpec::default()), None);
+        let json = to_json(&dock_with(&ShellSpec::default()), None, FocusState::default());
         assert!(from_json(&json).is_ok());
+        assert!(!json.contains("\"focus\""), "focus mode is saved only when set");
         assert!(!json.contains("\"root\""));
         let old = json.replacen(&format!("\"version\": {LAYOUT_VERSION}"), "\"version\": 1", 1);
         assert!(from_json(&old).is_err());
