@@ -172,45 +172,48 @@ with [docs/handoff.md](docs/handoff.md); this list is what to pick up.
 The goal is to move to Scryne at work after about 3–4 days. Each spec is
 written when its turn comes, against the code as it stands.
 
+A spec's by-hand checks close it when they pass on either machine: Ubuntu
+(`scripts/linux-check.sh`) or the Mac (`scripts/mac-check.sh`). The other
+machine's run waits for its next pull, under its own follow-ups below, and
+never holds a commit, a push or the next spec.
+
 - [x] **Spec 003, projects lite** (part of Phase 1b). Built 2026-11-03 on
   `phase-0` (`specs/003-projects-plan.md`, every phase done); the owner
   tried it on Ubuntu. Not yet tried on the Mac.
-- [ ] **Spec 004, status on repository rows** (P12's dot and counts, plus
+- [x] **Spec 004, status on repository rows** (P12's dot and counts, plus
   repository discovery, part of Phase 2, about 1.5 days). Built and
   reviewed (`specs/004-repo-status-final-review.md`, phase 05 fixed its
-  findings); open until the owner has run the by-hand checks in
-  `scripts/linux-check.sh` and `mac-check.sh`: the row's look, narrowing,
-  the counts tooltip, and no stalls while 200 repositories fill.
+  findings); checked on Ubuntu with `scripts/linux-check.sh` on 2026-11-07.
 - [ ] **Spec 005, diff in context** (Phase 0b, about half a day, lightweight).
   Built 2026-11-03 on `phase-0` (`specs/005-diff-plan.md`, its one phase
   done); the owner has looked at it, and has not yet used it on real work.
   Follow-up: the Side by side columns are too wide (gpui-kit halves the
   wider of the longest line and the panel).
-- [ ] **Spec 006, attention** (Phase 1a, about 2 days). Built and
-  reviewed (`specs/006-attention-final-review.md`); open until the owner has
-  run the checks in `scripts/linux-check.sh` ("Agent status") and
-  `mac-check.sh`: `claude` typed by hand, a permission request, Codex, pi and
-  Antigravity, the tunnel's `Password:`. Then tick Phase 1a's acceptance in
-  `docs/design.md`.
-- [ ] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Built
+- [x] **Spec 006, attention** (Phase 1a, about 2 days). Built and
+  reviewed (`specs/006-attention-final-review.md`); checked on Ubuntu with
+  `scripts/linux-check.sh` ("Agent status") on 2026-11-07. Still to do:
+  tick Phase 1a's acceptance in `docs/design.md` for what passed.
+- [x] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Built
   2026-11-07 (`specs/007-changes-plan.md`, four phases, evidence in each):
   a Changed only toggle in the Projects panel, a Diff-only view for deleted
-  files, and Next and Previous file across a project. Not yet reviewed;
-  open until the owner has run the checks in `scripts/linux-check.sh`
-  ("Changed files") and `mac-check.sh`: the toggle's look, the D row, the
-  Diff header's buttons, Alt/Option+↑/↓, and both disabled with no Projects
-  panel.
-- [ ] **Spec 008, tab management** (part of Phase 1b, about 2–3 days).
+  files, and Next and Previous file across a project. Checked on Ubuntu
+  with `scripts/linux-check.sh` ("Changed files") on 2026-11-07; no formal
+  review.
+- [x] **Spec 008, tab management** (part of Phase 1b, about 2–3 days).
   Built 2026-11-07 (`specs/008-tabs-plan.md`, three phases, evidence in
   each): preview tabs, focus mode with pins, a tab menu with bulk close, and
-  only unsaved files asking on close. Not yet reviewed; open until the owner
-  has run the "Tabs" checks in `scripts/linux-check.sh` and `mac-check.sh`.
+  only unsaved files asking on close. Checked on Ubuntu with
+  `scripts/linux-check.sh` ("Tabs") on 2026-11-07; no formal review.
   When the Inbox lists rows, a click on one makes its project current (spec
   008 R4.3 and R4.6); focus mode never filters the Inbox.
 - [ ] Then use Scryne at work and let daily pain pick the order. The default
   is the rest of Phase 1b (6–7 days less projects lite), 1c, 1d, 2, 2b and 1e.
 
 ## Mac follow-ups (first Mac pull, 2026-11-02)
+
+- [ ] **Next Mac pull: run `scripts/mac-check.sh`.** It covers specs 003 to
+  008, checked so far only on Ubuntu. A failure goes on this list as a Mac
+  follow-up; it reopens no spec.
 
 - [ ] **devbox opens Claude in its own directory.** A new `devbox claude`
   session is given a host directory, but Claude starts in devbox's default
