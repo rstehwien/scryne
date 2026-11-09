@@ -23,6 +23,7 @@ and know what needs attention.
 - [Terminology](docs/glossary.md)
 - [Decisions and direction](docs/decisions.md)
 - [Design: attention-first workspace on GPUI](docs/design.md)
+- [UI and persistent daemon architecture](docs/daemon-architecture.md)
 
 Each prototype keeps its own trial results and research:
 [prototypes/flexlayout-trial/docs](prototypes/flexlayout-trial/docs/) and

@@ -1,12 +1,101 @@
 # Scryne and other agent development environments
 
-Written 2026-11-01. This places Scryne among agent development environments
+Written 2026-11-01; current workflow gap analysis added 2026-11-08.
+The current section below supersedes the older feature-status tables where
+they differ. The original survey is retained as dated research, not a current
+implementation checklist. Actionable follow-ups live in [TODO.md](../TODO.md).
+
+This places Scryne among agent development environments
 (ADEs) and compares its plan in detail with
 [Orca](https://www.onorca.dev/) ([source](https://github.com/stablyai/orca)),
 the closest existing tool, as a gap analysis: what Orca has, where Scryne
 plans to match it, and where Scryne goes its own way. Orca's features come from
 its README and its documentation site (`docs/site/content/docs/` in its
 repository) as of 2026-11-01. These tools ship daily, so this goes stale.
+
+## Current gap analysis: low-friction IDE replacement
+
+The owner's experience of Orca was that it got in the way of creating projects
+and getting to work. Scryne's target is a minimal IDE that brings existing CLI
+tools together: open existing work, edit, run commands, inspect output and
+review changes with few required choices. Agents are one kind of session;
+projects also support ordinary shells, research, documents and media work.
+
+This is a documentation/source comparison, not a new hands-on Orca usability
+test. Orca's official pages were checked on 2026-11-08. Its worktree model
+centers on task creation, a starting ref and a worktree lifecycle, but it also
+supports folder workspaces, project groups and a blank-terminal starting option.
+It would be inaccurate to say Orca requires an agent or a new worktree for all
+work. The inference for Scryne is to make the existing-folder path primary and
+keep those extra choices out of that path. [Orca worktrees](https://www.onorca.dev/docs/model/worktrees)
+
+### Current Scryne baseline
+
+The original tables below treated “Built” as Phase 0 only. Since then, specs
+003/004/006/007/008 added projects, repository discovery/status, attention,
+changed-file navigation and tab/focus management; implementation and Ubuntu
+check evidence are in their plans and [TODO's completion record](../TODO.md#completed-work-and-retained-context).
+Spec 005 is implemented, with diff-width and real-work validation follow-ups.
+Mac checks for 003–008 remain pending; 007/008 still lack formal review.
+
+Source spot checks: [project creation](../app/src/workspace/new_project.rs),
+[session targets](../app/src/workspace/new_session.rs),
+[workspace/file routing](../app/src/workspace/mod.rs),
+[actions/picker](../app/src/actions.rs),
+[native images](../app/src/panels/image.rs),
+[terminal resume banner](../app/src/panels/terminal/mod.rs), and
+[quit behavior](../app/src/workspace/quit.rs). These establish a working base,
+not feature parity or fresh platform validation. The app still owns its live
+sessions; the daemon/remote architecture is proposed, not implemented.
+
+### Gaps ranked by usefulness to this workflow
+
+“Now” means a recommended backlog priority, not an approved implementation
+phase. “Later” means useful but dependent on design or a demonstrated need.
+
+| Area | Orca evidence | Scryne today and remaining gap | Recommendation |
+| --- | --- | --- | --- |
+| Open a project and start working | Worktree creation exposes project, host, starting ref and agent choices; a blank terminal is supported. [Worktrees](https://www.onorca.dev/docs/model/worktrees) | Projects support files/folders/sessions. Owner reports new projects do not become current in focus mode and a single-folder agent launch still asks for cwd. | **Now:** fix both and audit the ordinary open-folder path. No new project abstraction needed. |
+| Find files and switch context | File Quick Open plus a global worktree/tab jump palette. [Navigation](https://www.onorca.dev/docs/model/quick-open) | Panel/command picker exists; unopened-file search and broader project/session navigation are incomplete. Find in files was absent from the design. | **Now:** quick open and project text search, bounded across large multi-repo trees. Text search is an independent IDE need, not inferred from Orca's filename search. |
+| Use CLI output directly | Scrollback search, file/URL links and file drops into prompts. [Terminal](https://www.onorca.dev/docs/terminal) | Native terminals/profiles/splits and OSC clipboard writes exist; search and link triggers remain planned. | **Now:** search, clickable file/line links, copy/send paths and selections; fix devbox cwd. |
+| Review and ask for revisions | Comments attached to diff lines can be sent to a chosen agent in one batch. [Diff annotation](https://www.onorca.dev/docs/review/annotate-ai-diff) | Diff, changed-file filtering/navigation and deleted-file review exist. Review state/Git actions/Markdown comments remain planned; code-review note handoff is missing. | **Now:** usable diff widths and finish the review loop. **Candidate:** batch notes without a new chat harness. |
+| Preview what the agent produced | HTML, Mermaid, PDF, images, audio/video, CSV/TSV and notebooks are documented. [Viewers](https://www.onorca.dev/docs/editing/viewers) | Native Markdown/images exist. HTML/browser, PDF, media and structured-data views are gaps; unsupported binaries still reach a text error. | **Now:** hybrid viewer prototype and external-app fallback, driven by Cybergyre media and web prototypes. |
+| Preserve live work | A PTY daemon preserves agents and scrollback across UI quit/crash, subject to daemon/host survival. [Restore](https://www.onorca.dev/docs/model/session-restore) | Layout/conversation resume exists; quit still ends app-owned processes. `scryned` is the owner's future direction. | **Later, high value:** persistent local sessions first; separate reconnect, transcript resume and output restore. |
+| Find a past conversation | Browses CLI transcripts and launches supported resume commands. [Session history](https://www.onorca.dev/docs/agents/session-history) | Saved-session resume and Resume/Restart banners for restored, nonrunning agents exist; a historical session browser does not. | **Candidate:** recent sessions under each project, using existing CLI contracts. |
+| Make parallel worktrees usable | Shared/copied ignored paths and setup behavior supplement worktree creation. [Worktrees](https://www.onorca.dev/docs/model/worktrees) | Phase 1d remains future; setup dependencies and multi-repo tasks need decisions. | **Later:** optional worktree creation with explicit setup/copy policy. Ordinary work must remain immediate. |
+| Remote work | SSH and remote-server execution are documented. [Run anywhere](https://github.com/stablyai/orca#run-anywhere) | Existing devbox launchers work through terminals; remote projects/files/session ownership need `scryned`. | **Later:** one machine-owned protocol for local, SSH and existing containers. |
+| Attention | Agent activity appears on terminal tabs and in jump results. [Terminal](https://www.onorca.dev/docs/terminal), [Navigation](https://www.onorca.dev/docs/model/quick-open) | Status/attention and focus behavior have advanced since Phase 0; Inbox integration, notifications and hooks remain. | Finish the existing plan; assess missing signals rather than adding another dashboard. |
+| Browser context for agents | Design Mode transfers element context; the Orca CLI can drive browser actions. [Orca features](https://github.com/stablyai/orca#features) | No embedded browser or agent control contract yet. Rendering alone supplies neither. | **Later:** explicit copy/send context first; automation only when a concrete workflow needs it. |
+| Larger agent platform | Native chat, orchestration, automations, plugins, mobile and usage/account features. [Orca features](https://github.com/stablyai/orca#features) | Mostly outside Scryne's intended minimal IDE; launch/auth/model behavior remains with the CLIs. | Deliberate exclusions or optional later ideas, not requirements for IDE replacement. |
+
+The recommendation is to prioritize navigation, launch defaults, CLI-to-file
+links, review and useful previews. These remove repeated manual work without
+adding a mandatory setup workflow. Persistent sessions are a substantial
+architectural project worth designing separately. Worktrees can still be a
+profile default for coding agents while plain shells, existing checkouts and
+research remain direct paths.
+
+### Viewer architecture implications
+
+The [viewer backlog](../TODO.md#file-viewers-browser-and-media) captures the
+engine split, format router, isolated webview panels, external open and a
+separate agent-facing text/metadata contract. Native images and Markdown already
+work and should remain the baseline. The webview's platform restrictions and
+the video player's GStreamer/GPUI compatibility need prototypes before promising
+coverage. [GPUI Kit WebView](https://gpui-kit.com/versions/v0.8.1/docs/webview/),
+[gpui-video-player](https://github.com/cijiugechu/gpui-video-player)
+
+This changes the priority of the older “browser later” recommendation; it does
+not settle the backend or amend an approved implementation spec. Likewise, the
+older survey's “image viewer gap” is closed, its “restart” idea is partly built,
+and daemon/remote work is now an explicit design direction rather than simply
+an excluded feature. The source notes below remain useful for ideas, but new
+work should be selected from the concept-based TODO.
+
+## Historical survey (2026-11-01)
+
+The remaining sections preserve the original comparison and its then-current
+phase/status labels. They have not all been revalidated against current Orca.
 
 ## What an ADE is
 

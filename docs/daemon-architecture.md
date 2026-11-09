@@ -1,0 +1,383 @@
+# Scryne UI and daemon architecture
+
+Design direction captured from the November 8, 2026 discussion. This document
+preserves the intended experience, proposed architecture, unresolved details
+and reference research. It is not an implementation spec. Web/media previews
+are the current cycle, [009-previews](../specs/009-previews-spec.md); daemon
+extraction is the intended next architectural project, numbered when it begins.
+`scryned` is the working name used here; the final executable spelling is not
+a protocol decision.
+
+## Product direction and framework choice
+
+Scryne is a low-friction ADE bringing existing CLI tools, a minimal editor,
+documents, previews, Git review and attention into one workspace. Opening work
+does not require a new worktree, task board, agent configuration or repository
+index. Agent CLIs retain their authentication, model choice and execution policy.
+Work projects may span many repositories; research and non-Git work also count.
+
+The owner preferred GPUI's appearance and the trial's lower resource use.
+The Electron prototype's appearance was a property of that implementation;
+Orca later showed that an Electron ADE can look good. Zed is more IDE-focused
+than desired; Orca's setup/workflow felt less direct. Tauri's different native
+webviews remain an unwanted testing burden. Keep GPUI for now, add web/media
+previews, and accept XWayland on Linux if needed. Isolate the durable workspace
+backend so a future Electron or other UI remains possible without rewriting
+process management.
+
+The horizontal artifact is undiagnosed and might depend on the owner's Linux
+graphics setup. It is not proof of GPUI's general unsuitability, an AMD hardware
+failure, or excessive agent output. The existing terminal already coalesces
+redraw wakeups. XWayland embedding compatibility and an artifact fix are separate
+claims requiring separate evidence. Mac client operation is an alternative
+deployment, not proof that the Linux problem is fixed.
+
+HTML is now ordinary work: Audio Studio and Cybergyre use agent-generated
+mockups, often self-contained but sometimes with relative assets or CDN code.
+Markdown uses Mermaid frequently, plus occasional images and links to other
+Markdown files. The largest linked Markdown collections are at work and local
+to the Mac. These observations guide priorities without assuming every document
+is one standalone file.
+
+## Ownership and topology
+
+A workspace identifies an execution environment owned by a rootless daemon:
+the local machine, an SSH machine or a running container. More precisely, daemon
+state belongs to the user in that environment; different users do not share an
+unprotected machine-global process/socket. One UI can connect to several
+workspaces, including local, and a daemon may eventually serve several UIs.
+
+```mermaid
+flowchart LR
+    U["Scryne UI<br/>Layout, editing, rendering"]
+    T["Connection<br/>Local socket, SSH, Docker/Podman"]
+    D["scryned<br/>Projects, PTYs, files, Git, attention"]
+    A["Shells and agent CLIs"]
+    U <-->|Requests and updates| T
+    T <--> D
+    D <--> A
+```
+
+| Owner | Responsibilities |
+| --- | --- |
+| Daemon | Projects, launch profiles as executed in that environment, PTYs/processes, session identity/status, output retention, file I/O, listings/watches, Git status/diff operations, workspace subscriptions |
+| UI | Windows/layout, project focus and pins, local editor buffers/undo/cursor, viewer rendering, input, cached downloaded files, conflict/merge presentation, notifications |
+| Shared protocol/domain crates | Stable IDs, requests/events/errors, file revisions, session metadata, capability/version negotiation; no GPUI entities or theme types |
+| Connection helper | Opens or bridges a byte stream; owns no long-lived agent process |
+
+The split does not imply moving language-model orchestration into Scryne. Rust
+helps implement ownership and bounded work, but process survival comes from the
+chosen lifecycle. It does not follow automatically from the language.
+
+```mermaid
+flowchart TB
+    M["Mac Scryne UI"]
+    L["Mac scryned<br/>Local work projects"]
+    R["Ubuntu scryned<br/>Development projects"]
+    C["Container scryned<br/>devbox projects"]
+    E["EC2 scryned<br/>Headless projects"]
+    M <-->|Local socket| L
+    M <-->|SSH bridge| R
+    M <-->|Docker or Podman bridge| C
+    M <-->|SSH bridge| E
+```
+
+The intended machines are the Ubuntu development desktop, personal Mac mini,
+work Mac laptop, future headless work EC2 machines, and the work Mac's devbox.
+The Mac mini could run the UI against Ubuntu over SSH instead of remote
+desktop, which currently draws badly and sometimes repeats characters. Files,
+sessions, agents, diffs and Git status should feel consistent across targets.
+
+## Lifecycle and persistence
+
+The first UI starts the local daemon if none is running, then connects. Closing
+the window or losing the transport detaches the UI; sessions keep running like
+`emacsclient` against `emacs --daemon`. Reopening attaches to existing session
+IDs and processes. There is an explicit daemon-stop action in both UI and CLI,
+showing which sessions it will end. Closing a panel never implicitly kills a
+session.
+
+A daemon needs an independently supervised or deliberately detached lifecycle,
+not just a foreground child of the GUI or SSH helper. Decide user-service
+integration on Linux/macOS and behavior at logout/suspend. Rootless describes
+permissions, not survival across logout. Container shutdown, daemon failure and
+host reboot can end live processes; persisted metadata or conversation resume
+does not recreate a running PTY. Reconnection, process restart and agent
+conversation resume remain distinct operations.
+
+Remote projects leave the active Projects list on disconnect and return on
+reconnect, following the owner's earlier direction. Their identity and cached
+UI state are retained. Dirty offline buffers must remain accessible with a
+disconnected indication; hiding projects must never discard those edits. A later
+spec must settle the exact offline surface and local recovery persistence.
+
+Use workspace IDs as well as paths. `/src/project` on Ubuntu and `/src/project`
+in a container are different locations. Name the host/environment visibly when
+paths collide. Rename the current window-level `Workspace` concept and
+`workspace.json` as appropriate; reconcile the older “one Scryne” launch rule
+with one daemon per environment and potentially multiple UI clients.
+
+## One protocol, several transports
+
+The protocol is framed, bidirectional and multiplexed by request, session and
+subscription IDs. Terminal bytes are payloads, not newline-delimited commands.
+Version/capability negotiation distinguishes a compatible connection from a
+binary mismatch. Logging goes to stderr, never into protocol stdout.
+
+| Transport | Proposed connection, not an implemented CLI | Lifetime |
+| --- | --- | --- |
+| Local | User-owned Unix socket; named pipe on Windows later | UI connection can end independently |
+| SSH | `ssh -T host scryned connect --stdio`, bridging to a remote daemon socket | SSH helper can end; remote daemon remains |
+| Docker | `docker exec -i container scryned connect --stdio` | Helper is transient; container daemon remains |
+| Podman | `podman exec -i container scryned connect --stdio` | Same protocol and separation |
+
+The bridge ensures a daemon exists through an explicit startup mechanism; the
+stdio process is not itself the persistent daemon. Do not allocate a transport
+PTY (`-t`): the daemon allocates real PTYs for individual shells. Authentication
+uses the existing SSH/container access plus local socket permissions and peer
+validation. No public unauthenticated TCP service is required. Decide how helper
+and daemon binaries are installed, architecture-matched and upgraded without
+killing active work. A mismatch must not trigger a silent daemon restart.
+
+Attach to the owner's existing devbox first. Building containers from
+`.devcontainer/devcontainer.json`, Podman-specific management and remote
+container recipes can follow. Transport support does not require Scryne to
+become a container lifecycle manager. A container agent naturally uses container
+paths, addressing the host-cwd/devbox mismatch without assuming shared mounts.
+
+Control messages and terminal input need priority over bulk files/media. Use
+bounded queues, cancellation and fair scheduling; if one stream cannot provide
+adequate latency, separate bulk channels under the same protocol. A slow or
+disconnected UI must not leave an agent blocked indefinitely on its output.
+
+## Terminal streaming and reconnection
+
+The daemon owns each PTY, process lifetime and terminal dimensions. The UI sends
+input and resize messages and receives output/status. Pixels are rendered
+locally; no remote desktop image stream is required.
+
+The proposed first design retains a headless terminal model and bounded
+scrollback on the daemon, using the existing Alacritty parser where feasible.
+On attach, a client receives a consistent checkpoint and subsequent sequenced
+updates. Decide whether the wire format carries screen/cell deltas or a complete
+emulator-restoration encoding plus raw bytes; neither GPUI objects nor
+`alacritty_terminal` internal structs should become the permanent wire API.
+
+```mermaid
+sequenceDiagram
+    participant UI as Local UI
+    participant D as Persistent daemon
+    participant P as PTY and agent
+    UI->>D: Attach session ID, known output sequence
+    D-->>UI: Checkpoint at sequence N, dimensions and modes
+    D-->>UI: Ordered updates after N
+    UI->>D: Input bytes or resize
+    D->>P: PTY write or resize
+    P-->>D: Output bytes
+    D-->>UI: Output/state updates and attention
+    Note over UI,D: Connection closes; daemon keeps reading PTY
+    P-->>D: Further output while UI is absent
+    UI->>D: Reconnect and attach same session
+    D-->>UI: Retained updates or fresh checkpoint
+```
+
+An arbitrary tail of output cannot reconstruct cursor state, alternate screen,
+styles, mouse modes and full-screen TUIs. Checkpoint/update ordering must avoid
+lost or duplicated output. When retained history has expired, send a fresh
+checkpoint with an explicit history limit. Bound memory per session and globally;
+coalesce rendering notifications without silently dropping arbitrary terminal
+control bytes. Decide persisted scrollback limits separately from live state.
+
+Start with one controlling UI per terminal; extra views can be read-only until
+input ownership and resize arbitration are designed. Two windows must not
+continually resize one PTY to different dimensions. Do not blindly resend
+unacknowledged keystrokes after reconnect: duplicated input could run commands
+twice. Settle input acknowledgments and loss reporting explicitly.
+
+Attention processing lives with sessions so hooks/watch rules continue without
+the UI. Hooks discover the current endpoint rather than capturing an obsolete
+socket. The UI renders attention separately from unread state; decide which
+acknowledgments are shared and which are per client before supporting several
+clients fully.
+
+## Local editing of remote files
+
+The owner's model is download-on-open, edit locally and push-on-save. Local
+buffers supply immediate editing, undo, highlighting and preview. The remote
+filesystem remains authoritative for agents and saved files. A cache is not a
+second project checkout or a mandatory whole-repository synchronization scheme.
+
+| Document state | Purpose |
+| --- | --- |
+| Workspace ID and remote path | Stable identity; never confused with cache path |
+| Base contents and revision | What the local edit began from |
+| Local buffer | Current user edits and local undo state |
+| Latest remote contents/revision | External/agent changes and merge input |
+| Optional local materialized path | External tools and viewers requiring a filename |
+
+Read/list/watch/save operations go through a filesystem service boundary. Local
+projects may optimize through local paths while preserving the same save and
+conflict semantics. A daemon on another machine cannot literally hand the UI a
+valid local filename; it supplies content/identity and the client's cache
+materializes it. Preserve BOM, line endings, final newline and supported file
+metadata through this boundary.
+
+```mermaid
+sequenceDiagram
+    participant UI as Local editor
+    participant D as scryned file service
+    participant A as Remote agent
+    UI->>D: Read file
+    D-->>UI: Base contents and revision R1
+    Note over UI: Edit local buffer
+    A->>D: Filesystem changes observed by watcher
+    D-->>UI: Remote revision R2 notification
+    UI->>D: Save edited contents, expected R1
+    D-->>UI: Conflict, latest contents and R2
+    Note over UI: Three-way merge of base, local and remote
+    UI->>D: Save merged contents, expected R2
+    D-->>UI: Save result and new revision
+```
+
+The agent writes the filesystem directly; the diagram's watcher message is not
+an assumption that agents call a Scryne API. A clean buffer can reload a remote
+change. A dirty buffer retains both versions and presents a three-way merge.
+Recheck revision at save, including after a merge. Deletion, replacement,
+rename and permission failure need explicit outcomes. Never silently treat a
+failed remote save as successful because the local cache was written.
+
+Serialize Scryne-originated saves and use temporary-file/replace writes where
+appropriate. Ordinary filesystem APIs do not offer a universal compare-and-swap
+against arbitrary, non-cooperating agent writes: watcher events plus an atomic
+rename alone do not eliminate the final race. Preserve recovery copies and
+specify detection/recovery behavior; investigate cooperative locking only where
+the environment supports it. Do not promise perfect concurrency control.
+
+Offline edits remain local. Reconnect fetches current remote revision before
+offering save/merge; it does not blindly upload a queued stale buffer. Saving
+should be idempotent or carry an operation ID so an interrupted acknowledgment
+does not make the client guess whether the write succeeded. Disk cache quotas,
+unsaved-buffer recovery and retention of sensitive work files need explicit
+policies in the future spec.
+
+## Multi-file previews, media and agent context
+
+Both HTML and Markdown may resolve additional resources. Resource resolution
+uses the original workspace/path or URL as its base, not an arbitrary cache
+directory. Request/cache linked CSS, scripts, images and documents lazily while
+preserving relative paths, MIME types and revisions. Local work Markdown should
+retain its fast direct access. Remote linked Markdown opens another document
+with the same workspace identity. Mermaid rendering is a separate capability
+question; this architecture does not assert it is already implemented.
+
+Saved and unsaved previews need explicit semantics. Later live previews could
+overlay dirty buffers on the resource service; no design should accidentally
+publish unsaved edits to the remote project or make every linked resource
+appear current when it is cached. HTML scripts receive scoped resource access,
+not access to the daemon's privileged session/file command channel.
+
+Remote dev-server URLs need port forwarding/proxying: the Mac's `localhost` is
+not Ubuntu's or a container's. Large media needs bounded range reads for seek,
+cancellation and prefetch, separated from latency-sensitive terminal traffic.
+Viewers stay on the UI machine, so codecs/WebGL use that client's capabilities.
+
+External applications can open a downloaded local copy. Write-back from an
+external editor, especially a binary editor such as Blender, needs a later
+explicit save/conflict workflow; opening a cache copy alone is not remote save.
+Start with clear source identity and read-only/external-copy expectations.
+
+Human rendering and agent access are different contracts. Agents already read
+files where they execute. Later context handoff can include file identity and
+revision, selection, schema, extracted text, media metadata/time ranges or a
+browser URL/screenshot. Derived data is labeled. Browser automation is not
+provided merely by embedding a webview.
+
+## Existing seams and migration order
+
+Current source observations, not claims that extraction is already complete:
+
+- `app/src/sessions/terminal.rs` owns a PTY and Alacritty model, but also imports
+  GPUI, themes and attention presentation. Separate domain/session services
+  from the GPUI adapter before moving process ownership out of process.
+- `app/src/documents.rs` already retains original encoding, reloads clean
+  buffers, records dirty-buffer conflicts and checks disk before saving. Its
+  GPUI editor buffer stays client-side; file access and revisions become service
+  operations. Existing conflicts are not yet the full three-way merge UI.
+- `app/src/panels/projects/` handles discovery/watching/Git; move reusable
+  directory work to daemon services and retain row rendering in the client.
+- `app/src/panels/file/preview.rs` resolves local images/links today. Introduce
+  a resource boundary here rather than teaching every viewer SSH or Docker.
+- Current session IDs, document identity and panel-independent ownership help,
+  but process separation still requires explicit serialization and lifecycle.
+
+Proposed sequence for the future spec:
+
+1. Extract framework-independent session/domain interfaces; prove one local
+   terminal survives closing/crashing/reopening the UI with its original PID.
+2. Move local project/file/watch/Git operations behind the same service boundary;
+   retain responsive local editing and existing encoding/conflict behavior.
+3. Add SSH transport, negotiated capabilities, local caches and conflict/merge;
+   prove disconnect/reconnect without duplicated input or lost dirty edits.
+4. Attach existing Docker/devbox and Podman environments; test their real path
+   namespaces. Add container build/start management only when needed.
+5. Extend remote linked resources, media ranges and dev-server forwarding; add
+   multi-client control only after input/resize ownership is settled.
+
+The next spec should choose a bounded first delivery from this sequence rather
+than promise every remote feature at once. Representative failure checks include
+UI crash, network loss, full output queues, expired checkpoints, concurrent file
+edits, missed watchers, incompatible daemon versions and container shutdown.
+
+## Reference research and licensing direction
+
+These are official documentation/manifest observations checked November 8,
+2026, not a code-level audit of either application's protocol.
+
+| Reference | Observed behavior | What Scryne can learn |
+| --- | --- | --- |
+| [Zed remote development](https://zed.dev/docs/remote-development) | UI, highlighting and unsaved state are local; source, terminals and tools are remote over SSH; the server is installed during connection | Local interaction over remote operations, environment identity, server distribution; the page does not establish Scryne's requested indefinite detached lifetime |
+| [Zed dev containers](https://zed.dev/docs/dev-containers) | Docker/Podman environments run project tools; devcontainer configuration can build/start an environment | Transport/environment boundary; attach to existing devbox before importing container management |
+| [Orca session restore](https://www.onorca.dev/docs/model/session-restore) | A daemon owns PTYs; UI quit/crash can reconnect to live agents and output; host/daemon failure ends live processes | Explicit distinction between live reattach and persisted restoration |
+| [Orca SSH worktrees](https://www.onorca.dev/docs/ssh) and [remote servers](https://www.onorca.dev/docs/remote-servers) | Remote-host and server workflows are documented | Investigate reconnect, host identification, file transfer and version negotiation before selecting protocol details; do not import its worktree-first product workflow |
+
+MIT remains the working license target. The owner prioritizes a useful,
+low-friction ADE and eventual sharing over commercial distribution, and is
+open to reconsidering licensing if a concrete dependency warrants it. This is
+not a decision to relicense Scryne now; [LICENSE](../LICENSE) remains unchanged.
+
+Zed identifies its source as primarily GPL-3.0-or-later, with Apache-2.0
+components where marked; its `remote` crate explicitly declares GPL-3.0-or-later.
+Use behavior and documented architecture as reference for an independently
+implemented Scryne design. Do not copy or translate that crate into the MIT
+codebase as though it were Apache-licensed GPUI. Any deliberate code reuse needs
+its actual license evaluated first. [Zed licensing](https://github.com/zed-industries/zed#licensing),
+[remote manifest](https://github.com/zed-industries/zed/blob/main/crates/remote/Cargo.toml)
+
+Orca's repository LICENSE is MIT and requires preserving its notice when code
+is reused. Check the specific files and their dependencies as well; a repository
+license does not erase third-party obligations. This document imports no source
+code from either application. [Orca license](https://github.com/stablyai/orca/blob/main/LICENSE)
+
+## Upstream maintenance and narrow patches
+
+The owner's maintenance direction is to check GPUI Kit updates regularly.
+The [recurring TODO](../TODO.md#dependency-maintenance) uses a weekly cadence
+and an additional check before dependency/viewer work, recording release notes,
+compatibility and the upgrade/defer decision. Checks do not automatically change
+dependency pins; candidate upgrades need regression and native-window checks.
+
+Zed's GPUI, Longbridge's GPUI Kit/snapshot packaging, and the third-party
+`gpui-video-player` have separate release schedules. Public GPUI work remains
+active, including [GPU benchmark work](https://github.com/zed-industries/zed/pull/66396)
+and [framework cleanup](https://github.com/zed-industries/zed/pull/66156).
+GPUI Kit [0.9.0](https://github.com/longbridge/gpui-kit/releases/tag/v0.9.0)
+was released November 2 with `gpui-pre` 0.3.11. This evidence does not support
+an abandonment claim, nor does it promise third-party integration compatibility.
+
+Scryne is on Kit 0.8.1 / GPUI snapshot 0.3.10; the video player currently pins
+0.3.9. Prefer a compatible release or narrow, tested player patch over a broad
+GPUI fork. If necessary the owner accepts browser-based media; browser engines
+still need actual codec/container tests. Upgrading Kit alone does not resolve
+an older player pin. A focused fork should track its upstream base, local patch,
+tests and removal condition. Do not turn framework maintenance into Scryne's
+primary project without a demonstrated blocker.

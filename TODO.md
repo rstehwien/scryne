@@ -1,77 +1,270 @@
 # Scryne to-do
 
-Written 2026-11-01, at the end of a design session. For a new session, start
-with [docs/handoff.md](docs/handoff.md); this list is what to pick up.
+A concept-based backlog for a low-friction workspace: open a project, run the
+existing CLI tools, edit and review files, and get to work. Scryne should replace
+the owner's everyday IDE without requiring an agent workflow, repository setup,
+or a task board before ordinary work can begin.
 
-## State when this was written
+Unchecked items are unfinished work or explicit decisions to make, not approved
+specs. New comparison ideas are marked **Candidate**. Completed work and dated
+verification evidence are at the end. The [design](docs/design.md) remains the
+phase plan; write each spec against the code when its turn comes. The
+[Orca gap analysis](docs/comparison.md#current-gap-analysis-low-friction-ide-replacement)
+explains the priorities below. Reorganized and research checked 2026-11-08.
 
-- Phase 0 is built (specs 001 and 002) on branch `phase-0`. That branch,
-  with the design sessions of 2026-10-31 and 2026-11-01 and the ADE analysis
-  (`docs/comparison.md`), was merged into `main` and pushed on 2026-11-01.
-  Pushing was allowed that once; the standing rule is still that the owner
-  pushes.
-- The owner's first Mac pull passed on 2026-11-02 (66b525b, merged into
-  `phase-0`): the window, `devbox claude` and `devbox copilot` profiles,
-  rename, Cmd+K and quit-and-restore work. Next is the work-ready path below.
+Current cycle: [009-previews](specs/009-previews-spec.md), web/media previews,
+X11/XWayland startup and two small project-launch fixes. Its
+[clarification answers](specs/009-previews-questions-01.md) are folded and its
+[seven-phase plan](specs/009-previews-plan.md) is ready for review. No phase is
+implemented. Next
+architectural work is the
+[UI/daemon separation](docs/daemon-architecture.md), with its implementation
+spec written against the tree when that cycle begins. Daily use still selects
+the remaining work; the spec review process remains in place.
 
-## Decide
+## Projects and getting to work
 
-- [x] **Question 11: keeping a tunnel quiet in the Inbox** (design section 13).
-  The recommendation covers `monitor`, exits, and a watch rule `until` for the
-  Okta prompt. Answer it before reviewing spec 006, since accepting it adds
-  `until` to spec 006 R2.4. Have the tunnel script's real lines ready: what it
-  prints before opening the browser for Okta, and once signed in.
-- [x] **Question 12: can a project be empty?** (section 13). The
-  recommendation is no: a project always holds a folder or a session. While
-  answering, settle the [requirements](docs/requirements.md) line "Allow
-  ungrouped sessions and later association with a project": under the
-  recommendation every session belongs to a project.
-- [ ] **The context rail** on the right (section 6, the right-dock bullet,
-  marked [proposal]; Phase 2b, about one more day): the focused session's
-  cwd, branch, worktree and repository changes. Accept, change or drop it.
-- [ ] **ADE ideas** in [docs/comparison.md](docs/comparison.md), "Ideas to
-  take to the plan": choose which go into the design and which phase. None is
-  decided yet. The planned new session is for this and the comparison.
-- [ ] **Question 16: worktrees by default** (design section 13). The owner's
-  direction (2026-11-01): AI work branches by default and likely gets a
-  worktree, research needs none, folders outside Git and two agents in one
-  place get warnings. The recommendation: agent profiles default to a new
-  worktree, `"worktree": false` for research profiles, **git init** offered
-  outside Git. Worktrees across a project's repositories wait for the Kepler
-  research below.
-- [ ] **Question 17: workspace folders after projects, and one Scryne**
-  (design section 13). Folders belong only to projects from Phase 1b; state
-  stays in the XDG and Application Support directories; a second launch hands
-  its folders to the running Scryne and exits (Phase 1c).
-- [ ] **Proposals waiting on the owner** (end of design section 13): P1–P14
-  in one list by phase. Mark only the ones to change, if the recommendation
-  that unmarked ones are accepted at their spec's review stands.
-- [ ] **Fold questions 11 and 12** into the design: 11 during spec 006's
-  review (its "If accepted" list), 12 with the Phase 1b spec. The owner's
-  answer to 12 adds that a project's folder may be just a file.
-- [ ] **Levels of agent autonomy** (owner, 2026-11-01; design section 12,
-  tenth round; [requirements](docs/requirements.md)). Separate from isolation
-  levels: what an agent may do on its own (commit, merge, push) and where a
-  human gate sits. Home: agents implement whole specs and commit on a branch,
-  maybe push later. Work: agents could commit too, with the human guarding a
-  squashed merge, the push, and the hand-made PR to the default branch.
-  Decide how a profile or project states its level, and what Scryne shows or
-  guards at each gate. Decide it together with worktrees by default (above).
-- [ ] **The embedded browser**, later ([decisions](docs/decisions.md),
-  "Embedded browser: later"): `wry`, `cef-rs`, or driving the owner's browser
-  through the Chrome DevTools Protocol.
+- [ ] **Focus a newly created project.** When focus mode is on, creating a
+  project makes it current and shows its tabs immediately. Included in spec 009.
+- [ ] **Skip an unnecessary directory prompt.** When starting an agent in a
+  project with exactly one folder, use that folder automatically. Keep a way
+  to choose another directory; ask when the target is ambiguous. Included in
+  spec 009, with the exact eligible project shape defined there.
+- [ ] **Check the shortest path to useful work.** Try an existing checkout,
+  non-Git folder, single file, session-only project, and multi-repository
+  project. Count required choices before the first edit or command; remove
+  redundant naming, folder selection and setup. Opening existing work must
+  not require creating a branch/worktree, linking an issue, configuring an
+  agent, or indexing every repository. Respect explicit launch-profile policy.
+- [ ] **Finish the remaining project/tab workflow** from Phase 1b, then
+  1c, 1d, 2, 2b and 1e as daily use warrants. Keep the Inbox visible across
+  project focus; clicking an Inbox row makes its project current (spec 008
+  R4.3/R4.6). Projects lite and focus mode are already built.
+- [ ] **Question 17: project folders and one Scryne.** Reconcile project-owned
+  folders from Phase 1b, XDG/Application Support state, and a second launch
+  handing its paths to the running UI and exiting (Phase 1c), with the daemon
+  direction below.
+- [ ] **Finish documenting answers 11 and 12.** Verify spec 006/design contain
+  the accepted tunnel-monitoring answer (`monitor`, exits, watch-rule `until`,
+  real pre-Okta and signed-in lines). Verify spec 003/design/requirements agree
+  that every session belongs to a project and a project has a folder, file or
+  session; remove any remaining contradictory “ungrouped sessions” wording.
 
-## Research
+## Editing, navigation and Git review
 
-- [ ] **Agentic software factories and agentic development security.** A
-  Google search went off the rails; start fresh. What the terms mean and who
-  uses them, how the security side works (sandboxing agent actions, policy
-  that intercepts tool calls, reviewing code agents write), and what bears on
-  Scryne's levels of isolation. Write the result under
-  `prototypes/` or as a new section of `docs/comparison.md`, as the docs rule
-  allows. Prompt: `Use the deep-research skill to research agentic software
-  factories and agentic development security, and how they relate to Scryne
-  (docs/comparison.md, docs/requirements.md "Host and sandbox coexistence")`.
+- [ ] **Fix wide side-by-side diffs** (spec 005). GPUI Kit halves the wider
+  of the longest line and the panel; make both columns useful at normal panel
+  widths. Use diff-in-context on real work before closing the remaining
+  acceptance item in [spec 005's plan](specs/005-diff-plan.md).
+- [ ] **Find in files.** Add project-scoped text search with file/line results,
+  ignore rules, cancellation and bounded work across large source trees.
+  Investigate ripgrep's `grep-searcher`, `grep-regex` and `ignore` crates.
+- [ ] **Quick open files and jump to existing work.** Extend the existing
+  panel/command picker to unopened files and project/session navigation
+  (Phase 3f and the requirements' panel picker). Keep hidden/pinned tabs
+  reachable without manually rearranging the layout.
+- [ ] **Clickable terminal and preview links** (Phase 3a). Route file/line
+  links to the existing file panel and reveal the item in Projects; route
+  URLs to the selected browser. `Workspace::reveal_path` exists, but R2.9
+  has no terminal trigger and Markdown links currently open without revealing.
+- [ ] **Terminal scrollback search** (Phase 3j). Make logs and CLI output
+  searchable without leaving Scryne.
+- [ ] **Complete the planned Git review flow** (Phases 2/2b): review state,
+  stage/unstage/revert, commit, and Markdown Preview comments saved as ordinary
+  text. Preserve the owner's commit/merge/push/PR gates.
+- [ ] **Candidate: send context to a chosen agent.** Start with copy/send of
+  a file path, selection or file/line reference and drag/drop files or images
+  into supported CLI prompts. Preserve each CLI's quoting and attachment rules.
+- [ ] **Candidate: batch diff review notes.** Collect file/line comments and
+  send them to a selected agent on the owner's action; retain notes for
+  re-review. Avoid requiring a new chat UI or Scryne-specific agent harness.
+- [ ] **Decide the context rail** (design section 6, Phase 2b proposal): show
+  the focused session's cwd, branch, worktree and repository changes, or use
+  less UI. Consider a branch on session rows now that cwd tracking exists.
+- [ ] **Candidate: audit the minimal editor's daily essentials.** Check
+  find/replace, go-to-line, undo/redo, save/reload and external-change handling
+  on real files; record actual gaps before adding features. Language servers,
+  debugging, autosave and a rich rendered editor are not implied by “replace
+  my IDE”; decide them only when the owner's workflow needs them.
+
+## File viewers, browser and media
+
+Use a hybrid architecture: native GPUI for text/data and existing image views,
+`gpui-webview` for browser content and complex previews, and
+`gpui-video-player` for local media when compatible, with embedded-browser
+playback accepted as a fallback. Spec 009 covers the first web/media delivery
+and external opening; broader formats remain below. Engine choice is not
+evidence that every format or platform already works.
+
+| Content | Intended surface | Scope and checks |
+| --- | --- | --- |
+| Source, scripts, Markdown | Native GPUI editor and existing Markdown Preview | Keep text buffers and file identity shared; LSP is a separate decision |
+| CSV/TSV, JSON, Parquet | Native GPUI data views backed by separate data models | Text source remains available where meaningful; tables/trees, schemas, paging and decoding need implementation |
+| Existing raster images and simple SVG | Existing native image panel | Preserve working coverage; use the webview for SVG needing browser behavior |
+| Web pages, HTML, documentation, web prototypes | Dedicated `gpui-webview` panel | General browsing, local servers, Storybook/component previews, Cybergyre's three.js pallet viewer |
+| PDF, complex SVG/diagrams, rich document previews | Webview candidate | Validate each engine; PDF may require a bundled renderer such as PDF.js; other document formats need explicit adapters |
+| Video/audio, initially MP4, MKV and WAV | `gpui-video-player` in a native media panel | Verify codecs, audio-only playback, controls, dependencies and packaging on both primary platforms |
+| Unsupported assets, including Blender files | Open in default/external application | Useful fallback without forcing binary data into the text editor |
+
+- [ ] **Prototype `gpui-webview` against the pinned GPUI stack.** Scryne uses
+  GPUI Kit 0.8.1 / `gpui-pre` 0.3.10; match packages and features before
+  considering a backend/version change. The [versioned WebView guide][webview]
+  documents native child-view overlay/clipping limits and Linux support through
+  X11/XWayland, not native Wayland. That display choice affects the whole app.
+  Test Ubuntu and macOS; decide whether the Linux tradeoff is acceptable and
+  retain an external-browser fallback.
+- [ ] **Give webviews an isolated utility panel first.** Spec 009 places one
+  reusable Browser Preview panel in the right dock, outside editor tab groups.
+  Check resize, clipping, menus/dialogs above it, keyboard focus and shortcuts,
+  hide/show, project changes and closing. Dedicated placement reduces exposure
+  to native-view problems but does not prove them solved. Spec 009's accepted
+  placement is an exception to the older “all panels can split/tab” direction.
+- [ ] **Later: HTML Source/Preview in the same file panel.** The owner wants
+  the Markdown-style mode switch eventually. Spec 009 uses an associated
+  center source and right-dock browser; revisit same-panel rendering when
+  native-webview layout and overlay behavior support it reliably.
+- [ ] **Load workspace assets and local web apps.** Choose a scoped custom
+  protocol or loopback server for HTML, relative assets and diagrams; support
+  existing dev-server URLs. Define reload, navigation, zoom, new-window behavior,
+  file-access boundaries and separation from privileged application IPC.
+  Test WebGL with the actual three.js prototype.
+- [ ] **Prototype `gpui-video-player`.** Its [upstream README][video] requires
+  GStreamer/plugins; its documented `gpui-pre` example pins 0.3.9, whereas
+  Scryne pins 0.3.10 through GPUI Kit. Resolve compatibility without introducing
+  a second GPUI type universe. Test MP4/MKV video and WAV audio, play/pause,
+  seek, volume, large-file playback, failed decoding and resource release.
+  Native rendering is a reason to try it, not a guarantee of no Linux glitches.
+  Prefer a compatible release or narrow patch; if necessary use browser media
+  after verifying decoding on Ubuntu and macOS, especially MKV. A broad GPUI
+  fork or a Kit upgrade is not an assumed solution to the older player pin.
+- [ ] **Define one file routing/capability contract.** Use extension/MIME and
+  supported capabilities to select editor, viewer and Git diff when appropriate.
+  Reuse an already-open document; keep source and rendered surfaces associated
+  even if the webview must live elsewhere. Do not offer meaningless binary text
+  diffs or fail unsupported files with only “not UTF-8 text”.
+- [ ] **Open externally from the tree and file panel.** Offer a right-click
+  “Open in default app” action, including unsupported `.blend` files; use the
+  platform opener (`open` on macOS, `xdg-open` on Linux) with an argument-safe
+  path. Explain missing associations. Define remote-file handling with `scryned`
+  rather than assuming remote paths exist on the UI machine.
+- [ ] **Build structured-data views incrementally.** Start with needed CSV/TSV
+  and JSON views; add Parquet only with a decoder/schema model and bounded reads.
+  Keep raw text and tabular representations consistent; decide read-only preview
+  versus editing explicitly. Do not make whole-file loads the large-data default.
+- [ ] **Define the agent-facing asset contract separately from rendering.**
+  Provide file/workspace identity and version plus text, schema, extracted PDF
+  text or media metadata/time ranges when available. Label derived extracts and
+  missing extraction; never require a binary asset to masquerade as editable
+  text. Existing agents can read files using their own tools.
+- [ ] **Decide how CLI agents access browser context.** Explore a small explicit
+  CLI/MCP interface for the active URL, selection, screenshot or DOM context;
+  distinguish human previews from browser automation. Do not assume embedding
+  a webview gives agents a control API. Start with copy/send context if enough.
+- [ ] **Check viewer lifecycle and coverage.** Create heavy engines on demand;
+  define hidden-panel playback and release on close. Record tested formats,
+  platform/codec failures and fallbacks. Later candidates: standalone Mermaid,
+  notebook previews, SQLite, rich office documents and 3D assets, only as needed.
+- [ ] **Update the browser design decision after the prototype.** Reconcile
+  [“Embedded browser: later”](docs/decisions.md#embedded-browser-later-2026-11-01)
+  and the requirements with this direction; keep CEF or an external browser
+  driven through CDP as alternatives if the webview cannot meet the need.
+
+[webview]: https://gpui-kit.com/versions/v0.8.1/docs/webview/
+[video]: https://github.com/cijiugechu/gpui-video-player
+
+## Panels, layout and platform reliability
+
+- [ ] **Keep files out of the Explorer's group.** With no terminal/file center
+  group, `center_target_group`/`place()` can fall back to the Explorer's group.
+  Create a new center group instead (first reported on the Mac).
+- [ ] **Move the last tab out of a dock.** GPUI Base's `TabGroup::draggable`
+  forbids dragging the last panel, although `DockArea::move_panel` permits it.
+  Add Move to Center/Left/Right/Bottom in the tab menu and palette, collapsing
+  the empty dock, or resolve the drag restriction upstream.
+- [ ] **Default area per panel kind.** Extend profiles' `area` setting to
+  files, Projects and Inbox; make Reset layout follow it. Areas are center,
+  left, right and bottom (Utilities).
+- [ ] **Mac: Cmd+B after moving Explorer right.** Establish whether it was in
+  the right dock or a center split, then verify the expected toggle.
+- [ ] **Mac: Shift+drag past Claude's mouse capture.** Confirm selection/copy
+  works; treat failure as a bug.
+- [ ] **Intermittent display artifacts on Linux; compare Wayland and
+  XWayland** (owner, 2026-11-08; testing deferred). The installed Scryne
+  regularly shows brief horizontal rendering artifacts, including while the
+  owner was typing today; agent streaming is not required. This machine is
+  Ubuntu 26.04.1, GNOME 50.1 on Wayland, AMD Strix Halo graphics (`amdgpu`),
+  with Mesa Vulkan drivers 26.0.8. Zed's
+  [horizontal-artifact report #63358](https://github.com/zed-industries/zed/issues/63358)
+  is a possible upstream match, not a confirmed diagnosis. The current
+  Scryne source already uses WGPU through GPUI Kit; the older
+  [Blade-to-WGPU transition advice #47650](https://github.com/zed-industries/zed/issues/47650)
+  does not establish a fix for this symptom. The suggested
+  `WLR_RENDER_NO_EXPLICIT_SYNC=1` is a wlroots setting and does not apply to
+  GNOME/Mutter; terminal font alignment fixes concern a different symptom.
+  When convenient to end active sessions and quit Scryne, compare the same
+  installed executable normally and with `env -u WAYLAND_DISPLAY scryne`
+  (use its full installed path if it is not on PATH). No development build
+  is needed for this comparison. Fully quit between runs so the environment
+  applies to a fresh process. Repeat typing and streaming workloads; record
+  the installed build/version, display refresh rate/scaling, and whether
+  artifacts occur in each mode. If XWayland avoids them, investigate the
+  native Wayland rendering/presentation path; this alone does not identify
+  the faulty component. No workaround or configuration change applied yet.
+
+## CLI sessions, attention and recovery
+
+- [ ] **Pass the selected cwd into devbox.** `devbox claude` starts in its
+  default container directory, forcing `/cd` every work session. Check its
+  flags/environment/path mapping and fix the launch profile early. A later
+  container agent should solve this generally, but this daily problem need
+  not wait for the remote architecture.
+- [ ] **Show live cwd in terminal tooltips.** Verify the tooltip uses spec
+  006's OSC 7/3008 tracking rather than the launch directory; container cwd
+  remains a separate mapping/reporting problem.
+- [ ] **Probe sub-agents and background tasks.** Check whether Claude Code's
+  OSC 7501 reports working/idle/done while background work continues and whether
+  Done appears too early. Phase 3 hooks can keep working while
+  `background_tasks` is nonempty; the current 7501 path has no such signal.
+- [ ] **Finish Phase 0's external probes.** Check each agent's `--help` on
+  the Mac, whether `agy` accepts a conversation ID at launch, and whether OSC
+  7501 passes through devbox (design section 13).
+- [ ] **Finish planned attention features** (remaining 1b/1e and Phase 3b):
+  Inbox integration, desktop/dock notifications, hooks and the ingest CLI.
+  Preserve the attention-only Inbox and distinction between status and unread.
+- [ ] **Candidate: hook endpoint discovery after restart.** Hooks re-read a
+  known endpoint file on each call so surviving sessions reach the current
+  socket (Phase 3b and daemon design).
+- [ ] **Candidate: recent agent sessions per project.** Browse and resume past
+  conversations through the agent's own supported history/resume interfaces.
+  Distinguish restarting a process from restoring a conversation or reconnecting
+  to a live PTY; Resume/Restart banners for restored, nonrunning agents already
+  exist. Check ordinary process exits before treating restart UX as complete.
+- [ ] **Candidate: restore useful terminal scrollback.** Pair bounded output
+  recovery with daemon reconnect rather than promising full TUI restoration.
+- [ ] **Candidate: short last-message previews in Inbox rows.** Show only
+  trustworthy available context, without turning the Inbox into a chat history.
+- [ ] **Candidate: hibernate finished hidden agents only if measurements justify
+  it.** For 10–30 agents, measure memory first; never stop working sessions
+  merely because their panels are hidden.
+
+## Worktrees, autonomy and optional workflow
+
+- [ ] **Question 16: worktrees by default.** Decide with autonomy levels:
+  agent profiles may default to a new branch/worktree, research profiles may use
+  `"worktree": false`, and non-Git folders/two agents sharing a checkout need
+  appropriate guidance. Offer `git init` where useful without making it a gate
+  for ordinary file, shell or research work. Multi-repository worktrees need
+  the Kepler research below.
+- [ ] **Define autonomy independently of isolation.** Decide what a profile
+  or project allows an agent to commit, merge and push and where Scryne shows
+  or guards a human gate. Home: whole-spec implementation and branch commits,
+  perhaps pushes later. Work: possible agent commits with human control of the
+  squash merge, push and hand-made PR to the default branch. Worktrees are not
+  a security sandbox.
+- [ ] **Candidate: make a new worktree usable** (Phase 1d). Decide explicit
+  shared/copied gitignored paths, optional setup commands, progress/errors and
+  cleanup/archive behavior. Avoid mandatory setup recipes on the ordinary
+  open-folder path.
 - [ ] **Kepler and tasks across repositories.** GitKraken's
   [Kepler](https://gitkraken.com/blog/introducing-kepler-the-delivery-engine-for-agent-driven-development)
   treats a task, not a repository, as the unit: one task holds branches in
@@ -85,213 +278,126 @@ with [docs/handoff.md](docs/handoff.md); this list is what to pick up.
   project… could make a worktree in each Git repository it picks, so the
   project is the task. Question 16 has the open part. Search notes in
   `tmp/spec-driven-ADE.md` (untracked).
-- [ ] **Remote Scryne: drive one machine's Scryne from another** (owner,
-  2026-11-03; future work, not planned). The owner works on the Ubuntu
-  machine over remote desktop from the personal and work Macs, and remote
-  desktop draws badly and sometimes repeats typed characters. The goal is that
-  Scryne on the Mac connects to the Scryne on the Ubuntu machine, and that
-  machine's projects show in the Projects list beside the local ones. They
-  work exactly as if local (files, sessions, agents, diffs, Git status) and
-  their sessions keep running there. They disappear from the list on
-  disconnect and come back on reconnect. SSH to a machine without a GUI should
-  work the same way. This points to a Scryne agent (a daemon) that owns
-  projects, sessions and file watching, with the window as a client of it.
-  Locally the window may be a client of a local agent too, so that local and
-  remote are one code path. The owner's framing (2026-11-03): a
-  **workspace** is a machine running the Scryne agent. The window connects to
-  one or more workspaces, the local one included, and each workspace's agent
-  manages its own projects. The window would then hold only its own layout.
-  Today "workspace" names the window (`Workspace`) and the projects file
-  (`workspace.json`), so taking the word for this means renaming those.
-  Decided by the owner (2026-11-03): the agent survives disconnects. Each
-  machine has one agent, and every window reconnects to it and resumes where
-  it was, the way `emacsclient` resumes a running `emacs --daemon`. Only the
-  machine going down loses the sessions. The agent is a separate process
-  locally too, so closing the window never closes sessions; it should feel
-  like `emacsclient`, not `emacs`. The first window starts the agent if none
-  is running. Stopping the agent is easy but deliberate: a command in the
-  window and on the command line, which says which sessions it will end.
+- [ ] **Agentic software factories and agentic development security.** A
+  Google search went off the rails; start fresh. What the terms mean and who
+  uses them, how the security side works (sandboxing agent actions, policy
+  that intercepts tool calls, reviewing code agents write), and what bears on
+  Scryne's levels of isolation. Write the result under
+  `prototypes/` or as a new section of `docs/comparison.md`, as the docs rule
+  allows. Prompt: `Use the deep-research skill to research agentic software
+  factories and agentic development security, and how they relate to Scryne
+  (docs/comparison.md, docs/requirements.md "Host and sandbox coexistence")`.
+- [ ] **Triage remaining ADE proposals.** Review the historical “Ideas to take
+  to the plan” in [comparison](docs/comparison.md), avoiding duplicates already
+  listed here. Keep account/usage tracking, theme import and richer Markdown
+  navigation optional; consider “what's next per project” after the MVP, if
+  useful, using the plan's unchecked items before inventing a task board.
+- [ ] **Resolve design proposals P1–P14 by phase.** Record exceptions and
+  clarify whether unmarked recommendations are accepted at their spec review.
+- [ ] **Consult Arbor before building GPUI infrastructure from scratch.** Its
+  terminal, diff and daemon are useful references; check current licensing and
+  API compatibility before reuse (`gpui` and Scryne's `gpui-pre` differ).
 
-  The owner's machines, each one a workspace:
+## Persistent sessions and remote workspaces
 
-  | Machine | Role | Drives |
-  | --- | --- | --- |
-  | Ubuntu desktop | most development | itself |
-  | Personal Mac mini | other things; reaches Ubuntu by remote desktop today | itself, Ubuntu |
-  | Work Mac laptop | work projects | itself, Ubuntu, work EC2 instances, its devbox container |
-  | Work EC2 instances | development work has talked about, headless | (driven from the work Mac) |
-  | devbox container on the work Mac | sandboxed development | (driven from the work Mac) |
+The detailed [daemon architecture](docs/daemon-architecture.md) preserves the
+discussion, ownership and sequence diagrams, local-cache/remote-save conflicts,
+transport design, multi-file preview implications, Zed/Orca references and
+licensing direction. It is a design proposal for the next architectural cycle,
+not part of spec 009. The checklist here tracks the remaining decisions.
 
-  A workspace's paths are its own. The window never assumes that a path in a
-  container or on another machine exists on its own machine. An agent inside
-  the devbox container would make that container's sessions start in its own
-  directories, which is the devbox follow-up below, solved in general.
-  Things to settle:
-  - the protocol: one protocol over any byte stream, with each transport only
-    opening the stream:
+Consolidated direction from the owner's remote-work and `scryned` notes:
+a rootless, separate daemon per machine/container owns projects, sessions,
+monitoring and shared file/Git watches. A workspace is that machine's set of
+projects. One UI can connect to several workspaces, including local. The UI
+owns layout/presentation and editing. This is future design work, not built.
 
-    | Transport | For | Stream |
-    | --- | --- | --- |
-    | local | the window's own machine | a Unix socket (a named pipe on Windows) |
-    | Docker | the devbox container | `docker exec -i` into the container, the agent on stdin and stdout (Zed's dev containers run its server this way) |
-    | SSH | EC2 instances, the Ubuntu desktop from a Mac | `ssh host scryne-agent --stdio`, or a socket forwarded over SSH |
+- [ ] **Design `scryned` lifecycle before a spec.** The first UI starts the
+  local daemon if needed. Closing/crashing/disconnecting the UI leaves sessions
+  running, like `emacsclient`/`emacs --daemon`; reconnect resumes them. Machine
+  shutdown loses live sessions. Provide deliberate stop commands in both UI
+  and CLI that name the sessions they will end. Settle several UIs per daemon.
+- [ ] **Design one protocol over byte streams.** Local Unix socket (Windows
+  named pipe later); SSH via `ssh host scryne-agent --stdio` or a forwarded
+  socket; existing Docker/devbox via `docker exec -i` and stdin/stdout. Settle
+  the final executable name, authentication, version matching/install/update,
+  terminal I/O streaming, subscriptions, reconnect and responsiveness.
+- [ ] **Separate UI state from machine state.** Move `Sessions` and shared
+  directory listings/watches/Git status into the daemon. Replace the old use of
+  “workspace” for the window (`Workspace`) and `workspace.json`. Reconcile
+  single-instance question 17 and design section 3/open question 3 about quit.
+- [ ] **Make remote projects feel local without confusing paths.** Show them
+  beside local projects, mark their host and disambiguate equal paths; hide on
+  disconnect and restore on reconnect. Support files, agents, sessions, diffs
+  and Git status. Define local editable copies, synchronization/conflicts and
+  how `scryned` supplies a local path for remote files; a remote/container path
+  is never assumed to exist on the UI machine.
+- [ ] **Research remote references and container sequencing.** Compare Zed
+  remote/dev containers, VS Code Remote-SSH, Orca SSH and Arbor's daemon.
+  Connect to the existing devbox first; Docker/Podman workspace support and
+  building/starting from `.devcontainer/devcontainer.json` come later. Zed's
+  server upload and devcontainer CLI are reference approaches to verify.
 
-    Also how a client authenticates beyond what SSH and Docker already give;
-    and how the agent binary gets onto a machine and is kept at the window's
-    version (Zed uploads its server on connect);
-  - containers: Zed reads the project's `.devcontainer/devcontainer.json`,
-    builds and starts the container with the devcontainer CLI, then runs its
-    server inside over `docker exec`. The work devbox already makes and runs
-    its container, so Scryne attaching to a running container comes first;
-    starting containers from `devcontainer.json` can wait;
-  - what moves into the agent (the `Sessions` global and the shared listing,
-    watching and Git status per directory) and what stays in the window;
-  - how a remote project is marked and named when two machines hold the same
-    path;
-  - how it fits question 17's single Scryne.
+The motivating setup is the Ubuntu desktop (most development), personal Mac
+mini (itself and Ubuntu), work Mac (itself, Ubuntu, work EC2 and devbox), headless
+work EC2 instances, and the work Mac's devbox container. Remote desktop currently
+renders badly and sometimes repeats characters. Each machine/container owns its
+paths; an agent inside devbox should start sessions in that container's directories.
 
-  References: Zed's remote development, VS Code Remote-SSH, Orca's SSH targets
-  and Arbor's remote daemon ([comparison](docs/comparison.md)). Research
-  before any spec.
+## Dependency maintenance
 
-## Experiment
+- [ ] **Recurring: check GPUI Kit updates weekly and before dependency or
+  viewer integration work.** Compare the pinned version with upstream releases;
+  read fixes and breaking changes, especially Linux rendering, native webviews,
+  editor/diff behavior and GPUI snapshot compatibility. Record the check date,
+  available release and upgrade/defer decision here. Check related webview and
+  media pins together; validate candidate upgrades before changing pins.
+  Last checked 2026-11-08: Scryne pins Kit 0.8.1 / `gpui-pre` 0.3.10;
+  [Kit 0.9.0](https://github.com/longbridge/gpui-kit/releases/tag/v0.9.0)
+  is available with `gpui-pre` 0.3.11. No upgrade applied; compatibility and
+  regression validation remain to do. Keep this recurring item open.
 
-- [ ] **Sub-agents and background tasks.** How does Claude Code behave while a
-  sub-agent or background task runs? Claude Desktop sometimes shows it under
-  the main agent and sometimes shows nothing while the prompt is back. Check
-  what OSC 7501 reports then (`working`, `idle` or `done`) in a Scryne
-  terminal, and whether a Done row would appear too early. The design's hook
-  table keeps a session `working` while `background_tasks` is non-empty, but
-  only from Phase 3; the 7501 path has no such signal.
-- [ ] Phase 0's probe facts (section 13): each agent's `--help` on the Mac,
-  whether `agy` accepts a conversation id at launch, and whether OSC 7501
-  passes through devbox.
+## Validation and documentation still open
 
-## Build, in order (design section 10, The work-ready path)
+- [ ] **Next Mac pull: run `scripts/mac-check.sh`.** Specs 003–008 have only
+  Ubuntu evidence so far. Record Mac failures as follow-ups rather than
+  reopening completed specs.
+- [ ] **Record spec 006's passed Phase 1a acceptance in the design.** Ubuntu's
+  Agent status check passed; tick only what the evidence establishes.
+- [ ] **Formally review specs 007 and 008.** Their implementation/manual checks
+  are complete, but the previous TODO recorded no formal review.
+- [ ] **Refresh stale handoff/status prose.** `docs/handoff.md` and README
+  still describe early Phase 0/design-stage work. Use the spec plans and the
+  completion record below to distinguish built behavior, checks and future work.
 
-The goal is to move to Scryne at work after about 3–4 days. Each spec is
-written when its turn comes, against the code as it stands.
+A spec's manual checks close it on either Ubuntu (`scripts/linux-check.sh`) or
+Mac (`scripts/mac-check.sh`). The other platform's run is a follow-up and does
+not hold the next spec or commit. The owner pushes; the one-time permission to
+push the Phase 0 merge was not standing permission.
 
-A spec's by-hand checks close it when they pass on either machine: Ubuntu
-(`scripts/linux-check.sh`) or the Mac (`scripts/mac-check.sh`). The other
-machine's run waits for its next pull, under its own follow-ups below, and
-never holds a commit, a push or the next spec.
+## Completed work and retained context
 
-- [x] **Spec 003, projects lite** (part of Phase 1b). Built 2026-11-03 on
-  `phase-0` (`specs/003-projects-plan.md`, every phase done); the owner
-  tried it on Ubuntu. Not yet tried on the Mac.
-- [x] **Spec 004, status on repository rows** (P12's dot and counts, plus
-  repository discovery, part of Phase 2, about 1.5 days). Built and
-  reviewed (`specs/004-repo-status-final-review.md`, phase 05 fixed its
-  findings); checked on Ubuntu with `scripts/linux-check.sh` on 2026-11-07.
-- [ ] **Spec 005, diff in context** (Phase 0b, about half a day, lightweight).
-  Built 2026-11-03 on `phase-0` (`specs/005-diff-plan.md`, its one phase
-  done); the owner has looked at it, and has not yet used it on real work.
-  Follow-up: the Side by side columns are too wide (gpui-kit halves the
-  wider of the longest line and the panel).
-- [x] **Spec 006, attention** (Phase 1a, about 2 days). Built and
-  reviewed (`specs/006-attention-final-review.md`); checked on Ubuntu with
-  `scripts/linux-check.sh` ("Agent status") on 2026-11-07. Still to do:
-  tick Phase 1a's acceptance in `docs/design.md` for what passed.
-- [x] **Spec 007, changed files** (part of Phase 2, about 1–2 days). Built
-  2026-11-07 (`specs/007-changes-plan.md`, four phases, evidence in each):
-  a Changed only toggle in the Projects panel, a Diff-only view for deleted
-  files, and Next and Previous file across a project. Checked on Ubuntu
-  with `scripts/linux-check.sh` ("Changed files") on 2026-11-07; no formal
-  review.
-- [x] **Spec 008, tab management** (part of Phase 1b, about 2–3 days).
-  Built 2026-11-07 (`specs/008-tabs-plan.md`, three phases, evidence in
-  each): preview tabs, focus mode with pins, a tab menu with bulk close, and
-  only unsaved files asking on close. Checked on Ubuntu with
-  `scripts/linux-check.sh` ("Tabs") on 2026-11-07; no formal review.
-  When the Inbox lists rows, a click on one makes its project current (spec
-  008 R4.3 and R4.6); focus mode never filters the Inbox.
-- [ ] Then use Scryne at work and let daily pain pick the order. The default
-  is the rest of Phase 1b (6–7 days less projects lite), 1c, 1d, 2, 2b and 1e.
+| Work | Evidence/status |
+| --- | --- |
+| Phase 0, specs 001/002 | Built on `phase-0`; design sessions and ADE analysis merged to `main` and pushed 2026-11-01 |
+| First Mac pull | 2026-11-02, `66b525b`, merged into `phase-0`: window, devbox Claude/Copilot profiles, rename, Cmd+K and quit/restore passed |
+| Questions 11/12 | Answered; documentation reconciliation remains above |
+| Spec 003: projects lite | Built 2026-11-03; [plan](specs/003-projects-plan.md) complete, tried on Ubuntu; Mac pending |
+| Spec 004: repository status/discovery | Built/reviewed; [final review](specs/004-repo-status-final-review.md), phase 05 fixes; Ubuntu check 2026-11-07 |
+| Spec 005: diff in context | Built 2026-11-03; one implementation phase done; real-work use and column-width fix remain above |
+| Spec 006: attention | Built/reviewed; [final review](specs/006-attention-final-review.md); Ubuntu Agent status check 2026-11-07; design acceptance update pending |
+| Spec 007: changed files | [Four phases complete](specs/007-changes-plan.md), 2026-11-07: Changed only toggle, deleted-file Diff-only view, Next/Previous file; Ubuntu check passed; formal review pending |
+| Spec 008: tab management | [Three phases complete](specs/008-tabs-plan.md), 2026-11-07: preview tabs, focus mode/pins, bulk close and unsaved-only close prompts; Ubuntu check passed; formal review pending |
+| Tree expansion restore | Built 2026-11-03; collapsed projects/expanded folders saved; `projects.expansion` trial |
+| Window size/state restore | Built 2026-11-03; `layout.json`, `projects.window-size` trial; Wayland chooses position |
+| Native image tabs | Built 2026-11-03; PNG/JPEG/GIF/WebP/SVG/BMP/TIFF/ICO/PNM, fit-to-panel and reload on show after changes; `files.image` trial |
 
-## Mac follow-ups (first Mac pull, 2026-11-02)
+Retained diagnostic/research notes:
 
-- [ ] **Next Mac pull: run `scripts/mac-check.sh`.** It covers specs 003 to
-  008, checked so far only on Ubuntu. A failure goes on this list as a Mac
-  follow-up; it reopens no spec.
-
-- [ ] **devbox opens Claude in its own directory.** A new `devbox claude`
-  session is given a host directory, but Claude starts in devbox's default
-  directory, so the owner types `/cd` every time. The host directory never
-  reaches the container. Find out what devbox accepts (a flag, an
-  environment variable, a working-directory mapping) and pass the session's
-  directory through the profile. Hits every work session; worth doing early.
-- [ ] **A file can still open beside the Explorer.** `center_target_group`
-  now picks only center groups holding a terminal or file, but with none,
-  `place()` falls back to the region's first group, which may be the
-  Explorer's. Make a new center group instead.
-- [ ] **Cmd+B with the Explorer moved right:** confirm whether it was in the
-  right dock or a split of the center area.
-- [ ] **Shift+drag to copy past Claude's mouse capture:** the owner has not
-  confirmed it works on the Mac; it is a bug if it does not.
-- [ ] **Terminal tooltip shows the launch directory**, not the current one.
-  Following the shell's cwd comes with spec 006 (OSC 7 and 3008); a devbox
-  session still cannot report its cwd from inside the container.
-- A `block v0.1.6` future-incompatibility warning comes from a dependency;
-  nothing to do now.
-
-## Ubuntu follow-ups (first `scripts/linux-check.sh`, 2026-11-03)
-
-- [ ] **The last tab of a dock cannot be dragged out.** The bottom area's
-  only shell cannot be dragged to the center. gpui-base forbids it so a dock
-  never empties by drag (`TabGroup::draggable` is
-  `!is_locked && !is_last_panel` in `gpui-base` `dock/tab_group.rs`).
-  `DockArea::move_panel` has no such rule. Add Move to Center / Left / Right /
-  Bottom to a tab's right-click menu and the palette, collapsing the emptied
-  dock, or ask upstream for the drag.
-- [ ] **A default area for each kind of panel.** The areas are center, left,
-  right and bottom (the bottom one is Utilities). Profiles already choose
-  theirs (`"area"` in `settings.jsonc`: the starter puts terminals at the
-  bottom and agents in the center). Files always open in the center, and the
-  Projects panel and Inbox go left only through Reset layout. Add the same
-  setting for files, Projects and the Inbox, and have Reset layout follow it.
-- [x] **Tree expansion is restored** (2026-11-03): the layout saves the
-  collapsed projects and each item's expanded folders when they change, and a
-  relaunch restores them (`projects.expansion` in the trial).
-- [x] **The window's size and state are restored** (2026-11-03): saved in
-  `layout.json` when they change, and the next launch opens with them
-  (`projects.window-size`). On Wayland only the size and maximized state
-  come back; the compositor chooses the place.
-- [x] **Images open in an image tab** (2026-11-03): PNG, JPEG, GIF, WebP,
-  SVG, BMP, TIFF, ICO and PNM, scaled down to fit, read again when the tab
-  is shown after the file changed (`files.image`). Other binary files still
-  fail with "not UTF-8 text".
-- [ ] **R2.9's link reveal has no trigger.** `Workspace::reveal_path` works
-  and the trial checks it, but terminals have no clickable links yet and a
-  Markdown preview link opens the file without revealing it.
-
-## Ideas for later (owner, 2026-11-04)
-
-Not designed yet. Each needs a design pass before it gets a spec.
-
-- **`scryned`, a rootless daemon.** It keeps sessions alive and does the
-  monitoring; the `scryne` UI does all the presentation. A workspace is the
-  set of projects on one machine or container that a `scryned` manages,
-  reached locally, over SSH, or in a Docker or Podman container; one UI can
-  open several workspaces. A UI connects, subscribes to notifications, and
-  tells `scryned` which files and folders it is looking at. File editing
-  stays local: `scryned` hands the UI a local path and handles whether the
-  file is really local or a downloaded copy. Containers are not a concern
-  yet. Open: how to stream terminal I/O; how to stay snappy; several UIs on
-  one `scryned`. Touches design section 3 (quitting, and the supervisor
-  listed under Not in the MVP) and open question 3 (agents and quitting).
-- **Focus mode** is now part of spec 008, tab management.
-- **Find in files** could use ripgrep's crates (`grep-searcher`,
-  `grep-regex`, and `ignore` for the walk). Nothing in the design plans a
-  text search yet.
-
-## Not to forget
-
-- The resize redraw both trials saw is bash behaviour, not the terminal's.
-- [RepoSwarm](https://github.com/reposwarm) (open source) crawls many
-  repositories into one set of Markdown architecture notes agents can read.
-  Not for Scryne: a separate line of inquiry for understanding the work
-  architecture without cloning every repository; needs a security review of
-  what it exposes first.
-- The VS Code hang on pasting a short clone path is still unexplained; do not
-  treat it as a large-paste problem.
+- Both trials' resize redraw was bash behavior, not a terminal defect.
+- Dependency `block v0.1.6` has a future-incompatibility warning; no action now.
+- The VS Code hang involved a short clone path; its cause is unknown, not an
+  established large-paste problem.
+- [RepoSwarm](https://github.com/reposwarm) is a separate inquiry into generating
+  architecture Markdown across work repositories without cloning them all. It
+  is not a Scryne feature; review what it exposes before using it at work.
