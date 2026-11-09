@@ -6988,6 +6988,7 @@ dependencies = [
  "gdk",
  "gpui-kit",
  "gpui-webview",
+ "gtk",
  "image",
  "indexmap",
  "lb-wry",

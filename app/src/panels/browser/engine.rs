@@ -49,6 +49,9 @@ pub trait PageEngine {
     fn focus_page(&mut self, cx: &mut App);
     /// Hand keyboard focus back to the application window.
     fn release_focus(&mut self, cx: &mut App);
+    /// Run `script` in the page (from Scryne: pages cannot call back).
+    /// Its result, as JSON, goes to `reply` when there is one.
+    fn evaluate(&mut self, script: &str, reply: Option<async_channel::Sender<String>>);
     /// The view that places the page in the panel's layout.
     fn view(&self) -> AnyView;
 }

@@ -3,8 +3,8 @@
 //! binary data never reaches the UTF-8 editor or a text diff.
 //!
 //! HTML opens its saved page in the Browser Preview, and its source and
-//! text diff in the editor. Until their player exists, media open in the
-//! asset panel, with Open in default app.
+//! text diff in the editor. Video and audio play in the Browser Preview;
+//! asked for as a diff, they get the asset panel.
 
 use std::{io::Read as _, path::Path};
 
@@ -65,6 +65,8 @@ pub enum Surface {
     DeletedDiff,
     /// The saved page in the Browser Preview (spec 009 R3.6).
     Web,
+    /// Video or audio in the Browser Preview's player (spec 009 R4.1).
+    Player(Media),
     Image,
     Asset(AssetReason),
 }
@@ -139,6 +141,7 @@ pub fn surface(content: Content, intent: Intent, exists: bool) -> Surface {
         Content::Html if intent == Intent::Open => Surface::Web,
         Content::Text | Content::Html => Surface::Editor { diff: intent == Intent::Diff },
         Content::Image(_) => Surface::Image,
+        Content::Media(media) if intent == Intent::Open => Surface::Player(media),
         Content::Media(media) => Surface::Asset(AssetReason::Media(media)),
         Content::Binary => Surface::Asset(AssetReason::Binary),
     }
@@ -236,6 +239,11 @@ mod tests {
         assert_eq!(surface(Content::Html, Intent::Diff, true), diff);
         for intent in [Intent::Open, Intent::Source, Intent::Diff] {
             assert_eq!(surface(Content::Binary, intent, true), Surface::Asset(AssetReason::Binary), "{intent:?}");
+        }
+        // Media play in the browser; their changes never become a text diff.
+        assert_eq!(surface(Content::Media(Media::Video), Intent::Open, true), Surface::Player(Media::Video));
+        assert_eq!(surface(Content::Media(Media::Audio), Intent::Open, true), Surface::Player(Media::Audio));
+        for intent in [Intent::Source, Intent::Diff] {
             assert_eq!(
                 surface(Content::Media(Media::Video), intent, true),
                 Surface::Asset(AssetReason::Media(Media::Video)),

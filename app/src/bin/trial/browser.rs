@@ -17,8 +17,9 @@ use scryne::{
         browser::{
             LoadState, Notice,
             engine::{self, PageEngine, PageEvent, PageSetup},
-            local,
+            local, player,
         },
+        route::{AssetReason, Media},
         file::FileMode,
     },
     workspace::{MoveTarget, PanelEntity},
@@ -41,6 +42,8 @@ struct PageLog {
     shows: Vec<bool>,
     focused: usize,
     released: usize,
+    /// Every script Scryne ran in the page, in order.
+    scripts: Vec<String>,
     events: Option<async_channel::Sender<PageEvent>>,
 }
 
@@ -91,6 +94,12 @@ impl PageEngine for FakeEngine {
     }
     fn release_focus(&mut self, _: &mut App) {
         self.log.borrow_mut().released += 1;
+    }
+    fn evaluate(&mut self, script: &str, reply: Option<async_channel::Sender<String>>) {
+        self.log.borrow_mut().scripts.push(script.to_string());
+        if let Some(reply) = reply {
+            _ = reply.try_send("null".into());
+        }
     }
     fn view(&self) -> AnyView {
         self.view.clone().into()
@@ -263,6 +272,7 @@ pub fn browser_section(t: &mut Trial) -> anyhow::Result<()> {
     errors_and_links(t, &log, &first, &opened)?;
     restore_and_close(t, &log)?;
     local_pages(t, &log, &dir)?;
+    media(t, &log, &dir)?;
     Ok(())
 }
 
@@ -808,4 +818,207 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
 fn browser_file(t: &mut Trial) -> Option<std::path::PathBuf> {
     let browser = browser(t)?;
     t.app(|_, cx| browser.read(cx).local_file())
+}
+
+/// How many times Scryne paused the page's media, and whether it ever
+/// asked a page to play.
+fn pauses(log: &Log) -> (usize, bool) {
+    let log = log.borrow();
+    (log.scripts.iter().filter(|s| *s == player::PAUSE_SCRIPT).count(), log.scripts.iter().any(|s| s.contains("play(")))
+}
+
+/// Spec 009 Phase 05: video and audio in the Browser Preview's player.
+/// They open there paused (the player page itself is the loader's unit
+/// tests'), pause whenever the page hides and never resume, report media
+/// errors with Retry and Open externally, restore paused and are released
+/// on close or replacement. Decoding is the native probe's.
+fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
+    let project_dir = dir.join("media-project");
+    std::fs::create_dir_all(project_dir.join("clips"))?;
+    std::fs::write(project_dir.join("clips/clip one.mp4"), b"\0\0\0\x18ftypmp42 stand-in")?;
+    std::fs::write(project_dir.join("clips/tone.wav"), b"RIFF\0\0\0\0WAVE stand-in")?;
+    std::fs::write(project_dir.join("page.html"), "<!doctype html><p>page\n")?;
+    let project_dir = project_dir.canonicalize()?;
+    let (video, audio, page) = (project_dir.join("clips/clip one.mp4"), project_dir.join("clips/tone.wav"), project_dir.join("page.html"));
+    let project = t.with_ws(|ws, window, cx| ws.create_project("media", vec![project_dir.clone()], None, window, cx));
+    t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
+    let agent = t.shared.agent_key.clone();
+    t.focus_key(&agent);
+
+    // Open as the Projects panel does: the player, not the asset tab.
+    let (built, loads) = (log.borrow().built, log.borrow().loads.len());
+    let opened = t.with_ws(|ws, window, cx| ws.open_any_file(&video, window, cx));
+    t.settle(200);
+    let in_browser = matches!(opened, Some(PanelEntity::Browser(_)));
+    let Some(browser) = browser(t) else {
+        t.check("browser.media-open", AREA, "A video opens in the Browser Preview", Some(false), json!({"opened": format!("{opened:?}")}));
+        return Ok(());
+    };
+    let read = |t: &mut Trial| t.app(|_, cx| { let b = browser.read(cx); (b.url().map(str::to_string), b.media(), b.local_file(), b.owner()) });
+    let (url, kind, file, owner) = read(t);
+    let player_url = url.as_deref().and_then(local::player_file);
+    let loaded = log.borrow().loads.get(loads).cloned();
+    let video_key = format!("file:{}", video.display());
+    let no_tab = t.panel(&video_key).is_none();
+    let shown_video = shown_now(t, log);
+    let no_source = !t.elements().iter().any(|e| last_id(e).contains("browser-source"));
+    let shot = t.shot("browser-media-video");
+    // Audio replaces it in the same panel and page.
+    t.with_ws(|ws, window, cx| ws.open_any_file(&audio, window, cx));
+    t.settle(150);
+    let (audio_url, audio_kind, ..) = read(t);
+    let replaced = log.borrow().loads.last() == audio_url.as_ref() && audio_url.as_deref().and_then(local::player_file).is_some();
+    let one_page = log.borrow().built <= built + 1 && log.borrow().alive == 1;
+    // Asked for as a diff (changed-only navigation): the asset tab, no text.
+    t.with_ws(|ws, window, cx| ws.open_diff(&video, window, cx));
+    t.settle(150);
+    let diff_asset = match t.panel(&video_key).map(|p| p.entity) {
+        Some(PanelEntity::Asset(p)) => t.app(|_, cx| p.read(cx).reason().clone()) == AssetReason::Media(Media::Video),
+        _ => false,
+    };
+    t.focus_key(&video_key);
+    let play_offered = t.elements().iter().any(|e| last_id(e).contains("asset-play"));
+    let documents = t.app(|_, cx| Documents::global(cx).read(cx).all().filter(|doc| *doc.read(cx).path() == video).count());
+    close_tab(t, &video_key);
+    t.check_shot(
+        "browser.media-open",
+        AREA,
+        "Opening a video (as from Projects) shows its player page in the Browser Preview, owned by its project, with no Source button and no asset or editor tab; opening an audio file replaces it in the same panel and page; asked for as a diff the video gets the asset tab with Play, never a text document",
+        Some(
+            in_browser && no_tab && kind == Some(Media::Video) && file.as_ref() == Some(&video) && owner == Some(project)
+                && player_url.as_ref().is_some_and(|(_, f, m)| *f == video && *m == Media::Video) && loaded == url
+                && shown_video && no_source && audio_kind == Some(Media::Audio) && replaced && one_page && diff_asset && play_offered && documents == 0,
+        ),
+        json!({"opened": format!("{opened:?}"), "url": url, "media": format!("{kind:?}"), "file": file, "owner": owner, "engine_load": loaded,
+               "asset_or_editor_tab": !no_tab, "shown": shown_video, "source_button": !no_source, "audio_url": audio_url,
+               "audio_media": format!("{audio_kind:?}"), "audio_replaced_page": replaced, "one_page": one_page,
+               "diff_is_asset": diff_asset, "play_offered": play_offered, "documents": documents}),
+        shot,
+    );
+
+    // Hiding pauses (collapsed dock, the picker, another project in focus
+    // mode); showing again never plays and never reloads.
+    t.with_ws(|ws, window, cx| ws.open_any_file(&video, window, cx));
+    t.settle(150);
+    t.focus_key(&agent);
+    let shown_before = shown_now(t, log);
+    let (loads, reloads) = (log.borrow().loads.len(), log.borrow().reloads);
+    let (p0, _) = pauses(log);
+    t.set_dock(DockPlacement::Right, false);
+    let collapsed = !shown_now(t, log) && pauses(log).0 == p0 + 1;
+    t.set_dock(DockPlacement::Right, true);
+    let revealed = shown_now(t, log) && pauses(log).0 == p0 + 1;
+    t.with_ws(|ws, window, cx| ws.open_picker(window, cx));
+    let picker = !shown_now(t, log) && pauses(log).0 == p0 + 2;
+    let picker_ws = t.read(|ws, _| ws.picker().clone());
+    t.app(|window, cx| picker_ws.update(cx, |p, cx| p.close(window, cx)));
+    let after_picker = shown_now(t, log);
+    let other = t.with_ws(|ws, window, cx| ws.create_project("media-other", Vec::new(), None, window, cx));
+    let was_on = t.read(|ws, _| ws.focus_state().on);
+    if !was_on {
+        t.with_ws(|ws, _, cx| ws.toggle_focus_mode(cx));
+    }
+    t.with_ws(|ws, _, cx| ws.set_current_project(Some(other), cx));
+    let away = !shown_now(t, log) && pauses(log).0 == p0 + 3;
+    t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
+    let back = shown_now(t, log);
+    if !was_on {
+        t.with_ws(|ws, _, cx| ws.toggle_focus_mode(cx));
+    }
+    t.with_ws(|ws, window, cx| ws.remove_project(other, window, cx));
+    t.settle(60);
+    let (total, played) = pauses(log);
+    let quiet = log.borrow().loads.len() == loads && log.borrow().reloads == reloads;
+    t.check(
+        "browser.media-pause-on-hide",
+        AREA,
+        "With media shown, collapsing the right dock, opening the picker and switching to another project in focus mode each pause it (one pause script per hide); showing it again runs nothing (no play) and reloads nothing",
+        Some(shown_before && collapsed && revealed && picker && after_picker && away && back && total == p0 + 3 && !played && quiet),
+        json!({"shown_before": shown_before, "paused_on_collapse": collapsed, "shown_without_script": revealed, "paused_under_picker": picker,
+               "shown_after_picker": after_picker, "paused_for_other_project": away, "shown_back": back, "pauses": total - p0,
+               "ever_played": played, "loads": log.borrow().loads.len() - loads, "reloads": log.borrow().reloads - reloads}),
+    );
+
+    // A media error from the page's title: the error with Retry and Open
+    // externally, which opens the file but leaves the error showing.
+    let opened_log = dir.join("opened");
+    _ = std::fs::remove_file(&opened_log);
+    let reloads = log.borrow().reloads;
+    send(log, PageEvent::Title(format!("{}4 ", player::ERROR_TITLE)));
+    t.settle(100);
+    let state = t.app(|_, cx| browser.read(cx).state().clone());
+    let title = t.app(|_, cx| browser.read(cx).page_title().map(|t| t.to_string()));
+    let buttons = t.elements().iter().filter(|e| ["browser-retry", "browser-open-failed"].iter().any(|id| last_id(e).contains(id))).count();
+    let shot = t.shot("browser-media-error");
+    t.app(|window, cx| browser.update(cx, |b, cx| b.open_externally(window, cx)));
+    let launched = t.wait_until(Duration::from_secs(3), |_| opened_log.exists()).is_some();
+    let opener_args = opener_log(&opened_log);
+    let still_failed = t.app(|_, cx| matches!(browser.read(cx).state(), LoadState::Failed(_)));
+    t.app(|_, cx| browser.update(cx, |b, cx| b.reload(cx)));
+    let retried = log.borrow().reloads == reloads + 1 && t.app(|_, cx| *browser.read(cx).state() == LoadState::Loading);
+    // The file went missing: the loader's reason, as the error.
+    let src = url.clone().unwrap_or_default().replace("?player", "");
+    send(log, PageEvent::NotLoaded { url: src, message: format!("Missing: {}", video.display()) });
+    send(log, PageEvent::Title(format!("{}2 ", player::ERROR_TITLE)));
+    t.settle(100);
+    let (missing, notice) = t.app(|_, cx| (browser.read(cx).state().clone(), browser.read(cx).notice().cloned()));
+    t.check_shot(
+        "browser.media-errors",
+        AREA,
+        "A media error the page reports (unsupported format) shows as the panel's error naming the file, with Retry and Open externally; Open externally passes the file as one argument and the error stays (not shown as playing); Retry reloads; a missing media file shows the loader's reason as the error, not a dismissable notice",
+        Some(
+            matches!(&state, LoadState::Failed(m) if m.contains("not supported")) && title.as_deref().is_none_or(|t| !t.starts_with(player::ERROR_TITLE))
+                && buttons == 2 && launched && opener_args == format!("1\n{}\n", video.display()) && still_failed && retried
+                && matches!(&missing, LoadState::Failed(m) if m.starts_with("Missing:")) && notice.is_none(),
+        ),
+        json!({"state": format!("{state:?}"), "title": title, "error_buttons": buttons, "opened_externally": launched, "opener_args": opener_args,
+               "still_failed_after_open": still_failed, "retry_reloaded": retried, "missing_state": format!("{missing:?}"), "notice": format!("{notice:?}")}),
+        shot,
+    );
+
+    // The layout keeps the file; restored, it is the player again (paused:
+    // no play is ever asked). Replacing and closing release the page.
+    let json = t.read(|ws, cx| ws.layout_json(cx));
+    let kept = json.contains(&video.display().to_string()) && !json.contains("scryne://");
+    t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
+    t.settle(300);
+    t.focus_key(BROWSER_KEY);
+    t.settle(100);
+    let restored = self::browser(t).map(|b| t.app(|_, cx| (b.read(cx).media(), b.read(cx).local_file(), b.read(cx).url().map(str::to_string))));
+    let restored_ok = restored.as_ref().is_some_and(|(m, f, u)| *m == Some(Media::Video) && f.as_ref() == Some(&video) && u.as_deref().and_then(local::player_file).is_some());
+    t.with_ws(|ws, window, cx| ws.open_any_file(&page, window, cx));
+    t.settle(150);
+    let page_url = self::browser(t).and_then(|b| t.app(|_, cx| b.read(cx).url().map(str::to_string)));
+    let replaced = page_url.is_some() && log.borrow().loads.last() == page_url.as_ref() && self::browser(t).is_some_and(|b| t.app(|_, cx| b.read(cx).media().is_none()));
+    let session = t.terminal_session(&agent)?;
+    t.with_ws(|ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    t.settle(200);
+    let released = log.borrow().alive == 0 && !log.borrow().visible;
+    let alive = t.sess_info(&session).2;
+    let played = pauses(log).1;
+    t.check(
+        "browser.media-restore-close",
+        AREA,
+        "The layout keeps the media file, not this run's URL; reloading it brings back the same file's player (Scryne never asks a page to play); opening a page replaces the player; closing releases the page while sessions keep running",
+        Some(kept && restored_ok && replaced && released && alive && !played),
+        json!({"layout_keeps_file": kept, "restored": format!("{restored:?}"), "page_replaced_player": replaced, "released": released,
+               "agent_alive": alive, "ever_played": played}),
+    );
+
+    if t.panels().iter().all(|p| p.placement != DockPlacement::Right) {
+        let ws = t.ws.clone();
+        t.app(|window, cx| {
+            let area = ws.read(cx).dock_area().clone();
+            area.update(cx, |area, cx| area.remove_dock(DockPlacement::Right, window, cx));
+        });
+    }
+    t.with_ws(|ws, window, cx| ws.remove_project(project, window, cx));
+    t.settle(100);
+    Ok(())
+}
+
+fn close_tab(t: &mut Trial, key: &str) {
+    let key = key.to_string();
+    t.with_ws(|ws, window, cx| ws.close_tabs(vec![key.into()], window, cx));
+    t.settle(100);
 }

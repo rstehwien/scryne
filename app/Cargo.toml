@@ -41,9 +41,16 @@ name = "html-probe"
 path = "src/bin/html_probe.rs"
 required-features = ["previews"]
 
+# Spec 009 Phase 05's native check of video and audio in the Browser
+# Preview (scripts/media-probe.sh).
+[[bin]]
+name = "media-probe"
+path = "src/bin/media_probe.rs"
+required-features = ["previews"]
+
 [features]
 trial = ["gpui-kit/test-support", "dep:image"]
-previews = ["dep:gpui-webview", "dep:wry", "dep:webkit2gtk", "dep:gdk"]
+previews = ["dep:gpui-webview", "dep:wry", "dep:webkit2gtk", "dep:gdk", "dep:gtk"]
 
 [dependencies]
 # GPUI Kit pins its GPUI snapshot (gpui-pre =0.3.10). Do not add gpui, gpui-pre,
@@ -96,6 +103,9 @@ percent-encoding = "=2.3.2"
 webkit2gtk = { version = "=2.0.1", optional = true }
 # X error traps while a closed page is torn down (see panels/browser/native.rs).
 gdk = { version = "=0.18.2", optional = true }
+# GTK started (on X11) before the pages' shared WebKit context is made;
+# already in the tree through gpui-webview and Wry.
+gtk = { version = "=0.18.2", optional = true }
 
 [target."cfg(unix)".dependencies]
 signal-hook = "=0.4.5"

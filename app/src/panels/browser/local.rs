@@ -20,6 +20,8 @@ use std::{
     sync::Mutex,
 };
 
+use super::player;
+use crate::panels::route::{self, Media};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
@@ -82,6 +84,31 @@ pub fn page_url(file: &Path, root: &Path) -> Result<String, String> {
         url.push('/');
     }
     Ok(url)
+}
+
+/// The URL `file` is previewed at under `root`: a media file's player
+/// page (see [`super::player`]), else the file itself.
+pub fn view_url(file: &Path, root: &Path) -> Result<String, String> {
+    let url = page_url(file, root)?;
+    Ok(match route::media_kind(file) {
+        Some(_) => format!("{url}?{}", player::QUERY),
+        None => url,
+    })
+}
+
+/// The root, media file and kind whose player page `url` is.
+pub fn player_file(url: &str) -> Option<(PathBuf, PathBuf, Media)> {
+    if !asks_player(url) {
+        return None;
+    }
+    let (root, file) = page_file(url)?;
+    let media = route::media_kind(&file)?;
+    Some((root, file, media))
+}
+
+/// Whether `url` has the player query.
+fn asks_player(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| url.query() == Some(player::QUERY))
 }
 
 /// Whether `url` is a local page's.
@@ -185,7 +212,12 @@ pub fn serve(url: &str, range: Option<&str>, from: Option<&str>) -> Reply {
         Ok(reply) => reply,
         Err(denied) => {
             let text = escape_html(&denied.message());
-            let body = format!("<!doctype html><meta charset=\"utf-8\"><title>Not loaded</title><p>{text}</p>\n").into_bytes();
+            // A player says why in its title, as it reports media errors.
+            let title = match asks_player(url) && route::media_kind(Path::new(url.split('?').next().unwrap_or_default())).is_some() {
+                true => escape_html(&player::not_served_title(&denied.message())),
+                false => "Not loaded".into(),
+            };
+            let body = format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><p>{text}</p>\n").into_bytes();
             Reply {
                 status: denied.status(),
                 headers: vec![("Content-Type", "text/html; charset=utf-8".into()), ("Cache-Control", "no-store".into())],
@@ -221,12 +253,20 @@ fn read(url: &str, range: Option<&str>, from: Option<&str>) -> Result<Reply, Den
         canonical
     };
     let unreadable = |err: std::io::Error| Denied::Unreadable { path: path.clone(), error: err.to_string() };
+    if asks_player(url)
+        && let Some(media) = route::media_kind(&canonical)
+    {
+        let src = super::stream::media_url(&canonical, &root).map_err(unreadable)?;
+        return Ok(player_page(&src, &canonical, media));
+    }
     let mut file = File::open(&canonical).map_err(unreadable)?;
     let len = file.metadata().map_err(unreadable)?.len();
     let mut headers = vec![("Cache-Control", "no-store".to_string()), ("Accept-Ranges", "bytes".to_string())];
     let (status, start, end) = match range.map(|range| byte_range(range, len)) {
         None => (200, 0, len),
         Some(Some((start, end))) => {
+            // The rest follows in later requests (R4.2).
+            let end = end.min(start + MAX_REPLY);
             headers.push(("Content-Range", format!("bytes {start}-{}/{len}", end - 1)));
             (206, start, end)
         }
@@ -239,9 +279,24 @@ fn read(url: &str, range: Option<&str>, from: Option<&str>) -> Result<Reply, Den
     Ok(Reply { status, headers, body, denied: None })
 }
 
+/// The player page of the media file `file` (canonical), streamed from `src`.
+fn player_page(src: &str, file: &Path, media: Media) -> Reply {
+    let name = file.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+    Reply {
+        status: 200,
+        headers: vec![("Content-Type", "text/html; charset=utf-8".into()), ("Cache-Control", "no-store".into())],
+        body: player::page(src, &name, media).into_bytes(),
+        denied: None,
+    }
+}
+
+/// The most bytes one reply reads into memory for a byte range: a range
+/// asking for more gets this much (R4.2's bounded buffering).
+pub const MAX_REPLY: u64 = 4 << 20;
+
 /// The bytes `[start, end)` a `Range` header asks of a file of `len`
 /// bytes: one `bytes=` range. `None` when it cannot be satisfied.
-fn byte_range(range: &str, len: u64) -> Option<(u64, u64)> {
+pub(super) fn byte_range(range: &str, len: u64) -> Option<(u64, u64)> {
     let spec = range.trim().strip_prefix("bytes=")?;
     let spec = spec.split(',').next()?.trim();
     let (first, last) = spec.split_once('-')?;
@@ -264,7 +319,7 @@ fn byte_range(range: &str, len: u64) -> Option<(u64, u64)> {
 
 /// The `Content-Type` of `path`, by extension. HTML without a declared
 /// charset, and text files, are UTF-8.
-fn content_type(path: &Path, head: &[u8]) -> String {
+pub(super) fn content_type(path: &Path, head: &[u8]) -> String {
     let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
     let mime = match extension.as_str() {
         "html" | "htm" => {
@@ -316,7 +371,8 @@ fn escape_html(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Denied, access_root, byte_range, is_local, page_file, page_url, serve};
+    use super::{Denied, MAX_REPLY, access_root, byte_range, is_local, page_file, page_url, player_file, serve, view_url};
+    use crate::panels::route::Media;
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -471,5 +527,61 @@ mod tests {
         assert_eq!((part.status, part.body.as_slice()), (206, b"color".as_slice()));
         assert!(part.headers.iter().any(|(k, v)| *k == "Content-Range" && v == "bytes 5-9/15"));
         assert_eq!(serve(&url, Some("bytes=99-"), None).status, 416);
+    }
+
+    #[test]
+    fn media_files_get_a_player_page_that_links_the_file() {
+        let (_base, project, site) = site("player");
+        std::fs::write(site.join("clip one.mp4"), b"not really video").unwrap();
+        std::fs::write(site.join("tone.WAV"), b"RIFF").unwrap();
+        let clip = site.join("clip one.mp4");
+        let url = view_url(&clip, &project).unwrap();
+        assert!(is_local(&url) && url.ends_with("/site/clip%20one.mp4?player"), "{url}");
+        assert_eq!(player_file(&url), Some((project.clone(), clip.clone(), Media::Video)));
+        assert_eq!(page_file(&url), Some((project.clone(), clip.clone())), "the page is the media file's");
+        let page = serve(&url, None, None);
+        let html = String::from_utf8_lossy(&page.body);
+        assert_eq!(page.status, 200);
+        assert!(page.headers.iter().any(|(k, v)| *k == "Content-Type" && v.starts_with("text/html")));
+        // The media streams from loopback HTTP (see `stream`), as WebKitGTK
+        // plays no custom-scheme media.
+        let src = html.split("src=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+        assert!(html.contains("<video") && src.starts_with("http://127.0.0.1:") && src.ends_with("/clip%20one.mp4"), "{html}");
+        let audio = view_url(&site.join("tone.WAV"), &project).unwrap();
+        assert_eq!(player_file(&audio).map(|(_, _, kind)| kind), Some(Media::Audio));
+        assert!(String::from_utf8_lossy(&serve(&audio, None, None).body).contains("<audio"));
+        // HTML and other files are themselves; the query alone makes no player.
+        let index = view_url(&site.join("index.html"), &project).unwrap();
+        assert!(index.ends_with("/site/index.html") && player_file(&index).is_none());
+        let css = page_url(&site.join("css/style.css"), &project).unwrap();
+        assert!(player_file(&format!("{css}?player")).is_none());
+        assert_eq!(serve(&format!("{css}?player"), None, None).body, b"body{color:red}");
+        // A deleted media file: its player page is a missing file.
+        std::fs::remove_file(&clip).unwrap();
+        let gone = serve(&url, None, None);
+        // The refusal page reports it as a player would: in its title.
+        let title = String::from_utf8_lossy(&gone.body).split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or_default().to_string();
+        assert_eq!(crate::panels::browser::player::error_message(&title), Some(format!("Missing: {}", clip.display())), "{title}");
+        assert_eq!((gone.status, gone.denied), (404, Some(Denied::Missing(clip))));
+    }
+
+    #[test]
+    fn large_ranges_are_read_a_bounded_part_at_a_time() {
+        let (_base, project, site) = site("large");
+        let len = MAX_REPLY * 2 + 123;
+        let file = std::fs::File::create(site.join("big.mp4")).unwrap();
+        file.set_len(len).unwrap();
+        let url = page_url(&site.join("big.mp4"), &project).unwrap();
+        let open = serve(&url, Some("bytes=0-"), None);
+        assert_eq!(open.status, 206);
+        assert_eq!(open.body.len() as u64, MAX_REPLY);
+        assert!(open.headers.iter().any(|(k, v)| *k == "Content-Range" && *v == format!("bytes 0-{}/{len}", MAX_REPLY - 1)));
+        let tail = serve(&url, Some(&format!("bytes={}-", len - 10)), None);
+        assert_eq!((tail.status, tail.body.len()), (206, 10));
+        let middle = serve(&url, Some(&format!("bytes={}-{}", MAX_REPLY, len - 1)), None);
+        assert_eq!(middle.body.len() as u64, MAX_REPLY);
+        assert!(middle.headers.iter().any(|(k, v)| *k == "Content-Range" && *v == format!("bytes {MAX_REPLY}-{}/{len}", 2 * MAX_REPLY - 1)));
+        // A small range is served whole.
+        assert_eq!(serve(&url, Some("bytes=0-99"), None).body.len(), 100);
     }
 }

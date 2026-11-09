@@ -114,6 +114,32 @@ linked HTML, WebGL, an unreachable CDN, a web page denied the local files,
 layout restore and close. `PROBE_EXTRA=a.html:b.html` also opens real pages,
 read only, and reports them.
 
+Opening a video or audio file plays it in the Browser Preview: a generated
+player page with one `<video>` or `<audio>` and the engine's controls,
+opened, reloaded and restored paused. Hiding the panel (an overlay, a
+collapsed dock, another project in focus mode) pauses it, and showing it
+again leaves it paused. A file that cannot be played (a codec the engine
+lacks, a damaged or missing file) shows the reason with Retry and Open
+externally. WebKitGTK plays only http(s) media, so the player streams the
+file from a loopback server inside Scryne (127.0.0.1, one random token per
+file opened, the access root checked on every request, byte ranges read
+from disk a chunk at a time). Asked for as a diff, media get the asset tab,
+with Play. To check it in a real window (playback is muted):
+
+```bash
+scripts/media-probe.sh [SCRATCH_DIR]
+```
+
+It writes the decoding fixtures, a copy with unknown codecs and a 90-second
+1080p video (about 330 MB) into a scratch project and prints a `PASS`/`FAIL`
+line per check: each fixture opens paused with controls, plays, seeks and
+pauses; corrupt and unknown-codec files report errors; the large file plays
+and seeks without growing Scryne's memory; a terminal echoes while it plays;
+hiding pauses and revealing does not resume; reload and restore are paused;
+deleted and replaced files report; repeated opening adds no processes.
+All pages share one WebKit context, so one `WebKitNetworkProcess` stays for
+the session after the first preview; each closed page's own web process ends.
+
 ## Run it
 
 ```bash
@@ -406,7 +432,7 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 | `src/panels/terminal/` | Terminal panel and GPUI element: rendering, keys, mouse, selection, palette, box drawing. |
 | `src/documents.rs` | Document store: one buffer per path, byte-exact save, disk polling and conflicts. |
 | `src/panels/route.rs`, `src/workspace/routing.rs`, `src/panels/asset.rs`, `src/external.rs` | File routing (which surface opens a file), the asset tab, Open in default app. |
-| `src/panels/browser/`, `src/workspace/browser.rs` | Browser Preview: panel, navigation rules (`policy.rs`), engine adapter (`engine.rs`, `native.rs`), saved local pages (`local.rs`). |
+| `src/panels/browser/`, `src/workspace/browser.rs` | Browser Preview: panel, navigation rules (`policy.rs`), engine adapter (`engine.rs`, `native.rs`), saved local pages (`local.rs`), the media player page (`player.rs`) and its loopback stream (`stream.rs`). |
 | `src/panels/file.rs`, `src/panels/file/` | File panel with Source (GPUI Kit `Editor`), Preview (`TextView` Markdown) and Diff (`git diff` + `Diff`) modes. |
 | `src/panels/explorer/` | Lazy explorer on `uniform_list`, `notify` watcher, `git status` marks. |
 | `src/workspace/` | Window chrome, dock layout, open-or-focus, attention badges, layout persistence, tab overflow menu. |

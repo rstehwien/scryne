@@ -32,13 +32,18 @@ impl Workspace {
                 Err(err) => asset(path, unreadable(&err), cx),
             },
             Surface::Asset(reason) => asset(path, reason, cx),
+            // Callers that play media check [`Self::opens_page`] first.
+            Surface::Player(media) => asset(path, AssetReason::Media(media), cx),
         }
     }
 
-    /// Whether opening `path` (absolute) with `intent` shows its saved page
-    /// in the Browser Preview (spec 009 R2.2).
+    /// Whether opening `path` (absolute) with `intent` shows it in the
+    /// Browser Preview (spec 009 R2.2): an HTML page's saved page, or a
+    /// video or audio file's player.
     pub(super) fn opens_page(path: &Path, intent: Intent) -> bool {
-        intent == Intent::Open && route::is_html(path) && route::route(path, intent) == Surface::Web
+        intent == Intent::Open
+            && (route::is_html(path) || route::media_kind(path).is_some())
+            && matches!(route::route(path, intent), Surface::Web | Surface::Player(_))
     }
 
     /// Retry in an asset panel (spec 009 R2.3): route `path` again and put

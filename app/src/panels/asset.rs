@@ -1,8 +1,8 @@
 //! Asset panel: a file Scryne shows no contents of (spec 009 R2.2–R2.3,
-//! R4.3) — binary data such as a `.blend` file, media until it has a
-//! player, a file that is missing or cannot be read. It names the file and
-//! why, and offers Open in default app, Copy path and, where the file may
-//! come back, Retry. It shares the `file:` key with [`super::FilePanel`],
+//! R4.3) — binary data such as a `.blend` file, video or audio asked for
+//! as a diff, a file that is missing or cannot be read. It names the file
+//! and why, and offers Open in default app, Copy path, Play for media and,
+//! where the file may come back, Retry. It shares the `file:` key with [`super::FilePanel`],
 //! so the workspace, picker and layout treat it as one more file tab.
 
 use std::path::PathBuf;
@@ -146,6 +146,14 @@ impl AssetPanel {
         });
     }
 
+    /// Play a video or audio file in the Browser Preview (spec 009 R4.1).
+    pub fn play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        window.defer(cx, move |window, cx| {
+            workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_page_or_say(&path, window, cx)));
+        });
+    }
+
     /// Retry found the file still unavailable, now for `reason`.
     pub fn still_unavailable(&mut self, reason: AssetReason, cx: &mut Context<Self>) {
         self.reason = reason;
@@ -160,8 +168,8 @@ impl AssetPanel {
     fn message(&self) -> SharedString {
         match &self.reason {
             AssetReason::Binary => "Scryne has no viewer for this kind of file.".into(),
-            AssetReason::Media(Media::Video) => "A video file. Open it in its default app to play it.".into(),
-            AssetReason::Media(Media::Audio) => "An audio file. Open it in its default app to play it.".into(),
+            AssetReason::Media(Media::Video) => "A video file. Play shows it in the Browser Preview.".into(),
+            AssetReason::Media(Media::Audio) => "An audio file. Play shows it in the Browser Preview.".into(),
             AssetReason::Missing => "This file is not on disk: it may have been moved or deleted.".into(),
             AssetReason::Unreadable(err) => format!("Cannot read this file: {err}").into(),
         }
@@ -308,6 +316,15 @@ impl Render for AssetPanel {
                         h_flex()
                             .gap_2()
                             .pt_1()
+                            .when(matches!(self.reason, AssetReason::Media(_)), |this| {
+                                this.child(
+                                    Button::new("asset-play")
+                                        .small()
+                                        .primary()
+                                        .label("Play")
+                                        .on_click(cx.listener(|this, _, window, cx| this.play(window, cx))),
+                                )
+                            })
                             .when(!missing, |this| {
                                 this.child(
                                     Button::new("open-externally")

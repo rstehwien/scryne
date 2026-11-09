@@ -23,7 +23,7 @@ use crate::{
     panels::{
         ASSET_PANEL, AssetPanel, BROWSER_PANEL, BrowserPanel, EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL,
         InboxPanel, TERMINAL_PANEL, TerminalPanel,
-        route::{self, Intent, Surface},
+        route::{self, AssetReason, Intent, Surface},
     },
     sessions::{Sessions, ShellSpec},
 };
@@ -169,6 +169,8 @@ pub(super) fn register_panels(cx: &mut App) {
         let intent = if diff { Intent::Diff } else { Intent::Open };
         let restored = match path.as_deref().map(|path| route::route(path, intent)) {
             Some(Surface::Asset(reason)) => AssetPanel::restore(&info, reason, cx).map(panel_handle),
+            // A media tab stays one; Play shows it in the Browser Preview.
+            Some(Surface::Player(media)) => AssetPanel::restore(&info, AssetReason::Media(media), cx).map(panel_handle),
             Some(Surface::Image) => ImagePanel::restore(&info, window, cx).map(panel_handle),
             Some(_) => {
                 let mut info = info.clone();

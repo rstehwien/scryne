@@ -46,10 +46,11 @@ impl Workspace {
     }
 
     /// Show the saved HTML file `path` in the Browser Preview (R3.6), with
-    /// the files it links to from its access root (R3.4), for the project
-    /// holding it, and focus the page. A page already showing that file is
-    /// only focused, not reloaded (R2.1).
-    pub fn preview_html(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<Entity<BrowserPanel>, String> {
+    /// the files it links to from its access root (R3.4), or a video or
+    /// audio file in its player (R4.1), for the project holding it, and
+    /// focus the page. A page already showing that file is only focused,
+    /// not reloaded (R2.1).
+    pub fn preview_local(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<Entity<BrowserPanel>, String> {
         let path = self.absolute(path, cx);
         if !path.is_file() {
             return Err(format!("{} is not a file.", path.display()));
@@ -61,7 +62,7 @@ impl Workspace {
             return Ok(browser);
         }
         let root = local::access_root(&path, &self.folders(cx));
-        let url = local::page_url(&path, &root)?;
+        let url = local::view_url(&path, &root)?;
         let owner = self.page_owner(&path, window, cx);
         let browser = self.show_browser(window, cx);
         browser.update(cx, |browser, cx| browser.navigate(url, owner, window, cx));
@@ -69,9 +70,9 @@ impl Workspace {
         Ok(browser)
     }
 
-    /// [`Self::preview_html`], saying why it could not.
+    /// [`Self::preview_local`], saying why it could not.
     pub fn open_page_or_say(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Option<PanelEntity> {
-        match self.preview_html(path, window, cx) {
+        match self.preview_local(path, window, cx) {
             Ok(browser) => Some(PanelEntity::Browser(browser)),
             Err(err) => {
                 window.push_notification(format!("Cannot preview {}: {err}", path.display()), cx);

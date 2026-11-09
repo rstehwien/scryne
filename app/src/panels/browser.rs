@@ -8,6 +8,11 @@
 //! source, says when that source has unsaved edits, and reloads when the
 //! source is saved in Scryne (R3.11).
 //!
+//! A local video or audio file plays in a generated [`player`] page
+//! (R4.1): it opens, reloads and restores paused, pauses whenever the page
+//! hides and never resumes on its own (R4.5), and its media errors show
+//! as the panel's error with Retry and Open externally (R2.3, R4.2).
+//!
 //! The page itself is a native view drawn over the window, which GPUI
 //! cannot clip or draw over. The workspace decides every frame whether it
 //! may be on screen ([`BrowserPanel::present`]); the panel only builds the
@@ -18,7 +23,9 @@ pub mod engine;
 pub mod local;
 #[cfg(feature = "previews")]
 mod native;
+pub mod player;
 pub mod policy;
+pub mod stream;
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
@@ -38,6 +45,7 @@ use self::{
 };
 use super::{
     BROWSER_KEY, BROWSER_PANEL, PanelKind, ScrynePanel,
+    route::Media,
     tab::{self, TabFlags},
 };
 use crate::{
@@ -164,7 +172,7 @@ impl BrowserPanel {
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let path = |key: &str| info.get(key).and_then(|path| path.as_str()).map(PathBuf::from);
         let url = match (path("file"), path("root")) {
-            (Some(file), Some(root)) => local::page_url(&file, &root).ok(),
+            (Some(file), Some(root)) => local::view_url(&file, &root).ok(),
             _ => info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok()),
         };
         let owner = info.get("owner").and_then(serde_json::Value::as_u64);
@@ -178,6 +186,11 @@ impl BrowserPanel {
     /// The local file shown, if the page is one (see [`local`]).
     pub fn local_file(&self) -> Option<PathBuf> {
         self.url.as_deref().and_then(local::page_file).map(|(_, file)| file)
+    }
+
+    /// The kind of media the page plays, when it is a player page.
+    pub fn media(&self) -> Option<Media> {
+        self.url.as_deref().and_then(local::player_file).map(|(_, _, media)| media)
     }
 
     /// Whether the local page shown has unsaved edits in Scryne, so the
@@ -264,6 +277,14 @@ impl BrowserPanel {
         cx.notify();
     }
 
+    /// Run `script` in the page, if there is one; its JSON result goes to
+    /// `reply`. Scryne to the page only: the page cannot call back (R3.5).
+    pub fn evaluate(&mut self, script: &str, reply: Option<async_channel::Sender<String>>) -> bool {
+        let Some(engine) = self.engine.as_mut() else { return false };
+        engine.evaluate(script, reply);
+        true
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if let Some(engine) = self.engine.as_mut() {
             engine.back();
@@ -346,6 +367,10 @@ impl BrowserPanel {
         if let Some(engine) = self.engine.as_mut()
             && engine.visible(cx) != native
         {
+            // Hidden media stops; shown again it stays paused (R4.5).
+            if !native {
+                engine.evaluate(player::PAUSE_SCRIPT, None);
+            }
             engine.set_visible(native, cx);
             // Drawn again, so the page is placed where the panel is now.
             cx.notify();
@@ -465,7 +490,16 @@ impl BrowserPanel {
                 self.state = LoadState::Failed(message);
                 self.show_url(url, window, cx);
             }
+            // A player page's media error (R4.2), never shown as playing.
+            PageEvent::Title(title) if self.media().is_some() && player::error_message(&title).is_some() => {
+                if !matches!(self.state, LoadState::Failed(_)) {
+                    self.state = LoadState::Failed(player::error_message(&title).unwrap_or_default());
+                }
+            }
             PageEvent::Title(title) => self.title = (!title.trim().is_empty()).then(|| title.into()),
+            // A player's page or media not served (missing, moved out of
+            // its folder): nothing plays, so it is the page's error.
+            PageEvent::NotLoaded { message, .. } if self.media().is_some() => self.state = LoadState::Failed(message),
             PageEvent::Navigation(url) => {
                 self.notice = Some(match policy::navigation(&url) {
                     Navigation::External => Notice::External(url),
@@ -545,7 +579,14 @@ impl BrowserPanel {
                 .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
             (None, LoadState::Loading) => row.child(line(format!("Loading {}…", self.shown_url()), theme.muted_foreground)),
             (None, LoadState::Failed(err)) => row
-                .child(line(format!("Could not load {}: {err}", self.shown_url()), theme.danger))
+                .child(line(
+                    // The address bar has the path; the reason must fit.
+                    match (self.media(), self.local_file()) {
+                        (Some(_), Some(file)) => format!("Cannot play {}: {err}", file.file_name().unwrap_or_default().to_string_lossy()),
+                        _ => format!("Could not load {}: {err}", self.shown_url()),
+                    },
+                    theme.danger,
+                ))
                 .child(button("browser-retry", "Retry").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
                 .child(button("browser-open-failed", "Open externally").on_click(cx.listener(|this, _, window, cx| this.open_externally(window, cx)))),
             (None, LoadState::Loaded | LoadState::Blank) => return None,
@@ -627,6 +668,8 @@ impl BrowserPanel {
 /// source, Show changes and Open in default app.
 fn menu_items(url: Option<String>) -> impl Fn(gpui_kit::component::menu::PopupMenu, &mut Window, &mut App) -> gpui_kit::component::menu::PopupMenu + 'static {
     move |menu, _, _| match (url.as_deref().and_then(local::page_file), url.clone()) {
+        // A player: the media file has no source.
+        (Some((_, file)), Some(url)) if local::player_file(&url).is_some() => menu.item(super::asset::open_externally_item(file)),
         (Some((_, file)), _) => {
             let (source, diff) = (file.clone(), file.clone());
             menu.item(PopupMenuItem::new("Show source").on_click(move |_, window, cx| {
@@ -739,7 +782,8 @@ impl Render for BrowserPanel {
         }
         let has_page = self.engine.is_some();
         let has_url = self.url.is_some();
-        let local = self.local_file().is_some();
+        // A page with a source: local, and not a player.
+        let local = self.local_file().is_some() && self.media().is_none();
         let icon_button = |id: &'static str, icon: IconName, tip: &'static str| {
             Button::new(id).icon(icon).xsmall().ghost().tab_stop(false).tooltip(tip)
         };

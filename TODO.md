@@ -15,8 +15,8 @@ explains the priorities below. Reorganized and research checked 2026-11-08.
 Current cycle: [009-previews](specs/009-previews-spec.md), web/media previews,
 X11/XWayland startup, project-launch fixes and terminal usability improvements. Its
 [clarification answers](specs/009-previews-questions-01.md) are folded and its
-[seven-phase plan](specs/009-previews-plan.md) is ready for review. No phase is
-implemented. Next
+[seven-phase plan](specs/009-previews-plan.md) has Phases 01–05 implemented
+on Ubuntu; macOS checks are pending. Next
 architectural work is the
 [UI/daemon separation](docs/daemon-architecture.md), with its implementation
 spec written against the tree when that cycle begins. Daily use still selects
@@ -138,6 +138,17 @@ evidence that every format or platform already works.
   vendored `gpui-pre` repin (spec 009 Phase 01): it decoded MP4/MKV but has no
   controls, cannot open audio-only files, and panics (debug) or draws skewed
   (release) on padded frame rows. Dropped for browser media (2026-11-09).
+- [ ] **Media inside local HTML pages.** WebKitGTK plays only http(s) and
+  blob media, so a saved page's own `<video src="clip.mp4">` (served under
+  `scryne://`) does not play on Linux; opened directly, media play through
+  the player's loopback stream (spec 009 Phase 05). Decide whether page media
+  should use that stream too.
+- [ ] **Release WebKit render buffers on close.** Each closed Browser Preview
+  leaves one dmabuf and one WebKit shared-memory descriptor in Scryne
+  (Wry tears down its X11 window before the GTK window on it), and the one
+  shared `WebKitNetworkProcess` stays for the session (spec 009 Phase 05).
+  Fix upstream or in the teardown order; destroying the GTK window first
+  fails a GTK assertion.
 - [ ] **Define one file routing/capability contract.** Use extension/MIME and
   supported capabilities to select editor, viewer and Git diff when appropriate.
   Reuse an already-open document; keep source and rendered surfaces associated

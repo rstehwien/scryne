@@ -1,7 +1,7 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-Phases 01–04 are complete on Ubuntu. The answered questions remain in
+Phases 01–05 are complete on Ubuntu. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
 
@@ -304,18 +304,18 @@ bounded resources and no hidden playback (R1.3–1.4, R2, R3.10, R4.1–4.2, R4.
 
 ### Tasks
 
-- [ ] Add failing lifecycle tests for paused open/restore/reload, pause on
+- [x] Add failing lifecycle tests for paused open/restore/reload, pause on
   panel hide (overlay, collapse, project switch), reveal without resume, stop
   on replace/close, and decode-failure surfacing.
-- [ ] Route the R2.2 media extensions to the browser panel through the Phase 04
+- [x] Route the R2.2 media extensions to the browser panel through the Phase 04
   loader: a generated player page with one `<video>` or `<audio>`, `controls`,
   no `autoplay`, `preload="metadata"`, aspect-preserving video.
-- [ ] Pause from Scryne by script evaluation whenever the panel hides; never
+- [x] Pause from Scryne by script evaluation whenever the panel hides; never
   resume on reveal. Report media errors (title report or evaluated query, not
   IPC) as the error surface with Retry and Open externally.
-- [ ] Handle file deletion/replacement and macOS's unsupported `.mkv`/`.flv`/`.ogv`
+- [x] Handle file deletion/replacement and macOS's unsupported `.mkv`/`.flv`/`.ogv`
   through that surface; release the file on close or replacement.
-- [ ] Exercise the three fixtures, corrupt/unsupported media, a large asset,
+- [x] Exercise the three fixtures, corrupt/unsupported media, a large asset,
   repeated open/close, hidden/project-switched playback and restored state.
   Record memory/resource behavior and native results; run shared verification.
 
@@ -345,7 +345,27 @@ From Phase 04: serve the player page and media through `panels/browser/local.rs`
 
 ### Evidence
 
-Not run.
+Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`media-probe`,
+loopback media in WKWebView, the `.mkv` failure path).
+
+- Design: a generated player page (`player.rs`) at the file's `scryne:`
+  URL. WebKitGTK plays no custom-scheme media, so media stream from a
+  loopback server (`stream.rs`: per-file random token, root rechecked,
+  chunked ranges). Errors arrive as titles; hiding evaluates a pause.
+  Linux pages share one WebKit context: per-page network processes leaked.
+- Red/green: 9 unit tests and four `browser.media-*` trial checks failed first.
+- Shared verification: builds ok; 325 tests (baseline 316); clippy `trial`
+  and `trial,previews`: the 12 baseline warnings; trial 173/176, both runs
+  identical; only the 3 declared failures.
+- Native (`media-probe`, muted): 13/13. MP4, MKV, WAV open paused, play,
+  seek, pause; corrupt and unknown codecs show Retry/Open externally. A
+  320 MB 1080p file: peak RSS +0 MB, no media descriptors held; `cat`
+  echoes in 6 ms meanwhile. Every hide pauses; reveal, reload, restore stay
+  paused; deletion and replacement report. Repeated opening: no growth;
+  each panel close leaves 2 WebKit buffer descriptors (TODO).
+  `browser-probe` 14/14, `html-probe` 13/13. Screenshots show the video,
+  audio bar and error row.
+- Pending owner: sound, clicking controls, Play in a Diff asset tab.
 
 ## Phase 06 — Project launch and terminal usability
 
