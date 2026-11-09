@@ -93,6 +93,27 @@ another project's focus, returns without reloading, does not follow `mailto:`
 or `file:` links, reports a refused connection, is released on close, and
 the app quits cleanly with a page open.
 
+Opening an `.html` file shows its saved page in the Browser Preview (Source,
+or the file panel's Preview button, moves between page and source). The page
+and what it links to are served under `scryne://` from its access root: the
+outermost project folder holding it, else its own folder. Files outside that
+root, symlinks included, and web pages asking for local files are refused and
+reported. Saving the source in Scryne reloads the page; other changes wait for
+Reload. To check it in a real window:
+
+```bash
+scripts/html-probe.sh [SCRATCH_DIR]
+```
+
+It copies `fixtures/previews/site` into a scratch project (with a symlink out
+of it), serves `fixtures/previews/web` locally and prints a `PASS`/`FAIL`
+line per check: linked CSS, scripts, an ES module, images and JSON load; the
+escape and a missing file are refused and reported; Reload rereads linked
+files; the unsaved-source notice, save refresh and external-write behavior;
+linked HTML, WebGL, an unreachable CDN, a web page denied the local files,
+layout restore and close. `PROBE_EXTRA=a.html:b.html` also opens real pages,
+read only, and reports them.
+
 ## Run it
 
 ```bash
@@ -385,6 +406,7 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 | `src/panels/terminal/` | Terminal panel and GPUI element: rendering, keys, mouse, selection, palette, box drawing. |
 | `src/documents.rs` | Document store: one buffer per path, byte-exact save, disk polling and conflicts. |
 | `src/panels/route.rs`, `src/workspace/routing.rs`, `src/panels/asset.rs`, `src/external.rs` | File routing (which surface opens a file), the asset tab, Open in default app. |
+| `src/panels/browser/`, `src/workspace/browser.rs` | Browser Preview: panel, navigation rules (`policy.rs`), engine adapter (`engine.rs`, `native.rs`), saved local pages (`local.rs`). |
 | `src/panels/file.rs`, `src/panels/file/` | File panel with Source (GPUI Kit `Editor`), Preview (`TextView` Markdown) and Diff (`git diff` + `Diff`) modes. |
 | `src/panels/explorer/` | Lazy explorer on `uniform_list`, `notify` watcher, `git status` marks. |
 | `src/workspace/` | Window chrome, dock layout, open-or-focus, attention badges, layout persistence, tab overflow menu. |

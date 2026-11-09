@@ -15,12 +15,14 @@ use crate::panels::{
 
 impl Workspace {
     /// A new panel for `path` (absolute) asked for with `intent`. A file
-    /// panel starts in its usual mode; callers switch it to Diff.
+    /// panel starts in its usual mode; callers switch it to Diff. A page
+    /// for the browser ([`Surface::Web`]) gets its source here: callers
+    /// that open pages check [`Self::opens_page`] first.
     pub(super) fn file_panel(&self, path: PathBuf, intent: Intent, window: &mut Window, cx: &mut App) -> PanelEntity {
         let diff = intent == Intent::Diff;
         let asset = |path: PathBuf, reason: AssetReason, cx: &mut App| PanelEntity::Asset(AssetPanel::open(path, reason, diff, cx));
         match route::route(&path, intent) {
-            Surface::Editor { .. } => match FilePanel::open(path.clone(), window, cx) {
+            Surface::Editor { .. } | Surface::Web => match FilePanel::open(path.clone(), window, cx) {
                 Ok(panel) => PanelEntity::File(panel),
                 Err(err) => asset(path, unreadable(&err), cx),
             },
@@ -33,9 +35,16 @@ impl Workspace {
         }
     }
 
+    /// Whether opening `path` (absolute) with `intent` shows its saved page
+    /// in the Browser Preview (spec 009 R2.2).
+    pub(super) fn opens_page(path: &Path, intent: Intent) -> bool {
+        intent == Intent::Open && route::is_html(path) && route::route(path, intent) == Surface::Web
+    }
+
     /// Retry in an asset panel (spec 009 R2.3): route `path` again and put
     /// the new panel in its asset tab's place, keeping the tab's flags; if it is
-    /// still unavailable, the asset panel says so.
+    /// still unavailable, the asset panel says so. A page that is there now
+    /// opens in the Browser Preview instead, and the asset tab closes.
     pub fn reroute_file(&mut self, path: &Path, diff: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((info, old)) = self.panels(cx).into_iter().find_map(|info| match &info.entity {
             PanelEntity::Asset(old) if old.read(cx).path() == path => Some((info.clone(), old.clone())),
@@ -43,6 +52,11 @@ impl Workspace {
         }) else {
             return;
         };
+        if !diff && Self::opens_page(path, Intent::Open) {
+            self.remove_tabs(std::slice::from_ref(&info.key), window, cx);
+            self.open_page_or_say(path, window, cx);
+            return;
+        }
         let intent = if diff { Intent::Diff } else { Intent::Open };
         let panel = self.file_panel(path.to_path_buf(), intent, window, cx);
         if let PanelEntity::Asset(new) = &panel {

@@ -1,19 +1,26 @@
 //! The platform web engine behind [`super::engine::PageEngine`]:
 //! `gpui-webview` (WebKitGTK on Linux, WKWebView on macOS).
 //!
-//! Pages get no IPC handler and no custom protocol, so nothing in a page
-//! can reach Scryne (spec 009 R3.5): Wry still defines `window.ipc`, and
-//! a post to it goes nowhere. (Wry's Linux IPC handler would also abort the
-//! process on a `file://` page.) Navigation, new windows and
-//! downloads go through [`super::policy`] and come back as events.
+//! Pages get no IPC handler, so nothing in a page can reach Scryne (spec
+//! 009 R3.5): Wry still defines `window.ipc`, and a post to it goes
+//! nowhere. (Wry's Linux IPC handler would also abort the process on a
+//! `file://` page.) The one custom protocol is [`local`]'s, which only
+//! reads files under a root Scryne opened, off the UI thread, and refuses
+//! web pages. Navigation, new windows and downloads go through
+//! [`super::policy`] and come back as events.
 
-use std::time::Duration;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::*;
 use gpui_webview::{WebView, WebViewHandle};
 
 use super::{
     engine::{PageEngine, PageEvent, PageSetup},
+    local,
     policy::{self, Navigation},
 };
 
@@ -21,7 +28,52 @@ struct Native {
     view: Entity<WebView>,
     /// The same page, for calls that need no `App`. Taken when dropped.
     page: Option<WebViewHandle>,
+    local: LocalLoads,
     cx: AsyncApp,
+}
+
+/// Which local pages a navigation may reach, and which requests get local
+/// files: a web page reaches none (R3.5). A local page may go to another,
+/// and Scryne itself may go to one (an opened file, Back, Forward).
+#[derive(Clone, Default)]
+struct LocalLoads {
+    /// A local page Scryne itself loads next.
+    pending: Rc<RefCell<Option<String>>>,
+    /// The next local navigation is Scryne's Back or Forward.
+    history: Rc<Cell<bool>>,
+    /// Where the main frame is.
+    current: Rc<RefCell<Option<String>>>,
+    /// The local page the last allowed navigation goes to, before the main
+    /// frame is there.
+    approved: Rc<RefCell<Option<String>>>,
+}
+
+/// `url` without its fragment.
+fn page(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+impl LocalLoads {
+    /// Whether a navigation to the local page `url` is followed.
+    fn allows(&self, url: &str) -> bool {
+        let ours = self.pending.borrow_mut().take_if(|pending| pending == url).is_some() || self.history.replace(false);
+        let allowed = ours || policy::may_open_local(self.current.borrow().as_deref());
+        if allowed {
+            *self.approved.borrow_mut() = Some(page(url).to_string());
+        }
+        allowed
+    }
+
+    /// Whether a request for the local file `url` is served: while a local
+    /// page is shown, or for the page a navigation was allowed to.
+    fn serves(&self, url: &str) -> bool {
+        policy::may_open_local(self.current.borrow().as_deref()) || self.approved.borrow().as_deref() == Some(page(url))
+    }
+
+    fn started(&self, url: &str) {
+        self.history.set(false);
+        *self.current.borrow_mut() = Some(url.to_string());
+    }
 }
 
 impl Native {
@@ -39,12 +91,44 @@ pub(super) fn build(setup: PageSetup, window: &mut Window, cx: &mut App) -> Resu
     };
     let (navigation, new_window, load, title, download) =
         (sender(&events), sender(&events), sender(&events), sender(&events), sender(&events));
+    let loads = LocalLoads::default();
+    let (allowed, started, serves) = (loads.clone(), loads.clone(), loads.clone());
+    let files = events.clone();
+    let executor = cx.background_executor().clone();
+    // The first page loads once the rules below are in place.
     let builder = wry::WebViewBuilder::new()
-        .with_url(&url)
         .with_autoplay(false)
+        .with_asynchronous_custom_protocol(local::SCHEME.into(), move |_, request, responder| {
+            let header = |name: wry::http::header::HeaderName| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+            let url = request.uri().to_string();
+            let range = header(wry::http::header::RANGE);
+            // WebKit names no origin for some loads (an image): a web page
+            // in the main frame gets no local file at all.
+            let from = match serves.serves(&url) {
+                true => header(wry::http::header::ORIGIN).or_else(|| header(wry::http::header::REFERER)),
+                false => Some(serves.current.borrow().clone().unwrap_or_else(|| "about:blank".into())),
+            };
+            let files = files.clone();
+            executor
+                .spawn(async move {
+                    let reply = local::serve(&url, range.as_deref(), from.as_deref());
+                    if let Some(denied) = &reply.denied {
+                        _ = files.try_send(PageEvent::NotLoaded { url: url.clone(), message: denied.message() });
+                    }
+                    let mut response = wry::http::Response::builder().status(reply.status);
+                    for (name, value) in reply.headers {
+                        response = response.header(name, value);
+                    }
+                    match response.body(reply.body) {
+                        Ok(response) => responder.respond(response),
+                        Err(err) => responder.respond(wry::http::Response::builder().status(500).body(err.to_string().into_bytes()).unwrap_or_default()),
+                    }
+                })
+                .detach();
+        })
         .with_navigation_handler(move |url| match policy::navigation(&url) {
-            Navigation::Allow => true,
-            Navigation::External | Navigation::Block => {
+            Navigation::Allow if !local::is_local(&url) || allowed.allows(&url) => true,
+            Navigation::Allow | Navigation::External | Navigation::Block => {
                 navigation(PageEvent::Navigation(url));
                 false
             }
@@ -55,7 +139,10 @@ pub(super) fn build(setup: PageSetup, window: &mut Window, cx: &mut App) -> Resu
         })
         .with_on_page_load_handler(move |event, url| {
             load(match event {
-                wry::PageLoadEvent::Started => PageEvent::Started(url),
+                wry::PageLoadEvent::Started => {
+                    started.started(&url);
+                    PageEvent::Started(url)
+                }
                 wry::PageLoadEvent::Finished => PageEvent::Finished(url),
             })
         })
@@ -71,7 +158,9 @@ pub(super) fn build(setup: PageSetup, window: &mut Window, cx: &mut App) -> Resu
     drop(events);
     page.set_visible(false).map_err(|err| format!("Cannot hide the new page: {err}"))?;
     let handle = page.handle();
-    Ok(Box::new(Native { view: cx.new(|_| page), page: Some(handle), cx: cx.to_async() }))
+    let mut native = Native { view: cx.new(|_| page), page: Some(handle), local: loads, cx: cx.to_async() };
+    native.load(&url);
+    Ok(Box::new(native))
 }
 
 /// WebKitGTK's `load-failed`, which Wry does not report. Cancelled loads
@@ -92,18 +181,33 @@ fn report_load_failures(page: &WebView, events: async_channel::Sender<PageEvent>
 
 impl PageEngine for Native {
     fn load(&mut self, url: &str) {
+        if local::is_local(url) {
+            *self.local.pending.borrow_mut() = Some(url.to_string());
+        }
         _ = self.page().load_url(url);
     }
 
+    /// Without the cache, so a page's linked files are read again (R3.11).
     fn reload(&mut self) {
-        _ = self.page().reload();
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix as _;
+            self.page().webview().reload_bypass_cache();
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            _ = self.page().reload();
+        }
     }
 
     fn back(&mut self) {
+        self.local.history.set(true);
         _ = self.page().evaluate_script("history.back();");
     }
 
     fn forward(&mut self) {
+        self.local.history.set(true);
         _ = self.page().evaluate_script("history.forward();");
     }
 

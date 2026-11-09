@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- A web page (served over http by html-probe.sh) given a local page's
+     URL in ?u=: it must not read, show or reach that file. It reports in
+     document.title: `web fetch=… img=… nav=…`. -->
+<html><head><meta charset="utf-8"><title>web loading</title></head>
+<body><p>Web page trying a local file.</p>
+<script>
+  const u = new URLSearchParams(location.search).get('u');
+  const out = {};
+  const done = () => {
+    if (Object.keys(out).length < 2) return;
+    document.title = 'web fetch=' + out.fetch + ' img=' + out.img;
+    // Last: try to navigate there; the preview must stay on this page.
+    setTimeout(() => { location.href = u; }, 200);
+  };
+  fetch(u).then((r) => r.text()).then((t) => { out.fetch = t.length ? 'READ' : 'empty'; done(); })
+    .catch(() => { out.fetch = 'blocked'; done(); });
+  const img = new Image();
+  img.onload = () => { out.img = 'LOADED'; done(); };
+  img.onerror = () => { out.img = 'blocked'; done(); };
+  img.src = u.replace(/[^/]*$/, 'img/dot.png');
+</script></body></html>

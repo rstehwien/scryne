@@ -538,8 +538,30 @@ impl FilePanel {
         cx.notify();
     }
 
+    /// An HTML page's Preview (spec 009 R2.1): its saved page in the
+    /// Browser Preview, beside this source.
+    pub fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.is_none() || !super::route::is_html(&self.path) {
+            return;
+        }
+        let path = self.path.clone();
+        window.defer(cx, move |window, cx| {
+            crate::workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_page_or_say(&path, window, cx)));
+        });
+    }
+
+    /// Preview (the shortcut): Markdown's mode, or an HTML page in the
+    /// browser.
+    fn on_show_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.preview.is_some() {
+            true => self.set_mode(FileMode::Preview, window, cx),
+            false => self.show_page(window, cx),
+        }
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let page = doc_is_page(self);
         let doc = self.document.as_ref().map(|doc| doc.read(cx));
         let markdown = self.preview.is_some();
         let mut modes = if doc.is_some() { vec![FileMode::Source] } else { Vec::new() };
@@ -616,6 +638,17 @@ impl FilePanel {
                         .label("Save")
                         .tooltip(format!("Save ({})", platform::shortcut_label("S")))
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                )
+            })
+            .when(page, |this| {
+                this.child(
+                    Button::new("file-show-page")
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::Globe)
+                        .label("Preview")
+                        .tooltip(format!("Preview the saved page ({})", platform::shortcut_label("2")))
+                        .on_click(cx.listener(|this, _, window, cx| this.show_page(window, cx))),
                 )
             })
             // A lone "Source" switch is noise; show the switcher only with a choice.
@@ -877,6 +910,11 @@ impl FilePanel {
     }
 }
 
+/// Whether the panel holds an HTML page's editable source.
+fn doc_is_page(panel: &FilePanel) -> bool {
+    panel.document.is_some() && super::route::is_html(&panel.path)
+}
+
 fn diff_mode(side_by_side: bool) -> DiffMode {
     if side_by_side { DiffMode::Split } else { DiffMode::Unified }
 }
@@ -1036,7 +1074,7 @@ impl Render for FilePanel {
             .size_full()
             .bg(cx.theme().background)
             .on_action(cx.listener(|this, _: &ShowSource, window, cx| this.set_mode(FileMode::Source, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.set_mode(FileMode::Preview, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.on_show_preview(window, cx)))
             .on_action(cx.listener(|this, _: &ShowDiff, window, cx| this.set_mode(FileMode::Diff, window, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.step(false, window, cx)))

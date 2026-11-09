@@ -71,6 +71,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<PanelEntity> {
         let path = self.absolute(path, cx);
+        if !diff && Self::opens_page(&path, Intent::Open) {
+            return self.open_page_or_say(&path, window, cx);
+        }
         let open = self.panels(cx).into_iter().find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
         let panel = match open {
             Some(info) => {

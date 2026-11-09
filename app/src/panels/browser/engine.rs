@@ -28,12 +28,16 @@ pub enum PageEvent {
     NewWindow(String),
     /// The page started a download, which the preview does not save.
     Download(String),
+    /// A local page, or a file it links to, was not served: why (see
+    /// [`super::local::Denied`]).
+    NotLoaded { url: String, message: String },
 }
 
 /// One page in one native view.
 pub trait PageEngine {
-    /// Load `url`, an http or https address.
+    /// Load `url`: an http or https address, or a local page's.
     fn load(&mut self, url: &str);
+    /// Load the page again, rereading what it links to (no stale cache).
     fn reload(&mut self);
     fn back(&mut self);
     fn forward(&mut self);

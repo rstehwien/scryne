@@ -1,0 +1,8 @@
+<!doctype html>
+<!-- A CDN that cannot be reached (the .invalid domain never resolves). -->
+<html><head><meta charset="utf-8"><title>cdn loading</title>
+<script src="https://cdn.example.invalid/lib.js" onerror="window.CDN_FAILED = true"></script>
+<link rel="stylesheet" href="https://fonts.example.invalid/font.css"></head>
+<body><p>The page still runs without its CDN.</p>
+<script>window.addEventListener('load', () => { document.title = 'cdn=' + (window.CDN_FAILED ? 'unavailable' : 'loaded') + ' page=ok'; });</script>
+</body></html>

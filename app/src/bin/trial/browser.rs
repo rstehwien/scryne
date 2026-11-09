@@ -1,5 +1,5 @@
-//! Spec 009 R3 (Phase 03): the Browser Preview in the right dock, with a
-//! stand-in engine. The stand-in records what Scryne asks of the page
+//! Spec 009 R3 (Phases 03–04): the Browser Preview in the right dock, with
+//! a stand-in engine, for web addresses and saved local HTML. The stand-in records what Scryne asks of the page
 //! (loads, shows, hides, focus) and lets a check send the page's own
 //! events (a failed load, a link to another application, a new window).
 //! Whether the platform engine really draws, hides and takes keys is the
@@ -10,12 +10,16 @@ use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
 use gpui_kit::*;
 use scryne::{
+    actions::OpenFile,
+    documents::Documents,
     panels::{
         BROWSER_KEY, BrowserPanel,
         browser::{
             LoadState, Notice,
             engine::{self, PageEngine, PageEvent, PageSetup},
+            local,
         },
+        file::FileMode,
     },
     workspace::{MoveTarget, PanelEntity},
 };
@@ -258,6 +262,7 @@ pub fn browser_section(t: &mut Trial) -> anyhow::Result<()> {
     keys(t, &log, &first)?;
     errors_and_links(t, &log, &first, &opened)?;
     restore_and_close(t, &log)?;
+    local_pages(t, &log, &dir)?;
     Ok(())
 }
 
@@ -602,4 +607,205 @@ fn fake_opener(dir: &Path, log: &Path) -> anyhow::Result<std::path::PathBuf> {
     std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}.tmp' && mv '{}.tmp' '{}'\n", log.display(), log.display(), log.display()))?;
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
     Ok(program)
+}
+
+/// Spec 009 Phase 04: saved HTML in the browser. A page opens from its
+/// file under its project folder's root; its source opens beside it as
+/// one document; unsaved edits show the saved-file notice; saving reloads,
+/// an external write does not; changed-only Diff stays a text diff; a
+/// Markdown link routes through the same opener; the layout keeps the file.
+fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
+    let project_dir = dir.join("html-project");
+    let site = project_dir.join("site");
+    std::fs::create_dir_all(site.join("pages"))?;
+    std::fs::write(site.join("index.html"), "<!doctype html><meta charset=utf-8><title>t</title><link rel=stylesheet href=style.css><p>rev 1\n")?;
+    std::fs::write(site.join("style.css"), "p{color:red}\n")?;
+    std::fs::write(site.join("pages/linked.html"), "<!doctype html><p>linked\n")?;
+    std::fs::write(site.join("notes.md"), "# Notes\n\n[the page](pages/linked.html)\n")?;
+    let project_dir = project_dir.canonicalize()?;
+    let index = project_dir.join("site/index.html");
+    let linked = project_dir.join("site/pages/linked.html");
+    let project = t.with_ws(|ws, window, cx| ws.create_project("html-pages", vec![project_dir.clone()], None, window, cx));
+    t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
+    let agent = t.shared.agent_key.clone();
+    t.focus_key(&agent);
+
+    // Open as the Projects panel does: the browser, not the editor.
+    let (built, loads) = (log.borrow().built, log.borrow().loads.len());
+    let opened = t.with_ws(|ws, window, cx| ws.open_any_file(&index, window, cx));
+    t.settle(200);
+    let browser_opened = matches!(opened, Some(PanelEntity::Browser(_)));
+    let Some(browser) = browser(t) else {
+        t.check("browser.html-open", AREA, "An .html file opens in the Browser Preview", Some(false), json!({"opened": format!("{opened:?}")}));
+        return Ok(());
+    };
+    let (url, file, owner, address) =
+        t.app(|_, cx| { let b = browser.read(cx); (b.url().map(str::to_string), b.local_file(), b.owner(), b.address().read(cx).value().to_string()) });
+    let root = url.as_deref().and_then(local::page_file).map(|(root, _)| root);
+    let loaded = log.borrow().loads.get(loads).cloned();
+    let no_editor = t.panel(&format!("file:{}", index.display())).is_none();
+    let shot = t.shot("browser-html-open");
+    t.check_shot(
+        "browser.html-open",
+        AREA,
+        "Opening an .html file (as from Projects) shows its saved page in the Browser Preview, not the editor: a local scryne: URL under its project folder (the access root, not the file's own folder), owned by that project, with the file path in the address bar",
+        Some(
+            browser_opened && no_editor && url.as_deref().is_some_and(local::is_local) && file.as_ref() == Some(&index)
+                && root.as_ref() == Some(&project_dir) && owner == Some(project) && address == index.display().to_string()
+                && loaded == url && log.borrow().built <= built + 1,
+        ),
+        json!({"opened": format!("{opened:?}"), "url": url, "file": file, "root": root, "owner": owner, "project": project,
+               "address": address, "engine_load": loaded, "editor_tab": !no_editor}),
+        shot,
+    );
+
+    // Source in the center, one document; Preview and opening again only
+    // focus; changed-only Diff stays a text diff; a Markdown link routes
+    // through the opener.
+    let (loads, reloads) = (log.borrow().loads.len(), log.borrow().reloads);
+    let source = t.with_ws(|ws, window, cx| ws.open_source(&index, window, cx));
+    t.settle(150);
+    let source_key = format!("file:{}", index.display());
+    let source_center = t.panel(&source_key).is_some_and(|p| p.placement == DockPlacement::Center);
+    let again = t.with_ws(|ws, window, cx| ws.open_source(&index, window, cx));
+    let same_source = again.as_ref().map(|p| p.entity_id()) == source.as_ref().map(|p| p.entity_id());
+    let documents = t.app(|_, cx| Documents::global(cx).read(cx).all().filter(|doc| *doc.read(cx).path() == index).count());
+    if let Some(source) = &source {
+        t.app(|window, cx| source.update(cx, |s, cx| s.show_page(window, cx)));
+    }
+    t.settle(150);
+    let preview_focus = t.focused_key();
+    t.with_ws(|ws, window, cx| ws.open_any_file(&index, window, cx));
+    t.settle(100);
+    let no_reload = log.borrow().loads.len() == loads && log.borrow().reloads == reloads;
+    t.with_ws(|ws, window, cx| ws.open_diff(&index, window, cx));
+    t.settle(150);
+    let diff = source.as_ref().map(|s| t.h.cx.read_entity(s, |s, _| s.mode())) == Some(FileMode::Diff)
+        || t.panel(&source_key).is_some_and(|p| matches!(p.entity, PanelEntity::File(_)));
+    let url_kept = t.app(|_, cx| browser.read(cx).local_file()) == Some(index.clone());
+    let notes = project_dir.join("site/notes.md");
+    t.app(|window, cx| window.dispatch_action(Box::new(OpenFile { path: linked.clone(), diff: false, preview: false }), cx));
+    t.settle(150);
+    let link_routed = t.app(|_, cx| browser.read(cx).local_file()) == Some(linked.clone());
+    let md_tabs = t.panels().iter().filter(|p| p.key.as_ref() == format!("file:{}", linked.display())).count();
+    t.check(
+        "browser.html-source",
+        AREA,
+        "Source opens the page's editable source in Main (once: asking again focuses it), one document; Preview from the source and opening the file again focus the browser without reloading; changed-only Diff opens the text diff, not the browser; a link to linked HTML (as a Markdown preview's click dispatches) opens it in the browser through the same router",
+        Some(source_center && same_source && documents == 1 && preview_focus.as_deref() == Some(BROWSER_KEY) && no_reload && diff && url_kept && link_routed && md_tabs == 0),
+        json!({"source_in_main": source_center, "same_source_panel": same_source, "documents": documents, "focus_after_preview": preview_focus,
+               "no_reload": no_reload, "diff_is_text": diff, "page_kept_through_diff": url_kept, "markdown_link_in_browser": link_routed,
+               "linked_editor_tabs": md_tabs, "notes": notes}),
+    );
+
+    // Unsaved edits: the notice, no reload. Saving reloads; an external
+    // write does not; Reload does.
+    t.with_ws(|ws, window, cx| ws.open_any_file(&index, window, cx));
+    t.settle(150);
+    let (loads, reloads) = (log.borrow().loads.len(), log.borrow().reloads);
+    let document = t.app(|_, cx| Documents::global(cx).read(cx).get(&index));
+    if let Some(doc) = &document {
+        let editor = t.app(|_, cx| doc.read(cx).editor().clone());
+        let text = t.app(|_, cx| doc.read(cx).text(cx)).replace("rev 1", "rev 2");
+        t.app(|window, cx| editor.update(cx, |e, cx| e.replace_all(text, window, cx)));
+    }
+    t.settle(150);
+    let notice = t.app(|_, cx| browser.read(cx).previewing_saved(cx));
+    let notice_drawn = t.elements().iter().any(|e| last_id(e).contains("browser-saved-source"));
+    let shot = t.shot("browser-html-unsaved");
+    let quiet = log.borrow().reloads == reloads && log.borrow().loads.len() == loads;
+    if let Some(doc) = &document {
+        t.app(|_, cx| doc.update(cx, |d, cx| d.save(cx)))?;
+    }
+    t.settle(150);
+    let saved_reload = log.borrow().reloads == reloads + 1;
+    let cleared = !t.app(|_, cx| browser.read(cx).previewing_saved(cx));
+    std::fs::write(&index, "<!doctype html><p>rev 3 from outside\n")?;
+    let followed = {
+        let doc = document.clone();
+        t.wait_until(Duration::from_secs(4), move |t| doc.as_ref().is_some_and(|d| t.app(|_, cx| d.read(cx).text(cx).contains("rev 3"))))
+            .is_some()
+    };
+    t.settle(300);
+    let external_quiet = log.borrow().reloads == reloads + 1;
+    t.app(|_, cx| browser.update(cx, |b, cx| b.reload(cx)));
+    let explicit = log.borrow().reloads == reloads + 2;
+    t.check_shot(
+        "browser.html-saved",
+        AREA,
+        "With unsaved edits in its source the page shows 'Previewing saved file' and does not reload; saving the source in Scryne reloads it once and clears the notice; an external write reaches the clean buffer but not the page; Reload reloads",
+        Some(notice && notice_drawn && quiet && saved_reload && cleared && followed && external_quiet && explicit),
+        json!({"notice": notice, "notice_drawn": notice_drawn, "no_reload_while_dirty": quiet, "reload_on_save": saved_reload, "notice_cleared": cleared,
+               "buffer_followed_disk": followed, "no_reload_on_external_write": external_quiet, "explicit_reload": explicit}),
+        shot,
+    );
+
+    // A file the page links to was not served: reported, counted.
+    let page = t.app(|_, cx| browser.read(cx).url().map(str::to_string)).unwrap_or_default();
+    send(log, PageEvent::NotLoaded { url: page.clone(), message: "Not loaded: /x is outside the preview's folder /p".into() });
+    send(log, PageEvent::NotLoaded { url: page.clone(), message: "Missing: /p/gone.png".into() });
+    t.settle(100);
+    let reported = t.app(|_, cx| browser.read(cx).notice().cloned());
+    let shot = t.shot("browser-html-not-loaded");
+
+    // The layout keeps the file and its root, not this run's URL.
+    let json = t.read(|ws, cx| ws.layout_json(cx));
+    let kept = json.contains(&index.display().to_string()) && !json.contains("scryne://");
+    t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
+    t.settle(300);
+    t.focus_key(BROWSER_KEY);
+    t.settle(100);
+    let restored = browser_file(t);
+    t.check_shot(
+        "browser.html-restore",
+        AREA,
+        "A linked file that was not served is reported in the panel (the first reason, and how many more); the layout saves the page's file and access root rather than its run-specific URL, and reloading the layout shows the same file again",
+        Some(
+            matches!(&reported, Some(Notice::NotLoaded { message, more: 1 }) if message.contains("outside the preview's folder"))
+                && kept && restored.as_ref() == Some(&index),
+        ),
+        json!({"notice": format!("{reported:?}"), "layout_keeps_file": kept, "restored_file": restored}),
+        shot,
+    );
+
+    // A missing page: the asset tab; Retry once it exists opens the browser.
+    let later = project_dir.join("site/later.html");
+    t.focus_key(&agent);
+    t.with_ws(|ws, window, cx| ws.open_any_file(&later, window, cx));
+    t.settle(100);
+    let later_key = format!("file:{}", later.display());
+    let asset = matches!(t.panel(&later_key).map(|p| p.entity), Some(PanelEntity::Asset(_)));
+    std::fs::write(&later, "<!doctype html><p>later\n")?;
+    if let Some(PanelEntity::Asset(panel)) = t.panel(&later_key).map(|p| p.entity) {
+        t.app(|window, cx| panel.update(cx, |p, cx| p.retry(window, cx)));
+        t.settle(200);
+    }
+    let retried = browser_file(t) == Some(later.clone()) && t.panel(&later_key).is_none();
+    t.check(
+        "browser.html-missing-retry",
+        AREA,
+        "A missing .html file opens the asset tab with Retry; once the file exists, Retry closes that tab and shows the page in the browser",
+        Some(asset && retried),
+        json!({"asset_tab": asset, "retry_shows_page": retried}),
+    );
+
+    // Leave things as later sections expect: no browser, no right dock, no
+    // extra project or tabs.
+    t.with_ws(|ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into(), source_key.clone().into()], window, cx));
+    t.settle(200);
+    if t.panels().iter().all(|p| p.placement != DockPlacement::Right) {
+        let ws = t.ws.clone();
+        t.app(|window, cx| {
+            let area = ws.read(cx).dock_area().clone();
+            area.update(cx, |area, cx| area.remove_dock(DockPlacement::Right, window, cx));
+        });
+    }
+    t.with_ws(|ws, window, cx| ws.remove_project(project, window, cx));
+    t.settle(100);
+    Ok(())
+}
+
+fn browser_file(t: &mut Trial) -> Option<std::path::PathBuf> {
+    let browser = browser(t)?;
+    t.app(|_, cx| browser.read(cx).local_file())
 }

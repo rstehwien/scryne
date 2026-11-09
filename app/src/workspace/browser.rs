@@ -1,14 +1,21 @@
 //! The workspace side of the Browser Preview (spec 009 R3): opening an
-//! address in the one browser, keeping it in the right dock, and deciding
-//! every frame whether its native page may be on screen.
+//! address or a saved HTML file in the one browser, keeping it in the
+//! right dock, and deciding every frame whether its native page may be on
+//! screen.
+
+use std::path::Path;
 
 use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
 use gpui_kit::*;
 
 use super::{MoveTarget, PanelEntity, PanelInfo, Workspace, projects::{ProjectId, Projects}};
 use crate::panels::{
-    BROWSER_KEY, BrowserPanel,
-    browser::policy::{self, Visibility},
+    BROWSER_KEY, BrowserPanel, FilePanel,
+    browser::{
+        local,
+        policy::{self, Visibility},
+    },
+    route::Intent,
 };
 
 /// The width a new right dock gets for the browser, as a share of the window.
@@ -36,6 +43,76 @@ impl Workspace {
         browser.update(cx, |browser, cx| browser.navigate(url, owner, window, cx));
         browser.read(cx).page_focus().clone().focus(window, cx);
         Ok(browser)
+    }
+
+    /// Show the saved HTML file `path` in the Browser Preview (R3.6), with
+    /// the files it links to from its access root (R3.4), for the project
+    /// holding it, and focus the page. A page already showing that file is
+    /// only focused, not reloaded (R2.1).
+    pub fn preview_html(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<Entity<BrowserPanel>, String> {
+        let path = self.absolute(path, cx);
+        if !path.is_file() {
+            return Err(format!("{} is not a file.", path.display()));
+        }
+        if let Some(browser) = self.browser(cx)
+            && browser.read(cx).local_file().as_ref() == Some(&path)
+        {
+            self.focus_key(BROWSER_KEY, window, cx);
+            return Ok(browser);
+        }
+        let root = local::access_root(&path, &self.folders(cx));
+        let url = local::page_url(&path, &root)?;
+        let owner = self.page_owner(&path, window, cx);
+        let browser = self.show_browser(window, cx);
+        browser.update(cx, |browser, cx| browser.navigate(url, owner, window, cx));
+        browser.read(cx).page_focus().clone().focus(window, cx);
+        Ok(browser)
+    }
+
+    /// [`Self::preview_html`], saying why it could not.
+    pub fn open_page_or_say(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Option<PanelEntity> {
+        match self.preview_html(path, window, cx) {
+            Ok(browser) => Some(PanelEntity::Browser(browser)),
+            Err(err) => {
+                window.push_notification(format!("Cannot preview {}: {err}", path.display()), cx);
+                None
+            }
+        }
+    }
+
+    /// The project a local page belongs to: the current one if it holds
+    /// the file, else the first that does, else the current one.
+    fn page_owner(&self, path: &Path, window: &Window, cx: &App) -> Option<ProjectId> {
+        let projects = self.projects.read(cx);
+        let current = self.focus.current.filter(|id| projects.get(*id).is_some());
+        let holds = |id: &ProjectId| projects.get(*id).is_some_and(|project| project.items.iter().any(|item| path.starts_with(item)));
+        current
+            .filter(holds)
+            .or_else(|| projects.first_holding(path))
+            .or(current)
+            .or_else(|| self.session_target(window, cx).project)
+    }
+
+    /// The editable source of `path` (an HTML page's Source, R2.1) in the
+    /// center: the file panel already showing it, or a new one. One
+    /// document either way.
+    pub fn open_source(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<FilePanel>> {
+        let path = self.absolute(path, cx);
+        let open = self.panels(cx).into_iter().find_map(|info| match &info.entity {
+            PanelEntity::File(panel) if *panel.read(cx).path() == path => Some((info.key.clone(), panel.clone())),
+            _ => None,
+        });
+        if let Some((key, panel)) = open {
+            self.focus_key(&key, window, cx);
+            return Some(panel);
+        }
+        let panel = self.file_panel(path, Intent::Source, window, cx);
+        let target = self.center_target_group(window, cx);
+        self.place(panel.clone(), DockPlacement::Center, target, window, cx);
+        match panel {
+            PanelEntity::File(panel) => Some(panel),
+            _ => None,
+        }
     }
 
     /// Show and focus the Browser Preview, opening an empty one in the

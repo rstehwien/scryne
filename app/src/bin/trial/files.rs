@@ -280,16 +280,17 @@ fn routing(t: &mut Trial) -> anyhow::Result<()> {
         _ => None,
     };
     let media_no_document = !has_document(t, &video);
-    let page = t.with_ws(|ws, window, cx| ws.open_any_file(&html, window, cx));
+    // HTML's Source (its page opens in the browser: browser.html-*).
+    let page = t.with_ws(|ws, window, cx| ws.open_source(&html, window, cx));
     t.settle(100);
     let html_source = match &page {
-        Some(PanelEntity::File(p)) => t.h.cx.read_entity(p, |p, _| p.mode() == FileMode::Source && p.document().is_some()),
+        Some(p) => t.h.cx.read_entity(p, |p, _| p.mode() == FileMode::Source && p.document().is_some()),
         _ => false,
     };
     t.check(
         "files.route-media-html",
         AREA,
-        "An .mp4 asked for in Diff opens in the asset panel as video, with no text document; an .html file opens its editable source",
+        "An .mp4 asked for in Diff opens in the asset panel as video, with no text document; an .html file's Source opens its editable source",
         Some(media_reason == Some(AssetReason::Media(Media::Video)) && media_no_document && html_source),
         json!({"media_reason": format!("{media_reason:?}"), "media_no_document": media_no_document, "html_source": html_source}),
     );

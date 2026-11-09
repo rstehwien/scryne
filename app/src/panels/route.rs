@@ -2,9 +2,9 @@
 //! that decides between the editor, the image panel and the asset panel, so
 //! binary data never reaches the UTF-8 editor or a text diff.
 //!
-//! HTML and media have descriptors of their own: until their viewers exist
-//! HTML opens in the editor and media in the asset panel, with Open in
-//! default app.
+//! HTML opens its saved page in the Browser Preview, and its source and
+//! text diff in the editor. Until their player exists, media open in the
+//! asset panel, with Open in default app.
 
 use std::{io::Read as _, path::Path};
 
@@ -63,6 +63,8 @@ pub enum Surface {
     Editor { diff: bool },
     /// The Diff-only file panel of a deleted text file.
     DeletedDiff,
+    /// The saved page in the Browser Preview (spec 009 R3.6).
+    Web,
     Image,
     Asset(AssetReason),
 }
@@ -134,7 +136,7 @@ pub fn surface(content: Content, intent: Intent, exists: bool) -> Surface {
         };
     }
     match content {
-        // A web preview replaces the editor for Intent::Open once it exists.
+        Content::Html if intent == Intent::Open => Surface::Web,
         Content::Text | Content::Html => Surface::Editor { diff: intent == Intent::Diff },
         Content::Image(_) => Surface::Image,
         Content::Media(media) => Surface::Asset(AssetReason::Media(media)),
@@ -227,7 +229,9 @@ mod tests {
         assert_eq!(surface(Content::Text, Intent::Diff, true), diff);
         assert_eq!(surface(Content::Image(ImageFormat::Png), Intent::Open, true), Surface::Image);
         assert_eq!(surface(Content::Image(ImageFormat::Png), Intent::Diff, true), Surface::Image);
-        // HTML keeps its editable source and text diff.
+        // HTML opens its saved page in the browser, keeping its editable
+        // source and text diff.
+        assert_eq!(surface(Content::Html, Intent::Open, true), Surface::Web);
         assert_eq!(surface(Content::Html, Intent::Source, true), editor);
         assert_eq!(surface(Content::Html, Intent::Diff, true), diff);
         for intent in [Intent::Open, Intent::Source, Intent::Diff] {

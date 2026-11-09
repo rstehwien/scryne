@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Spec 009 Phase 04's multi-file page, served from its saved file by the
+     Browser Preview. It reports what loaded in document.title, which
+     html-probe reads: `site rev=1 css=ok img=ok svg=ok js=ok module=ok
+     json=ok marker=v1 escape=blocked missing=404 cdn=…`. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="rev" content="1">
+<title>site loading</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="js/marker.js"></script>
+<script src="js/app.js"></script>
+<script type="module" src="js/module.js"></script>
+</head>
+<body>
+<h1>Multi-file mockup</h1>
+<p>Saved revision <span id="rev"></span>; asset marker <span id="marker"></span>.</p>
+<p><img id="png" src="img/dot.png" alt="PNG" width="48" height="48">
+   <img id="svg" src="img/logo.svg" alt="SVG" width="96" height="48"></p>
+<p><a id="linked" href="pages/linked.html">A linked page</a> ·
+   <a href="webgl.html">WebGL</a> · <a href="three.html">three.js from a CDN</a> ·
+   <a href="self-contained.html">Self-contained mockup</a></p>
+<ul id="results"></ul>
+</body>
+</html>

@@ -1,7 +1,7 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-Phases 01–02 are complete on Ubuntu. The answered questions remain in
+Phases 01–04 are complete on Ubuntu. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
 
@@ -235,19 +235,19 @@ source/diff actions (R2.1–2.3, R3.3–3.6, R3.9, R3.11–3.12).
 
 ### Tasks
 
-- [ ] Add failing tests for project-root selection, relative URL resolution,
+- [x] Add failing tests for project-root selection, relative URL resolution,
   percent encoding, canonical/symlink escapes, missing assets and allowed schemes.
-- [ ] Implement a scoped local resource loader through the browser adapter,
+- [x] Implement a scoped local resource loader through the browser adapter,
   choosing a custom protocol or loopback endpoint supported by Phase 01's engine.
   Preserve MIME types/origin behavior; restrict access to the selected root and
   keep page requests separate from application capabilities.
-- [ ] Activate `.html`/`.htm` routing; associate right-dock preview with one
+- [x] Activate `.html`/`.htm` routing; associate right-dock preview with one
   center `Document`. Add Source/Preview actions, applicable text diff and the
   dirty-source saved-file notice, without implicit saves.
-- [ ] Refresh on explicit Reload and successful main-HTML save; invalidate linked
+- [x] Refresh on explicit Reload and successful main-HTML save; invalidate linked
   resource caches. External changes wait for Reload; unsaved linked buffers stay
   out of previews. Retain Markdown image/link behavior through the common router.
-- [ ] Add self-contained, multi-file and WebGL fixtures; exercise offline/CDN
+- [x] Add self-contained, multi-file and WebGL fixtures; exercise offline/CDN
   failures and linked HTML. Use the owner's local mockups as extra manual samples,
   not portable test dependencies. Run shared verification and native checks.
 
@@ -272,14 +272,30 @@ Neither implementation may disable page content policies to make a sample pass.
 
 `app/src/documents.rs:562` emits `DocumentEvent::Saved`; external reload uses a separate event, enabling the required refresh distinction.
 
-From Phase 03: `policy::navigation` blocks `file:` and `native.rs` registers
-no custom protocol, so the scoped loader adds one there and an allow rule in
-`policy.rs`. HTML can reuse `Workspace::show_browser` and
-`BrowserPanel::navigate`; the panel already saves its address and owner.
-
 ### Evidence
 
-Not run.
+Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`scripts/html-probe.sh`).
+
+- Design: `panels/browser/local.rs` serves `scryne://TOKEN/path` from disk
+  (`no-store`, MIME types, byte ranges); TOKEN is a random per-run name of the
+  access root. Canonical paths stay inside it; web pages and web origins get
+  nothing; refusals reach the panel's notice. `native.rs` serves off the UI
+  thread; only local pages and Scryne's own loads, Back and Forward reach
+  local pages. No IPC, CORS or CSP changes. The layout keeps file and root.
+- Red/green: route and policy tests failed first; loader tests were written
+  with the loader and fail when its symlink or web-origin guard is removed.
+- Shared verification: builds ok; 316 tests (baseline 309); clippy `trial`
+  and `trial,previews`: the 12 baseline warnings; trial 169/172, both runs
+  identical, twice; only the 3 declared failures. New: `browser.html-open`, `.html-source`,
+  `.html-saved`, `.html-restore`, `.html-missing-retry`.
+- Native (`html-probe`, scratch state): 13/13, final three runs: linked CSS,
+  scripts, ES module, images, JSON; symlink escape and missing file refused
+  and reported; Reload rereads a changed script; dirty notice, save refresh,
+  external write waits; linked HTML, WebGL, offline CDN; a web page cannot
+  read or reach local pages; restore; close. three.js from its CDN and both
+  owner mockups (read only) render in screenshots. `browser-probe` 14/14.
+- Pending owner: WebGL/three.js pointer interaction, clicking Source,
+  Preview and menu items, appearance.
 
 ## Phase 05 — Media in the browser panel
 
@@ -321,6 +337,11 @@ Background playback, custom controls, media editing, remote streaming.
 Pausing relies on script evaluation reaching the page before or as it hides.
 Codec availability and resource release need platform evidence; a decode
 failure must not be disguised as success through Open externally.
+
+### Notes
+
+From Phase 04: serve the player page and media through `panels/browser/local.rs`
+(byte ranges exist, not yet exercised by media); `PageEvent::NotLoaded` reports missing files.
 
 ### Evidence
 

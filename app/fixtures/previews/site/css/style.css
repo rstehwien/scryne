@@ -1,0 +1,4 @@
+/* Linked stylesheet: the page checks the body color it sets. */
+body { background: rgb(24, 52, 96); color: #f2f4f8; font: 16px sans-serif; margin: 24px; }
+a { color: #9fd0ff; }
+li { font-family: monospace; }

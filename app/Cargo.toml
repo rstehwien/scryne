@@ -35,6 +35,12 @@ name = "browser-probe"
 path = "src/bin/browser_probe.rs"
 required-features = ["previews"]
 
+# Spec 009 Phase 04's native check of saved HTML pages (scratch state only).
+[[bin]]
+name = "html-probe"
+path = "src/bin/html_probe.rs"
+required-features = ["previews"]
+
 [features]
 trial = ["gpui-kit/test-support", "dep:image"]
 previews = ["dep:gpui-webview", "dep:wry", "dep:webkit2gtk", "dep:gdk"]
@@ -82,6 +88,8 @@ gpui-webview = { version = "=0.8.1", optional = true }
 wry = { package = "lb-wry", version = "=0.53.3", optional = true }
 # Address bar and page navigation rules (spec 009 R3).
 url = "2"
+# Local page URLs (spec 009 R3.4); already in the tree through `url`.
+percent-encoding = "=2.3.2"
 
 # WebKitGTK's own signals, for load failures Wry does not report.
 [target.'cfg(target_os = "linux")'.dependencies]

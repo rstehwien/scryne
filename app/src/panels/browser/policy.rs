@@ -95,10 +95,18 @@ pub enum Navigation {
 pub fn navigation(url: &str) -> Navigation {
     let Ok(url) = Url::parse(url) else { return Navigation::Block };
     match url.scheme() {
-        "http" | "https" | "about" | "data" | "blob" => Navigation::Allow,
+        // A local page: only local pages reach it (see [`may_open_local`]).
+        "http" | "https" | "about" | "data" | "blob" | super::local::SCHEME => Navigation::Allow,
         "file" | "javascript" => Navigation::Block,
         _ => Navigation::External,
     }
+}
+
+/// Whether the page at `from` may follow a link to a local page: only a
+/// local page may, so a web page never reaches local files (R3.5).
+/// Scryne's own loads are not links and do not ask.
+pub fn may_open_local(from: Option<&str>) -> bool {
+    from.is_some_and(super::local::is_local)
 }
 
 /// What a page's request for a new window does (R3.5).
@@ -154,7 +162,7 @@ pub fn overlay_context<'a>(contexts: impl IntoIterator<Item = &'a str>) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use super::{Navigation, NewWindow, Visibility, navigation, new_window, normalize_url, overlay_context, owner_shows, typed_url};
+    use super::{Navigation, NewWindow, Visibility, may_open_local, navigation, new_window, normalize_url, overlay_context, owner_shows, typed_url};
 
     #[test]
     fn web_addresses_normalize_and_bare_hosts_get_a_scheme() {
@@ -210,6 +218,17 @@ mod tests {
         for url in ["file:///etc/passwd", "javascript:alert(1)", "not a url"] {
             assert_eq!(navigation(url), Navigation::Block, "{url}");
         }
+    }
+
+    #[test]
+    fn only_local_pages_follow_links_to_local_pages() {
+        assert_eq!(navigation("scryne://0123456789abcdef/site/linked.html"), Navigation::Allow);
+        assert!(may_open_local(Some("scryne://0123456789abcdef/site/index.html")));
+        for from in [None, Some("about:blank"), Some("https://example.com/"), Some("http://localhost:5173/"), Some("data:text/html,x")] {
+            assert!(!may_open_local(from), "{from:?}");
+        }
+        // A new window on a local page is not a web page to open elsewhere.
+        assert_eq!(new_window("scryne://0123456789abcdef/site/linked.html"), NewWindow::Block);
     }
 
     #[test]

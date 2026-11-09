@@ -1007,8 +1007,8 @@ impl Workspace {
     }
 
     /// Open `path` in the surface its routing picks (spec 009 R2.2): a file
-    /// panel, an image panel or the asset panel. Focus the panel already
-    /// showing it instead.
+    /// panel, an image panel, the asset panel, or for an HTML page the
+    /// Browser Preview. Focus the panel already showing it instead.
     pub fn open_any_file(
         &mut self,
         path: impl AsRef<Path>,
@@ -1016,6 +1016,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<PanelEntity> {
         let path = self.absolute(path.as_ref(), cx);
+        // A page opens in the browser, beside its source if that is open.
+        if Self::opens_page(&path, Intent::Open) {
+            return self.open_page_or_say(&path, window, cx);
+        }
         let existing = self
             .panels(cx)
             .into_iter()

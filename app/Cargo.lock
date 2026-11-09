@@ -6992,6 +6992,7 @@ dependencies = [
  "indexmap",
  "lb-wry",
  "notify",
+ "percent-encoding",
  "polling",
  "regex",
  "serde",

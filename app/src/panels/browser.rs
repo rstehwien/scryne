@@ -3,6 +3,11 @@
 //! and replaces it when another address opens. Its page belongs to the
 //! project it was opened from (R2.4).
 //!
+//! A local HTML file is served from its saved contents under the
+//! [`local`] scheme (R3.3–R3.6): the panel shows its path, offers its
+//! source, says when that source has unsaved edits, and reloads when the
+//! source is saved in Scryne (R3.11).
+//!
 //! The page itself is a native view drawn over the window, which GPUI
 //! cannot clip or draw over. The workspace decides every frame whether it
 //! may be on screen ([`BrowserPanel::present`]); the panel only builds the
@@ -10,6 +15,7 @@
 //! close (R1.4).
 
 pub mod engine;
+pub mod local;
 #[cfg(feature = "previews")]
 mod native;
 pub mod policy;
@@ -34,7 +40,11 @@ use super::{
     BROWSER_KEY, BROWSER_PANEL, PanelKind, ScrynePanel,
     tab::{self, TabFlags},
 };
-use crate::workspace::{self, projects::ProjectId};
+use crate::{
+    documents::{Document, DocumentEvent, Documents},
+    workspace::{self, projects::ProjectId},
+};
+use std::path::PathBuf;
 
 /// Where the page is in loading.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +70,9 @@ pub enum Notice {
     Blocked(String),
     /// A download the preview did not save.
     Download(String),
+    /// A local page or a file it links to was not served: missing, or
+    /// outside the preview's folder (R3.4). `more` counts the later ones.
+    NotLoaded { message: String, more: usize },
 }
 
 pub struct BrowserPanel {
@@ -87,6 +100,9 @@ pub struct BrowserPanel {
     view: Visibility,
     /// The name of the owning project, while it is not shown.
     owner_name: Option<SharedString>,
+    /// The open document of the local page shown, and its subscription:
+    /// its unsaved edits are noted, its saves reload the page.
+    page_document: Option<(Entity<Document>, Subscription)>,
     _events: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -99,7 +115,7 @@ impl BrowserPanel {
             let address = cx.new(|cx| {
                 let input = InputState::new(window, cx).placeholder("Address: https://… or localhost:5173");
                 match &url {
-                    Some(url) => input.default_value(url.clone()),
+                    Some(url) => input.default_value(shown_address(url)),
                     None => input,
                 }
             });
@@ -114,9 +130,11 @@ impl BrowserPanel {
                 // Focusing the panel focuses the page, or the address bar while
                 // there is none.
                 cx.on_focus(&focus, window, |this: &mut Self, window, cx| this.focus_content(window, cx)),
+                // A document opened or closed: maybe the local page's.
+                cx.observe(&Documents::global(cx), |this: &mut Self, _, cx| this.sync_document(cx)),
             ];
             let state = if url.is_some() { LoadState::Loading } else { LoadState::Blank };
-            Self {
+            let mut this = Self {
                 focus,
                 page_focus,
                 address,
@@ -132,22 +150,40 @@ impl BrowserPanel {
                 failed_url: None,
                 view: Visibility::default(),
                 owner_name: None,
+                page_document: None,
                 _events: None,
                 _subscriptions: subscriptions,
-            }
+            };
+            this.sync_document(cx);
+            this
         })
     }
 
-    /// Rebuild from the JSON written by `dump`: the same address and owner,
-    /// loaded again once drawn.
+    /// Rebuild from the JSON written by `dump`: the same address (or local
+    /// file and its access root) and owner, loaded again once drawn.
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let url = info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok());
+        let path = |key: &str| info.get(key).and_then(|path| path.as_str()).map(PathBuf::from);
+        let url = match (path("file"), path("root")) {
+            (Some(file), Some(root)) => local::page_url(&file, &root).ok(),
+            _ => info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok()),
+        };
         let owner = info.get("owner").and_then(serde_json::Value::as_u64);
         Self::new(url, owner, window, cx)
     }
 
     pub fn url(&self) -> Option<&str> {
         self.url.as_deref()
+    }
+
+    /// The local file shown, if the page is one (see [`local`]).
+    pub fn local_file(&self) -> Option<PathBuf> {
+        self.url.as_deref().and_then(local::page_file).map(|(_, file)| file)
+    }
+
+    /// Whether the local page shown has unsaved edits in Scryne, so the
+    /// page is its saved file (R3.6).
+    pub fn previewing_saved(&self, cx: &App) -> bool {
+        self.page_document.as_ref().is_some_and(|(doc, _)| doc.read(cx).is_dirty())
     }
 
     pub fn owner(&self) -> Option<ProjectId> {
@@ -195,8 +231,8 @@ impl BrowserPanel {
         &self.address
     }
 
-    /// Open `url` (an http or https address) for `owner`, replacing the
-    /// page (R3.1).
+    /// Open `url` (an http or https address, or a local page's) for
+    /// `owner`, replacing the page (R3.1).
     pub fn navigate(&mut self, url: String, owner: Option<ProjectId>, window: &mut Window, cx: &mut Context<Self>) {
         self.owner = owner;
         self.url = Some(url.clone());
@@ -204,12 +240,13 @@ impl BrowserPanel {
         self.failed_url = None;
         self.title = None;
         self.notice = None;
-        self.address.update(cx, |input, cx| input.set_value(url.clone(), window, cx));
+        self.address.update(cx, |input, cx| input.set_value(shown_address(&url), window, cx));
         match self.engine.as_mut() {
             Some(engine) => engine.load(&url),
             // A failed engine gets another try; else it is built when drawn.
             None => self.engine_error = None,
         }
+        self.sync_document(cx);
         tab::flags_changed(cx);
         cx.notify();
     }
@@ -241,11 +278,49 @@ impl BrowserPanel {
         cx.notify();
     }
 
-    /// Open the page in the default browser (R2.2's Open externally).
+    /// Open the page in the default browser (R2.2's Open externally); a
+    /// local page as its saved file (R4.4).
     pub fn open_externally(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(url) = self.url.clone() {
+        if let Some(file) = self.local_file() {
+            crate::external::open(file, window, cx).detach();
+        } else if let Some(url) = self.url.clone() {
             crate::external::open_url(url, window, cx).detach();
         }
+    }
+
+    /// Show the local page's source in the center (R2.1).
+    pub fn show_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.local_file() else { return };
+        window.defer(cx, move |window, cx| {
+            workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_source(&file, window, cx)));
+        });
+    }
+
+    /// Show the local page's changes in the center (R2.2's text diff).
+    pub fn show_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.local_file() else { return };
+        window.defer(cx, move |window, cx| {
+            workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_diff(&file, window, cx)));
+        });
+    }
+
+    /// Follow the open document of the local page shown, if it has one.
+    fn sync_document(&mut self, cx: &mut Context<Self>) {
+        let document = self.local_file().and_then(|file| Documents::global(cx).read(cx).get(&file));
+        if document.as_ref().map(Entity::entity_id) == self.page_document.as_ref().map(|(doc, _)| doc.entity_id()) {
+            return;
+        }
+        self.page_document = document.map(|doc| {
+            let subscription = cx.subscribe(&doc, |this: &mut Self, _, event: &DocumentEvent, cx| match event {
+                // Saved in Scryne: the preview shows it (R3.11). A change on
+                // disk waits for Reload.
+                DocumentEvent::Saved => this.reload(cx),
+                DocumentEvent::DirtyChanged => cx.notify(),
+                _ => {}
+            });
+            (doc, subscription)
+        });
+        cx.notify();
     }
 
     /// Open the link the page offered (see [`Notice::External`]), on the
@@ -318,6 +393,15 @@ impl BrowserPanel {
     /// which also records the project it is opened from.
     fn submit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.address.read(cx).value().to_string();
+        // A local file, as the address bar shows a local page: opened as
+        // any file is, so a page comes back here.
+        let path = PathBuf::from(typed.trim());
+        if path.is_absolute() {
+            window.defer(cx, move |window, cx| {
+                workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_any_file(&path, window, cx)));
+            });
+            return;
+        }
         match policy::normalize_url(&typed) {
             Ok(url) => {
                 window.defer(cx, move |window, cx| {
@@ -397,6 +481,12 @@ impl BrowserPanel {
                 NewWindow::Block => self.notice = Some(Notice::Blocked(url)),
             },
             PageEvent::Download(url) => self.notice = Some(Notice::Download(url)),
+            PageEvent::NotLoaded { message, .. } => {
+                self.notice = Some(match self.notice.take() {
+                    Some(Notice::NotLoaded { message: first, more }) => Notice::NotLoaded { message: first, more: more + 1 },
+                    _ => Notice::NotLoaded { message, more: 0 },
+                });
+            }
         }
         cx.notify();
     }
@@ -409,8 +499,9 @@ impl BrowserPanel {
         }
         self.url = Some(url.clone());
         if !self.address.read(cx).focus_handle(cx).is_focused(window) {
-            self.address.update(cx, |input, cx| input.set_value(url, window, cx));
+            self.address.update(cx, |input, cx| input.set_value(shown_address(&url), window, cx));
         }
+        self.sync_document(cx);
         tab::flags_changed(cx);
     }
 
@@ -440,17 +531,59 @@ impl BrowserPanel {
             (Some(Notice::OpenedExternally(url)), _) => row
                 .child(line(format!("The page opened a new window: {url} opened in your browser."), theme.muted_foreground))
                 .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
+            (Some(Notice::NotLoaded { message, more }), _) => row
+                .child(line(
+                    match more {
+                        0 => message.clone(),
+                        more => format!("{message} (and {more} more)"),
+                    },
+                    theme.warning,
+                ))
+                .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
             (Some(Notice::Blocked(url)), _) => row
                 .child(line(format!("Not followed: {url}"), theme.muted_foreground))
                 .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
-            (None, LoadState::Loading) => row.child(line(format!("Loading {}…", self.url.as_deref().unwrap_or_default()), theme.muted_foreground)),
+            (None, LoadState::Loading) => row.child(line(format!("Loading {}…", self.shown_url()), theme.muted_foreground)),
             (None, LoadState::Failed(err)) => row
-                .child(line(format!("Could not load {}: {err}", self.url.as_deref().unwrap_or("the page")), theme.danger))
+                .child(line(format!("Could not load {}: {err}", self.shown_url()), theme.danger))
                 .child(button("browser-retry", "Retry").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
                 .child(button("browser-open-failed", "Open externally").on_click(cx.listener(|this, _, window, cx| this.open_externally(window, cx)))),
             (None, LoadState::Loaded | LoadState::Blank) => return None,
         };
         Some(element.into_any_element())
+    }
+
+    /// The page's address as the panel shows it: a local page's path.
+    fn shown_url(&self) -> String {
+        self.url.as_deref().map(shown_address).unwrap_or_else(|| "the page".into())
+    }
+
+    /// The note that a local page is its saved file while its source has
+    /// unsaved edits (R3.6).
+    fn saved_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.previewing_saved(cx) {
+            return None;
+        }
+        let theme = cx.theme();
+        let name = self.local_file().and_then(|file| file.file_name().map(|name| name.to_string_lossy().to_string())).unwrap_or_default();
+        let row = h_flex()
+            .id("browser-saved-notice")
+            .w_full()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().flex_1().min_w_0().text_xs().text_color(theme.warning).truncate().child(format!("Previewing saved file: {name} has unsaved edits")))
+            .child(
+                Button::new("browser-saved-source")
+                    .xsmall()
+                    .ghost()
+                    .label("Show source")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_source(window, cx))),
+            );
+        Some(row.into_any_element())
     }
 
     /// What the page area shows instead of the page, if anything.
@@ -490,13 +623,35 @@ impl BrowserPanel {
     }
 }
 
-/// The tab menu's own items: Reload and Open externally.
+/// The tab menu's own items: Open in browser, or for a local page Show
+/// source, Show changes and Open in default app.
 fn menu_items(url: Option<String>) -> impl Fn(gpui_kit::component::menu::PopupMenu, &mut Window, &mut App) -> gpui_kit::component::menu::PopupMenu + 'static {
-    move |menu, _, _| match url.clone() {
-        Some(url) => menu.item(PopupMenuItem::new("Open in browser").on_click(move |_, window, cx| {
+    move |menu, _, _| match (url.as_deref().and_then(local::page_file), url.clone()) {
+        (Some((_, file)), _) => {
+            let (source, diff) = (file.clone(), file.clone());
+            menu.item(PopupMenuItem::new("Show source").on_click(move |_, window, cx| {
+                let file = source.clone();
+                workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_source(&file, window, cx)));
+            }))
+            .item(PopupMenuItem::new("Show changes").on_click(move |_, window, cx| {
+                let file = diff.clone();
+                workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_diff(&file, window, cx)));
+            }))
+            .item(super::asset::open_externally_item(file))
+        }
+        (None, Some(url)) => menu.item(PopupMenuItem::new("Open in browser").on_click(move |_, window, cx| {
             crate::external::open_url(url.clone(), window, cx).detach();
         })),
-        None => menu,
+        (None, None) => menu,
+    }
+}
+
+/// What the address bar shows for `url`: a local page's file path, else
+/// the address itself.
+fn shown_address(url: &str) -> String {
+    match local::page_file(url) {
+        Some((_, file)) => file.display().to_string(),
+        None => url.to_string(),
     }
 }
 
@@ -511,7 +666,7 @@ impl ScrynePanel for BrowserPanel {
         "Browser".into()
     }
     fn detail(&self, _cx: &App) -> SharedString {
-        self.url.clone().map(SharedString::from).unwrap_or_else(|| "no page".into())
+        self.url.as_deref().map(|url| shown_address(url).into()).unwrap_or_else(|| "no page".into())
     }
 }
 
@@ -541,8 +696,15 @@ impl BasePanel for BrowserPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
         let mut info = serde_json::json!({});
-        if let Some(url) = &self.url {
-            info["url"] = url.clone().into();
+        // A local page's URL names a root for this run only: its file and
+        // root are kept instead.
+        match self.url.as_deref().map(|url| (url, local::page_file(url))) {
+            Some((_, Some((root, file)))) => {
+                info["file"] = file.display().to_string().into();
+                info["root"] = root.display().to_string().into();
+            }
+            Some((url, None)) => info["url"] = url.into(),
+            None => {}
         }
         if let Some(owner) = self.owner {
             info["owner"] = owner.into();
@@ -554,7 +716,7 @@ impl BasePanel for BrowserPanel {
 
 impl Panel for BrowserPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tooltip: SharedString = self.url.clone().unwrap_or_else(|| "Browser preview".into()).into();
+        let tooltip: SharedString = self.url.as_deref().map(shown_address).unwrap_or_else(|| "Browser preview".into()).into();
         let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
@@ -577,6 +739,7 @@ impl Render for BrowserPanel {
         }
         let has_page = self.engine.is_some();
         let has_url = self.url.is_some();
+        let local = self.local_file().is_some();
         let icon_button = |id: &'static str, icon: IconName, tip: &'static str| {
             Button::new(id).icon(icon).xsmall().ghost().tab_stop(false).tooltip(tip)
         };
@@ -593,6 +756,17 @@ impl Render for BrowserPanel {
             .child(icon_button("browser-forward", IconName::ArrowRight, "Forward").disabled(!has_page).on_click(cx.listener(|this, _, _, cx| this.forward(cx))))
             .child(icon_button("browser-reload", IconName::RotateCw, "Reload").disabled(!has_url).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
             .child(div().flex_1().min_w_0().child(Input::new(&self.address).small()))
+            .when(local, |this| {
+                this.child(
+                    Button::new("browser-source")
+                        .xsmall()
+                        .ghost()
+                        .tab_stop(false)
+                        .label("Source")
+                        .tooltip("Show the page's source")
+                        .on_click(cx.listener(|this, _, window, cx| this.show_source(window, cx))),
+                )
+            })
             .child(
                 icon_button("browser-open-externally", IconName::ExternalLink, "Open in browser")
                     .disabled(!has_url)
@@ -619,6 +793,7 @@ impl Render for BrowserPanel {
             .size_full()
             .bg(cx.theme().background)
             .child(toolbar)
+            .children(self.saved_notice(cx))
             .children(self.status(cx))
             .child(page)
     }
