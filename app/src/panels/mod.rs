@@ -10,6 +10,7 @@
 //!   [`crate::attention::Attention`] has an entry for its key.
 
 pub mod asset;
+pub mod browser;
 pub mod projects;
 pub mod route;
 pub mod file;
@@ -21,6 +22,7 @@ pub mod terminal;
 use gpui_kit::*;
 
 pub use asset::AssetPanel;
+pub use browser::BrowserPanel;
 pub use projects::ProjectsPanel;
 pub use file::FilePanel;
 pub use image::ImagePanel;
@@ -31,6 +33,9 @@ pub const TERMINAL_PANEL: &str = "scryne.terminal";
 pub const FILE_PANEL: &str = "scryne.file";
 pub const IMAGE_PANEL: &str = "scryne.image";
 pub const ASSET_PANEL: &str = "scryne.asset";
+pub const BROWSER_PANEL: &str = "scryne.browser";
+/// The Browser Preview's key: there is one (spec 009 R3.1).
+pub const BROWSER_KEY: &str = "browser";
 pub const EXPLORER_PANEL: &str = "scryne.explorer";
 /// The explorer's key: there is one, over every workspace folder.
 pub const EXPLORER_KEY: &str = "explorer";
@@ -44,11 +49,12 @@ pub enum PanelKind {
     File,
     Explorer,
     Inbox,
+    Browser,
 }
 
 pub trait ScrynePanel {
     /// Stable identity: `terminal:<session id>`, `file:<absolute path>`,
-    /// `explorer`, `inbox`. Also the attention key.
+    /// `explorer`, `inbox`, `browser`. Also the attention key.
     fn key(&self) -> SharedString;
     fn kind(&self) -> PanelKind;
     /// Short label, as in the tab (for example `README.md`).

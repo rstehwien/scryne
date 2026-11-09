@@ -6985,6 +6985,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "data-url",
+ "gdk",
  "gpui-kit",
  "gpui-webview",
  "image",
@@ -6999,6 +7000,7 @@ dependencies = [
  "signal-hook",
  "url",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

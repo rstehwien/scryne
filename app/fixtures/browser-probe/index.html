@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>probe-home</title>
+<style>body{background:#1f7a3a;color:#fff;font:28px sans-serif;margin:0;padding:24px}</style></head>
+<body><h1>Local dev server page</h1><p id="ipc">script did not run</p><p><a id="m" href="mailto:someone@example.com">mail link</a></p>
+<script>
+(function () {
+  // Wry always defines window.ipc; Scryne registers no handler, so a post
+  // must reach nothing and change nothing.
+  let report;
+  try {
+    window.ipc.postMessage('{"cmd":"open","path":"/etc/passwd"}');
+    window.webkit.messageHandlers.ipc.postMessage('{"cmd":"quit"}');
+    report = 'posted=ok';
+  } catch (e) { report = 'posted=err:' + e; }
+  document.getElementById('ipc').textContent = report;
+  setTimeout(function () { document.title = 'probe-home ' + report; }, 300);
+})();
+</script></body></html>

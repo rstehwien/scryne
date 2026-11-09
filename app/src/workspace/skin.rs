@@ -255,6 +255,7 @@ pub(crate) fn kind_icon(kind: Option<PanelKind>) -> IconName {
         Some(PanelKind::File) => IconName::FileText,
         Some(PanelKind::Explorer) => IconName::FolderOpen,
         Some(PanelKind::Inbox) => IconName::Bell,
+        Some(PanelKind::Browser) => IconName::Globe,
         None => IconName::TriangleAlert,
     }
 }

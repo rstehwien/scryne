@@ -41,12 +41,27 @@ pub fn open(path: PathBuf, window: &mut Window, cx: &mut App) -> Task<Result<(),
         );
     }
     let program = opener(cx);
+    launch(name, move || platform::run_opener(&program, &path), window, cx)
+}
+
+/// Open the web page or application link `url` (absolute, with its scheme)
+/// in its default application: the owner asked for it (spec 009 R3.5). A
+/// failure is a notification, and the task's error.
+pub fn open_url(url: String, window: &mut Window, cx: &mut App) -> Task<Result<(), SharedString>> {
+    let program = opener(cx);
+    launch(url.clone(), move || platform::run_opener_url(&program, &url), window, cx)
+}
+
+/// Run `opener` off the UI thread; a failure names `name`.
+fn launch(
+    name: String,
+    opener: impl FnOnce() -> Result<(), String> + Send + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Result<(), SharedString>> {
     let (tx, rx) = async_channel::bounded(1);
     // Its own thread: an opener may wait for the application it starts.
-    let thread_path = path.clone();
-    let spawned = std::thread::Builder::new()
-        .name("scryne-opener".into())
-        .spawn(move || _ = tx.send_blocking(platform::run_opener(&program, &thread_path)));
+    let spawned = std::thread::Builder::new().name("scryne-opener".into()).spawn(move || _ = tx.send_blocking(opener()));
     window.spawn(cx, async move |cx| {
         let result = match spawned {
             Ok(_) => rx.recv().await.unwrap_or_else(|_| Err("the opener stopped without a result".into())),

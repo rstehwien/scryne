@@ -7,6 +7,7 @@
 //! a layout can never leave a stale entry behind.
 
 pub mod badges;
+mod browser;
 mod chrome;
 pub mod focus;
 pub mod folders;
@@ -51,7 +52,7 @@ use crate::{
     attention::{self, Attention, AttentionEntry},
     config::ConfigError,
     panels::{
-        AssetPanel, EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
+        AssetPanel, BrowserPanel, EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
         file::FileMode,
         route::Intent,
         tab::{TabFilter, TabFlags},
@@ -200,6 +201,7 @@ pub enum PanelEntity {
     Asset(Entity<AssetPanel>),
     Explorer(Entity<ProjectsPanel>),
     Inbox(Entity<InboxPanel>),
+    Browser(Entity<BrowserPanel>),
 }
 
 impl std::fmt::Debug for PanelEntity {
@@ -211,6 +213,7 @@ impl std::fmt::Debug for PanelEntity {
             Self::Asset(e) => ("Asset", e.entity_id()),
             Self::Explorer(e) => ("Explorer", e.entity_id()),
             Self::Inbox(e) => ("Inbox", e.entity_id()),
+            Self::Browser(e) => ("Browser", e.entity_id()),
         };
         write!(f, "{kind}({id:?})")
     }
@@ -240,7 +243,11 @@ impl PanelEntity {
             Ok(panel) => return Some(Self::Explorer(panel)),
             Err(view) => view,
         };
-        view.downcast::<InboxPanel>().ok().map(Self::Inbox)
+        let view = match view.downcast::<InboxPanel>() {
+            Ok(panel) => return Some(Self::Inbox(panel)),
+            Err(view) => view,
+        };
+        view.downcast::<BrowserPanel>().ok().map(Self::Browser)
     }
 
     fn with<R>(&self, cx: &App, f: impl FnOnce(&dyn ScrynePanel) -> R) -> R {
@@ -251,6 +258,7 @@ impl PanelEntity {
             Self::Asset(panel) => f(panel.read(cx)),
             Self::Explorer(panel) => f(panel.read(cx)),
             Self::Inbox(panel) => f(panel.read(cx)),
+            Self::Browser(panel) => f(panel.read(cx)),
         }
     }
 
@@ -273,6 +281,7 @@ impl PanelEntity {
             Self::File(_) | Self::Image(_) | Self::Asset(_) => PanelKind::File,
             Self::Explorer(_) => PanelKind::Explorer,
             Self::Inbox(_) => PanelKind::Inbox,
+            Self::Browser(_) => PanelKind::Browser,
         }
     }
 
@@ -302,6 +311,7 @@ impl PanelEntity {
             Self::Asset(panel) => panel.read(cx).focus_handle(cx),
             Self::Explorer(panel) => panel.read(cx).focus_handle(cx),
             Self::Inbox(panel) => panel.read(cx).focus_handle(cx),
+            Self::Browser(panel) => panel.read(cx).focus_handle(cx),
         }
     }
 
@@ -314,6 +324,7 @@ impl PanelEntity {
             Self::Asset(panel) => panel_handle(panel.clone()),
             Self::Explorer(panel) => panel_handle(panel.clone()),
             Self::Inbox(panel) => panel_handle(panel.clone()),
+            Self::Browser(panel) => panel_handle(panel.clone()),
         }
     }
 
@@ -326,17 +337,18 @@ impl PanelEntity {
             Self::Asset(p) => p.entity_id(),
             Self::Explorer(p) => p.entity_id(),
             Self::Inbox(p) => p.entity_id(),
+            Self::Browser(p) => p.entity_id(),
         })
     }
 
-    /// The tab's flags; the Projects panel and the Inbox have none.
+    /// The tab's flags; the Projects panel, the Inbox and the browser have none.
     pub fn flags(&self, cx: &App) -> TabFlags {
         match self {
             Self::Terminal(panel) => panel.read(cx).flags(),
             Self::File(panel) => panel.read(cx).flags(),
             Self::Image(panel) => panel.read(cx).flags(),
             Self::Asset(panel) => panel.read(cx).flags(),
-            Self::Explorer(_) | Self::Inbox(_) => TabFlags::default(),
+            Self::Explorer(_) | Self::Inbox(_) | Self::Browser(_) => TabFlags::default(),
         }
     }
 
@@ -347,7 +359,7 @@ impl PanelEntity {
             Self::File(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
             Self::Image(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
             Self::Asset(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
-            Self::Explorer(_) | Self::Inbox(_) => {}
+            Self::Explorer(_) | Self::Inbox(_) | Self::Browser(_) => {}
         }
     }
 
@@ -358,7 +370,7 @@ impl PanelEntity {
             Self::File(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
             Self::Image(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
             Self::Asset(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
-            Self::Explorer(_) | Self::Inbox(_) => {}
+            Self::Explorer(_) | Self::Inbox(_) | Self::Browser(_) => {}
         }
     }
 
@@ -463,6 +475,9 @@ pub struct Workspace {
     preview_groups: HashMap<SharedString, NodeId>,
     /// Focus mode and the current project (spec 008 R4).
     focus: focus::FocusState,
+    /// The focused element when the browser was last presented (see
+    /// [`Self::present_browser`]).
+    browser_focus_seen: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -519,6 +534,7 @@ impl Workspace {
                     this.watch_explorer(window, cx);
                     this.on_layout_changed(cx);
                     this.keep_dragged_previews(cx);
+                    this.keep_browser_docked(window, cx);
                     this.refresh_filter(cx);
                     this.schedule_save(cx);
                     cx.notify();
@@ -565,6 +581,7 @@ impl Workspace {
             last_center_group: None,
             preview_groups: HashMap::new(),
             focus: focus::FocusState::default(),
+            browser_focus_seen: None,
             _subscriptions: subscriptions,
         };
 
@@ -883,6 +900,9 @@ impl Workspace {
         if !TabFilter::shows(key, cx) {
             self.show_hidden_tab(&info.entity, cx);
         }
+        if let PanelEntity::Browser(browser) = &info.entity {
+            self.show_browser_owner(browser, cx);
+        }
         self.set_dock_open(info.placement, true, window, cx);
         self.dock_area.update(cx, |area, cx| {
             if area.zoomed_group().is_some_and(|group| group != info.group) {
@@ -1103,6 +1123,12 @@ impl Workspace {
             }
             area.select_panel(panel_id, window, cx);
         });
+        self.reveal_placed(&panel, placement, window, cx);
+    }
+
+    /// After a panel joined `placement`: let that dock collapse, open it and
+    /// focus the panel.
+    fn reveal_placed(&mut self, panel: &PanelEntity, placement: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
         if placement != DockPlacement::Center {
             self.dock_area
                 .update(cx, |area, cx| area.set_dock_collapsible(placement, true, window, cx));
@@ -1239,6 +1265,7 @@ impl Workspace {
                 PanelEntity::Asset(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Explorer(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Inbox(p) => area.remove_panel(p.clone(), window, cx),
+                PanelEntity::Browser(p) => area.remove_panel(p.clone(), window, cx),
             }
             area.add_panel_view(handle, placement, Some(px(280.)), window, cx);
         });
@@ -1918,6 +1945,7 @@ impl Render for Workspace {
             self.last_active = Some(info.key);
         }
         let panels = self.panels(cx);
+        self.present_browser(&panels, window, cx);
 
         div()
             .id("scryne-workspace")

@@ -79,6 +79,20 @@ for hide/show and the overlay. `preview-fixtures.sh` needs `ffmpeg` with
 libx264, libvpx and libopus. The first build compiles about 535 crates;
 a clean debug or release build took under a minute on a 32-core machine.
 
+To check the Browser Preview (the right-dock web page) in a real window:
+
+```bash
+scripts/browser-probe.sh
+```
+
+It serves `fixtures/browser-probe` on a free local port and runs the
+workspace on scratch settings and state with a recording opener, so nothing
+external is launched. It prints a `PASS`/`FAIL` line per check: the page
+loads, hides under the picker, a dialog, a notification, a collapsed dock and
+another project's focus, returns without reloading, does not follow `mailto:`
+or `file:` links, reports a refused connection, is released on close, and
+the app quits cleanly with a page open.
+
 ## Run it
 
 ```bash

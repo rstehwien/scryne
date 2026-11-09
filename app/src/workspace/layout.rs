@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::{focus::FocusState, projects::Projects, window_state::SavedWindow};
 use crate::{
     panels::{
-        ASSET_PANEL, AssetPanel, EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL,
+        ASSET_PANEL, AssetPanel, BROWSER_PANEL, BrowserPanel, EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL,
         InboxPanel, TERMINAL_PANEL, TerminalPanel,
         route::{self, Intent, Surface},
     },
@@ -184,6 +184,8 @@ pub(super) fn register_panels(cx: &mut App) {
             unavailable(context.state(), format!("{path} could not be opened."), cx)
         })
     });
+    // The same address and project; the page loads again once drawn.
+    register_panel(cx, BROWSER_PANEL, |context, window, cx| panel_handle(BrowserPanel::restore(&panel_json(&context), window, cx)));
     register_panel(cx, INBOX_PANEL, |context, window, cx| match InboxPanel::restore(&panel_json(&context), window, cx) {
         Some(panel) => panel_handle(panel),
         None => unavailable(context.state(), "The Inbox could not be restored.".into(), cx),

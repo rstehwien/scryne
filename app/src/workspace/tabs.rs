@@ -237,6 +237,7 @@ impl Workspace {
                     PanelEntity::Asset(p) => area.remove_panel(p, window, cx),
                     PanelEntity::Explorer(p) => area.remove_panel(p, window, cx),
                     PanelEntity::Inbox(p) => area.remove_panel(p, window, cx),
+                    PanelEntity::Browser(p) => area.remove_panel(p, window, cx),
                 }
             }
         });

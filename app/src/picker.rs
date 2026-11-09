@@ -30,7 +30,7 @@ use indexmap::IndexMap;
 use crate::{
     attention::AttentionEntry,
     config::Profile,
-    panels::PanelKind,
+    panels::{PanelKind, browser::policy},
     sessions::{
         TerminalSession,
         identity,
@@ -53,6 +53,8 @@ pub enum PickerTarget {
     Reattach(u64),
     /// Run a workspace command.
     Command(PickerCommand),
+    /// Open a web address in the Browser Preview (spec 009 R3.2).
+    OpenUrl(String),
     /// New session: go on to the directory step with this profile.
     Profile(String),
     /// New session: open `settings.jsonc`.
@@ -78,12 +80,14 @@ pub enum PickerCommand {
     NewProject,
     /// Add folders to the project a new session would join (spec R4.1).
     AddFolder,
+    /// Show the Browser Preview, opening an empty one (spec 009 R3.1).
+    Browser,
     ReloadSettings,
     ResetLayout,
 }
 
 impl PickerCommand {
-    pub const ALL: [Self; 4] = [Self::NewProject, Self::AddFolder, Self::ReloadSettings, Self::ResetLayout];
+    pub const ALL: [Self; 5] = [Self::NewProject, Self::AddFolder, Self::Browser, Self::ReloadSettings, Self::ResetLayout];
 }
 
 /// One row of the picker.
@@ -208,6 +212,14 @@ impl Picker {
                     workspace.start_profile(&profile, dir, window, cx);
                 }
             }
+            PickerTarget::Command(PickerCommand::Browser) => {
+                workspace.show_browser(window, cx);
+            }
+            PickerTarget::OpenUrl(url) => {
+                if let Err(err) = workspace.open_url(&url, window, cx) {
+                    window.push_notification(err, cx);
+                }
+            }
             PickerTarget::Profile(_) => {}
         });
     }
@@ -303,7 +315,8 @@ impl Picker {
     fn on_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.query = query.to_string();
         self.entries = rank(&self.all, query).into_iter().map(|ix| self.all[ix].clone()).collect();
-        if let Some(open) = self.path_entry(query.trim()) {
+        // A web address the owner typed comes first, then a file path.
+        if let Some(open) = self.path_entry(query.trim()).or_else(|| url_entry(query).filter(|_| self.mode == Mode::Panels)) {
             self.entries.insert(0, open);
         }
         cx.notify();
@@ -507,10 +520,26 @@ fn directory_entry(dir: PathBuf, area: &'static str) -> PickerEntry {
     }
 }
 
+/// "Open <url>" for a typed web address (see [`policy::typed_url`]).
+fn url_entry(query: &str) -> Option<PickerEntry> {
+    let url = policy::typed_url(query)?;
+    Some(PickerEntry {
+        label: format!("Open {url}").into(),
+        target: PickerTarget::OpenUrl(url),
+        kind: Some(PanelKind::Browser),
+        detail: "in the Browser Preview".into(),
+        area: area_name(DockPlacement::Right).into(),
+        attention: None,
+        hidden: true,
+        glyph: None,
+    })
+}
+
 fn command_entry(command: PickerCommand) -> PickerEntry {
     let (label, detail) = match command {
         PickerCommand::NewProject => ("New project…", "a name, its folders or files, and a first session"),
         PickerCommand::AddFolder => ("Add folder…", "to the project a new session would join"),
+        PickerCommand::Browser => ("Browser preview", "a web page or a local development server, in the right dock"),
         PickerCommand::ReloadSettings => ("Reload settings", "read settings.jsonc again"),
         PickerCommand::ResetLayout => ("Reset layout", "discard the saved layout"),
     };
@@ -578,6 +607,7 @@ fn kind_name(kind: Option<PanelKind>) -> &'static str {
         Some(PanelKind::File) => "file",
         Some(PanelKind::Explorer) => "explorer",
         Some(PanelKind::Inbox) => "inbox",
+        Some(PanelKind::Browser) => "browser",
         None => "command",
     }
 }
@@ -590,6 +620,7 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (PickerTarget::Command(PickerCommand::AddFolder), _) => IconName::FolderOpen,
         (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
+        (PickerTarget::Command(PickerCommand::Browser) | PickerTarget::OpenUrl(_), _) => IconName::Globe,
         (PickerTarget::EditProfiles, _) => IconName::Settings,
         (PickerTarget::StartIn(_), _) => IconName::Folder,
         (_, Some(PanelKind::Terminal)) if entry.label.as_ref() == "agent" => IconName::Bot,
@@ -597,6 +628,7 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (_, Some(PanelKind::File)) => IconName::FileText,
         (_, Some(PanelKind::Explorer) | None) => IconName::FolderOpen,
         (_, Some(PanelKind::Inbox)) => IconName::Bell,
+        (_, Some(PanelKind::Browser)) => IconName::Globe,
     };
     let attention = entry.attention.map(|attention| match attention.status {
         status if status.is_needs() => status.label(),
@@ -729,7 +761,7 @@ impl Render for Picker {
 
 #[cfg(test)]
 mod tests {
-    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, rank};
+    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, rank, url_entry};
     use crate::panels::PanelKind;
 
     fn panel(label: &str) -> PickerEntry {
@@ -759,7 +791,7 @@ mod tests {
     fn commands_follow_the_panels() {
         assert_eq!(
             labels(&all(), ""),
-            ["agent", "shell", "logs", "New project…", "Add folder…", "Reload settings", "Reset layout"]
+            ["agent", "shell", "logs", "New project…", "Add folder…", "Browser preview", "Reload settings", "Reset layout"]
         );
     }
 
@@ -769,7 +801,20 @@ mod tests {
         assert_eq!(labels(&all(), "reset lay")[0], "Reset layout");
         assert_eq!(labels(&all(), "new proj")[0], "New project…");
         assert_eq!(labels(&all(), "add fold")[0], "Add folder…");
-        assert_eq!(labels(&all(), "command"), ["New project…", "Add folder…", "Reload settings", "Reset layout"]);
+        assert_eq!(labels(&all(), "browser")[0], "Browser preview");
+        assert_eq!(labels(&all(), "command"), ["New project…", "Add folder…", "Browser preview", "Reload settings", "Reset layout"]);
+    }
+
+    #[test]
+    fn a_typed_web_address_opens_in_the_browser() {
+        let entry = url_entry("localhost:5173").expect("a local server address");
+        assert_eq!(entry.target, PickerTarget::OpenUrl("http://localhost:5173/".into()));
+        assert_eq!(entry.kind, Some(crate::panels::PanelKind::Browser));
+        assert_eq!(entry.label.as_ref(), "Open http://localhost:5173/");
+        assert_eq!(url_entry(" https://example.com/docs ").map(|e| e.target), Some(PickerTarget::OpenUrl("https://example.com/docs".into())));
+        for query in ["readme", "src/main.rs", "index.html", "agent shell", ""] {
+            assert!(url_entry(query).is_none(), "{query:?}");
+        }
     }
 
     #[test]

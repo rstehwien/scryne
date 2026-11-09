@@ -61,7 +61,8 @@ impl Workspace {
                 let path = entity.file_path(cx)?;
                 Projects::global(cx)?.read(cx).first_holding(&path)
             }
-            PanelEntity::Explorer(_) | PanelEntity::Inbox(_) => None,
+            // Its project only hides it in its own panel, never as a tab.
+            PanelEntity::Explorer(_) | PanelEntity::Inbox(_) | PanelEntity::Browser(_) => None,
         }
     }
 

@@ -403,6 +403,7 @@ pub fn eid(e: &PanelEntity) -> u64 {
         PanelEntity::Asset(p) => p.entity_id().as_u64(),
         PanelEntity::Explorer(p) => p.entity_id().as_u64(),
         PanelEntity::Inbox(p) => p.entity_id().as_u64(),
+        PanelEntity::Browser(p) => p.entity_id().as_u64(),
     }
 }
 

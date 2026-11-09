@@ -165,17 +165,17 @@ application overlays (R2.4, R3.1–3.2, R3.5, R3.7–3.8, R3.10, R3.12).
 
 ### Tasks
 
-- [ ] Add failing tests for browser ownership, replace/reuse, focus filtering
+- [x] Add failing tests for browser ownership, replace/reuse, focus filtering
   and overlay-driven visibility; keep engine callbacks behind a narrow adapter.
-- [ ] Add the singleton Browser Preview panel, stable ownership/state and
+- [x] Add the singleton Browser Preview panel, stable ownership/state and
   restoration hooks in `panels`, `workspace/layout`, the picker and dock skin.
   Restrict drag placement; activate HTTP/HTTPS URL opening and navigation controls.
-- [ ] Implement load/error state, explicit external-open and new-window routing;
+- [x] Implement load/error state, explicit external-open and new-window routing;
   reject privileged page IPC and automatic non-web application launches.
-- [ ] Synchronize native bounds, visibility and destruction with dock resize,
+- [x] Synchronize native bounds, visibility and destruction with dock resize,
   collapse, close, focus mode and every overlapping menu/dialog/picker path.
   Preserve the page across temporary hiding and restore focus predictably.
-- [ ] Test browser/terminal keyboard separation and a local dev-server URL;
+- [x] Test browser/terminal keyboard separation and a local dev-server URL;
   record native-window checks alongside shared verification.
 
 ### Acceptance criteria
@@ -201,7 +201,32 @@ composition; keep the phase open if popup coverage is incomplete.
 
 ### Evidence
 
-Not run.
+Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`scripts/browser-probe.sh`).
+
+- Design: `panels/browser/` (panel; `policy.rs` rules; `engine.rs` adapter;
+  `native.rs`, the only Wry code). `workspace/browser.rs` shows the page only
+  while drawn, its project shown, and no focused menu, dialog, picker, prompt,
+  drag or notification is up. Pages get no IPC handler.
+- Fixed natively: closing the browser ended Scryne (GDK exits on Wry's
+  teardown `BadWindow`); teardown now runs under a GDK error trap. WebKit's
+  error page no longer replaces the failed address. The full trial showed
+  a stale current project; the browser's owner is now a live project.
+- Red/green: 8 policy tests, then the trial `browser.*` checks, failed first.
+- Shared verification: builds ok; 309 tests (baseline 299); clippy `trial`
+  and `trial,previews`: the 12 baseline warnings; trial 164/167 in both runs,
+  identical; only the 3 declared failures.
+  New: `browser.open-url`, `.reuse`, `.overlays`, `.dock-visibility`,
+  `.stays-docked`, `.project-switch`, `.keys`, `.errors-links`, `.restore`,
+  `.close`.
+- Native (`browser-probe`, scratch state, recording opener, local
+  `http.server`): 14/14, three runs. Dev-server page loads; hidden under picker,
+  dialog, notification, collapsed dock and another focused project, back
+  without reload; resize follows; `mailto:` offered only; `file:` not
+  followed; refused port shows its error; close releases, reopen and quit
+  clean. Screenshots confirm the hidden states and error page.
+- Pending owner: native typing stays out of terminals; `target=_blank` click
+  opens externally (scripted `window.open` is blocked); tab menus over the
+  page; appearance.
 
 ## Phase 04 — Saved HTML and linked assets
 
@@ -246,6 +271,11 @@ Neither implementation may disable page content policies to make a sample pass.
 ### Notes
 
 `app/src/documents.rs:562` emits `DocumentEvent::Saved`; external reload uses a separate event, enabling the required refresh distinction.
+
+From Phase 03: `policy::navigation` blocks `file:` and `native.rs` registers
+no custom protocol, so the scoped loader adds one there and an allow rule in
+`policy.rs`. HTML can reuse `Workspace::show_browser` and
+`BrowserPanel::navigate`; the panel already saves its address and owner.
 
 ### Evidence
 

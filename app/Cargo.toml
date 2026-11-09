@@ -29,9 +29,15 @@ name = "preview-probe"
 path = "src/bin/preview_probe.rs"
 required-features = ["previews"]
 
+# Spec 009 Phase 03's native Browser Preview check (scratch state only).
+[[bin]]
+name = "browser-probe"
+path = "src/bin/browser_probe.rs"
+required-features = ["previews"]
+
 [features]
 trial = ["gpui-kit/test-support", "dep:image"]
-previews = ["dep:gpui-webview", "dep:wry", "dep:url"]
+previews = ["dep:gpui-webview", "dep:wry", "dep:webkit2gtk", "dep:gdk"]
 
 [dependencies]
 # GPUI Kit pins its GPUI snapshot (gpui-pre =0.3.10). Do not add gpui, gpui-pre,
@@ -74,7 +80,14 @@ uuid = { version = "=1.29.0", features = ["v4", "serde"] }
 gpui-webview = { version = "=0.8.1", optional = true }
 # gpui-webview's own Wry, to build pages.
 wry = { package = "lb-wry", version = "=0.53.3", optional = true }
-url = { version = "2", optional = true }
+# Address bar and page navigation rules (spec 009 R3).
+url = "2"
+
+# WebKitGTK's own signals, for load failures Wry does not report.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.1", optional = true }
+# X error traps while a closed page is torn down (see panels/browser/native.rs).
+gdk = { version = "=0.18.2", optional = true }
 
 [target."cfg(unix)".dependencies]
 signal-hook = "=0.4.5"

@@ -112,8 +112,20 @@ pub fn run_opener(program: &std::ffi::OsStr, path: &std::path::Path) -> Result<(
     // An absolute path never starts with `-`, which the opener would read
     // as an option.
     let path = if path.is_absolute() { path.to_path_buf() } else { std::path::Path::new(".").join(path) };
+    run_opener_arg(program, path.as_os_str())
+}
+
+/// [`run_opener`] for a URL, which must start with its scheme.
+pub fn run_opener_url(program: &std::ffi::OsStr, url: &str) -> Result<(), String> {
+    if !url.starts_with(|c: char| c.is_ascii_alphabetic()) || !url.contains(':') {
+        return Err(format!("{url} is not an absolute URL"));
+    }
+    run_opener_arg(program, std::ffi::OsStr::new(url))
+}
+
+fn run_opener_arg(program: &std::ffi::OsStr, arg: &std::ffi::OsStr) -> Result<(), String> {
     let mut child = std::process::Command::new(program)
-        .arg(&path)
+        .arg(arg)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -138,7 +150,7 @@ pub fn run_opener(program: &std::ffi::OsStr, path: &std::path::Path) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{shortcut_label_alt_on, shortcut_label_on, run_opener, x11_startup_error};
+    use super::{shortcut_label_alt_on, shortcut_label_on, run_opener, run_opener_url, x11_startup_error};
 
     #[test]
     fn linux_startup_needs_an_x11_display() {
@@ -223,6 +235,31 @@ mod tests {
         }
         assert!(!dir.join("pwned").exists());
         assert!(!std::path::Path::new("pwned").exists());
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opener_gets_a_url_as_one_literal_argument_and_never_an_option() {
+        let dir = temp_dir("url");
+        let log = dir.join("args");
+        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n", log.display());
+        let program = fake_opener(&dir, &script);
+        for url in ["https://example.com/a?b=1&c=$(touch pwned)#`id`", "mailto:someone@example.com?subject=a b;c"] {
+            let mut result = run_opener_url(program.as_os_str(), url);
+            for _ in 0..50 {
+                match result {
+                    Err(ref err) if err.contains("os error 26") => std::thread::sleep(std::time::Duration::from_millis(20)),
+                    _ => break,
+                }
+                result = run_opener_url(program.as_os_str(), url);
+            }
+            assert_eq!(result, Ok(()), "{url}");
+            assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("1\n{url}\n"), "{url}");
+        }
+        assert!(!dir.join("pwned").exists());
+        assert!(run_opener_url(program.as_os_str(), "--help").is_err());
+        assert!(run_opener_url(program.as_os_str(), "example.com").is_err());
         _ = std::fs::remove_dir_all(&dir);
     }
 
