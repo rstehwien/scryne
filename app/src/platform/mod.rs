@@ -89,9 +89,56 @@ pub fn x11_startup_error(display: Option<&std::ffi::OsStr>) -> Option<String> {
     )
 }
 
+/// The program that opens a file in its default application:
+/// `$SCRYNE_OPENER` when set, else `open` on macOS, `explorer` on Windows,
+/// `xdg-open` elsewhere.
+pub fn default_opener() -> std::ffi::OsString {
+    if let Some(program) = std::env::var_os("SCRYNE_OPENER").filter(|program| !program.is_empty()) {
+        return program;
+    }
+    if MACOS {
+        "open".into()
+    } else if cfg!(windows) {
+        "explorer".into()
+    } else {
+        "xdg-open".into()
+    }
+}
+
+/// Run `program` with `path` as its one argument, never through a shell,
+/// and wait for it to exit. The error says why it failed: it could not
+/// start, or it exited unsuccessfully (with what it wrote to stderr).
+pub fn run_opener(program: &std::ffi::OsStr, path: &std::path::Path) -> Result<(), String> {
+    // An absolute path never starts with `-`, which the opener would read
+    // as an option.
+    let path = if path.is_absolute() { path.to_path_buf() } else { std::path::Path::new(".").join(path) };
+    let mut child = std::process::Command::new(program)
+        .arg(&path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("cannot run {}: {err}", std::path::Path::new(program).display()))?;
+    let program = std::path::Path::new(program).display();
+    let status = child.wait().map_err(|err| format!("{program}: {err}"))?;
+    if status.success() {
+        // Not reading stderr: an application the opener started in the
+        // background may hold it open for as long as it runs.
+        return Ok(());
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+    }
+    match stderr.trim() {
+        "" => Err(format!("{program} failed ({status})")),
+        stderr => Err(format!("{program} failed ({status}): {stderr}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{shortcut_label_alt_on, shortcut_label_on, x11_startup_error};
+    use super::{shortcut_label_alt_on, shortcut_label_on, run_opener, x11_startup_error};
 
     #[test]
     fn linux_startup_needs_an_x11_display() {
@@ -118,5 +165,78 @@ mod tests {
     fn primary_is_cmd_only_on_macos() {
         let key = super::primary!("k");
         assert_eq!(key, if super::MACOS { "cmd-k" } else { "ctrl-k" });
+    }
+
+    /// A fake opener that records each argument it receives, one per line
+    /// after a count, so a path reaching it whole can be told apart from one
+    /// split or interpreted by a shell.
+    #[cfg(unix)]
+    fn fake_opener(dir: &std::path::Path, script: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let program = dir.join("opener");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
+    /// [`run_opener`], retried while another test thread's fork still
+    /// holds the just-written script open for writing (ETXTBSY).
+    #[cfg(unix)]
+    fn run_fake(program: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
+        for _ in 0..50 {
+            match run_opener(program.as_os_str(), path) {
+                Err(err) if err.contains("os error 26") => std::thread::sleep(std::time::Duration::from_millis(20)),
+                result => return result,
+            }
+        }
+        run_opener(program.as_os_str(), path)
+    }
+
+    #[cfg(unix)]
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("scryne-opener-test-{}-{name}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opener_gets_the_literal_path_as_one_argument() {
+        let dir = temp_dir("literal");
+        let log = dir.join("args");
+        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n", log.display());
+        let program = fake_opener(&dir, &script);
+        let names = [
+            "with space.blend",
+            "it's \"quoted\".mp4",
+            "$(touch pwned); rm -rf x && `id` | cat > y.html",
+            "*.txt",
+            "-starts-with-dash.wav",
+        ];
+        for name in names {
+            let path = dir.join(name);
+            std::fs::write(&path, "x").unwrap();
+            assert_eq!(run_fake(&program, &path), Ok(()), "{name}");
+            let args = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(args, format!("1\n{}\n", path.display()), "{name}");
+        }
+        assert!(!dir.join("pwned").exists());
+        assert!(!std::path::Path::new("pwned").exists());
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opener_failures_are_reported() {
+        let dir = temp_dir("failures");
+        let program = fake_opener(&dir, "#!/bin/sh\necho 'no application for this type' >&2\nexit 4\n");
+        let path = dir.join("scene.blend");
+        let err = run_fake(&program, &path).unwrap_err();
+        assert!(err.contains("no application for this type"), "{err}");
+        assert!(err.contains('4'), "{err}");
+        let err = run_opener(dir.join("missing-opener").as_os_str(), &path).unwrap_err();
+        assert!(err.contains("missing-opener"), "{err}");
+        _ = std::fs::remove_dir_all(&dir);
     }
 }

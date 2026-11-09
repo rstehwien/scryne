@@ -21,8 +21,9 @@ use serde::{Deserialize, Serialize};
 use super::{focus::FocusState, projects::Projects, window_state::SavedWindow};
 use crate::{
     panels::{
-        EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL, InboxPanel,
-        TERMINAL_PANEL, TerminalPanel,
+        ASSET_PANEL, AssetPanel, EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL,
+        InboxPanel, TERMINAL_PANEL, TerminalPanel,
+        route::{self, Intent, Surface},
     },
     sessions::{Sessions, ShellSpec},
 };
@@ -158,6 +159,30 @@ pub(super) fn register_panels(cx: &mut App) {
                 unavailable(context.state(), format!("{path} could not be opened."), cx)
             }
         }
+    });
+    // Routed again: a file that has become readable text or an image
+    // since comes back in its own panel.
+    register_panel(cx, ASSET_PANEL, |context, window, cx| {
+        let info = panel_json(&context);
+        let path = info.get("path").and_then(|p| p.as_str()).map(PathBuf::from);
+        let diff = info.get("diff").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let intent = if diff { Intent::Diff } else { Intent::Open };
+        let restored = match path.as_deref().map(|path| route::route(path, intent)) {
+            Some(Surface::Asset(reason)) => AssetPanel::restore(&info, reason, cx).map(panel_handle),
+            Some(Surface::Image) => ImagePanel::restore(&info, window, cx).map(panel_handle),
+            Some(_) => {
+                let mut info = info.clone();
+                if diff {
+                    info["mode"] = "diff".into();
+                }
+                FilePanel::restore(&info, window, cx).map(panel_handle)
+            }
+            None => None,
+        };
+        restored.unwrap_or_else(|| {
+            let path = info.get("path").and_then(|p| p.as_str()).unwrap_or("?");
+            unavailable(context.state(), format!("{path} could not be opened."), cx)
+        })
     });
     register_panel(cx, INBOX_PANEL, |context, window, cx| match InboxPanel::restore(&panel_json(&context), window, cx) {
         Some(panel) => panel_handle(panel),

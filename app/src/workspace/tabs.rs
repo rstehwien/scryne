@@ -234,6 +234,7 @@ impl Workspace {
                     PanelEntity::Terminal(p) => area.remove_panel(p, window, cx),
                     PanelEntity::File(p) => area.remove_panel(p, window, cx),
                     PanelEntity::Image(p) => area.remove_panel(p, window, cx),
+                    PanelEntity::Asset(p) => area.remove_panel(p, window, cx),
                     PanelEntity::Explorer(p) => area.remove_panel(p, window, cx),
                     PanelEntity::Inbox(p) => area.remove_panel(p, window, cx),
                 }
@@ -331,7 +332,7 @@ impl Workspace {
             }));
         }
         // The Projects panel and the Inbox are never hidden, so never pinned.
-        if let Some(info) = info.filter(|info| matches!(info.entity, PanelEntity::Terminal(_) | PanelEntity::File(_) | PanelEntity::Image(_))) {
+        if let Some(info) = info.filter(|info| matches!(info.entity, PanelEntity::Terminal(_) | PanelEntity::File(_) | PanelEntity::Image(_) | PanelEntity::Asset(_))) {
             let (key, pinned) = (key.clone(), info.entity.flags(cx).pinned);
             menu = menu.item(PopupMenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_click(move |_, window, cx| {
                 let key = key.clone();

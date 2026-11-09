@@ -9,7 +9,9 @@
 //! - it shows an attention indicator in its tab title when
 //!   [`crate::attention::Attention`] has an entry for its key.
 
+pub mod asset;
 pub mod projects;
+pub mod route;
 pub mod file;
 pub mod image;
 pub mod inbox;
@@ -18,6 +20,7 @@ pub mod terminal;
 
 use gpui_kit::*;
 
+pub use asset::AssetPanel;
 pub use projects::ProjectsPanel;
 pub use file::FilePanel;
 pub use image::ImagePanel;
@@ -27,6 +30,7 @@ pub use terminal::TerminalPanel;
 pub const TERMINAL_PANEL: &str = "scryne.terminal";
 pub const FILE_PANEL: &str = "scryne.file";
 pub const IMAGE_PANEL: &str = "scryne.image";
+pub const ASSET_PANEL: &str = "scryne.asset";
 pub const EXPLORER_PANEL: &str = "scryne.explorer";
 /// The explorer's key: there is one, over every workspace folder.
 pub const EXPLORER_KEY: &str = "explorer";

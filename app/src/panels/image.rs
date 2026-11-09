@@ -143,7 +143,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 /// `1.2 MB`-style size.
-fn byte_size(bytes: usize) -> String {
+pub(super) fn byte_size(bytes: usize) -> String {
     const UNITS: [&str; 3] = ["KB", "MB", "GB"];
     if bytes < 1024 {
         return format!("{bytes} B");
@@ -230,7 +230,11 @@ impl Panel for ImagePanel {
             .items_center()
             .child(self.label(cx))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
-        tab::chrome(self.key(), title, self.flags, true, tab::no_items, cx)
+        let path = self.path.clone();
+        let items = move |menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut App| {
+            menu.item(super::asset::open_externally_item(path.clone()))
+        };
+        tab::chrome(self.key(), title, self.flags, true, items, cx)
     }
 
     fn inner_padding(&self, _: &App) -> bool {

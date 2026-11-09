@@ -8,6 +8,7 @@ pub mod actions;
 pub mod attention;
 pub mod config;
 pub mod documents;
+pub mod external;
 pub mod fixture;
 #[cfg(feature = "trial")]
 pub mod headless;

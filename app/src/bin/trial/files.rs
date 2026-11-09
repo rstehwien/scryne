@@ -6,7 +6,13 @@ use std::{path::Path, process::Command, time::{Duration, Instant}};
 use gpui_kit::*;
 use anyhow::Context as _;
 use scryne::{
-    panels::{FilePanel, PanelKind, file::FileMode},
+    documents::Documents,
+    panels::{
+        AssetPanel, FilePanel, PanelKind,
+        asset::Launch,
+        file::FileMode,
+        route::{AssetReason, Media},
+    },
     workspace::PanelEntity,
 };
 use serde_json::json;
@@ -167,6 +173,245 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
     if let Err(e) = image(t) {
         t.check("files.image", AREA, "An image opens in an image tab", Some(false), json!({"error": format!("{e:#}")}));
     }
+    if let Err(e) = routing(t) {
+        t.check("files.route-binary", AREA, "File routing", Some(false), json!({"error": format!("{e:#}")}));
+    }
+    Ok(())
+}
+
+/// The asset panel showing `path`, if that is what shows it.
+fn asset_panel(t: &mut Trial, path: &Path) -> Option<Entity<AssetPanel>> {
+    let path = path.to_path_buf();
+    t.panels().into_iter().find_map(|info| match info.entity {
+        PanelEntity::Asset(panel) if t.h.cx.read_entity(&panel, |p, _| *p.path() == path) => Some(panel),
+        _ => None,
+    })
+}
+
+fn close_key(t: &mut Trial, key: &str) {
+    let key = SharedString::from(key.to_string());
+    t.with_ws(|ws, window, cx| ws.close_tabs(vec![key], window, cx));
+    t.settle(100);
+}
+
+fn has_document(t: &mut Trial, path: &Path) -> bool {
+    let path = path.to_path_buf();
+    t.app(|_, cx| Documents::global(cx).read(cx).get(&path).is_some())
+}
+
+/// A fake opener in `dir` that writes its argument count and arguments,
+/// one per line, to `log`; or fails with a message when `log` is `None`.
+fn fake_opener(dir: &Path, name: &str, log: Option<&Path>) -> anyhow::Result<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = dir.join(name);
+    let script = match log {
+        Some(log) => format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n", log.display()),
+        None => "#!/bin/sh\necho 'no application is registered for this file' >&2\nexit 4\n".into(),
+    };
+    std::fs::write(&program, script)?;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+    Ok(program)
+}
+
+/// Spec 009 R2.2-R2.3, R4.3-R4.4: binaries, media, missing and unreadable
+/// files open in the asset panel (never the editor or a text diff), keep
+/// one tab per path, survive a layout reload and retry into their own
+/// surface; Open in default app hands the literal path to the opener,
+/// reports a failure, and leaves an unsaved buffer unsaved.
+fn routing(t: &mut Trial) -> anyhow::Result<()> {
+    let dir = t.out.join("scratch/routing");
+    _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let dir = dir.canonicalize()?;
+    let blend = dir.join("scene with 'quotes' \"and\" $(touch pwned); & `id`.blend");
+    std::fs::write(&blend, b"BLENDER-v300\0\0\x8c\x01binary")?;
+    let video = dir.join("clip.mp4");
+    std::fs::write(&video, b"\0\0\0\x18ftypmp42")?;
+    let html = dir.join("page.html");
+    std::fs::write(&html, "<!doctype html><title>Page</title>\n")?;
+    let missing = dir.join("later.txt");
+    let locked = dir.join("locked.txt");
+    std::fs::write(&locked, "secret\n")?;
+    let log = dir.join("opener.log");
+    let good = fake_opener(&dir, "opener-ok", Some(&log))?;
+    let bad = fake_opener(&dir, "opener-fails", None)?;
+    t.settle(100);
+    let agent = t.shared.agent_key.clone();
+
+    // --- A binary: the asset panel, once, with no text document; Diff
+    // shows the same panel, not a text diff; a layout reload restores it.
+    t.focus_key(&agent);
+    let files_before = t.file_count();
+    let opened = t.with_ws(|ws, window, cx| ws.open_any_file(&blend, window, cx));
+    t.settle(200);
+    let key = format!("file:{}", blend.display());
+    let binary_asset = matches!(opened, Some(PanelEntity::Asset(_)));
+    let reason = asset_panel(t, &blend).map(|p| t.h.cx.read_entity(&p, |p, _| p.reason().clone()));
+    let focused = t.focused_key().as_deref() == Some(key.as_str());
+    let kind_is_file = t.panel(&key).is_some_and(|i| i.kind == PanelKind::File);
+    t.focus_key(&agent);
+    t.with_ws(|ws, window, cx| ws.open_any_file(&blend, window, cx));
+    t.with_ws(|ws, window, cx| ws.open_diff(&blend, window, cx));
+    t.settle(100);
+    let one_tab = t.file_count() == files_before + 1 && t.focused_key().as_deref() == Some(key.as_str());
+    let no_document = !has_document(t, &blend);
+    let shot = t.shot("files-route-binary");
+    let json = t.read(|ws, cx| ws.layout_json(cx));
+    t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
+    t.settle(300);
+    let restored = matches!(t.panel(&key).map(|i| i.entity), Some(PanelEntity::Asset(_)));
+    t.check_shot(
+        "files.route-binary",
+        AREA,
+        "A binary .blend (name with spaces, quotes and shell metacharacters) opens in a focused asset tab (a file tab) with no text document; opening it again or in Diff focuses that one tab; a layout reload restores it",
+        Some(binary_asset && reason == Some(AssetReason::Binary) && focused && kind_is_file && one_tab && no_document && restored),
+        json!({"asset": binary_asset, "reason": format!("{reason:?}"), "focused": focused, "kind_is_file": kind_is_file,
+               "one_tab": one_tab, "no_document": no_document, "restored_after_reload": restored}),
+        shot,
+    );
+
+    // --- Media waits for its player in the asset panel; HTML keeps its
+    // editable source; text and images keep their panels (files.image).
+    t.focus_key(&agent);
+    let media = t.with_ws(|ws, window, cx| ws.open_diff(&video, window, cx));
+    t.settle(100);
+    let media_reason = match &media {
+        Some(PanelEntity::Asset(p)) => Some(t.h.cx.read_entity(p, |p, _| p.reason().clone())),
+        _ => None,
+    };
+    let media_no_document = !has_document(t, &video);
+    let page = t.with_ws(|ws, window, cx| ws.open_any_file(&html, window, cx));
+    t.settle(100);
+    let html_source = match &page {
+        Some(PanelEntity::File(p)) => t.h.cx.read_entity(p, |p, _| p.mode() == FileMode::Source && p.document().is_some()),
+        _ => false,
+    };
+    t.check(
+        "files.route-media-html",
+        AREA,
+        "An .mp4 asked for in Diff opens in the asset panel as video, with no text document; an .html file opens its editable source",
+        Some(media_reason == Some(AssetReason::Media(Media::Video)) && media_no_document && html_source),
+        json!({"media_reason": format!("{media_reason:?}"), "media_no_document": media_no_document, "html_source": html_source}),
+    );
+    close_key(t, &format!("file:{}", video.display()));
+    close_key(t, &format!("file:{}", html.display()));
+
+    // --- Missing, then created: Retry puts the editor in the same tab.
+    // Unreadable, then readable: the same.
+    t.focus_key(&agent);
+    t.with_ws(|ws, window, cx| ws.open_any_file(&missing, window, cx));
+    t.settle(100);
+    let missing_reason = asset_panel(t, &missing).map(|p| t.h.cx.read_entity(&p, |p, _| (p.reason().clone(), p.can_retry())));
+    let missing_key = format!("file:{}", missing.display());
+    let group = t.panel(&missing_key).map(|i| i.group);
+    // Still missing: the panel says so and stays.
+    if let Some(panel) = asset_panel(t, &missing) {
+        t.app(|window, cx| panel.update(cx, |p, cx| p.retry(window, cx)));
+        t.settle(100);
+    }
+    let still_asset = asset_panel(t, &missing).is_some();
+    std::fs::write(&missing, "now here\n")?;
+    if let Some(panel) = asset_panel(t, &missing) {
+        t.app(|window, cx| panel.update(cx, |p, cx| p.retry(window, cx)));
+        t.settle(200);
+    }
+    let after = t.panel(&missing_key);
+    let became_editor = matches!(after.as_ref().map(|i| &i.entity), Some(PanelEntity::File(_)));
+    let same_group = after.as_ref().map(|i| i.group) == group;
+    let tabs_for_missing = t.panels().iter().filter(|i| i.key.as_ref() == missing_key).count();
+
+    let mut unreadable_reason = None;
+    let mut unlocked_editor = false;
+    let root = Command::new("id").arg("-u").output().map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0").unwrap_or(false);
+    if !root {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+        t.focus_key(&agent);
+        t.with_ws(|ws, window, cx| ws.open_any_file(&locked, window, cx));
+        t.settle(100);
+        unreadable_reason = asset_panel(t, &locked).map(|p| t.h.cx.read_entity(&p, |p, _| p.reason().clone()));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644))?;
+        if let Some(panel) = asset_panel(t, &locked) {
+            t.app(|window, cx| panel.update(cx, |p, cx| p.retry(window, cx)));
+            t.settle(200);
+        }
+        unlocked_editor = matches!(t.panel(&format!("file:{}", locked.display())).map(|i| i.entity), Some(PanelEntity::File(_)));
+    }
+    let unreadable_ok = matches!(unreadable_reason, Some(AssetReason::Unreadable(ref err)) if err.contains("ermission"));
+    t.check(
+        "files.route-missing-retry",
+        AREA,
+        "A missing file opens in the asset panel with Retry; Retry while still missing keeps it; once written, Retry replaces it with the editor in the same group, one tab. An unreadable file (mode 000) does the same once readable",
+        Some(
+            missing_reason == Some((AssetReason::Missing, true)) && still_asset && became_editor && same_group && tabs_for_missing == 1
+                && (root || (unreadable_ok && unlocked_editor)),
+        ),
+        json!({"missing": format!("{missing_reason:?}"), "still_asset_while_missing": still_asset, "became_editor": became_editor,
+               "same_group": same_group, "tabs": tabs_for_missing, "unreadable": format!("{unreadable_reason:?}"),
+               "unlocked_editor": unlocked_editor, "skipped_unreadable_as_root": root}),
+    );
+    close_key(t, &missing_key);
+    close_key(t, &format!("file:{}", locked.display()));
+
+    // --- Open in default app: the literal path reaches the opener as one
+    // argument; a failing opener is reported in the panel.
+    t.app(|_, cx| scryne::external::set_opener(good.clone(), cx));
+    let Some(panel) = asset_panel(t, &blend) else { anyhow::bail!("the .blend tab is gone") };
+    t.app(|window, cx| panel.update(cx, |p, cx| p.open_externally(window, cx)));
+    let p2 = panel.clone();
+    let opened_ms = t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| *p.launch() == Launch::Opened));
+    let args = std::fs::read_to_string(&log).unwrap_or_default();
+    let literal = args == format!("1\n{}\n", blend.display());
+    let no_injection = !dir.join("pwned").exists() && !Path::new("pwned").exists();
+    t.app(|_, cx| scryne::external::set_opener(bad.clone(), cx));
+    t.app(|window, cx| panel.update(cx, |p, cx| p.open_externally(window, cx)));
+    let p2 = panel.clone();
+    t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| matches!(p.launch(), Launch::Failed(_))));
+    let failure = t.h.cx.read_entity(&panel, |p, _| p.launch().clone());
+    let reported = matches!(&failure, Launch::Failed(err) if err.contains("no application is registered"));
+    let shot = t.shot("files-open-externally-failed");
+
+    // An unsaved text buffer: the saved file opens; the buffer stays dirty
+    // and unsaved.
+    t.app(|_, cx| scryne::external::set_opener(good.clone(), cx));
+    std::fs::write(&missing, "saved text\n")?;
+    t.focus_key(&agent);
+    let (text_key, text_panel) = t.open_file(&missing)?;
+    t.focus_key(&text_key);
+    set_mode(t, &text_panel, FileMode::Source);
+    t.settle(100);
+    t.key("ctrl-home")?;
+    t.type_text("unsaved ")?;
+    t.settle(100);
+    let unsaved_notice = t.app(|_, cx| scryne::external::has_unsaved_edits(&missing, cx));
+    let _ = std::fs::remove_file(&log);
+    let task = t.app(|window, cx| scryne::external::open(missing.clone(), window, cx));
+    let log2 = log.clone();
+    t.wait_until(Duration::from_secs(5), move |_| log2.exists());
+    t.settle(100);
+    drop(task);
+    let saved_path_opened = std::fs::read_to_string(&log).unwrap_or_default() == format!("1\n{}\n", missing.display());
+    let disk_unchanged = std::fs::read_to_string(&missing)? == "saved text\n";
+    let doc = t.h.cx.read_entity(&text_panel, |p, _| p.document().cloned().expect("a document"));
+    let still_dirty = t.h.cx.read_entity(&doc, |d, _| d.is_dirty());
+    t.check_shot(
+        "files.open-externally",
+        AREA,
+        "Open in default app passes the literal .blend path (spaces, quotes, $(...), ;, &, backticks) as the one argument to the opener, runs no shell, shows Opened; a failing opener's message shows in the panel; for a dirty text buffer the saved file is opened, the unsaved-edits notice applies, the file on disk and the buffer stay as they were",
+        Some(opened_ms.is_some() && literal && no_injection && reported && unsaved_notice && saved_path_opened && disk_unchanged && still_dirty),
+        json!({"opened_ms": ms_opt(opened_ms), "args": args, "literal": literal, "no_injection": no_injection,
+               "failure": format!("{failure:?}"), "reported": reported, "unsaved_notice": unsaved_notice,
+               "saved_path_opened": saved_path_opened, "disk_unchanged": disk_unchanged, "buffer_still_dirty": still_dirty}),
+        shot,
+    );
+    // Discard the edit so closing asks nothing.
+    t.app(|window, cx| doc.update(cx, |d, cx| d.reload_from_disk(window, cx)))?;
+    let text_key = text_key.clone();
+    close_key(t, &text_key);
+    t.app(|_, cx| scryne::documents::Documents::global(cx).update(cx, |docs, cx| _ = docs.close(&missing, cx)));
+    close_key(t, &key);
+    t.settle(100);
+    _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
 

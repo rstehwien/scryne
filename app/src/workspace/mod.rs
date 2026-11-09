@@ -16,6 +16,7 @@ pub mod new_session;
 pub mod preview;
 pub mod projects;
 pub mod quit;
+mod routing;
 pub mod tabs;
 pub mod window_state;
 mod skin;
@@ -50,9 +51,9 @@ use crate::{
     attention::{self, Attention, AttentionEntry},
     config::ConfigError,
     panels::{
-        EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
+        AssetPanel, EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
         file::FileMode,
-        image::image_format,
+        route::Intent,
         tab::{TabFilter, TabFlags},
     },
     picker::Picker,
@@ -196,6 +197,7 @@ pub enum PanelEntity {
     Terminal(Entity<TerminalPanel>),
     File(Entity<FilePanel>),
     Image(Entity<ImagePanel>),
+    Asset(Entity<AssetPanel>),
     Explorer(Entity<ProjectsPanel>),
     Inbox(Entity<InboxPanel>),
 }
@@ -206,6 +208,7 @@ impl std::fmt::Debug for PanelEntity {
             Self::Terminal(e) => ("Terminal", e.entity_id()),
             Self::File(e) => ("File", e.entity_id()),
             Self::Image(e) => ("Image", e.entity_id()),
+            Self::Asset(e) => ("Asset", e.entity_id()),
             Self::Explorer(e) => ("Explorer", e.entity_id()),
             Self::Inbox(e) => ("Inbox", e.entity_id()),
         };
@@ -229,6 +232,10 @@ impl PanelEntity {
             Ok(panel) => return Some(Self::Image(panel)),
             Err(view) => view,
         };
+        let view = match view.downcast::<AssetPanel>() {
+            Ok(panel) => return Some(Self::Asset(panel)),
+            Err(view) => view,
+        };
         let view = match view.downcast::<ProjectsPanel>() {
             Ok(panel) => return Some(Self::Explorer(panel)),
             Err(view) => view,
@@ -241,6 +248,7 @@ impl PanelEntity {
             Self::Terminal(panel) => f(panel.read(cx)),
             Self::File(panel) => f(panel.read(cx)),
             Self::Image(panel) => f(panel.read(cx)),
+            Self::Asset(panel) => f(panel.read(cx)),
             Self::Explorer(panel) => f(panel.read(cx)),
             Self::Inbox(panel) => f(panel.read(cx)),
         }
@@ -262,7 +270,7 @@ impl PanelEntity {
     pub fn kind(&self) -> PanelKind {
         match self {
             Self::Terminal(_) => PanelKind::Terminal,
-            Self::File(_) | Self::Image(_) => PanelKind::File,
+            Self::File(_) | Self::Image(_) | Self::Asset(_) => PanelKind::File,
             Self::Explorer(_) => PanelKind::Explorer,
             Self::Inbox(_) => PanelKind::Inbox,
         }
@@ -291,6 +299,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel.read(cx).focus_handle(cx),
             Self::File(panel) => panel.read(cx).focus_handle(cx),
             Self::Image(panel) => panel.read(cx).focus_handle(cx),
+            Self::Asset(panel) => panel.read(cx).focus_handle(cx),
             Self::Explorer(panel) => panel.read(cx).focus_handle(cx),
             Self::Inbox(panel) => panel.read(cx).focus_handle(cx),
         }
@@ -302,6 +311,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel_handle(panel.clone()),
             Self::File(panel) => panel_handle(panel.clone()),
             Self::Image(panel) => panel_handle(panel.clone()),
+            Self::Asset(panel) => panel_handle(panel.clone()),
             Self::Explorer(panel) => panel_handle(panel.clone()),
             Self::Inbox(panel) => panel_handle(panel.clone()),
         }
@@ -313,6 +323,7 @@ impl PanelEntity {
             Self::Terminal(p) => p.entity_id(),
             Self::File(p) => p.entity_id(),
             Self::Image(p) => p.entity_id(),
+            Self::Asset(p) => p.entity_id(),
             Self::Explorer(p) => p.entity_id(),
             Self::Inbox(p) => p.entity_id(),
         })
@@ -324,6 +335,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel.read(cx).flags(),
             Self::File(panel) => panel.read(cx).flags(),
             Self::Image(panel) => panel.read(cx).flags(),
+            Self::Asset(panel) => panel.read(cx).flags(),
             Self::Explorer(_) | Self::Inbox(_) => TabFlags::default(),
         }
     }
@@ -334,6 +346,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
             Self::File(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
             Self::Image(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
+            Self::Asset(panel) => panel.update(cx, |panel, cx| panel.set_preview(preview, cx)),
             Self::Explorer(_) | Self::Inbox(_) => {}
         }
     }
@@ -344,6 +357,7 @@ impl PanelEntity {
             Self::Terminal(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
             Self::File(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
             Self::Image(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
+            Self::Asset(panel) => panel.update(cx, |panel, cx| panel.set_pinned(pinned, cx)),
             Self::Explorer(_) | Self::Inbox(_) => {}
         }
     }
@@ -353,6 +367,7 @@ impl PanelEntity {
         match self {
             Self::File(panel) => Some(panel.read(cx).path().clone()),
             Self::Image(panel) => Some(panel.read(cx).path().clone()),
+            Self::Asset(panel) => Some(panel.read(cx).path().clone()),
             _ => None,
         }
     }
@@ -971,8 +986,9 @@ impl Workspace {
         }
     }
 
-    /// Open `path` in an image panel when it is an image, else in a file
-    /// panel, or focus the panel already showing it.
+    /// Open `path` in the surface its routing picks (spec 009 R2.2): a file
+    /// panel, an image panel or the asset panel. Focus the panel already
+    /// showing it instead.
     pub fn open_any_file(
         &mut self,
         path: impl AsRef<Path>,
@@ -988,26 +1004,15 @@ impl Workspace {
             self.focus_key(&info.key, window, cx);
             return Some(info.entity);
         }
-
-        let panel = match image_format(&path) {
-            Some(_) => ImagePanel::open(path.clone(), cx).map(PanelEntity::Image),
-            None => FilePanel::open(path.clone(), window, cx).map(PanelEntity::File),
-        };
-        let panel = match panel {
-            Ok(panel) => panel,
-            Err(err) => {
-                eprintln!("scryne: cannot open {}: {err:#}", path.display());
-                window.push_notification(format!("Cannot open {}: {err}", path.display()), cx);
-                return None;
-            }
-        };
+        let panel = self.file_panel(path, Intent::Open, window, cx);
         let target = self.center_target_group(window, cx);
         self.place(panel.clone(), DockPlacement::Center, target, window, cx);
         Some(panel)
     }
 
     /// Open a file in Diff, or focus its panel and switch it to Diff (spec
-    /// 007 R3.1). A file not on disk opens as a Diff-only panel (R3.2).
+    /// 007 R3.1). A text file not on disk opens as a Diff-only panel (R3.2);
+    /// binary data opens in its own surface, never a text diff.
     pub fn open_diff(&mut self, path: impl AsRef<Path>, window: &mut Window, cx: &mut Context<Self>) -> Option<PanelEntity> {
         self.open_diff_in(path.as_ref(), None, window, cx)
     }
@@ -1028,21 +1033,7 @@ impl Workspace {
                 info.entity
             }
             None => {
-                let panel = if path.exists() {
-                    match image_format(&path) {
-                        Some(_) => ImagePanel::open(path.clone(), cx).map(PanelEntity::Image),
-                        None => FilePanel::open(path.clone(), window, cx).map(PanelEntity::File),
-                    }
-                } else {
-                    Ok(PanelEntity::File(FilePanel::open_deleted(path.clone(), window, cx)))
-                };
-                let panel = match panel {
-                    Ok(panel) => panel,
-                    Err(err) => {
-                        window.push_notification(format!("Cannot open {}: {err}", path.display()), cx);
-                        return None;
-                    }
-                };
+                let panel = self.file_panel(path, Intent::Diff, window, cx);
                 let (placement, target) = match group {
                     Some((placement, group)) => (placement, Some(group)),
                     None => (DockPlacement::Center, self.center_target_group(window, cx)),
@@ -1245,6 +1236,7 @@ impl Workspace {
                 PanelEntity::Terminal(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::File(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Image(p) => area.remove_panel(p.clone(), window, cx),
+                PanelEntity::Asset(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Explorer(p) => area.remove_panel(p.clone(), window, cx),
                 PanelEntity::Inbox(p) => area.remove_panel(p.clone(), window, cx),
             }

@@ -57,7 +57,7 @@ impl Workspace {
     pub fn tab_project(entity: &PanelEntity, cx: &App) -> Option<ProjectId> {
         match entity {
             PanelEntity::Terminal(panel) => panel.read(cx).session().read(cx).spec.project,
-            PanelEntity::File(_) | PanelEntity::Image(_) => {
+            PanelEntity::File(_) | PanelEntity::Image(_) | PanelEntity::Asset(_) => {
                 let path = entity.file_path(cx)?;
                 Projects::global(cx)?.read(cx).first_holding(&path)
             }

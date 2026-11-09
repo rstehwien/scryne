@@ -116,6 +116,17 @@ Areas are named by position: Left, Right, Bottom and Main. Toggle Explorer
 follows the explorer: dragged to the right dock, it collapses and reveals that
 dock. Reset layout (in the picker) puts everything back.
 
+Files open in the surface their kind needs. Text and Markdown open in the
+file panel, images in the image panel. Video, audio and binary files such as
+`.blend` open in an asset tab: the file's name, path and size, Open in default
+app, and Copy path. A missing or unreadable file opens there too, with the
+error and Retry. The editor never decodes binary data, and changed-only
+navigation shows binary files in the same asset tab, never as a text diff.
+Open in default app is also on file rows in Projects and in a file tab's
+menu. It runs `xdg-open` (Linux), `open` (macOS), or `$SCRYNE_OPENER` when
+set, with the path as the only argument and no shell. A failure shows as a
+notification. A file with unsaved edits opens as saved, with a notice.
+
 The layout is saved to `layout.json` in the state directory (or to
 `$SCRYNE_LAYOUT`) and restored on the next start, whichever folders are open. Terminals restored after a
 restart are new processes.
@@ -359,6 +370,7 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 | `src/sessions/launch.rs` | Sessions from launch profiles: the spec, placeholders and quoting, the typed command's timing, the environment. |
 | `src/panels/terminal/` | Terminal panel and GPUI element: rendering, keys, mouse, selection, palette, box drawing. |
 | `src/documents.rs` | Document store: one buffer per path, byte-exact save, disk polling and conflicts. |
+| `src/panels/route.rs`, `src/workspace/routing.rs`, `src/panels/asset.rs`, `src/external.rs` | File routing (which surface opens a file), the asset tab, Open in default app. |
 | `src/panels/file.rs`, `src/panels/file/` | File panel with Source (GPUI Kit `Editor`), Preview (`TextView` Markdown) and Diff (`git diff` + `Diff`) modes. |
 | `src/panels/explorer/` | Lazy explorer on `uniform_list`, `notify` watcher, `git status` marks. |
 | `src/workspace/` | Window chrome, dock layout, open-or-focus, attention badges, layout persistence, tab overflow menu. |

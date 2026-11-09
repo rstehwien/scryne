@@ -1,7 +1,7 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-Phase 01 is complete on Ubuntu. The answered questions remain in
+Phases 01–02 are complete on Ubuntu. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
 
@@ -100,17 +100,17 @@ document identity and providing a useful fallback (R2, R4.3–4.4).
 
 ### Tasks
 
-- [ ] Add failing tests for HTML/media/image/text/unsupported classification,
+- [x] Add failing tests for HTML/media/image/text/unsupported classification,
   explicit Source/Diff routes, same-file identity and missing/unreadable files.
-- [ ] Introduce a small shared file-routing boundary in `workspace` and `panels`;
+- [x] Introduce a small shared file-routing boundary in `workspace` and `panels`;
   preserve existing text/image routes. Prepare HTML/media route descriptors for
   later phases without instantiating unfinished viewers.
-- [ ] Add the unsupported-file surface with path, Copy path, external-open and
+- [x] Add the unsupported-file surface with path, Copy path, external-open and
   failure/retry feedback; ensure binary changed-file requests avoid text decoding.
-- [ ] Add argument-safe platform openers and file-row/panel actions, including
+- [x] Add argument-safe platform openers and file-row/panel actions, including
   `.blend`. Exercise spaces, quotes and shell metacharacters with a fake launcher;
   show launch errors and the unsaved-source notice without saving anything.
-- [ ] Add routing/open-or-focus trial coverage, then run shared verification.
+- [x] Add routing/open-or-focus trial coverage, then run shared verification.
 
 ### Acceptance criteria
 
@@ -129,7 +129,34 @@ source/preview surfaces; avoid keys that duplicate `Documents` entries.
 
 ### Evidence
 
-Not run.
+Complete on Ubuntu, 2026-11-09 (same machine and versions as Phase 01).
+macOS: pending (`open` launcher, asset tab, layout restore).
+
+- Routing: `panels/route.rs` classifies by extension (images, HTML, media),
+  else by the first 8 KiB (NUL or non-UTF-8 is binary), and maps content and
+  intent to a surface; `workspace/routing.rs` builds the panel. HTML still
+  opens its source; media and binaries open the new asset tab
+  (`panels/asset.rs`, `file:` key, re-routed on layout restore). Missing/unreadable files show the error and Retry,
+  which swaps in the right panel in place. Deleted binaries in Diff get the
+  asset tab, never a text diff.
+- Opener: `platform::run_opener` passes the path as one argument without a
+  shell, reports exit status and stderr; `$SCRYNE_OPENER` overrides
+  `xdg-open`/`open`. `external.rs` runs it off the UI thread, notifies
+  failures and the unsaved-edits notice, saves nothing. On Projects file
+  rows, file/image/asset tab menus and the asset tab.
+- Red/green: 8 new unit tests (6 route, 2 fake-launcher: spaces, quotes,
+  `$(...)`, `;`, `&`, backticks, failure) failed against stubs, then passed.
+- Shared verification: build ok; 299 tests (baseline 291); clippy `trial`
+  and `trial,previews`: the 12 baseline warnings, none new; trial 154/157 in
+  both runs, identical; only the 3 declared failures. New checks:
+  `files.route-binary`, `.route-media-html`, `.route-missing-retry` (incl.
+  mode 000), `.open-externally` (fake launcher, failure, dirty buffer).
+- Native (XWayland, dev build, scratch state/config, fake opener): asset tabs
+  for `.blend`, `.mp4` (Diff) and a missing file restored from a layout and
+  rendered (screenshots). Real `xdg-open` on a missing path exits 4 with a
+  message. Pending owner: clicking Open in default app/Copy path/Retry
+  and the context-menu items in a real window, one real opener launch, and
+  the look of the asset tab.
 
 ## Phase 03 — Browser dock, navigation and visibility
 

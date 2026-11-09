@@ -5,20 +5,14 @@
 //! The preview flag lives on the panel ([`crate::panels::tab::TabFlags`]),
 //! so the dock stays the only record of which tab is a group's preview.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::Path};
 
-use gpui_kit::component::{
-    WindowExt as _,
-    dock::{DockPlacement, InsertTarget, NodeId},
-};
+use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId};
 use gpui_kit::*;
 
 use super::{PanelEntity, Workspace};
 use crate::{
-    panels::{FilePanel, ImagePanel, TerminalPanel, file::FileMode, image::image_format},
+    panels::{TerminalPanel, file::FileMode, route::Intent},
     sessions::Sessions,
 };
 
@@ -84,13 +78,8 @@ impl Workspace {
                 info.entity
             }
             None => {
-                let panel = match self.file_panel(path.clone(), diff, window, cx) {
-                    Ok(panel) => panel,
-                    Err(err) => {
-                        window.push_notification(format!("Cannot open {}: {err}", path.display()), cx);
-                        return None;
-                    }
-                };
+                let intent = if diff { Intent::Diff } else { Intent::Open };
+                let panel = self.file_panel(path, intent, window, cx);
                 self.show_in_preview(panel.clone(), group, window, cx);
                 panel
             }
@@ -99,18 +88,6 @@ impl Workspace {
             file.update(cx, |file, cx| file.set_mode(FileMode::Diff, window, cx));
         }
         Some(panel)
-    }
-
-    /// A new panel for `path`: an image panel for an image, a Diff-only
-    /// panel for a file not on disk when `diff`, else a file panel.
-    pub(super) fn file_panel(&self, path: PathBuf, diff: bool, window: &mut Window, cx: &mut App) -> anyhow::Result<PanelEntity> {
-        if diff && !path.exists() {
-            return Ok(PanelEntity::File(FilePanel::open_deleted(path, window, cx)));
-        }
-        match image_format(&path) {
-            Some(_) => ImagePanel::open(path, cx).map(PanelEntity::Image),
-            None => FilePanel::open(path, window, cx).map(PanelEntity::File),
-        }
     }
 
     /// Show session `id` in the preview tab of the last focused center

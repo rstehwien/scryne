@@ -2086,6 +2086,9 @@ impl ProjectsPanel {
                 let menu = move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                     let menu = menu
                         .action_context(focus.clone())
+                        .when(!is_dir, |menu| {
+                            menu.item(crate::panels::asset::open_externally_item(full.clone())).separator()
+                        })
                         .menu("Copy path", Box::new(CopyPath { path: full.clone() }))
                         .when_some(relative.clone(), |menu, path| menu.menu("Copy relative path", Box::new(CopyPath { path })));
                     match item {

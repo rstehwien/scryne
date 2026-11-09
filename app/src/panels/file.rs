@@ -997,7 +997,12 @@ impl Panel for FilePanel {
                 this.child(div().text_xs().text_color(theme.muted_foreground).child("●"))
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
-        tab::chrome(self.key(), title, self.flags, true, tab::no_items, cx)
+        let path = self.path.clone();
+        let deleted = self.document.is_none();
+        let items = move |menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut App| {
+            if deleted { menu } else { menu.item(super::asset::open_externally_item(path.clone())) }
+        };
+        tab::chrome(self.key(), title, self.flags, true, items, cx)
     }
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide
