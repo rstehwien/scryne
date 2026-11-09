@@ -1,6 +1,6 @@
 //! Changed files (spec 007): the Projects panel's Changed only view lists
-//! every changed file of the tracked repositories, expanded or not, with
-//! a deleted file as `D`; a shell's new file in an unexpanded repository
+//! every changed file below an open root, with a deleted file as `D`;
+//! a shell's new file in an unexpanded repository
 //! shows within 5 s; and the view's own collapses leave the normal tree's
 //! expansion as it was.
 
@@ -106,6 +106,7 @@ pub fn changes(t: &mut Trial) -> anyhow::Result<()> {
     let before = shown(t, &e, &root);
 
     set_changed_only(t, &e, true);
+    root_expansion(t, &e, project, &root, &before);
     list(t, &e, &root, [&repo1, &clean, &deep, &clone])?;
     deleted_row(t, &e, &repo1);
     deleted_diff(t, &e, &repo1);
@@ -118,7 +119,32 @@ pub fn changes(t: &mut Trial) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Acceptance 2: with nothing expanded, Changed only lists repo-001's
+/// A collapsed root stays collapsed on entry. Activating its row toggles
+/// the changed tree without touching the normal tree's expansion.
+fn root_expansion(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, root: &Path, before: &[PathBuf]) {
+    let initially_closed = shown(t, e, root) == before;
+    let toggle = |t: &mut Trial| {
+        t.app(|window, cx| e.update(cx, |e, cx| e.activate_path(root, window, cx)));
+        t.settle(60);
+    };
+    toggle(t);
+    let opened = shown(t, e, root).contains(&root.join(fixture::GIT_REPO).join("src/main/java/App.java"));
+    toggle(t);
+    let closed_again = shown(t, e, root) == before;
+    let normal_closed = !t.h.cx.read_entity(e, |e, _| e.is_expanded_in(project, root));
+    t.check(
+        "changes.root-expansion",
+        AREA,
+        "Changed only keeps a collapsed root closed; activating the root opens and closes its changed files without changing normal expansion",
+        Some(initially_closed && opened && closed_again && normal_closed),
+        json!({"initially_closed": initially_closed, "opened": opened, "closed_again": closed_again, "normal_closed": normal_closed}),
+    );
+    // Leave it open for the changed-file checks that follow.
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, root, true, cx)));
+    t.settle(60);
+}
+
+/// Acceptance 2: with the root expanded, Changed only lists repo-001's
 /// README.md, App.java and NOTES.md and the deep repository's changes,
 /// with the directories leading to them, and nothing from the clean
 /// repository or the clone.
@@ -287,6 +313,8 @@ fn open_in_diff(t: &mut Trial, e: &Entity<ProjectsPanel>, repo1: &Path) {
     let tree_mode = from_tree.as_ref().map(|p| t.h.cx.read_entity(p, |f, _| f.mode()));
     // An open panel switches to Diff from the changed-only view.
     set_changed_only(t, e, true);
+    let (project, root) = t.h.cx.read_entity(e, |e, _| e.places_holding(repo1)[0].clone());
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &root, true, cx)));
     let switched = activate(t, e, &readme).map(|p| t.h.cx.read_entity(&p, |f, _| f.mode()));
     if let Some(p) = &from_tree {
         close(t, p);
@@ -323,9 +351,6 @@ fn shell_edit(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path
     );
 }
 
-/// Acceptance 8 and R2.6: collapsing a directory in the changed-only view
-/// leaves the normal tree alone; turning the toggle on again shows it open;
-/// turning it off restores the normal tree's rows.
 /// R2.3: a project made while the view is on shows in it, with no session
 /// and no change, until the view goes off; turned on again, it is hidden.
 fn new_project(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
@@ -359,7 +384,10 @@ fn new_project(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Acceptance 8 and R2.6: normal expansion survives changes to both roots
+/// and inner directories, and each entry inherits the normal root state.
 fn toggle_off(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, root: &Path, repo1: &Path, before: &[PathBuf]) {
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, root, true, cx)));
     let src = repo1.join("src");
     let app = repo1.join("src/main/java/App.java");
     t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &src, false, cx)));
@@ -370,6 +398,8 @@ fn toggle_off(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, root
     let after = shown(t, e, root);
     let saved = t.h.cx.read_entity(e, |e, _| e.saved_view());
     set_changed_only(t, e, true);
+    let root_still_closed = shown(t, e, root) == before;
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, root, true, cx)));
     let open_again = shown(t, e, root).contains(&app);
     set_changed_only(t, e, false);
     // repo-001 and docs/ are still open inside the collapsed fixture folder.
@@ -378,15 +408,31 @@ fn toggle_off(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, root
     t.settle(60);
     let inner_kept = shown(t, e, root).contains(&repo1.join("docs/spec.md"));
     let shot = t.shot("changes-toggle-off");
+    set_changed_only(t, e, true);
+    let open_root_kept = shown(t, e, root).contains(&app);
+    t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, root, false, cx)));
+    set_changed_only(t, e, false);
+    let normal_root_kept = shown(t, e, root).contains(&repo1.join("docs/spec.md"));
     t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &root_dir, false, cx)));
     t.settle(60);
     t.check_shot(
         "changes.toggle-off",
         AREA,
-        "Collapsing src/ in the changed-only view hides App.java there and leaves the normal tree alone; turning Changed only off shows the normal tree's earlier rows, repo-001/docs still open inside, and on again shows src/ open",
-        Some(hidden && !normal_src && after == before && inner_kept && saved.get("changed_only") == Some(&json!(false)) && open_again),
+        "Changed-only expansion leaves the normal tree alone; re-entry inherits closed or open roots, resets inner paths, and turning it off restores both root and inner expansion",
+        Some(
+            hidden
+                && !normal_src
+                && after == before
+                && inner_kept
+                && saved.get("changed_only") == Some(&json!(false))
+                && open_again
+                && root_still_closed
+                && open_root_kept
+                && normal_root_kept,
+        ),
         json!({"hidden": hidden, "normal_src_expanded": normal_src, "rows_before": names(before, root), "rows_after": names(&after, root),
-               "inner_kept": inner_kept, "open_again": open_again}),
+               "inner_kept": inner_kept, "open_again": open_again, "root_still_closed": root_still_closed,
+               "open_root_kept": open_root_kept, "normal_root_kept": normal_root_kept}),
         shot,
     );
 }

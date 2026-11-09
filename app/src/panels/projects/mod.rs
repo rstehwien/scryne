@@ -485,6 +485,8 @@ impl ProjectsPanel {
             // The root is listed even when collapsed, so its changes and Git
             // status are followed; then each expanded directory.
             if let Some(root) = self.model.place(id).filter(|place| place.is_dir).map(|place| place.path.clone()) {
+                // Also seed restored panels whose Changed only toggle is on.
+                self.changed_open.set_open(id, &root, false, self.model.is_expanded(id, &root));
                 self.open_dir(id, &root, cx);
                 self.walk(root, cx);
             }
@@ -851,7 +853,8 @@ impl ProjectsPanel {
     }
 
     /// Show only changed files, or the normal tree again. Turning it on
-    /// opens every directory leading to changes and reads every status.
+    /// keeps each root's normal expansion, opens paths leading to changes
+    /// beneath it, and reads every status.
     pub fn set_changed_only(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.changed_only == on {
             return;
@@ -859,6 +862,9 @@ impl ProjectsPanel {
         self.changed_only = on;
         if on {
             self.changed_open.reset();
+            for place in self.model.places().iter().filter(|place| place.is_dir) {
+                self.changed_open.set_open(place.id, &place.path, false, self.model.is_expanded(place.id, &place.path));
+            }
             self.read_changes(cx);
         } else {
             self.new_in_view.clear();

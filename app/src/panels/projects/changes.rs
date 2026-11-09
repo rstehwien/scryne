@@ -98,8 +98,9 @@ pub fn files_in_order<'a>(trees: impl IntoIterator<Item = &'a [Node]>) -> Vec<Pa
 }
 
 /// Which directories the changed-only view shows open (spec 007 R2.6):
-/// directories leading to changes start open, untracked directories and
-/// the directories listed from disk below them start closed. Kept apart
+/// roots inherit the normal tree's expansion; paths leading to changes
+/// beneath them start open. Untracked directories and the directories
+/// listed from disk below them start closed. Kept apart
 /// from the normal tree's expansion, and never saved.
 #[derive(Debug, Default)]
 pub struct ChangedExpansion {

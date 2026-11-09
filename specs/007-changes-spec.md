@@ -15,11 +15,11 @@ The Projects panel can show only the files with pending Git changes, and the own
 ### R2 The changed-only view
 
 1. The Projects panel header has a **Changed only** toggle. It is off when the panel is first made, and the layout keeps it.
-2. With it on, each project shows its sessions as usual, then under each folder only the paths of changed files and the directories leading to them, every directory expanded. Each changed row has the normal tree's status letter and colour.
+2. With it on, each project shows its sessions as usual. Each folder root keeps its normal open or closed state; opening it shows only changed files and the directories leading to them, those paths initially expanded. Each changed row has the normal tree's status letter and colour.
 3. A folder with no changes is hidden. A project with no sessions and no changes is hidden, except a project made while the toggle is on, which shows until the toggle goes off. With nothing to show, the panel says "No changes".
 4. An untracked directory is one row; expanding it lists its contents from disk.
 5. A deleted file has a row, marked `D`, though it is not on disk.
-6. Collapsing a directory in the changed-only view does not change the normal tree. It lasts until the toggle goes off, and the layout does not save it; turning the toggle on shows every directory expanded. Turning it off shows the normal tree with the rows it had expanded before.
+6. Opening or closing a root or inner directory in the changed-only view does not change the normal tree. It lasts until the toggle goes off, and the layout does not save it; turning the toggle on inherits each root's normal expansion and resets the paths beneath it. Turning it off shows the normal tree with the rows it had expanded before.
 
 ### R3 Opening a changed file
 
@@ -38,7 +38,7 @@ The Projects panel can show only the files with pending Git changes, and the own
 ## Acceptance
 
 - Besides `repo-001`, the fixture holds a clean repository and a dirty one three levels down, under collapsed directories.
-- With a project holding the fixture root, nothing expanded, Changed only lists `repo-001`'s `README.md`, `src/main/java/App.java` (modified) and `NOTES.md` (untracked), and the deep repository's changes, and nothing from the clean one.
+- With a project holding the fixture root collapsed, Changed only keeps it closed. Opening the root lists `repo-001`'s `README.md`, `src/main/java/App.java` (modified) and `NOTES.md` (untracked), and the deep repository's changes, and nothing from the clean one. Closing it hides those paths again.
 - Activating `README.md` opens Diff from the changed-only view and Source from the normal tree.
 - A file deleted in `repo-001` shows as `D`, and opens as a Diff with every line removed.
 - A file renamed with `git mv` and one line changed shows a Diff with one line removed and one added.
