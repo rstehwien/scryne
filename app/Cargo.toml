@@ -22,8 +22,16 @@ name = "trial"
 path = "src/bin/trial.rs"
 required-features = ["trial"]
 
+# The native web engine, which also plays media (spec 009). Needs WebKitGTK
+# development packages on Linux: see README.md.
+[[bin]]
+name = "preview-probe"
+path = "src/bin/preview_probe.rs"
+required-features = ["previews"]
+
 [features]
 trial = ["gpui-kit/test-support", "dep:image"]
+previews = ["dep:gpui-webview", "dep:wry", "dep:url"]
 
 [dependencies]
 # GPUI Kit pins its GPUI snapshot (gpui-pre =0.3.10). Do not add gpui, gpui-pre,
@@ -61,6 +69,12 @@ serde_json_lenient = "=0.2.4"
 indexmap = { version = "=2.14.2", features = ["serde"] }
 # Session ids, persisted in the layout and passed as SCRYNE_SESSION_ID.
 uuid = { version = "=1.29.0", features = ["v4", "serde"] }
+# Same release as gpui-kit: it shares the Kit's GPUI. Media plays in its
+# HTML <video> and <audio> elements.
+gpui-webview = { version = "=0.8.1", optional = true }
+# gpui-webview's own Wry, to build pages.
+wry = { package = "lb-wry", version = "=0.53.3", optional = true }
+url = { version = "2", optional = true }
 
 [target."cfg(unix)".dependencies]
 signal-hook = "=0.4.5"

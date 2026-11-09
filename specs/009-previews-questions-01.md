@@ -117,3 +117,20 @@ Then run:
 - No recommendations were overridden, no questions remain unanswered, and no
   further question set is required. Review the working spec, then run
   `generate-plan` for `009-previews-spec.md` if it matches the intended behavior.
+
+## Post-plan decision: browser-based media (2026-11-09)
+
+Phase 01 built `gpui-video-player` 0.1.3 against the Kit's GPUI through a
+vendored repin. It decoded and sought MP4 and MKV, but it has no controls, starts
+playing while opening, cannot open audio-only files, only logs decode errors,
+and assumes unpadded frame rows: a 322-pixel-wide video panicked a debug build
+and would draw skewed in release. WebKitGTK's own `<video>`/`<audio>` played
+and sought MP4, MKV and WAV and rejected a corrupt file, with standard controls.
+
+> Decision: Use browser-based media only. The owner accepts that macOS does not
+> play `.mkv`, `.flv` or `.ogv`; the goal is more media formats and web
+> previews, and the browser gives media for free with less to install and
+> support.
+
+Folded into the spec (R1.2–1.3, R2.2 table, R2.4, R3.10, R4.1, R4.5,
+Acceptance). The vendored player and the GStreamer dependency were removed.

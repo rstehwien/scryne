@@ -44,8 +44,39 @@ Rust stable 1.96 or newer. On Ubuntu:
 sudo apt install gcc g++ clang pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev libssl-dev libzstd-dev
 ```
 
-At runtime you need a Wayland or X11 session and a Vulkan driver (Mesa's
-`mesa-vulkan-drivers` on AMD/Intel). The first build compiles about 535 crates;
+At runtime you need an X11 display and a Vulkan driver (Mesa's
+`mesa-vulkan-drivers` on AMD/Intel). On Linux Scryne always connects through
+X11, which in a Wayland session is XWayland (`sudo apt install xwayland`;
+Ubuntu's desktop has it). Without `DISPLAY` it stops with an error that says so.
+
+### Web and media previews
+
+The `previews` feature adds the native web engine, `gpui-webview`: WebKitGTK
+on Linux, WKWebView on macOS. Video and audio play in its HTML `<video>` and
+`<audio>` elements with their standard controls. On Ubuntu it needs:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+```
+
+WebKitGTK decodes media through GStreamer: `gstreamer1.0-libav` has H.264 and
+AAC, `-good` Matroska, VP9 and WAV, `-base` Opus. macOS needs nothing extra;
+its engine does not play `.mkv`, `.flv` or `.ogv`.
+
+To check the engine in a real window:
+
+```bash
+scripts/preview-fixtures.sh            # writes target/preview-fixtures
+cargo run --features previews --bin preview-probe -- --auto target/preview-fixtures
+```
+
+`--auto` prints a `PASS`/`FAIL` line per check (page JavaScript and WebGL;
+each fixture opens paused, plays, seeks and pauses, and the corrupt one fails;
+hide/show; hiding under an overlay) and exits non-zero on any failure. Without
+`--auto` the window stays open with the media controls on the page and buttons
+for hide/show and the overlay. `preview-fixtures.sh` needs `ffmpeg` with
+libx264, libvpx and libopus. The first build compiles about 535 crates;
 a clean debug or release build took under a minute on a 32-core machine.
 
 ## Run it

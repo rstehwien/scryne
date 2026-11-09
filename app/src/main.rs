@@ -17,6 +17,10 @@ fn main() {
         std::process::exit(2);
     }
     let folder = folder.map(|folder| folder.canonicalize().unwrap_or(folder));
+    if let Some(message) = scryne::platform::x11_startup_error(std::env::var_os("DISPLAY").as_deref()) {
+        eprintln!("{message}");
+        std::process::exit(2);
+    }
     // Before the app starts: on the first run this asks the login shell
     // which agents are installed, which can take a few seconds.
     let config = scryne::config::startup();
@@ -30,7 +34,7 @@ fn main() {
         unsafe { std::env::remove_var(name) };
     }
 
-    gpui_kit::application()
+    scryne::platform::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             cx.set_global(config);

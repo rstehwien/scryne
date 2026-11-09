@@ -64,9 +64,47 @@ pub fn window_options(options: WindowOptions) -> WindowOptions {
     options
 }
 
+/// The windowed application. On Linux it connects only to X11 (XWayland in a
+/// Wayland session), which native web and media views require; elsewhere it
+/// is the platform's own.
+pub fn application() -> gpui_kit::Application {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    return gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    return gpui_kit::application();
+}
+
+/// Why the windowed application cannot start, given the `DISPLAY` variable,
+/// or `None` when it names an X11 display. Linux only: other platforms need
+/// no display variable.
+pub fn x11_startup_error(display: Option<&std::ffi::OsStr>) -> Option<String> {
+    if !cfg!(any(target_os = "linux", target_os = "freebsd")) || display.is_some_and(|display| !display.is_empty()) {
+        return None;
+    }
+    Some(
+        "scryne: no X11 display (DISPLAY is not set). On Linux Scryne runs through X11; in a \
+         Wayland session that is XWayland. Log in to a desktop session, or install and enable \
+         XWayland (Ubuntu: sudo apt install xwayland), then start Scryne again."
+            .into(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{shortcut_label_alt_on, shortcut_label_on};
+    use super::{shortcut_label_alt_on, shortcut_label_on, x11_startup_error};
+
+    #[test]
+    fn linux_startup_needs_an_x11_display() {
+        let linux = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        let missing = x11_startup_error(None);
+        assert_eq!(missing.is_some(), linux);
+        if let Some(message) = missing {
+            assert!(message.contains("DISPLAY"), "{message}");
+            assert!(message.contains("XWayland"), "{message}");
+        }
+        assert_eq!(x11_startup_error(Some("".as_ref())).is_some(), linux);
+        assert_eq!(x11_startup_error(Some(":0".as_ref())), None);
+    }
 
     #[test]
     fn shortcut_labels_follow_the_platform() {

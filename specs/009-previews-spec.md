@@ -5,7 +5,8 @@
 Scryne opens local HTML mockups, web pages, video and audio alongside project
 work, with predictable focus, recoverable failures and external-app fallback.
 Linux uses X11, including XWayland within a Wayland desktop session. Project
-creation and single-folder agent launches require fewer repeated choices.
+creation and single-folder agent launches require fewer repeated choices;
+terminal output supports draggable scrollbars and clearing for focused inspection.
 
 ## Requirements
 
@@ -13,13 +14,14 @@ creation and single-folder agent launches require fewer repeated choices.
 
 1. Linux application startup explicitly selects X11. A missing X11 display
    produces an actionable startup error. macOS retains its native startup path.
-2. Web previews use `gpui-webview`. Local media uses `gpui-video-player` when
-   compatible, or an embedded HTML media player. The chosen implementation
-   meets the same playback requirements and uses compatible GPUI types and
-   backend features, without duplicate incompatible GPUI packages.
+2. Web previews and local media use `gpui-webview` with the platform engine:
+   WebKitGTK on Linux, WKWebView on macOS. Media plays in the engine's HTML
+   video and audio elements. Dependencies share GPUI Kit's GPUI types and
+   backend features.
 3. Build and installation documentation identifies the required WebKitGTK,
-   media-engine and codec packages on Ubuntu and macOS. Playback availability is
-   reported from actual decoding results, not inferred from an extension alone.
+   GStreamer plugin and codec packages on Ubuntu; macOS needs no extra packages.
+   Playback availability is reported from actual decoding results, not inferred
+   from an extension alone. macOS does not play `.mkv`, `.flv` or `.ogv`.
 4. Browser and media resources are created only when used and released when
    closed. Rendering or decoding work does not block terminal input or editing.
 
@@ -36,18 +38,16 @@ creation and single-folder agent launches require fewer repeated choices.
 | --- | --- | --- |
 | `.html`, `.htm` | Web preview | Source, applicable text diff, Reload, Open externally |
 | HTTP/HTTPS URL | Web preview | Address, Back, Forward, Reload, Open externally |
-| `.mp4`, `.mkv` | Video preview | Playback controls, Open externally |
-| `.wav` | Audio preview | Playback controls, Open externally |
+| `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.flv`, `.ogv` | Video in the browser panel | Playback controls, Open externally |
+| `.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.oga`, `.opus`, `.flac` | Audio in the browser panel | Playback controls, Open externally |
 | Existing text, Markdown and images | Their existing surfaces | Existing applicable modes |
 | Unsupported binary file | Informative unsupported-file surface | Open externally, Copy path |
 
 3. Binary assets do not enter the UTF-8 editor or offer a meaningless text
    diff. Missing files and decode/load failures show the path or URL, a useful
    error and a retry or external-open action.
-4. Native media panels participate in tab reuse, pinning, project focus and
-   layout restoration. Restored media is paused. Browser ownership, including
-   browser-backed media, retains its originating project and file or URL
-   independently of its native view.
+4. Browser ownership, including media, retains its originating project and
+   file or URL independently of its native view. Restored media is paused.
 
 ### R3 Web previews
 
@@ -83,9 +83,8 @@ creation and single-folder agent launches require fewer repeated choices.
 9. Local Markdown preview retains relative image and Markdown-link handling.
    Opening linked HTML uses the common file router. Mermaid rendering is not
    added or replaced by this cycle.
-10. Browser-backed media follows the browser surface's visibility, placement
-    and input constraints. Changing playback engines does not place native
-    child webviews into ordinary editor tab groups.
+10. Media follows the browser panel's visibility, placement and input
+    constraints; native child webviews never enter ordinary editor tab groups.
 11. Explicit Reload refreshes HTML and its linked assets without a stale cache.
     Saving the main HTML source in Scryne refreshes its open preview. External
     changes appear on Reload; neither whole-tree watching nor automatic external
@@ -96,9 +95,10 @@ creation and single-folder agent launches require fewer repeated choices.
 
 ### R4 Media and external applications
 
-1. Media opens paused with play/pause, seek, elapsed/duration, volume and mute
-   controls. Video preserves aspect ratio; audio exposes controls without
-   requiring a video frame. Closing a panel stops playback and releases files.
+1. Media opens paused with the engine's standard controls: play/pause, seek,
+   elapsed/duration, volume and mute. Video preserves aspect ratio; audio shows
+   controls without a video frame. Closing the browser panel or replacing its
+   content stops playback and releases the file.
 2. Playback uses bounded buffering rather than loading the entire asset into
    memory. File replacement, deletion and unavailable codecs produce a usable
    error/reload path. Reload and restoration never start playback automatically.
@@ -107,10 +107,9 @@ creation and single-folder agent launches require fewer repeated choices.
    never interpolated into shell commands. Launch failures are reported.
 4. External opening uses saved disk contents and indicates when the source
    buffer has unsaved edits. Opening externally never discards or saves them.
-5. Hiding a media preview, including a project switch in focus mode, pauses
-   playback. Revealing it leaves it paused at the same position. Replacing
-   browser-backed media with another item stops playback. Opening, restoring
-   and reloading media remain paused.
+5. Hiding the browser panel, including under an overlay or for a project switch
+   in focus mode, pauses its media. Revealing it leaves it paused at the same
+   position. Opening, restoring and reloading media remain paused.
 
 ### R5 Small workflow improvements
 
@@ -121,6 +120,14 @@ creation and single-folder agent launches require fewer repeated choices.
    folder item and no other items launches in that folder without a directory
    prompt. Other project shapes retain directory selection and existing target
    precedence. An explicit Choose directory action remains available.
+3. Terminal and agent scrollbar thumbs support pointer dragging through retained
+   output without selecting text or forwarding mouse input to the running
+   application. Incoming output does not force a scrolled-up view to the bottom;
+   returning to the bottom resumes following output. Wheel scrolling remains usable.
+4. Each terminal's hamburger menu includes **Clear Terminal**. It clears that
+   session's visible screen, retained scrollback and selection, returning to the
+   live bottom. The process and connection remain running; no command or control
+   input is sent. Subsequent output appears normally, including application redraws.
 
 ## Acceptance
 
@@ -131,9 +138,10 @@ creation and single-folder agent launches require fewer repeated choices.
   and reusable right panel without duplicate buffers.
 - A three.js fixture renders and accepts interaction; unavailable CDN content
   leaves browser controls usable. A local dev-server URL opens without a build.
-- Required decoding fixtures play and seek: MP4/H.264/AAC, MKV/VP9/Opus and
-  WAV/PCM. Unsupported encoding, missing paths and external-open failure are
-  exercised explicitly.
+- Required decoding fixtures play and seek: MP4/H.264/AAC and WAV/PCM on both
+  platforms, MKV/VP9/Opus on Ubuntu; on macOS an MKV shows the decode failure.
+  Unsupported encoding, missing paths and external-open failure are exercised
+  explicitly.
 - Native-window checks cover resize, scaling, menus, dialogs, picker, focus,
   hide/show, close/reopen and project switching on Ubuntu XWayland and macOS.
   Platform evidence remains separate from automated/headless results.
@@ -144,6 +152,9 @@ creation and single-folder agent launches require fewer repeated choices.
 - A new project becomes current in focus mode; a single-folder agent launch
   skips directory selection; multi-folder, file-only and missing-folder projects
   still ask. Explicit directory selection works in the single-folder case.
+- Terminal and agent scrollbar dragging reaches older output and the live bottom
+  during streaming. Clear Terminal removes earlier output from view and scrollback;
+  a subsequent event appears in the same running session, with other sessions unchanged.
 
 ## Scope boundary
 

@@ -1,7 +1,7 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-All phases are unstarted. The answered questions remain in
+Phase 01 is complete on Ubuntu. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
 
@@ -30,18 +30,18 @@ Goal: establish a buildable, runnable engine combination before product integrat
 
 ### Tasks
 
-- [ ] Record the existing build/test/trial baseline and check upstream Kit,
+- [x] Record the existing build/test/trial baseline and check upstream Kit,
   webview and player releases together. Record upgrade/defer reasoning in TODO;
   retain existing pins unless compatibility requires a bounded change.
-- [ ] Resolve one compatible GPUI type family. Try a compatible native player
+- [x] Resolve one compatible GPUI type family. Try a compatible native player
   release or narrow patch; otherwise use the authorized browser-media fallback.
   Record exact versions/features, patch provenance and removal condition.
-- [ ] Add a minimal native-window probe using the selected dependencies: web
+- [x] Add a minimal native-window probe using the selected dependencies: web
   rendering/WebGL, hide/show and overlay suppression, and playback/seek of
   MP4/H.264/AAC, MKV/VP9/Opus and WAV/PCM fixtures.
-- [ ] Select X11 explicitly in Linux startup; test actionable failure without
+- [x] Select X11 explicitly in Linux startup; test actionable failure without
   a usable display and preserve native macOS startup and the headless harness.
-- [ ] Document build/runtime prerequisites and reproducible fixture generation;
+- [x] Document build/runtime prerequisites and reproducible fixture generation;
   run the shared verification and record available native-platform results.
 
 ### Acceptance criteria
@@ -57,17 +57,41 @@ Product routing, browser dock UI, complete playback controls, broad framework fo
 
 ### Risks / blockers
 
-The player pins 0.3.9; Kit pins 0.3.10. Browser MKV decoding is unproven.
-If neither engine satisfies the fixtures, mark blocked rather than substituting
-external opening or weakening the spec. Native overlay failure also blocks integration.
+If the engine does not satisfy the fixtures, mark blocked rather than
+substituting external opening or weakening the spec. Native overlay failure
+also blocks integration.
 
 ### Notes
 
-`app/Cargo.toml:32` pins the GPUI family; `app/src/main.rs:33` currently chooses the platform automatically.
+`app/Cargo.toml:32` pins the GPUI family; `app/src/platform/mod.rs` `application()` is the single place startup picks the platform.
 
 ### Evidence
 
-Not run.
+Complete on Ubuntu, 2026-11-09: Ubuntu 26.04.1, GNOME Wayland session through
+XWayland, Rust 1.99.0, WebKitGTK 2.52.6, GStreamer 1.28.2 (WebKit's media
+backend). macOS: pending (build, `preview-probe --auto`, startup), required
+before final acceptance.
+
+- Engine: `gpui-webview` =0.8.1 with `lb-wry` =0.53.3, behind the optional
+  `previews` feature; one GPUI (`gpui-pre` 0.3.10). Media uses the engine's
+  `<video>`/`<audio>` (owner decision, questions-01). `gpui-video-player` was
+  built through a repin but dropped: no controls, no audio-only, and a
+  322-px-wide video panicked a debug build. `gpui-fast` stays off, so native
+  views must hide under overlays. Kit 0.9.x upgrade deferred in TODO.
+- X11: `platform::application()` selects `WindowingModes::X11`; test
+  `linux_startup_needs_an_x11_display` (written with the code, not run red).
+  No `DISPLAY`: exit 2 with the XWayland message. Unreachable `DISPLAY=:99`:
+  GPUI panics naming the X server. Normal dev launch (separate
+  `SCRYNE_CONFIG`/`SCRYNE_STATE_DIR`) maps an X11 window.
+- `preview-probe --auto target/preview-fixtures` on XWayland: 9/9 PASS. JavaScript
+  and WebGL (pixel readback; renderer masked as "Apple GPU"); MP4/H.264/AAC,
+  MKV/VP9/Opus and WAV/PCM each open paused, play, seek to the middle and pause
+  without drift; `corrupt.mp4` reports error code 4; hide/show; overlay
+  suppression. Also 9/9 with 322-px-wide videos. Visual check is the owner's.
+- Shared verification after the media switch: build ok; 291 tests passed
+  (baseline 290); clippy with `trial` and `trial,previews`: the 12 baseline
+  warnings, none new; `cargo tree`: no GStreamer or player crates; trial 150/153
+  both runs, identical, only the 3 declared expected failures.
 
 ## Phase 02 — File routing and external opening
 
@@ -140,7 +164,8 @@ Workspace HTML asset loading, media controls, additional browser tabs/profiles.
 
 ### Risks / blockers
 
-Native webviews can escape GPUI clipping. A test double cannot establish real
+Native webviews can escape GPUI clipping. Wry's Linux IPC handler aborts
+the process for `file://` pages, so pages get no IPC handler at all. A test double cannot establish real
 composition; keep the phase open if popup coverage is incomplete.
 
 ### Notes
@@ -199,52 +224,55 @@ Neither implementation may disable page content policies to make a sample pass.
 
 Not run.
 
-## Phase 05 — Media controls and lifecycle
+## Phase 05 — Media in the browser panel
 
-Goal: usable embedded video/audio with bounded buffering and no hidden playback
-(R1.3–1.4, R2, R3.10, R4.1–4.2, R4.5).
+Goal: video and audio play in the browser panel with standard controls,
+bounded resources and no hidden playback (R1.3–1.4, R2, R3.10, R4.1–4.2, R4.5).
 
 ### Tasks
 
-- [ ] Add failing lifecycle tests for initial/restored/reloaded pause, hidden
-  pause, reveal without resume, close/replacement stop, seek and engine failures.
-- [ ] Wire Phase 01's selected engine into media routes. Native panels integrate
-  with preview-tab reuse, pinning, project focus, picker and layout restoration;
-  browser media uses the singleton right panel and its visibility constraints.
-- [ ] Implement play/pause, position/duration, seek, volume/mute, aspect-ratio
-  video and audio-only controls; reject autoplay on reload/restore.
-- [ ] Bound buffering, release handles/files on close or browser replacement,
-  and implement deletion/replacement, unavailable codec and retry feedback.
-- [ ] Exercise all three required fixtures, corrupted/unsupported media, a large
-  asset, repeated open/close, hidden/project-switched playback and restored state.
-  Record memory/resource behavior and native decoding results; run shared verification.
+- [ ] Add failing lifecycle tests for paused open/restore/reload, pause on
+  panel hide (overlay, collapse, project switch), reveal without resume, stop
+  on replace/close, and decode-failure surfacing.
+- [ ] Route the R2.2 media extensions to the browser panel through the Phase 04
+  loader: a generated player page with one `<video>` or `<audio>`, `controls`,
+  no `autoplay`, `preload="metadata"`, aspect-preserving video.
+- [ ] Pause from Scryne by script evaluation whenever the panel hides; never
+  resume on reveal. Report media errors (title report or evaluated query, not
+  IPC) as the error surface with Retry and Open externally.
+- [ ] Handle file deletion/replacement and macOS's unsupported `.mkv`/`.flv`/`.ogv`
+  through that surface; release the file on close or replacement.
+- [ ] Exercise the three fixtures, corrupt/unsupported media, a large asset,
+  repeated open/close, hidden/project-switched playback and restored state.
+  Record memory/resource behavior and native results; run shared verification.
 
 ### Acceptance criteria
 
-- Actual video/audio decode and seek, including audio without video frames.
-- Hiding pauses at the current position; revealing never resumes automatically.
-  Closing/replacing stops playback, and relaunch is paused.
-- Repeated use does not accumulate live players, file handles or unbounded buffers;
-  terminal input remains responsive during playback.
+- Video and audio decode, seek and show standard controls, including audio
+  without a video frame.
+- Hiding pauses at the current position; revealing never resumes. Closing or
+  replacing stops playback, and relaunch is paused.
+- Repeated use does not accumulate webviews or file handles; terminal input
+  remains responsive during playback.
 
 ### Out of scope
 
-Background playback, media editing, extra format guarantees and remote streaming.
+Background playback, custom controls, media editing, remote streaming.
 
 ### Risks / blockers
 
-Browser codec failure cannot be disguised as embedded success via external-open.
-Temporary overlay hiding also pauses browser-backed media. Codec availability
-and native resource release require platform evidence.
+Pausing relies on script evaluation reaching the page before or as it hides.
+Codec availability and resource release need platform evidence; a decode
+failure must not be disguised as success through Open externally.
 
 ### Evidence
 
 Not run.
 
-## Phase 06 — Project creation and direct agent launch
+## Phase 06 — Project launch and terminal usability
 
-Goal: remove the two agreed repeated choices without changing ambiguous launch
-targets (R5).
+Goal: simplify project/agent launch and make streaming terminal output easier
+to inspect with draggable scrollbars and Clear Terminal (R5).
 
 ### Tasks
 
@@ -258,7 +286,19 @@ targets (R5).
   and ambiguous target precedence unchanged.
 - [ ] Expose Choose directory alongside the eligible launch path without
   making it another required confirmation. Revalidate paths before spawning.
-- [ ] Extend project/profile/tab trial checks, then run shared verification.
+- [ ] Add pointer-driven regression tests for terminal/agent thumb dragging,
+  empty/long history, resize, streaming while scrolled up and returning to the
+  bottom. In `panels/terminal/element.rs` and panel input handling, hit-test the
+  thumb and capture dragging before text selection or terminal mouse reporting;
+  map clamped track movement to `sessions/terminal.rs::scroll`.
+- [ ] Add Clear Terminal to the terminal hamburger menu in `panels/terminal/mod.rs`.
+  Implement session-level screen/history clearing under the terminal lock;
+  clear stale selection/offset and notify rendering without PTY writes, process
+  restart or terminal-mode reset. Test queued output and alternate-screen behavior.
+- [ ] Extend project/profile/tab and terminal trial checks. With a continuously
+  running producer, clear old markers, verify they cannot be scrolled back to,
+  then display a new marker from the same process; verify other sessions are
+  unchanged. Exercise actual menu invocation and run shared verification.
 
 ### Acceptance criteria
 
@@ -266,15 +306,22 @@ targets (R5).
   changes nothing.
 - Only an agent launched into a project with exactly one existing folder item
   skips the directory step. Explicit override and all ambiguous cases still work.
+- Thumb dragging scrolls retained terminal/agent output without selecting text
+  or sending application mouse input; scrolling and follow-at-bottom still work.
+- Clear Terminal empties the screen/history while keeping the session alive and
+  accepting subsequent output. It neither sends input nor affects other sessions.
 
 ### Out of scope
 
-Devbox path mapping, worktree creation, launch-policy redesign and other TODO fixes.
+Devbox path mapping, worktrees, launch-policy redesign, log filtering/search,
+output pausing, shell-history deletion and other TODO fixes.
 
 ### Risks / blockers
 
 Picker focus can change the inferred origin; do not let the shortcut silently
 move a session into another project. Disappearing folders must not launch in home.
+Scrollbar capture must release on mouse-up/focus loss; clearing must serialize
+with PTY parsing. Full-screen applications may redraw after a clear.
 
 ### Notes
 
@@ -337,7 +384,7 @@ Not run.
 | R2 routing/identity | 02–05 | 07 |
 | R3 browser/assets/focus | 03–04; media constraints in 05 | 07 |
 | R4 media/external open | 02, 05 | 07 |
-| R5 launch improvements | 06 | 06–07 |
+| R5 launch/terminal improvements | 06 | 06–07 |
 
 Review this plan before implementation. An optional human checkpoint commit
 after spec/plan approval provides a useful return point before dependency work.

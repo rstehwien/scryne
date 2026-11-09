@@ -13,7 +13,7 @@ phase plan; write each spec against the code when its turn comes. The
 explains the priorities below. Reorganized and research checked 2026-11-08.
 
 Current cycle: [009-previews](specs/009-previews-spec.md), web/media previews,
-X11/XWayland startup and two small project-launch fixes. Its
+X11/XWayland startup, project-launch fixes and terminal usability improvements. Its
 [clarification answers](specs/009-previews-questions-01.md) are folded and its
 [seven-phase plan](specs/009-previews-plan.md) is ready for review. No phase is
 implemented. Next
@@ -69,6 +69,12 @@ the remaining work; the spec review process remains in place.
   has no terminal trigger and Markdown links currently open without revealing.
 - [ ] **Terminal scrollback search** (Phase 3j). Make logs and CLI output
   searchable without leaving Scryne.
+- [ ] **Draggable terminal/agent scrollbars.** Grab the thumb to inspect older
+  output, including while output continues; return to the bottom to follow it.
+  Included in spec 009, Phase 06.
+- [ ] **Clear Terminal.** Add a terminal hamburger-menu action that clears the
+  visible screen and scrollback while leaving the server/agent running, so the
+  next event can be inspected in a clean view. Included in spec 009, Phase 06.
 - [ ] **Complete the planned Git review flow** (Phases 2/2b): review state,
   stage/unstage/revert, commit, and Markdown Preview comments saved as ordinary
   text. Preserve the owner's commit/merge/push/PR gates.
@@ -90,9 +96,9 @@ the remaining work; the spec review process remains in place.
 ## File viewers, browser and media
 
 Use a hybrid architecture: native GPUI for text/data and existing image views,
-`gpui-webview` for browser content and complex previews, and
-`gpui-video-player` for local media when compatible, with embedded-browser
-playback accepted as a fallback. Spec 009 covers the first web/media delivery
+and `gpui-webview` for browser content, complex previews and local media
+(its HTML `<video>`/`<audio>`; decided 2026-11-09, see
+[the decision](specs/009-previews-questions-01.md)). Spec 009 covers the first web/media delivery
 and external opening; broader formats remain below. Engine choice is not
 evidence that every format or platform already works.
 
@@ -103,7 +109,7 @@ evidence that every format or platform already works.
 | Existing raster images and simple SVG | Existing native image panel | Preserve working coverage; use the webview for SVG needing browser behavior |
 | Web pages, HTML, documentation, web prototypes | Dedicated `gpui-webview` panel | General browsing, local servers, Storybook/component previews, Cybergyre's three.js pallet viewer |
 | PDF, complex SVG/diagrams, rich document previews | Webview candidate | Validate each engine; PDF may require a bundled renderer such as PDF.js; other document formats need explicit adapters |
-| Video/audio, initially MP4, MKV and WAV | `gpui-video-player` in a native media panel | Verify codecs, audio-only playback, controls, dependencies and packaging on both primary platforms |
+| Video/audio, initially MP4, MKV and WAV | The engine's `<video>`/`<audio>` in the browser panel | macOS does not play MKV, FLV or OGV (accepted); verify codecs and packaging on both primary platforms |
 | Unsupported assets, including Blender files | Open in default/external application | Useful fallback without forcing binary data into the text editor |
 
 - [ ] **Prototype `gpui-webview` against the pinned GPUI stack.** Scryne uses
@@ -128,15 +134,10 @@ evidence that every format or platform already works.
   existing dev-server URLs. Define reload, navigation, zoom, new-window behavior,
   file-access boundaries and separation from privileged application IPC.
   Test WebGL with the actual three.js prototype.
-- [ ] **Prototype `gpui-video-player`.** Its [upstream README][video] requires
-  GStreamer/plugins; its documented `gpui-pre` example pins 0.3.9, whereas
-  Scryne pins 0.3.10 through GPUI Kit. Resolve compatibility without introducing
-  a second GPUI type universe. Test MP4/MKV video and WAV audio, play/pause,
-  seek, volume, large-file playback, failed decoding and resource release.
-  Native rendering is a reason to try it, not a guarantee of no Linux glitches.
-  Prefer a compatible release or narrow patch; if necessary use browser media
-  after verifying decoding on Ubuntu and macOS, especially MKV. A broad GPUI
-  fork or a Kit upgrade is not an assumed solution to the older player pin.
+- [x] **Prototype `gpui-video-player`.** Built against Kit 0.8.1 through a
+  vendored `gpui-pre` repin (spec 009 Phase 01): it decoded MP4/MKV but has no
+  controls, cannot open audio-only files, and panics (debug) or draws skewed
+  (release) on padded frame rows. Dropped for browser media (2026-11-09).
 - [ ] **Define one file routing/capability contract.** Use extension/MIME and
   supported capabilities to select editor, viewer and Git diff when appropriate.
   Reuse an already-open document; keep source and rendered surfaces associated
@@ -170,7 +171,6 @@ evidence that every format or platform already works.
   driven through CDP as alternatives if the webview cannot meet the need.
 
 [webview]: https://gpui-kit.com/versions/v0.8.1/docs/webview/
-[video]: https://github.com/cijiugechu/gpui-video-player
 
 ## Panels, layout and platform reliability
 
@@ -352,10 +352,12 @@ paths; an agent inside devbox should start sessions in that container's director
   editor/diff behavior and GPUI snapshot compatibility. Record the check date,
   available release and upgrade/defer decision here. Check related webview and
   media pins together; validate candidate upgrades before changing pins.
-  Last checked 2026-11-08: Scryne pins Kit 0.8.1 / `gpui-pre` 0.3.10;
-  [Kit 0.9.0](https://github.com/longbridge/gpui-kit/releases/tag/v0.9.0)
-  is available with `gpui-pre` 0.3.11. No upgrade applied; compatibility and
-  regression validation remain to do. Keep this recurring item open.
+  Last checked 2026-11-09 (spec 009 Phase 01): Scryne pins Kit 0.8.1 /
+  `gpui-pre` 0.3.10; Kit and `gpui-webview` 0.9.0 (`gpui-pre` 0.3.11) and
+  0.9.1 (`gpui-pre` 0.3.12, released today) are available.
+  Media no longer needs a separate player. Deferred: keep Kit 0.8.1 with
+  `gpui-webview` 0.8.1 for spec 009, rather than mixing an engine bring-up with
+  a framework upgrade. Revisit after spec 009. Keep this recurring item open.
 
 ## Validation and documentation still open
 
