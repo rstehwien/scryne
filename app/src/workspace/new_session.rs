@@ -47,6 +47,16 @@ pub fn target(origin: Origin, first: Option<ProjectId>, items: impl Fn(ProjectId
     Target { project, dir }
 }
 
+/// Spec 009 R5.2: the folder an agent starts in without the directory step,
+/// when the project's only item is a folder that exists. Any other shape,
+/// including a folder that has gone, asks.
+pub fn single_folder(items: &[PathBuf]) -> Option<PathBuf> {
+    match items {
+        [only] if only.is_dir() => Some(only.clone()),
+        _ => None,
+    }
+}
+
 /// Where a session from `profile` opens: its `area`, else the center for an
 /// agent and the bottom area for anything else.
 pub fn placement(profile: Option<&Profile>) -> DockPlacement {
@@ -101,6 +111,24 @@ mod tests {
         assert_eq!(target(Origin::default(), Some(1)), Target { project: Some(1), dir: a_dir.clone() });
         assert_eq!(target(Origin::default(), None), Target { project: None, dir: home.clone() });
         assert_eq!(target(Origin { row: Some((3, None)), ..Origin::default() }, Some(1)), Target { project: Some(3), dir: home.clone() });
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_a_project_of_one_existing_folder_skips_the_directory_step() {
+        let root = std::env::temp_dir().join(format!("scryne-single-folder-{}", std::process::id()));
+        let (one, two) = (root.join("one"), root.join("two"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        let file = one.join("notes.md");
+        std::fs::write(&file, "").unwrap();
+        let gone = root.join("gone");
+        assert_eq!(single_folder(std::slice::from_ref(&one)), Some(one.clone()));
+        assert_eq!(single_folder(&[one.clone(), two.clone()]), None, "two folders");
+        assert_eq!(single_folder(std::slice::from_ref(&file)), None, "a file only");
+        assert_eq!(single_folder(&[one.clone(), file.clone()]), None, "a folder and a file");
+        assert_eq!(single_folder(std::slice::from_ref(&gone)), None, "a folder that has gone");
+        assert_eq!(single_folder(&[]), None, "no items");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

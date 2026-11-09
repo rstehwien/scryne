@@ -253,10 +253,17 @@ starter file first when there is none). Saving it from that panel reloads the
 settings. After a profile, it asks for a directory: the folder selected in the
 Explorer, else the focused session's directory, else the first workspace
 folder, else home; the workspace folders follow, and a typed directory works.
+An agent profile in a project whose only item is an existing folder starts
+in that folder without asking; its "Choose directory for …" row asks instead.
 New terminal starts `default_profile`, else the first Terminal profile, else
 `$SHELL` with no profile, in that same directory. A session opens in its
 profile's `area`; without one, an agent joins the center group that last held
 a focused agent and anything else opens in Utilities.
+
+Drag a terminal's scrollbar thumb to read back through its output; a view
+scrolled up stays put while output arrives, and the live bottom follows it.
+Clear Terminal, in the tab group's ⋯ menu, empties the screen and scrollback
+of a running session without sending it anything.
 
 A terminal's tab shows its icon and label; the tooltip shows its profile and
 directory. The icon is the session's own, else the profile's `icon`: a bundled

@@ -88,7 +88,9 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
         "New session (Ctrl+Shift+N) lists the profiles with their icons, tints and labels in the file's order, then Edit profiles…",
         Some(
             first_step == Some(None)
-                && labels(&listed) == ["mid", "alpha", "Zeta shell", "Edit profiles…"]
+                // The fixture project is one folder: the agent also offers
+                // Choose directory (spec 009 R5.2).
+                && labels(&listed) == ["mid", "alpha", "Zeta shell", "Choose directory for alpha…", "Edit profiles…"]
                 && glyphs
                 && first_highlight == Some(0),
         ),
@@ -96,10 +98,11 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
         shot,
     );
 
-    // Down, Enter on alpha (an agent): the directory step highlights the
+    // Choose directory for alpha (an agent; alpha itself would start in
+    // the project's one folder unasked): the directory step highlights the
     // default, and Enter starts the session there, in Main.
-    t.key("down")?;
-    t.key("enter")?;
+    let choose = labels(&listed).iter().position(|label| label == "Choose directory for alpha…").unwrap_or(1);
+    t.app(|window, cx| picker.update(cx, |p, cx| p.confirm(choose, window, cx)));
     t.settle(200);
     let second_step = step(t);
     let dirs = entries(t);
@@ -119,8 +122,7 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     let spaced = spaced.canonicalize()?;
     t.key("ctrl-shift-n")?;
     t.settle(200);
-    t.key("down")?;
-    t.key("enter")?;
+    t.app(|window, cx| picker.update(cx, |p, cx| p.confirm(choose, window, cx)));
     t.settle(200);
     t.app(|window, cx| picker.update(cx, |p, cx| p.set_query(&spaced.to_string_lossy(), window, cx)));
     t.settle(100);
@@ -134,7 +136,7 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     t.check(
         "sessions.new-session-directory",
         AREA,
-        "Choosing a profile, with the Projects panel focused, asks for a directory with its selection first and highlighted; Enter starts the agent there in Main, and a typed directory (with a space) works too",
+        "Choose directory for a profile, with the Projects panel focused, asks for a directory with its selection first and highlighted; Enter starts the agent there in Main, and a typed directory (with a space) works too",
         Some(
             selected_ok
                 && second_step == Some(Some("alpha".into()))

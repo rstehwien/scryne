@@ -55,6 +55,65 @@ impl GridLayout {
     }
 }
 
+/// Insets of the scrollbar track from the panel's top and bottom.
+const TRACK_INSET: Pixels = px(4.);
+/// The drawn thumb's width and its gap from the panel's right edge.
+const THUMB_W: Pixels = px(4.);
+const THUMB_GAP: Pixels = px(3.);
+const MIN_THUMB: Pixels = px(24.);
+
+/// The scrollbar along the panel's right edge (spec 009 R5.3), for drawing
+/// it and for mapping a dragged thumb to a scrollback offset. History and
+/// offset are read when needed: output may add history mid-drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollTrack {
+    /// The terminal element's bounds.
+    pub bounds: Bounds<Pixels>,
+    pub screen_rows: usize,
+}
+
+impl ScrollTrack {
+    /// The strip that takes presses: the grid's right padding, full height.
+    pub fn hit(&self) -> Bounds<Pixels> {
+        Bounds::new(point(self.bounds.right() - PAD_X, self.bounds.top()), size(PAD_X, self.bounds.size.height))
+    }
+
+    fn track_top(&self) -> Pixels {
+        self.bounds.top() + TRACK_INSET
+    }
+
+    fn track_h(&self) -> Pixels {
+        (self.bounds.size.height - TRACK_INSET * 2.).max(px(0.))
+    }
+
+    fn thumb_h(&self, history: usize) -> Pixels {
+        let total = (history + self.screen_rows).max(1) as f32;
+        (self.track_h() * (self.screen_rows as f32 / total)).max(MIN_THUMB).min(self.track_h())
+    }
+
+    /// The thumb for `history` lines of scrollback seen `offset` lines back.
+    pub fn thumb(&self, history: usize, offset: usize) -> Bounds<Pixels> {
+        let thumb_h = self.thumb_h(history);
+        let below = match history {
+            0 => 1.,
+            _ => (history - offset.min(history)) as f32 / history as f32,
+        };
+        let top = self.track_top() + (self.track_h() - thumb_h) * below;
+        Bounds::new(point(self.bounds.right() - THUMB_GAP - THUMB_W, top), size(THUMB_W, thumb_h))
+    }
+
+    /// The offset that puts the thumb's top at window `y`, clamped to the
+    /// track: above it is the oldest line, below it the live bottom.
+    pub fn offset_at(&self, history: usize, y: Pixels) -> usize {
+        let span = self.track_h() - self.thumb_h(history);
+        if history == 0 || span <= px(0.) {
+            return 0;
+        }
+        let below = ((y - self.track_top()) / span).clamp(0., 1.);
+        (history as f32 * (1. - below)).round() as usize
+    }
+}
+
 /// Font and cell metrics for the current theme.
 #[derive(Clone)]
 pub struct Metrics {
@@ -196,13 +255,14 @@ impl Element for TerminalElement {
     ) -> Prepainted {
         let metrics = Metrics::measure(window, cx);
         let palette = Palette::from_theme(cx.theme());
-        let scrollbar_color = cx.theme().scrollbar_thumb;
+        let (scrollbar_color, scrollbar_drag_color) = (cx.theme().scrollbar_thumb, cx.theme().scrollbar_thumb_hover);
         let cell = metrics.cell;
 
         let panel = self.panel.read(cx);
         let session = panel.session().clone();
         let focus = panel.focus.clone();
         let marked_text = panel.marked_text.clone();
+        let dragging = panel.scroll_drag.is_some();
         let focused = focus.is_focused(window);
         let palette_changed = panel.palette.as_ref() != Some(&palette);
 
@@ -227,8 +287,10 @@ impl Element for TerminalElement {
         let (grid_cols, grid_rows) = session.read(cx).grid_size();
         let exited = session.read(cx).exit_info().is_some();
         let layout = GridLayout { origin: inner.origin, cell, cols: grid_cols as usize, rows: grid_rows as usize };
+        let track = ScrollTrack { bounds, screen_rows: grid_rows as usize };
         self.panel.update(cx, |p, _| {
             p.layout = Some(layout);
+            p.track = Some(track);
             if palette_changed {
                 p.palette = Some(palette.clone());
             }
@@ -394,17 +456,16 @@ impl Element for TerminalElement {
                 cursor_info = Some((cursor_row as usize, cursor.point.column.0, wide, glyph, bold, cursor.shape));
             }
 
-            // Scrollback position, only while scrolled back.
+            // The scrollbar, while there is scrollback: fainter at the live
+            // bottom, stronger while dragged.
             let history = term.grid().history_size();
-            if offset > 0 && history > 0 {
-                let total = (history + screen_rows) as f32;
-                let track = bounds.size.height - px(8.);
-                let thumb_h = (track * (screen_rows as f32 / total)).max(px(24.));
-                let top = (track - thumb_h) * ((history - offset) as f32 / history as f32);
-                scrollbar = Some((
-                    Bounds::new(point(bounds.right() - px(7.), bounds.top() + px(4.) + top), size(px(4.), thumb_h)),
-                    scrollbar_color,
-                ));
+            if history > 0 {
+                let color = match (dragging, offset) {
+                    (true, _) => scrollbar_drag_color,
+                    (false, 0) => scrollbar_color.opacity(0.5),
+                    (false, _) => scrollbar_color,
+                };
+                scrollbar = Some((track.thumb(history, offset), color));
             }
         }
 
@@ -492,8 +553,14 @@ impl Element for TerminalElement {
         // leaves the panel keeps extending the selection.
         let panel = self.panel.clone();
         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && e.pressed_button == Some(MouseButton::Left) {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            if e.pressed_button == Some(MouseButton::Left) {
                 panel.update(cx, |p, cx| p.drag_to(e.position, window, cx));
+            } else if panel.read(cx).scroll_drag.is_some() {
+                // The release happened where this panel never heard it.
+                panel.update(cx, |p, cx| p.release_scrollbar(cx));
             }
         });
         let panel = self.panel.clone();
@@ -596,5 +663,49 @@ impl Segment {
             underline: style.underline.map(|wavy| UnderlineStyle { thickness: px(1.), color: Some(style.color), wavy }),
             strikethrough: style.strike.then_some(StrikethroughStyle { thickness: px(1.), color: Some(style.color) }),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Bounds, point, px, size};
+
+    use super::{PAD_X, ScrollTrack};
+
+    fn track(height: f32) -> ScrollTrack {
+        ScrollTrack { bounds: Bounds::new(point(px(100.), px(50.)), size(px(600.), px(height))), screen_rows: 20 }
+    }
+
+    #[test]
+    fn the_thumb_runs_from_the_oldest_line_to_the_live_bottom() {
+        let t = track(400.);
+        let (history, rows) = (380, 20);
+        let thumb = t.thumb(history, 0);
+        assert_eq!(thumb.bottom(), px(446.), "at the live bottom");
+        assert_eq!(t.thumb(history, history).top(), px(54.), "at the oldest line");
+        assert_eq!(thumb.size.height, px(392. * rows as f32 / 400.).max(px(24.)));
+        assert!(thumb.left() >= t.hit().left() && thumb.right() <= t.bounds.right(), "drawn inside the strip");
+        assert_eq!(t.hit().right(), t.bounds.right());
+        assert_eq!(t.hit().size.width, PAD_X, "the right padding, never a grid column");
+        assert_eq!(t.hit().size.height, t.bounds.size.height);
+    }
+
+    #[test]
+    fn a_dragged_thumb_maps_back_to_its_offset_and_clamps_to_the_track() {
+        for height in [400., 173.] {
+            let t = track(height);
+            for history in [1, 7, 380, 10_000] {
+                for offset in [0, history / 3, history / 2, history] {
+                    let top = t.thumb(history, offset).top();
+                    let back = t.offset_at(history, top) as i64;
+                    // One pixel spans many lines in a long history.
+                    let per_px = (history as f32 / f32::from(t.bounds.size.height)).ceil() as i64;
+                    assert!((back - offset as i64).abs() <= per_px, "{height} {history} {offset} -> {back}");
+                }
+                assert_eq!(t.offset_at(history, px(-500.)), history, "above the track: the oldest line");
+                assert_eq!(t.offset_at(history, px(5000.)), 0, "below it: the live bottom");
+            }
+        }
+        assert_eq!(track(400.).offset_at(0, px(60.)), 0, "no history");
     }
 }

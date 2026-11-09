@@ -14,7 +14,7 @@ mod rename;
 use std::{ops::Range, sync::Arc};
 
 use alacritty_terminal::{
-    grid::Scroll,
+    grid::{Dimensions as _, Scroll},
     selection::{Selection, SelectionType},
     term::TermMode,
 };
@@ -36,7 +36,7 @@ use crate::workspace::badges;
 use crate::platform::{self, primary};
 use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch, restore};
 use crate::workspace::projects::Projects;
-use element::{GridLayout, TerminalElement};
+use element::{GridLayout, ScrollTrack, TerminalElement};
 pub use palette::Palette as TerminalPalette;
 
 /// Key context for terminal bindings.
@@ -93,6 +93,11 @@ pub struct TerminalPanel {
     /// Palette last handed to the session (for OSC color queries).
     palette: Option<palette::Palette>,
     selecting: bool,
+    /// The scrollbar from the last prepaint, for presses on it.
+    track: Option<ScrollTrack>,
+    /// While the scrollbar thumb is dragged: where it was grabbed, from
+    /// the thumb's top (spec 009 R5.3).
+    scroll_drag: Option<Pixels>,
     /// Sub-line wheel remainder, in pixels.
     scroll_remainder: f32,
     /// IME composition in progress, drawn at the cursor.
@@ -161,6 +166,8 @@ impl TerminalPanel {
                 layout: None,
                 palette: None,
                 selecting: false,
+                track: None,
+                scroll_drag: None,
                 scroll_remainder: 0.,
                 marked_text: None,
                 icon: IconCache::default(),
@@ -252,6 +259,10 @@ impl TerminalPanel {
     /// Tell the session whether it has keyboard focus in the active window.
     fn sync_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
         let here = self.person_is_here(window);
+        if !here {
+            // A drag whose release goes elsewhere ends with the focus.
+            self.release_scrollbar(cx);
+        }
         self.session.update(cx, |session, cx| session.set_focused(here, cx));
     }
 
@@ -365,8 +376,75 @@ impl TerminalPanel {
         (mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift).then_some(mode)
     }
 
+    /// Clear Terminal (spec 009 R5.4): the session's screen, scrollback
+    /// and selection, and this view's drag state.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.selecting = false;
+        self.scroll_drag = None;
+        self.scroll_remainder = 0.;
+        self.session.update(cx, |session, cx| session.clear(cx));
+    }
+
+    /// Whether the scrollbar thumb is being dragged.
+    pub fn dragging_scrollbar(&self) -> bool {
+        self.scroll_drag.is_some()
+    }
+
+    /// The scrollbar from the last frame, while there is scrollback.
+    pub fn scroll_track(&self) -> Option<ScrollTrack> {
+        self.track
+    }
+
+    /// A press on the scrollbar strip grabs the thumb, or brings the thumb's
+    /// middle under the pointer. It is never a selection or a click for
+    /// the program. Returns whether the press was the scrollbar's.
+    fn press_scrollbar(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some(track) = self.track.filter(|track| track.hit().contains(&position)) else { return false };
+        let (history, offset) = {
+            let term = self.session.read(cx).term().lock();
+            (term.grid().history_size(), term.grid().display_offset())
+        };
+        if history == 0 {
+            return false;
+        }
+        let thumb = track.thumb(history, offset);
+        if position.y >= thumb.top() && position.y <= thumb.bottom() {
+            self.scroll_drag = Some(position.y - thumb.top());
+            cx.notify();
+        } else {
+            self.scroll_drag = Some(thumb.size.height / 2.);
+            self.drag_scrollbar(position.y, cx);
+        }
+        true
+    }
+
+    /// Scroll so the dragged thumb sits under the pointer at `y`, against
+    /// the history as it is now (output may have added lines).
+    fn drag_scrollbar(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let (Some(track), Some(grab)) = (self.track, self.scroll_drag) else { return };
+        let session = self.session.read(cx);
+        let mut term = session.term().lock();
+        let target = track.offset_at(term.grid().history_size(), y - grab);
+        let current = term.grid().display_offset();
+        term.scroll_display(Scroll::Delta(target as i32 - current as i32));
+        drop(term);
+        cx.notify();
+    }
+
+    /// End a thumb drag. Returns whether one was in progress.
+    fn release_scrollbar(&mut self, cx: &mut Context<Self>) -> bool {
+        let dragging = self.scroll_drag.take().is_some();
+        if dragging {
+            cx.notify();
+        }
+        dragging
+    }
+
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if self.press_scrollbar(event.position, cx) {
+            return;
+        }
         let Some(layout) = self.layout else { return };
         let (row, col, side) = layout.cell_at(event.position);
         if let Some(mode) = self.mouse_mode(&event.modifiers, cx) {
@@ -390,7 +468,17 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    fn drag_to(&mut self, position: Point<Pixels>, _: &mut Window, cx: &mut Context<Self>) {
+    fn drag_to(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scroll_drag.is_some() {
+            // Focus gone elsewhere ends the drag, whether or not a blur
+            // was heard.
+            if self.focus.is_focused(window) {
+                self.drag_scrollbar(position.y, cx);
+            } else {
+                self.release_scrollbar(cx);
+            }
+            return;
+        }
         if !self.selecting {
             return;
         }
@@ -410,6 +498,10 @@ impl TerminalPanel {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A thumb drag's release is not the program's either.
+        if event.button == MouseButton::Left && self.release_scrollbar(cx) {
+            return;
+        }
         if event.button == MouseButton::Left
             && let Some(layout) = self.layout
             && let Some(mode) = self.mouse_mode(&event.modifiers, cx)
@@ -639,6 +731,14 @@ impl Panel for TerminalPanel {
 
     // No `tab_name`: Kit's tab bar prefers it over `title`, which would hide
     // the status badge.
+
+    /// The tab group's menu (spec 009 R5.4).
+    fn dropdown_menu(&mut self, menu: PopupMenu, _: &mut Window, cx: &mut Context<Self>) -> PopupMenu {
+        let panel = cx.entity().downgrade();
+        menu.item(PopupMenuItem::new("Clear Terminal").on_click(move |_, _, cx| {
+            _ = panel.update(cx, |panel, cx| panel.clear(cx));
+        }))
+    }
 
     fn inner_padding(&self, _: &App) -> bool {
         false

@@ -48,6 +48,13 @@ name = "media-probe"
 path = "src/bin/media_probe.rs"
 required-features = ["previews"]
 
+# Spec 009 Phase 06's native check of project launch and terminal
+# inspection (scratch state only).
+[[bin]]
+name = "inspect-probe"
+path = "src/bin/inspect_probe.rs"
+required-features = ["previews"]
+
 [features]
 trial = ["gpui-kit/test-support", "dep:image"]
 previews = ["dep:gpui-webview", "dep:wry", "dep:webkit2gtk", "dep:gdk", "dep:gtk"]

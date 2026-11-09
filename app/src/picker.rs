@@ -29,14 +29,14 @@ use indexmap::IndexMap;
 
 use crate::{
     attention::AttentionEntry,
-    config::Profile,
+    config::{Profile, ProfileKind},
     panels::{PanelKind, browser::policy},
     sessions::{
         TerminalSession,
         identity,
         status::Status,
     },
-    workspace::{PanelInfo, Workspace, area_name},
+    workspace::{PanelInfo, Workspace, area_name, projects::ProjectId},
 };
 
 pub fn init(_cx: &mut App) {}
@@ -55,12 +55,30 @@ pub enum PickerTarget {
     Command(PickerCommand),
     /// Open a web address in the Browser Preview (spec 009 R3.2).
     OpenUrl(String),
-    /// New session: go on to the directory step with this profile.
+    /// New session: start this profile. An agent in a project of one
+    /// folder starts there (spec 009 R5.2); else the directory step.
     Profile(String),
+    /// New session: the directory step with this profile, whatever the
+    /// project holds.
+    ChooseDirectory(String),
     /// New session: open `settings.jsonc`.
     EditProfiles,
     /// New session: start the chosen profile in this directory.
     StartIn(PathBuf),
+}
+
+/// Where New session's session goes, decided as the picker opens, before
+/// it takes the focus (spec R4.1, spec 009 R5.2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionTarget {
+    /// The project it joins (`None`: a new one).
+    pub project: Option<ProjectId>,
+    /// That project's name, shown in the prompt.
+    pub name: Option<SharedString>,
+    /// The directory step's default.
+    pub dir: PathBuf,
+    /// The project's only item, a folder: where an agent starts unasked.
+    pub folder: Option<PathBuf>,
 }
 
 /// What the picker is choosing.
@@ -122,8 +140,8 @@ pub struct Picker {
     mode: Mode,
     /// The directory step's default, which relative typed paths start from.
     default_dir: Option<PathBuf>,
-    /// The project New session's session joins, by name (`None`: a new one).
-    project: Option<SharedString>,
+    /// Where New session's session goes.
+    session: SessionTarget,
 }
 
 impl Picker {
@@ -139,7 +157,7 @@ impl Picker {
             escape: None,
             mode: Mode::Panels,
             default_dir: None,
-            project: None,
+            session: SessionTarget::default(),
         }
     }
 
@@ -171,14 +189,34 @@ impl Picker {
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
-        // A profile leads to the directory step, in the same dialog.
-        if let PickerTarget::Profile(profile) = entry.target {
-            let (default, folders) = {
-                let workspace = workspace.read(cx);
-                (workspace.new_session_dir(window, cx), workspace.folders(cx))
-            };
-            self.choose_directory(profile, default, folders, window, cx);
-            return;
+        // A profile leads to the directory step, in the same dialog, unless
+        // an agent can start in its project's one folder.
+        let profile = match &entry.target {
+            PickerTarget::Profile(profile) => match self.quick_folder(profile, &workspace, cx) {
+                Some(folder) => Some((profile.clone(), Some(folder))),
+                None => Some((profile.clone(), None)),
+            },
+            PickerTarget::ChooseDirectory(profile) => Some((profile.clone(), None)),
+            _ => None,
+        };
+        let project = self.session.project;
+        match profile {
+            Some((profile, Some(folder))) => {
+                self.mode = Mode::Panels;
+                self.close(window, cx);
+                workspace.update(cx, |workspace, cx| workspace.start_profile_in(&profile, folder, project, window, cx));
+                return;
+            }
+            Some((profile, None)) => {
+                let (default, folders) = {
+                    let workspace = workspace.read(cx);
+                    let default = Some(self.session.dir.clone()).filter(|dir| dir.is_dir());
+                    (default.unwrap_or_else(|| workspace.project_dir(project, cx)), workspace.folders(cx))
+                };
+                self.choose_directory(profile, default, folders, window, cx);
+                return;
+            }
+            None => {}
         }
         let mode = std::mem::take(&mut self.mode);
         self.close(window, cx);
@@ -209,7 +247,7 @@ impl Picker {
             }
             PickerTarget::StartIn(dir) => {
                 if let Mode::Directory(profile) = mode {
-                    workspace.start_profile(&profile, dir, window, cx);
+                    workspace.start_profile_in(&profile, dir, project, window, cx);
                 }
             }
             PickerTarget::Command(PickerCommand::Browser) => {
@@ -220,7 +258,7 @@ impl Picker {
                     window.push_notification(err, cx);
                 }
             }
-            PickerTarget::Profile(_) => {}
+            PickerTarget::Profile(_) | PickerTarget::ChooseDirectory(_) => {}
         });
     }
 
@@ -322,14 +360,25 @@ impl Picker {
         cx.notify();
     }
 
-    /// Which New session step is showing, if any: `Some(None)` for the
-    /// profiles, `Some(Some(profile))` for the directory.
     /// The project New session names, while it is open.
     pub fn new_session_project(&self) -> Option<&str> {
         self.new_session_step()?;
-        self.project.as_deref()
+        self.session.name.as_deref()
     }
 
+    /// Spec 009 R5.2: the folder `profile` starts in without the directory
+    /// step: an agent's, when the project still holds just the folder it
+    /// held as the picker opened. A folder gone since asks; it never falls
+    /// back to home.
+    fn quick_folder(&self, profile: &str, workspace: &Entity<Workspace>, cx: &App) -> Option<PathBuf> {
+        let folder = self.session.folder.as_ref()?;
+        let agent = crate::config::settings(cx).profiles.get(profile).is_some_and(|p| p.kind() == ProfileKind::Agent);
+        let now = workspace.read(cx).single_folder(self.session.project, cx);
+        (agent && now.as_ref() == Some(folder)).then(|| folder.clone())
+    }
+
+    /// Which New session step is showing, if any: `Some(None)` for the
+    /// profiles, `Some(Some(profile))` for the directory.
     pub fn new_session_step(&self) -> Option<Option<&str>> {
         match &self.mode {
             Mode::Panels => None,
@@ -392,21 +441,21 @@ impl Picker {
         })
     }
 
-    /// New session, first step: the profiles in file order, then Edit
-    /// profiles…. Both steps name `project`, the one the session joins
-    /// (`None`: a new one).
+    /// New session, first step: the profiles in file order; with a project
+    /// of one folder, a Choose directory row per agent; then Edit
+    /// profiles…. Both steps name the project the session joins.
     pub fn open_new_session(
         &mut self,
         profiles: &IndexMap<String, Profile>,
-        project: Option<SharedString>,
+        session: SessionTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.mode = Mode::Profiles;
-        self.project = project;
         self.open_paths.clear();
         self.default_dir = None;
-        self.all = profiles.iter().map(|(name, profile)| profile_entry(name, profile)).collect();
+        self.all = new_session_entries(profiles, session.folder.as_deref());
+        self.session = session;
         self.all.push(PickerEntry {
             target: PickerTarget::EditProfiles,
             kind: None,
@@ -453,7 +502,7 @@ impl Picker {
     }
 
     fn placeholder(&self) -> SharedString {
-        let project = match &self.project {
+        let project = match &self.session.name {
             Some(name) => format!("in {name}"),
             None => "in a new project".to_string(),
         };
@@ -487,11 +536,42 @@ fn panel_entry(info: &PanelInfo, folders: &[PathBuf]) -> PickerEntry {
     }
 }
 
-/// A launch profile: its label (else its name), what it runs, its kind.
-fn profile_entry(name: &str, profile: &Profile) -> PickerEntry {
+/// New session's profile rows: each profile in file order, then, when the
+/// project is one `folder`, a Choose directory row for each agent (whose
+/// own row starts in that folder).
+fn new_session_entries(profiles: &IndexMap<String, Profile>, folder: Option<&Path>) -> Vec<PickerEntry> {
+    let agent = |profile: &Profile| profile.kind() == ProfileKind::Agent;
+    let quick = |profile: &Profile| folder.filter(|_| agent(profile));
+    let mut all: Vec<PickerEntry> = profiles.iter().map(|(name, profile)| profile_entry(name, profile, quick(profile))).collect();
+    if let Some(folder) = folder {
+        all.extend(profiles.iter().filter(|(_, profile)| agent(profile)).map(|(name, profile)| PickerEntry {
+            target: PickerTarget::ChooseDirectory(name.clone()),
+            kind: None,
+            label: format!("Choose directory for {}…", profile_label(name, profile)).into(),
+            detail: format!("instead of {}", folder.display()).into(),
+            area: "Directory".into(),
+            attention: None,
+            hidden: false,
+            glyph: None,
+        }));
+    }
+    all
+}
+
+fn profile_label(name: &str, profile: &Profile) -> String {
+    profile.label.clone().filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string())
+}
+
+/// A launch profile: its label (else its name), what it runs, its kind; for
+/// an agent starting in `folder` unasked, that folder first.
+fn profile_entry(name: &str, profile: &Profile, folder: Option<&Path>) -> PickerEntry {
     let runs = profile.command.as_deref().or(profile.program.as_deref()).unwrap_or("shell");
-    let label = profile.label.clone().filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
+    let label = profile_label(name, profile);
     let detail = if label == name { runs.to_string() } else { format!("{name} · {runs}") };
+    let detail = match folder {
+        Some(folder) => format!("in {} · {detail}", folder.display()),
+        None => detail,
+    };
     PickerEntry {
         target: PickerTarget::Profile(name.to_string()),
         kind: Some(PanelKind::Terminal),
@@ -622,7 +702,7 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
         (PickerTarget::Command(PickerCommand::Browser) | PickerTarget::OpenUrl(_), _) => IconName::Globe,
         (PickerTarget::EditProfiles, _) => IconName::Settings,
-        (PickerTarget::StartIn(_), _) => IconName::Folder,
+        (PickerTarget::StartIn(_) | PickerTarget::ChooseDirectory(_), _) => IconName::Folder,
         (_, Some(PanelKind::Terminal)) if entry.label.as_ref() == "agent" => IconName::Bot,
         (_, Some(PanelKind::Terminal)) => IconName::SquareTerminal,
         (_, Some(PanelKind::File)) => IconName::FileText,
@@ -761,7 +841,7 @@ impl Render for Picker {
 
 #[cfg(test)]
 mod tests {
-    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, rank, url_entry};
+    use super::{PickerCommand, PickerEntry, PickerTarget, command_entry, new_session_entries, rank, url_entry};
     use crate::panels::PanelKind;
 
     fn panel(label: &str) -> PickerEntry {
@@ -822,5 +902,31 @@ mod tests {
         let entry = command_entry(PickerCommand::ReloadSettings);
         assert_eq!(entry.target, PickerTarget::Command(PickerCommand::ReloadSettings));
         assert_eq!(entry.kind, None);
+    }
+
+    #[test]
+    fn a_project_of_one_folder_offers_choose_directory_for_each_agent() {
+        use crate::config::Profile;
+        let mut profiles = indexmap::IndexMap::new();
+        profiles.insert("shell".to_string(), Profile::default());
+        let agent = Profile { agent: true, command: Some("claude".into()), label: Some("Claude".into()), ..Default::default() };
+        profiles.insert("claude".to_string(), agent);
+        let folder = std::path::Path::new("/w/app");
+
+        let rows = new_session_entries(&profiles, Some(folder));
+        let targets: Vec<_> = rows.iter().map(|row| row.target.clone()).collect();
+        assert_eq!(
+            targets,
+            [PickerTarget::Profile("shell".into()), PickerTarget::Profile("claude".into()), PickerTarget::ChooseDirectory("claude".into())]
+        );
+        assert_eq!(rows[1].detail.as_ref(), "in /w/app · claude · claude", "the agent says where it starts");
+        assert_eq!(rows[0].detail.as_ref(), "shell", "a shell still asks");
+        assert_eq!(rows[2].label.as_ref(), "Choose directory for Claude…");
+        // The agent's own row ranks first for its name.
+        assert_eq!(rank(&rows, "claude")[0], 1);
+
+        let rows = new_session_entries(&profiles, None);
+        assert_eq!(rows.len(), 2, "no Choose directory rows: every profile asks");
+        assert_eq!(rows[1].detail.as_ref(), "claude · claude");
     }
 }

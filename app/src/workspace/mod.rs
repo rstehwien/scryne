@@ -1549,15 +1549,38 @@ impl Workspace {
     }
 
     /// New session: the picker lists the profiles, then asks for a directory
-    /// (see [`Picker::open_new_session`]).
+    /// (see [`Picker::open_new_session`]). The project and the directory it
+    /// offers are decided now, before the picker takes the focus.
     pub fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(info) = self.focused_panel(window, cx) {
             self.last_active = Some(info.key);
         }
         let settings = crate::config::settings(cx);
-        let project = Projects::name(self.session_target(window, cx).project, cx).map(SharedString::from);
+        let target = self.session_target(window, cx);
+        let target = crate::picker::SessionTarget {
+            name: Projects::name(target.project, cx).map(SharedString::from),
+            folder: self.single_folder(target.project, cx),
+            project: target.project,
+            dir: target.dir,
+        };
         self.picker
-            .update(cx, |picker, cx| picker.open_new_session(&settings.profiles, project, window, cx));
+            .update(cx, |picker, cx| picker.open_new_session(&settings.profiles, target, window, cx));
+    }
+
+    /// The folder an agent of `project` starts in without asking, read now
+    /// (see [`new_session::single_folder`]).
+    pub fn single_folder(&self, project: Option<ProjectId>, cx: &App) -> Option<PathBuf> {
+        let project = self.projects.read(cx).get(project?)?;
+        new_session::single_folder(&project.items)
+    }
+
+    /// The directory New session offers first for `project` when the one it
+    /// offered has gone: its first folder that exists, else home.
+    pub fn project_dir(&self, project: Option<ProjectId>, cx: &App) -> PathBuf {
+        let projects = self.projects.read(cx);
+        let items = |id| projects.get(id).map(|project| project.items.clone()).unwrap_or_default();
+        let origin = new_session::Origin { row: project.map(|id| (id, None)), ..Default::default() };
+        new_session::target(origin, None, items, &crate::paths::home()).dir
     }
 
     /// The directory New session offers first (see [`Self::session_target`]).
@@ -1634,7 +1657,8 @@ impl Workspace {
         self.new_project.as_ref()?.upgrade()
     }
 
-    /// Make a project of `items`, select it, and start `profile` in R4.2's
+    /// Make a project of `items`, select it, make it current (spec 009
+    /// R5.1: focus mode shows its tabs), and start `profile` in R4.2's
     /// directory for it (its first folder, else home).
     pub fn create_project(
         &mut self,
@@ -1655,6 +1679,7 @@ impl Workspace {
                 explorer.select_project(id, cx);
             });
         }
+        self.set_current_project(Some(id), cx);
         if let Some(profile) = profile {
             let items = self.projects.read(cx).get(id).map(|project| project.items.clone()).unwrap_or_default();
             let origin = new_session::Origin { from_panel: true, row: Some((id, None)), session: None };

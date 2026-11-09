@@ -1,7 +1,7 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-Phases 01–05 are complete on Ubuntu. The answered questions remain in
+Phases 01–06 are complete on Ubuntu. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
 
@@ -374,26 +374,26 @@ to inspect with draggable scrollbars and Clear Terminal (R5).
 
 ### Tasks
 
-- [ ] Write failing tests for new-project focus, cancelled creation, exactly
+- [x] Write failing tests for new-project focus, cancelled creation, exactly
   one existing folder item, multiple folders, file-only/mixed items, missing
   folders and the explicit-directory override.
-- [ ] Make `Workspace::create_project` set the current project before launching
+- [x] Make `Workspace::create_project` set the current project before launching
   its initial profile; preserve existing project-selection behavior otherwise.
-- [ ] Add the eligible-agent fast path in profile selection, capturing the
+- [x] Add the eligible-agent fast path in profile selection, capturing the
   intended project before picker focus changes. Keep ordinary shell launches
   and ambiguous target precedence unchanged.
-- [ ] Expose Choose directory alongside the eligible launch path without
+- [x] Expose Choose directory alongside the eligible launch path without
   making it another required confirmation. Revalidate paths before spawning.
-- [ ] Add pointer-driven regression tests for terminal/agent thumb dragging,
+- [x] Add pointer-driven regression tests for terminal/agent thumb dragging,
   empty/long history, resize, streaming while scrolled up and returning to the
   bottom. In `panels/terminal/element.rs` and panel input handling, hit-test the
   thumb and capture dragging before text selection or terminal mouse reporting;
   map clamped track movement to `sessions/terminal.rs::scroll`.
-- [ ] Add Clear Terminal to the terminal hamburger menu in `panels/terminal/mod.rs`.
+- [x] Add Clear Terminal to the terminal hamburger menu in `panels/terminal/mod.rs`.
   Implement session-level screen/history clearing under the terminal lock;
   clear stale selection/offset and notify rendering without PTY writes, process
   restart or terminal-mode reset. Test queued output and alternate-screen behavior.
-- [ ] Extend project/profile/tab and terminal trial checks. With a continuously
+- [x] Extend project/profile/tab and terminal trial checks. With a continuously
   running producer, clear old markers, verify they cannot be scrolled back to,
   then display a new marker from the same process; verify other sessions are
   unchanged. Exercise actual menu invocation and run shared verification.
@@ -421,13 +421,27 @@ move a session into another project. Disappearing folders must not launch in hom
 Scrollbar capture must release on mouse-up/focus loss; clearing must serialize
 with PTY parsing. Full-screen applications may redraw after a clear.
 
-### Notes
-
-`app/src/picker.rs:163` always enters the directory step; `app/src/workspace/mod.rs:1616` creates/selects projects without updating the focus project's ID.
-
 ### Evidence
 
-Not run.
+Complete on Ubuntu (XWayland), 2026-11-09; macOS pending.
+
+| Check | Result |
+| --- | --- |
+| Red first | 6 unit tests; both project trial checks with the change disabled |
+| `cargo build`, `--features previews` | ok |
+| `cargo test --features trial` | 331 passed (baseline 325) |
+| clippy `trial`, `trial,previews` | 12 baseline warnings each |
+| Full trial, two runs | 178/181 each, identical; only the 3 declared failures (baseline 173/176) |
+| `inspect-probe` (native, scratch config, stub agent) | 5/5; CPU while streaming 48% scrolled up, 43% at bottom |
+| Trial changes | `sessions.new` uses Choose directory (fixture is one folder); `session-project` uses two folders; producers print 10 lines/s, since 50 lines/s kept the headless harness from settling |
+
+- Design: New session fixes its target before the picker takes focus; an
+  agent row rechecks the folder (gone: directory step). On the alternate
+  screen Clear clears only the program's screen: `alacritty_terminal`
+  exposes no shell scrollback behind it.
+- Pending owner: drag feel and looks, picker rows (native captures went
+  stale after the drag); whether an agent should ignore a selected
+  subfolder; the alternate-screen limit.
 
 ## Phase 07 — Packaging and native acceptance
 

@@ -132,7 +132,9 @@ pub fn projects(t: &mut Trial) -> anyhow::Result<()> {
     copy_path(t, &base)?;
     with_profiles(t, &base, |t| {
         new_project(t, &base)?;
-        session_project(t, &base)
+        new_project_current(t, &base)?;
+        session_project(t, &base)?;
+        single_folder(t, &base)
     })
 }
 
@@ -295,8 +297,12 @@ fn session_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let (a_sub, b_sub) = (a_dir.join("work"), b_dir.join("lib"));
     std::fs::create_dir_all(&a_sub)?;
     std::fs::create_dir_all(&b_sub)?;
-    let a = create(t, "A", vec![a_dir.clone()]);
-    let b = create(t, "B", vec![b_dir.clone()]);
+    // Two folders each: an agent still asks where (spec 009 R5.2).
+    let (a2, b2) = (base.join("session-a2"), base.join("session-b2"));
+    std::fs::create_dir_all(&a2)?;
+    std::fs::create_dir_all(&b2)?;
+    let a = create(t, "A", vec![a_dir.clone(), a2]);
+    let b = create(t, "B", vec![b_dir.clone(), b2]);
     let e = explorer(t)?;
     let picker = t.read(|ws, _| ws.picker().clone());
     let claude_ix = |t: &mut Trial| {
@@ -381,6 +387,185 @@ fn session_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
         let _ = close_tab(t, &key);
     }
     remove_projects(t, &[a, b]);
+    Ok(())
+}
+
+/// Spec 009 R5.1: in focus mode, a project made by New project… is current
+/// before its first session shows, so that session's tab shows and the
+/// previous project's hide; Escape leaves the current project as it was.
+fn new_project_current(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
+    let (x_dir, new_dir) = (base.join("focus-x"), base.join("focus-new"));
+    std::fs::create_dir_all(&x_dir)?;
+    std::fs::create_dir_all(&new_dir)?;
+    let x = create(t, "focus-x", vec![x_dir.clone()]);
+    let (x_key, x_shell) = shell_in(t, "focus-x-shell", &x_dir, x, false)?;
+    let state = t.read(|ws, _| ws.focus_state());
+    if !state.on {
+        t.with_ws(|ws, _, cx| ws.toggle_focus_mode(cx));
+    }
+    t.with_ws(|ws, _, cx| ws.set_current_project(Some(x), cx));
+    let current = |t: &mut Trial| t.read(|ws, _| ws.focus_state().current);
+    let shows = |t: &mut Trial, key: &str| t.app(|_, cx| scryne::panels::tab::TabFilter::shows(key, cx));
+    let projects = projects_entity(t);
+    let count = |t: &mut Trial| t.app(|_, cx| projects.read(cx).projects().len());
+    let before = count(t);
+
+    let dialog = t.with_ws(|ws, window, cx| ws.open_new_project(window, cx));
+    t.settle(200);
+    let input = t.app(|_, cx| dialog.read(cx).name_input().clone());
+    t.app(|window, cx| input.update(cx, |input, cx| input.set_value("focus-cancelled", window, cx)));
+    t.key("escape")?;
+    t.settle(200);
+    let cancelled = count(t) == before && current(t) == Some(x) && shows(t, &x_key);
+    drop(dialog);
+
+    let dialog = t.with_ws(|ws, window, cx| ws.open_new_project(window, cx));
+    t.settle(200);
+    let input = t.app(|_, cx| dialog.read(cx).name_input().clone());
+    t.app(|window, cx| input.update(cx, |input, cx| input.set_value("focus-new", window, cx)));
+    let dir = new_dir.clone();
+    t.app(|_, cx| {
+        dialog.update(cx, |d, cx| {
+            d.add_items(vec![dir], cx);
+            d.set_profile(Some("shell".into()), cx);
+        })
+    });
+    let id = t.app(|window, cx| dialog.update(cx, |d, cx| d.create(window, cx)));
+    // Current as Create returns, before anything settles.
+    let current_at_once = id.is_some() && current(t) == id;
+    t.settle(300);
+    let sessions = id.map(|id| sessions_of(t, id)).unwrap_or_default();
+    let first = sessions.first().map(|(_, _, key)| key.clone());
+    let new_shown = first.as_ref().is_some_and(|key| shows(t, key));
+    let x_hidden = !shows(t, &x_key);
+    let shot = t.shot("projects-new-project-current");
+    t.check_shot(
+        "projects.new-project-current",
+        AREA,
+        "In focus mode with project X current, New project… with a folder and the shell profile makes the new project current as it is created, so its first terminal shows and X's hides; Escape on the dialog made nothing and left X current",
+        Some(cancelled && current_at_once && sessions.len() == 1 && new_shown && x_hidden),
+        json!({"escape_left_x_current": cancelled, "current_when_created": current_at_once, "sessions": sessions.len(),
+               "new_session_shown": new_shown, "x_session_hidden": x_hidden}),
+        shot,
+    );
+    if !state.on {
+        t.with_ws(|ws, _, cx| ws.toggle_focus_mode(cx));
+    }
+    t.with_ws(|ws, _, cx| ws.set_current_project(state.current, cx));
+    for (_, _, key) in sessions {
+        if let Ok(session) = t.terminal_session(&key) {
+            exit(t, &session);
+        }
+        let _ = close_tab(t, &key);
+    }
+    exit(t, &x_shell);
+    let _ = close_tab(t, &x_key);
+    remove_projects(t, &[x].into_iter().chain(id).collect::<Vec<_>>());
+    Ok(())
+}
+
+/// The New session step the picker is at (`None`: closed).
+type Step = Option<Option<String>>;
+/// A session of a project: id, start directory, panel key.
+type SessionRow = (u64, Option<std::path::PathBuf>, String);
+
+/// Spec 009 R5.2: choosing claude (an agent) for a project of exactly one
+/// existing folder starts it there with no directory step, under that
+/// project; the shell profile, two folders, a file, a folder and a file, and
+/// a folder that has gone (before or while the picker is open) still ask;
+/// Choose directory for claude… asks too, and starts where chosen.
+fn single_folder(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
+    let dir = |name: &str| -> anyhow::Result<std::path::PathBuf> {
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir.canonicalize()?)
+    };
+    let (one, m1, m2, mixed, other, vanishing) = (dir("one")?, dir("multi-1")?, dir("multi-2")?, dir("mixed")?, dir("elsewhere")?, dir("vanishing")?);
+    let file = base.join("only-file.md");
+    std::fs::write(&file, "")?;
+    let gone = base.join("never-there");
+    let e = explorer(t)?;
+    let picker = t.read(|ws, _| ws.picker().clone());
+    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let projects = [
+        ("one", vec![one.clone()]),
+        ("multi", vec![m1.clone(), m2]),
+        ("file-only", vec![file.clone()]),
+        ("mixed", vec![mixed, file.clone()]),
+        ("missing", vec![gone]),
+        ("vanishing", vec![vanishing.clone()]),
+    ];
+    let ids: Vec<ProjectId> = projects.iter().map(|(name, items)| create(t, name, items.clone())).collect();
+    // New session from a project's row, then `label` chosen: the step it
+    // left the picker at (`None`: it closed), and the sessions started.
+    let choose = |t: &mut Trial, ix: usize, label: &str, before: &dyn Fn(&mut Trial)| -> anyhow::Result<(Step, Vec<SessionRow>)> {
+        let id = ids[ix];
+        if t.app(|_, cx| picker.read(cx).is_open()) {
+            t.key("escape")?;
+            t.settle(100);
+        }
+        t.focus_key(&ekey);
+        t.app(|_, cx| e.update(cx, |e, cx| e.select_project(id, cx)));
+        t.settle(100);
+        t.key("ctrl-shift-n")?;
+        t.settle(200);
+        before(t);
+        let at = t.app(|_, cx| picker.read(cx).entries().iter().position(|entry| entry.label.as_ref() == label));
+        let at = at.with_context(|| format!("{label} offered"))?;
+        t.app(|window, cx| picker.update(cx, |p, cx| p.confirm(at, window, cx)));
+        t.settle(400);
+        let step = t.app(|_, cx| picker.read(cx).new_session_step().map(|step| step.map(str::to_string)));
+        Ok((step, sessions_of(t, id)))
+    };
+    let nothing = |_: &mut Trial| {};
+    let asks = Some(Some("claude".to_string()));
+
+    let (step, started) = choose(t, 0, "claude", &nothing)?;
+    let quick = step.is_none() && started.len() == 1 && started[0].1.as_deref() == Some(one.as_path());
+    let agent_started = started.first().map(|s| s.2.clone());
+    let (step, shell) = choose(t, 0, "shell", &nothing)?;
+    let shell_asks = step == Some(Some("shell".to_string())) && shell.len() == 1;
+    t.key("escape")?;
+    let mut ambiguous = serde_json::Map::new();
+    for (ix, (name, _)) in projects.iter().enumerate().take(5).skip(1) {
+        let (step, started) = choose(t, ix, "claude", &nothing)?;
+        ambiguous.insert(name.to_string(), json!(step == asks && started.is_empty()));
+        t.key("escape")?;
+    }
+    let all_ask = ambiguous.values().all(|v| v == &json!(true));
+    // The folder goes while the picker is open: it asks, it never starts in home.
+    let doomed = vanishing.clone();
+    let (step, vanished) = choose(t, 5, "claude", &move |_| {
+        let _ = std::fs::remove_dir_all(&doomed);
+    })?;
+    let vanish_asks = step == asks && vanished.is_empty();
+    t.key("escape")?;
+    // Choose directory for claude…: the directory step, then a typed one.
+    let (step, _) = choose(t, 0, "Choose directory for claude…", &nothing)?;
+    let override_asks = step == asks;
+    let typed = other.display().to_string();
+    t.app(|window, cx| picker.update(cx, |p, cx| p.set_query(&typed, window, cx)));
+    t.app(|window, cx| picker.update(cx, |p, cx| p.confirm(0, window, cx)));
+    t.settle(400);
+    let started = sessions_of(t, ids[0]);
+    let overridden = started.iter().any(|(_, cwd, _)| cwd.as_deref() == Some(other.as_path()));
+    let shot = t.shot("projects-single-folder");
+    t.check_shot(
+        "projects.single-folder-agent",
+        AREA,
+        "Choosing claude for a project of one existing folder starts it in that folder under the project with no directory step; the shell profile, two folders, only a file, a folder and a file, a missing folder and a folder removed while the picker is open all ask; Choose directory for claude… asks and starts in the directory typed",
+        Some(quick && shell_asks && all_ask && vanish_asks && override_asks && overridden),
+        json!({"agent_started_in_folder": quick, "agent_session": agent_started, "shell_asks": shell_asks, "claude_asks": ambiguous,
+               "folder_removed_while_open_asks": vanish_asks, "choose_directory_asks": override_asks, "started_where_typed": overridden}),
+        shot,
+    );
+    for (_, _, key) in sessions_of(t, ids[0]) {
+        if let Ok(session) = t.terminal_session(&key) {
+            exit(t, &session);
+        }
+        let _ = close_tab(t, &key);
+    }
+    remove_projects(t, &ids);
     Ok(())
 }
 

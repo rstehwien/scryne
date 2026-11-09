@@ -468,6 +468,13 @@ impl TerminalSession {
         self.term.lock().scroll_display(scroll);
     }
 
+    /// Clear Terminal (spec 009 R5.4): see [`clear_term`]. The PTY thread
+    /// parses under the same lock, so output is never half cleared.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        clear_term(&mut self.term.lock());
+        cx.notify();
+    }
+
     /// Colors to answer OSC 4/10/11 color queries with (indexed like
     /// `alacritty_terminal::term::color::Colors`).
     pub fn set_palette(&mut self, palette: Arc<[Rgb; 269]>) {
@@ -716,6 +723,32 @@ impl EventListener for Listener {
             }
         }
     }
+}
+
+/// Clear Terminal (spec 009 R5.4), with the PTY thread locked out by the
+/// caller holding the terminal lock: the visible screen, the scrollback and
+/// the selection go, and the view returns to the live bottom. Nothing is
+/// sent to the program and no mode changes.
+pub fn clear_term<T: EventListener>(term: &mut Term<T>) {
+    term.scroll_display(Scroll::Bottom);
+    term.selection = None;
+    let alt = term.mode().contains(TermMode::ALT_SCREEN);
+    let grid = term.grid_mut();
+    if alt {
+        // A full-screen program draws by position and redraws its own
+        // screen; its cursor stays. The shell's screen behind it is not
+        // reachable until it exits.
+        grid.reset_region(..);
+        return;
+    }
+    // The cursor's line (a prompt, or where output continues) moves to the
+    // top of an otherwise empty screen.
+    let cursor = grid.cursor.point.line;
+    let kept = grid[cursor].clone();
+    grid.reset_region(..);
+    grid.clear_history();
+    grid[Line(0)] = kept;
+    grid.cursor.point.line = Line(0);
 }
 
 /// Grid size handed to `Term::new` / `Term::resize`.
@@ -1559,5 +1592,72 @@ mod tests {
         assert!(resumed.agent && resumed.command);
         assert!(!status_setup(&with(Profile::default(), None, None)).agent);
         assert!(!status_setup(&ShellSpec::default()).agent);
+    }
+
+    /// A terminal of `cols` x `rows` with 100 lines of scrollback, fed `bytes`.
+    fn term_with(cols: usize, rows: usize, bytes: &[u8]) -> (alacritty_terminal::Term<alacritty_terminal::event::VoidListener>, alacritty_terminal::vte::ansi::Processor) {
+        use alacritty_terminal::{event::VoidListener, term::Config, vte::ansi::Processor};
+        let config = Config { scrolling_history: 100, ..Config::default() };
+        let mut term = alacritty_terminal::Term::new(config, &super::GridSize { cols, rows }, VoidListener);
+        let mut parser = Processor::new();
+        parser.advance(&mut term, bytes);
+        (term, parser)
+    }
+
+    fn lines<T: alacritty_terminal::event::EventListener>(term: &alacritty_terminal::Term<T>) -> Vec<String> {
+        use alacritty_terminal::{grid::Dimensions, index::{Column, Line, Point}};
+        let grid = term.grid();
+        (grid.topmost_line().0..=grid.bottommost_line().0)
+            .map(|line| {
+                let start = Point::new(Line(line), Column(0));
+                term.bounds_to_string(start, Point::new(Line(line), grid.last_column())).trim_end().to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn clearing_empties_screen_scrollback_and_selection_and_keeps_the_cursor_line() {
+        use alacritty_terminal::{grid::{Dimensions, Scroll}, index::{Column, Line, Point, Side}, selection::{Selection, SelectionType}};
+        let mut out = String::new();
+        for n in 0..40 {
+            out.push_str(&format!("old {n}\r\n"));
+        }
+        out.push_str("$ ls");
+        let (mut term, mut parser) = term_with(20, 5, out.as_bytes());
+        term.scroll_display(Scroll::Delta(10));
+        term.selection = Some(Selection::new(SelectionType::Simple, Point::new(Line(-3), Column(0)), Side::Left));
+        assert!(term.grid().history_size() > 0 && term.grid().display_offset() == 10);
+
+        super::clear_term(&mut term);
+        assert_eq!(term.grid().history_size(), 0, "no scrollback");
+        assert_eq!(term.grid().display_offset(), 0, "the live bottom");
+        assert!(term.selection.is_none());
+        assert_eq!(lines(&term), ["$ ls", "", "", "", ""], "the cursor's line moves to the top");
+        assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(4)));
+        assert!(!lines(&term).iter().any(|line| line.starts_with("old")));
+
+        // Output parsed afterwards appears normally, from the cursor.
+        parser.advance(&mut term, b"\r\nnew 1\r\nnew 2");
+        assert_eq!(lines(&term), ["$ ls", "new 1", "new 2", "", ""]);
+        let _ = term.screen_lines();
+    }
+
+    #[test]
+    fn clearing_a_full_screen_program_keeps_its_cursor_and_modes() {
+        use alacritty_terminal::{index::{Column, Line, Point}, term::TermMode};
+        // A shell line, then a program on the alternate screen with the
+        // mouse reported and the cursor parked at row 3, column 5.
+        let (mut term, mut parser) = term_with(20, 5, b"shell\r\n\x1b[?1049h\x1b[?1000h\x1b[1;1Hmenu\x1b[2;1Hitem\x1b[3;5H");
+        let mode = *term.mode();
+        assert!(mode.contains(TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK));
+
+        super::clear_term(&mut term);
+        assert_eq!(*term.mode(), mode, "no mode changes");
+        assert_eq!(term.grid().cursor.point, Point::new(Line(2), Column(4)), "the program's cursor stays");
+        assert!(lines(&term).iter().all(String::is_empty), "{:?}", lines(&term));
+
+        // Its next redraw draws where it says.
+        parser.advance(&mut term, b"\x1b[1;1Hmenu");
+        assert_eq!(lines(&term)[0], "menu");
     }
 }

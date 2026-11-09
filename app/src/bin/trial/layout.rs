@@ -237,7 +237,7 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
 }
 
 /// The tab-group element (`tab-panel`) whose box holds `p`, smallest first.
-fn group_element_at(t: &mut Trial, p: Point<Pixels>) -> Option<gpui_kit::test::ElementSnapshot> {
+pub(crate) fn group_element_at(t: &mut Trial, p: Point<Pixels>) -> Option<gpui_kit::test::ElementSnapshot> {
     let mut els: Vec<_> = t
         .elements()
         .into_iter()

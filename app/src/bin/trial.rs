@@ -28,6 +28,8 @@ mod changes;
 mod files;
 #[path = "trial/harness.rs"]
 mod harness;
+#[path = "trial/inspect.rs"]
+mod inspect;
 #[path = "trial/layout.rs"]
 mod layout;
 #[path = "trial/paste.rs"]
@@ -219,6 +221,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     section(&mut t, "tabs", "tabs", workspace::crowded);
     section(&mut t, "terminal.flood", "terminal", terminal::flood);
     section(&mut t, "terminal.redraw", "terminal", terminal::resize_redraw);
+    section(&mut t, "terminal.inspect", "terminal", inspect::inspect);
     section(&mut t, "paste", "paste", paste::paste);
     section(&mut t, "tree", "tree", tree::tree);
     section(&mut t, "files", "files", files::files);
