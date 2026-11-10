@@ -92,6 +92,68 @@ and daemon/remote work is now an explicit design direction rather than simply
 an excluded feature. The source notes below remain useful for ideas, but new
 work should be selected from the concept-based TODO.
 
+## Fork or plugin instead of Scryne? (2026-11-09)
+
+After setbacks with the spec 009 browser work, the owner asked whether forking
+Orca or writing Orca plugins would get the wanted workflow sooner, since
+Electron already solves webviews and media. Orca v1.4.214 (commit `9d0110a9`)
+was cloned and its documentation, plugin reference and some source read. Orca
+was not built or run, so this is not a usability retest.
+
+**Decision (owner, 2026-11-09):** keep building Scryne on GPUI and continue
+with `scryned`. Zed shows an editor, terminals, splits and remote work are
+practical in GPUI. The embedded browser is the part without a proven GPUI path;
+keep its scope to previews and opening the system browser so it does not
+consume the daemon work.
+
+### What Orca offers for the owner's questions
+
+| Question | Orca | Fit |
+| --- | --- | --- |
+| A project with several repositories | Importing a parent folder of Git repos makes a **project group**; a **folder workspace** sits at the parent level and binds its task source to one repo. Folder workspaces make no checkout and skip `orca.yaml` setup. Worktrees stay per repo. [Worktrees](https://www.onorca.dev/docs/model/worktrees) | Partial. No single worktree for a spec spanning a DTO library, service and client. Behavior with 150+ repos under one parent is unknown |
+| Docker | No "attach to my existing devbox" mode. A global per-agent command override (`agentCmdOverrides` in settings) can point an agent at a wrapper. A plugin `agent.launch.before` hook can rewrite every launch's command and environment and knows the workspace. Experimental Cloud VM recipes can start a container per worktree running Orca's server | Possible through the hook. Unverified: whether Orca's agent status hooks reach Orca from inside the container |
+| SSH | Imports `~/.ssh/config` through `ssh -G`, checks `known_hosts`, supports jump hosts, uses system OpenSSH for Kerberos and FIDO2 keys. Installs a relay on the host (Linux terminals need build tools for `node-pty`). Remote terminals outlive the app, by default until explicitly ended. Opens SSH worktrees in VS Code Remote-SSH. [SSH](https://www.onorca.dev/docs/ssh) | Strong, but worktree-first: the host is chosen when creating a worktree |
+| Terminals running port forwards | A **Ports** tab for SSH worktrees scans the remote's listening ports and forwards them with one click; forwards persist across restarts and reconnects. Arbitrary tunnels can be saved as global or per-project **Quick Commands** that open a terminal tab. [Terminal](https://www.onorca.dev/docs/terminal#quick-commands) | Good. No built-in attention when a tunnel dies |
+
+### What a plugin can and cannot change
+
+Plugins declare an `execution` level (`data`, `declarative`, `sandboxed-ui`,
+`trusted-worker`). They can contribute sidebar panels (an isolated frame with
+no network), palette commands, keybindings, status bar items, settings, custom
+editors for file types, themes and syntaxes. A `trusted-worker` plugin runs in
+a separate Node process and can call host methods: list, open and rename
+workspaces; create, read and type into terminals; launch agents; open files;
+run built-in commands; show notifications. Hooks cover terminal input,
+workspace creation, agent launch, prompts, agent tool calls and editor save.
+[Plugin authoring](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md),
+[host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md),
+[manifest](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-manifest.md)
+
+Plugins suit wrappers around Orca's workflow: devbox launch wrapping, tunnel
+terminals at startup, notifications, small panels. They cannot change the
+layout or pane model, the project and sidebar model, the worktree-first
+creation flow that got in the owner's way, or the Markdown preview (so no
+blockquote comments added from Preview). Those need a fork.
+
+### Why a fork is costly
+
+The `src/` tree holds about 3.9 million lines of TypeScript, and the last 50
+commits on 2026-11-09 landed within about three hours. A fork that changes the
+project and layout model would diverge within days, and keeping up would become
+the main project. If Orca is ever retried, the cheap test is an hour with: a
+plugin whose `agent.launch.before` hook wraps agents in the devbox (checking
+status hooks still work), a project group over a few real repositories, and one
+tunnel Quick Command.
+
+### What Scryne can take from Orca
+
+Orca is MIT; reuse needs its notice and a check of each file's dependencies.
+Ideas worth reading before settling the daemon are collected in
+[daemon architecture](daemon-architecture.md#remote-terminals-in-orca-and-zed-2026-11-09):
+remote terminal leases with keep-until-reset, `ssh -G` host import, listening
+port detection for tunnels and forwards, and a launch hook as the model for a
+configured devbox launcher.
+
 ## Historical survey (2026-11-01)
 
 The remaining sections preserve the original comparison and its then-current
