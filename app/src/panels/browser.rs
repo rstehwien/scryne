@@ -3,8 +3,8 @@
 //! and replaces it when another address opens. Its page belongs to the
 //! project it was opened from (R2.4).
 //!
-//! A local HTML file is served from its saved contents under the
-//! [`local`] scheme (R3.3–R3.6): the panel shows its path, offers its
+//! A local HTML file is served from its saved contents by Scryne's
+//! loopback server ([`local`], [`stream`]; R3.3–R3.6): the panel shows its path, offers its
 //! source, says when that source has unsaved edits, and reloads when the
 //! source is saved in Scryne (R3.11).
 //!
@@ -17,12 +17,14 @@
 //! cannot clip or draw over. The workspace decides every frame whether it
 //! may be on screen ([`BrowserPanel::present`]); the panel only builds the
 //! engine lazily, the first time a page must be drawn, and drops it on
-//! close (R1.4).
+//! close (R1.4; on Linux the engine parks the native page for reuse).
 
 pub mod engine;
 pub mod local;
 #[cfg(feature = "previews")]
 mod native;
+#[cfg(feature = "previews")]
+pub use native::parked_page;
 pub mod player;
 pub mod policy;
 pub mod stream;
@@ -52,7 +54,7 @@ use crate::{
     documents::{Document, DocumentEvent, Documents},
     workspace::{self, projects::ProjectId},
 };
-use std::path::PathBuf;
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 /// Where the page is in loading.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +113,8 @@ pub struct BrowserPanel {
     /// The open document of the local page shown, and its subscription:
     /// its unsaved edits are noted, its saves reload the page.
     page_document: Option<(Entity<Document>, Subscription)>,
+    /// See [`Self::page_bounds`].
+    page_bounds: Rc<Cell<Bounds<Pixels>>>,
     _events: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -159,6 +163,7 @@ impl BrowserPanel {
                 view: Visibility::default(),
                 owner_name: None,
                 page_document: None,
+                page_bounds: Rc::default(),
                 _events: None,
                 _subscriptions: subscriptions,
             };
@@ -229,6 +234,12 @@ impl BrowserPanel {
     /// The native page view, while there is one.
     pub fn engine_view(&self) -> Option<AnyView> {
         self.engine.as_ref().map(|engine| engine.view())
+    }
+
+    /// Where the page area was last laid out, in window coordinates: empty
+    /// until it is drawn.
+    pub fn page_bounds(&self) -> Bounds<Pixels> {
+        self.page_bounds.get()
     }
 
     /// Whether the native view is on screen, as the engine reports it.
@@ -827,6 +838,21 @@ impl Render for BrowserPanel {
             // A click on the native page reaches GPUI as this press: the page
             // then holds focus here too, not in the panel focused before.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.page_focus.focus(window, cx)))
+            // Where the page is, for the workspace to tell which notifications
+            // reach it: drawn again when it moves.
+            .child({
+                let bounds = self.page_bounds.clone();
+                canvas(
+                    move |area, window, _| {
+                        if bounds.replace(area) != area {
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
             .map(|this| match placeholder {
                 Some(placeholder) => this.child(placeholder),
                 None => this.children(self.engine.as_ref().map(|engine| engine.view())),

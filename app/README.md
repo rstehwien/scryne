@@ -47,7 +47,10 @@ sudo apt install gcc g++ clang pkg-config libfontconfig-dev libwayland-dev libxk
 At runtime you need an X11 display and a Vulkan driver (Mesa's
 `mesa-vulkan-drivers` on AMD/Intel). On Linux Scryne always connects through
 X11, which in a Wayland session is XWayland (`sudo apt install xwayland`;
-Ubuntu's desktop has it). Without `DISPLAY` it stops with an error that says so.
+Ubuntu's desktop has it). Without `DISPLAY`, or when that display refuses the
+connection (no usable `XAUTHORITY`, say, when started outside the desktop
+session), it stops before opening a window with an error naming both
+variables, and exits 2.
 
 ### Web and media previews
 
@@ -99,18 +102,21 @@ scripts/browser-probe.sh [SCRATCH_DIR]
 It serves `fixtures/browser-probe` on a free local port and runs the
 workspace on scratch settings and state with a recording opener, so nothing
 external is launched. It prints a `PASS`/`FAIL` line per check: the page
-loads, hides under the picker, a dialog, a notification, a collapsed dock and
-another project's focus, returns without reloading, does not follow `mailto:`
-or `file:` links, reports a refused connection, is released on close, and
+loads, hides under the picker, a dialog, a collapsed dock and
+another project's focus, stays shown beside a notification, returns without
+reloading, does not follow `mailto:` or `file:` links, reports a refused
+connection, is parked (Linux) or released on close, and
 the app quits cleanly with a page open. `SCRATCH_DIR`, the optional
 argument of every probe script, holds its settings, state and files.
 
 Opening an `.html` file shows its saved page in the Browser Preview (Source,
 or the file panel's Preview button, moves between page and source). The page
-and what it links to are served under `scryne://` from its access root: the
-outermost project folder holding it, else its own folder. Files outside that
-root, symlinks included, and web pages asking for local files are refused and
-reported. Saving the source in Scryne reloads the page; other changes wait for
+and what it links to, its own video and audio included, are served by a
+loopback server inside Scryne (`http://127.0.0.1:PORT/TOKEN/…`, a random
+port and per-root token each run, only its own `Host` accepted) from its
+access root: the outermost project folder holding it, else its own folder.
+Files outside that root, symlinks included, web pages asking for local files
+and every request while a web page is shown are refused and reported. Saving the source in Scryne reloads the page; other changes wait for
 Reload. To check it in a real window:
 
 ```bash
@@ -132,10 +138,9 @@ opened, reloaded and restored paused. Hiding the panel (an overlay, a
 collapsed dock, another project in focus mode) pauses it, and showing it
 again leaves it paused. A file that cannot be played (a codec the engine
 lacks, a damaged or missing file) shows the reason with Retry and Open
-externally. WebKitGTK plays only http(s) media, so the player streams the
-file from a loopback server inside Scryne (127.0.0.1, one random token per
-file opened, the access root checked on every request, byte ranges read
-from disk a chunk at a time). Asked for as a diff, media get the asset tab,
+externally. The player page and its file come from the same loopback
+server (the access root checked on every request, byte ranges read from
+disk a chunk at a time). Asked for as a diff, media get the asset tab,
 with Play. To check it in a real window (playback is muted):
 
 ```bash
@@ -148,9 +153,12 @@ line per check: each fixture opens paused with controls, plays, seeks and
 pauses; corrupt and unknown-codec files report errors; the large file plays
 and seeks without growing Scryne's memory; a terminal echoes while it plays;
 hiding pauses and revealing does not resume; reload and restore are paused;
-deleted and replaced files report; repeated opening adds no processes.
-All pages share one WebKit context, so one `WebKitNetworkProcess` stays for
-the session after the first preview; each closed page's own web process ends.
+deleted and replaced files report; a saved page's own `<video>` and
+`<audio>` (`fixtures/previews/media-page.html`) play and seek; repeated
+opening adds no processes, and 20 closes of the panel leave Scryne's
+descriptors and WebKit processes flat. All pages share one WebKit context,
+so one `WebKitNetworkProcess` stays for the session after the first
+preview; each closed page's own web process ends.
 
 To check project launch and the terminal's scrollbar and Clear Terminal in
 a real window:
@@ -177,10 +185,14 @@ any missing decoder, then runs `preview-probe --auto` and the four probe
 scripts, keeping each one's log in `SCRATCH_DIR`. Set
 `PROBE_SHOT=scripts/x11-shot.py` (Linux; needs `xwininfo` and Python's
 Pillow) to save a screenshot of each step. The probes run in real windows on
-scratch state and launch nothing external; media are muted. Known limits:
-a closed Browser Preview leaves two WebKit buffer descriptors behind, a
-saved page's own `<video>` does not play on Linux, and the page hides
-whenever a notification shows (see TODO.md).
+scratch state and launch nothing external; media are muted.
+
+While the browser has a page, notifications stack at the window's top left,
+clear of the right dock, so the page stays shown; it hides only when a
+notification's column would reach it (a narrow window, a zoomed dock). On
+Linux a closed Browser Preview parks its native page, hidden and with its
+web process ended, and the next one reuses it: tearing a page down leaves
+WebKit render buffers behind.
 
 Licences: WebKitGTK and GStreamer are system libraries (LGPL), linked
 dynamically; `gstreamer1.0-libav` is FFmpeg's decoders. `gpui-webview` is

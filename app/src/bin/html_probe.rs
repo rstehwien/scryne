@@ -126,7 +126,7 @@ impl Probe {
     }
 }
 
-const SITE_OK: &str = "site rev=1 css=ok img=ok svg=ok js=ok module=ok json=ok marker=v1 escape=blocked missing=404";
+const SITE_OK: &str = "site rev=1 css=ok img=ok svg=ok js=ok module=ok json=ok marker=v1 escape=blocked missing=404 storage=ok";
 
 async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowContext) {
     p.wait(1500, cx).await;
@@ -293,7 +293,7 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     p.open(&index, cx);
     p.titled("site rev=3", 15, cx).await;
     let json = p.ws(cx, |ws, _, cx| ws.layout_json(cx)).unwrap_or_default();
-    let kept = json.contains("scryne.browser") && json.contains(&index.display().to_string()) && !json.contains("scryne://");
+    let kept = json.contains("scryne.browser") && json.contains(&index.display().to_string()) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
     _ = p.ws(cx, |ws, window, cx| ws.load_layout_json(&json, window, cx));
     p.wait(500, cx).await;
     p.ws(cx, |ws, window, cx| ws.focus_key(BROWSER_KEY, window, cx));
@@ -322,12 +322,22 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
         println!("INFO\thtml.extra\t{} opened={opened} state={state:?} title={title:?} notice={notice:?}", path.display());
     }
 
-    // Close: the page is released and the app lives on.
+    // Close: the page is parked hidden and blank (Linux) or released, the
+    // server serves nothing more, and the app lives on.
     let view = p.read(cx, |b, _| b.engine_view().map(|v| v.downgrade())).flatten();
+    let page_url = local::page_url(&index, &project).unwrap_or_default();
     p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
     p.wait(3500, cx).await;
-    let released = view.is_some_and(|view| view.upgrade().is_none());
-    p.check("html.close", p.browser(cx).is_none() && released, format!("released={released}"));
+    let released = view.as_ref().is_some_and(|view| view.upgrade().is_none());
+    let parked = scryne::panels::browser::parked_page().filter(|(parked, shown, url)| {
+        !shown && (url.is_empty() || url == "about:blank") && view.as_ref().and_then(AnyWeakView::upgrade).is_some_and(|view| view.entity_id() == parked.entity_id())
+    });
+    let served = local::serve(&page_url, None, None).status;
+    p.check(
+        "html.close",
+        p.browser(cx).is_none() && (released || parked.is_some()) && served == 403,
+        format!("released={released} parked={} served_after_close={served}", parked.is_some()),
+    );
 
     println!("{} checks, {} failed", p.total, p.failed);
     FAILED.store(p.failed, std::sync::atomic::Ordering::SeqCst);
@@ -358,7 +368,7 @@ fn main() {
             std::process::exit(2);
         }
     }
-    if let Some(message) = scryne::platform::x11_startup_error(std::env::var_os("DISPLAY").as_deref()) {
+    if let Some(message) = scryne::platform::x11_startup_check() {
         eprintln!("{message}");
         std::process::exit(2);
     }

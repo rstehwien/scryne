@@ -2,7 +2,8 @@
 # Spec 009 Phase 05's native check of video and audio in the Browser
 # Preview, on scratch state only:
 #   scripts/media-probe.sh [SCRATCH_DIR]
-# Writes the decoding fixtures (scripts/preview-fixtures.sh), a copy of the
+# Writes the decoding fixtures (scripts/preview-fixtures.sh), a saved page
+# that plays two of them (fixtures/previews/media-page.html), a copy of the
 # MP4 with unknown codec tags and a large 1080p video (LARGE_SECONDS, 90 by
 # default, about 330 MB) into SCRATCH_DIR/project/media, then runs the
 # `media-probe` binary (feature `previews`) with a scratch config, state
@@ -19,6 +20,7 @@ rm -rf "$scratch/state" "$scratch/shots"
 mkdir -p "$media" "$scratch/state" "$scratch/shots"
 "$here/scripts/preview-fixtures.sh" "$media" > /dev/null
 rm -f "$media/probe.html"
+cp "$here/fixtures/previews/media-page.html" "$media/media-page.html"
 # The same file with codec tags no decoder knows.
 python3 -c 'import sys; d = open(sys.argv[1], "rb").read(); open(sys.argv[2], "wb").write(d.replace(b"avc1", b"zzz1").replace(b"mp4a", b"zzz2"))' \
   "$media/h264-aac.mp4" "$media/unknown-codec.mp4"

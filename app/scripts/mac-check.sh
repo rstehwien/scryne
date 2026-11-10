@@ -149,8 +149,9 @@ cat <<'CHECKLIST'
     refreshes. three.html renders and the model drags with the pointer. A
     typed http://localhost dev-server address loads. Typing into a page
     field never reaches a terminal.
-[ ] Over the page, a tab's menu, Cmd+K, a dialog and a notification each
-    hide it while open, and it comes back unchanged. Resize the window,
+[ ] Over the page, a tab's menu, Cmd+K and a dialog each hide it while
+    open, and it comes back unchanged. A notification shows top left and
+    the page stays. A saved page's own <video> and <audio> play. Resize the window,
     drag the dock edge, and move between a Retina and a non-Retina display
     if you have one: the page fills its panel exactly.
 [ ] The .mp4 and .wav open paused with controls; Play has sound; seek,

@@ -1,17 +1,23 @@
 //! The platform web engine behind [`super::engine::PageEngine`]:
 //! `gpui-webview` (WebKitGTK on Linux, WKWebView on macOS).
 //!
-//! Pages get no IPC handler, so nothing in a page can reach Scryne (spec
-//! 009 R3.5): Wry still defines `window.ipc`, and a post to it goes
-//! nowhere. (Wry's Linux IPC handler would also abort the process on a
-//! `file://` page.) The one custom protocol is [`local`]'s, which only
-//! reads files under a root Scryne opened, off the UI thread, and refuses
-//! web pages. Navigation, new windows and downloads go through
+//! Pages get no IPC handler and no custom scheme, so nothing in a page can
+//! reach Scryne (spec 009 R3.5): Wry still defines `window.ipc`, and a post
+//! to it goes nowhere. (Wry's Linux IPC handler would also abort the
+//! process on a `file://` page.) Local pages come from [`stream`]'s
+//! loopback server, which serves only while a local page is shown (see
+//! [`local::showing`]). Navigation, new windows and downloads go through
 //! [`super::policy`] and come back as events.
+//!
+//! On Linux the native page is kept for the session (R1.4): closing the
+//! browser parks it hidden and blank, its web process ended, and the next
+//! browser reuses it. Tearing a page down leaks WebKit render
+//! buffers there (see [`release`]).
 
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -20,73 +26,128 @@ use gpui_webview::{WebView, WebViewHandle};
 
 use super::{
     engine::{PageEngine, PageEvent, PageSetup},
-    local,
+    local, player,
     policy::{self, Navigation},
+    stream,
 };
 
-struct Native {
+/// Where a page's callbacks send their events: the browser that uses the
+/// page now, or nowhere while it is parked. Wry may call the new-window
+/// callback from any thread.
+#[derive(Clone, Default)]
+struct Route(Arc<Mutex<Option<async_channel::Sender<PageEvent>>>>);
+
+impl Route {
+    fn send(&self, event: PageEvent) {
+        if let Some(events) = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+            _ = events.try_send(event);
+        }
+    }
+
+    fn set(&self, events: Option<async_channel::Sender<PageEvent>>) {
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = events;
+    }
+}
+
+/// One native page and what its callbacks share.
+struct Page {
     view: Entity<WebView>,
-    /// The same page, for calls that need no `App`. Taken when dropped.
-    page: Option<WebViewHandle>,
-    /// The page's id, by which its `scryne:` requests reach it.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    id: String,
+    /// The same page, for calls that need no `App`.
+    handle: WebViewHandle,
     local: LocalLoads,
+    route: Route,
+    /// The window the page is a child of.
+    window: AnyWindowHandle,
+}
+
+struct Native {
+    /// Taken when dropped.
+    page: Option<Page>,
     cx: AsyncApp,
 }
 
-/// Which local pages a navigation may reach, and which requests get local
-/// files: a web page reaches none (R3.5). A local page may go to another,
-/// and Scryne itself may go to one (an opened file, Back, Forward).
-#[derive(Clone, Default)]
+/// Which local pages a navigation may reach: a web page reaches none
+/// (R3.5). A local page may go to another, and Scryne itself may go to one
+/// (an opened file, Back, Forward). What the browser's current page
+/// decides also tells the server what to serve (see [`local::showing`]); a
+/// closing page, still loading its blank page, does not.
+#[derive(Clone)]
 struct LocalLoads {
+    /// Which page this is: the one in use when it is [`ACTIVE`].
+    id: u64,
     /// A local page Scryne itself loads next.
     pending: Rc<RefCell<Option<String>>>,
     /// The next local navigation is Scryne's Back or Forward.
     history: Rc<Cell<bool>>,
     /// Where the main frame is.
     current: Rc<RefCell<Option<String>>>,
-    /// The local page the last allowed navigation goes to, before the main
-    /// frame is there.
-    approved: Rc<RefCell<Option<String>>>,
 }
 
-/// `url` without its fragment.
-fn page(url: &str) -> &str {
-    url.split('#').next().unwrap_or(url)
+thread_local! {
+    /// The [`LocalLoads::id`] of the page a browser uses now.
+    static ACTIVE: Cell<u64> = const { Cell::new(0) };
 }
 
 impl LocalLoads {
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            pending: Rc::default(),
+            history: Rc::default(),
+            current: Rc::default(),
+        }
+    }
+
+    fn active(&self) -> bool {
+        ACTIVE.get() == self.id
+    }
+
     /// Whether a navigation to the local page `url` is followed.
     fn allows(&self, url: &str) -> bool {
         let ours = self.pending.borrow_mut().take_if(|pending| pending == url).is_some() || self.history.replace(false);
         let allowed = ours || policy::may_open_local(self.current.borrow().as_deref());
-        if allowed {
-            *self.approved.borrow_mut() = Some(page(url).to_string());
+        if allowed && self.active() {
+            local::approve(url);
         }
         allowed
-    }
-
-    /// Whether a request for the local file `url` is served: while a local
-    /// page is shown, or for the page a navigation was allowed to.
-    fn serves(&self, url: &str) -> bool {
-        policy::may_open_local(self.current.borrow().as_deref()) || self.approved.borrow().as_deref() == Some(page(url))
     }
 
     fn started(&self, url: &str) {
         self.history.set(false);
         *self.current.borrow_mut() = Some(url.to_string());
+        if self.active() {
+            local::showing(Some(url));
+        }
+    }
+
+    /// A browser uses this page now, from no page.
+    fn claim(&self) {
+        self.pending.take();
+        self.history.set(false);
+        self.current.take();
+        ACTIVE.set(self.id);
+        local::showing(None);
+    }
+
+    /// The page closes: if it was in use, nothing local is served and no
+    /// refusal reported any more.
+    fn release(&self) {
+        self.pending.take();
+        self.current.take();
+        if self.active() {
+            ACTIVE.set(0);
+            local::showing(None);
+            stream::report_to(None);
+        }
     }
 }
 
 impl Native {
     fn page(&self) -> &wry::WebView {
-        self.page.as_ref().expect("a live engine has its page").raw()
+        self.page.as_ref().expect("a live engine has its page").handle.raw()
     }
 }
-
-/// Serves one page's `scryne:` requests.
-type Serve = Rc<dyn Fn(wry::http::Request<Vec<u8>>, wry::RequestAsyncResponder)>;
 
 /// A page's own callbacks, for whichever builder makes it.
 struct Callbacks {
@@ -115,61 +176,43 @@ fn configure<'a>(builder: wry::WebViewBuilder<'a>, id: &'a str, callbacks: Callb
         .with_download_started_handler(download)
 }
 
-/// A page in a new native view, hidden until the workspace shows it.
+/// A page shown in `setup`'s browser, hidden until the workspace shows it:
+/// the parked one when there is one for this window, else a new one.
 pub(super) fn build(setup: PageSetup, window: &mut Window, cx: &mut App) -> Result<Box<dyn PageEngine>, String> {
     let PageSetup { url, events } = setup;
-    let sender = |events: &async_channel::Sender<PageEvent>| {
-        let events = events.clone();
-        move |event: PageEvent| _ = events.try_send(event)
+    let page = match parking::take(window.window_handle()) {
+        Some(page) => page,
+        None => new_page(window, cx)?,
     };
-    let (navigation, new_window, load, title, download) =
-        (sender(&events), sender(&events), sender(&events), sender(&events), sender(&events));
-    let loads = LocalLoads::default();
-    let (allowed, started, serves) = (loads.clone(), loads.clone(), loads.clone());
-    let files = events.clone();
-    let executor = cx.background_executor().clone();
-    let serve: Serve = Rc::new(move |request, responder| {
-        let header = |name: wry::http::header::HeaderName| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
-        let url = request.uri().to_string();
-        let range = header(wry::http::header::RANGE);
-        // WebKit names no origin for some loads (an image): a web page
-        // in the main frame gets no local file at all.
-        let from = match serves.serves(&url) {
-            true => header(wry::http::header::ORIGIN).or_else(|| header(wry::http::header::REFERER)),
-            false => Some(serves.current.borrow().clone().unwrap_or_else(|| "about:blank".into())),
-        };
-        let files = files.clone();
-        executor
-            .spawn(async move {
-                let reply = local::serve(&url, range.as_deref(), from.as_deref());
-                if let Some(denied) = &reply.denied {
-                    _ = files.try_send(PageEvent::NotLoaded { url: url.clone(), message: denied.message() });
-                }
-                let mut response = wry::http::Response::builder().status(reply.status);
-                for (name, value) in reply.headers {
-                    response = response.header(name, value);
-                }
-                match response.body(reply.body) {
-                    Ok(response) => responder.respond(response),
-                    Err(err) => responder.respond(wry::http::Response::builder().status(500).body(err.to_string().into_bytes()).unwrap_or_default()),
-                }
-            })
-            .detach();
-    });
+    page.view.read(cx).set_visible(false).map_err(|err| format!("Cannot hide the new page: {err}"))?;
+    page.local.claim();
+    page.route.set(Some(events.clone()));
+    stream::report_to(Some(events));
+    let mut native = Native { page: Some(page), cx: cx.to_async() };
+    native.load(&url);
+    Ok(Box::new(native))
+}
+
+/// A new native page, its callbacks sending to an empty [`Route`].
+fn new_page(window: &mut Window, cx: &mut App) -> Result<Page, String> {
+    let route = Route::default();
+    let loads = LocalLoads::new();
+    let (allowed, started) = (loads.clone(), loads.clone());
+    let (navigation, new_window, load, title, download) = (route.clone(), route.clone(), route.clone(), route.clone(), route.clone());
     let callbacks = Callbacks {
         navigation: Box::new(move |url| match policy::navigation(&url) {
             Navigation::Allow if !local::is_local(&url) || allowed.allows(&url) => true,
             Navigation::Allow | Navigation::External | Navigation::Block => {
-                navigation(PageEvent::Navigation(url));
+                navigation.send(PageEvent::Navigation(url));
                 false
             }
         }),
         new_window: Box::new(move |url, _| {
-            new_window(PageEvent::NewWindow(url));
+            new_window.send(PageEvent::NewWindow(url));
             wry::NewWindowResponse::Deny
         }),
         load: Box::new(move |event, url| {
-            load(match event {
+            load.send(match event {
                 wry::PageLoadEvent::Started => {
                     started.started(&url);
                     PageEvent::Started(url)
@@ -177,123 +220,147 @@ pub(super) fn build(setup: PageSetup, window: &mut Window, cx: &mut App) -> Resu
                 wry::PageLoadEvent::Finished => PageEvent::Finished(url),
             })
         }),
-        title: Box::new(move |text| title(PageEvent::Title(text))),
+        title: Box::new(move |text| title.send(PageEvent::Title(text))),
         download: Box::new(move |url, _| {
-            download(PageEvent::Download(url));
+            download.send(PageEvent::Download(url));
             false
         }),
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    // The first page loads once the rules are in place.
     #[cfg(target_os = "linux")]
-    let page = shared::build(&id, serve, callbacks, window, cx);
+    let view = shared::build(&id, callbacks, window, cx);
     #[cfg(not(target_os = "linux"))]
-    let page = {
-        let builder = wry::WebViewBuilder::new().with_asynchronous_custom_protocol(local::SCHEME.into(), move |_, request, responder| serve(request, responder));
-        WebView::build(configure(builder, &id, callbacks), window, cx)
-    };
-    let page = page.map_err(|err| format!("Cannot start the web engine: {err}"))?;
+    let view = WebView::build(configure(wry::WebViewBuilder::new(), &id, callbacks), window, cx);
+    let view = view.map_err(|err| format!("Cannot start the web engine: {err}"))?;
     #[cfg(target_os = "linux")]
-    report_load_failures(&page, events);
-    #[cfg(not(target_os = "linux"))]
-    drop(events);
-    page.set_visible(false).map_err(|err| format!("Cannot hide the new page: {err}"))?;
-    let handle = page.handle();
-    let mut native = Native { view: cx.new(|_| page), page: Some(handle), id, local: loads, cx: cx.to_async() };
-    native.load(&url);
-    Ok(Box::new(native))
+    report_load_failures(&view, route.clone());
+    let handle = view.handle();
+    Ok(Page { view: cx.new(|_| view), handle, local: loads, route, window: window.window_handle() })
 }
 
 /// One WebKit context for every page (Linux). WebKitGTK gives each
 /// context its own network process, which outlives every page made with
-/// it: one per page would pile up as pages close (R1.4). The context is
-/// made with the first page and kept for the process, so the one network
-/// process is too; each page's own web process ends when the page closes.
-///
-/// A context has one handler per scheme, so the `scryne:` handler hands
-/// each request to the page that made it, by the page's id.
+/// it: one per page would pile up (R1.4). The context is made with the
+/// first page and kept for the process, so the one network process is too.
 #[cfg(target_os = "linux")]
 mod shared {
-    use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop, rc::Rc};
+    use std::{cell::RefCell, mem::ManuallyDrop};
 
     use gpui_kit::*;
     use gpui_webview::WebView;
 
-    use super::{Callbacks, Serve, configure, local};
-
-    struct Shared {
-        context: wry::WebContext,
-        pages: Rc<RefCell<HashMap<String, Serve>>>,
-        registered: bool,
-    }
+    use super::{Callbacks, configure};
 
     thread_local! {
         // Never dropped: GTK objects may not outlive GTK at exit.
-        static SHARED: RefCell<Option<ManuallyDrop<Shared>>> = const { RefCell::new(None) };
+        static CONTEXT: RefCell<Option<ManuallyDrop<wry::WebContext>>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn build(id: &str, serve: Serve, callbacks: Callbacks, window: &mut Window, cx: &mut App) -> wry::Result<WebView> {
-        SHARED.with(|shared| {
-            let mut shared = shared.borrow_mut();
-            if shared.is_none() && !gtk::is_initialized_main_thread() {
+    pub(super) fn build(id: &str, callbacks: Callbacks, window: &mut Window, cx: &mut App) -> wry::Result<WebView> {
+        CONTEXT.with(|context| {
+            let mut context = context.borrow_mut();
+            if context.is_none() && !gtk::is_initialized_main_thread() {
                 // As gpui-webview starts it, which then only drives it.
                 gdk::set_allowed_backends("x11");
                 gtk::init().map_err(|err| wry::Error::Io(std::io::Error::other(err)))?;
             }
-            let shared: &mut Shared = shared.get_or_insert_with(|| {
-                ManuallyDrop::new(Shared { context: wry::WebContext::new(None), pages: Rc::default(), registered: false })
-            });
-            shared.pages.borrow_mut().insert(id.to_string(), serve);
-            let mut builder = configure(wry::WebViewBuilder::new_with_web_context(&mut shared.context), id, callbacks);
-            if !shared.registered {
-                let pages = shared.pages.clone();
-                builder = builder.with_asynchronous_custom_protocol(local::SCHEME.into(), move |page, request, responder| {
-                    let serve = pages.borrow().get(page).cloned();
-                    match serve {
-                        Some(serve) => serve(request, responder),
-                        None => responder.respond(wry::http::Response::builder().status(404).body(Vec::new()).unwrap_or_default()),
-                    }
-                });
+            let context: &mut wry::WebContext = context.get_or_insert_with(|| ManuallyDrop::new(wry::WebContext::new(None)));
+            WebView::build(configure(wry::WebViewBuilder::new_with_web_context(context), id, callbacks), window, cx)
+        })
+    }
+}
+
+/// The page closed browsers leave for the next one (Linux; see the module
+/// docs). Elsewhere a closed page is released.
+mod parking {
+    use std::{cell::RefCell, mem::ManuallyDrop};
+
+    use gpui_kit::*;
+
+    use super::Page;
+
+    thread_local! {
+        // Never dropped: a page may not outlive GTK at exit.
+        static PARKED: RefCell<Option<ManuallyDrop<Page>>> = const { RefCell::new(None) };
+    }
+
+    /// The parked page, if it is a child of `window`.
+    pub(super) fn take(window: AnyWindowHandle) -> Option<Page> {
+        PARKED.with(|parked| {
+            let mut parked = parked.borrow_mut();
+            match parked.as_ref() {
+                Some(page) if page.window == window => parked.take().map(ManuallyDrop::into_inner),
+                _ => None,
             }
-            let page = WebView::build(builder, window, cx);
-            match &page {
-                Ok(_) => shared.registered = true,
-                Err(_) => drop(shared.pages.borrow_mut().remove(id)),
-            }
-            page
         })
     }
 
-    /// The page `id` is gone: its requests are no longer served.
-    pub(super) fn forget(id: &str) {
-        SHARED.with(|shared| {
-            if let Some(shared) = shared.borrow().as_ref() {
-                shared.pages.borrow_mut().remove(id);
+    /// Keep `page` for the next browser, or hand it back when one is kept
+    /// already.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) fn park(page: Page) -> Option<Page> {
+        PARKED.with(|parked| {
+            let mut parked = parked.borrow_mut();
+            if parked.is_some() {
+                return Some(page);
             }
-        });
+            *parked = Some(ManuallyDrop::new(page));
+            None
+        })
     }
+
+    /// The parked page's view, whether it is shown, and its address.
+    pub(super) fn parked() -> Option<(AnyView, bool, String)> {
+        PARKED.with(|parked| {
+            let parked = parked.borrow();
+            let page = parked.as_ref()?;
+            let shown = super::shown(page.handle.raw());
+            Some((page.view.clone().into(), shown, page.handle.raw().url().unwrap_or_default()))
+        })
+    }
+}
+
+/// The page a closed browser left for the next one: its view, whether it
+/// is on screen, and its address (for the native probes).
+pub fn parked_page() -> Option<(AnyView, bool, String)> {
+    parking::parked()
 }
 
 /// WebKitGTK's `load-failed`, which Wry does not report. Cancelled loads
 /// (another load replaced it, or the rules stopped it) are not failures.
 #[cfg(target_os = "linux")]
-fn report_load_failures(page: &WebView, events: async_channel::Sender<PageEvent>) {
+fn report_load_failures(page: &WebView, route: Route) {
     use webkit2gtk::{NetworkError, PolicyError, WebViewExt as _};
     use wry::WebViewExtUnix as _;
     page.raw().webview().connect_load_failed(move |_, _, url, error| {
         let cancelled = error.matches(NetworkError::Cancelled) || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange);
         if !cancelled {
-            _ = events.try_send(PageEvent::Failed { url: url.to_string(), message: error.message().to_string() });
+            route.send(PageEvent::Failed { url: url.to_string(), message: error.message().to_string() });
         }
         // WebKit still shows its own error page.
         false
     });
 }
 
+/// Whether the native view of `page` is on screen, as the engine says.
+fn shown(page: &wry::WebView) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::glib::object::ObjectExt as _;
+        use wry::WebViewExtUnix as _;
+        page.webview().property::<bool>("visible")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = page;
+        true
+    }
+}
+
 impl PageEngine for Native {
     fn load(&mut self, url: &str) {
         if local::is_local(url) {
-            *self.local.pending.borrow_mut() = Some(url.to_string());
+            *self.page.as_ref().expect("a live engine has its page").local.pending.borrow_mut() = Some(url.to_string());
         }
         _ = self.page().load_url(url);
     }
@@ -313,17 +380,18 @@ impl PageEngine for Native {
     }
 
     fn back(&mut self) {
-        self.local.history.set(true);
+        self.page.as_ref().expect("a live engine has its page").local.history.set(true);
         _ = self.page().evaluate_script("history.back();");
     }
 
     fn forward(&mut self) {
-        self.local.history.set(true);
+        self.page.as_ref().expect("a live engine has its page").local.history.set(true);
         _ = self.page().evaluate_script("history.forward();");
     }
 
     fn set_visible(&mut self, visible: bool, cx: &mut App) {
-        if let Err(err) = self.view.read(cx).set_visible(visible) {
+        let Some(page) = &self.page else { return };
+        if let Err(err) = page.view.read(cx).set_visible(visible) {
             eprintln!("scryne: cannot {} the browser page: {err}", if visible { "show" } else { "hide" });
         }
     }
@@ -331,13 +399,11 @@ impl PageEngine for Native {
     fn visible(&self, cx: &App) -> bool {
         #[cfg(target_os = "linux")]
         {
-            use webkit2gtk::glib::object::ObjectExt as _;
-            use wry::WebViewExtUnix as _;
             let _ = cx;
-            self.page().webview().property::<bool>("visible")
+            shown(self.page())
         }
         #[cfg(not(target_os = "linux"))]
-        self.view.read(cx).visible()
+        self.page.as_ref().is_some_and(|page| page.view.read(cx).visible())
     }
 
     fn focus_page(&mut self, _: &mut App) {
@@ -359,31 +425,50 @@ impl PageEngine for Native {
     }
 
     fn view(&self) -> AnyView {
-        self.view.clone().into()
+        self.page.as_ref().expect("a live engine has its page").view.clone().into()
     }
 }
 
 impl Drop for Native {
-    /// Hide the page and stop it at once; tear it down once nothing draws
-    /// it any more.
+    /// Hide the page and stop it at once: no input, nothing covered, no
+    /// sound. On Linux its web process ends and it is parked for the next
+    /// browser; elsewhere it goes blank and is torn down once nothing
+    /// draws it.
     fn drop(&mut self) {
         let Some(page) = self.page.take() else { return };
+        page.route.set(None);
+        page.local.release();
+        let raw = page.handle.raw();
+        _ = raw.evaluate_script(player::PAUSE_SCRIPT);
+        _ = raw.set_visible(false);
+        _ = raw.focus_parent();
         #[cfg(target_os = "linux")]
-        shared::forget(&self.id);
-        _ = page.raw().set_visible(false);
-        _ = page.raw().load_url("about:blank");
-        let view = self.view.downgrade();
+        let page = {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix as _;
+            // Ends the page outright: scripts, sound and its memory. (Not a
+            // load of `about:blank` first: its events would reach the next
+            // browser.) A new process starts with the next page loaded.
+            raw.webview().terminate_web_process();
+            match parking::park(page) {
+                None => return,
+                Some(page) => page,
+            }
+        };
+        _ = page.handle.raw().load_url("about:blank");
+        let Page { view, handle, .. } = page;
+        let view = view.downgrade();
         self.cx
             .spawn(async move |cx| {
                 for _ in 0..100 {
                     if view.upgrade().is_none() {
-                        return release(page, cx).await;
+                        return release(handle, cx).await;
                     }
                     cx.background_executor().timer(Duration::from_millis(100)).await;
                 }
                 // Still drawn somewhere: keep the (hidden, blank) page
                 // rather than tear it down under the view.
-                std::mem::forget(page);
+                std::mem::forget(handle);
             })
             .detach();
     }
@@ -393,9 +478,9 @@ impl Drop for Native {
 /// window and then closes the GTK window on it from an idle callback; GDK's
 /// default handler ends the process on the resulting `BadWindow`, so X
 /// errors are ignored until that has run. Two descriptors of WebKit render
-/// buffers (a dmabuf, shared memory) still stay behind per closed page;
-/// destroying that GTK window here first fails a GTK assertion on Wry's
-/// foreign window.
+/// buffers (a dmabuf, shared memory) still stay behind per torn-down page,
+/// which is why Linux parks closed pages instead; destroying that GTK
+/// window here first fails a GTK assertion on Wry's foreign window.
 async fn release(page: WebViewHandle, cx: &mut AsyncApp) {
     #[cfg(target_os = "linux")]
     gdk::error_trap_push();

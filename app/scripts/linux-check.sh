@@ -217,8 +217,10 @@ video, an audio file and a .blend file
 [ ] Type a running dev server's address (such as localhost:5173): it loads.
     Type into a field on a page, then click a terminal and type: the keys go
     to the terminal only. A target=_blank link opens your browser.
-[ ] Over the page, a tab's menu, Ctrl+Shift+K, a dialog and a notification
-    each hide it while open; it comes back unchanged. Resize the window and
+[ ] Over the page, a tab's menu, Ctrl+Shift+K and a dialog each hide it
+    while open; it comes back unchanged. A notification (an unopenable
+    file, say) shows top left and the page stays.
+    A saved page with its own <video> and <audio> plays both with sound. Resize the window and
     drag the dock's edge: the page follows with no gap or overhang.
 [ ] A video opens paused with controls: Play has sound, seek, volume and
     mute work, and the frame keeps its shape. Collapsing the right dock
@@ -263,9 +265,7 @@ The desktop
     at the machine and over remote desktop.
 [ ] Ctrl+Q with a running agent lists it; relaunch resumes it.
 
-Not in this build yet: notifications (Phase 1a). Known: a closed Browser
-Preview leaves two WebKit buffer descriptors; a saved page's own <video>
-does not play; the page hides while any notification shows.
+Not in this build yet: notifications (Phase 1a).
 CHECKLIST
 
 if [[ $tests_ok != 1 || $previews_ok != 1 ]]; then

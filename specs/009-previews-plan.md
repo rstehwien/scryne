@@ -1,7 +1,7 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-Phases 01–07 are complete on Ubuntu; final cross-platform acceptance
+Phases 01–08 are complete on Ubuntu; final cross-platform acceptance
 is pending macOS. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
@@ -363,7 +363,7 @@ loopback media in WKWebView, the `.mkv` failure path).
   320 MB 1080p file: peak RSS +0 MB, no media descriptors held; `cat`
   echoes in 6 ms meanwhile. Every hide pauses; reveal, reload, restore stay
   paused; deletion and replacement report. Repeated opening: no growth;
-  each panel close leaves 2 WebKit buffer descriptors (TODO).
+  each panel close left 2 WebKit buffer descriptors (fixed in Phase 08).
   `browser-probe` 14/14, `html-probe` 13/13. Screenshots show the video,
   audio bar and error row.
 - Pending owner: sound, clicking controls, Play in a Diff asset tab.
@@ -515,9 +515,10 @@ macOS.**
   copy (`9bbcd9b`) has no engine until the owner reinstalls.
 - Typing/streaming artifacts under XWayland: not observable from
   screenshots; owner check. Embedding results above are separate.
-- Unresolved: 2 leaked descriptors per close; a saved page's `<video>`
-  does not play on Linux; Linux-only shared WebKit context; page hides under
-  any notification; no `XAUTHORITY` gives GPUI's panic, not the X11 message.
+- Unresolved here, fixed in Phase 08: 2 leaked descriptors per close; a
+  saved page's `<video>` did not play on Linux; page hid under any
+  notification; no `XAUTHORITY` gave GPUI's panic. Still Linux-only: the
+  shared WebKit context.
 - Pending owner (Ubuntu): sound; clicking media controls and Play in a
   Diff asset tab; three.js pointer interaction; native typing kept from
   terminals; `target=_blank`; tab menus over the page; one real opener
@@ -528,13 +529,82 @@ macOS.**
 - Pending macOS: build, `mac-check.sh` (with `preview-checks.sh`), every
   native check above, MKV decode failure, `open` launcher, Dock launch.
 
+## Phase 08 — Browser resource and visibility fixes
+
+Goal: close the Ubuntu residuals from Phases 05–07 that breach R1.4, R3.3
+and R3.7, and make an unusable X11 display fail with an actionable message.
+
+### Tasks
+
+- [x] Stop the per-close descriptor leak by keeping one native page for the
+  session. Close hides it, pauses media, loads a blank page and terminates its
+  web process; reopening reuses it. Fall back to fixing Wry's teardown order
+  only if reuse cannot work. A red check counts descriptors over repeated
+  open/close cycles.
+- [x] Hide the page only for overlays that can cover it. While a page shows,
+  place notifications where they cannot overlap the right dock, and drop the
+  blanket any-notification rule. Menus, dialogs, the picker, prompts and drags
+  still hide it.
+- [x] Serve saved HTML pages and their linked assets from the loopback server
+  rather than `scryne://`, so a page's own `<video>`/`<audio>` plays. Keep
+  the per-run token, access-root and symlink checks and missing-asset notices,
+  plus the web-page refusal. Accept only the server's own `Host`, and add no
+  IPC or CORS relaxation. Remove `scryne://` if nothing needs it.
+- [x] Before GPUI starts, test the X11 connection. An authorization or
+  connection failure prints an actionable message naming `DISPLAY` and
+  `XAUTHORITY` and exits 2 instead of panicking.
+- [x] Rerun every native probe and the shared verification. Update TODO,
+  README and this plan's Phase 05/07 residual notes to match the evidence.
+
+### Acceptance criteria
+
+- Closing and reopening the browser 20 times leaves Scryne's descriptor count
+  and WebKit process count flat.
+- A notification no longer hides a visible page unless it overlaps the page.
+- A saved page's own MP4/WAV media plays and seeks. Every Phase 04 access and
+  escape check still passes.
+- Starting without a usable `XAUTHORITY` prints the message rather than a panic.
+
+### Out of scope
+
+macOS behaviour, which is verification only: a shared WebKit context there,
+`mac-check.sh` results. Also new viewer features and other TODO items.
+
+### Risks / blockers
+
+Hiding a reused page must still block input. A blank page must not keep audio
+alive. Loopback pages get an `http://127.0.0.1` origin, so check scripts,
+modules and storage in the Phase 04 fixtures. Its token and `Host` checks are
+the only access control.
+
+### Evidence
+
+Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`mac-check.sh`).
+
+| Check | Result |
+| --- | --- |
+| Leak fix | Linux parks the closed page (hidden, web process terminated, events and serving cut off) and reuses it; no `about:blank` load first (its late events reached the next browser); macOS still releases |
+| Notifications | top left while the browser has a page; hidden only when that column reaches the page |
+| Loopback | `http://127.0.0.1:PORT/TOKEN/…` for pages, assets, players; own `Host` only; foreign `Origin`/`Referer` refused; served only while a local page shows or opens; `Referrer-Policy: same-origin`; no CORS; root-relative links redirect under the page's root; `scryne://` removed |
+| X11 | `XAUTHORITY=/nonexistent`, `DISPLAY=:77`: message, exit 2 (was a GPUI panic) |
+| Tests | 336 (baseline 331); clippy `trial`, `trial,previews`: 12 baseline warnings |
+| Trial | 179/182 both runs, identical; only the 3 declared failures |
+| `preview-checks.sh` | decoders ok; `preview-probe` 9/9, `browser-probe` 14/14, `html-probe` 13/13 (adds localStorage), `media-probe` 14/14, `inspect-probe` 5/5 |
+| 20 close/reopen cycles | one page throughout; Scryne fds 101→100; WebKit processes 1→1 (network only); RSS 270→270 MB |
+| Page media | a saved page's MP4 and WAV play muted and seek to 2 s (screenshot) |
+
+- Red first: X11, notification-column, `Host`, gate and root-relative unit
+  tests and the extended `browser.overlays` trial check. The 20-cycle probe
+  check was not rerun on the old tree, which leaked 2 descriptors per close.
+- Pending owner: sound from a page's own media; notification placement.
+
 ## Coverage and review gate
 
 | Spec area | Implementation | Final evidence |
 | --- | --- | --- |
-| R1 engines/startup | 01, 05 | 07 |
+| R1 engines/startup | 01, 05, 08 | 07–08 |
 | R2 routing/identity | 02–05 | 07 |
-| R3 browser/assets/focus | 03–04; media constraints in 05 | 07 |
+| R3 browser/assets/focus | 03–04, 08; media constraints in 05 | 07–08 |
 | R4 media/external open | 02, 05 | 07 |
 | R5 launch/terminal improvements | 06 | 06–07 |
 

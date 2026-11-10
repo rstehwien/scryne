@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
+use gpui_kit::component::{ActiveTheme as _, Theme, WindowExt as _, dock::DockPlacement, notification::NotificationSettings};
 use gpui_kit::*;
 
 use super::{MoveTarget, PanelEntity, PanelInfo, Workspace, projects::{ProjectId, Projects}};
@@ -176,8 +176,16 @@ impl Workspace {
             _ => None,
         }) else {
             self.browser_focus_seen = None;
+            place_notifications(NotificationSettings::default().placement, cx);
             return;
         };
+        // While the browser has a page, notifications stack clear of the
+        // right dock it lives in.
+        let placement = match browser.read(cx).url() {
+            Some(_) => policy::PAGE_NOTIFICATIONS,
+            None => NotificationSettings::default().placement,
+        };
+        place_notifications(placement, cx);
         // An overlay that takes focus is only in the focus path of the next
         // frame: draw once more after any focus change.
         let focused = window.focused(cx);
@@ -195,15 +203,16 @@ impl Workspace {
         if !self.frame_drawn {
             window.request_animation_frame();
         }
-        let overlay = !self.frame_drawn || overlay_open(window, cx);
+        let overlay = !self.frame_drawn || overlay_open(window, cx) || notifications_reach(&browser, window, cx);
         let view = Visibility { drawn, owner_shows, overlay, has_page: true };
         browser.update(cx, |browser, cx| browser.present(view, owner_name, window, cx));
     }
 }
 
 /// Whether an application overlay is open or may open over the page: a
-/// focused menu, popover, dialog (the picker is one) or sheet, a prompt, a
-/// notification or a drag.
+/// focused menu, popover, dialog (the picker is one) or sheet, a prompt or
+/// a drag. Notifications count only where they reach the page (see
+/// [`notifications_reach`]).
 pub fn overlay_open(window: &mut Window, cx: &mut App) -> bool {
     let contexts = window.context_stack();
     policy::overlay_context(contexts.iter().filter_map(|context| context.primary()).map(|entry| entry.key.as_ref()))
@@ -211,5 +220,29 @@ pub fn overlay_open(window: &mut Window, cx: &mut App) -> bool {
         || window.has_active_sheet(cx)
         || window.has_active_prompt()
         || cx.has_active_drag()
-        || !window.notifications(cx).is_empty()
+}
+
+/// Whether a notification is up where it could overlap `browser`'s page:
+/// its stack's column crosses the page (a narrow window, a zoomed or wide
+/// dock), or the page is not laid out yet.
+fn notifications_reach(browser: &Entity<BrowserPanel>, window: &mut Window, cx: &mut App) -> bool {
+    if window.notifications(cx).is_empty() {
+        return false;
+    }
+    let settings = &cx.theme().notification;
+    let column = policy::notification_column(
+        settings.placement,
+        (f32::from(settings.margins.left), f32::from(settings.margins.right)),
+        f32::from(settings.width),
+        f32::from(window.viewport_size().width),
+    );
+    let page = browser.read(cx).page_bounds();
+    policy::notifications_cover(column, (f32::from(page.left()), f32::from(page.right())))
+}
+
+/// Stack notifications at `placement`, unless they already are.
+fn place_notifications(placement: Anchor, cx: &mut App) {
+    if cx.theme().notification.placement != placement {
+        Theme::global_mut(cx).notification.placement = placement;
+    }
 }

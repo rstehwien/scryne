@@ -10,8 +10,10 @@
 //! paused with controls on opening, playing (muted), seeking, pausing;
 //! decode failures as the panel's error; pausing on every hide and staying
 //! paused on reveal, reload and restore; a deleted or replaced file; the
-//! memory, processes and file handles of a large file and of repeated use;
-//! and a terminal echoing while video plays.
+//! memory, processes and file handles of a large file and of repeated use
+//! (20 closes of the panel leave no page, process or descriptor behind);
+//! a saved page's own `<video>` and `<audio>` (`media-page.html`) playing
+//! and seeking; and a terminal echoing while video plays.
 //!
 //! With `$PROBE_SHOT` set (a command taking OUT and the window title),
 //! steps save screenshots to SHOTS. Prints one `PASS`/`FAIL`/`INFO` line
@@ -351,6 +353,46 @@ async fn echo_samples(p: &Probe, session: &Entity<scryne::sessions::TerminalSess
     (times[times.len() / 2], times[times.len() - 1])
 }
 
+/// Play the saved page's own video and audio muted, seek them, and pause:
+/// whether all of that worked, and what the elements said.
+async fn page_media(p: &Probe, cx: &mut AsyncWindowContext) -> (bool, String) {
+    const STATE: &str = "(function () { return ['video', 'audio'].map(function (id) { var m = document.getElementById(id); \
+        return m ? { id: id, rs: m.readyState, t: m.currentTime, d: m.duration, paused: m.paused, err: m.error ? m.error.code : 0, \
+        seeking: m.seeking, play: (window.probePlays || {})[id] || null } : null; }); })()";
+    let ok = |value: &Option<Value>, test: &dyn Fn(&Value) -> bool| value.as_ref().and_then(Value::as_array).is_some_and(|all| all.len() == 2 && all.iter().all(test));
+    let wait_for = async |test: &dyn Fn(&Value) -> bool, cx: &mut AsyncWindowContext| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let state = p.eval(STATE, cx).await;
+            if ok(&state, test) || Instant::now() > deadline {
+                return state;
+            }
+            p.wait(150, cx).await;
+        }
+    };
+    let f = |m: &Value, key: &str| m.get(key).and_then(Value::as_f64).unwrap_or(-1.0);
+    let b = |m: &Value, key: &str| m.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let loaded = wait_for(&|m| f(m, "rs") >= 1.0 && b(m, "paused"), cx).await;
+    p.eval(
+        "(function () { window.probePlays = {}; ['video', 'audio'].forEach(function (id) { var m = document.getElementById(id); \
+         m.muted = true; m.play().then(function () { window.probePlays[id] = 'ok'; }, function (e) { window.probePlays[id] = String(e); }); }); \
+         return true; })()",
+        cx,
+    )
+    .await;
+    let playing = wait_for(&|m| !b(m, "paused") && f(m, "t") > 0.5, cx).await;
+    p.eval("(function () { ['video', 'audio'].forEach(function (id) { document.getElementById(id).currentTime = 2.0; }); return true; })()", cx).await;
+    let seeked = wait_for(&|m| !b(m, "seeking") && f(m, "t") >= 1.9, cx).await;
+    p.eval("(function () { ['video', 'audio'].forEach(function (id) { document.getElementById(id).pause(); }); return true; })()", cx).await;
+    let paused = wait_for(&|m| b(m, "paused"), cx).await;
+    let passed = ok(&loaded, &|m| f(m, "rs") >= 1.0 && b(m, "paused") && f(m, "err") == 0.0)
+        && ok(&playing, &|m| !b(m, "paused") && f(m, "t") > 0.5)
+        && ok(&seeked, &|m| f(m, "t") >= 1.9)
+        && ok(&paused, &|m| b(m, "paused"));
+    let show = |v: &Option<Value>| v.as_ref().map(Value::to_string).unwrap_or_else(|| "none".into());
+    (passed, format!("opened paused: {} | playing: {} | seeked: {} | paused: {}", show(&loaded), show(&playing), show(&seeked), show(&paused)))
+}
+
 async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     p.wait(1500, cx).await;
     let media = project.join("media");
@@ -539,7 +581,7 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     p.check(
         "media.reload-restore-paused",
         reloaded.paused() && reloaded_later.paused() && reloaded_later.t() == 0.0 && restored_later.paused() && restored_later.t() == 0.0
-            && restored.f("rs") >= 1.0 && file.as_ref() == Some(&large) && !json.contains("scryne://"),
+            && restored.f("rs") >= 1.0 && file.as_ref() == Some(&large) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default()),
         format!("reloaded: {} | restored: {} file={file:?}", reloaded_later.short(), restored_later.short()),
     );
 
@@ -584,6 +626,18 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         format!("playing: {} | error={error:?} | media: {}", playing.short(), after.short()),
     );
 
+    // A saved page's own <video> and <audio> play (muted) and seek: they
+    // come from the same loopback server as the page.
+    p.open(&media.join("media-page.html"), cx).await;
+    let page_loaded = p.state(cx) == LoadState::Loaded;
+    let page_media = page_media(&p, cx).await;
+    p.shot("page-media", cx).await;
+    p.check(
+        "media.page-own-media",
+        page_loaded && page_media.0,
+        format!("loaded={page_loaded} {}", page_media.1),
+    );
+
     // Repeated opening in the open panel: one page, no growth.
     let base = (webkit().len(), fds(&pid, &media).0, me("VmRSS"));
     let mut rows = Vec::new();
@@ -614,28 +668,40 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         ),
     );
 
-    // Repeated open and close of the panel: pages and their processes go.
+    // Repeated open and close of the panel (20 times): no page, process or
+    // descriptor accumulates. On Linux the closed page is parked and reused.
     let mut rows = Vec::new();
     p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
     p.wait(3500, cx).await;
     let base = (webkit().len(), fds(&pid, &media).0, me("VmRSS"));
     let base_kinds = fd_kinds();
     let mut views = Vec::new();
-    for round in 0..8 {
-        let file = ["h264-aac.mp4", "vp9-opus.mkv", "pcm.wav", "large.mp4"][round % 4];
+    let mut hidden_closed = true;
+    for round in 0..20 {
+        let file = ["h264-aac.mp4", "vp9-opus.mkv", "pcm.wav", "media-page.html"][round % 4];
         p.open(&media.join(file), cx).await;
-        let state = p.metadata(cx).await;
-        if round % 2 == 1 {
+        let state = match file.ends_with(".html") {
+            true => State::default(),
+            false => p.metadata(cx).await,
+        };
+        if round % 2 == 1 && !file.ends_with(".html") {
             p.play_past(0.3, cx).await;
         }
-        views.push(p.read(cx, |b, _| b.engine_view().map(|v| v.downgrade())).flatten());
+        views.push(p.read(cx, |b, _| b.engine_view().map(|v| (v.downgrade(), v.entity_id()))).flatten());
         p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
-        p.wait(3000, cx).await;
+        p.wait(1500, cx).await;
+        let parked = scryne::panels::browser::parked_page();
+        hidden_closed &= parked.as_ref().is_none_or(|(_, shown, _)| !shown);
         rows.push(format!("{file}:rs={} webkit={} fds={}", state.f("rs"), webkit().len(), fds(&pid, &media).0));
     }
-    p.wait(2000, cx).await;
+    p.wait(3000, cx).await;
     let end = (webkit().len(), fds(&pid, &media).0, me("VmRSS"));
-    let released = views.iter().all(|v| v.as_ref().is_some_and(|v| v.upgrade().is_none()));
+    let parked = scryne::panels::browser::parked_page().map(|(view, _, _)| view.entity_id());
+    // Each closed page is released, or is the one parked page.
+    let released = views
+        .iter()
+        .all(|v| v.as_ref().is_some_and(|(weak, id)| weak.upgrade().is_none() || Some(*id) == parked));
+    let pages: std::collections::BTreeSet<_> = views.iter().flatten().map(|(_, id)| *id).collect();
     let held = media_fds(&media);
     let end_kinds = fd_kinds();
     let kinds: Vec<String> = end_kinds
@@ -645,19 +711,20 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         .collect();
     p.check(
         "media.close-reopen",
-        released && end.0 <= base.0 && held == 0 && p.browser(cx).is_none(),
+        released && hidden_closed && end.0 <= base.0 && end.1 <= base.1 && held == 0 && p.browser(cx).is_none(),
         format!(
-            "pages released={released} | webkit processes {} -> {} {:?} | rss {} -> {} MB | media fds after={held} | {}",
+            "20 closes: pages released or parked={released} (distinct pages {}) hidden when closed={hidden_closed} | webkit processes {} -> {} {:?} | scryne fds {} -> {} changed {kinds:?} | rss {} -> {} MB | media fds after={held} | {}",
+            pages.len(),
             base.0,
             end.0,
             webkit_detail(),
+            base.1,
+            end.1,
             base.2 / 1024,
             end.2 / 1024,
             rows.join(", ")
         ),
     );
-    // Known: WebKit render buffers outlive each closed page (native.rs).
-    println!("INFO\tmedia.close-reopen-descriptors\tscryne fds {} -> {} over 8 closes, changed {kinds:?}", base.1, end.1);
 
     if let Some(session) = &session {
         let id = cx.update(|_, cx| session.read(cx).id).unwrap_or(0);
@@ -682,7 +749,7 @@ fn main() {
             std::process::exit(2);
         }
     }
-    if let Some(message) = scryne::platform::x11_startup_error(std::env::var_os("DISPLAY").as_deref()) {
+    if let Some(message) = scryne::platform::x11_startup_check() {
         eprintln!("{message}");
         std::process::exit(2);
     }

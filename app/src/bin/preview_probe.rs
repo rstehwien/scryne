@@ -210,7 +210,7 @@ fn main() {
         eprintln!("usage: preview-probe [--auto] FIXTURES   (see scripts/preview-fixtures.sh)");
         std::process::exit(2);
     };
-    if let Some(message) = scryne::platform::x11_startup_error(std::env::var_os("DISPLAY").as_deref()) {
+    if let Some(message) = scryne::platform::x11_startup_check() {
         eprintln!("{message}");
         std::process::exit(2);
     }

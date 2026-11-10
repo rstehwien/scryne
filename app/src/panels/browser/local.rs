@@ -1,32 +1,29 @@
 //! Saved local pages in the Browser Preview (spec 009 R3.3–R3.6): HTML on
-//! disk and the files it links to, served under the `scryne:` scheme from
-//! one access root, never through `file:`.
+//! disk and the files it links to, served by Scryne's loopback server
+//! ([`super::stream`]) from one access root, never through `file:`.
 //!
-//! A page opened from Scryne gets `scryne://TOKEN/relative/path`, where
-//! TOKEN names its access root: the outermost project folder holding the
-//! file, else the file's folder. Tokens are random and live as long as the
-//! process, so a page only names roots Scryne opened, and pages from
-//! different roots are different origins. Every request is resolved again:
-//! the canonical path (symlinks followed) must stay inside the root, and
-//! web pages get nothing.
+//! A page opened from Scryne gets `http://127.0.0.1:PORT/TOKEN/relative/path`,
+//! where TOKEN names its access root: the outermost project folder holding
+//! the file, else the file's folder. Tokens are random and live as long as
+//! the process, so a page only names roots Scryne opened. Every request is
+//! resolved again: the canonical path (symlinks followed) must stay inside
+//! the root, and nothing is served while a web page is shown ([`showing`])
+//! or to a request from another origin. Being plain HTTP, a page's own
+//! `<video>` and `<audio>` play (WebKitGTK plays no custom-scheme media).
 //!
 //! Replies come straight from the disk (saved contents, R3.6) with
 //! `Cache-Control: no-store`, so a reload rereads every linked file (R3.11).
 
 use std::{
     fs::File,
-    io::{Read as _, Seek as _, SeekFrom},
     path::{Component, Path, PathBuf},
     sync::Mutex,
 };
 
-use super::player;
+use super::{player, stream};
 use crate::panels::route::{self, Media};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use url::Url;
-
-/// The scheme of local pages.
-pub const SCHEME: &str = "scryne";
 
 /// What a path segment escapes in a page URL: the URL syntax characters.
 const SEGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'%').add(b'/').add(b'<').add(b'>').add(b'?').add(b'`').add(b'{').add(b'}').add(b'\\').add(b'^').add(b'|').add(b'[').add(b']');
@@ -56,24 +53,25 @@ fn token(root: &Path) -> String {
     if let Some((token, _)) = roots.iter().find(|(_, known)| known == root) {
         return token.clone();
     }
-    let token = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
+    let token = uuid::Uuid::new_v4().simple().to_string();
     roots.push((token.clone(), root.to_path_buf()));
     token
 }
 
-fn root_of(token: &str) -> Option<PathBuf> {
+pub(super) fn root_of(token: &str) -> Option<PathBuf> {
     roots().iter().find(|(known, _)| known == token).map(|(_, root)| root.clone())
 }
 
 /// The URL of `file` under `root`, or why it has none: it is not inside
-/// the root, or its path is not UTF-8.
+/// the root, its path is not UTF-8, or the server cannot start.
 pub fn page_url(file: &Path, root: &Path) -> Result<String, String> {
     let root = root.canonicalize().map_err(|err| format!("{}: {err}", root.display()))?;
     let file = file.canonicalize().map_err(|err| format!("{}: {err}", file.display()))?;
     let relative = file
         .strip_prefix(&root)
         .map_err(|_| format!("{} is outside {}", file.display(), root.display()))?;
-    let mut url = format!("{SCHEME}://{}", token(&root));
+    let origin = stream::origin().map_err(|err| format!("Cannot start the local page server: {err}"))?;
+    let mut url = format!("{origin}/{}", token(&root));
     for part in relative.components() {
         let Component::Normal(part) = part else { continue };
         let part = part.to_str().ok_or_else(|| format!("{} is not a UTF-8 path", file.display()))?;
@@ -111,9 +109,14 @@ fn asks_player(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| url.query() == Some(player::QUERY))
 }
 
-/// Whether `url` is a local page's.
+/// Whether `url` is a local page's: on Scryne's own loopback server.
+/// Another port of 127.0.0.1 (a development server) is a web page.
 pub fn is_local(url: &str) -> bool {
-    url.len() > SCHEME.len() && url[..SCHEME.len()].eq_ignore_ascii_case(SCHEME) && url[SCHEME.len()..].starts_with(':')
+    Url::parse(url).is_ok_and(|url| ours(&url))
+}
+
+fn ours(url: &Url) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some() && url.port() == stream::running_port()
 }
 
 /// The root and the file a local URL names, without looking at the disk:
@@ -124,12 +127,55 @@ pub fn page_file(url: &str) -> Option<(PathBuf, PathBuf)> {
     Some((root, path))
 }
 
+/// `url` without its fragment.
+fn page(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+/// What the browser shows, for the server to decide what it serves.
+#[derive(Default)]
+struct Gate {
+    /// Where the main frame is.
+    current: Option<String>,
+    /// The local page a navigation was allowed to, before the main frame is there.
+    approved: Option<String>,
+}
+
+static GATE: Mutex<Gate> = Mutex::new(Gate { current: None, approved: None });
+
+fn gate() -> std::sync::MutexGuard<'static, Gate> {
+    GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The browser's main frame is at `url` (`None`: no page, or closed).
+pub fn showing(url: Option<&str>) {
+    let mut gate = gate();
+    gate.current = url.map(str::to_string);
+    gate.approved = None;
+}
+
+/// A navigation to the local page `url` was allowed: it and what it links
+/// to are served before the main frame is reported there (WebKit asks for
+/// them first).
+pub fn approve(url: &str) {
+    if is_local(url) {
+        gate().approved = Some(page(url).to_string());
+    }
+}
+
+/// Whether a request is served while the main frame is at `current` and
+/// the local page `approved` is being opened: only then, or while a local
+/// page is shown (R3.5).
+fn gate_allows(current: Option<&str>, approved: Option<&str>) -> bool {
+    current.is_some_and(is_local) || approved.is_some_and(is_local)
+}
+
 /// Why a request gets no file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Denied {
     /// Not a URL of a root Scryne opened.
     Unknown(String),
-    /// A web page asked for a local file.
+    /// A web page asked for a local file, or one is shown.
     Foreign(String),
     /// The path, or what its symlinks lead to, leaves the root.
     Outside { path: PathBuf, root: PathBuf },
@@ -142,7 +188,8 @@ pub enum Denied {
 impl Denied {
     pub fn status(&self) -> u16 {
         match self {
-            Self::Unknown(_) | Self::Foreign(_) | Self::Outside { .. } | Self::Unreadable { .. } => 403,
+            Self::Unknown(_) => 404,
+            Self::Foreign(_) | Self::Outside { .. } | Self::Unreadable { .. } => 403,
             Self::Missing(_) => 404,
             Self::Range(_) => 416,
         }
@@ -168,13 +215,14 @@ impl Denied {
 fn locate(url: &str) -> Result<(PathBuf, PathBuf), Denied> {
     let unknown = || Denied::Unknown(url.to_string());
     let parsed = Url::parse(url).map_err(|_| unknown())?;
-    if parsed.scheme() != SCHEME {
+    if !ours(&parsed) {
         return Err(unknown());
     }
-    let root = parsed.host_str().and_then(root_of).ok_or_else(unknown)?;
-    let mut parts: Vec<String> = Vec::new();
     let segments: Vec<&str> = parsed.path_segments().map(Iterator::collect).unwrap_or_default();
-    for segment in &segments {
+    let (token, segments) = segments.split_first().ok_or_else(unknown)?;
+    let root = root_of(token).ok_or_else(unknown)?;
+    let mut parts: Vec<String> = Vec::new();
+    for segment in segments {
         let part = percent_decode_str(segment).decode_utf8().map_err(|_| unknown())?;
         if part.contains(['/', '\\', '\0']) {
             return Err(Denied::Outside { path: root.join(part.as_ref()), root });
@@ -194,21 +242,55 @@ fn locate(url: &str) -> Result<(PathBuf, PathBuf), Denied> {
     Ok((root, path))
 }
 
+/// Where a root-relative link (`/css/a.css`) from the local page `referer`
+/// goes: under that page's root, as it would on a site served from there.
+/// `None` when `target` (a request's path) already names a root, or the
+/// page is not a local one.
+pub fn root_relative(target: &str, referer: Option<&str>) -> Option<String> {
+    let first = target.trim_start_matches('/').split(['/', '?', '#']).next().unwrap_or_default();
+    if root_of(first).is_some() {
+        return None;
+    }
+    let referer = Url::parse(referer?).ok().filter(ours)?;
+    let token = referer.path_segments()?.next()?;
+    root_of(token)?;
+    Some(format!("/{token}{target}"))
+}
+
+/// What a reply carries.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Body {
+    Bytes(Vec<u8>),
+    /// `len` bytes of the file `path` from `start`, copied from the disk a
+    /// chunk at a time when sent (R4.2's bounded buffering).
+    File { path: PathBuf, start: u64, len: u64 },
+}
+
 /// A reply to one request.
 #[derive(Debug)]
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(&'static str, String)>,
-    pub body: Vec<u8>,
+    pub body: Body,
     /// Why it is not the file: for the preview to report.
     pub denied: Option<Denied>,
 }
 
 /// Serve `url` from the disk. `range` is the request's `Range` header;
-/// `from` its `Origin`, else its `Referer`: a web page's request is
-/// refused.
+/// `from` its `Origin`, else its `Referer`. Refused while a web page is
+/// shown, and to a request from another origin.
 pub fn serve(url: &str, range: Option<&str>, from: Option<&str>) -> Reply {
-    match read(url, range, from) {
+    let shown = {
+        let gate = gate();
+        gate_allows(gate.current.as_deref(), gate.approved.as_deref())
+    };
+    // A URL of no root Scryne opened is only unknown, whoever asks.
+    let result = match locate(url) {
+        Err(unknown) => Err(unknown),
+        Ok(_) if !shown => Err(Denied::Foreign(url.to_string())),
+        Ok(_) => read(url, range, from),
+    };
+    match result {
         Ok(reply) => reply,
         Err(denied) => {
             let text = escape_html(&denied.message());
@@ -221,7 +303,7 @@ pub fn serve(url: &str, range: Option<&str>, from: Option<&str>) -> Reply {
             Reply {
                 status: denied.status(),
                 headers: vec![("Content-Type", "text/html; charset=utf-8".into()), ("Cache-Control", "no-store".into())],
-                body,
+                body: Body::Bytes(body),
                 denied: Some(denied),
             }
         }
@@ -229,12 +311,12 @@ pub fn serve(url: &str, range: Option<&str>, from: Option<&str>) -> Reply {
 }
 
 fn read(url: &str, range: Option<&str>, from: Option<&str>) -> Result<Reply, Denied> {
+    let (root, path) = locate(url)?;
     if let Some(from) = from.filter(|from| !from.is_empty() && *from != "null")
         && !is_local(from)
     {
         return Err(Denied::Foreign(url.to_string()));
     }
-    let (root, path) = locate(url)?;
     let canonical = match path.canonicalize() {
         Ok(canonical) => canonical,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(Denied::Missing(path)),
@@ -256,43 +338,38 @@ fn read(url: &str, range: Option<&str>, from: Option<&str>) -> Result<Reply, Den
     if asks_player(url)
         && let Some(media) = route::media_kind(&canonical)
     {
-        let src = super::stream::media_url(&canonical, &root).map_err(unreadable)?;
-        return Ok(player_page(&src, &canonical, media));
+        return Ok(player_page(&canonical, media));
     }
-    let mut file = File::open(&canonical).map_err(unreadable)?;
+    let file = File::open(&canonical).map_err(unreadable)?;
     let len = file.metadata().map_err(unreadable)?.len();
     let mut headers = vec![("Cache-Control", "no-store".to_string()), ("Accept-Ranges", "bytes".to_string())];
     let (status, start, end) = match range.map(|range| byte_range(range, len)) {
         None => (200, 0, len),
         Some(Some((start, end))) => {
-            // The rest follows in later requests (R4.2).
-            let end = end.min(start + MAX_REPLY);
             headers.push(("Content-Range", format!("bytes {start}-{}/{len}", end - 1)));
             (206, start, end)
         }
         Some(None) => return Err(Denied::Range(path)),
     };
-    let mut body = Vec::with_capacity((end - start) as usize);
-    file.seek(SeekFrom::Start(start)).map_err(unreadable)?;
-    file.take(end - start).read_to_end(&mut body).map_err(unreadable)?;
-    headers.push(("Content-Type", content_type(&canonical, &body)));
-    Ok(Reply { status, headers, body, denied: None })
+    let mut head = Vec::with_capacity(1024);
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, 1024), &mut head).map_err(unreadable)?;
+    headers.push(("Content-Type", content_type(&canonical, &head)));
+    Ok(Reply { status, headers, body: Body::File { path: canonical, start, len: end - start }, denied: None })
 }
 
-/// The player page of the media file `file` (canonical), streamed from `src`.
-fn player_page(src: &str, file: &Path, media: Media) -> Reply {
+/// The player page of the media file `file` (canonical), which plays it
+/// from its own URL: the page's, without the query.
+fn player_page(file: &Path, media: Media) -> Reply {
     let name = file.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+    // `./`: a name such as `a:b.mp4` is not a scheme.
+    let src = format!("./{}", utf8_percent_encode(&name, SEGMENT));
     Reply {
         status: 200,
         headers: vec![("Content-Type", "text/html; charset=utf-8".into()), ("Cache-Control", "no-store".into())],
-        body: player::page(src, &name, media).into_bytes(),
+        body: Body::Bytes(player::page(&src, &name, media).into_bytes()),
         denied: None,
     }
 }
-
-/// The most bytes one reply reads into memory for a byte range: a range
-/// asking for more gets this much (R4.2's bounded buffering).
-pub const MAX_REPLY: u64 = 4 << 20;
 
 /// The bytes `[start, end)` a `Range` header asks of a file of `len`
 /// bytes: one `bytes=` range. `None` when it cannot be satisfied.
@@ -371,7 +448,7 @@ fn escape_html(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Denied, MAX_REPLY, access_root, byte_range, is_local, page_file, page_url, player_file, serve, view_url};
+    use super::{Body, Denied, Reply, access_root, byte_range, gate_allows, is_local, page_file, page_url, player_file, root_relative, serve, showing, view_url};
     use crate::panels::route::Media;
     use std::path::PathBuf;
 
@@ -380,6 +457,24 @@ mod tests {
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
+    }
+
+    /// What `reply` sends: its bytes, or the part of its file.
+    fn bytes(reply: &Reply) -> Vec<u8> {
+        match &reply.body {
+            Body::Bytes(bytes) => bytes.clone(),
+            Body::File { path, start, len } => std::fs::read(path).unwrap()[*start as usize..(*start + *len) as usize].to_vec(),
+        }
+    }
+
+    /// This server's origin, started.
+    fn origin() -> String {
+        super::stream::origin().unwrap()
+    }
+
+    /// The token in a page URL.
+    fn token_of(url: &str) -> String {
+        url.split('/').nth(3).unwrap().to_string()
     }
 
     fn header<'a>(reply: &'a super::Reply, name: &str) -> Option<&'a str> {
@@ -402,6 +497,8 @@ mod tests {
         std::fs::write(site.join("pages/linked.html"), "<meta charset=\"iso-8859-1\"><p>linked").unwrap();
         std::fs::write(site.join("with space/caf\u{e9} #1?.txt"), "accent").unwrap();
         std::fs::write(base.join("outside/secret.txt"), "secret").unwrap();
+        // A local page is shown: the server serves (see `the_server_serves_only_while_a_local_page_shows`).
+        showing(Some(&format!("{}/", origin())));
         (base, project, site)
     }
 
@@ -425,20 +522,24 @@ mod tests {
         let url = page_url(&site.join("index.html"), &project).unwrap();
         assert!(is_local(&url) && url.ends_with("/site/index.html"), "{url}");
         assert!(!is_local("https://example.com/") && !is_local("file:///etc") && !is_local("scryne"));
+        // Another port of 127.0.0.1 is a web page (a development server).
+        let port = super::stream::running_port().unwrap();
+        assert!(!is_local(&format!("http://127.0.0.1:{}/x", port.wrapping_add(1))) && !is_local(&format!("http://localhost:{port}/x")));
+        assert!(!is_local(&format!("https://127.0.0.1:{port}/x")));
         // The same root keeps its token; another root gets another.
         let again = page_url(&site.join("css/style.css"), &project).unwrap();
-        assert_eq!(url.split('/').nth(2), again.split('/').nth(2));
+        assert_eq!(token_of(&url), token_of(&again));
         let other = page_url(&site.join("index.html"), &site).unwrap();
-        assert_ne!(url.split('/').nth(2), other.split('/').nth(2));
+        assert_ne!(token_of(&url), token_of(&other));
         // Spaces, accents, `#` and `?` are escaped and come back.
         let odd = site.join("with space/caf\u{e9} #1?.txt");
         let odd_url = page_url(&odd, &project).unwrap();
         assert!(odd_url.ends_with("/site/with%20space/caf%C3%A9%20%231%3F.txt"), "{odd_url}");
         assert_eq!(page_file(&odd_url), Some((project.clone(), odd.clone())));
-        assert_eq!(serve(&odd_url, None, None).body, b"accent");
+        assert_eq!(bytes(&serve(&odd_url, None, None)), b"accent");
         // A file outside the root has no URL; an unknown token no file.
         assert!(page_url(&base.join("outside/secret.txt"), &project).is_err());
-        assert_eq!(page_file("scryne://0000000000000000/site/index.html"), None);
+        assert_eq!(page_file(&format!("{}/00000000000000000000000000000000/site/index.html", origin())), None);
         assert_eq!(page_file("https://example.com/site/index.html"), None);
     }
 
@@ -451,7 +552,7 @@ mod tests {
             serve(url.as_str(), None, Some(page.as_str()))
         };
         let css = get("../css/style.css");
-        assert_eq!((css.status, css.body.as_slice()), (200, b"body{color:red}".as_slice()));
+        assert_eq!((css.status, bytes(&css).as_slice()), (200, b"body{color:red}".as_slice()));
         assert_eq!(header(&css, "content-type"), Some("text/css; charset=utf-8"));
         assert_eq!(header(&css, "cache-control"), Some("no-store"));
         assert_eq!(header(&get("../js/app.js"), "content-type"), Some("text/javascript; charset=utf-8"));
@@ -460,7 +561,7 @@ mod tests {
         // A page that declares its charset keeps it.
         assert_eq!(header(&get("linked.html"), "content-type"), Some("text/html"));
         // A folder serves its index.html.
-        assert_eq!(get("../").body, std::fs::read(site.join("index.html")).unwrap());
+        assert_eq!(bytes(&get("../")), std::fs::read(site.join("index.html")).unwrap());
         assert_eq!(get("../?v=2#top").status, 200, "query and fragment are not part of the path");
     }
 
@@ -468,7 +569,7 @@ mod tests {
     fn traversal_and_symlinks_out_of_the_root_are_refused() {
         let (base, project, site) = site("escape");
         let page = page_url(&site.join("index.html"), &project).unwrap();
-        let token = page.split('/').nth(2).unwrap().to_string();
+        let (origin, token) = (origin(), token_of(&page));
         std::os::unix::fs::symlink(base.join("outside/secret.txt"), site.join("escape.txt")).unwrap();
         std::os::unix::fs::symlink(base.join("outside"), site.join("escape-dir")).unwrap();
         std::os::unix::fs::symlink(site.join("css/style.css"), site.join("inside.css")).unwrap();
@@ -480,17 +581,17 @@ mod tests {
             "site/..%2f..%2foutside%2fsecret.txt",
             "site/..%5c..%5coutside%5csecret.txt",
         ] {
-            let reply = serve(&format!("scryne://{token}/{path}"), None, None);
-            assert!(!String::from_utf8_lossy(&reply.body).contains("secret") || reply.status != 200, "{path} leaked");
+            let reply = serve(&format!("{origin}/{token}/{path}"), None, None);
+            assert!(!String::from_utf8_lossy(&bytes(&reply)).contains("secret") || reply.status != 200, "{path} leaked");
             assert_ne!(reply.status, 200, "{path}");
             assert!(reply.denied.is_some(), "{path}");
         }
-        let link = serve(&format!("scryne://{token}/site/escape.txt"), None, None);
+        let link = serve(&format!("{origin}/{token}/site/escape.txt"), None, None);
         assert!(matches!(&link.denied, Some(Denied::Outside { root, .. }) if *root == project), "{:?}", link.denied);
         assert_eq!(link.status, 403);
         assert!(link.denied.unwrap().message().contains("outside the preview's folder"));
         // A symlink that stays inside is followed.
-        assert_eq!(serve(&format!("scryne://{token}/site/inside.css"), None, None).body, b"body{color:red}");
+        assert_eq!(bytes(&serve(&format!("{origin}/{token}/site/inside.css"), None, None)), b"body{color:red}");
     }
 
     #[test]
@@ -500,14 +601,14 @@ mod tests {
         let missing = serve(&page.replace("index.html", "gone.png"), None, Some(&page));
         assert_eq!(missing.status, 404);
         assert_eq!(missing.denied, Some(Denied::Missing(site.join("gone.png"))));
-        assert!(String::from_utf8_lossy(&missing.body).contains("gone.png"));
-        let unknown = serve("scryne://ffffffffffffffff/site/index.html", None, None);
+        assert!(String::from_utf8_lossy(&bytes(&missing)).contains("gone.png"));
+        let unknown = serve(&format!("{}/ffffffffffffffffffffffffffffffff/site/index.html", origin()), None, None);
         assert!(matches!(unknown.denied, Some(Denied::Unknown(_))));
         // Asked for by a web page: refused, even with a valid token.
         for from in ["https://example.com/", "http://localhost:5173/app", "file:///tmp/x.html"] {
             let reply = serve(&page, None, Some(from));
             assert!(matches!(reply.denied, Some(Denied::Foreign(_))), "{from}");
-            assert!(reply.body.len() < 400 && !String::from_utf8_lossy(&reply.body).contains("stylesheet"));
+            assert!(bytes(&reply).len() < 400 && !String::from_utf8_lossy(&bytes(&reply)).contains("stylesheet"));
         }
         assert_eq!(serve(&page, None, Some("null")).status, 200, "an opaque origin of the page's own frames");
     }
@@ -524,7 +625,7 @@ mod tests {
         let (_base, project, site) = site("range");
         let url = page_url(&site.join("css/style.css"), &project).unwrap();
         let part = serve(&url, Some("bytes=5-9"), None);
-        assert_eq!((part.status, part.body.as_slice()), (206, b"color".as_slice()));
+        assert_eq!((part.status, bytes(&part).as_slice()), (206, b"color".as_slice()));
         assert!(part.headers.iter().any(|(k, v)| *k == "Content-Range" && v == "bytes 5-9/15"));
         assert_eq!(serve(&url, Some("bytes=99-"), None).status, 416);
     }
@@ -540,48 +641,71 @@ mod tests {
         assert_eq!(player_file(&url), Some((project.clone(), clip.clone(), Media::Video)));
         assert_eq!(page_file(&url), Some((project.clone(), clip.clone())), "the page is the media file's");
         let page = serve(&url, None, None);
-        let html = String::from_utf8_lossy(&page.body);
+        let html = String::from_utf8_lossy(&bytes(&page)).to_string();
         assert_eq!(page.status, 200);
         assert!(page.headers.iter().any(|(k, v)| *k == "Content-Type" && v.starts_with("text/html")));
-        // The media streams from loopback HTTP (see `stream`), as WebKitGTK
-        // plays no custom-scheme media.
+        // The media plays from its own URL beside the page, in byte ranges.
         let src = html.split("src=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
-        assert!(html.contains("<video") && src.starts_with("http://127.0.0.1:") && src.ends_with("/clip%20one.mp4"), "{html}");
+        assert!(html.contains("<video") && src == "./clip%20one.mp4", "{html}");
+        let media = url::Url::parse(&url).unwrap().join(src).unwrap();
+        assert_eq!(serve(media.as_str(), Some("bytes=4-"), Some(&url)).status, 206);
         let audio = view_url(&site.join("tone.WAV"), &project).unwrap();
         assert_eq!(player_file(&audio).map(|(_, _, kind)| kind), Some(Media::Audio));
-        assert!(String::from_utf8_lossy(&serve(&audio, None, None).body).contains("<audio"));
+        assert!(String::from_utf8_lossy(&bytes(&serve(&audio, None, None))).contains("<audio"));
         // HTML and other files are themselves; the query alone makes no player.
         let index = view_url(&site.join("index.html"), &project).unwrap();
         assert!(index.ends_with("/site/index.html") && player_file(&index).is_none());
         let css = page_url(&site.join("css/style.css"), &project).unwrap();
         assert!(player_file(&format!("{css}?player")).is_none());
-        assert_eq!(serve(&format!("{css}?player"), None, None).body, b"body{color:red}");
+        assert_eq!(bytes(&serve(&format!("{css}?player"), None, None)), b"body{color:red}");
         // A deleted media file: its player page is a missing file.
         std::fs::remove_file(&clip).unwrap();
         let gone = serve(&url, None, None);
         // The refusal page reports it as a player would: in its title.
-        let title = String::from_utf8_lossy(&gone.body).split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or_default().to_string();
+        let title = String::from_utf8_lossy(&bytes(&gone)).split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or_default().to_string();
         assert_eq!(crate::panels::browser::player::error_message(&title), Some(format!("Missing: {}", clip.display())), "{title}");
         assert_eq!((gone.status, gone.denied), (404, Some(Denied::Missing(clip))));
     }
 
     #[test]
-    fn large_ranges_are_read_a_bounded_part_at_a_time() {
+    fn large_files_stream_from_the_disk_not_memory() {
         let (_base, project, site) = site("large");
-        let len = MAX_REPLY * 2 + 123;
+        let len = 64u64 << 20;
         let file = std::fs::File::create(site.join("big.mp4")).unwrap();
         file.set_len(len).unwrap();
-        let url = page_url(&site.join("big.mp4"), &project).unwrap();
+        let big = site.join("big.mp4");
+        let url = page_url(&big, &project).unwrap();
         let open = serve(&url, Some("bytes=0-"), None);
         assert_eq!(open.status, 206);
-        assert_eq!(open.body.len() as u64, MAX_REPLY);
-        assert!(open.headers.iter().any(|(k, v)| *k == "Content-Range" && *v == format!("bytes 0-{}/{len}", MAX_REPLY - 1)));
+        assert_eq!(open.body, Body::File { path: big.clone(), start: 0, len }, "copied when sent, a chunk at a time");
+        assert!(open.headers.iter().any(|(k, v)| *k == "Content-Range" && *v == format!("bytes 0-{}/{len}", len - 1)));
         let tail = serve(&url, Some(&format!("bytes={}-", len - 10)), None);
-        assert_eq!((tail.status, tail.body.len()), (206, 10));
-        let middle = serve(&url, Some(&format!("bytes={}-{}", MAX_REPLY, len - 1)), None);
-        assert_eq!(middle.body.len() as u64, MAX_REPLY);
-        assert!(middle.headers.iter().any(|(k, v)| *k == "Content-Range" && *v == format!("bytes {MAX_REPLY}-{}/{len}", 2 * MAX_REPLY - 1)));
-        // A small range is served whole.
-        assert_eq!(serve(&url, Some("bytes=0-99"), None).body.len(), 100);
+        assert_eq!((tail.status, tail.body), (206, Body::File { path: big.clone(), start: len - 10, len: 10 }));
+        assert_eq!(serve(&url, None, None).body, Body::File { path: big, start: 0, len });
+    }
+
+    #[test]
+    fn the_server_serves_only_while_a_local_page_shows() {
+        let (_base, project, site) = site("gate");
+        let page = page_url(&site.join("index.html"), &project).unwrap();
+        let css = page.replace("index.html", "css/style.css");
+        assert!(gate_allows(Some(&css), None), "a local page is shown");
+        for web in [None, Some("about:blank"), Some("https://example.com/"), Some("http://127.0.0.1:5173/")] {
+            assert!(!gate_allows(web, None), "{web:?}");
+            // A local page being opened, before the main frame is reported there.
+            assert!(gate_allows(web, Some(&page)), "{web:?}");
+            assert!(!gate_allows(web, Some("https://example.com/")), "{web:?}");
+        }
+    }
+
+    #[test]
+    fn root_relative_links_go_to_the_referring_pages_root() {
+        let (_base, project, site) = site("rooted");
+        let page = page_url(&site.join("index.html"), &project).unwrap();
+        let token = token_of(&page);
+        assert_eq!(root_relative("/site/css/style.css", Some(&page)), Some(format!("/{token}/site/css/style.css")));
+        assert_eq!(root_relative(&format!("/{token}/site/index.html"), Some(&page)), None, "already under a root");
+        assert_eq!(root_relative("/site/css/style.css", Some("http://127.0.0.1:5173/")), None, "from a web page");
+        assert_eq!(root_relative("/site/css/style.css", None), None);
     }
 }

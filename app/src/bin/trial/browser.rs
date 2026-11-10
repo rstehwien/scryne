@@ -7,7 +7,7 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
-use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, dock::DockPlacement};
 use gpui_kit::*;
 use scryne::{
     actions::OpenFile,
@@ -17,7 +17,7 @@ use scryne::{
         browser::{
             LoadState, Notice,
             engine::{self, PageEngine, PageEvent, PageSetup},
-            local, player,
+            local, player, policy,
         },
         route::{AssetReason, Media},
         file::FileMode,
@@ -314,22 +314,50 @@ fn overlays(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
     let after_dialog = shown_again(t, log);
     drop(dialog);
 
-    t.app(|window, cx| window.push_notification("A notification over the right dock".to_string(), cx));
-    let under_note = !shown_now(t, log);
+    // A notification stacks top left while the page shows, clear of the
+    // right dock: the page stays. Zoomed to the whole window, the page
+    // reaches the notification and hides under it.
+    t.app(|window, cx| window.push_notification("A notification beside the right dock".to_string(), cx));
+    let beside_note = shown_now(t, log);
+    let panel = browser(t);
+    let (placement, column, page) = t.app(|window, cx| {
+        let settings = &cx.theme().notification;
+        let column = policy::notification_column(
+            settings.placement,
+            (f32::from(settings.margins.left), f32::from(settings.margins.right)),
+            f32::from(settings.width),
+            f32::from(window.viewport_size().width),
+        );
+        let page = panel.map(|b| b.read(cx).page_bounds()).unwrap_or_default();
+        (settings.placement, column, (f32::from(page.left()), f32::from(page.right())))
+    });
+    let clear_of_page = placement == policy::PAGE_NOTIFICATIONS && !policy::notifications_cover(column, page);
+    let note_shot = t.shot("browser-beside-notification");
+    t.focus_key(BROWSER_KEY);
+    t.key("shift-escape")?;
+    let zoomed = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group()).is_some();
+    let under_note_zoomed = zoomed && !shown_now(t, log);
+    t.key("shift-escape")?;
+    let unzoomed = shown_now(t, log);
     t.app(|window, cx| window.clear_notifications(cx));
     let after_note = shown_again(t, log);
+    t.focus_key(&agent);
     let reloads = log.borrow().loads.len() - loads + log.borrow().reloads;
 
     let (menu_hidden, menu_shot) = menu.unwrap_or((false, None));
     t.check_shot(
         "browser.overlays",
         AREA,
-        "The page hides while the picker, a tab menu, a dialog (New project) or a notification is open, and shows again when each closes, without reloading",
-        Some(before && picker && after_picker && menu_hidden && after_menu && under_dialog && after_dialog && under_note && after_note && reloads == 0),
+        "The page hides while the picker, a tab menu or a dialog (New project) is open, and shows again when each closes, without reloading. A notification stacks top left, clear of the right dock, and the page stays shown; zoomed to reach the notification, the page hides",
+        Some(
+            before && picker && after_picker && menu_hidden && after_menu && under_dialog && after_dialog
+                && beside_note && clear_of_page && under_note_zoomed && unzoomed && after_note && reloads == 0,
+        ),
         json!({"shown_before": before, "hidden_under_picker": picker, "shown_after_picker": after_picker, "hidden_under_tab_menu": menu_hidden,
                "shown_after_menu": after_menu, "hidden_under_dialog": under_dialog, "shown_after_dialog": after_dialog,
-               "hidden_under_notification": under_note, "shown_after_notification": after_note, "reloads": reloads,
-               "menu_screenshot": menu_shot}),
+               "shown_beside_notification": beside_note, "notification_placement": format!("{placement:?}"), "notification_column": column,
+               "page_span": page, "hidden_zoomed_under_notification": under_note_zoomed, "shown_unzoomed": unzoomed,
+               "shown_after_notification": after_note, "reloads": reloads, "menu_screenshot": menu_shot, "notification_screenshot": note_shot}),
         shot,
     );
     Ok(())
@@ -760,7 +788,7 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
 
     // The layout keeps the file and its root, not this run's URL.
     let json = t.read(|ws, cx| ws.layout_json(cx));
-    let kept = json.contains(&index.display().to_string()) && !json.contains("scryne://");
+    let kept = json.contains(&index.display().to_string()) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
     t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
     t.settle(300);
     t.focus_key(BROWSER_KEY);
@@ -1021,7 +1049,7 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     // The layout keeps the file; restored, it is the player again (paused:
     // no play is ever asked). Replacing and closing release the page.
     let json = t.read(|ws, cx| ws.layout_json(cx));
-    let kept = json.contains(&video.display().to_string()) && !json.contains("scryne://");
+    let kept = json.contains(&video.display().to_string()) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
     t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
     t.settle(300);
     t.focus_key(BROWSER_KEY);

@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Spec 009 Phase 08: a saved page with its own video and audio, copied by
+     media-probe.sh beside the decoding fixtures it links to. Nothing plays
+     by itself; media-probe plays both muted and seeks them. -->
+<html>
+<head><meta charset="utf-8"><title>page media</title></head>
+<body style="background:#222;color:#ddd;font:14px sans-serif">
+<h1>A page's own media</h1>
+<video id="video" src="h264-aac.mp4" controls preload="metadata" width="320" height="240"></video>
+<p><audio id="audio" src="pcm.wav" controls preload="metadata"></audio></p>
+</body>
+</html>

@@ -89,6 +89,53 @@ pub fn x11_startup_error(display: Option<&std::ffi::OsStr>) -> Option<String> {
     )
 }
 
+/// Why the windowed application cannot start on Linux, read from the
+/// environment: no `DISPLAY` (see [`x11_startup_error`]), or an X11 display
+/// that refuses the connection, such as one Scryne is not authorized for
+/// (see [`x11_connection_error`]). Checked before GPUI starts, which would
+/// otherwise panic.
+pub fn x11_startup_check() -> Option<String> {
+    let display = std::env::var_os("DISPLAY");
+    if let Some(message) = x11_startup_error(display.as_deref()) {
+        return Some(message);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let display = display.as_deref().map(|display| display.to_string_lossy().to_string());
+        x11_connection_error(display.as_deref(), std::env::var_os("XAUTHORITY").as_deref())
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Why the X11 display `display` cannot be used, after trying to connect
+/// as GPUI will (libxcb, which reads `XAUTHORITY` itself); `xauthority`
+/// is that variable, named in the message. `None` when it connects.
+#[cfg(target_os = "linux")]
+pub fn x11_connection_error(display: Option<&str>, xauthority: Option<&std::ffi::OsStr>) -> Option<String> {
+    let name = match display.map(std::ffi::CString::new) {
+        Some(Ok(name)) => Some(name),
+        Some(Err(_)) => return Some(format!("scryne: DISPLAY={display:?} is not a display name.")),
+        None => None,
+    };
+    let error = match x11rb::xcb_ffi::XCBConnection::connect(name.as_deref()) {
+        Ok(_) => return None,
+        Err(error) => error,
+    };
+    let display = display.unwrap_or_default();
+    let xauthority = match xauthority.filter(|value| !value.is_empty()) {
+        Some(value) => format!("XAUTHORITY={}", value.to_string_lossy()),
+        None => "XAUTHORITY is not set, so ~/.Xauthority is used".into(),
+    };
+    Some(format!(
+        "scryne: cannot connect to the X11 display (DISPLAY={display}; {xauthority}): {error}. On Linux \
+         Scryne runs through X11; in a Wayland session that is XWayland. The display may be gone, or \
+         Scryne may not be authorized for it: start Scryne from the desktop session itself, or set \
+         DISPLAY and XAUTHORITY to that session's values (run `echo $DISPLAY $XAUTHORITY` in one of \
+         its terminals), then start Scryne again."
+    ))
+}
+
 /// The program that opens a file in its default application:
 /// `$SCRYNE_OPENER` when set, else `open` on macOS, `explorer` on Windows,
 /// `xdg-open` elsewhere.
@@ -163,6 +210,18 @@ mod tests {
         }
         assert_eq!(x11_startup_error(Some("".as_ref())).is_some(), linux);
         assert_eq!(x11_startup_error(Some(":0".as_ref())), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unusable_x11_display_is_explained_not_a_panic() {
+        // No server answers on display 4242 here.
+        let message = super::x11_connection_error(Some(":4242"), Some("/nonexistent/xauth".as_ref())).expect("no X server on :4242");
+        for part in ["DISPLAY=:4242", "XAUTHORITY=/nonexistent/xauth", "XWayland"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        let unset = super::x11_connection_error(Some(":4242"), None).unwrap();
+        assert!(unset.contains("XAUTHORITY is not set"), "{unset}");
     }
 
     #[test]

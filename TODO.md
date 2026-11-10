@@ -141,28 +141,25 @@ evidence that every format or platform already works.
   the Markdown-style mode switch eventually. Spec 009 uses an associated
   center source and right-dock browser; revisit same-panel rendering when
   native-webview layout and overlay behavior support it reliably.
-- [ ] **Load workspace assets and local web apps.** Built (`scryne://`,
-  spec 009 Phase 04); the three.js page renders on Ubuntu. Pointer
-  interaction and the Mac remain. Choose a scoped custom
-  protocol or loopback server for HTML, relative assets and diagrams; support
-  existing dev-server URLs. Define reload, navigation, zoom, new-window behavior,
+- [ ] **Load workspace assets and local web apps.** Built (loopback server,
+  spec 009 Phases 04 and 08); the three.js page renders on Ubuntu. Pointer
+  interaction and the Mac remain. HTML, relative assets and diagrams come
+  from a scoped loopback server; support existing dev-server URLs. Define reload, navigation, zoom, new-window behavior,
   file-access boundaries and separation from privileged application IPC.
   Test WebGL with the actual three.js prototype.
 - [x] **Prototype `gpui-video-player`.** Built against Kit 0.8.1 through a
   vendored `gpui-pre` repin (spec 009 Phase 01): it decoded MP4/MKV but has no
   controls, cannot open audio-only files, and panics (debug) or draws skewed
   (release) on padded frame rows. Dropped for browser media (2026-11-09).
-- [ ] **Media inside local HTML pages.** WebKitGTK plays only http(s) and
-  blob media, so a saved page's own `<video src="clip.mp4">` (served under
-  `scryne://`) does not play on Linux; opened directly, media play through
-  the player's loopback stream (spec 009 Phase 05). Decide whether page media
-  should use that stream too.
-- [ ] **Release WebKit render buffers on close.** Each closed Browser Preview
-  leaves one dmabuf and one WebKit shared-memory descriptor in Scryne
-  (Wry tears down its X11 window before the GTK window on it), and the one
-  shared `WebKitNetworkProcess` stays for the session (spec 009 Phase 05).
-  Fix upstream or in the teardown order; destroying the GTK window first
-  fails a GTK assertion.
+- [x] **Media inside local HTML pages.** Saved pages and their assets now
+  come from the loopback server, so a page's own `<video>` and `<audio>`
+  play and seek on Ubuntu (spec 009 Phase 08, `media-probe`). Mac pending.
+- [x] **Release WebKit render buffers on close.** On Linux the closed page is
+  parked (hidden, web process ended) and reused, so 20 close/reopen cycles
+  leave Scryne's descriptors and WebKit processes flat (spec 009 Phase 08).
+  Tearing a page down still leaks the buffers (Wry destroys its X11 window
+  before the GTK window on it); an upstream fix would allow releasing it.
+  The one shared `WebKitNetworkProcess` stays for the session.
 - [x] **Define one file routing/capability contract.** `panels/route.rs`
   (spec 009 Phase 02). Use extension/MIME and
   supported capabilities to select editor, viewer and Git diff when appropriate.
@@ -222,9 +219,9 @@ evidence that every format or platform already works.
   the right dock or a center split, then verify the expected toggle.
 - [ ] **Mac: Shift+drag past Claude's mouse capture.** Confirm selection/copy
   works; treat failure as a bug.
-- [ ] **Explain an X11 authorization failure at startup.** With `DISPLAY`
-  set but no usable `XAUTHORITY`, GPUI panics with "failed to connect to X
-  server" instead of Scryne's XWayland message (spec 009 Phase 07).
+- [x] **Explain an X11 authorization failure at startup.** Scryne now
+  connects to X11 before GPUI starts; a refused connection names `DISPLAY`
+  and `XAUTHORITY` and exits 2 (spec 009 Phase 08).
 - [ ] **Intermittent display artifacts on Linux; compare Wayland and
   XWayland** (owner, 2026-11-08; testing deferred). The installed Scryne
   regularly shows brief horizontal rendering artifacts, including while the

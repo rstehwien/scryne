@@ -181,7 +181,8 @@ the whole UI on every platform's webview. Spec 009 settles it within them
   dock, outside the ordinary tab groups; HTML source stays in the center.
 - Video and audio play in the engine's own `<video>` and `<audio>`, not a
   separate player. macOS does not play `.mkv`, `.flv` or `.ogv` (accepted).
-- Saved HTML is served from its project folder under `scryne://`; pages get
+- Saved HTML is served from its project folder by a loopback server inside
+  Scryne (a per-run port and root token), so its own media play; pages get
   no bridge into Scryne. Hidden media pause and stay paused.
 - Linux runs Scryne as an X11 client (XWayland in a Wayland session),
   because the webview embeds only under X11.

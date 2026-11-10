@@ -7003,6 +7003,7 @@ dependencies = [
  "url",
  "uuid",
  "webkit2gtk",
+ "x11rb",
 ]
 
 [[package]]

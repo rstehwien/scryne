@@ -2,6 +2,7 @@
 //! addresses it opens, where a page may navigate, and when its native view
 //! may be on screen.
 
+use gpui_kit::Anchor;
 use url::Url;
 
 /// Key contexts of the application overlays the native view must not
@@ -95,8 +96,8 @@ pub enum Navigation {
 pub fn navigation(url: &str) -> Navigation {
     let Ok(url) = Url::parse(url) else { return Navigation::Block };
     match url.scheme() {
-        // A local page: only local pages reach it (see [`may_open_local`]).
-        "http" | "https" | "about" | "data" | "blob" | super::local::SCHEME => Navigation::Allow,
+        // A local page too: only local pages reach it (see [`may_open_local`]).
+        "http" | "https" | "about" | "data" | "blob" => Navigation::Allow,
         "file" | "javascript" => Navigation::Block,
         _ => Navigation::External,
     }
@@ -121,6 +122,8 @@ pub enum NewWindow {
 
 pub fn new_window(url: &str) -> NewWindow {
     match Url::parse(url) {
+        // A local page is not a web page to open elsewhere.
+        Ok(_) if super::local::is_local(url) => NewWindow::Block,
         Ok(parsed) if is_web(&parsed) => NewWindow::OpenExternally,
         Ok(_) if navigation(url) == Navigation::External => NewWindow::Offer,
         _ => NewWindow::Block,
@@ -141,7 +144,8 @@ pub struct Visibility {
     pub drawn: bool,
     /// Its owning project shows (see [`owner_shows`]).
     pub owner_shows: bool,
-    /// A menu, dialog, the picker, a notification or a drag could overlap it.
+    /// A menu, dialog, the picker, a drag or a notification that reaches
+    /// it could overlap it.
     pub overlay: bool,
     /// It has a page to show.
     pub has_page: bool,
@@ -160,9 +164,38 @@ pub fn overlay_context<'a>(contexts: impl IntoIterator<Item = &'a str>) -> bool 
     contexts.into_iter().any(|context| OVERLAY_CONTEXTS.contains(&context))
 }
 
+/// Where notifications stack while the browser has a page: top left, away
+/// from the right dock it lives in (R3.7). Elsewhere they keep the Kit's
+/// top right.
+pub const PAGE_NOTIFICATIONS: Anchor = Anchor::TopLeft;
+
+/// The horizontal span `(left, right)` of a stack of notifications `width`
+/// wide placed at `anchor` in a window `window` wide, `margins` (left,
+/// right) from its edges, as the Kit lays them out.
+pub fn notification_column(anchor: Anchor, margins: (f32, f32), width: f32, window: f32) -> (f32, f32) {
+    let (left, right) = margins;
+    match anchor {
+        Anchor::TopLeft | Anchor::BottomLeft | Anchor::LeftCenter => (left, left + width),
+        Anchor::TopRight | Anchor::BottomRight | Anchor::RightCenter => (window - right - width, window - right),
+        Anchor::TopCenter | Anchor::BottomCenter => (window / 2. - width / 2., window / 2. + width / 2.),
+    }
+}
+
+/// Whether notifications in `column` could overlap a page spanning `page`
+/// `(left, right)`: a stack can grow to the window's height, so only the
+/// horizontal spans count. A page not laid out yet (empty) counts as
+/// overlapped.
+pub fn notifications_cover(column: (f32, f32), page: (f32, f32)) -> bool {
+    page.0 >= page.1 || (column.0 < page.1 && page.0 < column.1)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Navigation, NewWindow, Visibility, may_open_local, navigation, new_window, normalize_url, overlay_context, owner_shows, typed_url};
+    use super::{
+        Navigation, NewWindow, PAGE_NOTIFICATIONS, Visibility, may_open_local, navigation, new_window, normalize_url, notification_column, notifications_cover,
+        overlay_context, owner_shows, typed_url,
+    };
+    use gpui_kit::Anchor;
 
     #[test]
     fn web_addresses_normalize_and_bare_hosts_get_a_scheme() {
@@ -222,13 +255,15 @@ mod tests {
 
     #[test]
     fn only_local_pages_follow_links_to_local_pages() {
-        assert_eq!(navigation("scryne://0123456789abcdef/site/linked.html"), Navigation::Allow);
-        assert!(may_open_local(Some("scryne://0123456789abcdef/site/index.html")));
-        for from in [None, Some("about:blank"), Some("https://example.com/"), Some("http://localhost:5173/"), Some("data:text/html,x")] {
+        let origin = crate::panels::browser::stream::origin().unwrap();
+        let linked = format!("{origin}/0123456789abcdef0123456789abcdef/site/linked.html");
+        assert_eq!(navigation(&linked), Navigation::Allow);
+        assert!(may_open_local(Some(&format!("{origin}/0123456789abcdef0123456789abcdef/site/index.html"))));
+        for from in [None, Some("about:blank"), Some("https://example.com/"), Some("http://localhost:5173/"), Some("http://127.0.0.1:5173/"), Some("data:text/html,x")] {
             assert!(!may_open_local(from), "{from:?}");
         }
         // A new window on a local page is not a web page to open elsewhere.
-        assert_eq!(new_window("scryne://0123456789abcdef/site/linked.html"), NewWindow::Block);
+        assert_eq!(new_window(&linked), NewWindow::Block);
     }
 
     #[test]
@@ -270,5 +305,26 @@ mod tests {
         assert!(!overlay_context(["Root", "Workspace", "ScryneTerminal"]));
         assert!(!overlay_context(["Root", "Workspace", "Input"]));
         assert!(!overlay_context([]));
+    }
+
+    #[test]
+    fn notifications_hide_the_page_only_where_they_can_overlap_it() {
+        // A 1400-wide window, the default 382-wide notifications 16 from its edges.
+        let column = |anchor| notification_column(anchor, (16., 16.), 382., 1400.);
+        assert_eq!(column(Anchor::TopLeft), (16., 398.));
+        assert_eq!(column(Anchor::BottomLeft), (16., 398.));
+        assert_eq!(column(Anchor::TopRight), (1002., 1384.));
+        assert_eq!(column(Anchor::TopCenter), (509., 891.));
+        // A right dock page from x=812: the Kit's default top right and the
+        // center overlap it; while a page shows they go top left, which does not.
+        let page = (812., 1400.);
+        assert!(notifications_cover(column(Anchor::TopRight), page));
+        assert!(notifications_cover(column(Anchor::TopCenter), page));
+        assert!(!notifications_cover(column(PAGE_NOTIFICATIONS), page));
+        // A page reaching that far left (a narrow window, a wide dock) is overlapped.
+        assert!(notifications_cover(column(PAGE_NOTIFICATIONS), (300., 1400.)));
+        assert!(!notifications_cover(column(PAGE_NOTIFICATIONS), (398., 1400.)), "edges touching");
+        // Not laid out yet: assumed overlapped.
+        assert!(notifications_cover(column(PAGE_NOTIFICATIONS), (0., 0.)));
     }
 }

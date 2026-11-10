@@ -17,7 +17,7 @@ fn main() {
         std::process::exit(2);
     }
     let folder = folder.map(|folder| folder.canonicalize().unwrap_or(folder));
-    if let Some(message) = scryne::platform::x11_startup_error(std::env::var_os("DISPLAY").as_deref()) {
+    if let Some(message) = scryne::platform::x11_startup_check() {
         eprintln!("{message}");
         std::process::exit(2);
     }

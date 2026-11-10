@@ -1,83 +1,107 @@
-//! Local video and audio for the player page (spec 009 R4.1–R4.2), over
-//! loopback HTTP. WebKitGTK's media player reads only http(s) and blob
-//! URLs through WebKit; a custom scheme such as [`super::local`]'s never
-//! reaches it, so the player's media cannot come from there.
+//! Scryne's loopback server for local pages (spec 009 R3.3–R3.6, R4.1–R4.2):
+//! saved HTML, the files it links to, and the player pages of video and
+//! audio with their media. Plain HTTP because WebKitGTK's media player
+//! reads only http(s) and blob URLs: a custom scheme never reaches it, so a
+//! page's own `<video>` would not play.
 //!
-//! The server listens on 127.0.0.1 only and serves exactly the files a
-//! player page was made for, each under its own random token: nothing
-//! else, no listing, no paths. Every request checks the file again (the
-//! canonical path must stay inside the access root it was opened from)
-//! and streams the asked byte range from the disk in small chunks, so
-//! memory stays bounded whatever the file's size and nothing keeps the
-//! file open between requests. Replies carry no CORS headers, so a web
-//! page cannot read them.
+//! The server listens on 127.0.0.1 only, on a port chosen per run. A
+//! request must name this server in its `Host` (a DNS-rebinding page
+//! names its own) and a root's random token in its path; what it may read
+//! is [`super::local`]'s to decide again on every request. Files stream
+//! from the disk in byte ranges, a chunk at a time, so memory stays bounded
+//! whatever the file's size and nothing keeps a file open between requests.
+//! Replies carry no CORS headers, so a web page cannot read them, and a
+//! page's address (with its token) never goes to another origin as a referrer.
 
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::{
-    io::{self, Read as _, Write as _},
+    io::{self, Read as _, Seek as _, Write as _},
     net::{TcpListener, TcpStream},
-    path::{Path, PathBuf},
     sync::Mutex,
 };
 
-/// The files served, with their tokens and access roots.
-static FILES: Mutex<Vec<Served>> = Mutex::new(Vec::new());
+use super::{
+    engine::PageEvent,
+    local::{self, Body, Denied},
+};
 
-struct Served {
-    token: String,
-    file: PathBuf,
-    root: PathBuf,
+/// The server's port once it runs.
+static PORT: Mutex<Option<u16>> = Mutex::new(None);
+
+/// Where refusals are reported: the browser page's events.
+static REPORT: Mutex<Option<async_channel::Sender<PageEvent>>> = Mutex::new(None);
+
+/// Report each later refusal of a file Scryne opened to `events` (the
+/// browser page's), or to nothing.
+pub fn report_to(events: Option<async_channel::Sender<PageEvent>>) {
+    *REPORT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = events;
 }
 
-/// The URL the player page links `file` with, `file` and `root` both
-/// canonical: the server starts the first time it is needed.
-pub fn media_url(file: &Path, root: &Path) -> io::Result<String> {
-    if !file.starts_with(root) {
-        return Err(io::Error::other(format!("{} is outside {}", file.display(), root.display())));
-    }
-    let port = port()?;
-    let token = {
-        let mut files = FILES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match files.iter().find(|served| served.file == file && served.root == root) {
-            Some(served) => served.token.clone(),
-            None => {
-                let token = uuid::Uuid::new_v4().simple().to_string();
-                files.push(Served { token: token.clone(), file: file.to_path_buf(), root: root.to_path_buf() });
-                token
-            }
-        }
-    };
-    let name = file.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-    Ok(format!("http://127.0.0.1:{port}/{token}/{}", utf8_percent_encode(&name, NAME)))
+/// The server's port, if it runs.
+pub fn running_port() -> Option<u16> {
+    *PORT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What a file name escapes in the URL.
-const NAME: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'%').add(b'/').add(b'<').add(b'>').add(b'?').add(b'`').add(b'\\').add(b'&');
-
-/// The server's port, starting it the first time.
-fn port() -> io::Result<u16> {
-    static PORT: Mutex<Option<u16>> = Mutex::new(None);
+/// `http://127.0.0.1:PORT`, starting the server the first time.
+pub fn origin() -> io::Result<String> {
     let mut port = PORT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(port) = *port {
-        return Ok(port);
+        return Ok(format!("http://127.0.0.1:{port}"));
     }
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let bound = listener.local_addr()?.port();
-    std::thread::Builder::new().name("scryne-media".into()).spawn(move || {
+    std::thread::Builder::new().name("scryne-pages".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
             // One thread per connection: WebKit opens a few at a time.
-            _ = std::thread::Builder::new().name("scryne-media-reply".into()).spawn(move || _ = reply(stream));
+            _ = std::thread::Builder::new().name("scryne-pages-reply".into()).spawn(move || _ = reply(stream, bound));
         }
     })?;
     *port = Some(bound);
-    Ok(bound)
+    Ok(format!("http://127.0.0.1:{bound}"))
 }
 
 /// The most a request head may be.
 const MAX_HEAD: usize = 16 << 10;
 
+/// A request's head: method, target and the headers the server reads.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Request {
+    method: String,
+    target: String,
+    host: Option<String>,
+    range: Option<String>,
+    origin: Option<String>,
+    referer: Option<String>,
+}
+
+fn parse(head: &str) -> Request {
+    let mut lines = head.lines();
+    let mut first = lines.next().unwrap_or_default().split(' ');
+    let mut request = Request {
+        method: first.next().unwrap_or_default().to_string(),
+        target: first.next().unwrap_or_default().to_string(),
+        ..Request::default()
+    };
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else { continue };
+        let value = Some(value.trim().to_string());
+        match name.trim().to_ascii_lowercase().as_str() {
+            "host" => request.host = value,
+            "range" => request.range = value,
+            "origin" => request.origin = value,
+            "referer" => request.referer = value,
+            _ => {}
+        }
+    }
+    request
+}
+
+/// Whether `host` (a request's `Host`) names this server on `port`.
+fn own_host(host: Option<&str>, port: u16) -> bool {
+    host == Some(format!("127.0.0.1:{port}").as_str())
+}
+
 /// Answer one request on `stream`, then close it.
-fn reply(mut stream: TcpStream) -> io::Result<()> {
+fn reply(mut stream: TcpStream, port: u16) -> io::Result<()> {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
     let mut head = Vec::new();
     let mut buf = [0u8; 2048];
@@ -88,57 +112,63 @@ fn reply(mut stream: TcpStream) -> io::Result<()> {
         }
         head.extend_from_slice(&buf[..n]);
     }
-    let head = String::from_utf8_lossy(&head);
-    let mut lines = head.lines();
-    let mut request = lines.next().unwrap_or_default().split(' ');
-    let (method, target) = (request.next().unwrap_or_default(), request.next().unwrap_or_default());
-    let range = lines.find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.trim().eq_ignore_ascii_case("range").then(|| value.trim().to_string())
-    });
-    if method != "GET" && method != "HEAD" {
+    let request = parse(&String::from_utf8_lossy(&head));
+    if !own_host(request.host.as_deref(), port) {
+        return status(&mut stream, 403, "Forbidden");
+    }
+    if request.method != "GET" && request.method != "HEAD" {
         return status(&mut stream, 405, "Method Not Allowed");
     }
-    let token = target.trim_start_matches('/').split('/').next().unwrap_or_default();
-    let served = {
-        let files = FILES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        files.iter().find(|served| served.token == token).map(|served| (served.file.clone(), served.root.clone()))
-    };
-    let Some((file, root)) = served else { return status(&mut stream, 404, "Not Found") };
-    // Checked again on every request (R3.4): moved out of the root by a
-    // symlink is refused, deleted is missing.
-    let canonical = match file.canonicalize() {
-        Ok(canonical) if canonical.starts_with(&root) => canonical,
-        Ok(_) => return status(&mut stream, 403, "Forbidden"),
-        Err(_) => return status(&mut stream, 404, "Not Found"),
-    };
-    let Ok(mut source) = std::fs::File::open(&canonical) else { return status(&mut stream, 403, "Forbidden") };
-    let len = source.metadata()?.len();
-    let (code, start, end) = match range.as_deref().map(|range| super::local::byte_range(range, len)) {
-        None => (200, 0, len),
-        Some(Some((start, end))) => (206, start, end),
-        Some(None) => {
-            return write!(stream, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        }
-    };
-    let mut head = format!(
-        "HTTP/1.1 {code} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n",
-        if code == 206 { "Partial Content" } else { "OK" },
-        super::local::content_type(&canonical, &[]),
-        end - start,
-    );
-    if code == 206 {
-        head.push_str(&format!("Content-Range: bytes {start}-{}/{len}\r\n", end - 1));
+    if !request.target.starts_with('/') {
+        return status(&mut stream, 400, "Bad Request");
     }
-    head.push_str("\r\n");
+    if let Some(location) = local::root_relative(&request.target, request.referer.as_deref()) {
+        return write!(stream, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+    let url = format!("http://127.0.0.1:{port}{}", request.target);
+    let from = request.origin.as_deref().or(request.referer.as_deref());
+    let reply = local::serve(&url, request.range.as_deref(), from);
+    if let Some(denied) = &reply.denied
+        && !matches!(denied, Denied::Unknown(_))
+    {
+        let events = REPORT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if let Some(events) = events {
+            _ = events.try_send(PageEvent::NotLoaded { url: url.clone(), message: denied.message() });
+        }
+    }
+    let len = match &reply.body {
+        Body::Bytes(bytes) => bytes.len() as u64,
+        Body::File { len, .. } => *len,
+    };
+    let mut head = format!("HTTP/1.1 {} {}\r\n", reply.status, reason(reply.status));
+    for (name, value) in &reply.headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str(&format!("Content-Length: {len}\r\nReferrer-Policy: same-origin\r\nConnection: close\r\n\r\n"));
     stream.write_all(head.as_bytes())?;
-    if method == "GET" {
-        use std::io::Seek as _;
-        source.seek(io::SeekFrom::Start(start))?;
-        // Copied a chunk at a time: memory stays bounded (R4.2).
-        io::copy(&mut source.take(end - start), &mut stream)?;
+    if request.method == "GET" {
+        match reply.body {
+            Body::Bytes(bytes) => stream.write_all(&bytes)?,
+            Body::File { path, start, len } => {
+                let mut source = std::fs::File::open(path)?;
+                source.seek(io::SeekFrom::Start(start))?;
+                // Copied a chunk at a time: memory stays bounded (R4.2).
+                io::copy(&mut source.take(len), &mut stream)?;
+            }
+        }
     }
     stream.flush()
+}
+
+fn reason(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        206 => "Partial Content",
+        403 => "Forbidden",
+        404 => "Not Found",
+        416 => "Range Not Satisfiable",
+        _ => "Error",
+    }
 }
 
 fn status(stream: &mut TcpStream, code: u16, text: &str) -> io::Result<()> {
@@ -148,7 +178,8 @@ fn status(stream: &mut TcpStream, code: u16, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::media_url;
+    use super::{Request, own_host, parse};
+    use crate::panels::browser::local::{self, page_url};
     use std::{
         io::{Read as _, Write as _},
         net::TcpStream,
@@ -162,12 +193,14 @@ mod tests {
         dir.canonicalize().unwrap()
     }
 
-    /// The status, headers (lower-cased names) and body of `request` for `url`.
+    /// The status, headers (lower-cased names) and body of `method` on
+    /// `url`, with the `Host` it names unless `extra` gives one.
     fn get(url: &str, method: &str, extra: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
         let rest = url.strip_prefix("http://").unwrap();
         let (host, path) = rest.split_at(rest.find('/').unwrap());
         let mut stream = TcpStream::connect(host).unwrap();
-        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{extra}\r\n").unwrap();
+        let host_line = if extra.to_ascii_lowercase().contains("host:") { String::new() } else { format!("Host: {host}\r\n") };
+        write!(stream, "{method} {path} HTTP/1.1\r\n{host_line}{extra}\r\n").unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).unwrap();
         let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
@@ -186,14 +219,34 @@ mod tests {
     }
 
     #[test]
+    fn requests_are_read_from_their_head() {
+        let request = parse("GET /t/a.css?v=1 HTTP/1.1\r\nHost: 127.0.0.1:9\r\nrange: bytes=0-1\r\nOrigin: null\r\nReferer: http://x/\r\n\r\n");
+        assert_eq!(
+            request,
+            Request {
+                method: "GET".into(),
+                target: "/t/a.css?v=1".into(),
+                host: Some("127.0.0.1:9".into()),
+                range: Some("bytes=0-1".into()),
+                origin: Some("null".into()),
+                referer: Some("http://x/".into()),
+            }
+        );
+        assert!(own_host(Some("127.0.0.1:9"), 9));
+        for host in [None, Some("localhost:9"), Some("evil.example:9"), Some("127.0.0.1:10"), Some("127.0.0.1")] {
+            assert!(!own_host(host, 9), "{host:?}");
+        }
+    }
+
+    #[test]
     fn a_file_streams_whole_or_in_ranges_on_loopback_only() {
         let dir = temp_dir("ranges");
         let file = dir.join("clip one.mp4");
         let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&file, &bytes).unwrap();
-        let url = media_url(&file, &dir).unwrap();
+        let url = page_url(&file, &dir).unwrap();
         assert!(url.starts_with("http://127.0.0.1:") && url.ends_with("/clip%20one.mp4"), "{url}");
-        assert_eq!(media_url(&file, &dir).unwrap(), url, "one token per file");
+        local::showing(Some(&url));
 
         let (status, headers, body) = get(&url, "GET", "");
         assert_eq!((status, body.len()), (200, bytes.len()));
@@ -201,6 +254,7 @@ mod tests {
         assert_eq!(header(&headers, "content-type"), Some("video/mp4"));
         assert_eq!(header(&headers, "accept-ranges"), Some("bytes"));
         assert_eq!(header(&headers, "cache-control"), Some("no-store"));
+        assert_eq!(header(&headers, "referrer-policy"), Some("same-origin"));
         assert_eq!(header(&headers, "access-control-allow-origin"), None);
 
         let (status, headers, body) = get(&url, "GET", "Range: bytes=1000-1999\r\n");
@@ -216,30 +270,38 @@ mod tests {
     }
 
     #[test]
-    fn only_registered_files_inside_their_root_are_served() {
+    fn another_host_another_origin_or_an_unknown_token_gets_nothing() {
         let dir = temp_dir("refused");
         let (project, outside) = (dir.join("project"), dir.join("outside"));
-        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(project.join("css")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(project.join("a.wav"), b"RIFF inside").unwrap();
-        std::fs::write(project.join("other.wav"), b"RIFF other").unwrap();
-        std::fs::write(outside.join("secret.wav"), b"secret").unwrap();
-        let url = media_url(&project.join("a.wav"), &project).unwrap();
-        let base = &url[..url.rfind('/').unwrap()];
-        let host = &base[..base.rfind('/').unwrap()];
-        // Another name under the same token, a guessed token, a bare path.
-        assert_eq!(get(&format!("{base}/other.wav"), "GET", "").2, b"RIFF inside", "the token names the file");
-        assert_eq!(get(&format!("{host}/0123456789abcdef0123456789abcdef/a.wav"), "GET", "").0, 404);
-        assert_eq!(get(&format!("{host}/"), "GET", "").0, 404);
-        assert_eq!(get(&format!("{host}/../outside/secret.wav"), "GET", "").0, 404);
-        // A file outside its root is not given a URL.
-        assert!(media_url(&outside.join("secret.wav"), &project).is_err());
-        // Deleted: missing. Replaced by a symlink out of the root: refused.
-        std::fs::remove_file(project.join("a.wav")).unwrap();
-        assert_eq!(get(&url, "GET", "").0, 404);
-        std::os::unix::fs::symlink(outside.join("secret.wav"), project.join("a.wav")).unwrap();
-        let (status, _, body) = get(&url, "GET", "");
-        assert_eq!(status, 403);
-        assert!(!String::from_utf8_lossy(&body).contains("secret"));
+        std::fs::write(project.join("index.html"), "<p>page").unwrap();
+        std::fs::write(project.join("css/a.css"), "p{}").unwrap();
+        std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+        let url = page_url(&project.join("index.html"), &project).unwrap();
+        local::showing(Some(&url));
+        let origin = format!("http://127.0.0.1:{}", super::running_port().unwrap());
+        assert_eq!(get(&url, "GET", "").2, b"<p>page");
+        // DNS rebinding: a page of another name reaching this port.
+        for host in ["Host: evil.example\r\n", "Host: localhost\r\n", "Host: 127.0.0.1\r\n"] {
+            let (status, _, body) = get(&url, "GET", host);
+            assert_eq!(status, 403, "{host}");
+            assert!(body.is_empty());
+        }
+        // A web page's request, by its origin or referrer.
+        for from in ["Origin: http://127.0.0.1:5173\r\n", "Referer: https://example.com/\r\n", "Origin: http://localhost:1\r\n"] {
+            let (status, _, body) = get(&url, "GET", from);
+            assert_eq!(status, 403, "{from}");
+            assert!(!String::from_utf8_lossy(&body).contains("<p>page"));
+        }
+        // A guessed token, a bare path, a climb out of the token.
+        assert_eq!(get(&format!("{origin}/0123456789abcdef0123456789abcdef/index.html"), "GET", "").0, 404);
+        assert_eq!(get(&format!("{origin}/"), "GET", "").0, 404);
+        assert_eq!(get(&format!("{origin}/../outside/secret.txt"), "GET", "").0, 404);
+        // A root-relative link from a local page goes to that page's root.
+        let (status, headers, _) = get(&format!("{origin}/css/a.css"), "GET", &format!("Referer: {url}\r\n"));
+        let token = url.split('/').nth(3).unwrap();
+        assert_eq!((status, header(&headers, "location")), (307, Some(format!("/{token}/css/a.css").as_str())));
+        assert_eq!(get(&format!("{origin}/css/a.css"), "GET", "Referer: http://127.0.0.1:5173/\r\n").0, 404);
     }
 }

@@ -6,12 +6,12 @@ function report(name, value) {
   li.textContent = name + '=' + value;
   document.getElementById('results')?.appendChild(li);
   if (--SITE.pending === 0) {
-    const order = ['css', 'img', 'svg', 'js', 'module', 'json', 'marker', 'escape', 'missing'];
+    const order = ['css', 'img', 'svg', 'js', 'module', 'json', 'marker', 'escape', 'missing', 'storage'];
     document.title = 'site rev=' + document.querySelector('meta[name=rev]').content + ' ' +
       order.map((key) => key + '=' + SITE.results[key]).join(' ');
   }
 }
-SITE.pending = 9;
+SITE.pending = 10;
 window.addEventListener('load', () => {
   document.getElementById('rev').textContent = document.querySelector('meta[name=rev]').content;
   document.getElementById('marker').textContent = window.MARKER;
@@ -20,6 +20,13 @@ window.addEventListener('load', () => {
   report('svg', document.getElementById('svg').naturalWidth > 0 ? 'ok' : 'missing');
   report('js', 'ok');
   report('marker', window.MARKER);
+  // The page's own origin keeps what it stores.
+  try {
+    localStorage.setItem('scryne-probe', 'kept');
+    report('storage', localStorage.getItem('scryne-probe') === 'kept' ? 'ok' : 'lost');
+  } catch (e) {
+    report('storage', 'err:' + e.name);
+  }
   // The module reports itself; give it until now to have run.
   if (!window.MODULE_RAN) report('module', 'missing');
   fetch('data/info.json').then((r) => r.json()).then((j) => report('json', j.ok ? 'ok' : 'bad'))

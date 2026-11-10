@@ -3,10 +3,11 @@
 //! window (use a scratch `SCRYNE_CONFIG`, `SCRYNE_STATE_DIR` and
 //! `SCRYNE_OPENER`), opens BASE_URL (a local development server) in the
 //! browser, and checks what the platform engine itself reports: the page
-//! loads and shows, hides under the picker, a dialog, a notification, a
-//! collapsed dock and another project, comes back without reloading, does
-//! not follow links to other applications or `file:`, reports a refused
-//! connection at CLOSED_URL, and is released on close. (WebKit blocks
+//! loads and shows, hides under the picker, a dialog, a collapsed dock and
+//! another project, stays shown beside a notification, comes back without
+//! reloading, does not follow links to other applications or `file:`,
+//! reports a refused connection at CLOSED_URL, and is parked (Linux) or
+//! released on close. (WebKit blocks
 //! `window.open` without a user gesture, so new windows are only reported.)
 //!
 //! The pages under BASE_URL are `index.html` (it posts to Wry's IPC bridge,
@@ -159,13 +160,17 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     let back = p.shown_within(true, cx).await;
     p.check("overlay.dialog", hidden && back, format!("hidden={hidden} back={back}"));
 
-    // A notification.
-    _ = cx.update(|window, cx| window.push_notification("A notification over the right dock".to_string(), cx));
-    let hidden = p.shown_within(false, cx).await;
+    // A notification: it stacks clear of the right dock, so the page stays.
+    _ = cx.update(|window, cx| window.push_notification("A notification beside the right dock".to_string(), cx));
+    let mut stayed = true;
+    for _ in 0..20 {
+        p.wait(50, cx).await;
+        stayed &= p.shown(cx);
+    }
     p.shot("04-notification", cx).await;
     _ = cx.update(|window, cx| window.clear_notifications(cx));
     let back = p.shown_within(true, cx).await;
-    p.check("overlay.notification", hidden && back, format!("hidden={hidden} back={back}"));
+    p.check("overlay.notification", stayed && back, format!("shown_throughout={stayed} shown_after={back}"));
 
     // Collapse and reveal the right dock, then resize it.
     p.ws(cx, |ws, window, cx| ws.toggle_dock(DockPlacement::Right, window, cx));
@@ -245,25 +250,32 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
         format!("{state}; url/address={shows:?} focus_kept={focus_kept} recovered={recovered}"),
     );
 
-    // Close: the browser goes and its native page with it.
+    // Close: the browser goes; its native page is parked hidden and blank
+    // for the next one (Linux), or released.
     let view = p.read(cx, |b, _| b.engine_view().map(|v| v.downgrade())).flatten();
+    let page_id = p.read(cx, |b, _| b.engine_view().map(|v| v.entity_id())).flatten();
     p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
     p.wait(800, cx).await;
     let gone = p.browser(cx).is_none();
-    let released = view.is_some_and(|view| view.upgrade().is_none());
+    let (released, parked) = closed_page(view.as_ref());
     p.shot("10-closed", cx).await;
-    // The page is torn down in the background; the app must live through it.
+    // A released page is torn down in the background; the app must live through it.
     p.wait(3000, cx).await;
-    p.check("close.release", gone && released, format!("panel_gone={gone} page_released={released}"));
+    p.check("close.release", gone && (released || parked.is_some()), format!("panel_gone={gone} page_released={released} parked={parked:?}"));
 
-    // Opened again: a new page, and closed again.
+    // Opened again: the parked page (or a new one), and closed again.
     _ = p.open(&base, cx);
     let again = p.until(20, cx, |b| *b.state() == LoadState::Loaded).await;
     let shown = p.shown_within(true, cx).await;
+    let reused = p.read(cx, |b, _| b.engine_view().map(|v| v.entity_id())).flatten() == page_id;
     p.shot("11-reopened", cx).await;
     p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
     p.wait(3500, cx).await;
-    p.check("close.reopen", again && shown && p.browser(cx).is_none(), format!("loaded={again} shown={shown}"));
+    p.check(
+        "close.reopen",
+        again && shown && p.browser(cx).is_none() && (reused || parked.is_none()),
+        format!("loaded={again} shown={shown} same_page={reused}"),
+    );
 
     // Quit the usual way with a page open: the process must end cleanly.
     _ = p.open(&base, cx);
@@ -288,7 +300,7 @@ fn main() {
             std::process::exit(2);
         }
     }
-    if let Some(message) = scryne::platform::x11_startup_error(std::env::var_os("DISPLAY").as_deref()) {
+    if let Some(message) = scryne::platform::x11_startup_check() {
         eprintln!("{message}");
         std::process::exit(2);
     }
@@ -318,4 +330,18 @@ fn main() {
     let failed = FAILED.load(std::sync::atomic::Ordering::SeqCst);
     println!("quit: the app returned ({})", if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") });
     std::process::exit(i32::from(failed != 0));
+}
+
+/// After a close: whether the page's view is gone, and else whether it is
+/// the parked page, hidden and blank (no address, its web process ended,
+/// or `about:blank`).
+fn closed_page(view: Option<&AnyWeakView>) -> (bool, Option<String>) {
+    let released = view.is_some_and(|view| view.upgrade().is_none());
+    if let Some((_, shown, url)) = scryne::panels::browser::parked_page() {
+        println!("INFO\tclose.parked\tshown={shown} url={url:?}");
+    }
+    let parked = scryne::panels::browser::parked_page()
+        .filter(|(parked, shown, url)| !shown && (url.is_empty() || url == "about:blank") && view.and_then(AnyWeakView::upgrade).is_some_and(|view| view.entity_id() == parked.entity_id()))
+        .map(|(_, _, url)| url);
+    (released, parked)
 }
