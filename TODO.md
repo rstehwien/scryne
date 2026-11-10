@@ -15,7 +15,8 @@ explains the priorities below. Reorganized and research checked 2026-11-08.
 Current cycle: [009-previews](specs/009-previews-spec.md), web/media previews,
 X11/XWayland startup, project-launch fixes and terminal usability improvements. Its
 [clarification answers](specs/009-previews-questions-01.md) are folded and all
-seven phases of its [plan](specs/009-previews-plan.md) are implemented and
+nine phases of its [plan](specs/009-previews-plan.md), including the
+[final review](specs/009-previews-final-review.md) fixes, are implemented and
 checked on Ubuntu; macOS checks and the owner's hands-on checks are pending,
 so cross-platform acceptance is not complete. Next
 architectural work is the

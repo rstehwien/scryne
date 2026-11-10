@@ -638,6 +638,36 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         format!("loaded={page_loaded} {}", page_media.1),
     );
 
+    // Sound the pause script cannot reach (Web Audio, an Audio object
+    // outside the document): the page is muted while hidden, and only then.
+    // Gain 0 and a muted element: the probe itself makes no sound.
+    let audio_page = media.join("web-audio.html");
+    _ = std::fs::write(
+        &audio_page,
+        "<!doctype html><meta charset=utf-8><title>web audio</title><script>\
+         var ctx = new AudioContext(), osc = ctx.createOscillator(), gain = ctx.createGain(); gain.gain.value = 0; \
+         osc.connect(gain); gain.connect(ctx.destination); osc.start(); ctx.resume(); \
+         var loose = new Audio('pcm.wav'); loose.loop = true; loose.muted = true; loose.play().catch(function () {});\
+         </script>\n",
+    );
+    p.open(&audio_page, cx).await;
+    let audio_state = "(function () { return { ctx: ctx.state, loose_paused: loose.paused }; })()";
+    p.wait(500, cx).await;
+    let before = (p.read(cx, |b, _| b.page_silenced()).unwrap_or(true), p.eval(audio_state, cx).await);
+    p.ws(cx, |ws, window, cx| ws.toggle_dock(DockPlacement::Right, window, cx));
+    p.wait(700, cx).await;
+    let hidden = p.read(cx, |b, cx| (b.page_silenced(), b.native_visible(cx))).unwrap_or((false, true));
+    p.ws(cx, |ws, window, cx| ws.toggle_dock(DockPlacement::Right, window, cx));
+    p.wait(1000, cx).await;
+    let revealed = p.read(cx, |b, cx| (b.page_silenced(), b.native_visible(cx))).unwrap_or((true, false));
+    let after = p.eval(audio_state, cx).await;
+    _ = std::fs::remove_file(&audio_page);
+    p.check(
+        "media.hidden-silenced",
+        !before.0 && hidden == (true, false) && revealed == (false, true),
+        format!("silenced shown={} hidden={hidden:?} revealed={revealed:?} (silenced, visible) | page before {:?} after {after:?}", before.0, before.1),
+    );
+
     // Repeated opening in the open panel: one page, no growth.
     let base = (webkit().len(), fds(&pid, &media).0, me("VmRSS"));
     let mut rows = Vec::new();

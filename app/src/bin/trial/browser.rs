@@ -40,6 +40,8 @@ struct PageLog {
     visible: bool,
     /// Every visibility change, in order.
     shows: Vec<bool>,
+    /// Whether Scryne has the page silenced.
+    silenced: bool,
     focused: usize,
     released: usize,
     /// Every script Scryne ran in the page, in order.
@@ -88,6 +90,12 @@ impl PageEngine for FakeEngine {
     }
     fn visible(&self, _: &App) -> bool {
         self.log.borrow().visible
+    }
+    fn set_silenced(&mut self, silenced: bool) {
+        self.log.borrow_mut().silenced = silenced;
+    }
+    fn silenced(&self) -> bool {
+        self.log.borrow().silenced
     }
     fn focus_page(&mut self, _: &mut App) {
         self.log.borrow_mut().focused += 1;
@@ -820,6 +828,39 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
         json!({"restored_file": relaunched}),
     );
 
+    // Restored while its file is gone: the path stays, with the error and
+    // Retry, and in the layout; Retry once it exists shows it.
+    let gone = project_dir.join("site/gone.html");
+    let missing_json = json.replace(&index.display().to_string(), &gone.display().to_string());
+    t.with_ws(|ws, window, cx| ws.load_layout_json(&missing_json, window, cx))?;
+    t.settle(300);
+    t.focus_key(BROWSER_KEY);
+    t.settle(100);
+    let restored = t.read(|ws, cx| ws.browser(cx)).map(|b| {
+        t.app(|_, cx| {
+            let b = b.read(cx);
+            (b.local_file(), b.state().clone(), b.address().read(cx).value().to_string())
+        })
+    });
+    let shot = t.shot("browser-html-restore-missing");
+    let kept_gone = t.read(|ws, cx| ws.layout_json(cx)).contains(&gone.display().to_string());
+    std::fs::write(&gone, "<!doctype html><p>back\n")?;
+    if let Some(b) = t.read(|ws, cx| ws.browser(cx)) {
+        t.app(|_, cx| b.update(cx, |b, cx| b.reload(cx)));
+        t.settle(200);
+    }
+    let retried = t.read(|ws, cx| ws.browser(cx)).map(|b| t.app(|_, cx| (b.read(cx).url().is_some_and(local::is_local), b.read(cx).state().clone())));
+    let failed = matches!(&restored, Some((Some(file), LoadState::Failed(_), address)) if *file == gone && *address == gone.display().to_string());
+    t.check_shot(
+        "browser.html-restore-missing",
+        AREA,
+        "A layout restoring the browser on a page file that no longer exists keeps its path in the address bar with the error, Retry and Open externally, and keeps the file in the layout; once the file exists, Retry shows it",
+        Some(failed && kept_gone && matches!(retried, Some((true, LoadState::Loading | LoadState::Loaded)))),
+        json!({"restored": format!("{restored:?}"), "layout_keeps_file": kept_gone, "retried": format!("{retried:?}")}),
+        shot,
+    );
+    std::fs::remove_file(&gone)?;
+
     // A missing page: the asset tab; Retry once it exists opens the browser.
     let later = project_dir.join("site/later.html");
     t.focus_key(&agent);
@@ -839,6 +880,39 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
         "A missing .html file opens the asset tab with Retry; once the file exists, Retry closes that tab and shows the page in the browser",
         Some(asset && retried),
         json!({"asset_tab": asset, "retry_shows_page": retried}),
+    );
+
+    // Another project holding the folder above: the page's root is still
+    // its own project's folder, not the outermost of every project.
+    let outer_dir = dir.canonicalize()?;
+    let outer = t.with_ws(|ws, window, cx| ws.create_project("html-outer", vec![outer_dir], None, window, cx));
+    t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
+    t.with_ws(|ws, window, cx| ws.open_any_file(&linked, window, cx));
+    t.settle(200);
+    let root = t
+        .read(|ws, cx| ws.browser(cx))
+        .and_then(|b| t.app(|_, cx| b.read(cx).url().and_then(local::page_file)))
+        .map(|(root, _)| root);
+    t.check(
+        "browser.html-root-owner",
+        AREA,
+        "With another project holding a folder above the page's project, the page's access root is its own project's folder (the project it opens for), not the outermost folder of every project",
+        Some(root.as_ref() == Some(&project_dir)),
+        json!({"root": root, "project_folder": project_dir, "outer_folder": dir}),
+    );
+    t.with_ws(|ws, window, cx| ws.remove_project(outer, window, cx));
+
+    // The tab menu's Show changes: only for a file with Git changes.
+    let readme = t.root.join("repo-001/README.md");
+    let offers = t.app(|_, cx| {
+        (scryne::panels::ProjectsPanel::has_changes(&index, cx), scryne::panels::ProjectsPanel::has_changes(&readme, cx))
+    });
+    t.check(
+        "browser.html-diff-offer",
+        AREA,
+        "The browser's tab menu offers Show changes for a page with Git changes (repo-001/README.md, modified) and not for one without (a page outside any repository)",
+        Some(offers == (false, true)),
+        json!({"page_outside_repo": offers.0, "modified_readme": offers.1}),
     );
 
     // Leave things as later sections expect: no browser, no right dock, no
@@ -990,8 +1064,10 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     }
     t.with_ws(|ws, _, cx| ws.set_current_project(Some(other), cx));
     let away = !shown_now(t, log) && pauses(log).0 == p0 + 3;
+    let silenced_away = log.borrow().silenced;
     t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
     let back = shown_now(t, log);
+    let sound_back = !log.borrow().silenced;
     if !was_on {
         t.with_ws(|ws, _, cx| ws.toggle_focus_mode(cx));
     }
@@ -1002,9 +1078,10 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     t.check(
         "browser.media-pause-on-hide",
         AREA,
-        "With media shown, collapsing the right dock, opening the picker and switching to another project in focus mode each pause it (one pause script per hide); showing it again runs nothing (no play) and reloads nothing",
-        Some(shown_before && collapsed && revealed && picker && after_picker && away && back && total == p0 + 3 && !played && quiet),
+        "With media shown, collapsing the right dock, opening the picker and switching to another project in focus mode each pause it (one pause script per hide) and silence the page (sound the pause script cannot reach: Web Audio, media outside the document); showing it again lifts the silence, runs nothing (no play) and reloads nothing",
+        Some(shown_before && collapsed && revealed && picker && after_picker && away && silenced_away && back && sound_back && total == p0 + 3 && !played && quiet),
         json!({"shown_before": shown_before, "paused_on_collapse": collapsed, "shown_without_script": revealed, "paused_under_picker": picker,
+               "silenced_for_other_project": silenced_away, "silence_lifted_back": sound_back,
                "shown_after_picker": after_picker, "paused_for_other_project": away, "shown_back": back, "pauses": total - p0,
                "ever_played": played, "loads": log.borrow().loads.len() - loads, "reloads": log.borrow().reloads - reloads}),
     );

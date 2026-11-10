@@ -389,6 +389,13 @@ impl ProjectsPanel {
         if forward { next } else { previous }
     }
 
+    /// Whether the file `path` has Git changes, as Projects marks them: a
+    /// diff of it shows something. False with no Projects panel open.
+    pub fn has_changes(path: &Path, cx: &App) -> bool {
+        let panel = cx.try_global::<OpenPanels>().and_then(|panels| panels.0.iter().find_map(WeakEntity::upgrade));
+        panel.is_some_and(|panel| panel.read(cx).git.status(path, false).is_some())
+    }
+
     /// [`Self::changed_neighbour`] both ways, from one listing.
     pub fn changed_neighbours(path: &Path, cx: &App) -> (Option<PathBuf>, Option<PathBuf>) {
         let panel = cx.try_global::<OpenPanels>().and_then(|panels| panels.0.iter().find_map(WeakEntity::upgrade));

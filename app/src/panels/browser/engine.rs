@@ -45,6 +45,12 @@ pub trait PageEngine {
     fn set_visible(&mut self, visible: bool, cx: &mut App);
     /// Whether the native view is shown, as the engine itself reports it.
     fn visible(&self, cx: &App) -> bool;
+    /// Silence the page while it is hidden (R4.5), including sound no
+    /// script pause reaches (Web Audio, media outside the document, frames):
+    /// muted on Linux; on macOS all its media is paused and stays paused.
+    fn set_silenced(&mut self, silenced: bool);
+    /// Whether the page is silenced.
+    fn silenced(&self) -> bool;
     /// Give the page keyboard focus.
     fn focus_page(&mut self, cx: &mut App);
     /// Hand keyboard focus back to the application window.

@@ -1,6 +1,6 @@
 //! Automated headless trial: Scryne's integration suite.
 //!
-//! Expected failures (3 of 128):
+//! Expected failures (3 checks):
 //! - `term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`: bash
 //!   redraws a wrapped prompt over earlier output when narrowed. That is shell
 //!   behavior, found in the Electron trial as well.

@@ -598,6 +598,67 @@ Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`mac-check.sh`).
   check was not rerun on the old tree, which leaked 2 descriptors per close.
 - Pending owner: sound from a page's own media; notification placement.
 
+## Phase 09 — Final-review fixes
+
+Goal: close final-review items I1–I3 and D1–D7
+(`009-previews-final-review.md`) without new features.
+
+### Tasks
+
+- [x] I1. A restored browser whose local file or root is gone keeps the path,
+  shows the error with Retry and Open externally, and keeps both in the
+  layout; Retry builds the URL again. Trial check beside `browser.html-relaunch`.
+- [x] I2. The access root comes from the owning project's folders only, else
+  the file's folder. Trial check with nested folders in two projects.
+- [x] I3. Hiding the page also silences it: muted on Linux until shown again,
+  all media paused on macOS. Trial check through the stand-in engine; native
+  check on Linux.
+- [x] D1. `Body::File` carries the file opened after the root check.
+- [x] D2. R5.4 states that Clear Terminal keeps the cursor's line.
+- [x] D3. Back and Forward approve a local navigation only for a short time.
+- [x] D4. Only a `<meta>` tag's charset keeps an HTML page's declared charset.
+- [x] D5. Show changes appears only for a file with Git changes.
+- [x] D6. A failed opener's stderr is read for a bounded time.
+- [x] D7. Stale text in `TODO.md`, this plan and `trial.rs`.
+
+### Acceptance criteria
+
+- Each item has a red-first test or check, or says why it cannot.
+- Build, full test suite, clippy at baseline, full trial with only the
+  declared failures; `media-probe` passes.
+
+### Out of scope
+
+The debt register (T1–T5), macOS verification, owner hands-on checks.
+
+### Risks / blockers
+
+The macOS silencing code cannot be compiled here; it goes to `mac-check.sh`.
+
+### Evidence
+
+Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`mac-check.sh`).
+
+| Item | Fix | Regression check |
+| --- | --- | --- |
+| I1 | `BrowserPanel::unserved` keeps root and file; short reason; Retry rebuilds the URL; `dump` keeps both | trial `browser.html-restore-missing` (red first) |
+| I2 | `preview_local` passes the owner's items to `access_root` | trial `browser.html-root-owner` (red first: root was the outer folder) |
+| I3 | `PageEngine::set_silenced` on every hide/show: `set_is_muted` (Linux), `pauseAllMediaPlayback` on hide (macOS, uncompiled) | trial `browser.media-pause-on-hide` extended; probe `media.hidden-silenced` |
+| D1 | `Body::File { file, .. }` from the checked open | `the_file_sent_is_the_one_checked_inside_the_root` (red first) |
+| D2 | R5.4 amended: the cursor's line is kept at the top | existing `clearing_empties_screen_scrollback_and_selection_and_keeps_the_cursor_line` |
+| D3 | approval valid for `policy::HISTORY_APPROVAL` (2 s) | `back_and_forward_approve_only_the_navigation_they_start` |
+| D4 | charset only inside a `<meta>` tag | `only_a_meta_tag_declares_an_html_pages_charset` (red first) |
+| D5 | `ProjectsPanel::has_changes` gates the menu item | trial `browser.html-diff-offer` |
+| D6 | `read_briefly`: stderr for at most 0.5 s | `a_failed_opener_is_reported_while_its_background_program_runs` (red first: 5 s) |
+| D7 | `TODO.md`, this plan's gate, `trial.rs` header | — |
+| Tests | 340 (baseline 336); clippy `trial`, `trial,previews`: 12 baseline warnings | |
+| Trial | 182/185 both runs (922 s), identical; only the 3 declared failures; adds `browser.html-restore-missing`, `.html-root-owner`, `.html-diff-offer` | |
+| `media-probe` | 15/15 (adds `media.hidden-silenced`: muted hidden, unmuted shown; a loose `new Audio()` keeps playing under the mute) | |
+
+- I3's trial extension and D3's test were written with the change, not run
+  red first. D5's check covers `has_changes`, not the menu drawing.
+
+
 ## Coverage and review gate
 
 | Spec area | Implementation | Final evidence |
@@ -608,7 +669,6 @@ Complete on Ubuntu (XWayland), 2026-11-09. macOS: pending (`mac-check.sh`).
 | R4 media/external open | 02, 05 | 07 |
 | R5 launch/terminal improvements | 06 | 06–07 |
 
-Review this plan before implementation. An optional human checkpoint commit
-after spec/plan approval provides a useful return point before dependency work.
-Then run `implement-next-phase` for `009-previews-plan.md`; whole-spec execution
-is available only when explicitly requested through `implement-spec`.
+Phases 01–08 are implemented; Phase 09 closes the final review's important
+and cleanup items. Spec acceptance still needs macOS evidence and the owner's
+hands-on checks.

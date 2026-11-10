@@ -61,9 +61,11 @@ impl Workspace {
             self.focus_key(BROWSER_KEY, window, cx);
             return Ok(browser);
         }
-        let root = local::access_root(&path, &self.folders(cx));
-        let url = local::view_url(&path, &root)?;
+        // The root comes from the owning project's folders only (R3.4).
         let owner = self.page_owner(&path, window, cx);
+        let folders = owner.and_then(|id| self.projects.read(cx).get(id).map(|project| project.items.clone())).unwrap_or_default();
+        let root = local::access_root(&path, &folders);
+        let url = local::view_url(&path, &root)?;
         let browser = self.show_browser(window, cx);
         browser.update(cx, |browser, cx| browser.navigate(url, owner, window, cx));
         browser.read(cx).page_focus().clone().focus(window, cx);

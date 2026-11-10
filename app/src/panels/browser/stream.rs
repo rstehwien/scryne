@@ -149,8 +149,7 @@ fn reply(mut stream: TcpStream, port: u16) -> io::Result<()> {
     if request.method == "GET" {
         match reply.body {
             Body::Bytes(bytes) => stream.write_all(&bytes)?,
-            Body::File { path, start, len } => {
-                let mut source = std::fs::File::open(path)?;
+            Body::File { file: mut source, start, len } => {
                 source.seek(io::SeekFrom::Start(start))?;
                 // Copied a chunk at a time: memory stays bounded (R4.2).
                 io::copy(&mut source.take(len), &mut stream)?;

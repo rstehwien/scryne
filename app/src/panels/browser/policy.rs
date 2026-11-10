@@ -2,6 +2,8 @@
 //! addresses it opens, where a page may navigate, and when its native view
 //! may be on screen.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::Anchor;
 use url::Url;
 
@@ -110,6 +112,17 @@ pub fn may_open_local(from: Option<&str>) -> bool {
     from.is_some_and(super::local::is_local)
 }
 
+/// How long Scryne's Back or Forward approves the local navigation it
+/// starts, which follows at once: with no history to go to, nothing is
+/// approved for whatever comes later.
+pub const HISTORY_APPROVAL: Duration = Duration::from_secs(2);
+
+/// Whether Back or Forward asked at `asked` approves a local navigation
+/// happening at `now`.
+pub fn history_approves(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_some_and(|asked| now.saturating_duration_since(asked) <= HISTORY_APPROVAL)
+}
+
 /// What a page's request for a new window does (R3.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewWindow {
@@ -192,10 +205,20 @@ pub fn notifications_cover(column: (f32, f32), page: (f32, f32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Navigation, NewWindow, PAGE_NOTIFICATIONS, Visibility, may_open_local, navigation, new_window, normalize_url, notification_column, notifications_cover,
+        HISTORY_APPROVAL, Navigation, NewWindow, PAGE_NOTIFICATIONS, Visibility, history_approves, may_open_local, navigation, new_window, normalize_url, notification_column, notifications_cover,
         overlay_context, owner_shows, typed_url,
     };
     use gpui_kit::Anchor;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn back_and_forward_approve_only_the_navigation_they_start() {
+        let asked = Instant::now();
+        assert!(history_approves(Some(asked), asked));
+        assert!(history_approves(Some(asked), asked + Duration::from_millis(300)));
+        assert!(!history_approves(Some(asked), asked + HISTORY_APPROVAL + Duration::from_millis(1)), "nothing to go back to: a later link is not approved");
+        assert!(!history_approves(None, asked));
+    }
 
     #[test]
     fn web_addresses_normalize_and_bare_hosts_get_a_scheme() {

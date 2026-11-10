@@ -185,14 +185,34 @@ fn run_opener_arg(program: &std::ffi::OsStr, arg: &std::ffi::OsStr) -> Result<()
         // background may hold it open for as long as it runs.
         return Ok(());
     }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
-    }
+    let stderr = child.stderr.take().map(read_briefly).unwrap_or_default();
     match stderr.trim() {
         "" => Err(format!("{program} failed ({status})")),
         stderr => Err(format!("{program} failed ({status}): {stderr}")),
     }
+}
+
+/// What a failed opener wrote to stderr: read for at most half a second,
+/// as a program it started in the background may hold the pipe open for as
+/// long as it runs. The reading thread ends when that program does.
+fn read_briefly(mut pipe: std::process::ChildStderr) -> String {
+    use std::sync::{Arc, Mutex};
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let (done, finished) = std::sync::mpsc::channel();
+    let shared = read.clone();
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = std::io::Read::read(&mut pipe, &mut chunk) {
+            let mut read = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if read.len() < 64 * 1024 {
+                read.extend_from_slice(&chunk[..n]);
+            }
+        }
+        _ = done.send(());
+    });
+    _ = finished.recv_timeout(std::time::Duration::from_millis(500));
+    let read = read.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    String::from_utf8_lossy(&read).into_owned()
 }
 
 #[cfg(test)]
@@ -333,6 +353,23 @@ mod tests {
         assert!(err.contains('4'), "{err}");
         let err = run_opener(dir.join("missing-opener").as_os_str(), &path).unwrap_err();
         assert!(err.contains("missing-opener"), "{err}");
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_opener_is_reported_while_its_background_program_runs() {
+        let dir = temp_dir("background");
+        // The program it started keeps the opener's stderr open.
+        let program = fake_opener(&dir, "#!/bin/sh
+echo 'cannot open it' >&2
+sleep 5 &
+exit 3
+");
+        let started = std::time::Instant::now();
+        let err = run_fake(&program, &dir.join("scene.blend")).unwrap_err();
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "waited {:?}", started.elapsed());
+        assert!(err.contains("cannot open it") && err.contains('3'), "{err}");
         _ = std::fs::remove_dir_all(&dir);
     }
 }

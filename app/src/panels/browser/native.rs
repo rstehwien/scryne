@@ -18,7 +18,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::*;
@@ -63,6 +63,9 @@ struct Page {
 struct Native {
     /// Taken when dropped.
     page: Option<Page>,
+    /// Whether the page is silenced (macOS: its media was paused).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    silenced: bool,
     cx: AsyncApp,
 }
 
@@ -77,8 +80,10 @@ struct LocalLoads {
     id: u64,
     /// A local page Scryne itself loads next.
     pending: Rc<RefCell<Option<String>>>,
-    /// The next local navigation is Scryne's Back or Forward.
-    history: Rc<Cell<bool>>,
+    /// When Scryne's Back or Forward was asked, until a load starts: it
+    /// approves the local navigation it starts (see
+    /// [`policy::history_approves`]).
+    history: Rc<Cell<Option<Instant>>>,
     /// Where the main frame is.
     current: Rc<RefCell<Option<String>>>,
 }
@@ -105,7 +110,7 @@ impl LocalLoads {
 
     /// Whether a navigation to the local page `url` is followed.
     fn allows(&self, url: &str) -> bool {
-        let ours = self.pending.borrow_mut().take_if(|pending| pending == url).is_some() || self.history.replace(false);
+        let ours = self.pending.borrow_mut().take_if(|pending| pending == url).is_some() || policy::history_approves(self.history.take(), Instant::now());
         let allowed = ours || policy::may_open_local(self.current.borrow().as_deref());
         if allowed && self.active() {
             local::approve(url);
@@ -114,7 +119,7 @@ impl LocalLoads {
     }
 
     fn started(&self, url: &str) {
-        self.history.set(false);
+        self.history.set(None);
         *self.current.borrow_mut() = Some(url.to_string());
         if self.active() {
             local::showing(Some(url));
@@ -124,7 +129,7 @@ impl LocalLoads {
     /// A browser uses this page now, from no page.
     fn claim(&self) {
         self.pending.take();
-        self.history.set(false);
+        self.history.set(None);
         self.current.take();
         ACTIVE.set(self.id);
         local::showing(None);
@@ -188,7 +193,7 @@ pub(super) fn build(setup: PageSetup, window: &mut Window, cx: &mut App) -> Resu
     page.local.claim();
     page.route.set(Some(events.clone()));
     stream::report_to(Some(events));
-    let mut native = Native { page: Some(page), cx: cx.to_async() };
+    let mut native = Native { page: Some(page), silenced: false, cx: cx.to_async() };
     native.load(&url);
     Ok(Box::new(native))
 }
@@ -380,12 +385,12 @@ impl PageEngine for Native {
     }
 
     fn back(&mut self) {
-        self.page.as_ref().expect("a live engine has its page").local.history.set(true);
+        self.page.as_ref().expect("a live engine has its page").local.history.set(Some(Instant::now()));
         _ = self.page().evaluate_script("history.back();");
     }
 
     fn forward(&mut self) {
-        self.page.as_ref().expect("a live engine has its page").local.history.set(true);
+        self.page.as_ref().expect("a live engine has its page").local.history.set(Some(Instant::now()));
         _ = self.page().evaluate_script("history.forward();");
     }
 
@@ -404,6 +409,34 @@ impl PageEngine for Native {
         }
         #[cfg(not(target_os = "linux"))]
         self.page.as_ref().is_some_and(|page| page.view.read(cx).visible())
+    }
+
+    fn set_silenced(&mut self, silenced: bool) {
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix as _;
+            self.page().webview().set_is_muted(silenced);
+        }
+        #[cfg(target_os = "macos")]
+        if silenced && !self.silenced {
+            use wry::WebViewExtMacOS as _;
+            // Paused, Web Audio included, until the page or the owner plays
+            // it again: nothing resumes on its own (R4.5).
+            unsafe { self.page().webview().pauseAllMediaPlaybackWithCompletionHandler(None) };
+        }
+        self.silenced = silenced;
+    }
+
+    fn silenced(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix as _;
+            self.page().webview().is_muted()
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.silenced
     }
 
     fn focus_page(&mut self, _: &mut App) {

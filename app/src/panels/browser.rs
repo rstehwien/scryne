@@ -92,6 +92,9 @@ pub struct BrowserPanel {
     address: Entity<InputState>,
     /// The page shown: the address opened, then wherever the page went.
     url: Option<String>,
+    /// A local page restored without a URL, its file or access root gone:
+    /// `(root, file)`, kept for the address bar, the layout and Retry (R2.3).
+    unserved: Option<(PathBuf, PathBuf)>,
     owner: Option<ProjectId>,
     state: LoadState,
     title: Option<SharedString>,
@@ -151,6 +154,7 @@ impl BrowserPanel {
                 page_focus,
                 address,
                 url,
+                unserved: None,
                 owner,
                 state,
                 title: None,
@@ -173,24 +177,50 @@ impl BrowserPanel {
     }
 
     /// Rebuild from the JSON written by `dump`: the same address (or local
-    /// file and its access root) and owner, loaded again once drawn.
+    /// file and its access root) and owner, loaded again once drawn. A
+    /// local file that cannot be served now keeps its path, with the reason
+    /// and Retry (R2.3).
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let path = |key: &str| info.get(key).and_then(|path| path.as_str()).map(PathBuf::from);
-        let url = match (path("file"), path("root")) {
-            (Some(file), Some(root)) => local::view_url(&file, &root).ok(),
-            _ => info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok()),
-        };
         let owner = info.get("owner").and_then(serde_json::Value::as_u64);
-        Self::new(url, owner, window, cx)
+        let (file, root) = match (path("file"), path("root")) {
+            (Some(file), Some(root)) => (file, root),
+            _ => {
+                let url = info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok());
+                return Self::new(url, owner, window, cx);
+            }
+        };
+        match local::view_url(&file, &root) {
+            Ok(url) => Self::new(Some(url), owner, window, cx),
+            Err(err) => {
+                let err = unserved_reason(&root, &file, err);
+                let browser = Self::new(None, owner, window, cx);
+                browser.update(cx, |browser, cx| {
+                    browser.address.update(cx, |input, cx| input.set_value(file.display().to_string(), window, cx));
+                    browser.unserved = Some((root, file));
+                    browser.state = LoadState::Failed(err);
+                });
+                browser
+            }
+        }
     }
 
     pub fn url(&self) -> Option<&str> {
         self.url.as_deref()
     }
 
-    /// The local file shown, if the page is one (see [`local`]).
+    /// The local file shown, if the page is one (see [`local`]), or the
+    /// one that could not be served.
     pub fn local_file(&self) -> Option<PathBuf> {
-        self.url.as_deref().and_then(local::page_file).map(|(_, file)| file)
+        self.local_page().map(|(_, file)| file)
+    }
+
+    /// The access root and file of the local page.
+    fn local_page(&self) -> Option<(PathBuf, PathBuf)> {
+        match self.url.as_deref() {
+            Some(url) => local::page_file(url),
+            None => self.unserved.clone(),
+        }
     }
 
     /// The kind of media the page plays, when it is a player page.
@@ -242,6 +272,11 @@ impl BrowserPanel {
         self.page_bounds.get()
     }
 
+    /// Whether the page is silenced, as it is while hidden.
+    pub fn page_silenced(&self) -> bool {
+        self.engine.as_ref().is_some_and(|engine| engine.silenced())
+    }
+
     /// Whether the native view is on screen, as the engine reports it.
     pub fn native_visible(&self, cx: &App) -> bool {
         self.engine.as_ref().is_some_and(|engine| engine.visible(cx))
@@ -259,6 +294,7 @@ impl BrowserPanel {
     /// `owner`, replacing the page (R3.1).
     pub fn navigate(&mut self, url: String, owner: Option<ProjectId>, window: &mut Window, cx: &mut Context<Self>) {
         self.owner = owner;
+        self.unserved = None;
         self.url = Some(url.clone());
         self.state = LoadState::Loading;
         self.failed_url = None;
@@ -275,8 +311,27 @@ impl BrowserPanel {
         cx.notify();
     }
 
+    /// Load the page again; a local page that could not be served is
+    /// tried again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
+        if let Some((root, file)) = &self.unserved {
+            match local::view_url(file, root) {
+                Ok(url) => {
+                    // The page is built for it when drawn.
+                    self.unserved = None;
+                    self.url = Some(url);
+                    self.state = LoadState::Loading;
+                    self.sync_document(cx);
+                    tab::flags_changed(cx);
+                }
+                Err(err) => {
+                    self.state = LoadState::Failed(unserved_reason(root, file, err));
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         match self.engine.as_mut() {
             Some(engine) => {
                 self.state = LoadState::Loading;
@@ -378,10 +433,12 @@ impl BrowserPanel {
         if let Some(engine) = self.engine.as_mut()
             && engine.visible(cx) != native
         {
-            // Hidden media stops; shown again it stays paused (R4.5).
+            // Hidden media stops and the page goes silent; shown again its
+            // media stays paused (R4.5).
             if !native {
                 engine.evaluate(player::PAUSE_SCRIPT, None);
             }
+            engine.set_silenced(!native);
             engine.set_visible(native, cx);
             // Drawn again, so the page is placed where the panel is now.
             cx.notify();
@@ -594,6 +651,9 @@ impl BrowserPanel {
                     // The address bar has the path; the reason must fit.
                     match (self.media(), self.local_file()) {
                         (Some(_), Some(file)) => format!("Cannot play {}: {err}", file.file_name().unwrap_or_default().to_string_lossy()),
+                        (None, Some(file)) if self.unserved.is_some() => {
+                            format!("Could not load {}: {err}", file.file_name().unwrap_or_default().to_string_lossy())
+                        }
                         _ => format!("Could not load {}: {err}", self.shown_url()),
                     },
                     theme.danger,
@@ -607,7 +667,11 @@ impl BrowserPanel {
 
     /// The page's address as the panel shows it: a local page's path.
     fn shown_url(&self) -> String {
-        self.url.as_deref().map(shown_address).unwrap_or_else(|| "the page".into())
+        match (&self.url, &self.unserved) {
+            (Some(url), _) => shown_address(url),
+            (None, Some((_, file))) => file.display().to_string(),
+            (None, None) => "the page".into(),
+        }
     }
 
     /// The note that a local page is its saved file while its source has
@@ -661,7 +725,7 @@ impl BrowserPanel {
                 }));
             return Some(element.into_any_element());
         }
-        if self.url.is_none() {
+        if self.url.is_none() && self.unserved.is_none() {
             let element = message(
                 "Browser preview".into(),
                 "Type an http or https address above, or a running development server such as localhost:5173.",
@@ -676,9 +740,9 @@ impl BrowserPanel {
 }
 
 /// The tab menu's own items: Open in browser, or for a local page Show
-/// source, Show changes and Open in default app.
+/// source, Show changes (when it has Git changes) and Open in default app.
 fn menu_items(url: Option<String>) -> impl Fn(gpui_kit::component::menu::PopupMenu, &mut Window, &mut App) -> gpui_kit::component::menu::PopupMenu + 'static {
-    move |menu, _, _| match (url.as_deref().and_then(local::page_file), url.clone()) {
+    move |menu, _, cx| match (url.as_deref().and_then(local::page_file), url.clone()) {
         // A player: the media file has no source.
         (Some((_, file)), Some(url)) if local::player_file(&url).is_some() => menu.item(super::asset::open_externally_item(file)),
         (Some((_, file)), _) => {
@@ -687,16 +751,30 @@ fn menu_items(url: Option<String>) -> impl Fn(gpui_kit::component::menu::PopupMe
                 let file = source.clone();
                 workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_source(&file, window, cx)));
             }))
-            .item(PopupMenuItem::new("Show changes").on_click(move |_, window, cx| {
-                let file = diff.clone();
-                workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_diff(&file, window, cx)));
-            }))
+            .when(super::ProjectsPanel::has_changes(&file, cx), |menu| {
+                menu.item(PopupMenuItem::new("Show changes").on_click(move |_, window, cx| {
+                    let file = diff.clone();
+                    workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_diff(&file, window, cx)));
+                }))
+            })
             .item(super::asset::open_externally_item(file))
         }
         (None, Some(url)) => menu.item(PopupMenuItem::new("Open in browser").on_click(move |_, window, cx| {
             crate::external::open_url(url.clone(), window, cx).detach();
         })),
         (None, None) => menu,
+    }
+}
+
+/// Why a local page restored from the layout cannot be served: short,
+/// as the address bar already shows its path.
+fn unserved_reason(root: &std::path::Path, file: &std::path::Path, err: String) -> String {
+    if !root.is_dir() {
+        format!("its folder {} is gone", root.display())
+    } else if !file.exists() {
+        "the file is gone".into()
+    } else {
+        err
     }
 }
 
@@ -720,7 +798,10 @@ impl ScrynePanel for BrowserPanel {
         "Browser".into()
     }
     fn detail(&self, _cx: &App) -> SharedString {
-        self.url.as_deref().map(|url| shown_address(url).into()).unwrap_or_else(|| "no page".into())
+        match self.url.is_some() || self.unserved.is_some() {
+            true => self.shown_url().into(),
+            false => "no page".into(),
+        }
     }
 }
 
@@ -752,13 +833,13 @@ impl BasePanel for BrowserPanel {
         let mut info = serde_json::json!({});
         // A local page's URL names a root for this run only: its file and
         // root are kept instead.
-        match self.url.as_deref().map(|url| (url, local::page_file(url))) {
-            Some((_, Some((root, file)))) => {
+        match (self.local_page(), self.url.as_deref()) {
+            (Some((root, file)), _) => {
                 info["file"] = file.display().to_string().into();
                 info["root"] = root.display().to_string().into();
             }
-            Some((url, None)) => info["url"] = url.into(),
-            None => {}
+            (None, Some(url)) => info["url"] = url.into(),
+            (None, None) => {}
         }
         if let Some(owner) = self.owner {
             info["owner"] = owner.into();
@@ -792,9 +873,9 @@ impl Render for BrowserPanel {
             self.ensure_engine(window, cx);
         }
         let has_page = self.engine.is_some();
-        let has_url = self.url.is_some();
-        // A page with a source: local, and not a player.
-        let local = self.local_file().is_some() && self.media().is_none();
+        let has_url = self.url.is_some() || self.unserved.is_some();
+        // A page with a source: local, served, and not a player.
+        let local = self.url.is_some() && self.local_file().is_some() && self.media().is_none();
         let icon_button = |id: &'static str, icon: IconName, tip: &'static str| {
             Button::new(id).icon(icon).xsmall().ghost().tab_stop(false).tooltip(tip)
         };

@@ -3,7 +3,7 @@
 //! ([`super::stream`]) from one access root, never through `file:`.
 //!
 //! A page opened from Scryne gets `http://127.0.0.1:PORT/TOKEN/relative/path`,
-//! where TOKEN names its access root: the outermost project folder holding
+//! where TOKEN names its access root: the outermost folder of its project holding
 //! the file, else the file's folder. Tokens are random and live as long as
 //! the process, so a page only names roots Scryne opened. Every request is
 //! resolved again: the canonical path (symlinks followed) must stay inside
@@ -35,8 +35,8 @@ fn roots() -> std::sync::MutexGuard<'static, Vec<(String, PathBuf)>> {
     ROOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The access root for `file` (R3.4): the outermost of `folders` holding
-/// it, else its own folder. Both canonical.
+/// The access root for `file` (R3.4): the outermost of `folders` (its
+/// project's items) holding it, else its own folder. Both canonical.
 pub fn access_root(file: &Path, folders: &[PathBuf]) -> PathBuf {
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     folders
@@ -258,12 +258,13 @@ pub fn root_relative(target: &str, referer: Option<&str>) -> Option<String> {
 }
 
 /// What a reply carries.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Body {
     Bytes(Vec<u8>),
-    /// `len` bytes of the file `path` from `start`, copied from the disk a
-    /// chunk at a time when sent (R4.2's bounded buffering).
-    File { path: PathBuf, start: u64, len: u64 },
+    /// `len` bytes of `file` from `start`, copied from the disk a chunk at
+    /// a time when sent (R4.2's bounded buffering). The file opened after
+    /// the root check, so what is sent is what was checked.
+    File { file: File, start: u64, len: u64 },
 }
 
 /// A reply to one request.
@@ -352,9 +353,9 @@ fn read(url: &str, range: Option<&str>, from: Option<&str>) -> Result<Reply, Den
         Some(None) => return Err(Denied::Range(path)),
     };
     let mut head = Vec::with_capacity(1024);
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, 1024), &mut head).map_err(unreadable)?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(&file, 1024), &mut head).map_err(unreadable)?;
     headers.push(("Content-Type", content_type(&canonical, &head)));
-    Ok(Reply { status, headers, body: Body::File { path: canonical, start, len: end - start }, denied: None })
+    Ok(Reply { status, headers, body: Body::File { file, start, len: end - start }, denied: None })
 }
 
 /// The player page of the media file `file` (canonical), which plays it
@@ -394,14 +395,16 @@ pub(super) fn byte_range(range: &str, len: u64) -> Option<(u64, u64)> {
     (start < end && start < len).then_some((start, end))
 }
 
-/// The `Content-Type` of `path`, by extension. HTML without a declared
-/// charset, and text files, are UTF-8.
+/// The `Content-Type` of `path`, by extension. HTML whose first 1 KiB
+/// (`head`) has no `<meta>` charset, and text files, are UTF-8.
 pub(super) fn content_type(path: &Path, head: &[u8]) -> String {
     let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
     let mime = match extension.as_str() {
         "html" | "htm" => {
             let sample = String::from_utf8_lossy(&head[..head.len().min(1024)]).to_ascii_lowercase();
-            return if sample.contains("charset") { "text/html".into() } else { "text/html; charset=utf-8".into() };
+            // `<meta charset=…>` or `<meta http-equiv=… content="…; charset=…">`.
+            let declared = sample.split("<meta").skip(1).any(|tag| tag.split('>').next().is_some_and(|tag| tag.contains("charset")));
+            return if declared { "text/html".into() } else { "text/html; charset=utf-8".into() };
         }
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
@@ -448,9 +451,9 @@ fn escape_html(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Body, Denied, Reply, access_root, byte_range, gate_allows, is_local, page_file, page_url, player_file, root_relative, serve, showing, view_url};
+    use super::{Body, Denied, Reply, access_root, byte_range, content_type, gate_allows, is_local, page_file, page_url, player_file, root_relative, serve, showing, view_url};
     use crate::panels::route::Media;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("scryne-local-test-{}-{name}", std::process::id()));
@@ -463,11 +466,26 @@ mod tests {
     fn bytes(reply: &Reply) -> Vec<u8> {
         match &reply.body {
             Body::Bytes(bytes) => bytes.clone(),
-            Body::File { path, start, len } => std::fs::read(path).unwrap()[*start as usize..(*start + *len) as usize].to_vec(),
+            Body::File { file, start, len } => {
+                use std::io::{Read, Seek};
+                let mut file = file.try_clone().unwrap();
+                file.seek(std::io::SeekFrom::Start(*start)).unwrap();
+                let mut bytes = Vec::new();
+                file.take(*len).read_to_end(&mut bytes).unwrap();
+                bytes
+            }
         }
     }
 
     /// This server's origin, started.
+    /// Where a file body starts in its file, and how long it is.
+    fn span(body: &Body) -> Option<(u64, u64)> {
+        match body {
+            Body::File { start, len, .. } => Some((*start, *len)),
+            Body::Bytes(_) => None,
+        }
+    }
+
     fn origin() -> String {
         super::stream::origin().unwrap()
     }
@@ -677,11 +695,33 @@ mod tests {
         let url = page_url(&big, &project).unwrap();
         let open = serve(&url, Some("bytes=0-"), None);
         assert_eq!(open.status, 206);
-        assert_eq!(open.body, Body::File { path: big.clone(), start: 0, len }, "copied when sent, a chunk at a time");
+        assert_eq!(span(&open.body), Some((0, len)), "copied when sent, a chunk at a time");
         assert!(open.headers.iter().any(|(k, v)| *k == "Content-Range" && *v == format!("bytes 0-{}/{len}", len - 1)));
         let tail = serve(&url, Some(&format!("bytes={}-", len - 10)), None);
-        assert_eq!((tail.status, tail.body), (206, Body::File { path: big.clone(), start: len - 10, len: 10 }));
-        assert_eq!(serve(&url, None, None).body, Body::File { path: big, start: 0, len });
+        assert_eq!((tail.status, span(&tail.body)), (206, Some((len - 10, 10))));
+        assert_eq!(span(&serve(&url, None, None).body), Some((0, len)));
+    }
+
+    #[test]
+    fn only_a_meta_tag_declares_an_html_pages_charset() {
+        let html = Path::new("page.html");
+        assert_eq!(content_type(html, b"<meta charset=\"iso-8859-1\"><p>x"), "text/html");
+        assert_eq!(content_type(html, b"<META http-equiv=Content-Type content=\"text/html; charset=iso-8859-1\">"), "text/html");
+        assert_eq!(content_type(html, b"<meta name=viewport content=width=device-width><p>x"), "text/html; charset=utf-8");
+        // The word elsewhere: a script, a comment, the text.
+        assert_eq!(content_type(html, b"<script>var charset = 'x';</script><p>charset"), "text/html; charset=utf-8");
+    }
+
+    #[test]
+    fn the_file_sent_is_the_one_checked_inside_the_root() {
+        let (base, project, site) = site("swapped");
+        let css = site.join("css/style.css");
+        let reply = serve(&page_url(&css, &project).unwrap(), None, None);
+        // Replaced after the check, as by a symlink out of the root.
+        std::fs::write(base.join("secret"), "secret").unwrap();
+        std::fs::remove_file(&css).unwrap();
+        std::os::unix::fs::symlink(base.join("secret"), &css).unwrap();
+        assert_eq!(bytes(&reply), b"body{color:red}");
     }
 
     #[test]

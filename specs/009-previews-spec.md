@@ -125,8 +125,8 @@ terminal output supports draggable scrollbars and clearing for focused inspectio
    application. Incoming output does not force a scrolled-up view to the bottom;
    returning to the bottom resumes following output. Wheel scrolling remains usable.
 4. Each terminal's hamburger menu includes **Clear Terminal**. It clears that
-   session's visible screen, retained scrollback and selection, returning to the
-   live bottom. The process and connection remain running; no command or control
+   session's visible screen except the cursor's line, which moves to the top,
+   and its retained scrollback and selection, returning to the live bottom. The process and connection remain running; no command or control
    input is sent. Subsequent output appears normally, including application redraws.
 
 ## Acceptance
