@@ -168,22 +168,28 @@ low memory footprint, with its Inbox and project focus, and uses Orca for ideas
 and for ways to handle known problems. The [comparison](comparison.md) lists
 Orca's features against Scryne's plan.
 
-### Embedded browser: later (2026-11-01)
+### Embedded browser: a right-dock preview (2026-11-09)
 
-No embedded browser for now, as the [requirements](requirements.md) say. The
-owner will revisit it and decide how. Constraints for that decision:
+On 2026-11-01 the owner deferred an embedded browser, with two constraints:
+its cost applies only while a browser is open, and it must not mean testing
+the whole UI on every platform's webview. Spec 009 settles it within them
+([spec](../specs/009-previews-spec.md), [answers](../specs/009-previews-questions-01.md)):
 
-- Its memory and CPU cost applies only while a browser is open, not all the
-  time as in an Electron app.
-- It must not mean testing the whole UI on every platform's webview. That
-  testing burden, more than size, is why Tauri was set aside; `wry` brings it
-  back for the browser alone.
+- `gpui-webview` with the platform engine (WebKitGTK on Linux, WKWebView on
+  macOS), behind the `previews` build feature that the bundle and install
+  scripts turn on. One reusable Browser Preview panel lives in the right
+  dock, outside the ordinary tab groups; HTML source stays in the center.
+- Video and audio play in the engine's own `<video>` and `<audio>`, not a
+  separate player. macOS does not play `.mkv`, `.flv` or `.ogv` (accepted).
+- Saved HTML is served from its project folder under `scryne://`; pages get
+  no bridge into Scryne. Hidden media pause and stay paused.
+- Linux runs Scryne as an X11 client (XWayland in a Wayland session),
+  because the webview embeds only under X11.
+- Engines start with the first preview; only the browser panel needs
+  webview testing, through the native probes in `app/scripts/`.
 
-Ways to weigh then: an embedded webview through `wry` or Chromium through
-`cef-rs`, or driving the owner's existing browser through the Chrome DevTools
-Protocol (for example `chromiumoxide` or `chromist`). Both of those crates
-use tokio, which Scryne does not run; GPUI's executors do Scryne's background
-work, so a tokio crate would need its own runtime on a separate thread.
+Chromium through `cef-rs`, or driving the owner's own browser over the Chrome
+DevTools Protocol, remain the alternatives if the webview cannot meet a need.
 
 ## Plan headlines
 

@@ -778,6 +778,20 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
         shot,
     );
 
+    // Relaunch with the page in the saved layout: a new app builds the
+    // workspace from the file and draws its first frame with the browser in
+    // it, before any frame has a focus path to read overlays from.
+    let saved = t.out.join("layout-browser.json");
+    std::fs::write(&saved, &json)?;
+    let relaunched = relaunch_browser_file(t, &saved)?;
+    t.check(
+        "browser.html-relaunch",
+        AREA,
+        "A new app started from a layout holding the Browser Preview draws its first frames and shows the same page file",
+        Some(relaunched.as_ref() == Some(&index)),
+        json!({"restored_file": relaunched}),
+    );
+
     // A missing page: the asset tab; Retry once it exists opens the browser.
     let later = project_dir.join("site/later.html");
     t.focus_key(&agent);
@@ -813,6 +827,34 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     t.with_ws(|ws, window, cx| ws.remove_project(project, window, cx));
     t.settle(100);
     Ok(())
+}
+
+/// Starts a second app from `layout` as `Workspace::new` does at launch,
+/// draws it for a while, and returns its browser's page file.
+fn relaunch_browser_file(t: &mut Trial, layout: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+    let mut h = scryne::headless::Headless::new();
+    let cell: Rc<RefCell<Option<Entity<scryne::Workspace>>>> = Rc::default();
+    let root = t.root.clone();
+    let handle = h.open(size(px(WINDOW.0), px(WINDOW.1)), {
+        let cell = cell.clone();
+        let layout = layout.to_path_buf();
+        move |window, cx| {
+            let ws = cx.new(|cx| scryne::Workspace::with_layout_path(root, Some(layout), window, cx));
+            *cell.borrow_mut() = Some(ws.clone());
+            ws
+        }
+    })?;
+    let w: AnyWindowHandle = handle.into();
+    h.settle(w, Duration::from_millis(500));
+    let Some(ws) = cell.borrow().clone() else { return Ok(None) };
+    let file = h.update(w, |_, cx| {
+        ws.read(cx).panels(cx).into_iter().find_map(|p| match p.entity {
+            PanelEntity::Browser(b) => b.read(cx).local_file(),
+            _ => None,
+        })
+    })?;
+    h.update(w, |window, _| window.remove_window())?;
+    Ok(file)
 }
 
 fn browser_file(t: &mut Trial) -> Option<std::path::PathBuf> {

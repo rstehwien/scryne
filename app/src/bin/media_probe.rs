@@ -357,6 +357,11 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     let pid = std::process::id().to_string();
     let p_id = p.ws(cx, |ws, window, cx| ws.create_project("media-probe", vec![project.clone()], None, window, cx));
     println!("INFO\tenv\tpid={pid} webkit_before={:?} rss_kb={} fds={}", webkit(), me("VmRSS"), fds(&pid, &media).0);
+    if !Path::new("/proc/self/status").exists() {
+        // macOS: the memory, descriptor and process figures below read 0, so
+        // the checks that use them prove nothing about resources there.
+        println!("INFO\tresources\tnot measured: no /proc on this OS; check memory and WebKit processes in Activity Monitor");
+    }
 
     // A terminal to type into: `cat` echoes each line back.
     let spec = ShellSpec { program: Some("/bin/cat".into()), cwd: Some(project.clone()), ..Default::default() };
@@ -367,12 +372,15 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         None => (f64::NAN, f64::NAN),
     };
 
-    // The three decoding fixtures: paused with controls, then play, seek, pause.
-    for (file, tag, w, h, name) in [
+    // The decoding fixtures: paused with controls, then play, seek, pause.
+    // macOS does not play Matroska (spec 009 R1.3): there it must fail below.
+    let mac = cfg!(target_os = "macos");
+    let fixtures = [
         ("h264-aac.mp4", "VIDEO", 320.0, 240.0, "media.mp4-h264-aac"),
         ("vp9-opus.mkv", "VIDEO", 320.0, 240.0, "media.mkv-vp9-opus"),
         ("pcm.wav", "AUDIO", 0.0, 0.0, "media.wav-pcm"),
-    ] {
+    ];
+    for (file, tag, w, h, name) in fixtures.into_iter().filter(|f| !(mac && f.0.ends_with(".mkv"))) {
         let path = media.join(file);
         let opened = p.open(&path, cx).await;
         let first = p.metadata(cx).await;
@@ -398,7 +406,11 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     }
 
     // Decode failures are the panel's error, with Retry and Open externally.
-    for (file, name) in [("corrupt.mp4", "media.corrupt"), ("unknown-codec.mp4", "media.unsupported-encoding")] {
+    let mut failures = vec![("corrupt.mp4", "media.corrupt"), ("unknown-codec.mp4", "media.unsupported-encoding")];
+    if mac {
+        failures.push(("vp9-opus.mkv", "media.mkv-fails-on-macos"));
+    }
+    for (file, name) in failures {
         p.open(&media.join(file), cx).await;
         let message = p.failed(20, cx).await;
         let state = p.media(cx).await;

@@ -189,7 +189,14 @@ impl Workspace {
         let owner = self.live_owner(&browser, cx);
         let owner_shows = policy::owner_shows(self.focus.on, self.focus.current, owner);
         let owner_name = (!owner_shows).then(|| Projects::name(owner, cx)).flatten().map(SharedString::from);
-        let view = Visibility { drawn, owner_shows, overlay: overlay_open(window, cx), has_page: true };
+        // A layout restored at launch draws the browser in the window's first
+        // frame, when GPUI has no previous frame's focus path to read (reading
+        // it panics): keep the page hidden for that one frame.
+        if !self.frame_drawn {
+            window.request_animation_frame();
+        }
+        let overlay = !self.frame_drawn || overlay_open(window, cx);
+        let view = Visibility { drawn, owner_shows, overlay, has_page: true };
         browser.update(cx, |browser, cx| browser.present(view, owner_name, window, cx));
     }
 }

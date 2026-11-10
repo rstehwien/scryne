@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Spec 009 Phase 03's native Browser Preview check, on scratch state only:
-#   scripts/browser-probe.sh
+#   scripts/browser-probe.sh [SCRATCH_DIR]
 # Serves fixtures/browser-probe on a free 127.0.0.1 port, runs the
 # `browser-probe` binary (feature `previews`) against it with a scratch
 # config, state directory and a recording opener (nothing real is launched),
@@ -9,11 +9,12 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-scratch="$(mktemp -d)"
+scratch="${1:-$(mktemp -d)}"
 port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 serve="$(port)"
 closed="$(port)"
 
+rm -rf "$scratch/state" "$scratch/shots" "$scratch/opened.log"
 mkdir -p "$scratch/state" "$scratch/shots"
 printf '#!/bin/sh\nprintf "%%s\\n" "$#" "$@" >> "%s/opened.log"\n' "$scratch" > "$scratch/opener"
 chmod +x "$scratch/opener"

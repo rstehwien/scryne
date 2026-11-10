@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Installs a stable copy of Scryne on Linux, apart from the build tree, so
 # later builds (and a broken one) leave the copy you work in alone. It builds
-# the release binary, copies it to <prefix>/bin/scryne, keeps the copy it
-# replaces as scryne.previous, and writes a desktop entry that starts the
-# installed copy. A running Scryne keeps running the copy it started from.
+# the release binary with web and media previews (WebKitGTK: see README.md),
+# copies it to <prefix>/bin/scryne, keeps the copy it replaces as
+# scryne.previous, and writes a desktop entry that starts the installed copy.
+# A running Scryne keeps running the copy it started from.
 #
 # Usage: scripts/linux-install.sh [--prefix DIR] [--rollback]   (from app/ or anywhere)
 #   --prefix DIR  install under DIR instead of ~/.local
@@ -73,7 +74,12 @@ if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
     echo "linux-install.sh: the tree has uncommitted changes; they are installed too" >&2
 fi
 
-cargo build --release --bin scryne
+if ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+    echo "linux-install.sh: WebKitGTK 4.1 development files are missing; install them with" >&2
+    echo "  sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev" >&2
+    exit 1
+fi
+cargo build --release --features previews --bin scryne
 release="${CARGO_TARGET_DIR:-target}/release"
 case "$release" in
     /*) ;;

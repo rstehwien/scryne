@@ -478,6 +478,9 @@ pub struct Workspace {
     /// The focused element when the browser was last presented (see
     /// [`Self::present_browser`]).
     browser_focus_seen: Option<FocusHandle>,
+    /// Whether the window has drawn a frame: before its first one there is
+    /// no focus path to read overlays from (see [`Self::present_browser`]).
+    frame_drawn: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -582,6 +585,7 @@ impl Workspace {
             preview_groups: HashMap::new(),
             focus: focus::FocusState::default(),
             browser_focus_seen: None,
+            frame_drawn: false,
             _subscriptions: subscriptions,
         };
 
@@ -1975,6 +1979,7 @@ impl Render for Workspace {
         }
         let panels = self.panels(cx);
         self.present_browser(&panels, window, cx);
+        self.frame_drawn = true;
 
         div()
             .id("scryne-workspace")

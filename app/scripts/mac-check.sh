@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The owner's check after pulling on a Mac: builds the bundle, runs the unit
-# tests, launches the app once, and prints what to try by hand. Paste back
+# tests and the native preview checks (on scratch state; they need ffmpeg
+# from Homebrew for the media fixtures), launches the app once, and prints
+# what to try by hand. Paste back
 # anything that fails.
 #
 # Usage: scripts/mac-check.sh
@@ -32,6 +34,15 @@ tests_ok=1
 cargo test --lib || {
     tests_ok=0
     echo "UNIT TESTS FAILED: paste the output above" >&2
+}
+
+step "Native preview checks (scratch state; windows open and close by themselves)"
+# media-probe cannot measure memory or processes here (no /proc; it says
+# so), and the MKV fixture must fail with the decode error.
+previews_ok=1
+"$app_dir/scripts/preview-checks.sh" || {
+    previews_ok=0
+    echo "PREVIEW CHECKS FAILED: paste the summary above" >&2
 }
 
 step "Launch"
@@ -131,6 +142,30 @@ cat <<'CHECKLIST'
     into plain terminals reach idle with no configuration; Codex shows no
     done before a prompt. A `Password:` tunnel rule holds amber with a key
     until Enter.
+[ ] Previews (spec 009), with a project holding fixtures/previews/site,
+    an .mp4, a .wav, an .mkv and a .blend: an .html file shows its page in
+    the right dock and its source in the center; Source and Preview move
+    between them; an unsaved edit shows "Previewing saved file" and Cmd+S
+    refreshes. three.html renders and the model drags with the pointer. A
+    typed http://localhost dev-server address loads. Typing into a page
+    field never reaches a terminal.
+[ ] Over the page, a tab's menu, Cmd+K, a dialog and a notification each
+    hide it while open, and it comes back unchanged. Resize the window,
+    drag the dock edge, and move between a Retina and a non-Retina display
+    if you have one: the page fills its panel exactly.
+[ ] The .mp4 and .wav open paused with controls; Play has sound; seek,
+    volume and mute work; collapsing the right dock pauses and showing it
+    stays paused. The .mkv shows the decode error with Retry and Open
+    externally. The .blend opens an asset tab; Open in default app starts
+    its app.
+[ ] Focus mode: another project's file hides the page; back again shows it,
+    not reloaded. Quit with a video open and relaunch: it is back, paused.
+[ ] Started from the Dock (as above), pages and media work.
+[ ] Terminal (spec 009): dragging a scrollbar thumb through streaming
+    output stays put and follows at the bottom; Clear Terminal (⋯ menu)
+    empties the screen and scrollback while the session runs on. New
+    project… in focus mode makes it current; Claude in a one-folder project
+    starts there unasked, with Choose directory still offered.
 [ ] After quitting, layout.json and workspace.json (version 2, with the
     projects) are in the state directory:
     `ls ~/Library/Application\ Support/scryne/`.
@@ -139,7 +174,7 @@ cat <<'CHECKLIST'
 Not in this build yet: notifications (Phase 1a).
 CHECKLIST
 
-if [[ $tests_ok != 1 ]]; then
-    echo "mac-check.sh: the unit tests failed (see above)" >&2
+if [[ $tests_ok != 1 || $previews_ok != 1 ]]; then
+    echo "mac-check.sh: the unit tests or the preview checks failed (see above)" >&2
     exit 1
 fi

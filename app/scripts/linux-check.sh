@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The owner's check on the Ubuntu machine: builds the release binary and its
-# desktop entry, runs the unit tests, backs up Scryne's state, launches the
-# app once, and prints what to try by hand. The headless trial covers what
+# desktop entry, runs the unit tests and the native preview checks (on
+# scratch state), backs up Scryne's state, launches the app once, and prints
+# what to try by hand. The headless trial covers what
 # needs no display; this is for what does. Paste back anything that fails.
 #
 # Usage: scripts/linux-check.sh
@@ -38,6 +39,13 @@ tests_ok=1
 cargo test --lib || {
     tests_ok=0
     echo "UNIT TESTS FAILED: paste the output above" >&2
+}
+
+step "Native preview checks (scratch state; windows open and close by themselves)"
+previews_ok=1
+"$app_dir/scripts/preview-checks.sh" || {
+    previews_ok=0
+    echo "PREVIEW CHECKS FAILED: paste the summary above" >&2
 }
 
 step "State"
@@ -197,6 +205,47 @@ Agent status (spec 006), in a plain terminal tab unless it says otherwise
     terminal profile, a long command that finishes while you are in another
     tab gives a green check (exit 0) or a red ✕ (any other exit).
 
+Previews (spec 009), with a project holding fixtures/previews/site and a
+video, an audio file and a .blend file
+[ ] An .html file from Projects shows its page in the right dock and its
+    source in the center; the page's Source button and the file panel's
+    Preview button move between them. An unsaved edit shows "Previewing saved
+    file"; Ctrl+S refreshes the page. three.html: drag the model with the
+    pointer.
+[ ] Your own mockups (voice-studio-concept.html, palette-review.html) look
+    right, read only.
+[ ] Type a running dev server's address (such as localhost:5173): it loads.
+    Type into a field on a page, then click a terminal and type: the keys go
+    to the terminal only. A target=_blank link opens your browser.
+[ ] Over the page, a tab's menu, Ctrl+Shift+K, a dialog and a notification
+    each hide it while open; it comes back unchanged. Resize the window and
+    drag the dock's edge: the page follows with no gap or overhang.
+[ ] A video opens paused with controls: Play has sound, seek, volume and
+    mute work, and the frame keeps its shape. Collapsing the right dock
+    pauses it; showing it again stays paused. An audio file shows controls
+    and no frame. Play in a Diff's asset tab plays it in the dock.
+[ ] Focus mode: another project's file hides the page; back again shows it,
+    not reloaded. Quit with a video open and relaunch: it is back, paused.
+[ ] A .blend file opens an asset tab; Open in default app starts your
+    default app; Copy path copies it.
+[ ] At 200% display scaling (Settings, Displays), the page fills its panel
+    exactly; note whether Scryne's own drawing is sharp.
+[ ] Started from Activities, a video still plays (GStreamer found outside
+    a terminal's environment).
+
+Terminal (spec 009)
+[ ] Drag a terminal's and an agent's scrollbar thumb while output streams:
+    it stays where you leave it and follows again at the bottom; note how it
+    feels.
+[ ] Clear Terminal (the tab group's ⋯ menu) empties the screen and
+    scrollback; the next output shows. In htop or vim it clears only that
+    program's screen: say whether that is acceptable.
+[ ] Focus mode: New project… makes the new project current. Claude in a
+    project of one folder starts there unasked, even with a subfolder
+    selected in Projects: say whether it should start in the subfolder.
+[ ] Typing fast and streaming output now run under XWayland: note any
+    horizontal drawing artifacts, as for the TODO comparison.
+
 The desktop
 [ ] Start Scryne from Activities (type Scryne): the window opens, and the
     dock shows it as Scryne, not as an unknown app. In a new terminal there,
@@ -214,10 +263,12 @@ The desktop
     at the machine and over remote desktop.
 [ ] Ctrl+Q with a running agent lists it; relaunch resumes it.
 
-Not in this build yet: notifications (Phase 1a).
+Not in this build yet: notifications (Phase 1a). Known: a closed Browser
+Preview leaves two WebKit buffer descriptors; a saved page's own <video>
+does not play; the page hides while any notification shows.
 CHECKLIST
 
-if [[ $tests_ok != 1 ]]; then
-    echo "linux-check.sh: the unit tests failed (see above)" >&2
+if [[ $tests_ok != 1 || $previews_ok != 1 ]]; then
+    echo "linux-check.sh: the unit tests or the preview checks failed (see above)" >&2
     exit 1
 fi

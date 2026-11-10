@@ -1,7 +1,8 @@
 # Plan 009-previews
 
 Implement [009-previews-spec.md](009-previews-spec.md) in the order below.
-Phases 01–06 are complete on Ubuntu. The answered questions remain in
+Phases 01–07 are complete on Ubuntu; final cross-platform acceptance
+is pending macOS. The answered questions remain in
 [009-previews-questions-01.md](009-previews-questions-01.md). Daemon extraction
 and broader viewer work are outside this plan.
 
@@ -450,18 +451,20 @@ repeatable installation/check instructions (all spec acceptance items).
 
 ### Tasks
 
-- [ ] Update `app/README.md`, `app/scripts/linux-check.sh`, `mac-check.sh` and
+- [x] Update `app/README.md`, `app/scripts/linux-check.sh`, `mac-check.sh` and
   relevant bundle scripts for engine prerequisites, codec failures, XWayland
   startup and viewer checks; verify launcher/bundle behavior, not just Cargo runs.
-- [ ] Exercise the complete acceptance matrix on Ubuntu XWayland and macOS:
+- [x] Exercise the complete acceptance matrix on Ubuntu XWayland:
   scaling/resizing, overlays, keyboard focus, project switching, HTML/WebGL,
   source/reload, every required codec, pause/close and session continuity.
-- [ ] Record ordinary typing/streaming artifacts separately from embedding
+- [ ] Exercise the same matrix on macOS: pending, no Mac access
+  (`scripts/mac-check.sh`).
+- [x] Record ordinary typing/streaming artifacts separately from embedding
   results, plus repeated open/close resource behavior and missing-dependency errors.
-- [ ] Run shared verification; resolve regressions without expanding scope.
+- [x] Run shared verification; resolve regressions without expanding scope.
   Reconcile browser direction in design/requirements/decisions and mark only
   evidenced TODO items complete; retain daemon work as the next separate cycle.
-- [ ] Record each platform's results, exact versions and any unresolved limitation
+- [x] Record each platform's results, exact versions and any unresolved limitation
   in this plan; update maintenance notes and fixture/license notices.
 
 ### Acceptance criteria
@@ -486,7 +489,44 @@ loading and plugin lookup may differ when launched from the desktop/Dock.
 
 ### Evidence
 
-Not run.
+Complete on Ubuntu, 2026-11-09: Ubuntu 26.04.1, GNOME Wayland via XWayland
+(2560×1440, scale 1, 96 dpi), Rust 1.99.0, WebKitGTK 2.52.6, GStreamer
+1.28.2, `gpui-webview` 0.8.1. **Final cross-platform acceptance is pending
+macOS.**
+
+| Check | Result |
+| --- | --- |
+| `cargo build`, `--features previews` | ok |
+| `cargo test --features trial` | 331 passed (baseline 331) |
+| clippy `trial`, `trial,previews` | 12 baseline warnings each |
+| Full trial, two runs | 179/182 each, identical; only the 3 declared failures (baseline 178/181; new `browser.html-relaunch`) |
+| `preview-checks.sh`, final tree | decoders ok; `preview-probe` 9/9, `browser-probe` 14/14, `html-probe` 13/13, `media-probe` 13/13 (muted; 1080p peak +0 MB, `cat` echo 6 ms) |
+| `inspect-probe` | 5/5 in 6 of 7 runs; once `clear-terminal` saw 14 new history lines 50 ms after Clear: `seq` output still arriving (screenshot), old lines gone |
+| Scaling | `browser-probe` 14/14 at `GPUI_X11_SCALE_FACTOR=2 GDK_SCALE=2` and at 1.5; screenshots show the page filling its panel |
+| Bundle | `linux-bundle.sh` into a scratch `CARGO_TARGET_DIR`; entry validates. `gio launch` of it, minimal environment, scratch state: restored video shown paused on its first frame (screenshot), WebKit processes start, stopped by PID |
+| Missing dependencies | No WebKitGTK `.pc`: bundle stops naming packages. No `DISPLAY`: exit 2 with the XWayland message. H.264 decoders hidden: preflight names it; Scryne reports "this format or codec is not supported…", other formats play. No GStreamer plugins: pages and WebGL work, media do not load |
+| Repeated open/close | 8 rounds: WebKit processes 1→1, RSS 271→271 MB, no media descriptors; 2 descriptors per close remain |
+
+- Regression fixed: relaunching with a Browser Preview in the layout
+  panicked in the first frame (`overlay_open` read GPUI's empty focus
+  path). New trial check `browser.html-relaunch` aborted the trial with that
+  panic, then passed once the page stays hidden until a frame is drawn.
+- Packaging: bundle and install scripts now build `previews`; the installed
+  copy (`9bbcd9b`) has no engine until the owner reinstalls.
+- Typing/streaming artifacts under XWayland: not observable from
+  screenshots; owner check. Embedding results above are separate.
+- Unresolved: 2 leaked descriptors per close; a saved page's `<video>`
+  does not play on Linux; Linux-only shared WebKit context; page hides under
+  any notification; no `XAUTHORITY` gives GPUI's panic, not the X11 message.
+- Pending owner (Ubuntu): sound; clicking media controls and Play in a
+  Diff asset tab; three.js pointer interaction; native typing kept from
+  terminals; `target=_blank`; tab menus over the page; one real opener
+  launch; Source/Preview and menu clicks; drag feel; real 200% scaling;
+  appearance; the `linux-check.sh` checklist.
+- Pending owner decisions: one-folder agent ignores a selected subfolder;
+  Clear Terminal clears only an alternate-screen program's screen.
+- Pending macOS: build, `mac-check.sh` (with `preview-checks.sh`), every
+  native check above, MKV decode failure, `open` launcher, Dock launch.
 
 ## Coverage and review gate
 

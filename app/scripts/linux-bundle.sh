@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Builds the release binary on Linux and writes a desktop entry for it,
-# target/release/scryne-dev.desktop, named "Scryne (dev)". Its window class
-# matches the window's app_id ("scryne"), so the desktop can start the
-# development build from Activities. It runs the binary in the build tree,
-# which every release build replaces; scripts/linux-install.sh installs a
-# stable copy instead.
+# Builds the release binary on Linux, with web and media previews (the
+# `previews` feature, which needs WebKitGTK: see README.md), and writes a
+# desktop entry for it, target/release/scryne-dev.desktop, named "Scryne
+# (dev)". Its window class matches the window's app_id ("scryne"), so the
+# desktop can start the development build from Activities. It runs the
+# binary in the build tree, which every release build replaces;
+# scripts/linux-install.sh installs a stable copy instead.
 #
 # Usage: scripts/linux-bundle.sh [--install]   (from app/ or anywhere)
 #   --install  also copies the entry to ~/.local/share/applications
@@ -38,7 +39,12 @@ if [[ -z "$version" ]]; then
     echo "linux-bundle.sh: no package version in Cargo.toml" >&2
     exit 1
 fi
-cargo build --release --bin scryne
+if ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+    echo "linux-bundle.sh: WebKitGTK 4.1 development files are missing; install them with" >&2
+    echo "  sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev" >&2
+    exit 1
+fi
+cargo build --release --features previews --bin scryne
 
 release="${CARGO_TARGET_DIR:-target}/release"
 case "$release" in

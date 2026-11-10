@@ -14,9 +14,10 @@ explains the priorities below. Reorganized and research checked 2026-11-08.
 
 Current cycle: [009-previews](specs/009-previews-spec.md), web/media previews,
 X11/XWayland startup, project-launch fixes and terminal usability improvements. Its
-[clarification answers](specs/009-previews-questions-01.md) are folded and its
-[seven-phase plan](specs/009-previews-plan.md) has Phases 01–05 implemented
-on Ubuntu; macOS checks are pending. Next
+[clarification answers](specs/009-previews-questions-01.md) are folded and all
+seven phases of its [plan](specs/009-previews-plan.md) are implemented and
+checked on Ubuntu; macOS checks and the owner's hands-on checks are pending,
+so cross-platform acceptance is not complete. Next
 architectural work is the
 [UI/daemon separation](docs/daemon-architecture.md), with its implementation
 spec written against the tree when that cycle begins. Daily use still selects
@@ -24,12 +25,16 @@ the remaining work; the spec review process remains in place.
 
 ## Projects and getting to work
 
-- [ ] **Focus a newly created project.** When focus mode is on, creating a
-  project makes it current and shows its tabs immediately. Included in spec 009.
-- [ ] **Skip an unnecessary directory prompt.** When starting an agent in a
+- [x] **Focus a newly created project.** When focus mode is on, creating a
+  project makes it current and shows its tabs immediately. Spec 009 Phase 06
+  (Ubuntu; Mac pending).
+- [x] **Skip an unnecessary directory prompt.** When starting an agent in a
   project with exactly one folder, use that folder automatically. Keep a way
-  to choose another directory; ask when the target is ambiguous. Included in
-  spec 009, with the exact eligible project shape defined there.
+  to choose another directory; ask when the target is ambiguous. Spec 009
+  Phase 06 (Ubuntu; Mac pending).
+- [ ] **Decide: should a one-folder agent start in a selected subfolder?**
+  Today it starts at the folder's root even with a subfolder row selected
+  in Projects (spec 009 Phase 06). Owner decision.
 - [ ] **Check the shortest path to useful work.** Try an existing checkout,
   non-Git folder, single file, session-only project, and multi-repository
   project. Count required choices before the first edit or command; remove
@@ -69,12 +74,16 @@ the remaining work; the spec review process remains in place.
   has no terminal trigger and Markdown links currently open without revealing.
 - [ ] **Terminal scrollback search** (Phase 3j). Make logs and CLI output
   searchable without leaving Scryne.
-- [ ] **Draggable terminal/agent scrollbars.** Grab the thumb to inspect older
+- [x] **Draggable terminal/agent scrollbars.** Grab the thumb to inspect older
   output, including while output continues; return to the bottom to follow it.
-  Included in spec 009, Phase 06.
-- [ ] **Clear Terminal.** Add a terminal hamburger-menu action that clears the
+  Spec 009 Phase 06 (Ubuntu; how it feels is the owner's check).
+- [x] **Clear Terminal.** Add a terminal hamburger-menu action that clears the
   visible screen and scrollback while leaving the server/agent running, so the
-  next event can be inspected in a clean view. Included in spec 009, Phase 06.
+  next event can be inspected in a clean view. Spec 009 Phase 06 (Ubuntu).
+- [ ] **Decide: Clear Terminal under a full-screen program.** In htop, vim
+  or another alternate-screen program it clears only that program's screen;
+  `alacritty_terminal` exposes no shell scrollback behind it. Accept, or
+  find another way. Owner decision.
 - [ ] **Complete the planned Git review flow** (Phases 2/2b): review state,
   stage/unstage/revert, commit, and Markdown Preview comments saved as ordinary
   text. Preserve the owner's commit/merge/push/PR gates.
@@ -112,14 +121,17 @@ evidence that every format or platform already works.
 | Video/audio, initially MP4, MKV and WAV | The engine's `<video>`/`<audio>` in the browser panel | macOS does not play MKV, FLV or OGV (accepted); verify codecs and packaging on both primary platforms |
 | Unsupported assets, including Blender files | Open in default/external application | Useful fallback without forcing binary data into the text editor |
 
-- [ ] **Prototype `gpui-webview` against the pinned GPUI stack.** Scryne uses
+- [ ] **Prototype `gpui-webview` against the pinned GPUI stack.** Built
+  and checked on Ubuntu (spec 009; X11/XWayland chosen); the Mac check
+  remains. Scryne uses
   GPUI Kit 0.8.1 / `gpui-pre` 0.3.10; match packages and features before
   considering a backend/version change. The [versioned WebView guide][webview]
   documents native child-view overlay/clipping limits and Linux support through
   X11/XWayland, not native Wayland. That display choice affects the whole app.
   Test Ubuntu and macOS; decide whether the Linux tradeoff is acceptable and
   retain an external-browser fallback.
-- [ ] **Give webviews an isolated utility panel first.** Spec 009 places one
+- [ ] **Give webviews an isolated utility panel first.** Ubuntu probes pass
+  (spec 009); the Mac and the owner's hands-on checks remain. Spec 009 places one
   reusable Browser Preview panel in the right dock, outside editor tab groups.
   Check resize, clipping, menus/dialogs above it, keyboard focus and shortcuts,
   hide/show, project changes and closing. Dedicated placement reduces exposure
@@ -129,7 +141,9 @@ evidence that every format or platform already works.
   the Markdown-style mode switch eventually. Spec 009 uses an associated
   center source and right-dock browser; revisit same-panel rendering when
   native-webview layout and overlay behavior support it reliably.
-- [ ] **Load workspace assets and local web apps.** Choose a scoped custom
+- [ ] **Load workspace assets and local web apps.** Built (`scryne://`,
+  spec 009 Phase 04); the three.js page renders on Ubuntu. Pointer
+  interaction and the Mac remain. Choose a scoped custom
   protocol or loopback server for HTML, relative assets and diagrams; support
   existing dev-server URLs. Define reload, navigation, zoom, new-window behavior,
   file-access boundaries and separation from privileged application IPC.
@@ -149,12 +163,15 @@ evidence that every format or platform already works.
   shared `WebKitNetworkProcess` stays for the session (spec 009 Phase 05).
   Fix upstream or in the teardown order; destroying the GTK window first
   fails a GTK assertion.
-- [ ] **Define one file routing/capability contract.** Use extension/MIME and
+- [x] **Define one file routing/capability contract.** `panels/route.rs`
+  (spec 009 Phase 02). Use extension/MIME and
   supported capabilities to select editor, viewer and Git diff when appropriate.
   Reuse an already-open document; keep source and rendered surfaces associated
   even if the webview must live elsewhere. Do not offer meaningless binary text
   diffs or fail unsupported files with only “not UTF-8 text”.
-- [ ] **Open externally from the tree and file panel.** Offer a right-click
+- [ ] **Open externally from the tree and file panel.** Built with a fake
+  launcher (spec 009 Phase 02); one real launch by the owner, the Mac's
+  `open`, and remote files (with `scryned`) remain. Offer a right-click
   “Open in default app” action, including unsupported `.blend` files; use the
   platform opener (`open` on macOS, `xdg-open` on Linux) with an argument-safe
   path. Explain missing associations. Define remote-file handling with `scryned`
@@ -172,14 +189,20 @@ evidence that every format or platform already works.
   CLI/MCP interface for the active URL, selection, screenshot or DOM context;
   distinguish human previews from browser automation. Do not assume embedding
   a webview gives agents a control API. Start with copy/send context if enough.
-- [ ] **Check viewer lifecycle and coverage.** Create heavy engines on demand;
+- [ ] **Check viewer lifecycle and coverage.** Ubuntu: engines start on
+  first use, hidden media pause, closing releases pages (the two leaked
+  descriptors above aside); the Mac remains. Create heavy engines on demand;
   define hidden-panel playback and release on close. Record tested formats,
   platform/codec failures and fallbacks. Later candidates: standalone Mermaid,
   notebook previews, SQLite, rich office documents and 3D assets, only as needed.
-- [ ] **Update the browser design decision after the prototype.** Reconcile
-  [“Embedded browser: later”](docs/decisions.md#embedded-browser-later-2026-11-01)
-  and the requirements with this direction; keep CEF or an external browser
-  driven through CDP as alternatives if the webview cannot meet the need.
+- [x] **Update the browser design decision after the prototype.**
+  [“Embedded browser: a right-dock preview”](docs/decisions.md#embedded-browser-a-right-dock-preview-2026-11-09),
+  the requirements' scope and the design's right dock now match spec 009;
+  CEF and CDP remain the alternatives.
+- [ ] **Reinstall the stable copy to get previews.** The bundle and install
+  scripts build with `previews` since spec 009 Phase 07; an installed copy
+  from before has no web engine. Run `scripts/linux-install.sh` (and
+  `mac-install.sh`) when no long session is running. Owner action.
 
 [webview]: https://gpui-kit.com/versions/v0.8.1/docs/webview/
 
@@ -199,6 +222,9 @@ evidence that every format or platform already works.
   the right dock or a center split, then verify the expected toggle.
 - [ ] **Mac: Shift+drag past Claude's mouse capture.** Confirm selection/copy
   works; treat failure as a bug.
+- [ ] **Explain an X11 authorization failure at startup.** With `DISPLAY`
+  set but no usable `XAUTHORITY`, GPUI panics with "failed to connect to X
+  server" instead of Scryne's XWayland message (spec 009 Phase 07).
 - [ ] **Intermittent display artifacts on Linux; compare Wayland and
   XWayland** (owner, 2026-11-08; testing deferred). The installed Scryne
   regularly shows brief horizontal rendering artifacts, including while the
@@ -221,6 +247,9 @@ evidence that every format or platform already works.
   artifacts occur in each mode. If XWayland avoids them, investigate the
   native Wayland rendering/presentation path; this alone does not identify
   the faulty component. No workaround or configuration change applied yet.
+  From spec 009, Scryne always connects through X11 (XWayland here), so a
+  build from then on cannot be run natively on Wayland for this comparison;
+  record whether the artifacts persist under XWayland.
 
 ## CLI sessions, attention and recovery
 
@@ -372,8 +401,9 @@ paths; an agent inside devbox should start sessions in that container's director
 
 ## Validation and documentation still open
 
-- [ ] **Next Mac pull: run `scripts/mac-check.sh`.** Specs 003–008 have only
-  Ubuntu evidence so far. Record Mac failures as follow-ups rather than
+- [ ] **Next Mac pull: run `scripts/mac-check.sh`.** Specs 003–009 have only
+  Ubuntu evidence so far; spec 009's final acceptance waits for it (its
+  native preview checks run from the script). Record Mac failures as follow-ups rather than
   reopening completed specs.
 - [ ] **Record spec 006's passed Phase 1a acceptance in the design.** Ubuntu's
   Agent status check passed; tick only what the evidence establishes.
@@ -401,6 +431,7 @@ push the Phase 0 merge was not standing permission.
 | Spec 006: attention | Built/reviewed; [final review](specs/006-attention-final-review.md); Ubuntu Agent status check 2026-11-07; design acceptance update pending |
 | Spec 007: changed files | [Four phases complete](specs/007-changes-plan.md), 2026-11-07: Changed only toggle, deleted-file Diff-only view, Next/Previous file; Ubuntu check passed; formal review pending |
 | Spec 008: tab management | [Three phases complete](specs/008-tabs-plan.md), 2026-11-07: preview tabs, focus mode/pins, bulk close and unsaved-only close prompts; Ubuntu check passed; formal review pending |
+| Spec 009: previews | [Seven phases](specs/009-previews-plan.md), 2026-11-09, on Ubuntu (XWayland): X11 startup, file routing and Open in default app, right-dock Browser Preview, saved HTML, media, project launch and terminal inspection; native probes pass. Mac, owner hands-on checks and two decisions pending |
 | Tree expansion restore | Built 2026-11-03; collapsed projects/expanded folders saved; `projects.expansion` trial |
 | Window size/state restore | Built 2026-11-03; `layout.json`, `projects.window-size` trial; Wayland chooses position |
 | Native image tabs | Built 2026-11-03; PNG/JPEG/GIF/WebP/SVG/BMP/TIFF/ICO/PNM, fit-to-panel and reload on show after changes; `files.image` trial |

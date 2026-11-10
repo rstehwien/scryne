@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds target/release/Scryne.app on macOS: the release binary in a minimal
-# bundle with its own CFBundleIdentifier. Notifications need a bundle, and
-# starting from the Dock needs one too.
+# Builds target/release/Scryne.app on macOS: the release binary, with web and
+# media previews (the `previews` feature; WKWebView needs nothing extra), in
+# a minimal bundle with its own CFBundleIdentifier. Notifications need a
+# bundle, and starting from the Dock needs one too.
 #
 # Usage: scripts/mac-bundle.sh            (from app/ or anywhere)
 # Prints the bundle's path on success.
@@ -23,7 +24,7 @@ if [[ -z "$version" ]]; then
     echo "mac-bundle.sh: no package version in Cargo.toml" >&2
     exit 1
 fi
-cargo build --release --bin scryne
+cargo build --release --features previews --bin scryne
 
 release="${CARGO_TARGET_DIR:-target}/release"
 bundle="$release/$NAME.app"

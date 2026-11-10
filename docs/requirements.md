@@ -220,9 +220,10 @@ harness and should not require its own model service or paid inference offering.
 Subscription-based agent CLIs are first-class; local and API-backed harnesses
 are welcome too.
 
-Built-in Jira, GitHub PR comment management, browser automation, and an embedded
-browser are not initial requirements. Existing command tools and web interfaces
-can continue doing that work. Optional integrations may later produce Markdown
+Built-in Jira, GitHub PR comment management and browser automation are not
+initial requirements. Existing command tools and web interfaces can continue
+doing that work. An embedded browser previews local HTML, web pages and media
+in one right-dock panel (spec 009); it is a preview, not automation. Optional integrations may later produce Markdown
 artifacts or attention events.
 
 Tracking what to do next is a possible future need, if it is done at all
