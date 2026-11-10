@@ -328,6 +328,114 @@ than promise every remote feature at once. Representative failure checks include
 UI crash, network loss, full output queues, expired checkpoints, concurrent file
 edits, missed watchers, incompatible daemon versions and container shutdown.
 
+## Remote terminals in Orca and Zed (2026-11-09)
+
+Code-level reading, prompted by the owner's question of whether to fork Orca
+([comparison](comparison.md#fork-or-plugin-instead-of-scryne-2026-11-09)). The
+owner intends `scryned` to combine their own ideas above with whatever from Zed
+and Orca fits. Sources: Orca v1.4.214 at commit `9d0110a9` and Zed's `remote`
+and `remote_server` crates at commit `f0d896f`, both read on 2026-11-09 and
+not run. Paths are relative to each repository. Zed's crates are GPL: take
+behavior only. Orca is MIT: code reuse needs its notice.
+
+### Zed: a remote server, with terminals that stay client-side
+
+- **Install:** a versioned binary, `zed-remote-server-<channel>-<version>`, in
+  a per-user remote directory. The host downloads it from a URL by default;
+  uploading over SFTP/SCP is a fallback or an option. Versions sit side by
+  side, so a mismatch picks another binary instead of overwriting one
+  (`crates/remote/src/transport/ssh.rs`, `ensure_server_binary`).
+- **SSH:** system OpenSSH with a ControlMaster. Zed reuses the user's existing
+  ControlMaster when `ssh -G` shows one is alive. Configured `port_forwards`
+  ride on the connection as `-L`.
+- **Lifetime:** the server writes a pid file and listens on three Unix sockets
+  (stdin, stdout, stderr) in a per-connection state directory. A `proxy`
+  subcommand, run over SSH, bridges its own stdio to those sockets. That is
+  the same shape as `scryned connect --stdio`. With `--reconnect` the proxy
+  joins the running server; a fresh connect **kills** any existing server for
+  that identifier. With no connection for 10 minutes, the server exits
+  (`crates/remote_server/src/server.rs`).
+- **Protocol:** protobuf envelopes, each with a 4-byte little-endian length
+  prefix (`crates/remote/src/protocol.rs`).
+- **Terminals:** a remote project's terminal is a local process running
+  `ssh -t host exec env … <shell>` through the ControlMaster
+  (`build_command_posix`). The emulator is local, and the shell ends when SSH
+  drops. Zed does not provide the detached terminal lifetime Scryne wants.
+
+### Orca: a PTY daemon locally and on each host
+
+| Topic | What Orca does | Source |
+| --- | --- | --- |
+| Starting the local daemon | Forked detached as plain Node. On Linux, wrapped in `systemd-run --user --scope … --collect` when running under the user manager or with linger enabled; otherwise it warns to run `loginctl enable-linger`. Each terminal gets its own scope. On macOS, a signed launchd helper | `src/main/daemon/launch/daemon-launched-child-spawn.ts`, `src/main/daemon/process-scopes/`, `src/main/daemon/executable-host/macos/` |
+| Finding the daemon | Fixed paths, not an endpoint file: `daemon-v<protocol>.sock`, with `.token` and `.pid` beside it under the app's data directory. If the path is too long, it moves to a private, owner-checked `/tmp` directory. The hello must carry the token. The socket is bound under a temporary name and then linked into place; an existing one is replaced only after proving the old daemon dead | `src/main/daemon/launch/daemon-spawner.ts`, `src/main/daemon/endpoint/publication/` |
+| Upgrades | The protocol version (55) is in the socket name. Old daemons keep running and the app attaches to them through legacy adapters; new terminals go to the current daemon. A stale build at the same version is replaced only when it has no live sessions | `src/main/daemon/providers/routing/daemon-legacy-adapters.ts`, `src/main/daemon/launch/daemon-bundle-staleness.ts` |
+| Stopping | `shutdown` and `shutdownIfIdle` requests. It exits by itself only when it has no sessions, no clients and no work in flight, and only during a two-minute window after launch or after retirement was requested | `src/main/daemon/server/daemon-server-lifecycle.ts` |
+| Wire protocol | Two Unix sockets per client. **Control** carries newline-delimited JSON requests and replies matched by ID; writes and pause/resume are notifications. **Stream** carries binary frames `[kind u8][len u32]`; a data frame holds JSON metadata (session ID, sequence number) followed by the raw output | `src/main/daemon/protocol/`, `src/main/daemon/transport/framing/daemon-stream-binary-framing.ts` |
+| What a session retains | A live `@xterm/headless` emulator per session, not a raw byte ring. Live scrollback is 1,000 rows by default (100–5,000). For cold restore it also keeps `checkpoint.json` plus an incremental `output.log` (up to 5 MB) on disk | `src/main/daemon/emulation/headless-emulator.ts`, `src/main/daemon/sessions/`, `src/main/daemon/history/` |
+| Reattach | The snapshot is taken and the client attached in the same synchronous step, so no output falls between them. The snapshot holds the screen and scrollback as ANSI (the normal buffer kept apart while the alternate screen is active), mode sequences, a frame-restore sequence for full-screen TUIs (alternate screen, SGR, cursor, key and mouse modes), cwd and title, and the output byte counter. Stream frames carry sequence numbers so a duplicate tail is dropped | `src/main/daemon/terminal-host/terminal-host-session-create.ts`, `src/main/daemon/protocol/terminal-snapshot.ts`, `src/main/daemon/emulation/terminal-frame-restore-sequences.ts` |
+| Input and size | The newest attach takes the session at the daemon. Above it, size goes to the client that last typed deliberately; a reconnecting client stays passive. Input has no sequence numbers; a write whose delivery is uncertain is reported as uncertain and never replayed | `src/main/daemon/sessions/session-input-path.ts`, `src/main/runtime/multi-client-terminal.integration.test.ts`, `src/main/daemon/providers/adapter/daemon-pty-session-input.ts` |
+| Backpressure | High and low water marks: 4 MB / 1 MB per socket, 64 KB / 32 KB per session. If a client stalls for 60 s, the daemon stops waiting and drops all but the tail; the emulator stays complete, so the next snapshot fills the gap. A client's pause expires after 5 s, so a lost resume cannot freeze a shell. Background sessions are trimmed to a 512 KB tail within a 2 MB total | `src/main/daemon/transport/stream/`, `src/main/daemon/sessions/session-producer-pause.ts` |
+| SSH hosts | A full headless server, `orcad`, installed in an immutable versioned directory under `~/.orca-remote/` with a shared runtime store, uploaded over SFTP. It is launched with `nohup`/`setsid`. The desktop reaches it by WebSocket through `ssh -L`, falling back to a stdio bridge over `ssh` when forwarding is refused. Remote terminals live until they exit, and `orcad` will not idle-exit while any are live. The older relay used leases with a grace period from 60 s to 7 days (0 meant unlimited) | `src/main/managed-server/install/`, `src/main/orcad/orcad-managed-idle-exit.ts`, `src/main/persistence/leasing-ssh-ptys/` |
+| SSH transport | The `ssh2` library by default. System OpenSSH is used for ProxyCommand/ProxyJump and security keys, with `ControlMaster=auto`, a private ControlPath and `ControlPersist=300`. Reconnect backs off over 1, 2, 5, 5, 10, 10, 10, 30, 30 seconds, and the ladder resets after a minute connected | `src/main/ssh/system-transport/`, `src/main/ssh/connection/reconnect/ssh-reconnect-ladder.ts` |
+| Ports | Reads `/proc/net/tcp` and `tcp6`, then maps socket inodes to PIDs through `/proc/<pid>/fd`. On SSH, the host's `orcad` runs the same scan. Dev-server URLs are also parsed from terminal output. Forwards are `ssh -N -L` processes (or `ssh2` channels), saved per target and restored on connect with backoff | `src/main/ports/`, `src/main/ssh/port-forwarding/`, `src/main/ipc/ssh/ssh-managed-port-forward-restore.ts` |
+| Agent hooks | The terminal's environment names an endpoint **file**. Every hook run re-reads it, so a restarted Orca is found after the file is rewritten. While Orca is down, hooks write to a spool that is replayed at startup (up to 1,024 files or 7 days). Over SSH, hooks post to the host's `orcad`, which forwards status only. In-band terminal status (OSC 7501) is the fallback | `src/shared/agent-hook-listener/transport/agent-hook-endpoint-file.ts`, `src/main/agent-hooks/` |
+
+Orca has no Docker transport. Its Cloud VM recipes start a container or VM that
+runs `orcad` or exposes SSH.
+
+### Candidate combination for `scryned`
+
+Proposals for the future spec, not decisions. The owner's own model above stays
+the frame: emacsclient-style detach, one daemon per environment, local editing
+of remote files, and an explicit stop that lists the sessions it will end.
+
+1. **Transport, from Zed:** a `connect --stdio` proxy bridging to a daemon that
+   already exists. Versioned binaries side by side under a per-user directory.
+   Reuse the user's own OpenSSH and ControlMaster rather than an SSH library,
+   which also covers Kerberos, security keys and jump hosts. The same proxy
+   works through `docker exec -i` and `podman exec -i`. Do not copy Zed's habit
+   of killing the server on a fresh connect, or its idle timeout while sessions
+   live.
+2. **Lifetime, from Orca:** no idle exit while any session lives. On Linux, a
+   `systemd-run --user --scope` per daemon (and per terminal) so closing the UI
+   or the SSH session does not take the processes with it; warn when linger is
+   off. On macOS, launchd. Inside a container, the container's lifetime is the
+   limit.
+3. **Upgrades, from Orca:** the protocol version in the socket name. An old
+   daemon keeps serving its sessions until they end, and new sessions start on
+   the new daemon. This is how "a mismatch must not trigger a silent daemon
+   restart" can work without a protocol that never changes.
+4. **Reattach, from Orca:** answers the open wire-format question above. Keep a
+   headless Alacritty model per session; on attach, send an ANSI restoration
+   encoding (normal-screen scrollback, the alternate screen, modes, cursor)
+   with the output sequence number, taken in the same step as the attach,
+   then sequenced raw output. `alacritty_terminal` has no serializer like
+   xterm's SerializeAddon, so Scryne needs one from the grid. Write that and
+   test it against full-screen TUIs first: it decides whether the plan works.
+5. **Two channels:** a control channel and a stream channel, as Orca does,
+   satisfy "control and input before bulk output" without a scheduler inside
+   one stream. Media and file transfer can get a third channel later.
+6. **Backpressure, from Orca:** water marks per connection and per session.
+   After a long stall, drop all but the tail and let the next checkpoint heal
+   the gap, so a slow UI never blocks an agent. Pauses expire.
+7. **Input, from Orca:** never replay a write whose delivery is uncertain;
+   report it. The client that last typed owns the size. This matches the
+   one-controlling-UI rule above.
+8. **Hooks, from Orca:** the endpoint file (already idea 1 in the
+   [comparison](comparison.md#ideas-to-take-to-the-plan)) plus a spool for
+   events raised while no daemon or UI is listening. Remote and container
+   hooks post to that environment's own `scryned`, so they never need to
+   reach the UI machine.
+9. **Tunnels and ports, from Orca:** a scan of listening ports (`/proc/net/tcp`
+   with inode-to-PID mapping) in each daemon, dev-server URLs taken from
+   terminal output, and saved forwards restored with the reconnect backoff.
+   A forward or a tunnel terminal that stops feeds attention, which Orca does
+   not do. This covers the design's open question about keeping a tunnel
+   quiet in the Inbox and remote dev-server URLs in previews.
+10. **Do not adopt:** Orca's WebSocket server with its own encryption (SSH
+    and Unix socket permissions are enough here), its multi-client and mobile
+    runtime, and Zed's client-side remote terminals.
+
 ## Reference research and licensing direction
 
 These are official documentation/manifest observations checked November 8,
@@ -338,7 +446,7 @@ These are official documentation/manifest observations checked November 8,
 | [Zed remote development](https://zed.dev/docs/remote-development) | UI, highlighting and unsaved state are local; source, terminals and tools are remote over SSH; the server is installed during connection | Local interaction over remote operations, environment identity, server distribution; the page does not establish Scryne's requested indefinite detached lifetime |
 | [Zed dev containers](https://zed.dev/docs/dev-containers) | Docker/Podman environments run project tools; devcontainer configuration can build/start an environment | Transport/environment boundary; attach to existing devbox before importing container management |
 | [Orca session restore](https://www.onorca.dev/docs/model/session-restore) | A daemon owns PTYs; UI quit/crash can reconnect to live agents and output; host/daemon failure ends live processes | Explicit distinction between live reattach and persisted restoration |
-| [Orca SSH worktrees](https://www.onorca.dev/docs/ssh) and [remote servers](https://www.onorca.dev/docs/remote-servers) | Remote-host and server workflows are documented | Investigate reconnect, host identification, file transfer and version negotiation before selecting protocol details; do not import its worktree-first product workflow |
+| [Orca SSH worktrees](https://www.onorca.dev/docs/ssh) and [remote servers](https://www.onorca.dev/docs/remote-servers) | Remote-host and server workflows are documented | Reconnect, versioning, reattach and ports were read in code on 2026-11-09; see [Remote terminals in Orca and Zed](#remote-terminals-in-orca-and-zed-2026-11-09). Do not import its worktree-first product workflow |
 
 MIT remains the working license target. The owner prioritizes a useful,
 low-friction ADE and eventual sharing over commercial distribution, and is
