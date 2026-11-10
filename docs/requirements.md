@@ -35,6 +35,41 @@ clipboard, navigation, and attention split between applications. cmux is an
 important interaction reference, but its macOS focus does not meet the need to
 use the same project on Ubuntu at home.
 
+## Core ideas
+
+The owner's statement of what makes Scryne worth building, 2026-11-10. No
+existing tool combines them. Several are structural, so a plugin for another
+tool cannot add them; the comparison is in
+[daemon architecture](daemon-architecture.md#vscodium-its-remote-extension-host-and-paseo-2026-11-10)
+and [comparison](comparison.md#fork-or-plugin-instead-of-scryne-2026-11-09).
+
+- **An ADE.** A near-IDE experience, focused on many projects and agents across
+  several machines.
+- **Every file, every mode.** Where appropriate: view, edit, Git diff, WYSIWYG
+  and open with an external application. Not every binary needs a viewer; a
+  Blender file opens in Blender.
+- **UI and daemon are separate.** Work keeps running while the UI is closed or
+  disconnected.
+- **The UI fits how you work.** It is customizable, with sensible defaults.
+- **Local, SSH and containers feel the same.** A phone client may come later.
+- **Projects are loose collections.** A project holds zero or more folders,
+  terminals and agents. Worktrees can be spun off so similar work proceeds at
+  the same time.
+- **Frictionless.** Open the app and start a project quickly; add other things
+  as you go.
+- **Light scanning.** Never bring the machine to its knees, as VS Code did when
+  working through WSL.
+- **Attention management.** Show what needs attention, with one inbox for
+  everything.
+- **Focus mode.** Switch to a project and see just what it needs, without
+  hunting through every tab and panel.
+- **All dev work in one place.** This eventually needs good Git tools and a
+  browser.
+
+Agents start as their own CLIs in terminals, so the terminal is essential.
+Structured integration such as ACP may come later, alongside terminals rather
+than replacing them.
+
 ## Work, artifacts, repositories, and sessions
 
 Work may be research, design, implementation, or review. It need not have a
@@ -116,6 +151,25 @@ behaviors include collapsing to reclaim space, restoring the previous layout,
 and potentially a temporary slide-out reveal. Configuration files should be
 able to describe named areas and default panel destinations. A graphical settings
 editor is not required initially.
+
+Defaults come first and choices come later (owner, 2026-11-10). Each panel type
+has a default area, so nothing has to be chosen before work starts:
+
+| Panel type | Default area |
+| --- | --- |
+| Projects, Inbox | Left |
+| Agents, files | Middle |
+| Terminals | Bottom |
+| Browser | Right |
+
+Dragging a panel elsewhere is always allowed, and the default area can be
+changed in configuration. Asking a new user to place everything would break
+the frictionless start.
+
+Splitting is not limited to the edges. A tab can hold its own split layout, for
+example a grid of the terminals running port forwards. Day to day, the
+arrangement will likely stay close to VS Code's. The flexibility is for
+arranging things differently when a task calls for it.
 
 Too many tabs must not make work disappear. Proposed navigation includes:
 

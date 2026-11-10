@@ -25,6 +25,14 @@ previews, and accept XWayland on Linux if needed. Isolate the durable workspace
 backend so a future Electron or other UI remains possible without rewriting
 process management.
 
+Owner direction, 2026-11-10: the goal is a UI without compromises (every file
+type with suitable edit, view, diff and WYSIWYG editors, a full browser, and
+free arrangement of everything). The owner is not committed to a language or
+framework for either the UI or the daemon. The split matters mainly for remote
+work and for keeping work alive while the UI is down; being able to replace the
+UI is a secondary benefit. See [VSCodium, REH and Paseo](#vscodium-its-remote-extension-host-and-paseo-2026-11-10)
+for what that goal means for the choice of UI.
+
 The horizontal artifact is undiagnosed and might depend on the owner's Linux
 graphics setup. It is not proof of GPUI's general unsuitability, an AMD hardware
 failure, or excessive agent output. The existing terminal already coalesces
@@ -574,6 +582,14 @@ of remote files, and an explicit stop that lists the sessions it will end.
     and Unix socket permissions are enough here), its multi-client and mobile
     runtime, and Zed's client-side remote terminals.
 
+Additions from the 2026-11-10 reading, detailed in [VSCodium, REH and
+Paseo](#vscodium-its-remote-extension-host-and-paseo-2026-11-10):
+
+- A terminal holder process separate from the rest of `scryned` (from Paseo),
+  with a frozen envelope and a drain rule for upgrades.
+- Acknowledge and resend for protocol messages (from REH), with a queue cap.
+- A lifetime count in which every live terminal holds the daemon open.
+
 ### Emulator for the daemon
 
 The daemon's terminal model need not be the UI's. The UI can keep
@@ -610,6 +626,166 @@ snapshot, and replay that into a fresh `alacritty_terminal` as the UI would.
 Compare the grid, cursor and modes with the raw output fed straight into
 `alacritty_terminal`, and check scrollback separately.
 
+## VSCodium, its Remote Extension Host and Paseo (2026-11-10)
+
+Prompted by the owner's question of whether VSCodium and its Remote Extension
+Host (REH, the `vscode-server` that remote windows connect to) belong beside
+Zed and Orca as references for `scryned` and for a possible Electron UI. The
+owner also suggested [Paseo](https://github.com/getpaseo/paseo), found while
+looking for VSCodium-based ADE work. Sources were read on 2026-11-10, not built
+or run:
+
+- VS Code at commit `2bc64758` (main, 2026-11-10).
+- VSCodium at `ca7f7b4`. It builds VS Code 1.143.1 (`e6468682`), so features
+  that landed later on VS Code's main branch may not be in VSCodium yet.
+- [Open Remote - SSH](https://github.com/jeanp413/open-remote-ssh) at
+  `1e88324` (v0.5.1), the open-source SSH extension VSCodium recommends.
+- Paseo at `f684804`.
+
+Paths are relative to each repository.
+
+### The UI goal
+
+Owner, 2026-11-10, asking for a "no-compromise UI":
+
+- Every file the owner meets opens with whichever of edit, view, diff and
+  WYSIWYG editors suit it. That covers code, Markdown, HTML, images, audio,
+  video, PDF and more.
+- A full browser for viewing files and pages.
+- Anything can sit in the left, middle, right or bottom area, tabbed or split.
+- Good code editing, terminals, agents and Git.
+
+This sharpens the [layout requirement](requirements.md#flexible-layout-and-navigation)
+that any panel type can occupy any group. It also extends spec 009's previews
+from one right-dock browser to viewers that can sit anywhere.
+
+### The Remote Extension Host
+
+VS Code's remote server runs the extension host, file system, search, terminals
+and port tunnels on the remote machine. The workbench and rendering stay on the
+client.
+
+| Topic | What VS Code and VSCodium do | Source |
+| --- | --- | --- |
+| Process and transport | `server-main.ts` listens on `--socket-path` or a TCP port, behind a connection token. The client connects by WebSocket. Management, extension host and tunnel connections share one handshake that carries the client's commit | `src/server-main.ts`, `src/vs/server/node/remoteExtensionHostAgentServer.ts`, `serverServices.ts` |
+| Framing | `PersistentProtocol`: a 13-byte header `[type u8][id u32][ack u32][len u32]`. Unacknowledged messages are resent on reconnect, and a gap in IDs triggers a replay request. It also has keepalive, pause and resume. The resend queue has no size cap | `src/vs/base/parts/ipc/common/ipc.net.ts` |
+| Reconnect | The client retries after 0, 5, 5, 10, 10, 10, 10, 10 and 30 s, then keeps retrying until the grace time ends. The grace time is 3 h (`--reconnection-grace-time`). When a new client connects, every disconnected one drops to a 5-minute grace. After the grace time, the extension host is killed | `ipc.net.ts:304-308`, `src/vs/platform/remote/common/remoteAgentConnection.ts`, `extensionHostConnection.ts` |
+| Server lifetime | Self-exit is off by default. With `--enable-remote-auto-shutdown`, the server exits 5 minutes after its last extension host or agent host goes away. **Terminals do not count.** Open Remote - SSH sets that flag and starts the server with a plain `&`, without `setsid`, `nohup` or a systemd scope | `src/vs/server/node/serverLifetimeService.ts`, open-remote-ssh `src/scripts/server-setup.sh:255` |
+| Terminals | A ptyHost child process holds the PTYs. A detached remote terminal is killed when the grace time ends; local Electron terminals get 60 s. On reattach, a headless xterm with SerializeAddon replays **100 lines** by default (`persistentSessionScrollback`). "Revive" after a restart is a new shell with the old text painted in, not the same process | `src/vs/platform/terminal/node/ptyService.ts`, `terminal.ts:888-925`, `terminalPlatformConfiguration.ts:401-405` |
+| Flow control | The PTY pauses when more than 100,000 characters are unacknowledged and resumes below 5,000. Only a client sends acknowledgments, so an unwatched agent that writes a lot of output stalls until someone attaches. That is inferred from the code paths, not observed | `src/vs/platform/terminal/node/terminalProcess.ts:333-339,610-626` |
+| Several clients | No ownership rules: the last resize wins. A second window usually cannot attach a live terminal, because the process list returns only orphans | `ptyService.ts` |
+| Versions | The server refuses a client with a different commit. Servers sit side by side under `~/.vscodium-server/bin/<commit>/`, with pid, token and log files beside them. Open Remote downloads VSCodium's `vscodium-reh-<os>-<arch>` tarball, which bundles Node, from GitHub releases | `remoteExtensionHostAgentServer.ts:351-357`, open-remote-ssh `src/serverSetup.ts:118`, vscodium `build/linux/package_reh.sh` |
+| Ports | The remote extension host scans `/proc/net/tcp` and maps sockets to processes, the same way Orca does. It can also scan terminal output for localhost URLs. Forwards travel as tunnel connections over the same server connection | `src/vs/workbench/api/node/extHostTunnelService.ts`, `contrib/remote/browser/urlFinder.ts` |
+| Containers | VSCodium's documentation lists Microsoft's Remote - SSH, Containers and WSL extensions as limited to Microsoft builds by their license, and names only Open Remote - SSH and WSL as alternatives. There is no open-source container attach | vscodium `docs/extensions-compatibility.md` |
+
+**REH does not meet Scryne's main need.** Terminals end when the grace time
+expires, when auto-shutdown fires or when the server exits. The process that
+starts the server does not detach it from the SSH session. An unwatched agent
+stalls after about 100 KB of output. VS Code is designed so a window recovers
+from a dropped connection, not so a terminal outlives the window indefinitely.
+`scryned` is needed whatever UI is chosen.
+
+What `scryned` can take from REH:
+
+- **Acknowledge and resend protocol messages.** Sequence IDs with a cumulative
+  acknowledgment, resending on reconnect and a replay request on a gap. This
+  covers control messages lost in a short network drop. Add the queue cap that
+  VS Code lacks, and still never resend terminal **input** whose delivery is
+  uncertain (candidate item 7).
+- **A lifetime count for idle exit.** Each consumer takes a disposable token
+  from the lifetime service. In `scryned`, every live terminal and agent would
+  hold one, which is exactly what VS Code omits.
+- **The install layout** under a per-user directory, keyed by version, with pid,
+  token (mode 0600) and log files. This confirms candidate item 1.
+
+### Paseo
+
+Paseo is an Apache-2.0 ADE. A Node daemon owns agents and terminals. The
+clients are a React Native (Expo) app that also serves as the web UI and runs
+inside an Electron desktop wrapper, plus a CLI.
+
+| Topic | What Paseo does | Source |
+| --- | --- | --- |
+| Agents | Driven through provider SDKs and servers (the Claude Agent SDK, Codex's app server, ACP) into Paseo's own timeline UI, not run as CLIs in terminals. Orchestration, schedules and agent-to-agent tools are built in | `docs/architecture.md` |
+| Terminal worker | PTYs live in a **separate worker process**, not in the daemon. A launcher spawns it detached and exits, so the worker leaves the daemon's process tree. Losing the daemon means "no controller", not exit. Daemon restarts, crashes and upgrades keep terminals running. Rebooting the machine ends them | `docs/terminal-worker.md`, `packages/server/src/terminal/terminal-worker-process.ts` |
+| Worker upgrades | Only an envelope stays fixed across versions: a 4-byte length prefix with `v8.serialize` frames, plus hello, list and shutdown messages. A new daemon adopts a worker at its own protocol version. It drains a worker one version older (the worker keeps its terminals and takes no new ones), and closes workers two or more versions older. At most two workers run | `docs/terminal-worker.md` |
+| Runs from its own copy | Before launch, the daemon copies the worker bundle, shell integration and `node-pty` into `$PASEO_HOME/terminal-worker/<version>-<hash>/`. A package update therefore cannot remove files a running worker needs | `docs/terminal-worker.md` |
+| Replay | A headless xterm keeps 10,000 history rows. Replay uses SerializeAddon plus state the addon misses: cursor style and visibility, SGR mouse encoding, and kitty and other input modes. It is sent in 64 KiB chunks and deduplicated against live output by revision | `docs/terminal-worker.md` |
+| Backpressure | Each viewer holds at most 4 MiB during capture. If the worker socket backs up past 4 MiB, the stalled controller is disconnected; it reconnects and replays | `docs/terminal-worker.md` |
+| Remote | Desktop and CLI tunnel to a daemon that is already running at `127.0.0.1:6767` on the host, through the user's OpenSSH. Paseo does not install or start it. Mobile clients use an end-to-end encrypted relay or Tailscale. A Docker image runs the daemon with a published port and a password | `public-docs/connectivity.md`, `docs/docker.md` |
+| Browser | The desktop app enables Electron's `<webview>` tag, as Orca does. Agent browser tools are opt-in | `packages/desktop/src/main.ts:709`, `public-docs/browser.md` |
+
+What `scryned` can take from Paseo:
+
+- **Split the terminal holder from the daemon.** A small process owns PTYs and
+  emulators and is detached from the daemon's process tree. The rest of
+  `scryned` (files, Git, watches, client connections) can then restart or
+  upgrade freely. With this, upgrades only need the drain rule for the holder,
+  which improves on candidate item 3: Orca keeps whole old daemons running. It
+  also lets the holder be written in a different language from the daemon if
+  the emulator test (candidate item 4) favors xterm.
+- **A frozen envelope plus a drain rule** for the holder's protocol, and
+  launching the holder from its own versioned copy.
+- **Paseo's list of modes SerializeAddon misses**, as a checklist for the
+  emulator test whichever crate is chosen.
+
+Not adopted: SDK-driven agents in Paseo's own timeline (Scryne keeps agent CLIs
+in terminals with their own authentication and policy), orchestration and
+schedules (Scryne is not a harness), and the mobile relay. A password-protected
+TCP port is also out, since SSH and Unix socket permissions already cover access.
+
+### The VS Code workbench as a UI
+
+| Requirement | VSCodium/code-oss | Source | Extension or fork |
+| --- | --- | --- | --- |
+| Free arrangement | Editors live only in editor groups: a grid, floating windows and modal windows. Views (Explorer, source control, chat, the panel terminal) live only in the primary sidebar, the panel or the secondary sidebar. Views can move between those areas, and the panel can sit left, right, top or bottom. An editor cannot go in a sidebar, a general view cannot become an editor tab, and one group cannot mix the two. An internal `ViewEditorPane` exists, but only the Agents window uses it | `src/vs/workbench/common/views.ts`, `browser/parts/editor/viewEditorRegistry.ts`, `auxiliaryEditorPart.ts` | **Fork** to remove the split |
+| Terminals | A terminal can be a panel view or an editor, and can move into a new window | `src/vs/platform/terminal/common/terminal.ts:736` | Built in |
+| Editors per file type | Custom editors with `default` or `option` priority ("Reopen Editor With…"), and user overrides through `workbench.editorAssociations` | `contrib/customEditor/common/extensionPoint.ts` | Extension |
+| Diff for custom editors | By default a diff shows two custom editors side by side. Inline and coordinated diffs need the **proposed** `customEditorDiffs` API | `src/vscode-dts/vscode.proposed.customEditorDiffs.d.ts` | Extension, with proposed API enabled |
+| Media | Built into the core now. Images are previewed natively; mp4/webm video and mp3/wav/ogg audio play in a webview. Each has a side-by-side diff | `contrib/mediaPreview/` | Built in |
+| PDF and WYSIWYG Markdown | Neither is built in. Markdown has a read-only preview | — | Extension (pdf.js, a rich editor as a custom text editor) |
+| Webviews | Sandboxed iframes. Each is created once and absolutely positioned over a placeholder (`overlayWebview.ts`), so moving it between groups does not reload it: the same pattern Orca uses. Resources come only from declared roots, and range requests are supported | `contrib/webview/browser/overlayWebview.ts`, `resourceLoading.ts` | Extension |
+| Browser | A new native browser editor built on Electron `WebContentsView`. It paints a screenshot while hidden and **pauses** when menus, quick input or notifications overlap it, which is the same layering problem GPUI has. It includes DevTools Protocol, emulation and agent tools. It can only sit in the editor area | `src/vs/platform/browserView/electron-main/browserView.ts`, `contrib/browserView/electron-browser/webContentsViewHost.ts`, `overlayManager.ts` | Fork to move it |
+| Git | The built-in extension scans for repositories with settings such as `git.repositoryScanMaxDepth` and `git.autoRepositoryDetection`. It works only on `file:` URIs (or through REH), so it cannot see files served over a custom `scryned` scheme | `extensions/git/src/model.ts:548,1126` | Extension |
+| Agents | Chat, agent sessions and an agent host are built in. VSCodium removes the bundled Copilot parts | `contrib/chat/`, vscodium `patches/52-ext-copilot-remove-it.json` | Extension or provider |
+
+The owner already found VS Code's [layout and navigation](requirements.md) the
+main mismatch. That mismatch is the editor/view split, and it lives in the
+workbench core, which ships monthly. A VSCodium extension could still be a
+`scryned` client cheaply: VS Code's `Pseudoterminal` API can show terminals
+the daemon holds, and a file system provider can serve its files. Language
+servers and the Git extension would not follow files onto a custom scheme,
+though, and the layout would stay as it is.
+
+### What this means for the UI
+
+| Route | Free arrangement | File types and browser | Cost |
+| --- | --- | --- | --- |
+| VSCodium with Scryne extensions, REH for editing | No: the editor/view split stays | Custom editors cover most types. PDF and WYSIWYG Markdown come from extensions. The browser is limited to the editor area | Low to start; still needs `scryned` for persistent terminals and containers |
+| Fork of the VSCodium workbench | Possible | As above | Highest: invasive patches against a monthly upstream |
+| Own Electron UI over `scryned` | Yes, by design. The [FlexLayout trial](../prototypes/flexlayout-trial/docs/results.md) moved a dirty Monaco document between layouts without remounting it | Web components: Monaco, xterm.js, pdf.js, Chromium media and a rich Markdown editor. Browser through `<webview>` (Orca, Paseo) or VS Code's placeholder-and-pause `WebContentsView` | Build the shell. Memory and idle CPU are higher, as measured in the [GPUI trial](../prototypes/gpui-trial/docs/results.md) |
+| GPUI, as today | Yes for native panels | Every web, PDF or media view is a native overlay that cannot be clipped or covered; WYSIWYG must be built | Lowest resource use; most viewer work |
+
+Proposal, not a decision: the no-compromise goal points to a web-technology
+UI. Of those routes, an own Electron UI over `scryned` fits best, because
+VSCodium cannot meet the layout goal without a deep fork. Reuse MIT parts of
+code-oss where they help: Monaco, the overlay-webview pattern, the media
+previews and terminal shell integration. Whichever UI is chosen, `scryned` comes
+first, since REH cannot provide what it does. Step 1 of the [migration
+order](#existing-seams-and-migration-order), one local terminal surviving
+closing the UI, does not depend on the UI decision. A UI trial can then be
+timeboxed against a real daemon: one Electron window attached to a `scryned`
+terminal, with a browser, a PDF and a Markdown editor moved freely between
+areas.
+
+**Daemon language.** The owner is open on this too. Keep Rust for `scryned`:
+one static binary per architecture can be copied into an SSH host or a
+container. REH tarballs ship Node, Paseo needs npm plus native `node-pty`
+builds, and Orca uploads a runtime. TypeScript's main advantage is
+`@xterm/headless` with SerializeAddon, which VS Code, Orca and Paseo all use.
+The terminal-holder split above keeps that open: if the emulator test favors
+xterm, only the holder needs to run on Node.
+
 ## Reference research and licensing direction
 
 These are official documentation/manifest observations checked November 8,
@@ -621,6 +797,8 @@ These are official documentation/manifest observations checked November 8,
 | [Zed dev containers](https://zed.dev/docs/dev-containers) | Docker/Podman environments run project tools; devcontainer configuration can build/start an environment | Transport/environment boundary; attach to existing devbox before importing container management |
 | [Orca session restore](https://www.onorca.dev/docs/model/session-restore) | A daemon owns PTYs; UI quit/crash can reconnect to live agents and output; host/daemon failure ends live processes | Explicit distinction between live reattach and persisted restoration |
 | [Orca SSH worktrees](https://www.onorca.dev/docs/ssh) and [remote servers](https://www.onorca.dev/docs/remote-servers) | Remote-host and server workflows are documented | Reconnect, versioning, reattach and ports were read in code on 2026-11-09; see [Remote terminals in Orca and Zed](#remote-terminals-in-orca-and-zed-2026-11-09). Do not import its worktree-first product workflow |
+| [VSCodium](https://github.com/VSCodium/vscodium) and its Remote Extension Host | Read in code on 2026-11-10. The remote server keeps a window recoverable through drops, but kills detached terminals after a grace time | Protocol acknowledgment and resend, a lifetime count, a versioned install layout; see [VSCodium, REH and Paseo](#vscodium-its-remote-extension-host-and-paseo-2026-11-10) |
+| [Paseo](https://github.com/getpaseo/paseo) | Read in code on 2026-11-10. A Node daemon, with terminals in a separate worker that outlives daemon restarts and upgrades | A terminal holder separate from the daemon, and a drain rule for upgrading it |
 
 MIT remains the working license target. The owner prioritizes a useful,
 low-friction ADE and eventual sharing over commercial distribution, and is
@@ -639,6 +817,13 @@ Orca's repository LICENSE is MIT and requires preserving its notice when code
 is reused. Check the specific files and their dependencies as well; a repository
 license does not erase third-party obligations. This document imports no source
 code from either application. [Orca license](https://github.com/stablyai/orca/blob/main/LICENSE)
+
+Code-oss (VS Code's source), VSCodium and Open Remote - SSH are MIT. Microsoft's
+marketplace and its Remote - SSH, Containers and WSL extensions are licensed
+only for Microsoft's own builds, so a VSCodium-based route uses Open VSX and
+the open-source remote extensions (VSCodium `docs/extensions.md`). Paseo is
+Apache-2.0, which is compatible with MIT but requires keeping its license and
+NOTICE with any reused code. No code from these projects is imported.
 
 ## Upstream maintenance and narrow patches
 
