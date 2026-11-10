@@ -292,6 +292,143 @@ revision, selection, schema, extracted text, media metadata/time ranges or a
 browser URL/screenshot. Derived data is labeled. Browser automation is not
 provided merely by embedding a webview.
 
+### Serving previews from a daemon (2026-11-09)
+
+Proposal from the owner's question of whether the daemon would run a web
+server pushing pages to the UI. It would not. Webviews are native views in the
+UI's window, so they live in the UI process, and the page pulls what it needs.
+
+- **Keep the UI's loopback server.** Spec 009 already serves local pages from
+  a loopback HTTP server in the UI, with a per-run token, an access root and
+  Range requests (`app/src/panels/browser/local.rs`, `stream.rs`). For a
+  remote project the same server answers each request by asking the owning
+  `scryned` for the file. That is a file read by workspace ID and path, with an
+  optional byte range, on the bulk channel so terminal input keeps priority.
+  Cache by workspace, path and revision; Reload asks again.
+- **Why not an HTTP server in the daemon.** It would need a port forward per
+  daemon (awkward through `docker exec` bridges) and a second copy of the
+  access rules. Fetching through the protocol reuses the existing origin,
+  token and access-root checks. The daemon still enforces the project root
+  itself rather than trusting the UI's path.
+- **Media.** Range reads give seeking without copying a whole file. Bounded
+  prefetch and cancellation come with the bulk channel.
+- **Dev servers are different.** A remote `npm run dev` page uses WebSockets
+  for hot reload, so file reads are not enough. It needs a TCP tunnel: the
+  daemon connects to `localhost:<port>` in its own environment and carries
+  the stream over the protocol, like `ssh -L` but also working inside a
+  container. This joins the port-detection idea taken from Orca (item 9 of
+  the [candidate combination](#candidate-combination-for-scryned)). The browser then loads `http://127.0.0.1:<local port>` on the UI
+  machine.
+- **Markdown, images and Mermaid** keep rendering in the UI from bytes fetched
+  through the same file service, as linked resources above.
+
+### Design mode
+
+Orca's Design Mode lets the user click an element in its browser and send the
+element's HTML, styles and selector to an agent. Scryne can do this without the
+daemon, since the webview is in the UI:
+
+1. An explicit toggle injects a picker script that highlights the element
+   under the pointer.
+2. A click collects the element's outer HTML, computed styles, a selector and
+   the page URL.
+3. Scryne copies that to the clipboard or pastes it into a chosen agent
+   terminal. For a remote agent, that is ordinary terminal input over the
+   protocol.
+
+The browser already runs scripts and reads results back
+(`evaluate_script_with_callback` in `app/src/panels/browser/native.rs`), and
+wry also offers a message handler from the page. Spec 009 R3.5 gives pages no
+privileged bridge; design mode is a narrow exception: active only while toggled
+on, one message type, a checked payload, no commands. Element screenshots
+depend on engine support not yet checked; start with HTML, styles and selector.
+
+### More than one browser or media view
+
+Spec 009 has one Browser Preview in the right dock (owner's Q1 decision,
+accepted "for now"), and the code assumes it: one active page in `native.rs`,
+one parked page reused on Linux, and a loopback server that serves only what
+that browser shows. None is a hard limit; wry can host several webviews. The
+constraint is that a native webview sits on top of GPUI, so it cannot be
+partly covered, clipped by a dragged tab or layered under a menu.
+
+Owner direction (2026-11-09): prefer **browser tabs inside the right-dock
+Browser Preview** to separate windows, which are disliked but not ruled out.
+Focus mode must keep working: it keeps the owner focused on one project.
+
+Tabs inside the one panel fit the native-view constraint, because only one
+webview is visible at a time and the tab strip is GPUI chrome above it:
+
+- **Ownership.** Each tab belongs to the project it was opened from, as the
+  browser does today. In focus mode the panel shows only the current project's
+  tabs; switching projects hides the others without navigating or reloading,
+  and returning restores them. A project with no tabs shows no browser.
+- **Hidden tabs.** A hidden tab's webview is hidden, not destroyed, so its page
+  state survives; its media pauses, as R4.5 already requires. Many hidden pages
+  cost memory (a web process each), so set a limit or unload long-hidden tabs
+  and reload them when shown.
+- **Code changes.** Replace the one active page in `native.rs` with one page
+  per tab. The loopback server serves for each open tab, with that tab's
+  access root, instead of only what the one browser shows. On Linux, tearing a
+  page down still leaks WebKit render buffers, so closed tabs need a small pool
+  of parked pages for reuse rather than the single parked page today.
+- **Routing.** Opening a file or URL reuses a tab already showing it in that
+  project, otherwise opens a new tab; the address bar can replace the current
+  tab's page.
+- **Trade-offs to decide.** Tabs show one page at a time, so two pages cannot
+  be compared side by side; that still needs a second window or a browser in an
+  ordinary group. R4.5 pauses media when hidden, so audio in a background tab
+  stops on a tab switch; background listening would need an exception to it.
+
+Other options remain for later: separate preview windows (suit a second
+monitor and avoid overlay problems), the Markdown-style Source/Preview toggle
+the owner wants, and browsers in ordinary tab groups. The toggle and ordinary
+groups need clipping and hide-while-obscured handled wherever the view is
+placed, within GPUI Kit's webview overlay limits.
+
+### How an Electron UI compares (2026-11-09)
+
+These constraints come from native webviews sitting on top of a GPUI window.
+In Electron the UI is itself a Chromium page, so an embedded browser can be
+part of it. Observations from Orca v1.4.214 (commit `9d0110a9`, source read,
+not run):
+
+| Constraint in Scryne | In Electron |
+| --- | --- |
+| Native view cannot be overlapped or clipped; hidden while menus and dialogs are open | Orca enables the `<webview>` tag (`webviewTag: true` in `src/main/window/createMainWindow.ts`). It is drawn as part of the UI, so menus and dialogs sit over it and it clips like any element |
+| One right-dock browser outside tab groups | Orca has browser tabs per worktree, several browser panes, and links opening as tabs. A Source/Preview toggle is ordinary UI work |
+| WebKitGTK and GStreamer on Linux, WKWebView on macOS, codec gaps, X11/XWayland for webviews | Chromium on every platform, with its own codecs; Electron also runs on native Wayland |
+| Loopback HTTP server because WebKitGTK plays no media from a custom scheme | A privileged custom scheme can stream files with seeking (`src/main/startup/privileged-custom-schemes.ts`) |
+| Design mode needs a picker script and a narrow bridge | Orca has it, and the DevTools Protocol adds viewport emulation |
+
+What Electron does not remove:
+
+- Electron's documentation discourages `<webview>`. Its recommended
+  replacement, `WebContentsView`, is a native view over the page with the same
+  layering problem. Orca uses `WebContentsView` only for its DevTools dock and
+  paints a captured snapshot under overlays while hiding the view, as Scryne
+  hides its webview (`src/main/browser/guest-lifecycle/devtools/browser-guest-devtools-dock.ts`).
+- Moving a `<webview>` in the DOM reloads it, and remounting a terminal loses
+  its full-screen state. Orca keeps both mounted and positions them with CSS
+  anchor positioning (comment in
+  `src/renderer/src/components/tab-group/TabGroupPanel.tsx`). The panel model
+  must be designed around this.
+- Pages still need isolation from privileged application messaging (separate
+  sessions, sandbox, context isolation). With the whole UI written in web code,
+  a mistake costs more.
+- Every webview is a Chromium process on top of Electron's baseline; the
+  [GPUI trial](../prototypes/gpui-trial/docs/results.md) measured much lower
+  memory and idle CPU.
+- Process survival, terminal reattach, remote and container transports, and
+  file conflicts are unchanged; Orca needs its own daemon for them. In
+  JavaScript the reattach serializer exists (xterm's SerializeAddon).
+
+This supports the direction at the top of this document: keep the durable
+backend in `scryned` so the UI can be replaced. If browser-heavy work comes to
+dominate, an Electron or web client over the same protocol remains possible
+without redoing process management. Within GPUI, tabs in the right-dock
+Browser Preview are the preferred route to more than one browser.
+
 ## Existing seams and migration order
 
 Current source observations, not claims that extraction is already complete:
@@ -410,8 +547,9 @@ of remote files, and an explicit stop that lists the sessions it will end.
    encoding (normal-screen scrollback, the alternate screen, modes, cursor)
    with the output sequence number, taken in the same step as the attach,
    then sequenced raw output. `alacritty_terminal` has no serializer like
-   xterm's SerializeAddon, so Scryne needs one from the grid. Write that and
-   test it against full-screen TUIs first: it decides whether the plan works.
+   xterm's SerializeAddon; see [Emulator for the daemon](#emulator-for-the-daemon)
+   for crates that have one. Test the choice against full-screen TUIs first:
+   it decides whether the plan works.
 5. **Two channels:** a control channel and a stream channel, as Orca does,
    satisfy "control and input before bulk output" without a scheduler inside
    one stream. Media and file transfer can get a third channel later.
@@ -435,6 +573,42 @@ of remote files, and an explicit stop that lists the sessions it will end.
 10. **Do not adopt:** Orca's WebSocket server with its own encryption (SSH
     and Unix socket permissions are enough here), its multi-client and mobile
     runtime, and Zed's client-side remote terminals.
+
+### Emulator for the daemon
+
+The daemon's terminal model need not be the UI's. The UI can keep
+`alacritty_terminal` for rendering and parse the escape-sequence snapshot the
+daemon sends; only `scryned` needs an emulator that can serialize its state.
+Candidates, from crates.io and each crate's source on 2026-11-09 (APIs read,
+nothing built or run):
+
+| Crate | Licence and status | Snapshot support | Weak spot |
+| --- | --- | --- | --- |
+| [`libghostty-vt`](https://crates.io/crates/libghostty-vt) (Rust bindings to Ghostty's VT library) | MIT/Apache-2.0; 0.2.2 (2026-09); library pre-1.0 | A `Formatter` emits the screen as VT sequences, with options for modes, palette, cursor, SGR, hyperlinks, scrolling region, charsets, cwd (OSC 7) and kitty keyboard state. Its point types include scrollback ("full screen including scrollback", "history"), so a selection over history probably formats scrollback; unverified | Builds Ghostty from source with Zig by default (or `pkg-config`/prebuilt). Handles are `!Send`, so one thread per session |
+| [`vt100`](https://crates.io/crates/vt100) | MIT; 0.18.1 (2026-10); widely used | `state_formatted()` restores the visible screen plus input modes (mouse, bracketed paste, alternate screen). `state_diff(prev)` emits the sequences that turn one state into another, useful for incremental updates | Scrollback is retained, but formatted output covers only the visible screen. shpool uses a fork and is replacing it ([shpool#46](https://github.com/shell-pool/shpool/issues/46)) |
+| [`avt`](https://crates.io/crates/avt) (asciinema) | Apache-2.0; 0.20.0 (2026-11-04) | `dump()` restores visible buffers, cursor, modes and unfinished parser state | Documented as omitting scrollback; not a full-state snapshot |
+| [`shpool-vterm`](https://crates.io/crates/shpool-vterm) | MIT (code from vt100) plus Apache-2.0; 0.2.8 (2026-10) | Built for session restore: emit a reset, then rebuild the whole terminal from memory | Young and small |
+| Keep `alacritty_terminal` 0.26 and write a serializer | Already used by the app | Walk the grid, modes and cursor; Orca's `terminal-frame-restore-sequences.ts` (MIT) lists what must be restored | A few hundred lines Scryne owns and tests |
+
+WezTerm's emulator core (`wezterm-term`) is not on crates.io (only a
+third-party fork), and `termwiz` alone is not a full emulator.
+
+Precedent: [herdr](https://github.com/herdrdev/herdr), a Rust multiplexer whose
+sessions outlive the client, vendors `libghostty-vt` with its own patches;
+[shpool](https://github.com/shell-pool/shpool) restores sessions with its
+`vt100` fork and is moving to `shpool-vterm`.
+
+Proposal, not a decision: try `libghostty-vt` first, since it is the most
+complete emulator and its formatter already serializes, the closest match to
+Orca's headless xterm. Keep `vt100` as the pure-Rust fallback if the Zig build
+is unwelcome. Either way, scrollback is the weak spot; if a formatter cannot
+emit it, send history rows as formatted lines before the screen snapshot.
+
+Choose by test, not by reading. Record raw PTY output from a real Claude Code
+session, including its full-screen UI. Feed it to each candidate, take the
+snapshot, and replay that into a fresh `alacritty_terminal` as the UI would.
+Compare the grid, cursor and modes with the raw output fed straight into
+`alacritty_terminal`, and check scrollback separately.
 
 ## Reference research and licensing direction
 

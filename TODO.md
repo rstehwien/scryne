@@ -141,6 +141,24 @@ evidence that every format or platform already works.
   the Markdown-style mode switch eventually. Spec 009 uses an associated
   center source and right-dock browser; revisit same-panel rendering when
   native-webview layout and overlay behavior support it reliably.
+- [ ] **Later: browser tabs in the right-dock Browser Preview.** The owner
+  prefers tabs in the one panel to separate windows (disliked, not ruled out),
+  and focus mode must keep them focused (2026-11-09). Each tab belongs to its
+  project; focus mode shows only the current project's tabs and restores them
+  on return without reloading. Hidden tabs keep their page, pause media and
+  need a memory limit. Spec 009's code assumes one browser (one active page in
+  `native.rs`, one parked page on Linux, a loopback server serving only what
+  that browser shows): move to one page per tab, per-tab serving, and a small
+  pool of parked pages because teardown still leaks on Linux. Decide: tabs
+  allow no side-by-side comparison, and R4.5 pauses audio in a background tab
+  (an exception would allow background listening). See
+  [daemon architecture](docs/daemon-architecture.md#more-than-one-browser-or-media-view).
+- [ ] **Later: design mode.** An explicit toggle injects a picker; a click
+  copies the element's outer HTML, computed styles, selector and URL, or pastes
+  them into a chosen agent terminal. A narrow exception to spec 009 R3.5's
+  no-bridge rule: only while toggled on, one checked message type. Screenshots
+  wait on checking engine support. See
+  [daemon architecture](docs/daemon-architecture.md#design-mode).
 - [ ] **Load workspace assets and local web apps.** Built (loopback server,
   spec 009 Phases 04 and 08); the three.js page renders on Ubuntu. Pointer
   interaction and the Mac remain. HTML, relative assets and diagrams come
@@ -369,8 +387,17 @@ owns layout/presentation and editing. This is future design work, not built.
   and Git status. Define local editable copies, synchronization/conflicts and
   how `scryned` supplies a local path for remote files; a remote/container path
   is never assumed to exist on the UI machine.
+- [ ] **Serve previews of remote projects through `scryned`.** Keep the UI's
+  loopback server; it answers each page request with a ranged file read from
+  the owning daemon over the protocol's bulk channel, cached by revision. No
+  HTTP server or port forward per daemon; the daemon still enforces the project
+  root. Remote dev servers (WebSockets, hot reload) need a TCP tunnel carried
+  by the protocol instead. See
+  [daemon architecture](docs/daemon-architecture.md#serving-previews-from-a-daemon-2026-11-09).
 - [ ] **Research remote references and container sequencing.** Compare Zed
   remote/dev containers, VS Code Remote-SSH, Orca SSH and Arbor's daemon.
+  Zed's and Orca's code was read on 2026-11-09 ([notes](docs/daemon-architecture.md#remote-terminals-in-orca-and-zed-2026-11-09));
+  VS Code Remote-SSH and Arbor remain.
   Connect to the existing devbox first; Docker/Podman workspace support and
   building/starting from `.devcontainer/devcontainer.json` come later. Zed's
   server upload and devcontainer CLI are reference approaches to verify.
