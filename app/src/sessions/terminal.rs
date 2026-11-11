@@ -353,6 +353,21 @@ impl TerminalSession {
         }));
     }
 
+    /// The owner looked, from the Inbox (spec 010 R4.2, R4.5).
+    pub fn mark_read(&mut self, cx: &mut Context<Self>) {
+        self.changing_status(cx, |this, _| this.status.mark_read());
+    }
+
+    /// The owner dismissed a `done` or exit-0 session (spec 010 R4.3).
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.changing_status(cx, |this, _| this.status.dismiss(Instant::now()));
+    }
+
+    /// The owner cleared a needs-* or `error` session (spec 010 R4.4).
+    pub fn clear_status(&mut self, cx: &mut Context<Self>) {
+        self.changing_status(cx, |this, _| this.status.clear(Instant::now()));
+    }
+
     /// The banner's button typed the line that starts the agent again.
     pub fn start_agent(&mut self, cx: &mut Context<Self>) {
         self.changing_status(cx, |this, _| this.status.start_agent());
@@ -489,10 +504,11 @@ impl TerminalSession {
         }
     }
 
-    /// What the indicators and the layout show of the status model.
-    fn shown(&self) -> (status::Status, status::Source, bool, bool, u64) {
+    /// What the indicators, the Inbox and the layout show of the status
+    /// model.
+    fn shown(&self) -> (status::Status, status::Source, bool, bool, u64, Option<String>) {
         let m = &self.status;
-        (m.status(), m.source(), m.unread(), m.is_agent(), m.identity_revision())
+        (m.status(), m.source(), m.unread(), m.is_agent(), m.identity_revision(), m.msg().map(str::to_owned))
     }
 
     /// Run `change` on the status model; when what is shown of it changed,
@@ -628,7 +644,8 @@ impl Drop for TerminalSession {
     }
 }
 
-fn key_for(id: u64) -> SharedString {
+/// A session's attention and panel key.
+pub fn key_for(id: u64) -> SharedString {
     format!("terminal:{id}").into()
 }
 

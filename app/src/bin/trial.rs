@@ -28,6 +28,8 @@ mod changes;
 mod files;
 #[path = "trial/harness.rs"]
 mod harness;
+#[path = "trial/inbox.rs"]
+mod inbox;
 #[path = "trial/inspect.rs"]
 mod inspect;
 #[path = "trial/layout.rs"]
@@ -236,6 +238,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     section(&mut t, "sessions.new", "sessions", sessions::new_session);
     section(&mut t, "sessions.resume", "restore", resume::resume);
     section(&mut t, "reports", "attention", reports::reports);
+    section(&mut t, "inbox", "inbox", inbox::inbox);
     section(&mut t, "tabs.close", "tabs", tabs::tabs);
     section(&mut t, "browser", "browser", browser::browser_section);
 

@@ -105,7 +105,7 @@ struct Mark {
 /// Key context of the explorer; its bindings apply only while it has focus.
 pub const KEY_CONTEXT: &str = "ScryneExplorer";
 
-const ROW_HEIGHT: Pixels = px(24.);
+pub const ROW_HEIGHT: Pixels = px(24.);
 const INDENT: Pixels = px(12.);
 /// Horizontal inset of the rounded row highlight from the panel edges.
 const ROW_INSET: Pixels = px(4.);
@@ -1550,21 +1550,14 @@ impl ProjectsPanel {
 
     /// Focus a session's tab, or show the session again (spec R2.3).
     pub fn show_session(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_session_in(id, false, window, cx);
-    }
-
-    /// [`Self::show_session`], in the preview tab when `preview` and no tab
-    /// shows it (spec 008 R1.2).
-    fn show_session_in(&mut self, id: u64, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.select(RowKey::Session(id), None, cx);
-        self.dispatch(ShowSession { id, preview }, window, cx);
+        self.dispatch(ShowSession { id, preview: false }, window, cx);
     }
 
     /// Dispatch `action` from the panel, after this update: a handler that
     /// touches the panel would otherwise re-enter it.
     fn dispatch(&self, action: impl Action, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self.focus.clone();
-        window.defer(cx, move |window, cx| focus.dispatch_action(&action, window, cx));
+        dispatch_from(&self.focus, action, window, cx);
     }
 
     /// Activate a row as Enter would: toggle a project or directory, show a
@@ -1730,17 +1723,21 @@ impl ProjectsPanel {
 
     fn on_row_click(&mut self, key: &RowKey, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
-        self.make_current(key, window, cx);
         match key {
             RowKey::Project(project) => {
+                self.make_current(key, window, cx);
                 self.select(key.clone(), None, cx);
                 let expanded = self.is_project_expanded(*project);
                 self.set_project_expanded(*project, !expanded, cx);
             }
             // A single click previews; the second of a double click keeps
             // the preview it made (spec 008 R1.2, R1.5).
-            RowKey::Session(id) => self.show_session_in(*id, clicks == 1, window, cx),
+            RowKey::Session(id) => {
+                self.select(key.clone(), None, cx);
+                go_to_session(*id, clicks == 1, &self.focus, window, cx);
+            }
             RowKey::Node(place, path) => {
+                self.make_current(key, window, cx);
                 // A stale row's path may be gone by now.
                 let Some(is_dir) = self.node_is_dir(*place, path) else { return };
                 self.select(key.clone(), None, cx);
@@ -1772,11 +1769,7 @@ impl ProjectsPanel {
 
     /// Make a clicked row's project the current one (spec 008 R4.3).
     fn make_current(&self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.row_project(key, cx) {
-            window.defer(cx, move |window, cx| {
-                workspace::update_workspace(window, cx, |ws, _, cx| ws.set_current_project(Some(project), cx));
-            });
-        }
+        make_current(self.row_project(key, cx), window, cx);
     }
 
     // ---- project commands ----
@@ -2309,6 +2302,32 @@ struct Rename {
     project: ProjectId,
     input: Entity<InputState>,
     _subscription: Subscription,
+}
+
+/// Make `project` the current one (spec 008 R4.3), after this update.
+pub fn make_current(project: Option<ProjectId>, window: &mut Window, cx: &mut App) {
+    if let Some(project) = project {
+        window.defer(cx, move |window, cx| {
+            workspace::update_workspace(window, cx, |ws, _, cx| ws.set_current_project(Some(project), cx));
+        });
+    }
+}
+
+/// Dispatch `action` from `focus`, after this update: a handler that
+/// touches the dispatching panel would otherwise re-enter it.
+fn dispatch_from(focus: &FocusHandle, action: impl Action, window: &mut Window, cx: &mut App) {
+    let focus = focus.clone();
+    window.defer(cx, move |window, cx| focus.dispatch_action(&action, window, cx));
+}
+
+/// Go where a click on session `id`'s row goes, from the Projects panel or
+/// the Inbox (spec 008 R4.3, R1.2; spec 010 R4.1): make its project
+/// current, then focus its tab, else show it in the preview tab when
+/// `preview` (else in Utilities). Dispatched from `focus`. Changes no
+/// status.
+pub fn go_to_session(id: u64, preview: bool, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    make_current(Sessions::global(cx).read(cx).get(id).and_then(|session| session.read(cx).spec.project), window, cx);
+    dispatch_from(focus, ShowSession { id, preview }, window, cx);
 }
 
 /// Whether `row` is the one `key` names.

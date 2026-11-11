@@ -67,4 +67,5 @@ pub fn init(cx: &mut App) {
     terminal::init(cx);
     file::init(cx);
     projects::init(cx);
+    inbox::init(cx);
 }

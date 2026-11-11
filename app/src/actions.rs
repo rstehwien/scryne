@@ -92,5 +92,9 @@ gpui_kit::actions!(
         /// Focus mode on or off: the center and bottom areas show only the
         /// current project's tabs and pinned ones (Ctrl/Cmd+Shift+O).
         ToggleFocusMode,
+        /// Focus the Inbox, revealing its area; pressed in the Inbox, return
+        /// to the panel focused before. With no rows, a status bar message
+        /// (spec 010 R4.7; Ctrl/Cmd+Shift+I).
+        FocusInbox,
     ]
 );

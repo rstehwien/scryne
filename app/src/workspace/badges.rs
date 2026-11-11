@@ -123,6 +123,12 @@ pub fn icon_with_badge(
         .when_some(badge, |this, badge| this.child(badge_element(place, key, badge, cx)))
 }
 
+/// A badge on its own, as a collapsed Inbox header shows it: room for the
+/// badge, whose id is made as [`icon_with_badge`]'s.
+pub fn badge_alone(place: &str, key: &str, badge: Badge, cx: &App) -> impl IntoElement {
+    div().relative().flex_none().size(px(SIZE - OVERHANG)).mr(px(OVERHANG)).mb(px(OVERHANG)).child(badge_element(place, key, badge, cx))
+}
+
 fn badge_element(place: &str, key: &str, badge: Badge, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (amber, red, green, blue, grey) = (theme.warning, theme.danger, theme.green, theme.blue, theme.muted_foreground);

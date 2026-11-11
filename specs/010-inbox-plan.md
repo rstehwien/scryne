@@ -50,12 +50,12 @@ Deviations:
 Goal: the Inbox shows its tree and rows, and every action and key works (R2, R3, R4).
 
 ### Tasks
-- [ ] Failing tests first: R3.1's time format and R3.2's truncation order.
-- [ ] Render the tree from the phase 01 model, observing `Sessions` and each session as the Projects panel does: headers with counts and the collapsed badge, rows with icon and badge, label, detail and time, refreshed every 30 s. Freeze while hovered.
-- [ ] Collapsed headers are saved by `dump` and read by `restore`.
-- [ ] Click and Enter go where the Projects panel row goes (R4.1); Space, Dismiss, Dismiss all done, Clear status, Go to and Mark read (R4.2–R4.5).
-- [ ] Keys (R4.6). Ctrl+Shift+I (`primary-shift-i`) focuses or returns, with the empty-Inbox status bar message (R4.7).
-- [ ] Trial checks in a new `trial/inbox.rs`, using `reports.rs`'s fake agents in two projects: blocked row with its `msg`, leaves on `working`; Done stays after focus, leaves on typing and Dismiss; Dismiss all done; header order and the hidden single header; Enter in focus mode.
+- [x] Failing tests first: R3.1's time format and R3.2's truncation order.
+- [x] Render the tree from the phase 01 model, observing `Sessions` and each session as the Projects panel does: headers with counts and the collapsed badge, rows with icon and badge, label, detail and time, refreshed every 30 s. Freeze while hovered.
+- [x] Collapsed headers are saved by `dump` and read by `restore`.
+- [x] Click and Enter go where the Projects panel row goes (R4.1); Space, Dismiss, Dismiss all done, Clear status, Go to and Mark read (R4.2–R4.5).
+- [x] Keys (R4.6). Ctrl+Shift+I (`primary-shift-i`) focuses or returns, with the empty-Inbox status bar message (R4.7).
+- [x] Trial checks in a new `trial/inbox.rs`, using `reports.rs`'s fake agents in two projects: blocked row with its `msg`, leaves on `working`; Done stays after focus, leaves on typing and Dismiss; Dismiss all done; header order and the hidden single header; Enter in focus mode.
 
 ### Acceptance criteria
 - Those trial checks and phase 01's tests pass; the full trial passes, the same in two runs.
@@ -65,6 +65,21 @@ Goal: the Inbox shows its tree and rows, and every action and key works (R2, R3,
 
 ### Risks / blockers
 - Freezing while the pointer is over the list needs hover tracking on the whole panel. A mouse-leave that never arrives must not freeze it for good, so unfreeze on the next window deactivation as well.
+
+### Evidence
+
+Complete on Linux, 2026-11-10.
+
+- Tests: 6 new (lib 370 to 376), red first: `inbox/row.rs` 5 (R3.1's boundaries; R3.2: detail shortens, then goes, then the label; never widens), `inbox/mod.rs` 1 (detail is `msg`, else the status).
+- Trial: 8 new checks in `trial/inbox.rs`, after `reports`: `inbox.blocked` (row, badge, `msg`; a click focuses its tab), `inbox.done` (Dismiss gives "Idle (cleared by you)"), `inbox.dismiss-all-done`, `inbox.order` (R2.3, R2.4, single header hidden), `inbox.collapse` (keys, badge, layout), `inbox.enter-focus-mode`, `inbox.focus-key` (in, back, Esc, Space, Clear status, the empty message), `inbox.shot`.
+- `cargo build` ok; `cargo test --lib` 376 passed; `cargo clippy --all-targets --features trial` 12 warnings, the baseline.
+- Full trial, two runs: 190 of 193 passed in each (185 before, plus 8), identical outcomes; the 3 failures are `trial.rs`'s expected ones (`term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`, `restore.restart-dirty-doc`).
+
+Deviations:
+- Kit's debug inspector binds `ctrl-shift-i` with no context; Linux rebinds it, later, to `FocusInbox`.
+- Click and Enter both take the preview path, shared with the Projects panel as `projects::go_to_session`.
+- An `INBOX` header line shows the totals; its menu has Dismiss all done. An empty Inbox reads "Nothing needs you" until phase 03.
+- The trial first clears rows earlier sections left, through the Inbox's actions.
 
 ## Phase 03 - Hide, size and minimize
 

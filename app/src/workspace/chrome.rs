@@ -207,6 +207,10 @@ pub(super) fn status_bar(
             Box::new(ToggleUtilities),
             cx,
         ))
+        // A short message, such as Ctrl+Shift+I's with no Inbox rows.
+        .when_some(workspace.message().cloned(), |bar, text| {
+            bar.left(div().id("status-message").test_support().ml_2().text_color(theme.foreground).child(text))
+        })
         .right(h_flex().min_w_0().children(active_element))
 }
 

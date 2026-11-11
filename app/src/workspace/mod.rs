@@ -11,6 +11,7 @@ mod browser;
 mod chrome;
 pub mod focus;
 pub mod folders;
+mod inbox;
 mod layout;
 pub mod new_project;
 pub mod new_session;
@@ -46,7 +47,7 @@ use self::{
 };
 use crate::{
     actions::{
-        CloseTab, EditProfiles, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
+        CloseTab, EditProfiles, FocusInbox, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
         ResetLayout, SaveLayout, ShowSession, StepFile, ToggleExplorer, ToggleFocusMode, ToggleTheme, ToggleUtilities,
     },
     attention::{self, Attention, AttentionEntry},
@@ -106,9 +107,16 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(primary!("q"), Quit, ctx),
         KeyBinding::new(primary!("shift-w"), CloseTab, ctx),
         KeyBinding::new(primary!("shift-o"), ToggleFocusMode, ctx),
+        KeyBinding::new(primary!("shift-i"), FocusInbox, ctx),
         KeyBinding::new(primary!("w"), CloseTab, ctx),
         KeyBinding::new("shift-escape", ToggleZoom, ctx),
     ]);
+    // Kit's inspector (debug builds) binds ctrl-shift-i with no context,
+    // which beats every context; the same binding added later takes the
+    // key back for the Inbox (spec 010 R4.7).
+    if !platform::MACOS {
+        cx.bind_keys([KeyBinding::new("ctrl-shift-i", FocusInbox, None)]);
+    }
     // Reached when Quit is dispatched where no workspace handles it (from an
     // element outside the workspace, or with nothing focused): route it to a
     // workspace so dirty documents are confirmed. Deferred, because the
@@ -481,6 +489,11 @@ pub struct Workspace {
     /// Whether the window has drawn a frame: before its first one there is
     /// no focus path to read overlays from (see [`Self::present_browser`]).
     frame_drawn: bool,
+    /// The last focused panel other than the Inbox, where leaving the Inbox
+    /// returns (spec 010 R4.6, R4.7).
+    before_inbox: Option<SharedString>,
+    /// The status bar's message, and the task that clears it.
+    message: Option<(SharedString, Task<()>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -586,6 +599,8 @@ impl Workspace {
             focus: focus::FocusState::default(),
             browser_focus_seen: None,
             frame_drawn: false,
+            before_inbox: None,
+            message: None,
             _subscriptions: subscriptions,
         };
 
@@ -1336,7 +1351,7 @@ impl Workspace {
         let spec = launch::default_spec(&crate::config::settings(cx), self.start_dir(cx));
         let session = self.default_session(spec, cx);
         let main = session.map(|session| panel_handle(TerminalPanel::new(session, window, cx)));
-        let inbox = InboxPanel::new(cx);
+        let inbox = InboxPanel::new(window, cx);
         let explorer = ProjectsPanel::new(window, cx);
 
         let left = DockLayout::v_split()
@@ -1975,6 +1990,9 @@ impl Render for Workspace {
             if info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File) {
                 self.last_center_group = Some(info.group);
             }
+            if info.kind != PanelKind::Inbox {
+                self.before_inbox = Some(info.key.clone());
+            }
             self.last_active = Some(info.key);
         }
         let panels = self.panels(cx);
@@ -2004,6 +2022,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(|this, _: &ToggleFocusMode, _, cx| this.toggle_focus_mode(cx)))
+            .on_action(cx.listener(|this, _: &FocusInbox, window, cx| this.focus_inbox(window, cx)))
             .size_full()
             .flex()
             .flex_col()
