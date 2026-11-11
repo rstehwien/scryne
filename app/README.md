@@ -471,8 +471,16 @@ are changing beside it with a state directory of its own.
    the installed copy:
 
    ```bash
-   SCRYNE_STATE_DIR=~/.local/state/scryne-dev cargo run --release --features previews
+   scripts/scryne-dev.sh
    ```
+
+   It runs `cargo run --release --features previews` with
+   `SCRYNE_STATE_DIR` set to `~/.local/state/scryne-dev`
+   (`$SCRYNE_DEV_STATE_DIR` for elsewhere). The first run copies the
+   installed copy's layout and projects there; later runs keep what the
+   development copy saved. `--reseed` copies them again, `--fresh` starts
+   empty (both keep the replaced files in a `backup-*` folder), `--debug`
+   runs a debug build, and arguments after `--` go to Scryne.
 
    Two copies on one state directory overwrite each other's `layout.json`
    and `workspace.json`: the last to save wins. Settings can be shared; set
