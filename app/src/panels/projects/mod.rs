@@ -32,6 +32,7 @@
 mod changes;
 mod discover;
 mod git;
+pub mod indicator;
 pub mod model;
 mod row;
 mod watch;

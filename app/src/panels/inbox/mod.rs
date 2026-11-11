@@ -10,6 +10,8 @@ use gpui_kit::*;
 
 use super::{INBOX_KEY, INBOX_PANEL, PanelKind, ScrynePanel};
 
+pub mod model;
+
 pub struct InboxPanel {
     focus: FocusHandle,
 }

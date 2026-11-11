@@ -14,11 +14,11 @@ Spec: [010-inbox-spec.md](010-inbox-spec.md). Clarification:
 Goal: the pure rules behind every requirement exist and are tested, with no UI change (R1, R2.3–R2.5, R4.3, R4.4, R6.2).
 
 ### Tasks
-- [ ] Failing tests first for each rule below.
-- [ ] `status.rs`: keep each record's `msg`; expose the shown record's. Add `Source::Manual`, with `dismiss` (a `done` or exit-0 session to `idle`) and `clear` (needs-* or `error` to `idle`). `describe` says "cleared by you".
-- [ ] `inbox/model.rs`: from each session's status, unread, agent flag, project and `since`, build the rows (R1.1), groups, per-project order (R2.3), header order (R2.4) and counts (R2.1).
-- [ ] The frozen order (R2.5): while frozen, existing rows and headers keep their positions, new rows append to their group, removed rows go; unfreezing applies the computed order.
-- [ ] `projects/indicator.rs`: one rank over session badges and Git dots (R6.2), the winner of a project, and its tooltip words (R6.4).
+- [x] Failing tests first for each rule below.
+- [x] `status.rs`: keep each record's `msg`; expose the shown record's. Add `Source::Manual`, with `dismiss` (a `done` or exit-0 session to `idle`) and `clear` (needs-* or `error` to `idle`). `describe` says "cleared by you".
+- [x] `inbox/model.rs`: from each session's status, unread, agent flag, project and `since`, build the rows (R1.1), groups, per-project order (R2.3), header order (R2.4) and counts (R2.1).
+- [x] The frozen order (R2.5): while frozen, existing rows and headers keep their positions, new rows append to their group, removed rows go; unfreezing applies the computed order.
+- [x] `projects/indicator.rs`: one rank over session badges and Git dots (R6.2), the winner of a project, and its tooltip words (R6.4).
 
 ### Acceptance criteria
 - Unit tests cover every R1.1 and R1.2 row, R2.3 and R2.4 ordering with ties, R2.5 freezing, `dismiss` and `clear`, and every adjacent pair in R6.2.
@@ -29,6 +29,21 @@ Goal: the pure rules behind every requirement exist and are tested, with no UI c
 
 ### Risks / blockers
 - Spec 006's tests assume `Source` has no `Manual`; matches over `Source` need the new arm.
+
+### Evidence
+
+Complete on Linux, 2026-11-10.
+
+- Tests: 30 new (lib 340 to 370). `status.rs` 7 (msg kept and shown, `dismiss`, `clear`, a cleared pattern status, a report after a clear, `mark_read`) plus "cleared by you" in the `describe` test; `inbox/model.rs` 16 (every R1.1 status and unread mark, R1.2 leaving through the status model, R1.3, R2.1 counts, R2.2, R2.3 and R2.4 with ties, R2.5 freezing in 4 cases); `projects/indicator.rs` 7 (every adjacent R6.2 pair in both orders, Git dot order within a rank, R6.3, R6.4 counts and words).
+- `cargo build`: ok. `cargo test --lib`: 370 passed. `cargo clippy`: 7 baseline warnings; `cargo clippy --all-targets --features trial`: 12 baseline warnings, none in changed files.
+- APIs for phases 02 and 04: `status::Model::{msg, dismiss, clear, mark_read}`, `Source::Manual`; `inbox::model::{group, Entry, Row, Header, Tree, Counts}` with `Tree::build`, `shows_headers`, `counts`, `kept`, `Header::{counts, most_urgent}`; `projects::indicator::{Indicator, strongest, Counts::of, Counts::words}`.
+
+Deviations:
+- `msg()` gives the shown record's `msg` only while a report set the status (source `Report` or `Inferred`), so an exit, typing or pattern status shows no stale `msg`.
+- `dismiss` and `clear` also read the session; `mark_read` added for R4.2 and R4.5.
+- Ties keep the order the entries come in; phase 02 passes them in the Projects panel's order.
+- While frozen, a new row goes to the end of its section (agents or others, then Needs you or Done) in its project.
+- The status model does not yet tell observers when only `msg` changes (`TerminalSession::shown` in `sessions/terminal.rs`); phase 02 must add it.
 
 ## Phase 02 - The Inbox panel
 

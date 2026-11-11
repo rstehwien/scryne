@@ -77,6 +77,7 @@ pub fn describe(status: Status, source: Source) -> Option<String> {
         Source::Command => "command",
         Source::Typing => "typing",
         Source::Exit => "exit",
+        Source::Manual => "cleared by you",
     };
     Some(format!("{} ({from})", capitalized(status.label())))
 }
@@ -101,6 +102,8 @@ pub enum Source {
     Command,
     Typing,
     Exit,
+    /// The owner dismissed or cleared it in the Inbox.
+    Manual,
 }
 
 /// What made a session unread besides entering a status.
@@ -169,8 +172,9 @@ pub struct Model {
     status: Status,
     source: Source,
     since: Instant,
-    /// 7501 records by id, with a sequence number for their order.
-    records: BTreeMap<String, (Record, u64)>,
+    /// 7501 records by id, with a sequence number for their order and the
+    /// report's `msg`.
+    records: BTreeMap<String, (Record, u64, Option<String>)>,
     seq: u64,
     agent: bool,
     app: Option<String>,
@@ -304,9 +308,43 @@ impl Model {
         }
     }
 
+    /// The `msg` of the record shown, while a report set the status.
+    pub fn msg(&self) -> Option<&str> {
+        if !matches!(self.source, Source::Report | Source::Inferred) {
+            return None;
+        }
+        self.shown_id().and_then(|id| self.records[&id].2.as_deref())
+    }
+
+    /// The owner looked (the Inbox's Mark read).
+    pub fn mark_read(&mut self) {
+        self.unread = false;
+    }
+
+    /// The owner dismissed a `done` or exit-0 session (spec 010 R4.3).
+    pub fn dismiss(&mut self, now: Instant) {
+        if matches!(self.status, Status::Done | Status::Exited) {
+            self.set_by_owner(now);
+        }
+    }
+
+    /// The owner cleared a needs-* or `error` session (spec 010 R4.4).
+    pub fn clear(&mut self, now: Instant) {
+        if self.status.is_needs() || self.status == Status::Error {
+            self.set_by_owner(now);
+        }
+    }
+
+    /// `idle`, as the owner set it: read, and no pattern holds it.
+    fn set_by_owner(&mut self, now: Instant) {
+        self.held = None;
+        self.unread = false;
+        self.enter(Status::Idle, Source::Manual, now);
+    }
+
     /// The id of the record that shows: the most urgent, the latest of equals.
     fn shown_id(&self) -> Option<String> {
-        self.records.iter().max_by_key(|(_, (record, seq))| (record.urgency(), *seq)).map(|(id, _)| id.clone())
+        self.records.iter().max_by_key(|(_, (record, seq, _))| (record.urgency(), *seq)).map(|(id, _)| id.clone())
     }
 
     pub fn report(&mut self, report: &Report, now: Instant) {
@@ -348,13 +386,13 @@ impl Model {
             self.identity_rev += 1;
         }
         if !self.records.contains_key(&report.id) && self.records.len() >= MAX_RECORDS {
-            let least = self.records.iter().min_by_key(|(_, (record, seq))| (record.urgency(), *seq)).map(|(id, _)| id.clone());
+            let least = self.records.iter().min_by_key(|(_, (record, seq, _))| (record.urgency(), *seq)).map(|(id, _)| id.clone());
             if let Some(least) = least {
                 self.records.remove(&least);
             }
         }
         self.seq += 1;
-        self.records.insert(report.id.clone(), (record, self.seq));
+        self.records.insert(report.id.clone(), (record, self.seq, report.msg.clone()));
         let after = self.shown_id();
         // Any report ends a status a pattern set.
         let held = self.held.take().is_some();
@@ -603,6 +641,7 @@ mod tests {
         assert_eq!(describe(Status::Exited, Source::Exit).as_deref(), Some("Exited (exit)"));
         assert_eq!(describe(Status::Idle, Source::Shell).as_deref(), Some("Idle"));
         assert_eq!(describe(Status::Unknown, Source::Shell), None);
+        assert_eq!(describe(Status::Idle, Source::Manual).as_deref(), Some("Idle (cleared by you)"));
     }
 
     #[test]
@@ -1277,5 +1316,112 @@ mod tests {
         t.report(DONE);
         t.report(CLEAR);
         assert!(!t.m.unread());
+    }
+
+    fn said(t: &mut T, state: ReportState, id: &str, msg: Option<&str>) {
+        let report = Report { msg: msg.map(Into::into), ..rep(state, id) };
+        t.m.report(&report, t.now);
+    }
+
+    #[test]
+    fn the_shown_records_msg_is_kept() {
+        let mut t = T::new();
+        assert_eq!(t.m.msg(), None);
+        said(&mut t, WORKING, "a", Some("Building"));
+        said(&mut t, ASK, "b", Some("Allow rm?"));
+        assert_eq!(t.m.msg(), Some("Allow rm?"), "the blocked record shows");
+        said(&mut t, IDLE, "b", None);
+        assert_eq!(t.m.msg(), Some("Building"), "a's record shows again, with its own msg");
+        said(&mut t, WORKING, "a", None);
+        assert_eq!(t.m.msg(), None, "a report with no msg replaces the record's");
+    }
+
+    #[test]
+    fn a_msg_shows_only_while_a_report_set_the_status() {
+        let mut t = T::agent();
+        said(&mut t, ASK, "", Some("Allow rm?"));
+        t.m.exited(Some(1), None, t.now);
+        assert_eq!((t.status(), t.m.msg()), (Status::Error, None), "the exit set it");
+        let mut t = T::agent();
+        said(&mut t, WORKING, "", Some("Thinking"));
+        t.type_text();
+        said(&mut t, IDLE, "", Some("All tests pass"));
+        assert_eq!((t.status(), t.m.source(), t.m.msg()), (Status::Done, Source::Inferred, Some("All tests pass")));
+        t.type_text();
+        assert_eq!((t.status(), t.m.msg()), (Status::Idle, None), "typing set it");
+    }
+
+    #[test]
+    fn dismiss_sets_a_done_or_exit_0_session_idle_by_the_owner() {
+        let mut t = T::agent();
+        t.report(DONE);
+        assert!(t.m.unread());
+        t.m.dismiss(t.now);
+        assert_eq!((t.status(), t.m.source(), t.m.unread()), (Status::Idle, Source::Manual, false));
+        let mut t = T::new();
+        t.m.exited(Some(0), None, t.now);
+        t.m.dismiss(t.now);
+        assert_eq!((t.status(), t.m.source(), t.m.unread()), (Status::Idle, Source::Manual, false));
+        // Anything else stays as it is.
+        for state in [WORKING, ASK, ERROR, IDLE] {
+            let mut t = T::new();
+            t.report(state);
+            let before = (t.status(), t.m.source());
+            t.m.dismiss(t.now);
+            assert_eq!((t.status(), t.m.source()), before, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn clear_sets_a_needs_or_error_session_idle_by_the_owner() {
+        for state in [ReportState::Blocked(Blocked::Permission), ASK, ReportState::Blocked(Blocked::Auth), ERROR] {
+            let mut t = T::new();
+            t.report(state);
+            t.m.clear(t.now);
+            assert_eq!((t.status(), t.m.source(), t.m.unread()), (Status::Idle, Source::Manual, false), "{state:?}");
+        }
+        // An abnormal exit too.
+        let mut t = T::new();
+        t.m.exited(Some(2), None, t.now);
+        t.m.clear(t.now);
+        assert_eq!((t.status(), t.m.source()), (Status::Idle, Source::Manual));
+        // Anything else stays as it is.
+        for state in [WORKING, DONE, IDLE] {
+            let mut t = T::new();
+            t.report(state);
+            let before = (t.status(), t.m.source());
+            t.m.clear(t.now);
+            assert_eq!((t.status(), t.m.source()), before, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_cleared_pattern_status_does_not_come_back_on_enter() {
+        let mut t = T::new();
+        t.report(IDLE).wait(31 * 60);
+        t.m.pattern(0, Status::NeedsAuth, t.now);
+        t.m.clear(t.now);
+        t.enter();
+        assert_eq!((t.status(), t.m.source()), (Status::Idle, Source::Manual));
+    }
+
+    #[test]
+    fn after_a_clear_the_next_report_sets_the_status_again() {
+        let mut t = T::new();
+        t.report(ASK);
+        t.m.clear(t.now);
+        t.report(ASK);
+        assert_eq!((t.status(), t.m.source()), (Status::NeedsInput, Source::Report));
+        t.m.clear(t.now);
+        t.report(WORKING);
+        assert_eq!(t.status(), Status::Working);
+    }
+
+    #[test]
+    fn mark_read_reads_a_session_and_changes_no_status() {
+        let mut t = T::new();
+        t.report(DONE);
+        t.m.mark_read();
+        assert_eq!((t.status(), t.m.unread()), (Status::Done, false));
     }
 }
