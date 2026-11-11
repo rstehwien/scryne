@@ -5,11 +5,16 @@
 use std::{path::Path, time::Duration};
 
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::{Action, AppContext as _, Entity, Focusable as _, Modifiers, MouseMoveEvent, PlatformInput, point, px};
+use gpui_kit::{Action, AppContext as _, Entity, Focusable as _, Modifiers, MouseMoveEvent, Pixels, PlatformInput, point, px};
 use scryne::{
+    actions::MinimizeInbox,
     panels::{
         InboxPanel,
-        inbox::{ClearStatus, Dismiss, DismissAllDone, Item, Line, model::Group},
+        inbox::{
+            self as inbox_mod, ClearStatus, Dismiss, DismissAllDone, Item, Line, ROW_HEIGHT,
+            model::{Counts, Group},
+            size::{HEADER_HEIGHT, LIST_PADDING, SLOT_MIN},
+        },
     },
     sessions::{
         ShellSpec, TerminalSession,
@@ -78,7 +83,9 @@ pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
         order(t, &a1, &a2, &b1, a, b)?;
         collapse(t, &a1, &a2, &b1, a)?;
         enter_in_focus_mode(t, &a1, &b1, a, b)?;
-        focus_key(t, &a1, &a2)
+        focus_key(t, &a1, &a2)?;
+        height(t, &a1, &a2, &b1)?;
+        minimize(t, &a1, &a2)
     })();
 
     // Put things back.
@@ -480,6 +487,198 @@ fn focus_key(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
         Some(ok && focused && returned && escaped && spaced && cleared_status && (empty && (message.as_deref() == Some("Nothing needs you") && stayed && cleared))),
         json!({"focused": focused, "returned": returned, "escaped": escaped, "space_dismissed": spaced, "clear_status": cleared_status, "empty_checked": empty,
                "message": message, "layout_and_focus_stayed": stayed, "message_cleared": cleared}),
+    );
+    Ok(())
+}
+
+/// Whether the Inbox shows in its slot (R5.1, R5.3).
+fn shown(t: &mut Trial) -> bool {
+    inbox_panel(t).is_some_and(|inbox| t.app(|_, cx| inbox.read(cx).is_shown()))
+}
+
+/// The drawn height of the Inbox's list, while it shows.
+fn list_height(t: &mut Trial) -> Option<Pixels> {
+    drawn(t, "inbox-rows").map(|bounds| bounds.size.height)
+}
+
+/// The list's height for `rows` rows that all fit.
+fn fits(rows: usize) -> Pixels {
+    ROW_HEIGHT * rows as f32 + LIST_PADDING * 2.
+}
+
+/// The list's height for `rows` rows under the Inbox's tab bar, in a slot
+/// no shorter than the dock's minimum.
+fn want(t: &mut Trial, rows: usize) -> Pixels {
+    let group = t.panel("inbox").map(|info| info.group);
+    let tab_bar = group.and_then(|group| t.app(|_, cx| scryne::workspace::splits::tab_bar(group, cx))).unwrap_or(px(32.));
+    fits(rows).max(SLOT_MIN - tab_bar - HEADER_HEIGHT)
+}
+
+fn about(a: Option<Pixels>, b: Pixels) -> bool {
+    a.is_some_and(|a| (a - b).abs() <= px(1.))
+}
+
+/// The top of the Projects panel's header, as its New project button is drawn.
+fn projects_top(t: &mut Trial) -> Option<Pixels> {
+    drawn(t, "explorer-new-project").map(|bounds| bounds.origin.y)
+}
+
+/// The Inbox's slot height in its split, as the layout holds it.
+fn slot(t: &mut Trial) -> Option<(gpui_kit::component::dock::NodeId, usize, Vec<Option<f32>>)> {
+    let group = t.panel("inbox")?.group;
+    let (split, ix, _, sizes) = crate::layout::parent_split(t, DockPlacement::Left, group)?;
+    Some((split, ix, sizes))
+}
+
+/// R5.1, R5.2: with no rows the Inbox hides and the Projects panel takes
+/// its slot; its height follows its rows, waiting while the pointer is
+/// over the Projects panel; a height the owner drags is its maximum, kept
+/// by the layout.
+fn height(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Result<()> {
+    away(t);
+    let none = t.app(|_, cx| inbox_mod::row_count(cx)) == 0;
+    let hidden = t.wait_until(Duration::from_secs(5), |t| !shown(t) && drawn(t, "inbox").is_none()).is_some();
+    let top0 = projects_top(t);
+    let mut ok = report(t, a1, "state=blocked:kind=permission", Status::NeedsPermission);
+    let one = t
+        .wait_until(Duration::from_secs(5), |t| {
+            let want = want(t, 1);
+            about(list_height(t), want)
+        })
+        .is_some();
+    let list1 = list_height(t);
+    let top1 = projects_top(t);
+    let pushed = match (top0, top1, drawn(t, "inbox")) {
+        (Some(top0), Some(top1), Some(inbox)) => top1 - top0 >= inbox.size.height,
+        _ => false,
+    };
+    // A second row while the pointer is over the Projects panel waits.
+    let over = point(px(150.), px(WINDOW.1 * 0.8));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: over, pressed_button: None, modifiers: Modifiers::default() }));
+    t.settle(60);
+    ok &= report(t, a2, "state=blocked", Status::NeedsInput) && wait_row(t, a2.id, |line| line.is_some());
+    t.settle(300);
+    let waited = list_height(t) == list1 && projects_top(t) == top1;
+    away(t);
+    let two = t.wait_until(Duration::from_secs(5), |t| about(list_height(t), fits(2))).is_some();
+    let top2 = projects_top(t);
+    let grew = match (top1, top2, list1) {
+        (Some(top1), Some(top2), Some(list1)) => (top2 - top1 - (fits(2) - list1)).abs() <= px(1.),
+        _ => false,
+    };
+    // The owner drags the Inbox half a row taller: that is its maximum.
+    let mut dragged = None;
+    if let Some((split, ix, sizes)) = slot(t) {
+        let total: f32 = sizes.iter().map(|size| size.unwrap_or(0.)).sum();
+        let height = sizes[ix].unwrap_or(0.) + 12.;
+        let others = (total - height) / (sizes.len() - 1).max(1) as f32;
+        let sizes: Vec<Pixels> = (0..sizes.len()).map(|i| px(if i == ix { height } else { others })).collect();
+        let ws = t.ws.clone();
+        t.app(|window, cx| {
+            let area = ws.read(cx).dock_area().clone();
+            area.update(cx, |area, cx| area.set_split_sizes(split, sizes, window, cx));
+        });
+        t.settle(200);
+        dragged = Some(px(height));
+    }
+    let kept = inbox_panel(t).and_then(|inbox| t.app(|_, cx| inbox.read(cx).max_height()));
+    let saved = t.read(|ws, cx| ws.layout_json(cx)).contains("\"max_height\"");
+    ok &= report(t, b1, "state=done", Status::Done);
+    let capped = t.wait_until(Duration::from_secs(5), |t| about(list_height(t), fits(2) + px(12.))).is_some();
+    let list = list_height(t);
+    let shot = t.shot("inbox-height");
+    t.check_shot(
+        "inbox.height",
+        AREA,
+        "With no rows the Inbox hides and the Projects panel takes its slot; one row shows it a row high (at least the dock's 100 px slot), pushing the Projects panel down; a second row waits while the pointer is over the Projects panel and grows it to two rows when the pointer leaves; after the owner drags it half a row taller, a third row grows it only to that height, which the layout keeps",
+        Some(ok && none && hidden && one && pushed && waited && two && grew && dragged.is_some() && kept == dragged && saved && capped),
+        json!({"no_rows": none, "hidden": hidden, "one_row": one, "projects_pushed_down": pushed, "waited_for_pointer": waited, "two_rows": two,
+               "grew_a_row": grew, "dragged": dragged.map(f32::from), "max_height": kept.map(f32::from), "saved": saved, "capped": capped,
+               "list_height": list.map(f32::from), "projects_top": [top0.map(f32::from), top1.map(f32::from), top2.map(f32::from)]}),
+        shot,
+    );
+    // Later sections start from no maximum.
+    if let Some(inbox) = inbox_panel(t) {
+        t.app(|_, cx| inbox.update(cx, |inbox, cx| inbox.set_max_height(None, cx)));
+    }
+    Ok(())
+}
+
+/// R5.3, R5.4, R4.7: the minimize button leaves a strip with the totals at
+/// the top of the Projects panel, and a click there brings the Inbox back
+/// and focuses it; hiding the Projects panel while the Inbox is minimized
+/// brings the Inbox back; with no rows left it hides again.
+fn minimize(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
+    let agent = t.shared.agent_key.clone();
+    t.focus_key(&agent);
+    away(t);
+    let rows = t.app(|_, cx| inbox_mod::row_count(cx));
+    let button = drawn(t, "inbox-minimize");
+    match button {
+        Some(bounds) => t.click(center(bounds)),
+        None => t.with_ws(|ws, window, cx| ws.minimize_inbox(window, cx)),
+    }
+    t.settle(200);
+    away(t);
+    let minimized =
+        !shown(t) && drawn(t, "inbox").is_none() && inbox_panel(t).is_some_and(|inbox| t.app(|_, cx| inbox.read(cx).is_minimized()));
+    let strip = drawn(t, "inbox-strip");
+    let counts = t.app(|_, cx| inbox_mod::strip(cx));
+    let drawn_counts = drawn(t, "inbox-strip:needs").is_some() && drawn(t, "inbox-strip:done").is_some();
+    let saved = t.read(|ws, cx| ws.layout_json(cx)).contains("\"minimized\": true");
+    let shot = t.shot("inbox-strip");
+    t.check_shot(
+        "inbox.strip-shot",
+        AREA,
+        "A screenshot of the minimized Inbox's strip, for the owner's eye",
+        Some(strip.is_some()),
+        json!({}),
+        shot,
+    );
+    let mut restored = false;
+    if let Some(strip) = strip {
+        t.click(center(strip));
+        t.settle(200);
+        restored = shown(t) && drawn(t, "inbox-strip").is_none() && t.focused_key().as_deref() == Some("inbox");
+    }
+    t.focus_key(&agent);
+    away(t);
+    // R5.4: the Projects panel hides while the Inbox is minimized.
+    let before = t.read(|ws, cx| ws.layout_json(cx));
+    t.app(|window, cx| window.dispatch_action(Box::new(MinimizeInbox), cx));
+    t.settle(100);
+    let again = !shown(t) && drawn(t, "inbox-strip").is_some();
+    t.with_ws(|ws, window, cx| ws.close_tabs(vec!["explorer".into()], window, cx));
+    t.settle(200);
+    let gone = t.panel("explorer").is_none();
+    let back = shown(t) && t.app(|_, cx| inbox_mod::strip(cx)).is_none();
+    t.with_ws(|ws, window, cx| ws.load_layout_json(&before, window, cx))?;
+    t.settle(200);
+    let projects = t.panel("explorer").is_some();
+    // No rows left: hidden again.
+    let cleared = report(t, a1, "state=working", Status::Working) && report(t, a2, "state=working", Status::Working);
+    let done: Vec<u64> = lines(t)
+        .iter()
+        .filter_map(|line| match line {
+            Line::Row { session, group: Group::Done, .. } => Some(*session),
+            _ => None,
+        })
+        .collect();
+    for session in done {
+        dispatch(t, Dismiss { session });
+    }
+    let hidden = t
+        .wait_until(Duration::from_secs(5), |t| t.app(|_, cx| inbox_mod::row_count(cx)) == 0 && !shown(t) && drawn(t, "inbox").is_none())
+        .is_some();
+    t.check(
+        "inbox.minimize",
+        AREA,
+        "The Inbox's minimize button hides it and the Projects panel shows a strip with the amber and green totals, kept by the layout; a click on the strip brings the Inbox back and focuses it; `inbox.minimize` minimizes it again, and closing the Projects panel then brings the Inbox back; with no rows left it hides",
+        Some(rows == 3 && button.is_some() && minimized && strip.is_some() && counts == Some(Counts { needs: 2, done: 1 }) && drawn_counts && saved && restored
+            && again && gone && back && projects && cleared && hidden),
+        json!({"rows": rows, "button_drawn": button.is_some(), "minimized": minimized, "strip_drawn": strip.is_some(), "strip_counts": format!("{counts:?}"),
+               "counts_drawn": drawn_counts, "saved": saved, "strip_click_restored_and_focused": restored, "minimized_by_command": again,
+               "projects_closed": gone, "inbox_back": back, "projects_restored": projects, "hidden_with_no_rows": hidden}),
     );
     Ok(())
 }

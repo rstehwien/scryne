@@ -86,11 +86,11 @@ Deviations:
 Goal: an empty Inbox is hidden, its height follows its rows, and minimizing leaves a strip (R5).
 
 ### Tasks
-- [ ] Failing tests first: the height for a row count, the cap at half the group, the dragged maximum, and when a change waits for the pointer.
-- [ ] `Panel::visible` is false with no rows or while minimized; check that Kit collapses the slot and the Projects panel takes it.
-- [ ] Set the split sizes when the row count changes (`DockArea::set_split_sizes`), unless the pointer is over the Inbox or its neighbors; keep a dragged height as the maximum and save it in the layout.
-- [ ] The minimize button and `inbox.minimize`; the strip at the top of the Projects panel while minimized with rows; a click restores. Hiding the Projects panel while minimized restores the Inbox first (R5.4).
-- [ ] Trial checks: hidden with no rows, height follows rows, minimize shows the strip with counts, and the R5.4 order.
+- [x] Failing tests first: the height for a row count, the cap at half the group, the dragged maximum, and when a change waits for the pointer.
+- [x] `Panel::visible` is false with no rows or while minimized; check that Kit collapses the slot and the Projects panel takes it.
+- [x] Set the split sizes when the row count changes (`DockArea::set_split_sizes`), unless the pointer is over the Inbox or its neighbors; keep a dragged height as the maximum and save it in the layout.
+- [x] The minimize button and `inbox.minimize`; the strip at the top of the Projects panel while minimized with rows; a click restores. Hiding the Projects panel while minimized restores the Inbox first (R5.4).
+- [x] Trial checks: hidden with no rows, height follows rows, minimize shows the strip with counts, and the R5.4 order.
 
 ### Acceptance criteria
 - Those trial checks pass with the earlier ones; the full trial passes in two runs.
@@ -101,6 +101,22 @@ Goal: an empty Inbox is hidden, its height follows its rows, and minimizing leav
 ### Risks / blockers
 - If Kit does not collapse a hidden panel's split slot, the Inbox needs a zero-height size instead. Check first, before the other tasks.
 - A split size set by Scryne must not be read back as the owner dragging it.
+
+### Evidence
+
+Complete on Linux, 2026-11-10.
+
+- Kit check first: `DockArea::render_node` (gpui-base 0.8.1) hides a slot with no visible panel and grows the last shown one, so the Projects panel takes the slot; no zero-height size.
+- Tests: 6 new in `inbox/size.rs` (lib 376 to 382), red first: height per line count, half-group cap, dragged maximum, the slot floor, the other slots' shares, waiting for the pointer, the owner's drag versus Scryne's size.
+- Trial: 3 new checks. `inbox.height`: hidden with no rows; one row pushes the Projects panel down; a second row waits while the pointer is over the Projects panel; a dragged height caps a third row and is saved. `inbox.minimize`: button, strip with totals drawn and saved, a click restores and focuses, closing the Projects panel while minimized restores, hidden again with no rows. `inbox.strip-shot`.
+- `cargo build` ok; `cargo test --lib` 382 passed; `cargo clippy --all-targets --features trial` 12 warnings, the baseline. Full trial: 193 of 196 in each run, identical; the 3 expected failures.
+
+Deviations:
+- The height counts lines drawn (rows, plus shown headers), so collapsing a header resizes too. Kit floors a slot at 100 px.
+- The skin measures what the dock keeps private (`workspace/splits.rs`): hover and extent per split, the tab bar per group.
+- A drag is a changed slot height in the same split with the same children while the Inbox shows; Scryne records each size it sets.
+- `inbox.minimize` is `scryne::MinimizeInbox` (no key) and the picker's Minimize Inbox. With the Projects panel hidden it does nothing. The strip's click is Ctrl+Shift+I, which lays out at once.
+- The empty-panel text is gone; the Inbox's own `LayoutChanged` now saves the layout.
 
 ## Phase 04 - Project indicators
 

@@ -9,6 +9,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -27,6 +28,7 @@ use super::{
     LAYOUT_VERSION, PanelEntity, badges,
     folders::{display_path, folder_of},
     projects::Projects,
+    splits,
 };
 use crate::{
     panels::{PanelKind, tab::TabFilter},
@@ -62,8 +64,13 @@ impl DockAreaRenderer for ScryneSkin {
         self.inner.frame(window, cx)
     }
 
+    /// Measured for the Inbox's height (spec 010 R5.2): the pointer over
+    /// the split, and its extent.
     fn split_frame(&self, node: NodeId, axis: Axis, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        self.inner.split_frame(node, axis, window, cx)
+        self.inner
+            .split_frame(node, axis, window, cx)
+            .on_hover(move |hovered, window, cx| splits::set_hovered(node, *hovered, window, cx))
+            .on_prepaint(move |bounds, window, cx| splits::set_extent(node, bounds.size.along(axis), window, cx))
     }
 
     fn center_frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
@@ -98,12 +105,18 @@ struct OverflowTabs {
 }
 
 impl TabGroupRenderer for OverflowTabs {
+    /// Measured, with the content frame, for the tab bar's height (spec
+    /// 010 R5.2).
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        self.inner.frame(group, window, cx)
+        let node = group.node();
+        self.inner.frame(group, window, cx).on_prepaint(move |bounds, _, cx| splits::set_group(node, Some(bounds.size.height), None, cx))
     }
 
     fn content_frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        self.inner.content_frame(group, window, cx)
+        let node = group.node();
+        self.inner
+            .content_frame(group, window, cx)
+            .on_prepaint(move |bounds, _, cx| splits::set_group(node, None, Some(bounds.size.height), cx))
     }
 
     fn render_tab_bar(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -70,9 +70,9 @@ use self::{
     row::Widths,
     watch::{Changes, DirWatcher},
 };
-use super::{EXPLORER_PANEL, PanelKind, ScrynePanel, tab};
+use super::{EXPLORER_PANEL, PanelKind, ScrynePanel, inbox, tab};
 use crate::{
-    actions::{NewProject, NewSession, NewTerminal, OpenFile, RemoveProject, ShowSession, ToggleFocusMode},
+    actions::{FocusInbox, NewProject, NewSession, NewTerminal, OpenFile, RemoveProject, ShowSession, ToggleFocusMode},
     sessions::{Sessions, TerminalSession, identity},
     workspace::{
         self,
@@ -2189,6 +2189,36 @@ impl ProjectsPanel {
         (pill, drawn)
     }
 
+    /// The minimized Inbox's strip, while it has rows (spec 010 R5.3):
+    /// `INBOX`, its totals and `▸`. A click brings the Inbox back and
+    /// focuses it.
+    fn render_inbox_strip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let counts = inbox::strip(cx)?;
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .id("inbox-strip")
+                .test_support()
+                .h(ROW_HEIGHT)
+                .flex_shrink_0()
+                .pl_3()
+                .pr_2()
+                .gap_1()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.6))
+                .text_size(px(11.))
+                .font_semibold()
+                .text_color(theme.muted_foreground)
+                .cursor_pointer()
+                .hover(|this| this.bg(theme.list_hover))
+                .child(div().flex_shrink_0().child("INBOX"))
+                .child(inbox::render_counts("inbox-strip", counts, cx))
+                .child(div().flex_1())
+                .child(div().flex_shrink_0().child("▸"))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.dispatch(FocusInbox, window, cx))),
+        )
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let focus_on = tab::TabFilter::get(cx).is_some_and(|filter| filter.on);
         let theme = cx.theme();
@@ -2447,6 +2477,7 @@ impl Render for ProjectsPanel {
             .on_action(cx.listener(Self::on_copy_path))
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
+            .children(self.render_inbox_strip(cx))
             .child(self.render_header(cx))
             .when(self.rows.is_empty(), |this| this.child(self.render_empty(cx)))
             .when(!self.rows.is_empty(), |this| this.child(

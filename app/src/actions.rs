@@ -96,5 +96,9 @@ gpui_kit::actions!(
         /// to the panel focused before. With no rows, a status bar message
         /// (spec 010 R4.7; Ctrl/Cmd+Shift+I).
         FocusInbox,
+        /// Minimize the Inbox to a strip at the top of the Projects panel:
+        /// the command `inbox.minimize`, with no default key (spec 010
+        /// R5.3). Also in the picker.
+        MinimizeInbox,
     ]
 );

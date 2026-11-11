@@ -102,10 +102,13 @@ pub enum PickerCommand {
     Browser,
     ReloadSettings,
     ResetLayout,
+    /// `inbox.minimize` (spec 010 R5.3).
+    MinimizeInbox,
 }
 
 impl PickerCommand {
-    pub const ALL: [Self; 5] = [Self::NewProject, Self::AddFolder, Self::Browser, Self::ReloadSettings, Self::ResetLayout];
+    pub const ALL: [Self; 6] =
+        [Self::NewProject, Self::AddFolder, Self::Browser, Self::ReloadSettings, Self::ResetLayout, Self::MinimizeInbox];
 }
 
 /// One row of the picker.
@@ -241,6 +244,9 @@ impl Picker {
             }
             PickerTarget::Command(PickerCommand::ResetLayout) => {
                 workspace.reset_layout(window, cx);
+            }
+            PickerTarget::Command(PickerCommand::MinimizeInbox) => {
+                workspace.minimize_inbox(window, cx);
             }
             PickerTarget::EditProfiles => {
                 workspace.edit_profiles(window, cx);
@@ -622,6 +628,7 @@ fn command_entry(command: PickerCommand) -> PickerEntry {
         PickerCommand::Browser => ("Browser preview", "a web page or a local development server, in the right dock"),
         PickerCommand::ReloadSettings => ("Reload settings", "read settings.jsonc again"),
         PickerCommand::ResetLayout => ("Reset layout", "discard the saved layout"),
+        PickerCommand::MinimizeInbox => ("Minimize Inbox", "to a strip at the top of the Projects panel"),
     };
     PickerEntry {
         target: PickerTarget::Command(command),
@@ -700,6 +707,7 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
         (PickerTarget::Command(PickerCommand::AddFolder), _) => IconName::FolderOpen,
         (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
+        (PickerTarget::Command(PickerCommand::MinimizeInbox), _) => IconName::Minus,
         (PickerTarget::Command(PickerCommand::Browser) | PickerTarget::OpenUrl(_), _) => IconName::Globe,
         (PickerTarget::EditProfiles, _) => IconName::Settings,
         (PickerTarget::StartIn(_) | PickerTarget::ChooseDirectory(_), _) => IconName::Folder,
@@ -871,7 +879,17 @@ mod tests {
     fn commands_follow_the_panels() {
         assert_eq!(
             labels(&all(), ""),
-            ["agent", "shell", "logs", "New project…", "Add folder…", "Browser preview", "Reload settings", "Reset layout"]
+            [
+                "agent",
+                "shell",
+                "logs",
+                "New project…",
+                "Add folder…",
+                "Browser preview",
+                "Reload settings",
+                "Reset layout",
+                "Minimize Inbox"
+            ]
         );
     }
 
@@ -882,7 +900,11 @@ mod tests {
         assert_eq!(labels(&all(), "new proj")[0], "New project…");
         assert_eq!(labels(&all(), "add fold")[0], "Add folder…");
         assert_eq!(labels(&all(), "browser")[0], "Browser preview");
-        assert_eq!(labels(&all(), "command"), ["New project…", "Add folder…", "Browser preview", "Reload settings", "Reset layout"]);
+        assert_eq!(labels(&all(), "minimize inbox")[0], "Minimize Inbox");
+        assert_eq!(
+            labels(&all(), "command"),
+            ["New project…", "Add folder…", "Browser preview", "Reload settings", "Reset layout", "Minimize Inbox"]
+        );
     }
 
     #[test]

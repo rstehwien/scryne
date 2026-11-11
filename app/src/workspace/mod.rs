@@ -22,6 +22,7 @@ mod routing;
 pub mod tabs;
 pub mod window_state;
 mod skin;
+pub mod splits;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -47,7 +48,7 @@ use self::{
 };
 use crate::{
     actions::{
-        CloseTab, EditProfiles, FocusInbox, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
+        CloseTab, EditProfiles, FocusInbox, MinimizeInbox, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
         ResetLayout, SaveLayout, ShowSession, StepFile, ToggleExplorer, ToggleFocusMode, ToggleTheme, ToggleUtilities,
     },
     attention::{self, Attention, AttentionEntry},
@@ -494,6 +495,12 @@ pub struct Workspace {
     before_inbox: Option<SharedString>,
     /// The status bar's message, and the task that clears it.
     message: Option<(SharedString, Task<()>)>,
+    /// The Inbox whose rows and view changes are followed, and those
+    /// subscriptions (spec 010 R5).
+    inbox_watch: Option<(EntityId, Vec<Subscription>)>,
+    /// The Inbox's slot as last seen or set, to tell the owner's drag
+    /// (spec 010 R5.2).
+    inbox_slot: crate::panels::inbox::size::Slot,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -548,6 +555,7 @@ impl Workspace {
             cx.subscribe_in(&dock_area, window, |this, _, event: &DockEvent, window, cx| {
                 if let DockEvent::LayoutChanged = event {
                     this.watch_explorer(window, cx);
+                    this.on_inbox_layout(window, cx);
                     this.on_layout_changed(cx);
                     this.keep_dragged_previews(cx);
                     this.keep_browser_docked(window, cx);
@@ -601,6 +609,8 @@ impl Workspace {
             frame_drawn: false,
             before_inbox: None,
             message: None,
+            inbox_watch: None,
+            inbox_slot: Default::default(),
             _subscriptions: subscriptions,
         };
 
@@ -2023,6 +2033,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(|this, _: &ToggleFocusMode, _, cx| this.toggle_focus_mode(cx)))
             .on_action(cx.listener(|this, _: &FocusInbox, window, cx| this.focus_inbox(window, cx)))
+            .on_action(cx.listener(|this, _: &MinimizeInbox, window, cx| this.minimize_inbox(window, cx)))
             .size_full()
             .flex()
             .flex_col()

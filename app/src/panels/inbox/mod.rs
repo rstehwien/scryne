@@ -1,10 +1,13 @@
 //! The Inbox (spec 010): one place for every session that needs the owner,
 //! grouped by project. It follows the global [`Sessions`] and each session
 //! as the Projects panel does, builds its tree with [`model::Tree`], and
-//! keeps the tree's order while the pointer is over it (R2.5).
+//! keeps the tree's order while the pointer is over it (R2.5). With no rows,
+//! or minimized, it reports itself hidden; the workspace sets its height
+//! (R5, see [`size`]).
 
 pub mod model;
 pub mod row;
+pub mod size;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -13,7 +16,8 @@ use std::{
 };
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
+    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu},
@@ -29,6 +33,7 @@ use self::{
 };
 use super::{INBOX_KEY, INBOX_PANEL, PanelKind, ScrynePanel, projects};
 use crate::{
+    actions::MinimizeInbox,
     sessions::{Sessions, TerminalSession, identity, status},
     workspace::{
         self, badges,
@@ -154,6 +159,27 @@ pub fn row_count(cx: &App) -> usize {
     entries(cx).iter().filter(|entry| model::group(entry.status, entry.unread).is_some()).count()
 }
 
+/// What the strip at the top of the Projects panel shows while the Inbox
+/// is minimized with rows (R5.3): the totals. Set by the workspace.
+#[derive(Default)]
+struct Strip(Option<Counts>);
+
+impl Global for Strip {}
+
+/// The strip's totals, while it shows.
+pub fn strip(cx: &App) -> Option<Counts> {
+    cx.try_global::<Strip>().and_then(|strip| strip.0)
+}
+
+/// Show the strip with `counts`, or hide it. Returns whether that changed.
+pub fn set_strip(counts: Option<Counts>, cx: &mut App) -> bool {
+    if strip(cx) == counts {
+        return false;
+    }
+    cx.set_global(Strip(counts));
+    true
+}
+
 /// What a row shows that can change, to redraw only when it does.
 #[derive(Clone, PartialEq)]
 struct Mark {
@@ -175,6 +201,14 @@ impl Mark {
             source: read.status().source(),
         }
     }
+}
+
+/// What the layout keeps of the Inbox's view.
+#[derive(Default)]
+struct View {
+    collapsed: HashSet<ProjectId>,
+    minimized: bool,
+    max_height: Option<Pixels>,
 }
 
 /// A line of the Inbox the owner can select.
@@ -210,6 +244,13 @@ pub struct InboxPanel {
     selected: Option<Item>,
     /// The pointer is over the Inbox.
     hovered: bool,
+    /// The line count the Inbox was last laid out for: shown, with its
+    /// height, when above zero (R5.1, R5.2). The workspace sets it.
+    laid: usize,
+    /// Minimized to the strip in the Projects panel (R5.3).
+    minimized: bool,
+    /// A height the owner dragged: the most the Inbox grows to (R5.2).
+    max_height: Option<Pixels>,
     marks: HashMap<u64, Mark>,
     session_watch: HashMap<u64, Subscription>,
     scroll: ScrollHandle,
@@ -219,20 +260,24 @@ pub struct InboxPanel {
 
 impl InboxPanel {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        Self::with_collapsed(HashSet::new(), window, cx)
+        Self::with_view(View::default(), window, cx)
     }
 
-    /// Rebuild after a restart: the layout keeps which headers are collapsed.
+    /// Rebuild after a restart: the layout keeps which headers are
+    /// collapsed, whether it is minimized and a height the owner dragged.
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
         let collapsed = info
             .get("collapsed")
             .and_then(|v| v.as_array())
             .map(|ids| ids.iter().filter_map(|id| id.as_u64()).collect())
             .unwrap_or_default();
-        Some(Self::with_collapsed(collapsed, window, cx))
+        let minimized = info.get("minimized").and_then(|v| v.as_bool()).unwrap_or(false);
+        let max_height = info.get("max_height").and_then(|v| v.as_f64()).filter(|h| *h > 0.).map(|h| px(h as f32));
+        Some(Self::with_view(View { collapsed, minimized, max_height }, window, cx))
     }
 
-    fn with_collapsed(collapsed: HashSet<ProjectId>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    fn with_view(view: View, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let View { collapsed, minimized, max_height } = view;
         cx.new(|cx| {
             let mut subscriptions = vec![
                 cx.observe(&Sessions::global(cx), |this: &mut Self, _, cx| this.sync_sessions(cx)),
@@ -253,6 +298,9 @@ impl InboxPanel {
                 collapsed,
                 selected: None,
                 hovered: false,
+                laid: 0,
+                minimized,
+                max_height,
                 marks: HashMap::new(),
                 session_watch: HashMap::new(),
                 scroll: ScrollHandle::new(),
@@ -329,6 +377,65 @@ impl InboxPanel {
     /// Whether the order is kept because the pointer is over the Inbox.
     pub fn is_frozen(&self) -> bool {
         self.hovered
+    }
+
+    /// How many lines the Inbox draws for the rows it has now: the rows,
+    /// and the headers when they show, less the rows under collapsed ones.
+    /// None when it has no rows (R5.1, R5.2).
+    pub fn line_count(&self, cx: &App) -> usize {
+        let tree = Tree::build(entries(cx));
+        let headers = tree.shows_headers();
+        tree.headers
+            .iter()
+            .map(|header| match headers {
+                true if self.collapsed.contains(&header.project) => 1,
+                true => 1 + header.rows.len(),
+                false => header.rows.len(),
+            })
+            .sum()
+    }
+
+    /// The line count the Inbox was last laid out for (R5.2).
+    pub fn laid_lines(&self) -> usize {
+        self.laid
+    }
+
+    /// Lay the Inbox out for `lines`: none hides it (R5.1).
+    pub fn set_laid(&mut self, lines: usize, cx: &mut Context<Self>) {
+        if self.laid != lines {
+            self.laid = lines;
+            cx.notify();
+        }
+    }
+
+    /// Shown in its slot: it has rows laid out and is not minimized.
+    pub fn is_shown(&self) -> bool {
+        self.laid > 0 && !self.minimized
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        self.minimized
+    }
+
+    /// Minimize to the strip, or restore (R5.3). The layout keeps it.
+    pub fn set_minimized(&mut self, minimized: bool, cx: &mut Context<Self>) {
+        if self.minimized != minimized {
+            self.minimized = minimized;
+            cx.emit(PanelEvent::LayoutChanged);
+            cx.notify();
+        }
+    }
+
+    /// A height the owner dragged, the most the Inbox grows to (R5.2).
+    pub fn max_height(&self) -> Option<Pixels> {
+        self.max_height
+    }
+
+    pub fn set_max_height(&mut self, height: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.max_height != height {
+            self.max_height = height;
+            cx.emit(PanelEvent::LayoutChanged);
+        }
     }
 
     /// The tree drawn.
@@ -580,7 +687,7 @@ impl InboxPanel {
         let focus = self.focus.clone();
         h_flex()
             .id("inbox-header")
-            .h(px(30.))
+            .h(size::HEADER_HEIGHT)
             .flex_shrink_0()
             .pl_3()
             .pr_1()
@@ -592,6 +699,18 @@ impl InboxPanel {
             .text_color(theme.muted_foreground)
             .child(div().flex_1().min_w_0().truncate().child("INBOX"))
             .child(render_counts("inbox-total", counts, cx))
+            .child(
+                Button::new("inbox-minimize")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Minus)
+                    .tooltip_with_action("Minimize", &MinimizeInbox, None)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // After this update: the workspace updates the Inbox.
+                        let focus = this.focus.clone();
+                        window.defer(cx, move |window, cx| focus.dispatch_action(&MinimizeInbox, window, cx));
+                    })),
+            )
             .context_menu(move |menu: PopupMenu, _, _| {
                 menu.action_context(focus.clone()).menu_with_disabled("Dismiss all done", Box::new(DismissAllDone), counts.done == 0)
             })
@@ -766,12 +885,13 @@ fn detail(status: status::Status, msg: Option<&str>) -> SharedString {
 
 /// The amber count of Needs you rows and the green count of Done rows,
 /// each hidden at zero (R2.1).
-fn render_counts(id: &str, counts: Counts, cx: &App) -> impl IntoElement {
+pub fn render_counts(id: &str, counts: Counts, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let count = |kind: &str, count: usize, color: Hsla| {
         (count > 0).then(|| {
             div()
                 .id(SharedString::from(format!("{id}:{kind}")))
+                .test_support()
                 .flex_shrink_0()
                 .px_1()
                 .rounded(px(3.))
@@ -819,13 +939,27 @@ impl BasePanel for InboxPanel {
         INBOX_PANEL
     }
 
-    /// The layout keeps the collapsed headers (R2.6).
+    /// The layout keeps the collapsed headers (R2.6), whether it is
+    /// minimized (R5.3) and a height the owner dragged (R5.2).
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
         let mut collapsed: Vec<ProjectId> = self.collapsed.iter().copied().collect();
         collapsed.sort();
-        state.info = PanelInfo::panel(serde_json::json!({"collapsed": collapsed}));
+        let mut info = serde_json::json!({"collapsed": collapsed});
+        if self.minimized {
+            info["minimized"] = true.into();
+        }
+        if let Some(height) = self.max_height {
+            info["max_height"] = f32::from(height).into();
+        }
+        state.info = PanelInfo::panel(info);
         state
+    }
+
+    /// Hidden with no rows laid out, and while minimized (R5.1, R5.3): the
+    /// dock collapses its slot and the panels sharing its split take it.
+    fn visible(&self, _: &App) -> bool {
+        self.is_shown()
     }
 }
 
@@ -846,7 +980,6 @@ impl Render for InboxPanel {
         let focused = self.focus.contains_focused(window, cx);
         let indent = self.shown.shows_headers();
         let lines = self.lines(cx);
-        let empty = lines.is_empty();
         let rows: Vec<AnyElement> = lines
             .into_iter()
             .map(|line| {
@@ -856,6 +989,7 @@ impl Render for InboxPanel {
             .collect();
         v_flex()
             .id("inbox")
+            .test_support()
             .size_full()
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
@@ -875,27 +1009,23 @@ impl Render for InboxPanel {
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .child(self.render_header(cx))
-            .when(empty, |this| {
-                this.child(
-                    v_flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Nothing needs you"),
-                )
-            })
-            .when(!empty, |this| {
-                this.child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .child(div().id("inbox-rows").size_full().py_1().overflow_y_scroll().track_scroll(&self.scroll).children(rows))
-                        .vertical_scrollbar(&self.scroll),
-                )
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("inbox-rows")
+                            .test_support()
+                            .size_full()
+                            .py(size::LIST_PADDING)
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(rows),
+                    )
+                    .vertical_scrollbar(&self.scroll),
+            )
     }
 }
 
