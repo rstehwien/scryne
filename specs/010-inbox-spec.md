@@ -55,7 +55,7 @@ One place shows every session that needs the owner, grouped by project, and ever
 ### R5 Size
 
 1. With no rows, the Inbox is hidden, minimized or not: its slot collapses and the panels sharing its split take the space. It appears again when it has a row.
-2. When the Inbox shares a split with other panels, its height follows its row count, from one row's height up to half the group's height; the Projects panel takes the rest. It appears, hides and resizes only when its row count changes, and not while the pointer is over it or the panels sharing its split. A height the owner drags is kept as its maximum.
+2. When the Inbox shares a split with other panels, its height follows the lines it draws (its rows, and project headers when they show), from one line's height up to half the group's height; the Projects panel takes the rest. It appears, hides and resizes only when that line count changes, and not while the pointer is over it or the panels sharing its split. A height the owner drags is kept as its maximum.
 3. The Inbox header has a minimize button, also bound to the command `inbox.minimize`. A minimized Inbox keeps its place and split. While it has rows, the Projects panel shows a one-line strip at its top: `INBOX`, the total amber and green counts, and `▸`. A click on the strip restores the Inbox.
 4. Hiding the Projects panel while the Inbox is minimized restores the Inbox first, so the strip is never lost.
 

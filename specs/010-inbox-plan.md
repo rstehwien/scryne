@@ -159,3 +159,64 @@ Owner checks on Linux (not yet run, owner to run):
 2. Ctrl+Shift+I, then Enter, go to it.
 3. Approving it removes the row.
 4. A project header shows amber while any of its agents is blocked, even with its folders changed.
+
+## Phase 05 - Final review fixes
+
+Goal: the Inbox's size never waits on a mouse-leave that did not arrive ([final review](010-inbox-final-review.md) I1).
+
+### Tasks
+- [x] I1: trial check first: the pointer over the Inbox's split, the window deactivated and reactivated with no mouse-leave, then a new row resizes the Inbox.
+- [x] I1: find what ends the split's hover when the leave is missed, and add the fix only if nothing does. Nothing to add (see Evidence).
+
+### Acceptance criteria
+- The new trial check passes; `cargo build`, `cargo test --lib`, `cargo clippy` at the baseline, and the full trial passes in two runs.
+
+### Out of scope
+- D1–D3 and T1–T3 of the final review.
+
+### Risks / blockers
+- The headless platform cannot place the pointer for GPUI's re-read, so the trial proves the Inbox follows the hover's end, not X11's pointer query.
+
+### Evidence
+
+Complete on Linux, 2026-11-10.
+
+- `cargo build` ok; `cargo test --features trial --lib` 386 passed; `cargo clippy --all-targets --features trial` 12 warnings, the baseline. Full trial: 206 of 209 in each run (205 before, plus `inbox.leave-missed`), identical, no flakes; the 3 expected failures (`term.resize-redraw-login`, `term.resize-redraw-norc-longprompt`, `restore.restart-dirty-doc`).
+
+- The check went green with no code change, so the fix was not written. GPUI ends a stale hover itself: on every focus change it re-reads the pointer (`Window::bounds_changed`, gpui-pre 0.3.10 `window.rs:2806`, via QueryPointer on X11) and re-checks every `on_hover` at the next paint (`div.rs`), so the split's `set_hovered(false)` runs and lays the Inbox out. X11 skips the leave only for grab-mode leaves (gpui-pre-linux `x11/client.rs:1403`); that hover then ends at the pointer's next motion in the window or the next focus change, which clearing on deactivation would not improve.
+- New trial check `inbox.leave-missed` (section `inbox`, after `inbox.height`): over the split before, not hovered while another window has the focus, active again and not hovered, and a row leaving resizes the Inbox to two lines.
+
+Deviations:
+- I1 is recorded as will not fix in the final review; no production code changed.
+
+## Phase 06 - Final review cleanup
+
+Goal: the cleanup items of the [final review](010-inbox-final-review.md) are done (D1–D3).
+
+### Tasks
+- [x] D1: move `row_is`'s doc comment back above it, off `git_dot` (`app/src/panels/projects/mod.rs`).
+- [x] D2: R5.2 says the height follows the lines the Inbox draws, as the code does.
+- [x] D3: `sync_inbox` builds the Inbox's tree once per call and reads its rows, lines and strip counts from it.
+
+### Acceptance criteria
+- No behavior changes: `cargo build`, `cargo test --lib`, `cargo clippy` at the baseline, and the full trial passes in two runs.
+
+### Out of scope
+- T1–T3 of the final review; the optional item of the Phase 05 review.
+
+### Risks / blockers
+- D3 moves the line count out of `InboxPanel`; the trial's `inbox.height` and `inbox.collapse` checks cover it.
+
+### Evidence
+
+Complete on Linux, 2026-11-10.
+
+- D1: `row_is`'s doc comment is back above it; `git_dot` has its own only.
+- D2: R5.2 now says the height follows the lines the Inbox draws (its rows, and project headers when they show), and changes only when that count does.
+- D3: `Tree::row_count` and `Tree::lines(collapsed)` in `inbox/model.rs`; `sync_inbox` builds one tree and reads rows, lines and the strip's counts from it; `InboxPanel::line_count` takes that tree.
+- Tests: 1 new, red first (lib 386 to 387): `the_lines_drawn_are_the_rows_and_the_shown_headers_less_collapsed_rows`.
+- `cargo build` ok; `cargo test --features trial --lib` 387 passed; `cargo clippy --all-targets --features trial` 12 warnings, the baseline.
+- Full trial: 206 of 209 in each run, identical, no flakes; the 3 expected failures.
+
+Deviations:
+- None.

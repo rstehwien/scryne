@@ -2405,12 +2405,12 @@ pub fn go_to_session(id: u64, preview: bool, focus: &FocusHandle, window: &mut W
     dispatch_from(focus, ShowSession { id, preview }, window, cx);
 }
 
-/// Whether `row` is the one `key` names.
 /// A Git dot, as a directory row draws it.
 fn git_dot(dot: Dot, cx: &App) -> Div {
     div().size(DOT_SIZE).rounded_full().flex_shrink_0().bg(dot.color(cx.theme()).opacity(0.8))
 }
 
+/// Whether `row` is the one `key` names.
 fn row_is(row: &Row, key: &RowKey) -> bool {
     match (row, key) {
         (Row::Project { project }, RowKey::Project(id)) => project == id,

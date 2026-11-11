@@ -3,7 +3,7 @@
 //! is over the Inbox. A pure model: the panel gives it each session's
 //! status and reads the tree back.
 
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use crate::sessions::status::Status;
 
@@ -123,6 +123,24 @@ impl Tree {
 
     pub fn counts(&self) -> Counts {
         Counts::of(self.headers.iter().flat_map(|header| &header.rows))
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.headers.iter().map(|header| header.rows.len()).sum()
+    }
+
+    /// How many lines the Inbox draws (R5.2): the rows, and the headers when
+    /// they show, less the rows under `collapsed` ones.
+    pub fn lines(&self, collapsed: &HashSet<u64>) -> usize {
+        let headers = self.shows_headers();
+        self.headers
+            .iter()
+            .map(|header| match headers {
+                true if collapsed.contains(&header.project) => 1,
+                true => 1 + header.rows.len(),
+                false => header.rows.len(),
+            })
+            .sum()
     }
 
     /// What shows while the pointer is over the Inbox (R2.5), with `self`
@@ -421,6 +439,19 @@ mod tests {
         assert!(!Tree::build([entry(1, 10, Status::Done, 0), entry(2, 10, Status::Error, 0)]).shows_headers());
         assert!(Tree::build([entry(1, 10, Status::Done, 0), entry(2, 20, Status::Error, 0)]).shows_headers());
         assert!(!Tree::default().shows_headers());
+    }
+
+    #[test]
+    fn the_lines_drawn_are_the_rows_and_the_shown_headers_less_collapsed_rows() {
+        let one = Tree::build([entry(1, 10, Status::Done, 0), entry(2, 10, Status::Error, 0)]);
+        assert_eq!(one.lines(&HashSet::new()), 2, "a hidden header is no line");
+        assert_eq!(one.lines(&HashSet::from([10])), 2, "nor does collapsing it hide its rows");
+        let two = Tree::build([entry(1, 10, Status::Done, 0), entry(2, 10, Status::Error, 0), entry(3, 20, Status::Done, 0)]);
+        assert_eq!(two.lines(&HashSet::new()), 5);
+        assert_eq!(two.lines(&HashSet::from([10])), 3, "a collapsed header is one line");
+        assert_eq!(two.lines(&HashSet::from([10, 20])), 2);
+        assert_eq!(Tree::default().lines(&HashSet::new()), 0);
+        assert_eq!((two.row_count(), Tree::default().row_count()), (3, 0));
     }
 
     #[test]

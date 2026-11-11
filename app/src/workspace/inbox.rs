@@ -195,7 +195,8 @@ impl Workspace {
     /// action, lays it out regardless. Also shows or hides the strip (R5.3).
     pub fn sync_inbox(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((info, inbox)) = self.inbox(cx) else { return };
-        let (rows, lines) = (inbox::row_count(cx), inbox.read(cx).line_count(cx));
+        let tree = Tree::build(inbox::entries(cx));
+        let (rows, lines) = (tree.row_count(), inbox.read(cx).line_count(&tree));
         let split = self.inbox_split(&info, cx);
         let pointer_over = !force
             && window.is_window_active()
@@ -209,7 +210,7 @@ impl Workspace {
             }
             window.refresh();
         }
-        let strip = (inbox.read(cx).is_minimized() && rows > 0).then(|| Tree::build(inbox::entries(cx)).counts());
+        let strip = (inbox.read(cx).is_minimized() && rows > 0).then(|| tree.counts());
         if inbox::set_strip(strip, cx) {
             cx.refresh_windows();
         }

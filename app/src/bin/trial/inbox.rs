@@ -85,6 +85,7 @@ pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
         enter_in_focus_mode(t, &a1, &b1, a, b)?;
         focus_key(t, &a1, &a2)?;
         height(t, &a1, &a2, &b1)?;
+        leave_missed(t, &b1)?;
         minimize(t, &a1, &a2)
     })();
 
@@ -601,6 +602,63 @@ fn height(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Result<(
     if let Some(inbox) = inbox_panel(t) {
         t.app(|_, cx| inbox.update(cx, |inbox, cx| inbox.set_max_height(None, cx)));
     }
+    Ok(())
+}
+
+/// A window that takes the focus from the workspace's.
+struct Blank;
+
+impl gpui_kit::Render for Blank {
+    fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+    }
+}
+
+/// R5.2 (final review I1): a mouse-leave that never arrives does not hold
+/// the Inbox's size. The pointer is over the Inbox's split when another
+/// window takes the focus; back in the workspace's window, a row leaving
+/// resizes the Inbox. GPUI re-reads the pointer on every focus change and
+/// re-checks hover on the next paint, which ends the split's hover; this
+/// checks that the Inbox follows. The headless platform reads the pointer
+/// as (0, 0), not where X11's QueryPointer would put it. Leaves `b1` done
+/// again, as the section before left it.
+fn leave_missed(t: &mut Trial, b1: &Agent) -> anyhow::Result<()> {
+    away(t);
+    let split = slot(t).map(|(split, ..)| split);
+    let over = point(px(150.), px(WINDOW.1 * 0.8));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: over, pressed_button: None, modifiers: Modifiers::default() }));
+    t.settle(60);
+    let hovered = |t: &mut Trial| split.is_some_and(|split| t.app(|_, cx| scryne::workspace::splits::is_hovered(split, cx)));
+    let over_split = hovered(t);
+    // Another window takes the focus, with no mouse-leave, and gives it back.
+    let other = t.h.open(gpui_kit::size(px(200.), px(100.)), |_, cx| cx.new(|_| Blank))?;
+    let other: gpui_kit::AnyWindowHandle = other.into();
+    t.h.cx.update_window(other, |_, window, _| window.activate_window())?;
+    t.settle(100);
+    let inactive = !t.app(|window, _| window.is_window_active());
+    let while_inactive = hovered(t);
+    t.app(|window, _| window.activate_window());
+    t.settle(100);
+    t.h.cx.update_window(other, |_, window, _| window.remove_window())?;
+    t.settle(60);
+    let active = t.app(|window, _| window.is_window_active());
+    let forgotten = !hovered(t);
+    // One project's rows only: the headers go, so the Inbox draws 2 lines.
+    let left = report(t, b1, "state=working", Status::Working);
+    let target = want(t, 2);
+    let resized = t.wait_until(Duration::from_secs(5), |t| about(list_height(t), target)).is_some();
+    let list = list_height(t);
+    t.check(
+        "inbox.leave-missed",
+        AREA,
+        "With the pointer over the Inbox's split when another window takes the focus and no mouse-leave arrives, the focus change ends the split's hover (GPUI re-reads the pointer), and back in the window a row leaving resizes the Inbox",
+        Some(over_split && inactive && !while_inactive && active && forgotten && left && resized),
+        json!({"over_split": over_split, "inactive": inactive, "hovered_while_inactive": while_inactive, "active_again": active, "hover_forgotten": forgotten, "row_left": left,
+               "resized": resized, "list_height": list.map(f32::from), "want": f32::from(target)}),
+    );
+    away(t);
+    report(t, b1, "state=done", Status::Done);
+    t.settle(200);
     Ok(())
 }
 

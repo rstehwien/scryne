@@ -379,20 +379,10 @@ impl InboxPanel {
         self.hovered
     }
 
-    /// How many lines the Inbox draws for the rows it has now: the rows,
-    /// and the headers when they show, less the rows under collapsed ones.
-    /// None when it has no rows (R5.1, R5.2).
-    pub fn line_count(&self, cx: &App) -> usize {
-        let tree = Tree::build(entries(cx));
-        let headers = tree.shows_headers();
-        tree.headers
-            .iter()
-            .map(|header| match headers {
-                true if self.collapsed.contains(&header.project) => 1,
-                true => 1 + header.rows.len(),
-                false => header.rows.len(),
-            })
-            .sum()
+    /// How many lines the Inbox draws for `tree`, built from the sessions
+    /// now, with its headers collapsed as they are (R5.1, R5.2).
+    pub fn line_count(&self, tree: &Tree) -> usize {
+        tree.lines(&self.collapsed)
     }
 
     /// The line count the Inbox was last laid out for (R5.2).
@@ -445,7 +435,7 @@ impl InboxPanel {
 
     /// How many rows the Inbox shows, collapsed or not.
     pub fn row_count(&self) -> usize {
-        self.shown.headers.iter().map(|header| header.rows.len()).sum()
+        self.shown.row_count()
     }
 
     pub fn selected(&self) -> Option<Item> {
