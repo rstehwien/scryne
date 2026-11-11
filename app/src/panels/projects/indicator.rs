@@ -2,12 +2,12 @@
 //! sessions' badges and its folders' Git dots, and the counts its tooltip
 //! words.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet, path::PathBuf};
 
 use super::git::{Dot, Status as File};
 use crate::panels::inbox::model::{Group, group};
 use crate::sessions::status::Status;
-use crate::workspace::badges::Badge;
+use crate::workspace::badges::{Badge, badge};
 
 /// What a project header shows at its right edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +47,28 @@ pub fn strongest(indicators: impl IntoIterator<Item = Indicator>) -> Option<Indi
         .filter_map(|indicator| Some((indicator.rank()?, Reverse(dot(indicator)), indicator)))
         .min_by_key(|(rank, dot, _)| (*rank, *dot))
         .map(|(_, _, indicator)| indicator)
+}
+
+/// A project's indicator and its tooltip's counts: from its sessions'
+/// statuses and unread marks, and the dots of its items' changed
+/// repositories ([`super::git::GitState::item_dots`]), a repository two
+/// items share counted once.
+pub fn of_project(sessions: impl IntoIterator<Item = (Status, bool)>, repos: &[(PathBuf, Vec<Dot>)]) -> (Option<Indicator>, Counts) {
+    let sessions: Vec<(Status, bool)> = sessions.into_iter().collect();
+    let badges = sessions.iter().filter_map(|&(status, unread)| badge(status, unread)).map(Indicator::Badge);
+    let dots = repos.iter().flat_map(|(_, dots)| dots.iter().copied().map(Indicator::Dot));
+    let changed: BTreeSet<&PathBuf> = repos.iter().map(|(repo, _)| repo).collect();
+    (strongest(badges.chain(dots)), Counts::of(sessions, changed.len()))
+}
+
+/// The indicator's tooltip: the counts in words, else (an unread shell
+/// with nothing counted) what the badge says.
+pub fn tooltip(indicator: Indicator, counts: &Counts) -> String {
+    let words = counts.words();
+    match indicator {
+        Indicator::Badge(badge) if words.is_empty() => badge.label().to_string(),
+        _ => words,
+    }
 }
 
 /// What the indicator's tooltip counts (R6.4).
@@ -92,6 +114,8 @@ impl Counts {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     /// One or more indicators of each rank of R6.2, strongest first.
@@ -180,6 +204,36 @@ mod tests {
             3,
         );
         assert_eq!(counts, Counts { need_you: 2, done: 3, working: 2, repositories: 3 });
+    }
+
+    #[test]
+    fn a_project_weighs_its_sessions_and_its_repositories_each_once() {
+        let repo = |path: &str, dots: &[Dot]| (PathBuf::from(path), dots.to_vec());
+        let conflict = Dot::File(File::Conflict);
+        let repos = [repo("/p/a", &[Dot::File(File::Modified)]), repo("/p/b", &[conflict, Dot::Operation]), repo("/p/a", &[Dot::Ahead])];
+        let sessions = [(Status::Working, false), (Status::Done, true)];
+        let (indicator, counts) = of_project(sessions, &repos);
+        assert_eq!(indicator, Some(Indicator::Dot(Dot::Operation)));
+        assert_eq!(counts, Counts { need_you: 0, done: 1, working: 1, repositories: 2 });
+        // A blocked agent beats the changed folders.
+        let blocked = [(Status::NeedsPermission, false), (Status::Done, true)];
+        assert_eq!(of_project(blocked, &repos).0, Some(Indicator::Badge(Badge::NeedsPermission)));
+        // Only Git: the strongest dot; only a read exit: nothing.
+        assert_eq!(
+            of_project([], &repos[..1]),
+            (Some(Indicator::Dot(Dot::File(File::Modified))), Counts { repositories: 1, ..Counts::default() })
+        );
+        assert_eq!(of_project([(Status::Exited, false), (Status::Idle, false)], &[]), (None, Counts::default()));
+    }
+
+    #[test]
+    fn the_tooltip_falls_back_to_the_badge_with_nothing_counted() {
+        let unread = Indicator::Badge(Badge::Unread);
+        assert_eq!(tooltip(unread, &Counts::default()), "Unread");
+        let counts = Counts { working: 1, ..Counts::default() };
+        assert_eq!(tooltip(unread, &counts), "1 working");
+        let dot = Indicator::Dot(Dot::File(File::Modified));
+        assert_eq!(tooltip(dot, &Counts { repositories: 1, ..Counts::default() }), "1 repository changed");
     }
 
     #[test]

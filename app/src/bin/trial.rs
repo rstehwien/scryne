@@ -30,6 +30,8 @@ mod files;
 mod harness;
 #[path = "trial/inbox.rs"]
 mod inbox;
+#[path = "trial/indicators.rs"]
+mod indicators;
 #[path = "trial/inspect.rs"]
 mod inspect;
 #[path = "trial/layout.rs"]
@@ -239,6 +241,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     section(&mut t, "sessions.resume", "restore", resume::resume);
     section(&mut t, "reports", "attention", reports::reports);
     section(&mut t, "inbox", "inbox", inbox::inbox);
+    section(&mut t, "inbox.indicators", "indicators", indicators::indicators);
     section(&mut t, "tabs.close", "tabs", tabs::tabs);
     section(&mut t, "browser", "browser", browser::browser_section);
 

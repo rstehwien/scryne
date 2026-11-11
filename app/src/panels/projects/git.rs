@@ -200,6 +200,14 @@ impl RepoSummary {
         self.ahead.map(|_| Dot::Ahead)
     }
 
+    /// The dots a project's indicator weighs (spec 010 R6.2): the row's
+    /// dot, and an operation in progress, which a file's dot hides on the
+    /// row.
+    pub fn dots(&self) -> Vec<Dot> {
+        let operation = self.operation.filter(|_| self.strongest.is_some()).map(|_| Dot::Operation);
+        self.dot().into_iter().chain(operation).collect()
+    }
+
     /// The row's `↑` and counts, in the row's order; none that are zero.
     pub fn counts(&self) -> Vec<(Count, String)> {
         let ahead = self.ahead.map(|ahead| {
@@ -391,6 +399,28 @@ impl GitState {
     /// included (spec R3.6).
     pub fn strongest_below(&self, dir: &Path) -> Option<Dot> {
         self.below.get(dir).copied()
+    }
+
+    /// The changed repositories of a project's item at `path`, each with
+    /// its dots (spec 010 R6): for a folder, each repository at or below
+    /// it ([`RepoSummary::dots`]); for an item inside a repository, that
+    /// repository with the item's own status and its operation. By path.
+    pub fn item_dots(&self, path: &Path, is_dir: bool) -> Vec<(PathBuf, Vec<Dot>)> {
+        let mut found: Vec<(PathBuf, Vec<Dot>)> = Vec::new();
+        if is_dir {
+            let below = self.repos.iter().filter(|(repo, _)| repo.starts_with(path));
+            found.extend(below.map(|(repo, status)| (repo.clone(), status.summary.dots())));
+        }
+        if !self.repos.contains_key(path)
+            && let Some((repo, status)) = innermost(&self.repos, path)
+        {
+            let own = if is_dir { status.dirs.get(path) } else { status.files.get(path) };
+            let operation = status.summary.operation.map(|_| Dot::Operation);
+            found.push((repo.clone(), own.map(|&own| Dot::File(own)).into_iter().chain(operation).collect()));
+        }
+        found.retain(|(_, dots)| !dots.is_empty());
+        found.sort();
+        found
     }
 
     /// Keep `repo`'s newly read status. Returns whether its changed files
@@ -970,6 +1000,50 @@ mod tests {
         assert_eq!(local.counts_words(), "2 unstaged, 1 on no remote");
         assert!(RepoSummary::default().counts().is_empty());
         assert_eq!(RepoSummary::default().counts_words(), "");
+    }
+
+    #[test]
+    fn a_repository_in_an_operation_gives_the_operation_dot_too() {
+        let merging = RepoSummary { operation: Some(Operation::Merging), ..RepoSummary::default() };
+        assert_eq!(merging.dots(), [Dot::Operation]);
+        let modified = RepoSummary { strongest: Some(Status::Modified), ..merging.clone() };
+        assert_eq!(modified.dot(), Some(Dot::File(Status::Modified)));
+        assert_eq!(modified.dots(), [Dot::File(Status::Modified), Dot::Operation]);
+        let ahead = RepoSummary { ahead: Some(Ahead { commits: 1, local: false }), ..RepoSummary::default() };
+        assert_eq!(ahead.dots(), [Dot::Ahead]);
+        assert!(RepoSummary::default().dots().is_empty());
+    }
+
+    #[test]
+    fn an_item_gives_the_dots_of_its_repositories() {
+        let mut git = GitState::default();
+        let none = BTreeSet::new();
+        let repos = ["/p/a", "/p/b/x", "/p/b/y", "/p/c"];
+        git.sync(&none, &repos.map(PathBuf::from).into_iter().collect());
+        let modified = RepoSummary { strongest: Some(Status::Modified), ..RepoSummary::default() };
+        let rebasing = RepoSummary { strongest: Some(Status::Added), operation: Some(Operation::Rebasing), ..RepoSummary::default() };
+        let mut a = RepoStatus { summary: modified.clone(), ..RepoStatus::default() };
+        a.files.insert("/p/a/src/main.rs".into(), Status::Modified);
+        a.dirs.insert("/p/a/src".into(), Status::Modified);
+        git.set_status("/p/a".into(), a);
+        git.set_status("/p/b/x".into(), RepoStatus { summary: rebasing, ..RepoStatus::default() });
+        git.set_status("/p/b/y".into(), RepoStatus::default());
+        git.set_status("/p/c".into(), RepoStatus { summary: modified, ..RepoStatus::default() });
+        let dots = |path: &str, is_dir| git.item_dots(Path::new(path), is_dir);
+        // A repository's own folder, and a folder holding repositories: each
+        // changed one, a clean one left out.
+        assert_eq!(dots("/p/a", true), [(PathBuf::from("/p/a"), vec![Dot::File(Status::Modified)])]);
+        assert_eq!(dots("/p/b", true), [(PathBuf::from("/p/b/x"), vec![Dot::File(Status::Added), Dot::Operation])]);
+        assert!(dots("/p/b/y", true).is_empty());
+        // A folder or a file inside a repository: its own status.
+        assert_eq!(dots("/p/a/src", true), [(PathBuf::from("/p/a"), vec![Dot::File(Status::Modified)])]);
+        assert_eq!(dots("/p/a/src/main.rs", false), [(PathBuf::from("/p/a"), vec![Dot::File(Status::Modified)])]);
+        assert!(dots("/p/a/docs", true).is_empty());
+        assert!(dots("/p/c/README.md", false).is_empty());
+        // Inside a repository in an operation, the operation counts.
+        assert_eq!(dots("/p/b/x/src", true), [(PathBuf::from("/p/b/x"), vec![Dot::Operation])]);
+        // Nothing read there.
+        assert!(dots("/q", true).is_empty());
     }
 
     #[test]

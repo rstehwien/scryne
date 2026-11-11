@@ -33,7 +33,7 @@ const COMMAND_SHOWS: Duration = Duration::from_secs(5);
 /// Acceptance 8: repositories in the trial's folder.
 const MANY: usize = 200;
 
-fn explorer(t: &mut Trial) -> anyhow::Result<Entity<ProjectsPanel>> {
+pub fn explorer(t: &mut Trial) -> anyhow::Result<Entity<ProjectsPanel>> {
     t.panels()
         .into_iter()
         .find_map(|p| match p.entity {
@@ -128,7 +128,7 @@ fn sweep(t: &mut Trial, e: &Entity<ProjectsPanel>) -> Option<Duration> {
     t.wait_until(Duration::from_secs(20), move |t| !t.h.cx.read_entity(&e, |e, _| e.is_git_busy()))
 }
 
-fn git(repo: &Path, args: &[&str]) -> bool {
+pub fn git(repo: &Path, args: &[&str]) -> bool {
     Command::new("git")
         .args(["-c", "user.name=trial", "-c", "user.email=trial@example.invalid", "-c", "commit.gpgsign=false", "-C"])
         .arg(repo)

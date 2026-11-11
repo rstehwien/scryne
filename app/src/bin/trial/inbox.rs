@@ -32,10 +32,10 @@ const MSG: &str = "Allow edit of src/main.rs?";
 const MSG_B64: &str = "QWxsb3cgZWRpdCBvZiBzcmMvbWFpbi5ycz8=";
 
 /// A fake agent in a project.
-struct Agent {
-    key: String,
-    id: u64,
-    s: Entity<TerminalSession>,
+pub struct Agent {
+    pub key: String,
+    pub id: u64,
+    pub s: Entity<TerminalSession>,
 }
 
 pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
@@ -105,7 +105,7 @@ pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
     result
 }
 
-fn new_project(t: &mut Trial, name: &str, dir: &Path) -> ProjectId {
+pub fn new_project(t: &mut Trial, name: &str, dir: &Path) -> ProjectId {
     let projects = t.read(|ws, _| ws.projects().clone());
     let dir = dir.to_path_buf();
     let id = t.app(|_, cx| {
@@ -119,7 +119,7 @@ fn new_project(t: &mut Trial, name: &str, dir: &Path) -> ProjectId {
     id
 }
 
-fn fake_agent(t: &mut Trial, title: &str, dir: &Path, project: ProjectId) -> anyhow::Result<Agent> {
+pub fn fake_agent(t: &mut Trial, title: &str, dir: &Path, project: ProjectId) -> anyhow::Result<Agent> {
     let spec = ShellSpec { project: Some(project), ..bash_norc(title, dir, Some("$ "), &[]) };
     let (key, _) = t.new_terminal(spec, DockPlacement::Center)?;
     let s = t.terminal_session(&key)?;
@@ -130,7 +130,7 @@ fn fake_agent(t: &mut Trial, title: &str, dir: &Path, project: ProjectId) -> any
 
 /// Types `printf` for one OSC 7501 report into a fake agent's shell, and
 /// waits for its status.
-fn report(t: &mut Trial, fake: &Agent, fields: &str, want: Status) -> bool {
+pub fn report(t: &mut Trial, fake: &Agent, fields: &str, want: Status) -> bool {
     t.write(&fake.s, &format!("printf '\\033]7501;{fields}\\033\\\\'\n"));
     let s = fake.s.clone();
     t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&s, |s, _| s.status().status()) == want).is_some()
@@ -182,13 +182,13 @@ fn dispatch(t: &mut Trial, action: impl Action) {
 }
 
 /// The pointer leaves the Inbox, so that its order is not kept (R2.5).
-fn away(t: &mut Trial) {
+pub fn away(t: &mut Trial) {
     let position = point(px(WINDOW.0 * 0.6), px(WINDOW.1 * 0.4));
     t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }));
     t.settle(60);
 }
 
-fn drawn(t: &mut Trial, id: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+pub fn drawn(t: &mut Trial, id: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
     let want = format!("Name(\"{id}\")");
     t.elements().into_iter().find(|e| last_id(e) == want).map(|e| e.bounds())
 }

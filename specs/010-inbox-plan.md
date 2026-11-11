@@ -123,10 +123,10 @@ Deviations:
 Goal: every project header shows its most important indicator, expanded or collapsed (R6).
 
 ### Tasks
-- [ ] Draw the phase 01 winner at the right edge of each project header: a session badge through `badges.rs`, a Git dot as the folder rows draw it. Tooltip from R6.4.
-- [ ] Recompute on session, Git and project changes, within one render (R6.5).
-- [ ] Trial checks: each R6.2 rank on a header, expanded and collapsed, including a blocked agent beating a changed folder.
-- [ ] List the owner checks from the spec's Acceptance in the evidence, with their results once run.
+- [x] Draw the phase 01 winner at the right edge of each project header: a session badge through `badges.rs`, a Git dot as the folder rows draw it. Tooltip from R6.4.
+- [x] Recompute on session, Git and project changes, within one render (R6.5).
+- [x] Trial checks: each R6.2 rank on a header, expanded and collapsed, including a blocked agent beating a changed folder.
+- [x] List the owner checks from the spec's Acceptance in the evidence, with their results once run. (Listed; not yet run.)
 
 ### Acceptance criteria
 - Those trial checks pass with all earlier ones; `cargo test --lib`, `cargo clippy` and the full trial pass, the same in two runs.
@@ -137,3 +137,25 @@ Goal: every project header shows its most important indicator, expanded or colla
 
 ### Risks / blockers
 - The header's right edge already holds the focus-mode icon; the indicator sits before it, and the project name truncates first.
+
+### Evidence
+
+Built on Linux, 2026-11-10. Open: the owner checks are not yet run.
+
+- Tests: 4 new (lib 382 to 386), red first: `RepoSummary::dots`, `GitState::item_dots` (`git.rs`); `of_project` and `tooltip` (`indicator.rs`).
+- `ProjectsPanel::project_indicator` computes winner and tooltip as the header renders; session, Git and project changes already redraw the panel (R6.5). Ids: `project-indicator:<id>` holding `badge-project:<id>:<name>` or `dot-project:<id>`.
+- Trial: 12 new checks in `trial/indicators.rs` (section `inbox.indicators`): three fake agents in a project whose folder is a Git repository and whose long name is cut short. `indicator.none`, then `rank-9` up to `rank-1`, weakest first, so each beats those before: working, read done, modified file, read error, bell (blue), unread done, merge conflict, unread error, blocked. Each in the render after the change, at the right edge, and collapsed. `indicator.blocked-beats-git`: amber with a conflicted, modified repository; tooltip "3 need you, 1 repository changed". `indicator.shot`.
+- `cargo build` ok; `cargo test --lib` 386 passed; `cargo clippy --all-targets --features trial` 12 warnings, the baseline.
+- Full trial: 205 of 208 in each run (193 before, plus 12), identical; the 3 expected failures.
+
+Deviations:
+- A repository mid-operation adds the rank-3 operation dot even when a file's dot shows on its row.
+- A folder inside a repository weighs its own status and the repository's operation.
+- With nothing counted (a bell in a plain shell), the tooltip is the badge's label, "Unread".
+- Trial helpers in `inbox.rs` and `repos.rs` are now `pub`.
+
+Owner checks on Linux (not yet run, owner to run):
+1. A Claude permission request appears in the Inbox under the right project.
+2. Ctrl+Shift+I, then Enter, go to it.
+3. Approving it removes the row.
+4. A project header shows amber while any of its agents is blocked, even with its folders changed.

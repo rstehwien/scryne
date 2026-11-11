@@ -66,6 +66,7 @@ use self::{
     changes::{ChangedExpansion, Node},
     discover::Discovered,
     git::GitState,
+    indicator::Indicator,
     model::{PlaceId, PlaceSpec, PlaceholderKind, Row, RowKey, SavedPlace, TreeModel},
     row::Widths,
     watch::{Changes, DirWatcher},
@@ -945,6 +946,19 @@ impl ProjectsPanel {
         let own = own.map(Dot::File);
         let below = if self.node_expanded(place, path) { None } else { self.git.strongest_below(path) };
         RowBadges { slow, dot: own.max(below), ..RowBadges::default() }
+    }
+
+    /// What `project`'s header shows at its right edge, and its tooltip
+    /// (spec 010 R6): from its sessions and its items' repositories as
+    /// they are now, so a change shows in the render it causes.
+    pub fn project_indicator(&self, project: ProjectId, cx: &App) -> Option<(Indicator, String)> {
+        let sessions = Sessions::global(cx).read(cx).all();
+        let statuses = sessions.iter().map(|session| session.read(cx)).filter(|session| session.spec.project == Some(project));
+        let statuses = statuses.map(|session| (session.status().status(), session.status().unread()));
+        let places = self.model.places().iter().filter(|place| place.owner == project);
+        let repos: Vec<(PathBuf, Vec<Dot>)> = places.flat_map(|place| self.git.item_dots(&place.path, place.is_dir)).collect();
+        let (indicator, counts) = indicator::of_project(statuses, &repos);
+        indicator.map(|indicator| (indicator, indicator::tooltip(indicator, &counts)))
     }
 
     /// The budget notice under `folder`'s row (spec R1.4).
@@ -2020,8 +2034,9 @@ impl ProjectsPanel {
                     let color = if filter.on { theme.primary } else { theme.muted_foreground };
                     Icon::default().data(tab::FOCUS_SVG).xsmall().text_color(color).mr_1()
                 });
+                let indicator = self.render_indicator(project, current.is_none(), cx);
                 row_div
-                    .child(pill.child(chevron(Some(self.is_project_expanded(project)))).child(title).children(current))
+                    .child(pill.child(chevron(Some(self.is_project_expanded(project)))).child(title).children(indicator).children(current))
                     .context_menu(move |menu: PopupMenu, _, cx| {
                         let runs = Self::project_runs(project, cx);
                         menu.action_context(focus.clone())
@@ -2183,10 +2198,40 @@ impl ProjectsPanel {
             })
             .when_some(badges.operation, |this, op| this.child(badge().text_color(theme.danger).child(op.label())))
             .when(badges.slow, |this| this.child(badge().italic().text_color(theme.muted_foreground).child("slow")))
-            .when_some(badges.dot, |this, dot| {
-                this.child(div().size(DOT_SIZE).mr_1().rounded_full().flex_shrink_0().bg(dot.color(theme).opacity(0.8)))
-            });
+            .when_some(badges.dot, |this, dot| this.child(git_dot(dot, cx).mr_1()));
         (pill, drawn)
+    }
+
+    /// `project`'s indicator at its header's right edge (spec 010 R6): a
+    /// session badge with its glyph, or a Git dot as a folder row draws
+    /// it, with the counts in its tooltip. Its id, `project-indicator:<id>`,
+    /// holds the badge's (`badge-project:<id>:<name>`) or `dot-project:<id>`.
+    /// `last` on the row, it lines up with the folder rows' dots.
+    fn render_indicator(&self, project: ProjectId, last: bool, cx: &App) -> Option<AnyElement> {
+        let (indicator, tooltip) = self.project_indicator(project, cx)?;
+        let key = project.to_string();
+        let shown = match indicator {
+            Indicator::Badge(badge) => badges::badge_alone("project", &key, badge, cx).into_any_element(),
+            Indicator::Dot(dot) => git_dot(dot, cx)
+                .id(SharedString::from(format!("dot-project:{key}")))
+                .role(Role::Image)
+                .aria_label("Repository changed")
+                .test_support()
+                .into_any_element(),
+        };
+        let tooltip = SharedString::from(tooltip);
+        Some(
+            div()
+                .id(SharedString::from(format!("project-indicator:{key}")))
+                .flex_none()
+                .flex()
+                .items_center()
+                .when(last, |this| this.mr_1())
+                .child(shown)
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     /// The minimized Inbox's strip, while it has rows (spec 010 R5.3):
@@ -2361,6 +2406,11 @@ pub fn go_to_session(id: u64, preview: bool, focus: &FocusHandle, window: &mut W
 }
 
 /// Whether `row` is the one `key` names.
+/// A Git dot, as a directory row draws it.
+fn git_dot(dot: Dot, cx: &App) -> Div {
+    div().size(DOT_SIZE).rounded_full().flex_shrink_0().bg(dot.color(cx.theme()).opacity(0.8))
+}
+
 fn row_is(row: &Row, key: &RowKey) -> bool {
     match (row, key) {
         (Row::Project { project }, RowKey::Project(id)) => project == id,
