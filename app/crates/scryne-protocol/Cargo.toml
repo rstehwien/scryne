@@ -1,0 +1,15 @@
+[package]
+name = "scryne-protocol"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "The scryned protocol: envelope, messages and version rules, with no I/O"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# No `v4`: IDs are made by the caller, so the crate builds for wasm32 with no
+# random source.
+uuid = { version = "=1.29.0", features = ["serde"] }

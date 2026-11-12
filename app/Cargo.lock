@@ -7007,6 +7007,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "scryne-client"
+version = "0.0.0"
+dependencies = [
+ "scryne-protocol",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "scryne-protocol"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "scryned"
 version = "0.0.0"
 dependencies = [

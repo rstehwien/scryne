@@ -48,11 +48,11 @@ Goal: the emulator is chosen by the R10 restore-fidelity check, and its checkpoi
 Goal: `scryne-protocol` and `scryne-client` encode, decode, negotiate and track state with no I/O, and build for wasm (R1.1, R1.4, R2, R3.1–R3.3, R4).
 
 ### Tasks
-- [ ] Failing tests first for each rule below.
-- [ ] `scryne-protocol`: preamble, frame encode and decode with the 1 MiB limit, the type rules (R2.2), every 0.1 message as serde types with unknown fields ignored, compatibility levels and the agreed minor (R3.2), and the socket-name level (`p0.1`).
-- [ ] A status snapshot type for `session.changed` carrying what the Inbox and tooltips show (state, source, `msg`, app, agent, unread, age).
-- [ ] `scryne-client`: connections keyed by workspace ID; feed bytes and the time in, get bytes and events out; handshake and `refuse`; request ids and replies; `unsupported` handling; attach streams and dropping output below the held offset; controller and viewer; the reconnect schedule (1, 2, 5, 10, then 30 s); `ping` after 15 s idle.
-- [ ] A build check for both crates on `wasm32-unknown-unknown`, run by `cargo test` or a script the checks call.
+- [x] Failing tests first for each rule below.
+- [x] `scryne-protocol`: preamble, frame encode and decode with the 1 MiB limit, the type rules (R2.2), every 0.1 message as serde types with unknown fields ignored, compatibility levels and the agreed minor (R3.2), and the socket-name level (`p0.1`).
+- [x] A status snapshot type for `session.changed` carrying what the Inbox and tooltips show (state, source, `msg`, app, agent, unread, age).
+- [x] `scryne-client`: connections keyed by workspace ID; feed bytes and the time in, get bytes and events out; handshake and `refuse`; request ids and replies; `unsupported` handling; attach streams and dropping output below the held offset; controller and viewer; the reconnect schedule (1, 2, 5, 10, then 30 s); `ping` after 15 s idle.
+- [x] A build check for both crates on `wasm32-unknown-unknown`, run by `cargo test` or a script the checks call.
 
 ### Acceptance criteria
 - Unit tests cover every R2 rule, every R3.2 table cell (0.x minor + 1, major + 1, 1.x minor + 1, patch difference), R3.3, and the client's offsets, controller hand-off and reconnect times.
@@ -63,6 +63,16 @@ Goal: `scryne-protocol` and `scryne-client` encode, decode, negotiate and track 
 
 ### Risks / blockers
 - `uuid` v4 needs `getrandom`'s wasm backend; keep ID generation out of the core and take IDs as inputs.
+
+### Notes
+- Not in R4.2, added to 0.1 so a client can tell a checkpoint from output: event `session.checkpoint {session_id, stream, offset, length}`, after which the stream's next `length` bytes are the checkpoint, raw; output frames follow with their offsets. Phase 03 must drop a stream's queued output before sending one.
+- `controller` in `session.list` and `session.changed` is `{stream, client_id, client}`; phase 03 must make stream IDs unique across connections so `stream` names one attach.
+- A known request whose fields do not parse is answered `error {code: "invalid"}`; a frame of a type ≥ 128 is skipped; a client demoted from controller reattaches as a viewer.
+
+### Evidence
+- `app/crates/scryne-protocol/src/`: `envelope.rs`, `writer.rs`, `version.rs`, `message.rs`. `app/crates/scryne-client/src/lib.rs`: `Client`, which takes bytes and `Duration` times and returns frames and events.
+- 28 protocol tests (every R2 rule, every R3.2 cell, unknown fields, `unsupported`); 27 in `scryne-client/tests/client.rs` (handshake, refuse and retire, duplicate route, offsets, checkpoints, controller hand-off, reconnect times, ping); `tests/wasm.rs` builds both crates for wasm32 and fails if `uuid` gains `v4`. Client tests were red before the client existed; protocol tests were written beside their code, so mutations of `negotiate`, the type rule, the drop rule, the schedule and demotion were checked to fail them.
+- `cargo build` ok; `cargo test --workspace --features trial`: 387 app, 6 `scryned`, 28 protocol, 28 client, all pass; clippy: the 12 baseline warnings, none new. The wasm test needs `rustup target add wasm32-unknown-unknown` once per machine.
 
 ## Phase 03 - The daemon's sessions
 

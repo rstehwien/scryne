@@ -1,0 +1,13 @@
+[package]
+name = "scryne-client"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "Client state for scryned connections: bytes and the time in, bytes and events out"
+
+[dependencies]
+scryne-protocol = { path = "../scryne-protocol" }
+serde_json = "1"
+uuid = { version = "=1.29.0", features = ["serde"] }
