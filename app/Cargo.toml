@@ -8,6 +8,10 @@ publish = false
 default-run = "scryne"
 description = "Scryne: a desktop workspace for terminals, agents and files, built on GPUI Kit"
 
+# The daemon and its protocol crates (spec 011) live under crates/.
+[workspace]
+members = ["crates/*"]
+
 [lib]
 path = "src/lib.rs"
 

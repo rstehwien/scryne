@@ -13,13 +13,13 @@ Spec: [011-scryned-spec.md](011-scryned-spec.md). Clarification:
 Goal: the emulator is chosen by the R10 restore-fidelity check, and its checkpoint serializer exists and passes (R5.4, R5.8).
 
 ### Tasks
-- [ ] Make `app/Cargo.toml` a Cargo workspace root, with new crates under `app/crates/`; the `scryne` package and its binaries are unchanged.
-- [ ] Add the `scryned` crate (library plus binary), empty apart from a `term` module.
-- [ ] Recordings under `app/crates/scryned/tests/recordings/`: Claude Code, Codex, vim, less and a shell with more than a screen of scrollback, each as raw PTY output plus the size, made with a script in `app/scripts/`.
-- [ ] Failing test first: replay each recording into an `alacritty_terminal` `Term`, split it at several offsets, serialize a checkpoint at the split, replay checkpoint plus remainder into a fresh `Term`, and compare grid, cursor, modes, scrollback, title and cwd with the uninterrupted replay.
-- [ ] The `alacritty_terminal` checkpoint serializer.
-- [ ] Only if it fails a recording that cannot be fixed: the same test with `libghostty-vt`, and the Zig build it needs.
-- [ ] A test that bytes the emulator does not model (a kitty graphics sequence) pass through the output path unchanged.
+- [x] Make `app/Cargo.toml` a Cargo workspace root, with new crates under `app/crates/`; the `scryne` package and its binaries are unchanged.
+- [x] Add the `scryned` crate (library plus binary), empty apart from a `term` module.
+- [x] Recordings under `app/crates/scryned/tests/recordings/`: Claude Code, Codex, vim, less and a shell with more than a screen of scrollback, each as raw PTY output plus the size, made with a script in `app/scripts/`.
+- [x] Failing test first: replay each recording into an `alacritty_terminal` `Term`, split it at several offsets, serialize a checkpoint at the split, replay checkpoint plus remainder into a fresh `Term`, and compare grid, cursor, modes, scrollback, title and cwd with the uninterrupted replay.
+- [x] The `alacritty_terminal` checkpoint serializer.
+- [x] Only if it fails a recording that cannot be fixed: the same test with `libghostty-vt`, and the Zig build it needs. Not needed.
+- [x] A test that bytes the emulator does not model (a kitty graphics sequence) pass through the output path unchanged.
 
 ### Acceptance criteria
 - The fidelity test passes for every recording at every split.
@@ -34,6 +34,14 @@ Goal: the emulator is chosen by the R10 restore-fidelity check, and its checkpoi
 
 ### Notes
 - Questions 01 Q6 prefers `alacritty_terminal` when both pass, so `libghostty-vt` is tried only on a failure.
+- Gaps the checkpoint does not restore, none reached by a recording: the character `CSI b` repeats when a split falls between it and that character; a saved title of none above a saved title (comes back empty); the kitty keyboard stack (the emulator runs with `kitty_keyboard` off, as the UI does).
+- Phase 03 must flush synchronized updates on `Processor`'s timeout, and feed cwd from OSC 3008 once `osc.rs` moves; the emulator tracks OSC 7 only.
+
+### Evidence
+- `app/crates/scryned/src/term/`: `mirror.rs` passes every `Handler` call to `Term` and records the state it hides (region, tab stops, active charset, titles); `scan.rs` follows vte's states, so a mid-sequence checkpoint stands for the last offset between sequences.
+- `app/scripts/record-terminals.sh` records `shell`, `vim`, `less`, `claude`, `codex` at 100x30; agents send no prompt; UUIDs are blanked.
+- `tests/fidelity.rs`: each recording at 92 splits, compared at the split and at the end; a synthetic stream of rarer state at every byte; a kitty graphics APC. Removing any part of the serializer fails it.
+- `cargo build` ok; `cargo test --workspace --features trial`: 387 app, 6 `scryned`, all pass; `cargo clippy --workspace --all-targets --features trial`: the 12 baseline warnings, none in `scryned`.
 
 ## Phase 02 - Protocol and client core
 

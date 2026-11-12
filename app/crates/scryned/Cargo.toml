@@ -1,0 +1,20 @@
+[package]
+name = "scryned"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "scryned: the per-user daemon that owns Scryne's terminal and agent sessions"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "scryned"
+path = "src/main.rs"
+
+[dependencies]
+# The same release as the UI's, so a checkpoint the daemon writes is read by
+# the same emulator in the UI.
+alacritty_terminal = "=0.26.0"

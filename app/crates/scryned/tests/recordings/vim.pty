@@ -1,0 +1,167 @@
+[?2004h$ seq 1 50
+[?2004l1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+40
+41
+42
+43
+44
+45
+46
+47
+48
+49
+50
+[?2004h$ vi -N -u NONE -c "syntax on" long.txt
+[?2004l[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;30r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[30;1H"long.txt" 200L, 8292B
+Error detected while processing command line:
+E319: Sorry, the command is not available in this version: syntax on[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]11;?[30;1H
+Press ENTER or type command to continue[?25h[1;1H[3L[?25l[1;1Hline 1 of a file longer than the screen
+line 2 of a file longer than the screen
+line 3 of a file longer than the screen
+line 4 of a file longer than the screen[4;40H[K[5;1Hline 5 of a file longer than the screen[5;40H[K[6;1Hline 6 of a file longer than the screen
+line 7 of a file longer than the screen
+line 8 of a file longer than the screen
+line 9 of a file longer than the screen
+line 10 of a file longer than the screen
+line 11 of a file longer than the screen
+line 12 of a file longer than the screen
+line 13 of a file longer than the screen
+line 14 of a file longer than the screen
+line 15 of a file longer than the screen
+line 16 of a file longer than the screen
+line 17 of a file longer than the screen
+line 18 of a file longer than the screen
+line 19 of a file longer than the screen
+line 20 of a file longer than the screen
+line 21 of a file longer than the screen
+line 22 of a file longer than the screen
+line 23 of a file longer than the screen
+line 24 of a file longer than the screen
+line 25 of a file longer than the screen
+line 26 of a file longer than the screen
+line 27 of a file longer than the screen
+line 28 of a file longer than the screen
+line 29 of a file longer than the screen[30;1H[K[30;83H1,1[11CTop[1;1H[?25h[27m[23m[29m[m[H[2J[?25l[1;1Hline 1 of a file longer than the screen
+line 2 of a file longer than the screen
+line 3 of a file longer than the screen
+line 4 of a file longer than the screen
+line 5 of a file longer than the screen
+line 6 of a file longer than the screen
+line 7 of a file longer than the screen
+line 8 of a file longer than the screen
+line 9 of a file longer than the screen
+line 10 of a file longer than the screen
+line 11 of a file longer than the screen
+line 12 of a file longer than the screen
+line 13 of a file longer than the screen
+line 14 of a file longer than the screen
+line 15 of a file longer than the screen
+line 16 of a file longer than the screen
+line 17 of a file longer than the screen
+line 18 of a file longer than the screen
+line 19 of a file longer than the screen
+line 20 of a file longer than the screen
+line 21 of a file longer than the screen
+line 22 of a file longer than the screen
+line 23 of a file longer than the screen
+line 24 of a file longer than the screen
+line 25 of a file longer than the screen
+line 26 of a file longer than the screen
+line 27 of a file longer than the screen
+line 28 of a file longer than the screen
+line 29 of a file longer than the screen[30;83H1,1[11CTop[1;1H[?25h[?25l[30;73H^F[1;1H[30;73H  [1;1H[27m[23m[29m[m[H[2J[1;1Hline 28 of a file longer than the screen
+line 29 of a file longer than the screen
+line 30 of a file longer than the screen
+line 31 of a file longer than the screen
+line 32 of a file longer than the screen
+line 33 of a file longer than the screen
+line 34 of a file longer than the screen
+line 35 of a file longer than the screen
+line 36 of a file longer than the screen
+line 37 of a file longer than the screen
+line 38 of a file longer than the screen
+line 39 of a file longer than the screen
+line 40 of a file longer than the screen
+line 41 of a file longer than the screen
+line 42 of a file longer than the screen
+line 43 of a file longer than the screen
+line 44 of a file longer than the screen
+line 45 of a file longer than the screen
+line 46 of a file longer than the screen
+line 47 of a file longer than the screen
+line 48 of a file longer than the screen
+line 49 of a file longer than the screen
+line 50 of a file longer than the screen
+line 51 of a file longer than the screen
+line 52 of a file longer than the screen
+line 53 of a file longer than the screen
+line 54 of a file longer than the screen
+line 55 of a file longer than the screen
+line 56 of a file longer than the screen[30;83H28,1[10C15%[1;1H[?25h[?4m[?25l[30;83H[K[30;1H/line 77[1;6H63[2;6H64[3;6H65[4;6H66[5;6H67[6;6H68[7;6H69[8;6H70[9;6H71[10;6H72[11;6H73[12;6H74[13;6H75[14;6H76[15;6H77[16;6H78[17;6H79[18;6H80[19;6H81[20;6H82[21;6H83[22;6H84[23;6H85[24;6H86[25;6H87[26;6H88[27;6H89[28;6H90[29;6H91[30;83H77,1[10C36%[15;1H[?25h[?25l[30;1H[1m-- INSERT --[m[30;83H[K[30;83H78,1[10C36%[30;1H[K[16;23H[16;29r[16;1H[L[1;30r[16;1Hfrom vim: 漢字 and more[30;1H[1m-- INSERT --[m[70C78,26-24      36%[16;24H[30;73H^[[16;23H[?25h[?25l[30;73H  [16;24H[30;1H[K[30;83H78,25-23      36%[16;23H[?25h[?25l[30;83H[K[30;1H:set number[1;1H[93m     63 [mline 63 of a file longer than the screen
+[93m     64 [mline 64 of a file longer than the screen
+[93m     65 [mline 65 of a file longer than the screen
+[93m     66 [mline 66 of a file longer than the screen
+[93m     67 [mline 67 of a file longer than the screen
+[93m     68 [mline 68 of a file longer than the screen
+[93m     69 [mline 69 of a file longer than the screen
+[93m     70 [mline 70 of a file longer than the screen
+[93m     71 [mline 71 of a file longer than the screen
+[93m     72 [mline 72 of a file longer than the screen
+[93m     73 [mline 73 of a file longer than the screen
+[93m     74 [mline 74 of a file longer than the screen
+[93m     75 [mline 75 of a file longer than the screen
+[93m     76 [mline 76 of a file longer than the screen
+[93m     77 [mline 77 of a file longer than the screen
+[93m     78 [mfrom vim: 漢字 and more
+[93m     79 [mline 78 of a file longer than the screen
+[93m     80 [mline 79 of a file longer than the screen
+[93m     81 [mline 80 of a file longer than the screen
+[93m     82 [mline 81 of a file longer than the screen
+[93m     83 [mline 82 of a file longer than the screen
+[93m     84 [mline 83 of a file longer than the screen
+[93m     85 [mline 84 of a file longer than the screen
+[93m     86 [mline 85 of a file longer than the screen
+[93m     87 [mline 86 of a file longer than the screen
+[93m     88 [mline 87 of a file longer than the screen
+[93m     89 [mline 88 of a file longer than the screen
+[93m     90 [mline 89 of a file longer than the screen
+[93m     91 [mline 90 of a file longer than the screen[30;83H78,25-23      36%[16;31H[?25h[?25l[30;1H[K[30;1H:q![?2004l[>4;m[23;2t[23;1t[30;1H[K[30;1H[?1004l[?2004l[?1l>[?1049l[23;0;0t[?25h[>4;m[?2004h$ exit
+[?2004lexit

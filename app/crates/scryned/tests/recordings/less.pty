@@ -1,0 +1,210 @@
+[?2004h$ seq 1 50
+[?2004l1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+40
+41
+42
+43
+44
+45
+46
+47
+48
+49
+50
+[?2004h$ less long.txt
+[?2004l[?1049h[22;0;0t[30;1H[?1h=line 1 of a file longer than the screen
+line 2 of a file longer than the screen
+line 3 of a file longer than the screen
+line 4 of a file longer than the screen
+line 5 of a file longer than the screen
+line 6 of a file longer than the screen
+line 7 of a file longer than the screen
+line 8 of a file longer than the screen
+line 9 of a file longer than the screen
+line 10 of a file longer than the screen
+line 11 of a file longer than the screen
+line 12 of a file longer than the screen
+line 13 of a file longer than the screen
+line 14 of a file longer than the screen
+line 15 of a file longer than the screen
+line 16 of a file longer than the screen
+line 17 of a file longer than the screen
+line 18 of a file longer than the screen
+line 19 of a file longer than the screen
+line 20 of a file longer than the screen
+line 21 of a file longer than the screen
+line 22 of a file longer than the screen
+line 23 of a file longer than the screen
+line 24 of a file longer than the screen
+line 25 of a file longer than the screen
+line 26 of a file longer than the screen
+line 27 of a file longer than the screen
+line 28 of a file longer than the screen
+line 29 of a file longer than the screen
+[7mlong.txt[27m[K[Kline 30 of a file longer than the screen
+line 31 of a file longer than the screen
+line 32 of a file longer than the screen
+line 33 of a file longer than the screen
+line 34 of a file longer than the screen
+line 35 of a file longer than the screen
+line 36 of a file longer than the screen
+line 37 of a file longer than the screen
+line 38 of a file longer than the screen
+line 39 of a file longer than the screen
+line 40 of a file longer than the screen
+line 41 of a file longer than the screen
+line 42 of a file longer than the screen
+line 43 of a file longer than the screen
+line 44 of a file longer than the screen
+line 45 of a file longer than the screen
+line 46 of a file longer than the screen
+line 47 of a file longer than the screen
+line 48 of a file longer than the screen
+line 49 of a file longer than the screen
+line 50 of a file longer than the screen
+line 51 of a file longer than the screen
+line 52 of a file longer than the screen
+line 53 of a file longer than the screen
+line 54 of a file longer than the screen
+line 55 of a file longer than the screen
+line 56 of a file longer than the screen
+line 57 of a file longer than the screen
+line 58 of a file longer than the screen
+:[K[K/[Kll[Kii[Knn[Kee[K  [K11[K[[[K00[K--[K99[K]][K55[K[1;1H[Kline 30 of a file longer than the screen
+[2;1H[Kline 31 of a file longer than the screen
+[3;1H[Kline 32 of a file longer than the screen
+[4;1H[Kline 33 of a file longer than the screen
+[5;1H[Kline 34 of a file longer than the screen
+[6;1H[Kline 35 of a file longer than the screen
+[7;1H[Kline 36 of a file longer than the screen
+[8;1H[Kline 37 of a file longer than the screen
+[9;1H[Kline 38 of a file longer than the screen
+[10;1H[Kline 39 of a file longer than the screen
+[11;1H[Kline 40 of a file longer than the screen
+[12;1H[Kline 41 of a file longer than the screen
+[13;1H[Kline 42 of a file longer than the screen
+[14;1H[Kline 43 of a file longer than the screen
+[15;1H[Kline 44 of a file longer than the screen
+[16;1H[Kline 45 of a file longer than the screen
+[17;1H[Kline 46 of a file longer than the screen
+[18;1H[Kline 47 of a file longer than the screen
+[19;1H[Kline 48 of a file longer than the screen
+[20;1H[Kline 49 of a file longer than the screen
+[21;1H[Kline 50 of a file longer than the screen
+[22;1H[Kline 51 of a file longer than the screen
+[23;1H[Kline 52 of a file longer than the screen
+[24;1H[Kline 53 of a file longer than the screen
+[25;1H[Kline 54 of a file longer than the screen
+[26;1H[Kline 55 of a file longer than the screen
+[27;1H[Kline 56 of a file longer than the screen
+[28;1H[Kline 57 of a file longer than the screen
+[29;1H[Kline 58 of a file longer than the screen
+[30;1H[1;1H[Kline 30 of a file longer than the screen
+[2;1H[Kline 31 of a file longer than the screen
+[3;1H[Kline 32 of a file longer than the screen
+[4;1H[Kline 33 of a file longer than the screen
+[5;1H[Kline 34 of a file longer than the screen
+[6;1H[Kline 35 of a file longer than the screen
+[7;1H[Kline 36 of a file longer than the screen
+[8;1H[Kline 37 of a file longer than the screen
+[9;1H[Kline 38 of a file longer than the screen
+[10;1H[Kline 39 of a file longer than the screen
+[11;1H[Kline 40 of a file longer than the screen
+[12;1H[Kline 41 of a file longer than the screen
+[13;1H[Kline 42 of a file longer than the screen
+[14;1H[Kline 43 of a file longer than the screen
+[15;1H[Kline 44 of a file longer than the screen
+[16;1H[Kline 45 of a file longer than the screen
+[17;1H[Kline 46 of a file longer than the screen
+[18;1H[Kline 47 of a file longer than the screen
+[19;1H[Kline 48 of a file longer than the screen
+[20;1H[Kline 49 of a file longer than the screen
+[21;1H[Kline 50 of a file longer than the screen
+[22;1H[Kline 51 of a file longer than the screen
+[23;1H[Kline 52 of a file longer than the screen
+[24;1H[Kline 53 of a file longer than the screen
+[25;1H[Kline 54 of a file longer than the screen
+[26;1H[Kline 55 of a file longer than the screen
+[27;1H[Kline 56 of a file longer than the screen
+[28;1H[Kline 57 of a file longer than the screen
+[29;1H[Kline 58 of a file longer than the screen
+[30;1H...skipping...
+[7mline 105[27m of a file longer than the screen
+line 106 of a file longer than the screen
+line 107 of a file longer than the screen
+line 108 of a file longer than the screen
+line 109 of a file longer than the screen
+line 110 of a file longer than the screen
+line 111 of a file longer than the screen
+line 112 of a file longer than the screen
+line 113 of a file longer than the screen
+line 114 of a file longer than the screen
+[7mline 115[27m of a file longer than the screen
+line 116 of a file longer than the screen
+line 117 of a file longer than the screen
+line 118 of a file longer than the screen
+line 119 of a file longer than the screen
+line 120 of a file longer than the screen
+line 121 of a file longer than the screen
+line 122 of a file longer than the screen
+line 123 of a file longer than the screen
+line 124 of a file longer than the screen
+[7mline 125[27m of a file longer than the screen
+line 126 of a file longer than the screen
+line 127 of a file longer than the screen
+line 128 of a file longer than the screen
+line 129 of a file longer than the screen
+line 130 of a file longer than the screen
+line 131 of a file longer than the screen
+line 132 of a file longer than the screen
+line 133 of a file longer than the screen
+:[K[K/[Kline 134 of a file longer than the screen
+[7mline 135[27m of a file longer than the screen
+line 136 of a file longer than the screen
+line 137 of a file longer than the screen
+line 138 of a file longer than the screen
+line 139 of a file longer than the screen
+line 140 of a file longer than the screen
+line 141 of a file longer than the screen
+line 142 of a file longer than the screen
+line 143 of a file longer than the screen
+:[K[K[?1l>[?1049l[23;0;0t[?2004h$ exit
+[?2004lexit

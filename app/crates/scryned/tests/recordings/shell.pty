@@ -1,0 +1,201 @@
+[?2004h$ seq 1 120
+[?2004l1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+40
+41
+42
+43
+44
+45
+46
+47
+48
+49
+50
+51
+52
+53
+54
+55
+56
+57
+58
+59
+60
+61
+62
+63
+64
+65
+66
+67
+68
+69
+70
+71
+72
+73
+74
+75
+76
+77
+78
+79
+80
+81
+82
+83
+84
+85
+86
+87
+88
+89
+90
+91
+92
+93
+94
+95
+96
+97
+98
+99
+100
+101
+102
+103
+104
+105
+106
+107
+108
+109
+110
+111
+112
+113
+114
+115
+116
+117
+118
+119
+120
+[?2004h$ printf '\033]2;fidelity\007\033]7;file://example/tmp\007\033[1;31mred\033[0m \033[4:3;58;5;196mcurl\033[0m \033[38;2;10;20;30;48;5;100mrgb\033[0m \xe6\xbc\xa2\xe5\xad\x97 e\xcc\x81 \033]8;;https://example.com\007link\033]8;;\007 \033(0lqqk\033(B\033[7m inv \033[0m\012'
+[?2004l]2;fidelity]7;file://example/tmp[1;31mred[0m [4:3;58;5;196mcurl[0m [38;2;10;20;30;48;5;100mrgb[0m 漢字 é ]8;;https://example.comlink]8;; (0lqqk(B[7m inv [0m
+[?2004h$ tabs 4; printf 'a\011b\011c\012'
+[?2004l[3gH    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H    H   a	b	c
+[?2004h$ ls --color=always -l /usr/bin | head -70
+[?2004ltotal 686024
+-rwxr-xr-x    1 root root       709512 Feb  5  2026 [0m[01;32m3cpio[0m
+lrwxrwxrwx    1 root root           28 Mar 18  2026 [01;36mFileCheck-21[0m -> ../lib/llvm-21/bin/FileCheck
+lrwxrwxrwx    1 root root           11 May 22 09:38 [01;36mGET[0m -> lwp-request
+lrwxrwxrwx    1 root root           11 May 22 09:38 [01;36mHEAD[0m -> lwp-request
+-rwxr-xr-x    1 root root        27088 Jan 22  2026 [01;32mJxrDecApp[0m
+-rwxr-xr-x    1 root root        28520 Jan 22  2026 [01;32mJxrEncApp[0m
+lrwxrwxrwx    1 root root           11 May 22 09:38 [01;36mPOST[0m -> lwp-request
+lrwxrwxrwx    1 root root           46 Mar 18  2026 [01;36mUnicodeNameMappingGenerator-21[0m -> ../lib/llvm-21/bin/UnicodeNameMappingGenerator
+lrwxrwxrwx    1 root root            1 Feb 27  2026 [01;36mX11[0m -> .
+-rwxr-xr-x    1 root root      2410256 Apr 14  2026 [01;32mXwayland[0m
+lrwxrwxrwx    1 root root           28 Mar 30  2026 [01;36m[[0m -> ../lib/cargo/bin/coreutils/[
+-rwxr-xr-x    1 root root        14720 Jul 13 11:43 [01;32maa-enabled[0m
+-rwxr-xr-x    1 root root        14720 Jul 13 11:43 [01;32maa-exec[0m
+-rwxr-xr-x    1 root root        14720 Jul 13 11:43 [01;32maa-features-abi[0m
+-rwxr-xr-x    1 root root        22992 Feb 17  2026 [01;32maconnect[0m
+-rwxr-xr-x    1 root root         1622 Oct 23 05:56 [01;32macpidbg[0m
+-rwxr-xr-x    1 root root          254 Nov 10  2025 [01;32mactivate-global-python-argcomplete[0m
+-rwxr-xr-x    1 root root        25004 Apr  1  2026 [01;32madd-apt-repository[0m
+lrwxrwxrwx    1 root root           26 Mar 14  2026 [01;36maddr2line[0m -> x86_64-linux-gnu-addr2line
+-rwxr-xr-x    1 root root       158624 Mar  2  2026 [01;32mairscan-discover[0m
+-rwxr-xr-x    1 root root        51728 Feb 17  2026 [01;32malsabat[0m
+-rwxr-xr-x    1 root root        84432 Feb 17  2026 [01;32malsaloop[0m
+-rwxr-xr-x    1 root root        90488 Feb 17  2026 [01;32malsamixer[0m
+-rwxr-xr-x    1 root root        84432 Feb 17  2026 [01;32malsatplg[0m
+-rwxr-xr-x    1 root root        31656 Feb 17  2026 [01;32malsaucm[0m
+lrwxrwxrwx    1 root root           30 Mar 18  2026 [01;36mamdgpu-arch-21[0m -> ../lib/llvm-21/bin/amdgpu-arch
+-rwxr-xr-x    1 root root        22054 Apr 21  2026 [01;32mamdgpu-install[0m
+-rwxr-xr-x    1 root root         5813 Apr 21  2026 [01;32mamdgpu-setup[0m
+-rwxr-xr-x    1 root root        31192 Feb 17  2026 [01;32mamidi[0m
+-rwxr-xr-x    1 root root        64032 Feb 17  2026 [01;32mamixer[0m
+lrwxrwxrwx    1 root root           32 Mar 18  2026 [01;36manalyze-build-21[0m -> ../lib/llvm-21/bin/analyze-build
+-rwxr-xr-x    1 root root        84480 Feb 17  2026 [01;32maplay[0m
+-rwxr-xr-x    1 root root        27096 Feb 17  2026 [01;32maplaymidi[0m
+-rwxr-xr-x    1 root root        23008 Feb 17  2026 [01;32maplaymidi2[0m
+-rwxr-xr-x    1 root root         2322 Jul  2 14:13 [01;32mapport-bug[0m
+-rwxr-xr-x    1 root root        13936 Jul  3 05:16 [01;32mapport-cli[0m
+lrwxrwxrwx    1 root root           10 Jul  3 05:16 [01;36mapport-collect[0m -> apport-bug
+-rwxr-xr-x    1 root root         3798 Jul  3 05:16 [01;32mapport-unpack[0m
+-rwxr-xr-x    1 root root        14720 Dec  6  2025 [01;32mappres[0m
+-rwxr-xr-x    1 root root       141616 Jan 28  2026 [01;32mappstreamcli[0m
+lrwxrwxrwx    1 root root            6 Feb  2  2026 [01;36mapropos[0m -> whatis
+-rwxr-xr-x    1 root root        23072 Nov  2 06:39 [01;32mapt[0m
+lrwxrwxrwx    1 root root           18 Apr  1  2026 [01;36mapt-add-repository[0m -> add-apt-repository
+-rwxr-xr-x    1 root root       100904 Nov  2 06:39 [01;32mapt-cache[0m
+-rwxr-xr-x    1 root root        27176 Nov  2 06:39 [01;32mapt-cdrom[0m
+-rwxr-xr-x    1 root root        31200 Nov  2 06:39 [01;32mapt-config[0m
+-rwxr-xr-x    1 root root        59944 Nov  2 06:39 [01;32mapt-get[0m
+-rwxr-xr-x    1 root root        72232 Nov  2 06:39 [01;32mapt-mark[0m
+-rwxr-xr-x    1 root root         5823 Jun  9 02:06 [01;32mapt_hook_ubuntu_virt[0m
+-rwxr-xr-x    1 root root         1040 Dec  6  2025 [01;32maptdcon[0m
+lrwxrwxrwx    1 root root           19 Mar 14  2026 [01;36mar[0m -> x86_64-linux-gnu-ar
+lrwxrwxrwx    1 root root           31 Mar 30  2026 [01;36march[0m -> ../lib/cargo/bin/coreutils/arch
+lrwxrwxrwx    1 root root            5 Feb 17  2026 [01;36marecord[0m -> aplay
+-rwxr-xr-x    1 root root        31200 Feb 17  2026 [01;32marecordmidi[0m
+-rwxr-xr-x    1 root root        27112 Feb 17  2026 [01;32marecordmidi2[0m
+-rwxr-xr-x    1 root root        14736 Dec  4  2025 [01;32marm2hpdl[0m
+lrwxrwxrwx    1 root root           19 Mar 14  2026 [01;36mas[0m -> x86_64-linux-gnu-as
+lrwxrwxrwx    1 root root           33 Mar 18  2026 [01;36masan_symbolize-21[0m -> ../lib/llvm-21/bin/asan_symbolize
+-rwxr-xr-x    1 root root        35280 Feb 17  2026 [01;32maseqdump[0m
+-rwxr-xr-x    1 root root        27144 Feb 17  2026 [01;32maseqnet[0m
+-rwxr-xr-x    1 root root        23000 Feb 17  2026 [01;32maseqsend[0m
+-rwxr-xr-x    1 root root       158264 Feb  3  2026 [01;32maspell[0m
+-rwxr-xr-x    1 root root         2044 Feb  3  2026 [01;32maspell-import[0m
+lrwxrwxrwx    1 root root           21 Feb  3  2026 [01;36mawk[0m -> /etc/alternatives/awk
+-rwxr-xr-x    1 root root        88528 Feb 17  2026 [01;32maxfer[0m
+lrwxrwxrwx    1 root root           32 Mar 30  2026 [01;36mb2sum[0m -> ../lib/cargo/bin/coreutils/b2sum
+-rwxr-xr-x    1 root root       277008 Dec  5  2025 [01;32mbaobab[0m
+lrwxrwxrwx    1 root root           33 Mar 30  2026 [01;36mbase32[0m -> ../lib/cargo/bin/coreutils/base32
+lrwxrwxrwx    1 root root           33 Mar 30  2026 [01;36mbase64[0m -> ../lib/cargo/bin/coreutils/base64
+ls: Broken pipe
+[?2004h$ printf '%0150d\012' 0
+[?2004l000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+[?2004h$ exit
+[?2004lexit
