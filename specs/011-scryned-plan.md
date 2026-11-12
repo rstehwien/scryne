@@ -1,0 +1,129 @@
+# Plan 011-scryned
+
+Spec: [011-scryned-spec.md](011-scryned-spec.md). Clarification:
+[questions 01](011-scryned-questions-01.md), [02](011-scryned-questions-02.md),
+[03](011-scryned-questions-03.md).
+
+## Gaps
+- `setup` (R4.2) comes from `status_setup` (`app/src/sessions/terminal.rs:630`); the UI's colour, clipboard and pixel-size replies (R5.9) are at `terminal.rs:604`.
+- The development script is `app/scripts/scryne-dev.sh`, not `scripts/scryne-dev.sh` (R6.1), and sets no runtime directory yet.
+
+## Phase 01 - Workspace and checkpoint fidelity
+
+Goal: the emulator is chosen by the R10 restore-fidelity check, and its checkpoint serializer exists and passes (R5.4, R5.8).
+
+### Tasks
+- [ ] Make `app/Cargo.toml` a Cargo workspace root, with new crates under `app/crates/`; the `scryne` package and its binaries are unchanged.
+- [ ] Add the `scryned` crate (library plus binary), empty apart from a `term` module.
+- [ ] Recordings under `app/crates/scryned/tests/recordings/`: Claude Code, Codex, vim, less and a shell with more than a screen of scrollback, each as raw PTY output plus the size, made with a script in `app/scripts/`.
+- [ ] Failing test first: replay each recording into an `alacritty_terminal` `Term`, split it at several offsets, serialize a checkpoint at the split, replay checkpoint plus remainder into a fresh `Term`, and compare grid, cursor, modes, scrollback, title and cwd with the uninterrupted replay.
+- [ ] The `alacritty_terminal` checkpoint serializer.
+- [ ] Only if it fails a recording that cannot be fixed: the same test with `libghostty-vt`, and the Zig build it needs.
+- [ ] A test that bytes the emulator does not model (a kitty graphics sequence) pass through the output path unchanged.
+
+### Acceptance criteria
+- The fidelity test passes for every recording at every split.
+- `cargo build`, `cargo test --workspace` and `cargo clippy --workspace --all-targets` pass with no new warnings.
+
+### Out of scope
+- PTYs, sockets, protocol.
+
+### Risks / blockers
+- `alacritty_terminal` exposes no serializer; keyboard and mouse mode flags and the alternate screen's saved cursor must be reconstructed from `TermMode` and the grids.
+- If neither emulator passes, stop here: the plan is revisited.
+
+### Notes
+- Questions 01 Q6 prefers `alacritty_terminal` when both pass, so `libghostty-vt` is tried only on a failure.
+
+## Phase 02 - Protocol and client core
+
+Goal: `scryne-protocol` and `scryne-client` encode, decode, negotiate and track state with no I/O, and build for wasm (R1.1, R1.4, R2, R3.1–R3.3, R4).
+
+### Tasks
+- [ ] Failing tests first for each rule below.
+- [ ] `scryne-protocol`: preamble, frame encode and decode with the 1 MiB limit, the type rules (R2.2), every 0.1 message as serde types with unknown fields ignored, compatibility levels and the agreed minor (R3.2), and the socket-name level (`p0.1`).
+- [ ] A status snapshot type for `session.changed` carrying what the Inbox and tooltips show (state, source, `msg`, app, agent, unread, age).
+- [ ] `scryne-client`: connections keyed by workspace ID; feed bytes and the time in, get bytes and events out; handshake and `refuse`; request ids and replies; `unsupported` handling; attach streams and dropping output below the held offset; controller and viewer; the reconnect schedule (1, 2, 5, 10, then 30 s); `ping` after 15 s idle.
+- [ ] A build check for both crates on `wasm32-unknown-unknown`, run by `cargo test` or a script the checks call.
+
+### Acceptance criteria
+- Unit tests cover every R2 rule, every R3.2 table cell (0.x minor + 1, major + 1, 1.x minor + 1, patch difference), R3.3, and the client's offsets, controller hand-off and reconnect times.
+- Both crates build for `wasm32-unknown-unknown`.
+
+### Out of scope
+- Sockets, processes, the daemon.
+
+### Risks / blockers
+- `uuid` v4 needs `getrandom`'s wasm backend; keep ID generation out of the core and take IDs as inputs.
+
+## Phase 03 - The daemon's sessions
+
+Goal: `scryned` serves sessions over the local socket, with attach, checkpoint, controller and back-pressure (R5, R6.1, R6.3–R6.5).
+
+### Tasks
+- [ ] Move `osc.rs` and `status.rs` from `app/src/sessions/` into a GPUI-free crate both sides use; move `LineWatcher` and `WatchRule` with them.
+- [ ] `scryne-transport`: runtime-directory resolution (R6.1) and the local socket client.
+- [ ] Daemon: socket with 0700/0600 modes and the peer-UID check; workspace ID in the state directory; logs to stderr or the log file.
+- [ ] Sessions: PTY and process group, the phase 01 emulator with 10,000 rows, OSC, watch and status; PTY reading on its own thread, never waiting on a client.
+- [ ] Every 0.1 request and event; `session.end` hangs up then kills after 3 s; `session.clear` sends fresh checkpoints; query replies (R5.9).
+- [ ] Attach takes checkpoint and offset in one step; output frames carry the offset; newest `control` attach is controller.
+- [ ] Writer: control first, then 64 KiB chunks in turn per stream; 4 MiB queue per connection, then drop and a fresh checkpoint.
+- [ ] Integration tests driving a daemon in a temporary runtime directory through `scryne-client`.
+
+### Acceptance criteria
+- Tests cover create, list, attach with checkpoint, reattach with no gap or duplicate, controller hand-off, viewer input refused, resize by controller only, end, exit, status events, `unsupported` keeping the connection, peer-UID refusal.
+- Slow client (R10): one client stops reading for 60 s under continuous output; daemon memory stays bounded and another session's echo stays under 20 ms.
+
+### Out of scope
+- Start, stop, idle exit, command transports, `scry`.
+
+### Risks / blockers
+- The status model times with `Instant`; ages sent on the wire must be durations.
+
+## Phase 04 - Lifecycle, transports and `scry`
+
+Goal: daemons start themselves, are reached locally or over a command, and are run from `scry` (R3.4, R3.5, R6.2, R7, R8).
+
+### Tasks
+- [ ] Failing tests first: shorthand expansion, `--scryned`, the R3.5 refusal wording, the `daemon.stop` confirm flow.
+- [ ] `scryned start`: detached under `setsid` or, with linger, `systemd-run --user --scope`; the `KillUserProcesses` warning; a start lock so concurrent starts make one daemon; log file rotated at 10 MB.
+- [ ] Idle exit after 10 minutes with no sessions and no connections.
+- [ ] `refuse` with its session list; `daemon.retire`.
+- [ ] `scryned connect --stdio`, `stop`, `version`.
+- [ ] `scryne-transport` command transport; `scry ls`, `new`, `attach` (raw mode, `Ctrl+]` detaches), `stop`, `version`, `retire` with `--via`, `--ssh`, `--docker`, `--podman`, `--scryned`.
+- [ ] Static musl builds of `scryned` and `scry` for x86-64 and arm64, and a script that makes them.
+
+### Acceptance criteria
+- Tests: two starters give one daemon; version cases from R10 against test daemons built at other levels; retire then end the last session exits the old daemon.
+- By hand: Remote and Logout rows of R10, on the other machine and the devbox.
+
+### Out of scope
+- Any UI change.
+
+### Risks / blockers
+- Logout and remote checks need the owner's machines; record them as manual evidence.
+
+## Phase 05 - The UI on the daemon
+
+Goal: every UI session runs on the local daemon, and survives the UI closing or the connection dropping (R1.3, R3.5, R7.3, R9).
+
+### Tasks
+- [ ] `TerminalSession` keeps its `Term` as a client-side screen fed by checkpoint and output; input, resize, status actions, rename (`meta`), clear and end become requests. Its emulator's own replies are dropped except R5.9's three, sent while controller. Remove the app's PTY code.
+- [ ] Launch: connect or start the local daemon; reattach saved sessions it holds; restore the rest as today with the banner.
+- [ ] Status, unread and Inbox rows from `session.changed`; focus-read sends `mark-read`.
+- [ ] Disconnected tab state and reconnect schedule (R9.3).
+- [ ] Other-level sockets: `hello`, refusal message, **Retire old scryned**, **Stop scryned…** listing sessions; both versions in the tooltip.
+- [ ] `app/scripts/scryne-dev.sh` sets its own `SCRYNE_RUNTIME_DIR`; the trial runs its own daemon the same way.
+- [ ] The Linux install and macOS bundle scripts install `scryned` and `scry` beside `scryne`.
+
+### Acceptance criteria
+- Trial checks: reattach after a restart, Disconnected state, reconnect, Inbox from daemon status.
+- By hand: R10's `kill -9` row with Claude Code.
+- The full trial passes, the same in two runs; workspace tests and clippy pass.
+
+### Out of scope
+- Remote sessions in the UI (spec 012).
+
+### Risks / blockers
+- The UI keys sessions by `u64` (`terminal.rs:231`); keep it locally and map to the session UUID.
+- Every trial check that spawns a terminal now depends on the daemon; failures there will be broad.

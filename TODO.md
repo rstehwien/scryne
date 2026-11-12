@@ -402,6 +402,29 @@ owns layout/presentation and editing. This is future design work, not built.
   Connect to the existing devbox first; Docker/Podman workspace support and
   building/starting from `.devcontainer/devcontainer.json` come later. Zed's
   server upload and devcontainer CLI are reference approaches to verify.
+- [ ] **Candidate: a full-screen terminal client, `scry tui`.** For people who
+  prefer not to use the GUI, and for a plain SSH login, with projects, the
+  Inbox and live sessions in panes. Leaning Ratatui on the same
+  `scryne-client` crate as the GUI (spec 011 R1); Zig with libvaxis is the
+  alternative, at the cost of a second client implementation. Each pane needs
+  an emulator: the daemon's choice from spec 011 Phase 01 (`libghostty-vt`
+  has Rust bindings), or a Ratatui widget such as `tui-term` (unchecked).
+  After spec 011; `scry attach` covers single sessions until then.
+- [ ] **Candidate: an Electron UI sharing the Rust client.** Two ways to reuse
+  the spec 011 crates, both through a thin bridge crate in the Cargo workspace
+  beside `scryne-client`, with no Electron or wasm code in the shared crates:
+  - **Native Node addon (`napi-rs`) in the main process. Leaning this way.**
+    Wraps `scryne-client` and `scryne-transport`, so Rust keeps the network:
+    the local socket, `ssh`/`docker exec` command transports, reconnect and
+    timers. The renderer gets session events and terminal bytes over IPC,
+    replaying checkpoints into xterm.js. `napi-rs` generates the TypeScript
+    `.d.ts`. Cost: a `.node` build per platform and architecture.
+  - **WebAssembly (`wasm-pack`, `wasm-bindgen`) in the renderer.** Only the
+    I/O-free `scryne-protocol` and `scryne-client` (spec 011 R1.4 checks they
+    build for `wasm32-unknown-unknown`); Node or the browser does the I/O. The
+    same package would serve a web or phone client.
+  Not started; no Electron UI is planned until one is begun (spec 011
+  questions 02, Q19).
 
 The motivating setup is the Ubuntu desktop (most development), personal Mac
 mini (itself and Ubuntu), work Mac (itself, Ubuntu, work EC2 and devbox), headless
