@@ -26,7 +26,9 @@ pub fn page(src: &str, name: &str, media: Media) -> String {
     let (src, name) = (escape(src), escape(name));
     let element = match media {
         Media::Video => format!("<video id=\"media\" src=\"{src}\" controls preload=\"metadata\" playsinline></video>"),
-        Media::Audio => format!("<main><p>{name}</p><audio id=\"media\" src=\"{src}\" controls preload=\"metadata\"></audio></main>"),
+        Media::Audio => format!(
+            "<main><p>{name}</p><audio id=\"media\" src=\"{src}\" controls preload=\"metadata\"></audio></main>"
+        ),
     };
     format!(
         r#"<!doctype html>

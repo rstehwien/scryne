@@ -46,7 +46,8 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     let entries = |t: &mut Trial| -> Vec<(String, PickerTarget)> {
         t.app(|_, cx| picker.read(cx).entries().iter().map(|e| (e.label.to_string(), e.target.clone())).collect())
     };
-    let labels = |entries: &[(String, PickerTarget)]| entries.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>();
+    let labels =
+        |entries: &[(String, PickerTarget)]| entries.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>();
     let step = |t: &mut Trial| -> Option<Option<String>> {
         t.app(|_, cx| picker.read(cx).new_session_step().map(|step| step.map(str::to_string)))
     };
@@ -67,7 +68,8 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
 
     // Ctrl+Shift+N: the profiles in file order, then Edit profiles….
     let agent = t.shared.agent_key.clone();
-    let projects_key = t.panels().into_iter().find(|info| info.kind == PanelKind::Explorer).map(|info| info.key.to_string());
+    let projects_key =
+        t.panels().into_iter().find(|info| info.kind == PanelKind::Explorer).map(|info| info.key.to_string());
     t.focus_key(projects_key.as_deref().unwrap_or_default());
     t.key("ctrl-shift-n")?;
     t.settle(200);
@@ -76,7 +78,8 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     let glyphs = t.app(|_, cx| {
         let entries = picker.read(cx).entries();
         let glyph = |ix: usize| entries.get(ix).and_then(|e| e.glyph.clone());
-        let claude = glyph(1).is_some_and(|(svg, tint)| *svg == *IconSource::Glyph("claude").svg() && tint == color("orange"));
+        let claude =
+            glyph(1).is_some_and(|(svg, tint)| *svg == *IconSource::Glyph("claude").svg() && tint == color("orange"));
         let server = glyph(0).is_some_and(|(svg, tint)| *svg == *IconSource::Glyph("server").svg() && tint.is_none());
         claude && server
     });
@@ -170,7 +173,9 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     let notes = dir.join("notes.md");
     std::fs::write(&notes, "# Notes\n")?;
     let (notes_key, notes_panel) = t.open_file(&notes)?;
-    let split = t.with_ws(|ws, window, cx| ws.move_panel_to(&notes_key, MoveTarget::SplitRightOf(alpha_key.clone().into()), window, cx));
+    let split = t.with_ws(|ws, window, cx| {
+        ws.move_panel_to(&notes_key, MoveTarget::SplitRightOf(alpha_key.clone().into()), window, cx)
+    });
     t.focus_key(&notes_key);
     t.settle(200);
     let notes_group = t.panel(&notes_key).map(|info| info.group);

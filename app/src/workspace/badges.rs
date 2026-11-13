@@ -126,12 +126,19 @@ pub fn icon_with_badge(
 /// A badge on its own, as a collapsed Inbox header shows it: room for the
 /// badge, whose id is made as [`icon_with_badge`]'s.
 pub fn badge_alone(place: &str, key: &str, badge: Badge, cx: &App) -> impl IntoElement {
-    div().relative().flex_none().size(px(SIZE - OVERHANG)).mr(px(OVERHANG)).mb(px(OVERHANG)).child(badge_element(place, key, badge, cx))
+    div()
+        .relative()
+        .flex_none()
+        .size(px(SIZE - OVERHANG))
+        .mr(px(OVERHANG))
+        .mb(px(OVERHANG))
+        .child(badge_element(place, key, badge, cx))
 }
 
 fn badge_element(place: &str, key: &str, badge: Badge, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let (amber, red, green, blue, grey) = (theme.warning, theme.danger, theme.green, theme.blue, theme.muted_foreground);
+    let (amber, red, green, blue, grey) =
+        (theme.warning, theme.danger, theme.green, theme.blue, theme.muted_foreground);
     let id = SharedString::from(format!("badge-{place}:{key}:{}", badge.name()));
     let shape = |side: f32| {
         div()

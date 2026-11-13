@@ -47,9 +47,7 @@ pub fn diff_file(path: &Path) -> anyhow::Result<GitDiff> {
         return Ok(GitDiff::NotRepo);
     }
 
-    let in_index = git_with_path(dir, &["ls-files", "--error-unmatch", "--"], name)?
-        .status
-        .success();
+    let in_index = git_with_path(dir, &["ls-files", "--error-unmatch", "--"], name)?.status.success();
     let mut head_spec = OsString::from("HEAD:./");
     head_spec.push(name);
     let in_head = git_os(dir, &[OsStr::new("cat-file"), OsStr::new("-e"), &head_spec])?.status.success();
@@ -60,10 +58,7 @@ pub fn diff_file(path: &Path) -> anyhow::Result<GitDiff> {
         if !path.exists() {
             return Ok(GitDiff::NoChanges);
         }
-        if git_with_path(dir, &["check-ignore", "-q", "--"], name)?
-            .status
-            .success()
-        {
+        if git_with_path(dir, &["check-ignore", "-q", "--"], name)?.status.success() {
             return Ok(GitDiff::Ignored);
         }
     }
@@ -87,16 +82,9 @@ pub fn diff_file(path: &Path) -> anyhow::Result<GitDiff> {
         }
     } else {
         // `--no-index` exits 1 when the files differ, which is the normal case.
-        let out = git_with_path(
-            dir,
-            &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null"],
-            name,
-        )?;
+        let out = git_with_path(dir, &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null"], name)?;
         if out.status.code() != Some(1) && !out.status.success() {
-            bail!(
-                "git diff --no-index failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
+            bail!("git diff --no-index failed: {}", String::from_utf8_lossy(&out.stderr).trim());
         }
         out
     };
@@ -107,10 +95,7 @@ pub fn diff_file(path: &Path) -> anyhow::Result<GitDiff> {
     if patch.trim().is_empty() {
         return Ok(GitDiff::NoChanges);
     }
-    Ok(GitDiff::Patch {
-        patch,
-        untracked: !tracked,
-    })
+    Ok(GitDiff::Patch { patch, untracked: !tracked })
 }
 
 /// When `name` (relative to `dir`) is a staged rename, its old and new
@@ -183,7 +168,10 @@ fn git_with_path(dir: &Path, args: &[&str], name: &OsStr) -> anyhow::Result<Outp
 mod tests {
     // Not `super::*`: with test-support, gpui_kit's glob exports a `test`
     // macro that shadows the built-in `#[test]`.
-    use std::{path::{Path, PathBuf}, process::Command};
+    use std::{
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     use super::{GitDiff, diff_file};
 

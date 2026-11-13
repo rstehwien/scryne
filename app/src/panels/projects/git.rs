@@ -214,15 +214,23 @@ impl RepoSummary {
             let local = if ahead.local { " local" } else { "" };
             (Count::Ahead, format!("↑{}{local}", ahead.commits))
         });
-        let files = [(Count::Staged, '+', self.staged), (Count::Unstaged, '~', self.unstaged), (Count::Untracked, '?', self.untracked)];
-        ahead.into_iter().chain(files.into_iter().filter(|&(.., n)| n > 0).map(|(count, sign, n)| (count, format!("{sign}{n}")))).collect()
+        let files = [
+            (Count::Staged, '+', self.staged),
+            (Count::Unstaged, '~', self.unstaged),
+            (Count::Untracked, '?', self.untracked),
+        ];
+        ahead
+            .into_iter()
+            .chain(files.into_iter().filter(|&(.., n)| n > 0).map(|(count, sign, n)| (count, format!("{sign}{n}"))))
+            .collect()
     }
 
     /// The counts in words, for their tooltip: "1 staged, 2 ahead of
     /// origin/main".
     pub fn counts_words(&self) -> String {
         let files = [(self.staged, "staged"), (self.unstaged, "unstaged"), (self.untracked, "untracked")];
-        let mut words: Vec<String> = files.into_iter().filter(|&(n, _)| n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        let mut words: Vec<String> =
+            files.into_iter().filter(|&(n, _)| n > 0).map(|(n, what)| format!("{n} {what}")).collect();
         if let Some(ahead) = self.ahead {
             words.push(match (&self.upstream, ahead.local) {
                 (Some(upstream), false) => format!("{} ahead of {upstream}", ahead.commits),
@@ -518,7 +526,8 @@ impl GitState {
     pub fn sync(&mut self, watched: &BTreeSet<PathBuf>, found: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
         let dropped: Vec<PathBuf> =
             self.tracked.iter().filter(|repo| !watched.contains(*repo) && !found.contains(*repo)).cloned().collect();
-        let dots_dropped = dropped.iter().any(|repo| self.repos.get(repo).is_some_and(|status| status.summary.dot().is_some()));
+        let dots_dropped =
+            dropped.iter().any(|repo| self.repos.get(repo).is_some_and(|status| status.summary.dot().is_some()));
         for repo in dropped {
             self.tracked.remove(&repo);
             self.repos.remove(&repo);
@@ -692,7 +701,8 @@ impl GitState {
             })
             .detach();
             cx.spawn(async move |this, cx| {
-                let status = rx.recv().await.unwrap_or_else(|_| Err(anyhow::anyhow!("its thread ended without a result")));
+                let status =
+                    rx.recv().await.unwrap_or_else(|_| Err(anyhow::anyhow!("its thread ended without a result")));
                 let _ = this.update(cx, |this, cx| {
                     let git = &mut this.git;
                     git.queue.finish(&repo, Instant::now());
@@ -732,7 +742,11 @@ fn rank(focus: &HashSet<PathBuf>, watched: &HashSet<PathBuf>, stamps: &HashMap<P
         2
     };
     let active = stamps.get(repo).and_then(|stamp| {
-        ACTIVITY.iter().filter_map(|name| POLLED.iter().position(|polled| polled == name)).filter_map(|slot| stamp.get(slot)?.map(|(time, ..)| time)).max()
+        ACTIVITY
+            .iter()
+            .filter_map(|name| POLLED.iter().position(|polled| polled == name))
+            .filter_map(|slot| stamp.get(slot)?.map(|(time, ..)| time))
+            .max()
     });
     (tier, Reverse(active))
 }
@@ -926,8 +940,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Ahead, Change, Count, Dot, GitState, POLLED, Operation, Path, RepoStatus, RepoSummary, Status, StatusQueue, parse_status, read_status,
-        repo_root, stamp,
+        Ahead, Change, Count, Dot, GitState, Operation, POLLED, Path, RepoStatus, RepoSummary, Status, StatusQueue,
+        parse_status, read_status, repo_root, stamp,
     };
 
     #[test]
@@ -988,14 +1002,13 @@ mod tests {
             ..RepoSummary::default()
         };
         assert_eq!(shown(&s), ["↑2", "+1", "~3", "?1"]);
-        assert_eq!(s.counts().iter().map(|(count, _)| *count).collect::<Vec<_>>(), [
-            Count::Ahead,
-            Count::Staged,
-            Count::Unstaged,
-            Count::Untracked
-        ]);
+        assert_eq!(
+            s.counts().iter().map(|(count, _)| *count).collect::<Vec<_>>(),
+            [Count::Ahead, Count::Staged, Count::Unstaged, Count::Untracked]
+        );
         assert_eq!(s.counts_words(), "1 staged, 3 unstaged, 1 untracked, 2 ahead of origin/main");
-        let local = RepoSummary { ahead: Some(Ahead { commits: 1, local: true }), unstaged: 2, ..RepoSummary::default() };
+        let local =
+            RepoSummary { ahead: Some(Ahead { commits: 1, local: true }), unstaged: 2, ..RepoSummary::default() };
         assert_eq!(shown(&local), ["↑1 local", "~2"]);
         assert_eq!(local.counts_words(), "2 unstaged, 1 on no remote");
         assert!(RepoSummary::default().counts().is_empty());
@@ -1021,7 +1034,11 @@ mod tests {
         let repos = ["/p/a", "/p/b/x", "/p/b/y", "/p/c"];
         git.sync(&none, &repos.map(PathBuf::from).into_iter().collect());
         let modified = RepoSummary { strongest: Some(Status::Modified), ..RepoSummary::default() };
-        let rebasing = RepoSummary { strongest: Some(Status::Added), operation: Some(Operation::Rebasing), ..RepoSummary::default() };
+        let rebasing = RepoSummary {
+            strongest: Some(Status::Added),
+            operation: Some(Operation::Rebasing),
+            ..RepoSummary::default()
+        };
         let mut a = RepoStatus { summary: modified.clone(), ..RepoStatus::default() };
         a.files.insert("/p/a/src/main.rs".into(), Status::Modified);
         a.dirs.insert("/p/a/src".into(), Status::Modified);
@@ -1193,7 +1210,8 @@ mod tests {
             git.tracked.insert(repo.into());
         }
         let stamp = |n: u64| vec![Some((std::time::UNIX_EPOCH + Duration::from_secs(n), 0, 0)); POLLED.len()];
-        let all = |n: u64| ["/r/a", "/r/b", "/r/c", "/r/untracked"].map(|repo| (PathBuf::from(repo), stamp(n))).to_vec();
+        let all =
+            |n: u64| ["/r/a", "/r/b", "/r/c", "/r/untracked"].map(|repo| (PathBuf::from(repo), stamp(n))).to_vec();
         // A first stamp may follow a change the first status missed.
         assert_eq!(git.take_stamps(all(1)), [PathBuf::from("/r/a"), PathBuf::from("/r/b"), PathBuf::from("/r/c")]);
         assert!(git.take_stamps(all(1)).is_empty());

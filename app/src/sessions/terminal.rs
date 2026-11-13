@@ -42,8 +42,8 @@ use super::{
 };
 use crate::attention::{Attention, AttentionEntry};
 use crate::config::WatchRule;
-use crate::platform::{self, child_pid, login_shell};
 use crate::panels::terminal::TerminalPalette;
+use crate::platform::{self, child_pid, login_shell};
 
 /// How long the UI waits after the first wakeup before redrawing, so a burst
 /// of output becomes one frame.
@@ -515,7 +515,11 @@ impl TerminalSession {
     /// Run `change` on the status model; when what is shown of it changed,
     /// redraw, tell the registry (which saves the layout) and the observers
     /// of attention.
-    fn changing_status<R>(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self, &mut Context<Self>) -> R) -> R {
+    fn changing_status<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Self, &mut Context<Self>) -> R,
+    ) -> R {
         let before = self.shown();
         let result = change(self, cx);
         if self.shown() != before {
@@ -797,7 +801,11 @@ struct WatchTee {
 }
 
 impl WatchTee {
-    fn new(rules: &[WatchRule], shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>) -> Result<Self, regex::Error> {
+    fn new(
+        rules: &[WatchRule],
+        shared: Arc<Shared>,
+        tx: async_channel::Sender<SessionEvent>,
+    ) -> Result<Self, regex::Error> {
         let watcher = LineWatcher::new(rules, shared.typed.load(Ordering::Acquire))?;
         Ok(Self { watcher, shared, tx, hits: Vec::new() })
     }
@@ -829,9 +837,8 @@ impl WatchTee {
 fn push_hit(queue: &mut Vec<WatchHit>, hit: WatchHit) -> bool {
     let was_empty = queue.is_empty();
     let merged = match (queue.last(), &hit) {
-        (Some(WatchHit::Match { rule }), WatchHit::Match { rule: new }) | (Some(WatchHit::Until { rule }), WatchHit::Until { rule: new }) => {
-            rule == new
-        }
+        (Some(WatchHit::Match { rule }), WatchHit::Match { rule: new })
+        | (Some(WatchHit::Until { rule }), WatchHit::Until { rule: new }) => rule == new,
         _ => false,
     };
     if !merged && queue.len() < MAX_QUEUED_OSC {
@@ -1135,7 +1142,9 @@ impl Sessions {
     pub fn note_layout(&mut self, layout: &serde_json::Value, cwd: impl Fn(&str) -> String) {
         self.latest = restore::latest_sessions(layout, cwd);
         let mut max = 0;
-        restore::for_each_spec(layout, |info| max = max.max(info.get("last_focused").and_then(|v| v.as_u64()).unwrap_or(0)));
+        restore::for_each_spec(layout, |info| {
+            max = max.max(info.get("last_focused").and_then(|v| v.as_u64()).unwrap_or(0))
+        });
         self.focus_count = self.focus_count.max(max);
     }
 
@@ -1255,7 +1264,8 @@ mod tests {
         assert_eq!(spec.profile, None);
         assert_eq!(spec.session_id.get_version_num(), 4);
         // A profile this Scryne cannot read is dropped, not fatal.
-        let odd = serde_json::json!({ "session_id": "not a uuid", "profile": { "name": "x", "profile": { "nope": 1 } } });
+        let odd =
+            serde_json::json!({ "session_id": "not a uuid", "profile": { "name": "x", "profile": { "nope": 1 } } });
         let spec = ShellSpec::from_layout(&odd);
         assert_eq!(spec.profile, None);
         assert_eq!(spec.session_id.get_version_num(), 4);
@@ -1357,7 +1367,10 @@ mod tests {
         let agent = Profile { agent: true, monitor: true, command: Some("agent".into()), ..Default::default() };
         let setup = status_setup(&with(agent.clone(), None, Some("agent")));
         assert!(setup.agent && setup.command && setup.monitor);
-        assert!(!status_setup(&with(agent.clone(), Some(false), None)).agent, "a banner or plain shell after a relaunch");
+        assert!(
+            !status_setup(&with(agent.clone(), Some(false), None)).agent,
+            "a banner or plain shell after a relaunch"
+        );
         let resumed = status_setup(&with(agent, Some(true), Some("agent --resume")));
         assert!(resumed.agent && resumed.command);
         assert!(!status_setup(&with(Profile::default(), None, None)).agent);
@@ -1365,7 +1378,12 @@ mod tests {
     }
 
     /// A terminal of `cols` x `rows` with 100 lines of scrollback, fed `bytes`.
-    fn term_with(cols: usize, rows: usize, bytes: &[u8]) -> (alacritty_terminal::Term<alacritty_terminal::event::VoidListener>, alacritty_terminal::vte::ansi::Processor) {
+    fn term_with(
+        cols: usize,
+        rows: usize,
+        bytes: &[u8],
+    ) -> (alacritty_terminal::Term<alacritty_terminal::event::VoidListener>, alacritty_terminal::vte::ansi::Processor)
+    {
         use alacritty_terminal::{event::VoidListener, term::Config, vte::ansi::Processor};
         let config = Config { scrolling_history: 100, ..Config::default() };
         let mut term = alacritty_terminal::Term::new(config, &super::GridSize { cols, rows }, VoidListener);
@@ -1375,7 +1393,10 @@ mod tests {
     }
 
     fn lines<T: alacritty_terminal::event::EventListener>(term: &alacritty_terminal::Term<T>) -> Vec<String> {
-        use alacritty_terminal::{grid::Dimensions, index::{Column, Line, Point}};
+        use alacritty_terminal::{
+            grid::Dimensions,
+            index::{Column, Line, Point},
+        };
         let grid = term.grid();
         (grid.topmost_line().0..=grid.bottommost_line().0)
             .map(|line| {
@@ -1387,7 +1408,11 @@ mod tests {
 
     #[test]
     fn clearing_empties_screen_scrollback_and_selection_and_keeps_the_cursor_line() {
-        use alacritty_terminal::{grid::{Dimensions, Scroll}, index::{Column, Line, Point, Side}, selection::{Selection, SelectionType}};
+        use alacritty_terminal::{
+            grid::{Dimensions, Scroll},
+            index::{Column, Line, Point, Side},
+            selection::{Selection, SelectionType},
+        };
         let mut out = String::new();
         for n in 0..40 {
             out.push_str(&format!("old {n}\r\n"));
@@ -1414,10 +1439,14 @@ mod tests {
 
     #[test]
     fn clearing_a_full_screen_program_keeps_its_cursor_and_modes() {
-        use alacritty_terminal::{index::{Column, Line, Point}, term::TermMode};
+        use alacritty_terminal::{
+            index::{Column, Line, Point},
+            term::TermMode,
+        };
         // A shell line, then a program on the alternate screen with the
         // mouse reported and the cursor parked at row 3, column 5.
-        let (mut term, mut parser) = term_with(20, 5, b"shell\r\n\x1b[?1049h\x1b[?1000h\x1b[1;1Hmenu\x1b[2;1Hitem\x1b[3;5H");
+        let (mut term, mut parser) =
+            term_with(20, 5, b"shell\r\n\x1b[?1049h\x1b[?1000h\x1b[1;1Hmenu\x1b[2;1Hitem\x1b[3;5H");
         let mode = *term.mode();
         assert!(mode.contains(TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK));
 

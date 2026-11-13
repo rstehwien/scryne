@@ -30,7 +30,8 @@ pub fn inspect(t: &mut Trial) -> anyhow::Result<()> {
     let root = t.root.clone();
     // An agent's session in the center and a shell in Utilities.
     let mut spec = bash_norc("inspect-agent", &root, Some("$ "), &[]);
-    spec.profile = Some(SessionProfile { name: "agent".into(), profile: Profile { agent: true, ..Profile::default() } });
+    spec.profile =
+        Some(SessionProfile { name: "agent".into(), profile: Profile { agent: true, ..Profile::default() } });
     let (agent_key, agent_panel) = t.new_terminal(spec, DockPlacement::Center)?;
     let agent = t.terminal_session(&agent_key)?;
     t.set_dock(DockPlacement::Bottom, true);
@@ -74,19 +75,34 @@ fn dragging(t: &mut Trial, p: &Entity<TerminalPanel>) -> bool {
 fn press(t: &mut Trial, at: Point<Pixels>) {
     let m = Modifiers::default();
     t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers: m }));
-    t.mouse(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, modifiers: m, click_count: 1, first_mouse: false }));
+    t.mouse(PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: m,
+        click_count: 1,
+        first_mouse: false,
+    }));
     t.settle(30);
 }
 
 fn move_to(t: &mut Trial, at: Point<Pixels>) {
     let m = Modifiers::default();
-    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: Some(MouseButton::Left), modifiers: m }));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position: at,
+        pressed_button: Some(MouseButton::Left),
+        modifiers: m,
+    }));
     t.settle(30);
 }
 
 fn release(t: &mut Trial, at: Point<Pixels>) {
     let m = Modifiers::default();
-    t.mouse(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, modifiers: m, click_count: 1 }));
+    t.mouse(PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: m,
+        click_count: 1,
+    }));
     t.settle(30);
 }
 
@@ -124,7 +140,9 @@ fn drag(
     t.write(s, "printf '\\033[?1000h\\033[?1006h'; cat -v\r");
     let s2 = s.clone();
     let mouse = t
-        .wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&s2, |s, _| s.mode().intersects(TermMode::MOUSE_MODE)))
+        .wait_until(Duration::from_secs(5), move |t| {
+            t.h.cx.read_entity(&s2, |s, _| s.mode().intersects(TermMode::MOUSE_MODE))
+        })
         .is_some();
     t.settle(100);
     let track = t.h.cx.read_entity(panel, |p, _| p.scroll_track()).context("the scrollbar")?;
@@ -200,7 +218,11 @@ fn drag(
     let thumb_now = thumb(t, panel, s).context("a thumb")?;
     press(t, thumb_now.center());
     let m = Modifiers::default();
-    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: point(x, track.bounds.top()), pressed_button: None, modifiers: m }));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(x, track.bounds.top()),
+        pressed_button: None,
+        modifiers: m,
+    }));
     t.settle(30);
     let missed_release = !dragging(t, panel);
 
@@ -245,7 +267,13 @@ fn drag(
     Ok(())
 }
 
-fn clear(t: &mut Trial, agent_key: &str, agent: &Entity<TerminalSession>, key: &str, s: &Entity<TerminalSession>) -> anyhow::Result<()> {
+fn clear(
+    t: &mut Trial,
+    agent_key: &str,
+    agent: &Entity<TerminalSession>,
+    key: &str,
+    s: &Entity<TerminalSession>,
+) -> anyhow::Result<()> {
     // A server-like producer in the Utilities shell.
     t.focus_key(key);
     t.write(s, "i=0; while :; do echo mark $i; i=$((i+1)); sleep 0.1; done\r");
@@ -286,9 +314,13 @@ fn clear(t: &mut Trial, agent_key: &str, agent: &Entity<TerminalSession>, key: &
     let scrolled_back = viewport(t, s);
     wheel(t, grid, -100_000.);
     let s2 = s.clone();
-    let newer = t.wait_until(Duration::from_secs(5), move |t| last_tick(t, &s2, "mark").is_some_and(|n| n > cleared_at + 10)).is_some();
+    let newer = t
+        .wait_until(Duration::from_secs(5), move |t| last_tick(t, &s2, "mark").is_some_and(|n| n > cleared_at + 10))
+        .is_some();
     let old_gone = first_after.is_none_or(|n| n + 3 >= cleared_at)
-        && !t.text(s).lines().any(|l| l.trim().strip_prefix("mark").and_then(|n| n.trim().parse::<u64>().ok()).is_some_and(|n| n + 3 < cleared_at))
+        && !t.text(s).lines().any(|l| {
+            l.trim().strip_prefix("mark").and_then(|n| n.trim().parse::<u64>().ok()).is_some_and(|n| n + 3 < cleared_at)
+        })
         && !scrolled_back.contains(&format!("mark {}\n", cleared_at.saturating_sub(20)));
     let same_process = t.sess_info(s).1 == pid && t.sess_info(s).2;
     let shot = t.shot("terminal-cleared");

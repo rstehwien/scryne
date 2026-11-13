@@ -99,7 +99,12 @@ impl Screen {
                 (0..grid.columns()).map(|col| CellValue::of(&row[Column(col)])).collect()
             })
             .collect();
-        Self { lines, history, cursor: CursorValue::of(&grid.cursor), saved_cursor: CursorValue::of(&grid.saved_cursor) }
+        Self {
+            lines,
+            history,
+            cursor: CursorValue::of(&grid.cursor),
+            saved_cursor: CursorValue::of(&grid.saved_cursor),
+        }
     }
 }
 

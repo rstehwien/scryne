@@ -19,7 +19,10 @@ pub enum PageEvent {
     /// The main frame finished loading `url`.
     Finished(String),
     /// Loading `url` failed: no server, no network, a TLS error.
-    Failed { url: String, message: String },
+    Failed {
+        url: String,
+        message: String,
+    },
     Title(String),
     /// A navigation the page asked for and the rules stopped (see
     /// [`super::policy::navigation`]).
@@ -30,7 +33,10 @@ pub enum PageEvent {
     Download(String),
     /// A local page, or a file it links to, was not served: why (see
     /// [`super::local::Denied`]).
-    NotLoaded { url: String, message: String },
+    NotLoaded {
+        url: String,
+        message: String,
+    },
 }
 
 /// One page in one native view.
@@ -98,5 +104,6 @@ fn native(setup: PageSetup, window: &mut Window, cx: &mut App) -> Result<Box<dyn
 
 #[cfg(not(feature = "previews"))]
 fn native(_: PageSetup, _: &mut Window, _: &mut App) -> Result<Box<dyn PageEngine>, String> {
-    Err("This Scryne is built without web previews (the `previews` feature). Open the page in your browser instead.".into())
+    Err("This Scryne is built without web previews (the `previews` feature). Open the page in your browser instead."
+        .into())
 }

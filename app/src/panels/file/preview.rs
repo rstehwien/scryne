@@ -53,11 +53,7 @@ pub fn local_path(base_dir: &Path, raw: &str) -> PathBuf {
     let raw = raw.split(['#', '?']).next().unwrap_or(raw);
     let decoded = percent_decode(raw);
     let path = Path::new(&decoded);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base_dir.join(path)
-    }
+    if path.is_absolute() { path.to_path_buf() } else { base_dir.join(path) }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -67,9 +63,8 @@ fn percent_decode(s: &str) -> String {
     while ix < bytes.len() {
         if bytes[ix] == b'%'
             && ix + 2 < bytes.len()
-            && let Some(byte) = std::str::from_utf8(&bytes[ix + 1..ix + 3])
-                .ok()
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            && let Some(byte) =
+                std::str::from_utf8(&bytes[ix + 1..ix + 3]).ok().and_then(|hex| u8::from_str_radix(hex, 16).ok())
         {
             out.push(byte);
             ix += 3;
@@ -117,10 +112,7 @@ mod tests {
     fn local_paths_resolve_against_the_document() {
         let base = Path::new("/w/repo/docs");
         assert_eq!(local_path(base, "img/a%20b.png"), Path::new("/w/repo/docs/img/a b.png"));
-        assert_eq!(
-            local_path(base, "../README.md#intro"),
-            Path::new("/w/repo/docs/../README.md")
-        );
+        assert_eq!(local_path(base, "../README.md#intro"), Path::new("/w/repo/docs/../README.md"));
         assert_eq!(local_path(base, "file:///tmp/x.png"), Path::new("/tmp/x.png"));
     }
 }

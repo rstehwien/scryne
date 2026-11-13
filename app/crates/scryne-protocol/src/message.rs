@@ -421,9 +421,13 @@ impl Reply {
         Ok(match request {
             Request::SessionCreate(_) => Self::Session(Box::new(serde_json::from_value(result)?)),
             Request::SessionList {} => Self::Sessions(serde_json::from_value::<Sessions<_>>(result)?.sessions),
-            Request::SessionAttach { .. } => Self::Attached { stream: serde_json::from_value::<Attached>(result)?.stream },
+            Request::SessionAttach { .. } => {
+                Self::Attached { stream: serde_json::from_value::<Attached>(result)?.stream }
+            }
             Request::DaemonStop { .. } => Self::Stopping(serde_json::from_value::<Sessions<_>>(result)?.sessions),
-            Request::DaemonRetire {} => Self::Retired { sessions: serde_json::from_value::<Sessions<_>>(result)?.sessions },
+            Request::DaemonRetire {} => {
+                Self::Retired { sessions: serde_json::from_value::<Sessions<_>>(result)?.sessions }
+            }
             _ => Self::Done,
         })
     }
@@ -459,11 +463,19 @@ impl ErrorBody {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToDaemon {
     Hello(Hello),
-    Request { id: RequestId, request: Request },
+    Request {
+        id: RequestId,
+        request: Request,
+    },
     /// The reply to a message from the daemon that had an `id`.
-    Reply { id: RequestId, result: Result<Value, ErrorBody> },
+    Reply {
+        id: RequestId,
+        result: Result<Value, ErrorBody>,
+    },
     /// Sent before closing a connection the other side broke.
-    ProtocolError { message: String },
+    ProtocolError {
+        message: String,
+    },
 }
 
 /// What a daemon sends.
@@ -481,9 +493,14 @@ pub enum ToClient {
 pub enum Received<T> {
     Message(T),
     /// A message this side does not know, with an `id`: reply `unsupported`.
-    Unsupported { id: RequestId, t: String },
+    Unsupported {
+        id: RequestId,
+        t: String,
+    },
     /// A message this side does not know, with no `id`.
-    Ignored { t: String },
+    Ignored {
+        t: String,
+    },
 }
 
 /// A control message that is not one this side can act on.
@@ -759,7 +776,13 @@ mod tests {
             }),
             DaemonEvent::SessionCreated(info()),
             DaemonEvent::SessionRemoved { session_id: id(1) },
-            DaemonEvent::SessionCheckpoint(Checkpoint { session_id: id(1), stream: 2, offset: 77, length: 900, size: Size { cols: 80, rows: 24 } }),
+            DaemonEvent::SessionCheckpoint(Checkpoint {
+                session_id: id(1),
+                stream: 2,
+                offset: 77,
+                length: 900,
+                size: Size { cols: 80, rows: 24 },
+            }),
         ]
     }
 
@@ -799,12 +822,7 @@ mod tests {
             daemon: daemon(),
             workspace: WorkspaceRef { id: id(7), host: "ubuntu".into() },
             update: Update::Daemon,
-            sessions: vec![SessionSummary {
-                session_id: id(1),
-                meta: Meta::new(),
-                argv: vec!["bash".into()],
-                pid: 9,
-            }],
+            sessions: vec![SessionSummary { session_id: id(1), meta: Meta::new(), argv: vec!["bash".into()], pid: 9 }],
         }
     }
 
@@ -927,6 +945,8 @@ mod tests {
             };
             assert_eq!(Reply::parse(&request, reply.to_result()).unwrap(), reply, "{}", request.name());
         }
-        assert!(Reply::parse(&Request::SessionAttach { session_id: id(1), mode: AttachMode::View }, json!({})).is_err());
+        assert!(
+            Reply::parse(&Request::SessionAttach { session_id: id(1), mode: AttachMode::View }, json!({})).is_err()
+        );
     }
 }

@@ -30,7 +30,8 @@ pub fn height(rows: usize, tab_bar: Pixels, group: Pixels, dragged: Option<Pixel
 /// rest of `group` in the proportions they have. A slot with no size yet
 /// counts as the others' average, or as an equal share when none has one.
 pub fn split_sizes(current: &[Option<Pixels>], ix: usize, height: Pixels, group: Pixels) -> Vec<Pixels> {
-    let others: Vec<Pixels> = current.iter().enumerate().filter(|(i, _)| *i != ix).filter_map(|(_, size)| *size).collect();
+    let others: Vec<Pixels> =
+        current.iter().enumerate().filter(|(i, _)| *i != ix).filter_map(|(_, size)| *size).collect();
     let average = match others.is_empty() {
         true => px(1.),
         false => others.iter().fold(px(0.), |sum, size| sum + *size) / others.len() as f32,
@@ -144,7 +145,10 @@ mod tests {
             split_sizes(&[Some(px(100.)), Some(px(200.)), Some(px(100.))], 1, px(100.), px(400.)),
             vec![px(150.), px(100.), px(150.)]
         );
-        assert_eq!(split_sizes(&[Some(px(100.)), None, Some(px(300.))], 2, px(200.), px(600.)), vec![px(200.), px(200.), px(200.)]);
+        assert_eq!(
+            split_sizes(&[Some(px(100.)), None, Some(px(300.))], 2, px(200.), px(600.)),
+            vec![px(200.), px(200.), px(200.)]
+        );
     }
 
     #[test]

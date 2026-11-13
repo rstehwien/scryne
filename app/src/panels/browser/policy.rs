@@ -65,7 +65,11 @@ fn host_of(typed: &str) -> &str {
 /// A loopback or unspecified host, as development servers use.
 fn is_local(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "0.0.0.0" || host == "[::1]"
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.starts_with("127.")
+        || host == "0.0.0.0"
+        || host == "[::1]"
 }
 
 /// What the picker offers to open as a web address: an explicit `http://`
@@ -205,8 +209,9 @@ pub fn notifications_cover(column: (f32, f32), page: (f32, f32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        HISTORY_APPROVAL, Navigation, NewWindow, PAGE_NOTIFICATIONS, Visibility, history_approves, may_open_local, navigation, new_window, normalize_url, notification_column, notifications_cover,
-        overlay_context, owner_shows, typed_url,
+        HISTORY_APPROVAL, Navigation, NewWindow, PAGE_NOTIFICATIONS, Visibility, history_approves, may_open_local,
+        navigation, new_window, normalize_url, notification_column, notifications_cover, overlay_context, owner_shows,
+        typed_url,
     };
     use gpui_kit::Anchor;
     use std::time::{Duration, Instant};
@@ -216,7 +221,10 @@ mod tests {
         let asked = Instant::now();
         assert!(history_approves(Some(asked), asked));
         assert!(history_approves(Some(asked), asked + Duration::from_millis(300)));
-        assert!(!history_approves(Some(asked), asked + HISTORY_APPROVAL + Duration::from_millis(1)), "nothing to go back to: a later link is not approved");
+        assert!(
+            !history_approves(Some(asked), asked + HISTORY_APPROVAL + Duration::from_millis(1)),
+            "nothing to go back to: a later link is not approved"
+        );
         assert!(!history_approves(None, asked));
     }
 
@@ -265,7 +273,13 @@ mod tests {
 
     #[test]
     fn pages_follow_web_links_and_never_launch_applications_or_read_files() {
-        for url in ["https://example.com/", "http://localhost:3000/x", "about:blank", "data:text/html,hi", "blob:https://a.b/1"] {
+        for url in [
+            "https://example.com/",
+            "http://localhost:3000/x",
+            "about:blank",
+            "data:text/html,hi",
+            "blob:https://a.b/1",
+        ] {
             assert_eq!(navigation(url), Navigation::Allow, "{url}");
         }
         for url in ["mailto:a@b.c", "tel:+15551234", "vscode://file/x", "slack://open", "zoommtg://x"] {
@@ -282,7 +296,14 @@ mod tests {
         let linked = format!("{origin}/0123456789abcdef0123456789abcdef/site/linked.html");
         assert_eq!(navigation(&linked), Navigation::Allow);
         assert!(may_open_local(Some(&format!("{origin}/0123456789abcdef0123456789abcdef/site/index.html"))));
-        for from in [None, Some("about:blank"), Some("https://example.com/"), Some("http://localhost:5173/"), Some("http://127.0.0.1:5173/"), Some("data:text/html,x")] {
+        for from in [
+            None,
+            Some("about:blank"),
+            Some("https://example.com/"),
+            Some("http://localhost:5173/"),
+            Some("http://127.0.0.1:5173/"),
+            Some("data:text/html,x"),
+        ] {
             assert!(!may_open_local(from), "{from:?}");
         }
         // A new window on a local page is not a web page to open elsewhere.

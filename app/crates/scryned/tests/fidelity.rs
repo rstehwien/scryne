@@ -61,7 +61,10 @@ fn first_difference(expected: &Snapshot, actual: &Snapshot) -> String {
     fn field<T: PartialEq + Debug>(name: &str, a: &T, b: &T) -> Option<String> {
         (a != b).then(|| format!("{name}: expected {a:?}, got {b:?}"))
     }
-    let screens = [("active", Some(&expected.active), Some(&actual.active)), ("inactive", expected.inactive.as_ref(), actual.inactive.as_ref())];
+    let screens = [
+        ("active", Some(&expected.active), Some(&actual.active)),
+        ("inactive", expected.inactive.as_ref(), actual.inactive.as_ref()),
+    ];
     for (name, a, b) in screens {
         let (Some(a), Some(b)) = (a, b) else {
             if let Some(diff) = field(name, &a.is_some(), &b.is_some()) {
@@ -75,7 +78,8 @@ fn first_difference(expected: &Snapshot, actual: &Snapshot) -> String {
         for (line, (x, y)) in a.lines.iter().zip(&b.lines).enumerate() {
             for (col, (p, q)) in x.iter().zip(y).enumerate() {
                 if let Some(diff) = field(&format!("{name} line {line} col {col}"), p, q) {
-                    let text = |cells: &Vec<_>| cells.iter().map(|c: &scryned::term::CellValue| c.c).collect::<String>();
+                    let text =
+                        |cells: &Vec<_>| cells.iter().map(|c: &scryned::term::CellValue| c.c).collect::<String>();
                     return format!("{diff}\n  expected line: {:?}\n  got line:      {:?}", text(x), text(y));
                 }
             }
@@ -180,7 +184,12 @@ fn a_checkpoint_at_any_byte_rebuilds_the_rarer_state() {
     }
     let every: Vec<usize> = (0..=bytes.len()).collect();
     let failures = check_splits("rare", size, &bytes, &every);
-    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+    );
 }
 
 #[test]

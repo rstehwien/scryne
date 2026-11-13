@@ -104,7 +104,11 @@ impl Dev {
         let position = point(px(120.), px(30. + 4. + 24. * row as f32 + 12.));
         self.h.update(self.window, |window, cx| {
             window.dispatch_event(
-                PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }),
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                }),
                 cx,
             );
         })?;
@@ -113,10 +117,19 @@ impl Dev {
                 let modifiers = Modifiers::default();
                 let button = MouseButton::Left;
                 window.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false }),
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button,
+                        position,
+                        modifiers,
+                        click_count,
+                        first_mouse: false,
+                    }),
                     cx,
                 );
-                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }), cx);
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }),
+                    cx,
+                );
             })?;
         }
         self.h.settle(self.window, Duration::from_millis(30));
@@ -350,7 +363,12 @@ fn main() -> anyhow::Result<()> {
         ensure!(shown.contains(&odd_root), "a non-UTF-8 folder should open as a top-level node");
     }
 
-    println!("ok: {} listings, {} refreshes, {} watched dirs", dev.read(|e| e.listing_count()), dev.read(|e| e.refresh_count()), dev.read(|e| e.watched_count()));
+    println!(
+        "ok: {} listings, {} refreshes, {} watched dirs",
+        dev.read(|e| e.listing_count()),
+        dev.read(|e| e.refresh_count()),
+        dev.read(|e| e.watched_count())
+    );
     Ok(())
 }
 
@@ -358,9 +376,8 @@ fn main() -> anyhow::Result<()> {
 /// an in-place write, staging, and a commit, without re-listing anything.
 fn git_status(dev: &mut Dev, repo: &Path) -> anyhow::Result<()> {
     let letter = |dev: &mut Dev, rel: &str| dev.read(|e| e.git_status_letter(&repo.join(rel)));
-    let marks = |e: &ProjectsPanel| {
-        ["README.md", "NOTES.md", "pom.xml"].map(|rel| e.git_status_letter(&repo.join(rel)))
-    };
+    let marks =
+        |e: &ProjectsPanel| ["README.md", "NOTES.md", "pom.xml"].map(|rel| e.git_status_letter(&repo.join(rel)));
     dev.until("initial git status", Duration::from_secs(5), |e| marks(e) == [Some("M"), Some("U"), None])?;
     let (listings, refreshes) = dev.read(|e| (e.listing_count(), e.refresh_count()));
 
@@ -381,7 +398,11 @@ fn git_status(dev: &mut Dev, repo: &Path) -> anyhow::Result<()> {
     ensure!(letter(dev, "src/main/java/App.java").is_none(), "App.java still marked after the commit");
 
     let after = dev.read(|e| (e.listing_count(), e.refresh_count()));
-    ensure!(after == (listings, refreshes), "content and index changes re-listed: {:?} -> {after:?}", (listings, refreshes));
+    ensure!(
+        after == (listings, refreshes),
+        "content and index changes re-listed: {:?} -> {after:?}",
+        (listings, refreshes)
+    );
     Ok(())
 }
 

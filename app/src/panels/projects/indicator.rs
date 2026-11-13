@@ -53,7 +53,10 @@ pub fn strongest(indicators: impl IntoIterator<Item = Indicator>) -> Option<Indi
 /// statuses and unread marks, and the dots of its items' changed
 /// repositories ([`super::git::GitState::item_dots`]), a repository two
 /// items share counted once.
-pub fn of_project(sessions: impl IntoIterator<Item = (Status, bool)>, repos: &[(PathBuf, Vec<Dot>)]) -> (Option<Indicator>, Counts) {
+pub fn of_project(
+    sessions: impl IntoIterator<Item = (Status, bool)>,
+    repos: &[(PathBuf, Vec<Dot>)],
+) -> (Option<Indicator>, Counts) {
     let sessions: Vec<(Status, bool)> = sessions.into_iter().collect();
     let badges = sessions.iter().filter_map(|&(status, unread)| badge(status, unread)).map(Indicator::Badge);
     let dots = repos.iter().flat_map(|(_, dots)| dots.iter().copied().map(Indicator::Dot));
@@ -87,11 +90,13 @@ impl Counts {
     /// The counts of sessions with these statuses and unread marks, and of
     /// `repositories` changed.
     pub fn of(sessions: impl IntoIterator<Item = (Status, bool)>, repositories: usize) -> Self {
-        sessions.into_iter().fold(Self { repositories, ..Self::default() }, |counts, (status, unread)| match group(status, unread) {
-            Some(Group::NeedsYou) => Self { need_you: counts.need_you + 1, ..counts },
-            Some(Group::Done) => Self { done: counts.done + 1, ..counts },
-            None if status == Status::Working => Self { working: counts.working + 1, ..counts },
-            None => counts,
+        sessions.into_iter().fold(Self { repositories, ..Self::default() }, |counts, (status, unread)| {
+            match group(status, unread) {
+                Some(Group::NeedsYou) => Self { need_you: counts.need_you + 1, ..counts },
+                Some(Group::Done) => Self { done: counts.done + 1, ..counts },
+                None if status == Status::Working => Self { working: counts.working + 1, ..counts },
+                None => counts,
+            }
         })
     }
 
@@ -159,7 +164,10 @@ mod tests {
     #[test]
     fn the_strongest_of_many_wins() {
         let all: Vec<Indicator> = ranks().into_iter().rev().flatten().collect();
-        assert!(matches!(strongest(all), Some(Indicator::Badge(Badge::NeedsPermission | Badge::NeedsInput | Badge::NeedsAuth))));
+        assert!(matches!(
+            strongest(all),
+            Some(Indicator::Badge(Badge::NeedsPermission | Badge::NeedsInput | Badge::NeedsAuth))
+        ));
     }
 
     #[test]
@@ -176,7 +184,10 @@ mod tests {
     #[test]
     fn a_blocked_agent_beats_a_changed_folder() {
         let blocked = Indicator::Badge(Badge::NeedsInput);
-        assert_eq!(strongest([Indicator::Dot(Dot::File(File::Conflict)), Indicator::Dot(Dot::Operation), blocked]), Some(blocked));
+        assert_eq!(
+            strongest([Indicator::Dot(Dot::File(File::Conflict)), Indicator::Dot(Dot::Operation), blocked]),
+            Some(blocked)
+        );
     }
 
     #[test]
@@ -210,7 +221,11 @@ mod tests {
     fn a_project_weighs_its_sessions_and_its_repositories_each_once() {
         let repo = |path: &str, dots: &[Dot]| (PathBuf::from(path), dots.to_vec());
         let conflict = Dot::File(File::Conflict);
-        let repos = [repo("/p/a", &[Dot::File(File::Modified)]), repo("/p/b", &[conflict, Dot::Operation]), repo("/p/a", &[Dot::Ahead])];
+        let repos = [
+            repo("/p/a", &[Dot::File(File::Modified)]),
+            repo("/p/b", &[conflict, Dot::Operation]),
+            repo("/p/a", &[Dot::Ahead]),
+        ];
         let sessions = [(Status::Working, false), (Status::Done, true)];
         let (indicator, counts) = of_project(sessions, &repos);
         assert_eq!(indicator, Some(Indicator::Dot(Dot::Operation)));

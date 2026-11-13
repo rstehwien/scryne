@@ -55,7 +55,8 @@ pub fn indicators(t: &mut Trial) -> anyhow::Result<()> {
     let read = {
         let e = e.clone();
         let dir = dir.clone();
-        t.wait_until(Duration::from_secs(10), move |t| t.h.cx.read_entity(&e, |e, _| e.repo_summary(&dir).is_some())).is_some()
+        t.wait_until(Duration::from_secs(10), move |t| t.h.cx.read_entity(&e, |e, _| e.repo_summary(&dir).is_some()))
+            .is_some()
     };
 
     let result = (|| -> anyhow::Result<()> {
@@ -117,7 +118,9 @@ fn drawn_name(t: &mut Trial, project: ProjectId) -> Option<String> {
 /// The header shows `want` (one of, by `Debug`) in the render after the
 /// change, at its right edge, and the same once collapsed.
 fn shows(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, want: &[&str]) -> (bool, Value) {
-    let matches = |t: &mut Trial| -> (Option<(String, String, String)>, Option<String>) { (wanted(t, e, project), drawn_name(t, project)) };
+    let matches = |t: &mut Trial| -> (Option<(String, String, String)>, Option<String>) {
+        (wanted(t, e, project), drawn_name(t, project))
+    };
     let ok = |(model, drawn): &(Option<(String, String, String)>, Option<String>)| match model {
         Some((indicator, _, name)) => want.contains(&indicator.as_str()) && drawn.as_deref() == Some(name.as_str()),
         None => want.is_empty() && drawn.is_none(),
@@ -150,9 +153,17 @@ fn check(t: &mut Trial, id: &str, description: &str, caused: bool, (pass, eviden
 }
 
 /// Waits until the repository's summary satisfies `pred`.
-fn wait_git(t: &mut Trial, e: &Entity<ProjectsPanel>, dir: &Path, pred: impl Fn(&scryne::panels::projects::RepoSummary) -> bool) -> bool {
+fn wait_git(
+    t: &mut Trial,
+    e: &Entity<ProjectsPanel>,
+    dir: &Path,
+    pred: impl Fn(&scryne::panels::projects::RepoSummary) -> bool,
+) -> bool {
     let (e, dir) = (e.clone(), dir.to_path_buf());
-    t.wait_until(Duration::from_secs(10), move |t| t.h.cx.read_entity(&e, |e, _| e.repo_summary(&dir).is_some_and(&pred))).is_some()
+    t.wait_until(Duration::from_secs(10), move |t| {
+        t.h.cx.read_entity(&e, |e, _| e.repo_summary(&dir).is_some_and(&pred))
+    })
+    .is_some()
 }
 
 /// Focus reads `fake`, then focus goes back to the agent.
@@ -189,16 +200,29 @@ fn ranks(
 
     let caused = report(t, c2, "state=done", Status::Done) && read(t, c2);
     let shown = shows(t, e, project, &["Badge(DoneRead)"]);
-    check(t, "indicator.rank-8", &format!("A read `done` agent's green outline beats a working agent, {header}"), caused, shown);
+    check(
+        t,
+        "indicator.rank-8",
+        &format!("A read `done` agent's green outline beats a working agent, {header}"),
+        caused,
+        shown,
+    );
 
     let caused = std::fs::write(dir.join("a.txt"), "two\n").is_ok() && wait_git(t, e, dir, |s| s.unstaged > 0);
     let shown = shows(t, e, project, &["Dot(File(Modified))"]);
     check(t, "indicator.rank-7", &format!("A modified file's Git dot beats a read `done`, {header}"), caused, shown);
 
     // `done` is left only by typing, working or blocked (spec 006 R2.1).
-    let caused = report(t, c2, "state=working", Status::Working) && report(t, c2, "state=error", Status::Error) && read(t, c2);
+    let caused =
+        report(t, c2, "state=working", Status::Working) && report(t, c2, "state=error", Status::Error) && read(t, c2);
     let shown = shows(t, e, project, &["Badge(ErrorRead)"]);
-    check(t, "indicator.rank-6", &format!("A read `error`'s red outline beats a changed folder, {header}"), caused, shown);
+    check(
+        t,
+        "indicator.rank-6",
+        &format!("A read `error`'s red outline beats a changed folder, {header}"),
+        caused,
+        shown,
+    );
 
     t.write(&c1.s, "printf '\\a'\n");
     let caused = {
@@ -216,7 +240,13 @@ fn ranks(
 
     let caused = report(t, c3, "state=done", Status::Done);
     let shown = shows(t, e, project, &["Badge(DoneUnread)"]);
-    check(t, "indicator.rank-4", &format!("An unread `done`'s green check beats the blue dot, {header}"), caused, shown);
+    check(
+        t,
+        "indicator.rank-4",
+        &format!("An unread `done`'s green check beats the blue dot, {header}"),
+        caused,
+        shown,
+    );
 
     let branch = "trial-indicator";
     let write = |text: &str| std::fs::write(dir.join("b.txt"), text).is_ok();
@@ -232,17 +262,35 @@ fn ranks(
     let merged = git(dir, &["merge", "--quiet", "--no-edit", branch]);
     let caused = made && !merged && wait_git(t, e, dir, |s| s.operation.is_some());
     let shown = shows(t, e, project, &["Dot(Operation)", "Dot(File(Conflict))"]);
-    check(t, "indicator.rank-3", &format!("A merge conflict's red dot beats an unread `done`, {header}"), caused, shown);
+    check(
+        t,
+        "indicator.rank-3",
+        &format!("A merge conflict's red dot beats an unread `done`, {header}"),
+        caused,
+        shown,
+    );
 
     let caused = report(t, c1, "state=error", Status::Error);
     let shown = shows(t, e, project, &["Badge(ErrorUnread)"]);
-    check(t, "indicator.rank-2", &format!("An unread `error`'s red circle beats a merge conflict, {header}"), caused, shown);
+    check(
+        t,
+        "indicator.rank-2",
+        &format!("An unread `error`'s red circle beats a merge conflict, {header}"),
+        caused,
+        shown,
+    );
 
     let caused = report(t, c3, "state=blocked:kind=permission", Status::NeedsPermission);
     let shown = shows(t, e, project, &["Badge(NeedsPermission)"]);
     let drawn_badge = drawn(t, &format!("badge-project:{project}:{}", Badge::NeedsPermission.name())).is_some();
     let tooltip = wanted(t, e, project).map(|(_, tooltip, _)| tooltip);
-    check(t, "indicator.rank-1", &format!("A blocked agent's amber badge beats an unread `error`, {header}"), caused, shown);
+    check(
+        t,
+        "indicator.rank-1",
+        &format!("A blocked agent's amber badge beats an unread `error`, {header}"),
+        caused,
+        shown,
+    );
 
     // The folder is still conflicted and modified: the blocked agent wins.
     let changed = t.h.cx.read_entity(e, |e, _| e.repo_summary(dir).map(|s| (s.operation.is_some(), s.unstaged > 0)));

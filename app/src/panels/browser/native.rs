@@ -110,7 +110,8 @@ impl LocalLoads {
 
     /// Whether a navigation to the local page `url` is followed.
     fn allows(&self, url: &str) -> bool {
-        let ours = self.pending.borrow_mut().take_if(|pending| pending == url).is_some() || policy::history_approves(self.history.take(), Instant::now());
+        let ours = self.pending.borrow_mut().take_if(|pending| pending == url).is_some()
+            || policy::history_approves(self.history.take(), Instant::now());
         let allowed = ours || policy::may_open_local(self.current.borrow().as_deref());
         if allowed && self.active() {
             local::approve(url);
@@ -203,7 +204,8 @@ fn new_page(window: &mut Window, cx: &mut App) -> Result<Page, String> {
     let route = Route::default();
     let loads = LocalLoads::new();
     let (allowed, started) = (loads.clone(), loads.clone());
-    let (navigation, new_window, load, title, download) = (route.clone(), route.clone(), route.clone(), route.clone(), route.clone());
+    let (navigation, new_window, load, title, download) =
+        (route.clone(), route.clone(), route.clone(), route.clone(), route.clone());
     let callbacks = Callbacks {
         navigation: Box::new(move |url| match policy::navigation(&url) {
             Navigation::Allow if !local::is_local(&url) || allowed.allows(&url) => true,
@@ -269,7 +271,8 @@ mod shared {
                 gdk::set_allowed_backends("x11");
                 gtk::init().map_err(|err| wry::Error::Io(std::io::Error::other(err)))?;
             }
-            let context: &mut wry::WebContext = context.get_or_insert_with(|| ManuallyDrop::new(wry::WebContext::new(None)));
+            let context: &mut wry::WebContext =
+                context.get_or_insert_with(|| ManuallyDrop::new(wry::WebContext::new(None)));
             WebView::build(configure(wry::WebViewBuilder::new_with_web_context(context), id, callbacks), window, cx)
         })
     }
@@ -338,7 +341,8 @@ fn report_load_failures(page: &WebView, route: Route) {
     use webkit2gtk::{NetworkError, PolicyError, WebViewExt as _};
     use wry::WebViewExtUnix as _;
     page.raw().webview().connect_load_failed(move |_, _, url, error| {
-        let cancelled = error.matches(NetworkError::Cancelled) || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange);
+        let cancelled =
+            error.matches(NetworkError::Cancelled) || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange);
         if !cancelled {
             route.send(PageEvent::Failed { url: url.to_string(), message: error.message().to_string() });
         }

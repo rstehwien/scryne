@@ -207,7 +207,11 @@ fn viewers_neither_type_nor_resize_and_the_controller_resizes() {
     // The viewer gets a fresh checkpoint of the new size.
     loop {
         match viewer.message() {
-            Some(scryne_protocol::ToClient::Event(DaemonEvent::SessionCheckpoint(checkpoint))) if checkpoint.size == bigger => break,
+            Some(scryne_protocol::ToClient::Event(DaemonEvent::SessionCheckpoint(checkpoint)))
+                if checkpoint.size == bigger =>
+            {
+                break;
+            }
             Some(_) => {}
             None => panic!("closed"),
         }
@@ -227,7 +231,9 @@ fn end_hangs_up_and_an_exit_removes_the_session() {
     let exited = changed(&mut link, info.session_id, |changed| changed.exit.is_some());
     assert_eq!(exited.exit.unwrap().signal, Some(libc::SIGHUP));
     wait_for(&mut link, |event| match event {
-        Event::Session { event: DaemonEvent::SessionRemoved { session_id }, .. } if *session_id == info.session_id => Some(()),
+        Event::Session { event: DaemonEvent::SessionRemoved { session_id }, .. } if *session_id == info.session_id => {
+            Some(())
+        }
         _ => None,
     });
     assert!(list(&mut link).is_empty());
@@ -263,7 +269,8 @@ fn end_kills_what_ignores_the_hangup_after_three_seconds() {
 fn status_follows_reports_patterns_and_requests() {
     let daemon = TestDaemon::start("status");
     let mut link = daemon.link();
-    let report = create(&mut link, &["sh", "-c", "printf '\\033]7501;state=working:app=claude:title=Rml4\\033\\\\'; exec cat"]);
+    let report =
+        create(&mut link, &["sh", "-c", "printf '\\033]7501;state=working:app=claude:title=Rml4\\033\\\\'; exec cat"]);
     let working = changed(&mut link, report.session_id, |changed| changed.status.state == Status::Working);
     assert_eq!(working.status.source, Source::Report);
     assert_eq!(working.status.app.as_deref(), Some("claude"));

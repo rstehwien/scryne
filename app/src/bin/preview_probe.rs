@@ -49,7 +49,13 @@ struct Probe {
 }
 
 impl Probe {
-    fn new(fixtures: PathBuf, auto: bool, reports: async_channel::Sender<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        fixtures: PathBuf,
+        auto: bool,
+        reports: async_channel::Sender<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut url = Url::from_file_path(fixtures.join("probe.html")).expect("fixture paths are absolute");
         // Only the unattended run plays the media; otherwise it waits, paused.
         if auto {
@@ -57,11 +63,12 @@ impl Probe {
         }
         // The page reports in its title. Not IPC: Wry's Linux IPC handler
         // panics on a file:// page's URI.
-        let builder = wry::WebViewBuilder::new().with_url(url.as_str()).with_document_title_changed_handler(move |title| {
-            if let Some(list) = title.strip_prefix("probe ") {
-                _ = reports.try_send(list.to_string());
-            }
-        });
+        let builder =
+            wry::WebViewBuilder::new().with_url(url.as_str()).with_document_title_changed_handler(move |title| {
+                if let Some(list) = title.strip_prefix("probe ") {
+                    _ = reports.try_send(list.to_string());
+                }
+            });
         let (page, page_error) = match WebView::build(builder, window, cx) {
             Ok(page) => (Some(cx.new(|_| page)), None),
             Err(err) => (None, Some(format!("{err}"))),
@@ -113,7 +120,9 @@ impl Render for Probe {
             )))
             .child(button("overlay", "Overlay").on_click(cx.listener(|this, _, _, cx| this.toggle_overlay(cx))));
         let page = div().relative().flex_1().min_h_0().children(self.page.clone()).children(
-            self.page_error.as_ref().map(|err| div().p_2().text_color(rgb(0xff8080)).child(format!("WebView failed: {err}"))),
+            self.page_error
+                .as_ref()
+                .map(|err| div().p_2().text_color(rgb(0xff8080)).child(format!("WebView failed: {err}"))),
         );
 
         div()
@@ -164,7 +173,11 @@ async fn run_auto(probe: WeakEntity<Probe>, reports: async_channel::Receiver<Str
     });
     let find = |prefix: &str| got.iter().find(|r| r.starts_with(prefix)).cloned();
     checks.push(Check::new("page.javascript", find("js:ok").is_some(), "script ran"));
-    checks.push(Check::new("page.webgl", find("webgl:ok").is_some(), &find("webgl:").unwrap_or_else(|| "no report".into())));
+    checks.push(Check::new(
+        "page.webgl",
+        find("webgl:ok").is_some(),
+        &find("webgl:").unwrap_or_else(|| "no report".into()),
+    ));
     for name in ["h264-aac.mp4", "vp9-opus.mkv", "pcm.wav", "corrupt.mp4"] {
         let report = find(&format!("media {name} ")).unwrap_or_else(|| format!("media {name} missing"));
         let outcome = report.split(' ').nth(2).unwrap_or("");

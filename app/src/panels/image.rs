@@ -17,12 +17,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use super::{IMAGE_PANEL, PanelKind, ScrynePanel, tab::{self, TabFlags}};
-use crate::{
-    workspace::{
-        folders::{display_path, folder_of},
-        projects::Projects,
-    },
+use super::{
+    IMAGE_PANEL, PanelKind, ScrynePanel,
+    tab::{self, TabFlags},
+};
+use crate::workspace::{
+    folders::{display_path, folder_of},
+    projects::Projects,
 };
 
 /// The image format a file's extension names, if Scryne can show it.
@@ -165,20 +166,14 @@ impl ScrynePanel for ImagePanel {
         PanelKind::File
     }
     fn label(&self, _cx: &App) -> SharedString {
-        self.path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default()
-            .into()
+        self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into()
     }
     fn detail(&self, cx: &App) -> SharedString {
         let folders = Projects::paths(cx);
         if folder_of(&self.path, &folders).is_some() {
             return display_path(&self.path, &folders).into();
         }
-        self.repo_relative
-            .clone()
-            .unwrap_or_else(|| self.path.display().to_string().into())
+        self.repo_relative.clone().unwrap_or_else(|| self.path.display().to_string().into())
     }
 }
 
@@ -261,9 +256,7 @@ impl Render for ImagePanel {
                     .max_w_full()
                     .max_h_full()
                     .object_fit(ObjectFit::ScaleDown)
-                    .with_fallback(move || {
-                        message(format!("{name} could not be decoded.").into()).into_any_element()
-                    })
+                    .with_fallback(move || message(format!("{name} could not be decoded.").into()).into_any_element())
                     .into_any_element();
                 (body, format!("{format} · {}", byte_size(image.bytes().len())))
             }

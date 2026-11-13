@@ -125,7 +125,13 @@ impl NewProjectDialog {
         .detach();
     }
 
-    fn profile_row(&self, ix: usize, name: Option<String>, label: SharedString, cx: &mut Context<Self>) -> impl IntoElement {
+    fn profile_row(
+        &self,
+        ix: usize,
+        name: Option<String>,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme();
         let chosen = self.profile == name;
         h_flex()
@@ -137,9 +143,7 @@ impl NewProjectDialog {
             .cursor_pointer()
             .when(chosen, |this| this.bg(theme.list_active))
             .when(!chosen, |this| this.hover(|s| s.bg(theme.list_hover)))
-            .child(
-                div().w(px(14.)).when(chosen, |this| this.child(Icon::new(IconName::Check).xsmall())),
-            )
+            .child(div().w(px(14.)).when(chosen, |this| this.child(Icon::new(IconName::Check).xsmall())))
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| this.set_profile(name.clone(), cx)))
     }

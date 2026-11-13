@@ -33,9 +33,7 @@ pub fn reload(t: &mut Trial) -> anyhow::Result<()> {
         t.settle(150);
         t.app(|window, cx| picker.update(cx, |p, cx| p.set_query(query, window, cx)));
         t.settle(100);
-        let first = t.app(|_, cx| {
-            picker.read(cx).entries().first().map(|e| (e.label.to_string(), e.target.clone()))
-        });
+        let first = t.app(|_, cx| picker.read(cx).entries().first().map(|e| (e.label.to_string(), e.target.clone())));
         let shot = shot.and_then(|name| t.shot(name));
         if matches!(first, Some((_, PickerTarget::Command(_)))) {
             t.app(|window, cx| picker.update(cx, |p, cx| p.confirm(0, window, cx)));

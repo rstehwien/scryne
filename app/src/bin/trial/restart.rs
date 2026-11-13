@@ -18,9 +18,8 @@ use crate::{harness::*, layout::MARK_DOC};
 pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
     // Toggle Explorer follows the Explorer: moved to the right dock, it
     // collapses and reveals that dock, and the Inbox stays in view.
-    let moved = t.with_ws(|ws, window, cx| {
-        ws.move_panel_to(EXPLORER_KEY, MoveTarget::Region(DockPlacement::Right), window, cx)
-    });
+    let moved = t
+        .with_ws(|ws, window, cx| ws.move_panel_to(EXPLORER_KEY, MoveTarget::Region(DockPlacement::Right), window, cx));
     t.settle(150);
     let moved_to = t.read(|ws, cx| area_name(ws.explorer_area(cx)));
     t.with_ws(|ws, window, cx| ws.toggle_explorer(window, cx));
@@ -175,7 +174,8 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         let file = "restart.png".to_string();
         h.screenshot(w, t.out.join(&file)).ok().map(|_| file)
     };
-    let diff: Vec<_> = before.iter().zip(after.iter()).filter(|(a, b)| a != b).take(5).map(|(a, b)| json!([a, b])).collect();
+    let diff: Vec<_> =
+        before.iter().zip(after.iter()).filter(|(a, b)| a != b).take(5).map(|(a, b)| json!([a, b])).collect();
     t.check_shot(
         "restore.restart-structure",
         "restore",
@@ -198,13 +198,10 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         Some(!ids_before.is_empty() && ids_before == ids_after),
         json!({"before": ids_before, "after": ids_after}),
     );
-    let restored_label = after_panels
-        .iter()
-        .find(|p| p.key.as_ref() == agent)
-        .and_then(|p| match &p.entity {
-            PanelEntity::Terminal(panel) => Some(h.cx.read_entity(panel, |p, cx| p.session().read(cx).label().to_string())),
-            _ => None,
-        });
+    let restored_label = after_panels.iter().find(|p| p.key.as_ref() == agent).and_then(|p| match &p.entity {
+        PanelEntity::Terminal(panel) => Some(h.cx.read_entity(panel, |p, cx| p.session().read(cx).label().to_string())),
+        _ => None,
+    });
     t.check(
         "sessions.rename-restart",
         "sessions",
@@ -249,8 +246,10 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         let width = area.dock_size(DockPlacement::Left).map(f32::from);
         (ws.panels(cx), width, area.is_dock_open(DockPlacement::Bottom))
     })?;
-    let placed = |kind: PanelKind| reset.iter().filter(|p| p.kind == kind).map(|p| area_name(p.placement)).collect::<Vec<_>>();
-    let (explorer, inbox, terminals) = (placed(PanelKind::Explorer), placed(PanelKind::Inbox), placed(PanelKind::Terminal));
+    let placed =
+        |kind: PanelKind| reset.iter().filter(|p| p.kind == kind).map(|p| area_name(p.placement)).collect::<Vec<_>>();
+    let (explorer, inbox, terminals) =
+        (placed(PanelKind::Explorer), placed(PanelKind::Inbox), placed(PanelKind::Terminal));
     t.check(
         "layout.explorer-reset",
         "layout",
@@ -269,7 +268,8 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
 
     // Stop the restarted shells before the app is dropped.
     h.update(w, |_, cx| {
-        let ids: Vec<u64> = scryne::sessions::Sessions::global(cx).read(cx).all().iter().map(|s| s.read(cx).id).collect();
+        let ids: Vec<u64> =
+            scryne::sessions::Sessions::global(cx).read(cx).all().iter().map(|s| s.read(cx).id).collect();
         for id in ids {
             scryne::sessions::Sessions::close(id, cx);
         }

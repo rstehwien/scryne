@@ -39,18 +39,12 @@ fn main() -> anyhow::Result<()> {
     let (window, dock, panel) = open_in_dock(&mut h, size, &notes)?;
     let w: AnyWindowHandle = window.into();
     h.settle(w, Duration::from_millis(600));
-    ensure!(
-        h.cx.read_entity(&panel, |p, _| p.mode()) == FileMode::Preview,
-        "markdown opens in preview"
-    );
+    ensure!(h.cx.read_entity(&panel, |p, _| p.mode()) == FileMode::Preview, "markdown opens in preview");
     shot(&mut h, w, "file-md-preview")?;
 
     h.update(w, |window, cx| window.dispatch_action(Box::new(ShowSource), cx))?;
     h.settle(w, Duration::from_millis(300));
-    ensure!(
-        h.cx.read_entity(&panel, |p, _| p.mode()) == FileMode::Source,
-        "ctrl-1 / ShowSource"
-    );
+    ensure!(h.cx.read_entity(&panel, |p, _| p.mode()) == FileMode::Source, "ctrl-1 / ShowSource");
     shot(&mut h, w, "file-md-source")?;
 
     // Type through the real key path: the editor is focused after ShowSource.
@@ -58,24 +52,15 @@ fn main() -> anyhow::Result<()> {
     let doc = h.cx.read_entity(&panel, |p, _| p.document().cloned().expect("a document"));
     let (dirty, text) = h.cx.read_entity(&doc, |d, cx| (d.is_dirty(), d.text(cx)));
     ensure!(dirty, "typing marks the document dirty");
-    ensure!(
-        text.starts_with("Typed headlessly. "),
-        "typed text at cursor: {:?}",
-        &text[..40.min(text.len())]
-    );
+    ensure!(text.starts_with("Typed headlessly. "), "typed text at cursor: {:?}", &text[..40.min(text.len())]);
     h.key(w, "ctrl-2")?;
     h.settle(w, Duration::from_millis(400));
-    ensure!(
-        h.cx.read_entity(&panel, |p, cx| p.preview_is_current(cx)),
-        "preview shows the unsaved edit"
-    );
+    ensure!(h.cx.read_entity(&panel, |p, cx| p.preview_is_current(cx)), "preview shows the unsaved edit");
     shot(&mut h, w, "file-md-preview-dirty")?;
 
     // --- Drop the panel and rebuild it from dump(): same buffer, still dirty.
     let info = h.cx.read_entity(&panel, |p, cx| p.dump(cx).info);
-    let PanelInfo::Panel(json) = info else {
-        anyhow::bail!("dump is not panel info")
-    };
+    let PanelInfo::Panel(json) = info else { anyhow::bail!("dump is not panel info") };
     println!("dump: {json}");
     drop(panel);
     let rebuilt = h.update(w, |window, cx| {
@@ -92,15 +77,10 @@ fn main() -> anyhow::Result<()> {
     ensure!(doc2 == doc, "restore reattaches to the same Document");
     let (dirty, text2) = h.cx.read_entity(&doc2, |d, cx| (d.is_dirty(), d.text(cx)));
     ensure!(dirty && text2 == text, "unsaved text and dirty flag survive a rebuild");
-    ensure!(
-        h.cx.read_entity(&rebuilt, |p, _| p.mode()) == FileMode::Preview,
-        "mode restored from dump"
-    );
+    ensure!(h.cx.read_entity(&rebuilt, |p, _| p.mode()) == FileMode::Preview, "mode restored from dump");
     h.key(w, "ctrl-1")?;
     h.settle(w, Duration::from_millis(100));
-    let focused = h.update(w, |window, cx| {
-        doc2.read(cx).editor().read(cx).focus_handle(cx).is_focused(window)
-    })?;
+    let focused = h.update(w, |window, cx| doc2.read(cx).editor().read(cx).focus_handle(cx).is_focused(window))?;
     let mode = h.cx.read_entity(&rebuilt, |p, _| p.mode());
     println!("after ctrl-1: mode {mode:?}, editor focused {focused}");
     // Undo history lives in the buffer too: undo the typing, then redo it.
@@ -109,10 +89,7 @@ fn main() -> anyhow::Result<()> {
     ensure!(undone != text2, "undo works after a rebuild");
     h.key(w, "ctrl-y")?;
     h.settle(w, Duration::from_millis(200));
-    ensure!(
-        h.cx.read_entity(&doc2, |d, cx| d.text(cx)) == text2,
-        "redo restores the edit"
-    );
+    ensure!(h.cx.read_entity(&doc2, |d, cx| d.text(cx)) == text2, "redo restores the edit");
     shot(&mut h, w, "file-md-rebuilt-dirty")?;
     println!("rebuild: same document, dirty={dirty}, undo history kept");
 
@@ -126,10 +103,7 @@ fn main() -> anyhow::Result<()> {
     std::fs::write(&notes, on_disk.replace("Typed headlessly. ", "Changed on disk. "))?;
     h.settle(w, Duration::from_millis(1300));
     let reloaded = h.cx.read_entity(&doc2, |d, cx| d.text(cx));
-    ensure!(
-        reloaded.starts_with("Changed on disk. "),
-        "clean buffer reloads silently"
-    );
+    ensure!(reloaded.starts_with("Changed on disk. "), "clean buffer reloads silently");
     // --- External change while dirty: conflict banner, buffer kept.
     h.key(w, "ctrl-home")?;
     type_text(&mut h, w, "Mine. ")?;
@@ -154,9 +128,8 @@ fn main() -> anyhow::Result<()> {
     let gdoc = h.cx.read_entity(&gpanel, |p, _| p.document().cloned().expect("a document"));
     std::fs::remove_file(&gone)?;
     h.settle(gw, Duration::from_millis(1300));
-    let (deleted, banner) = h.cx.read_entity(&gdoc, |d, _| {
-        (d.is_deleted(), d.conflict().is_some_and(|c| c.disk_text.is_none()))
-    });
+    let (deleted, banner) =
+        h.cx.read_entity(&gdoc, |d, _| (d.is_deleted(), d.conflict().is_some_and(|c| c.disk_text.is_none())));
     ensure!(deleted && banner, "poll sees the deletion: deleted={deleted} banner={banner}");
     shot(&mut h, gw, "file-deleted")?;
     h.update(gw, |_, cx| gdoc.update(cx, |d, cx| d.save(cx)))??;
@@ -243,8 +216,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::Ok(kdoc.read(cx).revision())
     })?;
     h.settle(kw, Duration::from_millis(100));
-    let (after, dirty, conflict) =
-        h.cx.read_entity(&kdoc, |d, _| (d.revision(), d.is_dirty(), d.conflict().is_some()));
+    let (after, dirty, conflict) = h.cx.read_entity(&kdoc, |d, _| (d.revision(), d.is_dirty(), d.conflict().is_some()));
     ensure!(
         after == revision && !dirty && !conflict,
         "stale probe dropped: revision {revision} -> {after}, dirty={dirty}, conflict={conflict}"
@@ -272,11 +244,7 @@ fn main() -> anyhow::Result<()> {
     h.update(cw, |_, cx| cdoc.update(cx, |d, cx| d.save(cx)))??;
     let expected = [b"\xEF\xBB\xBF".as_slice(), b"X\r\nalpha\r\nbeta\r\ngamma"].concat();
     let saved = std::fs::read(&crlf)?;
-    ensure!(
-        saved == expected,
-        "edited save keeps BOM/CRLF/no final newline: {:?}",
-        String::from_utf8_lossy(&saved)
-    );
+    ensure!(saved == expected, "edited save keeps BOM/CRLF/no final newline: {:?}", String::from_utf8_lossy(&saved));
     shot(&mut h, cw, "file-crlf-source")?;
     println!("bytes: BOM+CRLF+no-final-newline round trip exact (unedited and edited)");
 
@@ -362,10 +330,7 @@ fn main() -> anyhow::Result<()> {
     let nw: AnyWindowHandle = nw.into();
     h.key(nw, "ctrl-3")?;
     h.settle(nw, Duration::from_millis(800));
-    ensure!(
-        h.cx.read_entity(&npanel, |p, _| p.diff_stats()).is_none(),
-        "no counts outside a repository"
-    );
+    ensure!(h.cx.read_entity(&npanel, |p, _| p.diff_stats()).is_none(), "no counts outside a repository");
     ensure!(
         h.cx.read_entity(&npanel, |p, _| p.mode() != FileMode::Diff && !p.diff_available()),
         "outside a repository Diff mode is not offered and ctrl-3 does not enter it"
@@ -382,11 +347,7 @@ fn open_in_dock(
     h: &mut Headless,
     size: Size<Pixels>,
     path: &Path,
-) -> anyhow::Result<(
-    WindowHandle<gpui_kit::component::Root>,
-    Entity<DockArea>,
-    Entity<FilePanel>,
-)> {
+) -> anyhow::Result<(WindowHandle<gpui_kit::component::Root>, Entity<DockArea>, Entity<FilePanel>)> {
     let path = path.to_path_buf();
     let mut out = None;
     let window = h.open(size, |window, cx| {
@@ -441,44 +402,20 @@ fn write_samples(dir: &Path) -> anyhow::Result<()> {
     std::fs::write(repo.join("README.md"), REPO_README)?;
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "README.md"])?;
-    git(
-        &repo,
-        &[
-            "-c",
-            "user.name=Dev",
-            "-c",
-            "user.email=dev@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "init",
-        ],
-    )?;
+    git(&repo, &["-c", "user.name=Dev", "-c", "user.email=dev@example.invalid", "commit", "-q", "-m", "init"])?;
     std::fs::write(
         repo.join("README.md"),
         REPO_README
-            .replace(
-                "Terminals survive panel moves.",
-                "Terminals survive panel moves, hides and layout reloads.",
-            )
-            .replace(
-                "- Diff view\n",
-                "- Diff view (git CLI, background task)\n- Conflict banner\n",
-            ),
+            .replace("Terminals survive panel moves.", "Terminals survive panel moves, hides and layout reloads.")
+            .replace("- Diff view\n", "- Diff view (git CLI, background task)\n- Conflict banner\n"),
     )?;
-    std::fs::write(
-        repo.join("docs/new-note.md"),
-        "# New note\n\nNot committed yet.\n\n> Decision: keep it.\n",
-    )?;
+    std::fs::write(repo.join("docs/new-note.md"), "# New note\n\nNot committed yet.\n\n> Decision: keep it.\n")?;
     Ok(())
 }
 
 /// `git diff --numstat HEAD` for one file, as (added, deleted).
 fn numstat(repo: &Path, file: &str) -> anyhow::Result<(usize, usize)> {
-    let out = Command::new("git")
-        .current_dir(repo)
-        .args(["diff", "--numstat", "HEAD", "--", file])
-        .output()?;
+    let out = Command::new("git").current_dir(repo).args(["diff", "--numstat", "HEAD", "--", file]).output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let mut it = text.split_whitespace();
     let mut next = || -> anyhow::Result<usize> { Ok(it.next().context("numstat output")?.parse()?) };

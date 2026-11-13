@@ -98,16 +98,8 @@ impl Trial {
         let _img = h.cx.capture_screenshot(w)?;
         let first_frame = started.elapsed();
         let ws = cell.borrow().clone().context("workspace not built")?;
-        let t = Self {
-            h,
-            w,
-            ws,
-            root,
-            out,
-            checks: Vec::new(),
-            metrics: Default::default(),
-            shared: Shared::default(),
-        };
+        let t =
+            Self { h, w, ws, root, out, checks: Vec::new(), metrics: Default::default(), shared: Shared::default() };
         Ok((t, first_frame, started.elapsed()))
     }
 
@@ -177,8 +169,7 @@ impl Trial {
                 json!({ "error": error }),
             );
         }
-        self.metrics
-            .insert(format!("section_ms.{name}"), json!(started.elapsed().as_millis() as u64));
+        self.metrics.insert(format!("section_ms.{name}"), json!(started.elapsed().as_millis() as u64));
     }
 
     // MARK: time
@@ -210,9 +201,7 @@ impl Trial {
 
     pub fn with_ws<R>(&mut self, f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R) -> R {
         let ws = self.ws.clone();
-        self.h
-            .update(self.w, |window, cx| ws.update(cx, |ws, cx| f(ws, window, cx)))
-            .expect("window update")
+        self.h.update(self.w, |window, cx| ws.update(cx, |ws, cx| f(ws, window, cx))).expect("window update")
     }
 
     pub fn app<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
@@ -299,12 +288,21 @@ impl Trial {
         self.h.cx.read_entity(s, |s, _| s.write(text.as_bytes()));
     }
 
-    pub fn wait_text(&mut self, s: &Entity<TerminalSession>, max: Duration, pred: impl Fn(&str) -> bool) -> Option<Duration> {
+    pub fn wait_text(
+        &mut self,
+        s: &Entity<TerminalSession>,
+        max: Duration,
+        pred: impl Fn(&str) -> bool,
+    ) -> Option<Duration> {
         let s = s.clone();
         self.wait_until(max, move |t| pred(&t.text(&s)))
     }
 
-    pub fn new_terminal(&mut self, spec: ShellSpec, placement: DockPlacement) -> anyhow::Result<(String, Entity<TerminalPanel>)> {
+    pub fn new_terminal(
+        &mut self,
+        spec: ShellSpec,
+        placement: DockPlacement,
+    ) -> anyhow::Result<(String, Entity<TerminalPanel>)> {
         let panel = self.with_ws(|ws, window, cx| ws.try_new_terminal(spec, placement, window, cx))?;
         let key = self.h.cx.read_entity(&panel, |p, cx| p.session().read(cx).key().to_string());
         Ok((key, panel))
@@ -367,7 +365,12 @@ impl Trial {
             click_count: count,
             first_mouse: false,
         }));
-        self.mouse(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: m, click_count: count }));
+        self.mouse(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: m,
+            click_count: count,
+        }));
     }
 
     pub fn elements(&mut self) -> Vec<ElementSnapshot> {

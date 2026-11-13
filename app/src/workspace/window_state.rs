@@ -115,9 +115,15 @@ mod tests {
     #[test]
     fn a_window_shrinks_to_its_display_and_grows_to_the_minimum() {
         let big = SavedWindow::from_bounds(WindowBounds::Windowed(rect(0., 0., 3000., 2000.)));
-        assert_eq!(big.to_bounds(&[rect(0., 0., 1920., 1080.)], MIN), WindowBounds::Windowed(rect(0., 0., 1920., 1080.)));
+        assert_eq!(
+            big.to_bounds(&[rect(0., 0., 1920., 1080.)], MIN),
+            WindowBounds::Windowed(rect(0., 0., 1920., 1080.))
+        );
         let small = SavedWindow::from_bounds(WindowBounds::Windowed(rect(10., 10., 100., 100.)));
-        assert_eq!(small.to_bounds(&[rect(0., 0., 1920., 1080.)], MIN), WindowBounds::Windowed(rect(10., 10., 760., 480.)));
+        assert_eq!(
+            small.to_bounds(&[rect(0., 0., 1920., 1080.)], MIN),
+            WindowBounds::Windowed(rect(10., 10., 760., 480.))
+        );
         // No display known: kept, at least the minimum.
         assert_eq!(small.to_bounds(&[], MIN), WindowBounds::Windowed(rect(10., 10., 760., 480.)));
     }
@@ -129,7 +135,10 @@ mod tests {
         let path = dir.join("layout.json");
         assert_eq!(read(&path), None);
         std::fs::write(&path, r#"{"version": 99, "dock": {}, "window": {"x": 1, "y": 2, "width": 900, "height": 700, "mode": "maximized"}}"#).unwrap();
-        assert_eq!(read(&path), Some(SavedWindow { x: 1., y: 2., width: 900., height: 700., mode: WindowMode::Maximized }));
+        assert_eq!(
+            read(&path),
+            Some(SavedWindow { x: 1., y: 2., width: 900., height: 700., mode: WindowMode::Maximized })
+        );
         std::fs::write(&path, r#"{"version": 2, "dock": {}}"#).unwrap();
         assert_eq!(read(&path), None);
         std::fs::write(&path, r#"{"window": {"x": "no"}}"#).unwrap();

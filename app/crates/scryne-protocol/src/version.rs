@@ -137,7 +137,14 @@ mod tests {
         assert_eq!(v(1, 5).level().socket_name(), "scryned-p1.sock");
         assert_eq!(Level::from_socket_name("scryned-p0.8.sock"), Some(Level::Development(8)));
         assert_eq!(Level::from_socket_name("scryned-p12.sock"), Some(Level::Major(12)));
-        for other in ["scryned-p0.sock", "scryned-p1.2.sock", "scryned-p08.sock", "scryned-p0.08.sock", "scryned.sock", "x-p1.sock"] {
+        for other in [
+            "scryned-p0.sock",
+            "scryned-p1.2.sock",
+            "scryned-p08.sock",
+            "scryned-p0.08.sock",
+            "scryned.sock",
+            "x-p1.sock",
+        ] {
             assert_eq!(Level::from_socket_name(other), None, "{other}");
         }
     }

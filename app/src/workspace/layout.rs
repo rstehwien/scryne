@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::{focus::FocusState, projects::Projects, window_state::SavedWindow};
 use crate::{
     panels::{
-        ASSET_PANEL, AssetPanel, BROWSER_PANEL, BrowserPanel, EXPLORER_PANEL, ProjectsPanel, FILE_PANEL, FilePanel, IMAGE_PANEL, ImagePanel, INBOX_PANEL,
-        InboxPanel, TERMINAL_PANEL, TerminalPanel,
+        ASSET_PANEL, AssetPanel, BROWSER_PANEL, BrowserPanel, EXPLORER_PANEL, FILE_PANEL, FilePanel, IMAGE_PANEL,
+        INBOX_PANEL, ImagePanel, InboxPanel, ProjectsPanel, TERMINAL_PANEL, TerminalPanel,
         route::{self, AssetReason, Intent, Surface},
     },
     sessions::{Sessions, ShellSpec},
@@ -72,9 +72,7 @@ pub(super) fn from_json(json: &str) -> anyhow::Result<(DockAreaState, FocusState
 
 /// A tab group holding `panels`, in order.
 pub(super) fn tabs(panels: impl IntoIterator<Item = Arc<dyn BasePanelView>>, cx: &App) -> DockLayout {
-    panels
-        .into_iter()
-        .fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
+    panels.into_iter().fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
 }
 
 /// Where a session starts when nothing says otherwise: the first project
@@ -124,11 +122,7 @@ pub(super) fn register_panels(cx: &mut App) {
         let saved = ShellSpec::from_layout(&info);
         let spec = ShellSpec {
             title: saved.title.clone(),
-            cwd: saved
-                .cwd
-                .clone()
-                .filter(|cwd| cwd.is_dir())
-                .or_else(|| Some(start_dir(cx))),
+            cwd: saved.cwd.clone().filter(|cwd| cwd.is_dir()).or_else(|| Some(start_dir(cx))),
             program: None,
             args: Vec::new(),
             profile: None,
@@ -187,10 +181,14 @@ pub(super) fn register_panels(cx: &mut App) {
         })
     });
     // The same address and project; the page loads again once drawn.
-    register_panel(cx, BROWSER_PANEL, |context, window, cx| panel_handle(BrowserPanel::restore(&panel_json(&context), window, cx)));
-    register_panel(cx, INBOX_PANEL, |context, window, cx| match InboxPanel::restore(&panel_json(&context), window, cx) {
-        Some(panel) => panel_handle(panel),
-        None => unavailable(context.state(), "The Inbox could not be restored.".into(), cx),
+    register_panel(cx, BROWSER_PANEL, |context, window, cx| {
+        panel_handle(BrowserPanel::restore(&panel_json(&context), window, cx))
+    });
+    register_panel(cx, INBOX_PANEL, |context, window, cx| {
+        match InboxPanel::restore(&panel_json(&context), window, cx) {
+            Some(panel) => panel_handle(panel),
+            None => unavailable(context.state(), "The Inbox could not be restored.".into(), cx),
+        }
     });
     register_panel(cx, EXPLORER_PANEL, |context, window, cx| {
         let info = panel_json(&context);

@@ -158,7 +158,11 @@ impl Discovered {
 
     /// Every repository in the folders' last results, each once.
     pub fn repos(&self) -> BTreeSet<PathBuf> {
-        self.folders.values().filter_map(|walks| walks.found.as_ref()).flat_map(|found| found.repos.iter().cloned()).collect()
+        self.folders
+            .values()
+            .filter_map(|walks| walks.found.as_ref())
+            .flat_map(|found| found.repos.iter().cloned())
+            .collect()
     }
 
     /// Whether a walk has started and not finished.

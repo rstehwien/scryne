@@ -56,7 +56,9 @@ fn into_group(t: &mut Trial, key: &str, group: NodeId) -> anyhow::Result<()> {
     let area = t.read(|ws, _| ws.dock_area().clone());
     let id: PanelId = info.panel_id;
     t.app(|window, cx| {
-        area.update(cx, |area, cx| area.move_panel(id, InsertTarget::Tabs { node: group, ix: None, activate: true }, window, cx))
+        area.update(cx, |area, cx| {
+            area.move_panel(id, InsertTarget::Tabs { node: group, ix: None, activate: true }, window, cx)
+        })
     });
     t.settle(60);
     Ok(())
@@ -178,9 +180,8 @@ fn close_all(t: &mut Trial) -> anyhow::Result<()> {
     let ids = [t.sess_info(&a).0, t.sess_info(&b).0];
     let detached: Vec<u64> = t.read(|ws, cx| ws.detached_sessions(cx).iter().map(|s| s.read(cx).id).collect());
     let forgotten = t.app(|_, cx| paths[1..].iter().all(|path| Documents::global(cx).read(cx).get(path).is_none()));
-    let on_disk = paths[1..].iter().all(|path| {
-        std::fs::read_to_string(path).is_ok_and(|text| !text.contains("edited"))
-    });
+    let on_disk =
+        paths[1..].iter().all(|path| std::fs::read_to_string(path).is_ok_and(|text| !text.contains("edited")));
     t.check_shot(
         "tabs.close-all-asks-once",
         AREA,
@@ -224,7 +225,9 @@ fn x_and_end_session(t: &mut Trial) -> anyhow::Result<()> {
     let (agent, s) = shell_into(t, "x-agent", group)?;
     t.write(&s, "printf '\\033]7501;state=working:app=fake\\033\\\\'\n");
     let s2 = s.clone();
-    let working = t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&s2, |s, _| s.status().status()) == Status::Working);
+    let working = t.wait_until(Duration::from_secs(5), move |t| {
+        t.h.cx.read_entity(&s2, |s, _| s.status().status()) == Status::Working
+    });
     let id = t.sess_info(&s).0;
 
     t.focus_key(&agent);
@@ -270,7 +273,14 @@ fn x_and_end_session(t: &mut Trial) -> anyhow::Result<()> {
         "tabs.end-session",
         AREA,
         "End session on a working agent asks first and ends it on OK; on an idle shell it ends at once",
-        Some(asked && prompt.as_deref() == Some(agent.as_str()) && still_running && ended.is_some() && ended_at_once && plain_ended.is_some()),
+        Some(
+            asked
+                && prompt.as_deref() == Some(agent.as_str())
+                && still_running
+                && ended.is_some()
+                && ended_at_once
+                && plain_ended.is_some(),
+        ),
         json!({"asked": asked, "still_running_while_asking": still_running, "ended_ms": ms_opt(ended),
                "plain_ended_at_once": ended_at_once && plain_ended.is_some()}),
     );
@@ -389,7 +399,8 @@ fn preview_clicks(t: &mut Trial) -> anyhow::Result<()> {
     let dir = t.root.join("tabs-preview");
     std::fs::create_dir_all(&dir)?;
     let dir = dir.canonicalize()?;
-    let files: Vec<PathBuf> = ["one.txt", "two.txt", "three.txt", "four.txt"].iter().map(|name| dir.join(name)).collect();
+    let files: Vec<PathBuf> =
+        ["one.txt", "two.txt", "three.txt", "four.txt"].iter().map(|name| dir.join(name)).collect();
     for path in &files {
         std::fs::write(path, "preview\n")?;
     }
@@ -576,7 +587,12 @@ fn new_project(t: &mut Trial, name: &str, dir: &Path) -> ProjectId {
 }
 
 /// A shell in `project`, in the bottom area.
-fn project_shell(t: &mut Trial, title: &str, dir: &Path, project: ProjectId) -> anyhow::Result<(String, Entity<TerminalSession>)> {
+fn project_shell(
+    t: &mut Trial,
+    title: &str,
+    dir: &Path,
+    project: ProjectId,
+) -> anyhow::Result<(String, Entity<TerminalSession>)> {
     let mut spec = bash_norc(title, dir, Some("$ "), &[]);
     spec.project = Some(project);
     let (key, _) = t.new_terminal(spec, DockPlacement::Center)?;
@@ -650,12 +666,16 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
     let a_hidden = !shows(t, &term_a) && !shows(t, &key_a);
     let b_shown = shows(t, &term_b) && shows(t, &key_b);
     let pinned_shown = shows(t, &log_a);
-    let kept = alive(t, &sa) && alive(t, &sl) && t.panel(&key_a).is_some() && t.file_panel(&key_a).is_ok_and(|panel| {
-        t.h.cx.read_entity(&panel, |p, cx| p.document().is_some_and(|d| d.read(cx).is_dirty()))
-    });
+    let kept = alive(t, &sa)
+        && alive(t, &sl)
+        && t.panel(&key_a).is_some()
+        && t.file_panel(&key_a)
+            .is_ok_and(|panel| t.h.cx.read_entity(&panel, |p, cx| p.document().is_some_and(|d| d.read(cx).is_dirty())));
     let placeholder = t.app(|_, cx| TabFilter::stand_in(&alone_a, cx)).is_some_and(|name| name == "beta");
-    let close_all = t.read(|ws, cx| scryne::workspace::tabs::to_close(CloseScope::All, &ws.group_tabs(&key_b, cx), &key_b));
-    let close_skips_hidden = !close_all.iter().any(|key| *key == term_a.as_str() || *key == key_a.as_str()) && close_all.iter().any(|key| *key == key_b.as_str());
+    let close_all =
+        t.read(|ws, cx| scryne::workspace::tabs::to_close(CloseScope::All, &ws.group_tabs(&key_b, cx), &key_b));
+    let close_skips_hidden = !close_all.iter().any(|key| *key == term_a.as_str() || *key == key_a.as_str())
+        && close_all.iter().any(|key| *key == key_b.as_str());
     let shot = t.shot("tabs-focus-on");
 
     // Previewing B's second file, then the layout rebuilt.
@@ -666,7 +686,8 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
     t.settle(200);
     let state = t.read(|ws, _| ws.focus_state());
     let pinned_kept = t.panel(&log_a).is_some_and(|p| t.app(|_, cx| p.entity.flags(cx).pinned));
-    let relaunched = state.on && state.current == Some(b) && pinned_kept && is_preview(t, &key_b2) && !shows(t, &term_a);
+    let relaunched =
+        state.on && state.current == Some(b) && pinned_kept && is_preview(t, &key_b2) && !shows(t, &term_a);
 
     // A hidden tab focused, as Next attention focuses one, shows.
     t.focus_key(&term_a);
@@ -682,7 +703,9 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
     t.write(&sa, "printf '\\033]7501;state=done:app=fake\\033\\\\'\n");
     let s2 = sa.clone();
     let done = t
-        .wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&s2, |s, _| s.status().status()) == Status::Done)
+        .wait_until(Duration::from_secs(5), move |t| {
+            t.h.cx.read_entity(&s2, |s, _| s.status().status()) == Status::Done
+        })
         .is_some();
     t.settle(150);
     let counted = t.read(|ws, cx| ws.attention_counts(cx).finished) > finished_before;

@@ -54,9 +54,11 @@ fn drawn(t: &mut Trial, e: &Entity<ProjectsPanel>, path: &Path) -> Option<DrawnR
 
 fn show_drawn(d: &Option<DrawnRow>) -> serde_json::Value {
     match d {
-        Some(d) => json!({"branch": d.branch.as_ref().map(|(b, short)| json!({"text": b, "shortened": short})), "counts": d.counts,
+        Some(d) => {
+            json!({"branch": d.branch.as_ref().map(|(b, short)| json!({"text": b, "shortened": short})), "counts": d.counts,
                           "operation": d.operation.map(|(label, color)| json!({"label": label, "color": format!("{color:?}")})),
-                          "dot": d.dot.map(|color| format!("{color:?}"))}),
+                          "dot": d.dot.map(|color| format!("{color:?}"))})
+        }
         None => json!(null),
     }
 }
@@ -172,7 +174,14 @@ pub fn repos(t: &mut Trial) -> anyhow::Result<()> {
 /// `~2 ?1` and the warning dot; the deep repository's top collapsed
 /// ancestor shows its dot and no counts; the clean repository's row
 /// shows nothing.
-fn rows(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, repo1: &Path, clean: &Path, deep: &Path) -> anyhow::Result<()> {
+fn rows(
+    t: &mut Trial,
+    e: &Entity<ProjectsPanel>,
+    root: &Path,
+    repo1: &Path,
+    clean: &Path,
+    deep: &Path,
+) -> anyhow::Result<()> {
     let first = deep.strip_prefix(root)?.components().next().context("deep repository's top directory")?;
     let top = root.join(first);
     let collapsed = !t.h.cx.read_entity(e, |e, _| e.is_expanded(&top) || e.is_expanded(repo1));
@@ -297,7 +306,9 @@ fn many(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
     t.app(|_, cx| e.update(cx, |e, cx| e.add_items(project, vec![d.clone()], cx)));
     t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, &d, true, cx)));
     let filled = |t: &mut Trial, repos: &[PathBuf]| {
-        t.h.cx.read_entity(e, |e, _| repos.iter().filter(|repo| e.row_badges(repo).branch.as_deref() == Some("main")).count())
+        t.h.cx.read_entity(e, |e, _| {
+            repos.iter().filter(|repo| e.row_badges(repo).branch.as_deref() == Some("main")).count()
+        })
     };
     let all = repos.clone();
     let filled_in = t.wait_until(Duration::from_secs(60), move |t| filled(t, &all) == MANY);
@@ -308,15 +319,20 @@ fn many(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
     let added = git(&active, &["add", "new.txt"]);
     let active_in = wait_summary(t, e, &active, COMMAND_SHOWS, |s| s.staged == 1);
     reveal(t, e, &repos[149]);
-    let first: Vec<PathBuf> = t.h.cx.read_entity(e, |e, _| e.first_repos()).into_iter().filter(|repo| repo.starts_with(&dir)).collect();
+    let first: Vec<PathBuf> =
+        t.h.cx.read_entity(e, |e, _| e.first_repos()).into_iter().filter(|repo| repo.starts_with(&dir)).collect();
     let swept = sweep(t, e);
     let shot = t.shot("repos-many");
-    let runs: Vec<(PathBuf, Option<u64>)> = t.h.cx.read_entity(e, |e, _| repos.iter().map(|repo| (repo.clone(), e.status_run(repo))).collect());
+    let runs: Vec<(PathBuf, Option<u64>)> =
+        t.h.cx.read_entity(e, |e, _| repos.iter().map(|repo| (repo.clone(), e.status_run(repo))).collect());
     let run = |repo: &PathBuf| runs.iter().find(|(r, _)| r == repo).and_then(|(_, run)| *run);
     let rest: Vec<&PathBuf> = repos.iter().filter(|repo| !first.contains(repo)).collect();
     let last_first = first.iter().map(&run).max().flatten();
     let first_rest = rest.iter().map(|repo| run(repo)).min().flatten();
-    let next = rest.iter().min_by_key(|repo| run(repo)).map(|repo| repo.file_name().unwrap_or_default().to_string_lossy().to_string());
+    let next = rest
+        .iter()
+        .min_by_key(|repo| run(repo))
+        .map(|repo| repo.file_name().unwrap_or_default().to_string_lossy().to_string());
     let all_ran = runs.iter().all(|(_, run)| run.is_some());
     let name = |repo: &PathBuf| repo.file_name().unwrap_or_default().to_string_lossy().to_string();
 
@@ -517,13 +533,16 @@ fn exclude(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path, c
     let swept = sweep(t, e);
     let off = |t: &mut Trial, repo: &Path| {
         t.h.cx.read_entity(e, |e, _| {
-            !e.tracked_repos().contains(&repo.to_path_buf()) && e.repo_summary(repo).is_none() && e.row_badges(repo) == RowBadges::default()
+            !e.tracked_repos().contains(&repo.to_path_buf())
+                && e.repo_summary(repo).is_none()
+                && e.row_badges(repo) == RowBadges::default()
         })
     };
     let (deep_off, clean_off) = (off(t, deep), off(t, clean));
     restore_settings(t, previous);
     sweep(t, e);
-    let back = t.h.cx.read_entity(e, |e, _| [deep, clean].iter().all(|repo| e.tracked_repos().contains(&repo.to_path_buf())));
+    let back =
+        t.h.cx.read_entity(e, |e, _| [deep, clean].iter().all(|repo| e.tracked_repos().contains(&repo.to_path_buf())));
     t.check(
         "repos.exclude",
         AREA,

@@ -60,7 +60,9 @@ pub enum AssetReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Surface {
     /// The file panel; in Diff when `diff`.
-    Editor { diff: bool },
+    Editor {
+        diff: bool,
+    },
     /// The Diff-only file panel of a deleted text file.
     DeletedDiff,
     /// The saved page in the Browser Preview (spec 009 R3.6).
@@ -257,7 +259,10 @@ mod tests {
         assert_eq!(surface(Content::Text, Intent::Diff, false), Surface::DeletedDiff);
         assert_eq!(surface(Content::Html, Intent::Diff, false), Surface::DeletedDiff);
         assert_eq!(surface(Content::Text, Intent::Open, false), Surface::Asset(AssetReason::Missing));
-        assert_eq!(surface(Content::Image(ImageFormat::Png), Intent::Diff, false), Surface::Asset(AssetReason::Missing));
+        assert_eq!(
+            surface(Content::Image(ImageFormat::Png), Intent::Diff, false),
+            Surface::Asset(AssetReason::Missing)
+        );
         assert_eq!(surface(Content::Media(Media::Audio), Intent::Diff, false), Surface::Asset(AssetReason::Missing));
     }
 

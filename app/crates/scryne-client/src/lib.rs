@@ -55,30 +55,68 @@ pub struct ConnId(u64);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// The daemon welcomed this connection.
-    Connected { conn: ConnId, welcome: Welcome },
+    Connected {
+        conn: ConnId,
+        welcome: Welcome,
+    },
     /// The daemon speaks another level. Only `daemon.retire` may follow, and
     /// the connection is never retried.
-    Refused { conn: ConnId, refuse: Refuse },
+    Refused {
+        conn: ConnId,
+        refuse: Refuse,
+    },
     /// The connection reached a workspace `existing` already serves. It is
     /// closed and never retried.
-    Duplicate { conn: ConnId, existing: ConnId },
+    Duplicate {
+        conn: ConnId,
+        existing: ConnId,
+    },
     /// The connection is lost: close the transport. With `retry_in`, a
     /// [`Event::ReconnectDue`] follows after it.
-    Disconnected { conn: ConnId, reason: String, retry_in: Option<Duration> },
-    ReconnectDue { conn: ConnId },
+    Disconnected {
+        conn: ConnId,
+        reason: String,
+        retry_in: Option<Duration>,
+    },
+    ReconnectDue {
+        conn: ConnId,
+    },
     /// The one reply to a request the caller made.
-    Reply { conn: ConnId, id: RequestId, result: Result<Reply, ErrorBody> },
+    Reply {
+        conn: ConnId,
+        id: RequestId,
+        result: Result<Reply, ErrorBody>,
+    },
     /// `session.changed`, `session.created` or `session.removed`.
-    Session { conn: ConnId, event: DaemonEvent },
+    Session {
+        conn: ConnId,
+        event: DaemonEvent,
+    },
     /// Start a fresh screen of `size`: the [`Event::Output`] that follows
     /// rebuilds it as of output offset `offset`.
-    Checkpoint { conn: ConnId, session_id: Uuid, offset: u64, size: Size },
+    Checkpoint {
+        conn: ConnId,
+        session_id: Uuid,
+        offset: u64,
+        size: Size,
+    },
     /// Bytes to write to the session's screen.
-    Output { conn: ConnId, session_id: Uuid, bytes: Vec<u8> },
+    Output {
+        conn: ConnId,
+        session_id: Uuid,
+        bytes: Vec<u8>,
+    },
     /// A newer `control` attach took the session; this one is a viewer.
-    ControlLost { conn: ConnId, session_id: Uuid },
+    ControlLost {
+        conn: ConnId,
+        session_id: Uuid,
+    },
     /// Reattaching after a reconnect failed, so the session is detached.
-    Detached { conn: ConnId, session_id: Uuid, error: ErrorBody },
+    Detached {
+        conn: ConnId,
+        session_id: Uuid,
+        error: ErrorBody,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,7 +131,9 @@ pub enum SendError {
     /// Viewers send neither input nor resizes.
     NotController,
     /// The request is newer than the agreed minor.
-    Unsupported { minor: u16 },
+    Unsupported {
+        minor: u16,
+    },
 }
 
 impl fmt::Display for SendError {
@@ -115,9 +155,16 @@ impl std::error::Error for SendError {}
 #[derive(Debug)]
 enum State {
     Handshaking,
-    Connected { welcome: Box<Welcome>, last_rx: Duration, last_ping: Option<Duration> },
+    Connected {
+        welcome: Box<Welcome>,
+        last_rx: Duration,
+        last_ping: Option<Duration>,
+    },
     Refused,
-    Disconnected { due: Duration, signalled: bool },
+    Disconnected {
+        due: Duration,
+        signalled: bool,
+    },
     /// Never retried.
     Closed,
 }
@@ -188,7 +235,13 @@ pub struct Client {
 
 impl Client {
     pub fn new(identity: Identity) -> Self {
-        Self { identity, next_conn: 1, connections: BTreeMap::new(), workspaces: HashMap::new(), events: VecDeque::new() }
+        Self {
+            identity,
+            next_conn: 1,
+            connections: BTreeMap::new(),
+            workspaces: HashMap::new(),
+            events: VecDeque::new(),
+        }
     }
 
     fn hello(&self) -> Hello {
@@ -358,7 +411,9 @@ impl Client {
         self.connections
             .values()
             .filter_map(|connection| match connection.state {
-                State::Connected { last_rx, last_ping, .. } => Some(last_rx.max(last_ping.unwrap_or_default()) + PING_AFTER),
+                State::Connected { last_rx, last_ping, .. } => {
+                    Some(last_rx.max(last_ping.unwrap_or_default()) + PING_AFTER)
+                }
                 State::Disconnected { due, signalled: false } => Some(due),
                 _ => None,
             })
@@ -480,7 +535,9 @@ impl Client {
                 welcome.protocol, welcome.daemon.protocol
             ));
         }
-        if let Some(extra) = welcome.capabilities.iter().find(|capability| !self.identity.capabilities.contains(capability)) {
+        if let Some(extra) =
+            welcome.capabilities.iter().find(|capability| !self.identity.capabilities.contains(capability))
+        {
             return Err(format!("welcome agrees capability {extra}, which was not offered"));
         }
         let workspace = welcome.workspace.id;

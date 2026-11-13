@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use scryne_protocol::{
-    ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, PREAMBLE, PROTOCOL, Received, Refuse, Reply, Request,
-    RequestId, ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef, agree_capabilities, negotiate,
+    ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, PREAMBLE, PROTOCOL, Received, Refuse,
+    Reply, Request, RequestId, ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef,
+    agree_capabilities, negotiate,
 };
 use uuid::Uuid;
 
@@ -114,7 +115,10 @@ impl Daemon {
         let path = self.config.socket();
         if path.exists() {
             if UnixStream::connect(&path).is_ok() {
-                return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("a daemon answers on {}", path.display())));
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("a daemon answers on {}", path.display()),
+                ));
             }
             fs::remove_file(&path)?;
         }
@@ -263,7 +267,8 @@ impl Handler {
     /// Starts the connection's writer, with the preamble queued.
     fn writer(&self, peer: Option<Peer>) -> Arc<Conn> {
         let id = self.daemon.next_conn.fetch_add(1, Ordering::Relaxed);
-        let unknown = || Peer { client_id: Uuid::nil(), client: ClientInfo { name: String::new(), version: String::new() } };
+        let unknown =
+            || Peer { client_id: Uuid::nil(), client: ClientInfo { name: String::new(), version: String::new() } };
         let peer = peer.unwrap_or_else(unknown);
         let conn = Arc::new(Conn::new(id, peer));
         conn.raw(PREAMBLE.to_vec());
@@ -296,12 +301,16 @@ impl Handler {
                 (Frame::Control(map), conn) => match ToDaemon::decode(map) {
                     Ok(Received::Message(message)) => self.message(message, conn)?,
                     Ok(Received::Unsupported { id, t }) => match conn {
-                        Some(conn) => conn.send(&error(id, UNSUPPORTED, format!("{t} is not a request this daemon knows"))),
+                        Some(conn) => {
+                            conn.send(&error(id, UNSUPPORTED, format!("{t} is not a request this daemon knows")))
+                        }
                         None => return Err(End::Protocol(format!("{t} before hello"))),
                     },
                     Ok(Received::Ignored { .. }) => {}
                     Err(decode) => match (decode.id, conn) {
-                        (Some(id), Some(conn)) if decode.t.is_some() => conn.send(&error(id, INVALID, decode.to_string())),
+                        (Some(id), Some(conn)) if decode.t.is_some() => {
+                            conn.send(&error(id, INVALID, decode.to_string()))
+                        }
                         _ => return Err(End::Protocol(decode.to_string())),
                     },
                 },
@@ -343,7 +352,10 @@ impl Handler {
                                 info.version, info.protocol, hello.client.name, hello.client.version, hello.protocol
                             ),
                             daemon: info,
-                            workspace: WorkspaceRef { id: self.daemon.workspace.id, host: self.daemon.workspace.host.clone() },
+                            workspace: WorkspaceRef {
+                                id: self.daemon.workspace.id,
+                                host: self.daemon.workspace.host.clone(),
+                            },
                             update,
                             sessions: self.daemon.sessions().iter().map(|session| session.summary()).collect(),
                         }));
@@ -393,8 +405,9 @@ impl Handler {
             }
             Request::SessionAttach { session_id, mode } => {
                 let stream = daemon.next_stream.fetch_add(1, Ordering::Relaxed);
-                let attached = session(session_id)
-                    .map(|session| session.attach(daemon, conn, stream, mode, || reply(Ok(Reply::Attached { stream }))));
+                let attached = session(session_id).map(|session| {
+                    session.attach(daemon, conn, stream, mode, || reply(Ok(Reply::Attached { stream })))
+                });
                 match attached {
                     Ok(true) => {}
                     Ok(false) => reply(Err(ErrorBody::new("not-found", format!("session {session_id} has exited")))),

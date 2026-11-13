@@ -225,7 +225,9 @@ mod tests {
         for status in ALL {
             for unread in [false, true] {
                 let want = match status {
-                    Status::NeedsPermission | Status::NeedsInput | Status::NeedsAuth | Status::Error => Some(Group::NeedsYou),
+                    Status::NeedsPermission | Status::NeedsInput | Status::NeedsAuth | Status::Error => {
+                        Some(Group::NeedsYou)
+                    }
                     Status::Done => Some(Group::Done),
                     Status::Exited if unread => Some(Group::Done),
                     _ => None,
@@ -395,7 +397,8 @@ mod tests {
 
     #[test]
     fn rows_that_tie_keep_the_order_given() {
-        let tree = Tree::build([entry(2, 10, Status::Done, 5), entry(1, 10, Status::Done, 5), entry(3, 10, Status::Done, 4)]);
+        let tree =
+            Tree::build([entry(2, 10, Status::Done, 5), entry(1, 10, Status::Done, 5), entry(3, 10, Status::Done, 4)]);
         assert_eq!(sessions(&tree), vec![vec![3, 2, 1]]);
     }
 
@@ -411,12 +414,17 @@ mod tests {
             agent(entry(6, 20, Status::Done, 0)),
         ]);
         assert_eq!(projects(&tree), vec![30, 20, 10, 40]);
-        assert_eq!(tree.headers[1].most_urgent().map(|row| row.entry.session), Some(2), "Needs you, not the older Done");
+        assert_eq!(
+            tree.headers[1].most_urgent().map(|row| row.entry.session),
+            Some(2),
+            "Needs you, not the older Done"
+        );
     }
 
     #[test]
     fn headers_that_tie_keep_the_order_their_first_entries_come_in() {
-        let tree = Tree::build([entry(1, 20, Status::Done, 5), entry(2, 10, Status::Done, 5), entry(3, 20, Status::Done, 6)]);
+        let tree =
+            Tree::build([entry(1, 20, Status::Done, 5), entry(2, 10, Status::Done, 5), entry(3, 20, Status::Done, 6)]);
         assert_eq!(projects(&tree), vec![20, 10]);
     }
 
@@ -446,7 +454,8 @@ mod tests {
         let one = Tree::build([entry(1, 10, Status::Done, 0), entry(2, 10, Status::Error, 0)]);
         assert_eq!(one.lines(&HashSet::new()), 2, "a hidden header is no line");
         assert_eq!(one.lines(&HashSet::from([10])), 2, "nor does collapsing it hide its rows");
-        let two = Tree::build([entry(1, 10, Status::Done, 0), entry(2, 10, Status::Error, 0), entry(3, 20, Status::Done, 0)]);
+        let two =
+            Tree::build([entry(1, 10, Status::Done, 0), entry(2, 10, Status::Error, 0), entry(3, 20, Status::Done, 0)]);
         assert_eq!(two.lines(&HashSet::new()), 5);
         assert_eq!(two.lines(&HashSet::from([10])), 3, "a collapsed header is one line");
         assert_eq!(two.lines(&HashSet::from([10, 20])), 2);
@@ -466,8 +475,11 @@ mod tests {
         // Project 10's Needs you row leaves and its Done row turns into a
         // newer Needs you row, so 20 would go first; 4 turns into a Needs
         // you row too. Nothing moves.
-        let computed =
-            Tree::build([entry(2, 10, Status::Error, 9), entry(3, 20, Status::NeedsInput, 5), entry(4, 20, Status::NeedsInput, 7)]);
+        let computed = Tree::build([
+            entry(2, 10, Status::Error, 9),
+            entry(3, 20, Status::NeedsInput, 5),
+            entry(4, 20, Status::NeedsInput, 7),
+        ]);
         assert_eq!(projects(&computed), vec![20, 10]);
         let kept = shown.kept(computed.clone());
         assert_eq!((projects(&kept), sessions(&kept)), (vec![10, 20], vec![vec![2], vec![3, 4]]));
@@ -507,7 +519,11 @@ mod tests {
     #[test]
     fn while_frozen_a_new_row_in_an_empty_group_goes_where_its_group_starts() {
         let shown = Tree::build([entry(2, 10, Status::Done, 5)]);
-        let computed = Tree::build([entry(2, 10, Status::Done, 5), agent(entry(1, 10, Status::Done, 9)), entry(3, 10, Status::Error, 9)]);
+        let computed = Tree::build([
+            entry(2, 10, Status::Done, 5),
+            agent(entry(1, 10, Status::Done, 9)),
+            entry(3, 10, Status::Error, 9),
+        ]);
         assert_eq!(sessions(&shown.kept(computed)), vec![vec![1, 3, 2]]);
     }
 

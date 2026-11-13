@@ -63,8 +63,13 @@ pub enum Event {
     /// `7501;?`: the program asks whether the terminal speaks 7501.
     Query,
     Report(Report),
-    CommandStart { id: String },
-    CommandEnd { id: String, exit: CommandExit },
+    CommandStart {
+        id: String,
+    },
+    CommandEnd {
+        id: String,
+        exit: CommandExit,
+    },
     /// The working directory, from this machine.
     Cwd(PathBuf),
 }
@@ -200,7 +205,8 @@ impl Scanner {
                 self.command = Some(id.clone());
                 out.push(Event::CommandStart { id });
             }
-            let local = host.as_deref().is_none_or(|host| std::str::from_utf8(host).is_ok_and(|host| self.is_local(host)));
+            let local =
+                host.as_deref().is_none_or(|host| std::str::from_utf8(host).is_ok_and(|host| self.is_local(host)));
             if let (true, Some(cwd)) = (local, cwd)
                 && let Some(path) = directory(&cwd)
             {
@@ -421,7 +427,8 @@ mod tests {
 
     #[test]
     fn a_report_has_its_state_and_every_key() {
-        let r = report(&format!("state=working:app=claude:id=a1:msg={}:title={}", b64("Fixing it"), b64("My task"))).unwrap();
+        let r = report(&format!("state=working:app=claude:id=a1:msg={}:title={}", b64("Fixing it"), b64("My task")))
+            .unwrap();
         assert_eq!(
             r,
             Report {
@@ -614,7 +621,11 @@ mod tests {
     fn a_directory_that_is_not_utf8_is_ignored() {
         // The layout is JSON, which cannot hold it.
         assert_eq!(cwds(scan(&[b"\x1b]3008;start=c;type=command;cwd=/tmp/caf\xe9\x1b\\"])), Vec::<PathBuf>::new());
-        assert_eq!(cwds(scan(&[b"\x1b]3008;start=c;type=command;cwd=/tmp/caf\\xe9\x1b\\"])), Vec::<PathBuf>::new(), "escaped");
+        assert_eq!(
+            cwds(scan(&[b"\x1b]3008;start=c;type=command;cwd=/tmp/caf\\xe9\x1b\\"])),
+            Vec::<PathBuf>::new(),
+            "escaped"
+        );
         assert_eq!(cwds(scan(&[b"\x1b]7;file://here/tmp/caf%E9\x07"])), Vec::<PathBuf>::new());
         // It does not shut out the next, valid one.
         let events = scan(&[b"\x1b]7;file://here/tmp/caf%E9\x07\x1b]7;file://here/tmp/cafe%CC%81\x07"]);
@@ -627,9 +638,15 @@ mod tests {
         let events = scan(&[b"\x1b]3008;start=c;type=command;hostname=other;cwd=/remote\x1b\\"]);
         assert_eq!(cwds(events), Vec::<PathBuf>::new());
         // A remote 3008 cwd does not shut out the local OSC 7.
-        let events = scan(&[b"\x1b]3008;start=c;type=command;hostname=other;cwd=/remote\x1b\\\x1b]7;file://here/local\x07"]);
+        let events =
+            scan(&[b"\x1b]3008;start=c;type=command;hostname=other;cwd=/remote\x1b\\\x1b]7;file://here/local\x07"]);
         assert_eq!(cwds(events), [PathBuf::from("/local")]);
         // Not a file URL, a relative path, or no path at all.
-        assert_eq!(cwds(scan(&[b"\x1b]7;http://here/x\x07\x1b]7;file://here\x07\x1b]3008;start=c;type=command;cwd=rel\x1b\\"])), Vec::<PathBuf>::new());
+        assert_eq!(
+            cwds(scan(&[
+                b"\x1b]7;http://here/x\x07\x1b]7;file://here\x07\x1b]3008;start=c;type=command;cwd=rel\x1b\\"
+            ])),
+            Vec::<PathBuf>::new()
+        );
     }
 }

@@ -9,7 +9,10 @@ use gpui_kit::component::dock::{DockPlacement, NodeId};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-use super::{PanelEntity, Workspace, projects::{ProjectId, Projects}};
+use super::{
+    PanelEntity, Workspace,
+    projects::{ProjectId, Projects},
+};
 use crate::panels::tab::TabFilter;
 
 /// What the layout keeps of focus mode (R4.1).

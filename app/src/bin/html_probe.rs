@@ -72,7 +72,11 @@ impl Probe {
         }
     }
 
-    fn ws<R>(&self, cx: &mut AsyncWindowContext, f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R) -> Option<R> {
+    fn ws<R>(
+        &self,
+        cx: &mut AsyncWindowContext,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+    ) -> Option<R> {
         self.ws.update_in(cx, f).ok()
     }
 
@@ -126,7 +130,8 @@ impl Probe {
     }
 }
 
-const SITE_OK: &str = "site rev=1 css=ok img=ok svg=ok js=ok module=ok json=ok marker=v1 escape=blocked missing=404 storage=ok";
+const SITE_OK: &str =
+    "site rev=1 css=ok img=ok svg=ok js=ok module=ok json=ok marker=v1 escape=blocked missing=404 storage=ok";
 
 async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowContext) {
     p.wait(1500, cx).await;
@@ -138,13 +143,20 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     let opened = p.open(&index, cx);
     let title = p.titled("site rev=", 20, cx).await;
     let (url, address, file, notice) = p
-        .read(cx, |b, cx| (b.url().map(str::to_string), b.address().read(cx).value().to_string(), b.local_file(), b.notice().cloned()))
+        .read(cx, |b, cx| {
+            (b.url().map(str::to_string), b.address().read(cx).value().to_string(), b.local_file(), b.notice().cloned())
+        })
         .unwrap_or_default();
     let shown = p.shown(cx);
     p.shot("01-site", cx).await;
     p.check(
         "html.open-linked-assets",
-        opened && title == SITE_OK && url.as_deref().is_some_and(local::is_local) && address == index.display().to_string() && file.as_ref() == Some(&index) && shown,
+        opened
+            && title == SITE_OK
+            && url.as_deref().is_some_and(local::is_local)
+            && address == index.display().to_string()
+            && file.as_ref() == Some(&index)
+            && shown,
         format!("title={title:?} url={url:?} address={address:?} shown={shown}"),
     );
     p.check(
@@ -208,13 +220,20 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     let on_disk = std::fs::read_to_string(&index).unwrap_or_default().replace("content=\"2\"", "content=\"3\"");
     _ = std::fs::write(&index, on_disk);
     p.wait(3000, cx).await;
-    let buffer = document.as_ref().map(|doc| cx.update(|_, cx| doc.read(cx).text(cx).contains("content=\"3\"")).unwrap_or(false)).unwrap_or(false);
+    let buffer = document
+        .as_ref()
+        .map(|doc| cx.update(|_, cx| doc.read(cx).text(cx).contains("content=\"3\"")).unwrap_or(false))
+        .unwrap_or(false);
     let waited = p.title(cx).starts_with("site rev=2") && p.loads(cx) == loads;
     if let Some(browser) = p.browser(cx) {
         _ = cx.update(|_, cx| browser.update(cx, |b, cx| b.reload(cx)));
     }
     let after = p.titled("site rev=3", 15, cx).await;
-    p.check("html.external-waits-for-reload", buffer && waited && after.starts_with("site rev=3"), format!("buffer_followed={buffer} page_waited={waited} after_reload={after:?}"));
+    p.check(
+        "html.external-waits-for-reload",
+        buffer && waited && after.starts_with("site rev=3"),
+        format!("buffer_followed={buffer} page_waited={waited} after_reload={after:?}"),
+    );
 
     // Opening the page again, or Preview from its source, only focuses.
     let loads = p.loads(cx);
@@ -233,12 +252,15 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     // A followed relative link to HTML in a subfolder.
     p.open(&site.join("follow.html"), cx);
     let linked = p.titled("linked", 15, cx).await;
-    let (file, address) = p.read(cx, |b, cx| (b.local_file(), b.address().read(cx).value().to_string())).unwrap_or_default();
+    let (file, address) =
+        p.read(cx, |b, cx| (b.local_file(), b.address().read(cx).value().to_string())).unwrap_or_default();
     p.shot("03-linked", cx).await;
     let linked_path = site.join("pages/linked.html");
     p.check(
         "html.linked-page",
-        linked == "linked css=ok" && file.as_ref() == Some(&linked_path) && address == linked_path.display().to_string(),
+        linked == "linked css=ok"
+            && file.as_ref() == Some(&linked_path)
+            && address == linked_path.display().to_string(),
         format!("title={linked:?} file={file:?} address={address:?}"),
     );
 
@@ -293,7 +315,9 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     p.open(&index, cx);
     p.titled("site rev=3", 15, cx).await;
     let json = p.ws(cx, |ws, _, cx| ws.layout_json(cx)).unwrap_or_default();
-    let kept = json.contains("scryne.browser") && json.contains(&index.display().to_string()) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
+    let kept = json.contains("scryne.browser")
+        && json.contains(&index.display().to_string())
+        && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
     _ = p.ws(cx, |ws, window, cx| ws.load_layout_json(&json, window, cx));
     p.wait(500, cx).await;
     p.ws(cx, |ws, window, cx| ws.focus_key(BROWSER_KEY, window, cx));
@@ -307,7 +331,9 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
 
     // Extra samples (`$PROBE_EXTRA`, colon-separated HTML files, read
     // only): reported with a screenshot each, not checked.
-    for (ix, extra) in std::env::var("PROBE_EXTRA").unwrap_or_default().split(':').filter(|path| !path.is_empty()).enumerate() {
+    for (ix, extra) in
+        std::env::var("PROBE_EXTRA").unwrap_or_default().split(':').filter(|path| !path.is_empty()).enumerate()
+    {
         let path = PathBuf::from(extra);
         let loads = p.loads(cx);
         let opened = p.open(&path, cx);
@@ -317,9 +343,14 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
             p.wait(200, cx).await;
         }
         p.wait(2500, cx).await;
-        let (title, state, notice) = p.read(cx, |b, _| (b.page_title().map(|t| t.to_string()), b.state().clone(), b.notice().cloned())).unwrap_or((None, LoadState::Blank, None));
+        let (title, state, notice) = p
+            .read(cx, |b, _| (b.page_title().map(|t| t.to_string()), b.state().clone(), b.notice().cloned()))
+            .unwrap_or((None, LoadState::Blank, None));
         p.shot(&format!("extra-{ix}"), cx).await;
-        println!("INFO\thtml.extra\t{} opened={opened} state={state:?} title={title:?} notice={notice:?}", path.display());
+        println!(
+            "INFO\thtml.extra\t{} opened={opened} state={state:?} title={title:?} notice={notice:?}",
+            path.display()
+        );
     }
 
     // Close: the page is parked hidden and blank (Linux) or released, the
@@ -330,7 +361,9 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     p.wait(3500, cx).await;
     let released = view.as_ref().is_some_and(|view| view.upgrade().is_none());
     let parked = scryne::panels::browser::parked_page().filter(|(parked, shown, url)| {
-        !shown && (url.is_empty() || url == "about:blank") && view.as_ref().and_then(AnyWeakView::upgrade).is_some_and(|view| view.entity_id() == parked.entity_id())
+        !shown
+            && (url.is_empty() || url == "about:blank")
+            && view.as_ref().and_then(AnyWeakView::upgrade).is_some_and(|view| view.entity_id() == parked.entity_id())
     });
     let served = local::serve(&page_url, None, None).status;
     p.check(
@@ -397,6 +430,9 @@ fn main() {
         cx.activate(true);
     });
     let failed = FAILED.load(std::sync::atomic::Ordering::SeqCst);
-    println!("quit: the app returned ({})", if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") });
+    println!(
+        "quit: the app returned ({})",
+        if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") }
+    );
     std::process::exit(i32::from(failed != 0));
 }

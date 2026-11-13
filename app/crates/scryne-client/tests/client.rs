@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use scryne_client::{Client, ConnId, Event, Identity, SendError};
 use scryne_protocol::{
-    AttachMode, Checkpoint, ClientInfo, Controller, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame,
-    PREAMBLE, PROTOCOL, ProtocolVersion, Received, Refuse, Reply, Request, Role, SessionChanged, Size, Source,
-    Status, StatusSnapshot, ToClient, ToDaemon, Update, Welcome, WorkspaceInfo, WorkspaceRef, envelope,
+    AttachMode, Checkpoint, ClientInfo, Controller, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, PREAMBLE,
+    PROTOCOL, ProtocolVersion, Received, Refuse, Reply, Request, Role, SessionChanged, Size, Source, Status,
+    StatusSnapshot, ToClient, ToDaemon, Update, Welcome, WorkspaceInfo, WorkspaceRef, envelope,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -149,11 +149,25 @@ fn changed(controller: Option<u32>) -> ToClient {
 }
 
 fn checkpoint(stream: u32, offset: u64, length: u64) -> ToClient {
-    ToClient::Event(DaemonEvent::SessionCheckpoint(Checkpoint { session_id: SESSION, stream, offset, length, size: SIZE }))
+    ToClient::Event(DaemonEvent::SessionCheckpoint(Checkpoint {
+        session_id: SESSION,
+        stream,
+        offset,
+        length,
+        size: SIZE,
+    }))
 }
 
 /// Attaches `SESSION` on `stream` with a checkpoint of `screen` at `offset`.
-fn attach(client: &mut Client, conn: ConnId, daemon: &mut Daemon, mode: AttachMode, stream: u32, offset: u64, screen: &[u8]) {
+fn attach(
+    client: &mut Client,
+    conn: ConnId,
+    daemon: &mut Daemon,
+    mode: AttachMode,
+    stream: u32,
+    offset: u64,
+    screen: &[u8],
+) {
     let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode }).unwrap();
     daemon.read(client, conn);
     reply(client, conn, id, Reply::Attached { stream }, secs(1));
@@ -267,10 +281,7 @@ fn a_refusal_allows_only_retire_and_never_reconnects() {
     let id = client.request(conn, Request::DaemonRetire {}).unwrap();
     assert!(matches!(&daemon.requests(&mut client, conn)[..], [(_, Request::DaemonRetire {})]));
     reply(&mut client, conn, id, Reply::Retired { sessions: 3 }, secs(1));
-    assert_eq!(
-        events(&mut client),
-        [Event::Reply { conn, id, result: Ok(Reply::Retired { sessions: 3 }) }]
-    );
+    assert_eq!(events(&mut client), [Event::Reply { conn, id, result: Ok(Reply::Retired { sessions: 3 }) }]);
     client.closed(conn, secs(1));
     client.tick(secs(100));
     assert_eq!(events(&mut client), []);
@@ -456,11 +467,7 @@ fn losing_the_connection_fails_pending_requests_and_drops_input() {
     events(&mut client);
     client.closed(conn, secs(5));
     let got = events(&mut client);
-    assert!(got.contains(&Event::Reply {
-        conn,
-        id,
-        result: Err(ErrorBody::new("disconnected", "connection closed")),
-    }));
+    assert!(got.contains(&Event::Reply { conn, id, result: Err(ErrorBody::new("disconnected", "connection closed")) }));
     assert_eq!(client.input(conn, SESSION, b"x"), Err(SendError::NotConnected));
     assert_eq!(client.request(conn, Request::Ping {}), Err(SendError::NotConnected));
 }

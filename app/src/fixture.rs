@@ -133,12 +133,8 @@ fn prepare_dir(dir: &Path) -> anyhow::Result<()> {
     for entry in entries {
         let path = entry.path();
         // file_type() does not follow symlinks, so a link is removed, never its target.
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(&path)
-        } else {
-            fs::remove_file(&path)
-        }
-        .with_context(|| format!("remove {}", path.display()))?;
+        if entry.file_type()?.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }
+            .with_context(|| format!("remove {}", path.display()))?;
     }
     Ok(())
 }

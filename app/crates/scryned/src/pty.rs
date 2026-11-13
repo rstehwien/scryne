@@ -21,7 +21,8 @@ pub struct Spawned {
 
 /// Starts `argv` on a new PTY of `size`.
 pub fn spawn(argv: &[String], cwd: Option<&Path>, env: &BTreeMap<String, String>, size: Size) -> io::Result<Spawned> {
-    let (program, args) = argv.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"))?;
+    let (program, args) =
+        argv.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"))?;
     let (master, slave) = open(size)?;
     let mut command = Command::new(program);
     command

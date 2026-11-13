@@ -217,7 +217,7 @@ fn read_briefly(mut pipe: std::process::ChildStderr) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{shortcut_label_alt_on, shortcut_label_on, run_opener, run_opener_url, x11_startup_error};
+    use super::{run_opener, run_opener_url, shortcut_label_alt_on, shortcut_label_on, x11_startup_error};
 
     #[test]
     fn linux_startup_needs_an_x11_display() {
@@ -236,7 +236,8 @@ mod tests {
     #[test]
     fn an_unusable_x11_display_is_explained_not_a_panic() {
         // No server answers on display 4242 here.
-        let message = super::x11_connection_error(Some(":4242"), Some("/nonexistent/xauth".as_ref())).expect("no X server on :4242");
+        let message = super::x11_connection_error(Some(":4242"), Some("/nonexistent/xauth".as_ref()))
+            .expect("no X server on :4242");
         for part in ["DISPLAY=:4242", "XAUTHORITY=/nonexistent/xauth", "XWayland"] {
             assert!(message.contains(part), "{part}: {message}");
         }
@@ -328,7 +329,9 @@ mod tests {
             let mut result = run_opener_url(program.as_os_str(), url);
             for _ in 0..50 {
                 match result {
-                    Err(ref err) if err.contains("os error 26") => std::thread::sleep(std::time::Duration::from_millis(20)),
+                    Err(ref err) if err.contains("os error 26") => {
+                        std::thread::sleep(std::time::Duration::from_millis(20))
+                    }
                     _ => break,
                 }
                 result = run_opener_url(program.as_os_str(), url);
@@ -361,11 +364,14 @@ mod tests {
     fn a_failed_opener_is_reported_while_its_background_program_runs() {
         let dir = temp_dir("background");
         // The program it started keeps the opener's stderr open.
-        let program = fake_opener(&dir, "#!/bin/sh
+        let program = fake_opener(
+            &dir,
+            "#!/bin/sh
 echo 'cannot open it' >&2
 sleep 5 &
 exit 3
-");
+",
+        );
         let started = std::time::Instant::now();
         let err = run_fake(&program, &dir.join("scene.blend")).unwrap_err();
         assert!(started.elapsed() < std::time::Duration::from_secs(3), "waited {:?}", started.elapsed());

@@ -69,7 +69,11 @@ impl Probe {
         }
     }
 
-    fn ws<R>(&self, cx: &mut AsyncWindowContext, f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R) -> Option<R> {
+    fn ws<R>(
+        &self,
+        cx: &mut AsyncWindowContext,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+    ) -> Option<R> {
         self.ws.update_in(cx, f).ok()
     }
 
@@ -114,7 +118,8 @@ impl Probe {
     }
 
     fn open(&self, url: &str, cx: &mut AsyncWindowContext) -> Result<(), String> {
-        self.ws(cx, |ws, window, cx| ws.open_url(url, window, cx).map(drop)).unwrap_or_else(|| Err("no workspace".into()))
+        self.ws(cx, |ws, window, cx| ws.open_url(url, window, cx).map(drop))
+            .unwrap_or_else(|| Err("no workspace".into()))
     }
 
     fn title(&self, cx: &mut AsyncWindowContext) -> String {
@@ -135,11 +140,17 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
 
     // A local development server page, from the address.
     let opened = p.open(&base, cx);
-    let loaded = p.until(20, cx, |b| *b.state() == LoadState::Loaded && b.page_title().is_some_and(|t| t.contains("posted="))).await;
+    let loaded = p
+        .until(20, cx, |b| *b.state() == LoadState::Loaded && b.page_title().is_some_and(|t| t.contains("posted=")))
+        .await;
     let title = p.title(cx);
     let shown = p.shown_within(true, cx).await;
     p.shot("01-open", cx).await;
-    p.check("open.dev-server", opened.is_ok() && loaded && shown, format!("open={opened:?} loaded={loaded} shown={shown} title={title:?}"));
+    p.check(
+        "open.dev-server",
+        opened.is_ok() && loaded && shown,
+        format!("open={opened:?} loaded={loaded} shown={shown} title={title:?}"),
+    );
     // The page posts to Wry's `ipc` bridge, which reaches no handler.
     p.check("page.ipc-inert", title.contains("posted=ok"), format!("the page posted twice and went on: {title:?}"));
     let loads = p.loads(cx);
@@ -179,7 +190,9 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     p.ws(cx, |ws, window, cx| ws.toggle_dock(DockPlacement::Right, window, cx));
     let back = p.shown_within(true, cx).await;
     p.check("dock.collapse", hidden && back, format!("hidden={hidden} back={back}"));
-    p.ws(cx, |ws, window, cx| ws.dock_area().clone().update(cx, |area, cx| area.set_dock_size(DockPlacement::Right, px(520.), window, cx)));
+    p.ws(cx, |ws, window, cx| {
+        ws.dock_area().clone().update(cx, |area, cx| area.set_dock_size(DockPlacement::Right, px(520.), window, cx))
+    });
     let shown = p.shown_within(true, cx).await;
     p.shot("06-resized", cx).await;
     p.check("dock.resize", shown, "dock set to 520 px; the page follows (see 06-resized.png)");
@@ -204,12 +217,17 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     }
     p.wait(500, cx).await;
     let reloaded = p.loads(cx) != loads;
-    p.check("project.switch", owner.is_some() && hidden && back && !reloaded, format!("owner={owner:?} hidden={hidden} back={back} reloaded={reloaded}"));
+    p.check(
+        "project.switch",
+        owner.is_some() && hidden && back && !reloaded,
+        format!("owner={owner:?} hidden={hidden} back={back} reloaded={reloaded}"),
+    );
 
     // Links to other applications and file: are not followed or launched.
     let before = Probe::opened();
     _ = p.open(&format!("{base}mailto.html"), cx);
-    let offered = p.until(10, cx, |b| matches!(b.notice(), Some(Notice::External(url)) if url.starts_with("mailto:"))).await;
+    let offered =
+        p.until(10, cx, |b| matches!(b.notice(), Some(Notice::External(url)) if url.starts_with("mailto:"))).await;
     p.wait(500, cx).await;
     let launched = Probe::opened() != before;
     p.shot("08-mailto-offered", cx).await;
@@ -239,7 +257,8 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     let failed = p.until(15, cx, |b| matches!(b.state(), LoadState::Failed(_))).await;
     let state = p.read(cx, |b, _| format!("{:?}", b.state())).unwrap_or_default();
     let shows = p.read(cx, |b, cx| (b.url().map(str::to_string), b.address().read(cx).value().to_string()));
-    let names_it = shows.as_ref().is_some_and(|(url, address)| url.as_deref() == Some(closed.as_str()) && *address == closed);
+    let names_it =
+        shows.as_ref().is_some_and(|(url, address)| url.as_deref() == Some(closed.as_str()) && *address == closed);
     let focus_kept = cx.update(|window, cx| window.focused(cx).is_some()).unwrap_or(false);
     p.shot("09-load-failed", cx).await;
     _ = p.open(&base, cx);
@@ -261,7 +280,11 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     p.shot("10-closed", cx).await;
     // A released page is torn down in the background; the app must live through it.
     p.wait(3000, cx).await;
-    p.check("close.release", gone && (released || parked.is_some()), format!("panel_gone={gone} page_released={released} parked={parked:?}"));
+    p.check(
+        "close.release",
+        gone && (released || parked.is_some()),
+        format!("panel_gone={gone} page_released={released} parked={parked:?}"),
+    );
 
     // Opened again: the parked page (or a new one), and closed again.
     _ = p.open(&base, cx);
@@ -328,7 +351,10 @@ fn main() {
         cx.activate(true);
     });
     let failed = FAILED.load(std::sync::atomic::Ordering::SeqCst);
-    println!("quit: the app returned ({})", if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") });
+    println!(
+        "quit: the app returned ({})",
+        if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") }
+    );
     std::process::exit(i32::from(failed != 0));
 }
 
@@ -341,7 +367,11 @@ fn closed_page(view: Option<&AnyWeakView>) -> (bool, Option<String>) {
         println!("INFO\tclose.parked\tshown={shown} url={url:?}");
     }
     let parked = scryne::panels::browser::parked_page()
-        .filter(|(parked, shown, url)| !shown && (url.is_empty() || url == "about:blank") && view.and_then(AnyWeakView::upgrade).is_some_and(|view| view.entity_id() == parked.entity_id()))
+        .filter(|(parked, shown, url)| {
+            !shown
+                && (url.is_empty() || url == "about:blank")
+                && view.and_then(AnyWeakView::upgrade).is_some_and(|view| view.entity_id() == parked.entity_id())
+        })
         .map(|(_, _, url)| url);
     (released, parked)
 }

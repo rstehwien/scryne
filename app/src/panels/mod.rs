@@ -11,11 +11,11 @@
 
 pub mod asset;
 pub mod browser;
-pub mod projects;
-pub mod route;
 pub mod file;
 pub mod image;
 pub mod inbox;
+pub mod projects;
+pub mod route;
 pub mod tab;
 pub mod terminal;
 
@@ -23,10 +23,10 @@ use gpui_kit::*;
 
 pub use asset::AssetPanel;
 pub use browser::BrowserPanel;
-pub use projects::ProjectsPanel;
 pub use file::FilePanel;
 pub use image::ImagePanel;
 pub use inbox::InboxPanel;
+pub use projects::ProjectsPanel;
 pub use terminal::TerminalPanel;
 
 pub const TERMINAL_PANEL: &str = "scryne.terminal";

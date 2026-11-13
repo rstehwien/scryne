@@ -208,7 +208,11 @@ mod tests {
     #[test]
     fn next_attention_starts_at_the_first_when_the_focus_is_not_in_the_order() {
         let at = Instant::now();
-        let all = [("a", entry(Status::Done, true, at, 2)), ("b", entry(Status::NeedsInput, false, at, 1)), ("c", entry(Status::Idle, false, at, 0))];
+        let all = [
+            ("a", entry(Status::Done, true, at, 2)),
+            ("b", entry(Status::NeedsInput, false, at, 1)),
+            ("c", entry(Status::Idle, false, at, 0)),
+        ];
         assert_eq!(next(&all, None), Some("b"));
         assert_eq!(next(&all, Some(&"c")), Some("b"), "a session in no order");
         assert_eq!(next(&all, Some(&"zzz")), Some("b"));

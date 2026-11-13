@@ -54,7 +54,8 @@ pub fn spec_for(name: &str, profile: &Profile, cwd: PathBuf) -> ShellSpec {
 /// `$SHELL` session with no profile.
 pub fn default_spec(settings: &config::Settings, cwd: PathBuf) -> ShellSpec {
     let named = settings.default_profile.as_deref().and_then(|name| settings.profiles.get_key_value(name));
-    let chosen = named.or_else(|| settings.profiles.iter().find(|(_, profile)| profile.kind() == config::ProfileKind::Terminal));
+    let chosen =
+        named.or_else(|| settings.profiles.iter().find(|(_, profile)| profile.kind() == config::ProfileKind::Terminal));
     match chosen {
         Some((name, profile)) => spec_for(name, profile, cwd),
         None => ShellSpec { cwd: Some(cwd), ..Default::default() },
@@ -280,7 +281,11 @@ mod tests {
 
     #[test]
     fn agent_session_ids_are_made_only_when_used() {
-        let s = spec(r#"{ "profiles": { "c": { "command": "codex", "resume": "codex resume {agent_session}" } } }"#, "c", "/w");
+        let s = spec(
+            r#"{ "profiles": { "c": { "command": "codex", "resume": "codex resume {agent_session}" } } }"#,
+            "c",
+            "/w",
+        );
         assert_eq!(s.agent_session, None);
         assert_eq!(s.command.as_deref(), Some("codex"));
     }
@@ -326,7 +331,10 @@ mod tests {
         let names = ["", "A=B", "NUL\0", "OK"].map(String::from);
         assert_eq!(to_scrub(&names, |_| true), ["OK"]);
         // The real environment lookup does not choke on them either.
-        assert_eq!(to_scrub(&names, |name| name == "CLAUDECODE" || std::env::var_os(name).is_some()), Vec::<&str>::new());
+        assert_eq!(
+            to_scrub(&names, |name| name == "CLAUDECODE" || std::env::var_os(name).is_some()),
+            Vec::<&str>::new()
+        );
     }
 
     #[test]

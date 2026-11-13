@@ -31,10 +31,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL, tab};
-use crate::sessions::status;
-use crate::workspace::badges;
 use crate::platform::{self, primary};
+use crate::sessions::status;
 use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch, restore};
+use crate::workspace::badges;
 use crate::workspace::projects::Projects;
 use element::{GridLayout, ScrollTrack, TerminalElement};
 pub use palette::Palette as TerminalPalette;
@@ -595,7 +595,6 @@ impl TerminalPanel {
         };
         self.session.read(cx).write(&bytes);
     }
-
 }
 
 fn layout_contains(layout: &GridLayout, pos: Point<Pixels>) -> bool {
@@ -677,10 +676,12 @@ impl Panel for TerminalPanel {
         let session = self.session.read(cx);
         let label = session.label();
         let suffix = label_suffix(&self.session, &label, cx);
-        let (status, source, unread) = (session.status().status(), session.status().source(), session.status().unread());
+        let (status, source, unread) =
+            (session.status().status(), session.status().source(), session.status().unread());
         let described = status::describe(status, source);
         let tooltip: SharedString =
-            identity::tooltip(&session.spec, Projects::name(session.spec.project, cx).as_deref(), described.as_deref()).into();
+            identity::tooltip(&session.spec, Projects::name(session.spec.project, cx).as_deref(), described.as_deref())
+                .into();
         let tint = identity::tint(&session.spec);
         let icon = self.icon.svg(session.icon_source());
         let muted = cx.theme().muted_foreground;

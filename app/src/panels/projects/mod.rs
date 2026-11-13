@@ -39,9 +39,9 @@ mod watch;
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -59,9 +59,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::Deserialize;
 
-pub use self::{
-    git::{Ahead, Count, Dot, Operation, RepoSummary},
-};
+pub use self::git::{Ahead, Count, Dot, Operation, RepoSummary};
 use self::{
     changes::{ChangedExpansion, Node},
     discover::Discovered,
@@ -76,9 +74,8 @@ use crate::{
     actions::{FocusInbox, NewProject, NewSession, NewTerminal, OpenFile, RemoveProject, ShowSession, ToggleFocusMode},
     sessions::{Sessions, TerminalSession, identity},
     workspace::{
-        self,
+        self, badges,
         projects::{ProjectId, Projects},
-        badges,
         quit::shown_label,
     },
 };
@@ -481,7 +478,11 @@ impl ProjectsPanel {
             .projects()
             .iter()
             .flat_map(|project| {
-                project.items.iter().map(|path| PlaceSpec { owner: project.id, path: path.clone(), is_dir: path.is_dir() })
+                project.items.iter().map(|path| PlaceSpec {
+                    owner: project.id,
+                    path: path.clone(),
+                    is_dir: path.is_dir(),
+                })
             })
             .collect();
         self.set_places(&specs, cx);
@@ -787,7 +788,13 @@ impl ProjectsPanel {
 
     /// A place's row in the changed-only view, then its tree of changes,
     /// noting the untracked directories shown in `untracked`.
-    fn push_changed(&self, place: PlaceId, nodes: &[Node], rows: &mut Vec<Row>, untracked: &mut HashSet<(PlaceId, PathBuf)>) {
+    fn push_changed(
+        &self,
+        place: PlaceId,
+        nodes: &[Node],
+        rows: &mut Vec<Row>,
+        untracked: &mut HashSet<(PlaceId, PathBuf)>,
+    ) {
         let Some(item) = self.model.place(place) else { return };
         rows.push(Row::Node { place, path: item.path.clone(), name: item.name.clone(), is_dir: item.is_dir, depth: 1 });
         if item.is_dir && self.changed_open.is_open(place, &item.path, false) {
@@ -923,7 +930,9 @@ impl ProjectsPanel {
     pub fn budget_notice(&self, folder: &Path) -> Option<SharedString> {
         self.rows
             .iter()
-            .any(|row| matches!(row, Row::Placeholder { parent, kind: PlaceholderKind::Budget, .. } if parent == folder))
+            .any(
+                |row| matches!(row, Row::Placeholder { parent, kind: PlaceholderKind::Budget, .. } if parent == folder),
+            )
             .then(|| self.budget_text(folder))
     }
 
@@ -953,10 +962,12 @@ impl ProjectsPanel {
     /// they are now, so a change shows in the render it causes.
     pub fn project_indicator(&self, project: ProjectId, cx: &App) -> Option<(Indicator, String)> {
         let sessions = Sessions::global(cx).read(cx).all();
-        let statuses = sessions.iter().map(|session| session.read(cx)).filter(|session| session.spec.project == Some(project));
+        let statuses =
+            sessions.iter().map(|session| session.read(cx)).filter(|session| session.spec.project == Some(project));
         let statuses = statuses.map(|session| (session.status().status(), session.status().unread()));
         let places = self.model.places().iter().filter(|place| place.owner == project);
-        let repos: Vec<(PathBuf, Vec<Dot>)> = places.flat_map(|place| self.git.item_dots(&place.path, place.is_dir)).collect();
+        let repos: Vec<(PathBuf, Vec<Dot>)> =
+            places.flat_map(|place| self.git.item_dots(&place.path, place.is_dir)).collect();
         let (indicator, counts) = indicator::of_project(statuses, &repos);
         indicator.map(|indicator| (indicator, indicator::tooltip(indicator, &counts)))
     }
@@ -1047,9 +1058,9 @@ impl ProjectsPanel {
     /// it. False when no project holds it.
     pub fn reveal_for(&mut self, path: &Path, preferred: Option<ProjectId>, cx: &mut Context<Self>) -> bool {
         let holds = |project: ProjectId| move |place: &model::Place| place.owner == project;
-        let project = preferred
-            .filter(|&project| self.deepest_place(path, holds(project)).is_some())
-            .or_else(|| self.model.places().iter().find(|place| path.starts_with(&place.path)).map(|place| place.owner));
+        let project = preferred.filter(|&project| self.deepest_place(path, holds(project)).is_some()).or_else(|| {
+            self.model.places().iter().find(|place| path.starts_with(&place.path)).map(|place| place.owner)
+        });
         let Some(place) = project.and_then(|project| self.deepest_place(path, holds(project))) else {
             return false;
         };
@@ -1085,7 +1096,8 @@ impl ProjectsPanel {
     /// it (the listing's completion calls back here).
     fn advance_reveal(&mut self, cx: &mut Context<Self>) {
         let Some((place, target)) = self.pending_reveal.clone() else { return };
-        let Some(rel) = self.model.place(place).and_then(|p| Some((p.path.clone(), target.strip_prefix(&p.path).ok()?)))
+        let Some(rel) =
+            self.model.place(place).and_then(|p| Some((p.path.clone(), target.strip_prefix(&p.path).ok()?)))
         else {
             self.pending_reveal = None;
             return;
@@ -1205,7 +1217,8 @@ impl ProjectsPanel {
             let folder = folder.clone();
             async move {
                 let found = discover::discover(&folder, &settings, Instant::now() + WALK_TIME);
-                let stamps = found.repos.iter().filter_map(|repo| Some((repo.clone(), git::repo_stamp(repo)?))).collect();
+                let stamps =
+                    found.repos.iter().filter_map(|repo| Some((repo.clone(), git::repo_stamp(repo)?))).collect();
                 (found, stamps)
             }
         });
@@ -1248,7 +1261,8 @@ impl ProjectsPanel {
                         return;
                     }
                     this.poll(cx);
-                    if this.changed_only && this.window_active && POLL_EVERY * this.changed_ticks >= CHANGED_READ_EVERY {
+                    if this.changed_only && this.window_active && POLL_EVERY * this.changed_ticks >= CHANGED_READ_EVERY
+                    {
                         this.changed_ticks = 0;
                         this.read_changes(cx);
                     }
@@ -1321,10 +1335,12 @@ impl ProjectsPanel {
     fn relist(&mut self, dirs: Vec<PathBuf>, renames: Vec<(PathBuf, PathBuf)>, cx: &mut Context<Self>) {
         self.in_flight += 1;
         let listings = cx.background_spawn(async move {
-            dirs.into_iter().map(|dir| {
-                let listing = model::list_dir(&dir);
-                (dir, listing)
-            }).collect::<Vec<_>>()
+            dirs.into_iter()
+                .map(|dir| {
+                    let listing = model::list_dir(&dir);
+                    (dir, listing)
+                })
+                .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let listings = listings.await;
@@ -1362,7 +1378,8 @@ impl ProjectsPanel {
                 // Keep the selection: same row, else the renamed entry, else
                 // the sibling now in its place, else its parent, else
                 // whatever now sits at its old row.
-                let Some((place, old)) = selected.filter(|(place, path)| this.model.is_dir_in(*place, path).is_none()) else {
+                let Some((place, old)) = selected.filter(|(place, path)| this.model.is_dir_in(*place, path).is_none())
+                else {
                     this.rebuild_rows(cx);
                     cx.notify();
                     return;
@@ -1425,7 +1442,8 @@ impl ProjectsPanel {
         let mut rows = Vec::with_capacity(self.rows.len());
         let mut untracked = HashSet::new();
         for project in projects {
-            let mine: Vec<u64> = sessions.iter().filter(|(owner, ..)| *owner == project).map(|&(_, _, session)| session).collect();
+            let mine: Vec<u64> =
+                sessions.iter().filter(|(owner, ..)| *owner == project).map(|&(_, _, session)| session).collect();
             let changed = self.changed_only.then(|| self.changed_places(project));
             // Spec 007 R2.3: a project with no sessions and no changes is
             // hidden, unless it was made while the view is on.
@@ -1448,7 +1466,10 @@ impl ProjectsPanel {
                 self.model.push_rows(place.id, 1, &mut rows);
                 if place.is_dir && self.discovered.stopped_in(&place.path).is_some() {
                     let parent = place.path.clone();
-                    rows.insert(at, Row::Placeholder { place: place.id, parent, depth: 2, kind: PlaceholderKind::Budget });
+                    rows.insert(
+                        at,
+                        Row::Placeholder { place: place.id, parent, depth: 2, kind: PlaceholderKind::Budget },
+                    );
                 }
             }
         }
@@ -1630,7 +1651,9 @@ impl ProjectsPanel {
                 self.set_project_expanded(project, true, cx);
             }
             Some(RowKey::Project(_)) => {
-                if let Some(row) = self.selected_row().filter(|&row| self.rows.get(row + 1).is_some_and(|r| r.depth() > 0)) {
+                if let Some(row) =
+                    self.selected_row().filter(|&row| self.rows.get(row + 1).is_some_and(|r| r.depth() > 0))
+                {
                     self.select_row(row + 1, true, cx);
                 }
             }
@@ -1645,7 +1668,10 @@ impl ProjectsPanel {
                 } else if self.changed_only {
                     // The changed view's children are the rows below, not a listing.
                     if let Some(row) = self.selected_row()
-                        && self.rows.get(row + 1).is_some_and(|next| next.depth() > self.rows[row].depth() && next.key().is_some())
+                        && self
+                            .rows
+                            .get(row + 1)
+                            .is_some_and(|next| next.depth() > self.rows[row].depth() && next.key().is_some())
                     {
                         self.select_row(row + 1, true, cx);
                     }
@@ -1927,11 +1953,19 @@ impl ProjectsPanel {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
         let top = self.scroll_top_row();
         let shown = (height / ROW_HEIGHT).ceil() as usize + 1;
-        let paths = self.rows.iter().skip(top).take(shown).filter_map(|row| row.node().map(|(_, path)| path.to_path_buf()));
+        let paths =
+            self.rows.iter().skip(top).take(shown).filter_map(|row| row.node().map(|(_, path)| path.to_path_buf()));
         self.git.set_on_screen(paths.collect());
     }
 
-    fn render_row(&self, ix: usize, row: Row, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        ix: usize,
+        row: Row,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let indent = row.depth();
         // Rows are a full-width hit target holding an inset, rounded "pill"
@@ -1946,7 +1980,8 @@ impl ProjectsPanel {
                 .w(px(1.))
                 .bg(theme.border.opacity(0.7))
         });
-        let row_div = div().id(("explorer-row", ix)).relative().h(ROW_HEIGHT).w_full().px(ROW_INSET).py(px(1.)).children(guides);
+        let row_div =
+            div().id(("explorer-row", ix)).relative().h(ROW_HEIGHT).w_full().px(ROW_INSET).py(px(1.)).children(guides);
         let pill = h_flex()
             .size_full()
             .rounded(px(4.))
@@ -2004,10 +2039,13 @@ impl ProjectsPanel {
                 let key = key.clone();
                 move |this, event: &ClickEvent, window, cx| this.on_row_click(&key, event.click_count(), window, cx)
             }))
-            .on_mouse_down(MouseButton::Right, cx.listener({
-                let key = key.clone();
-                move |this, _: &MouseDownEvent, window, cx| this.on_row_menu(&key, window, cx)
-            }));
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let key = key.clone();
+                    move |this, _: &MouseDownEvent, window, cx| this.on_row_menu(&key, window, cx)
+                }),
+            );
         let focus = self.focus.clone();
 
         match row {
@@ -2036,7 +2074,12 @@ impl ProjectsPanel {
                 });
                 let indicator = self.render_indicator(project, current.is_none(), cx);
                 row_div
-                    .child(pill.child(chevron(Some(self.is_project_expanded(project)))).child(title).children(indicator).children(current))
+                    .child(
+                        pill.child(chevron(Some(self.is_project_expanded(project))))
+                            .child(title)
+                            .children(indicator)
+                            .children(current),
+                    )
                     .context_menu(move |menu: PopupMenu, _, cx| {
                         let runs = Self::project_runs(project, cx);
                         menu.action_context(focus.clone())
@@ -2076,9 +2119,13 @@ impl ProjectsPanel {
                                     .when(style.semibold, |this| this.font_weight(FontWeight::SEMIBOLD))
                                     .child(label),
                             )
-                            .when(!alive, |this| this.child(div().text_xs().text_color(theme.muted_foreground).mr_1().child("exited"))),
+                            .when(!alive, |this| {
+                                this.child(div().text_xs().text_color(theme.muted_foreground).mr_1().child("exited"))
+                            }),
                     )
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    })
                     .into_any_element()
             }
             Row::Node { place, path, name, is_dir, .. } => {
@@ -2092,11 +2139,14 @@ impl ProjectsPanel {
                     .child(file_icon(&name, is_dir, expanded).size(ICON_SIZE).text_color(icon_color));
                 let pill = pill.child(div().flex_1().min_w_0().truncate().text_color(name_color).child(name.clone()));
                 let pill = if is_dir {
-                    let (pill, drawn) = self.render_badges(pill, &name, self.badges(place, &path, status), indent, window, cx);
+                    let (pill, drawn) =
+                        self.render_badges(pill, &name, self.badges(place, &path, status), indent, window, cx);
                     self.note_drawn(&path, drawn);
                     pill
                 } else {
-                    pill.when_some(status, |this, s| this.child(div().text_xs().text_color(s.color(theme)).mr_1().child(s.letter())))
+                    pill.when_some(status, |this, s| {
+                        this.child(div().text_xs().text_color(s.color(theme)).mr_1().child(s.letter()))
+                    })
                 };
                 let (full, relative) = self.row_paths(place, &path);
                 let menu = move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
@@ -2106,7 +2156,9 @@ impl ProjectsPanel {
                             menu.item(crate::panels::asset::open_externally_item(full.clone())).separator()
                         })
                         .menu("Copy path", Box::new(CopyPath { path: full.clone() }))
-                        .when_some(relative.clone(), |menu, path| menu.menu("Copy relative path", Box::new(CopyPath { path })));
+                        .when_some(relative.clone(), |menu, path| {
+                            menu.menu("Copy relative path", Box::new(CopyPath { path }))
+                        });
                     match item {
                         Some(project) => menu
                             .separator()
@@ -2119,7 +2171,9 @@ impl ProjectsPanel {
                 let row = match item {
                     Some(_) => {
                         let text: SharedString = path.display().to_string().into();
-                        row.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+                        row.tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                        })
                     }
                     None => row,
                 };
@@ -2168,7 +2222,15 @@ impl ProjectsPanel {
         // list's first layout, room for everything.
         let width = self.scroll.0.borrow().base_handle.bounds().size.width;
         let available = if width > px(0.) {
-            width - ROW_INSET * 2. - px(2.) - ROW_PAD_LEFT - INDENT * depth as f32 - px(4.) - CHEVRON_WIDTH - ICON_SIZE - GAP * 2.
+            width
+                - ROW_INSET * 2.
+                - px(2.)
+                - ROW_PAD_LEFT
+                - INDENT * depth as f32
+                - px(4.)
+                - CHEVRON_WIDTH
+                - ICON_SIZE
+                - GAP * 2.
         } else {
             Pixels::MAX
         };
@@ -2181,9 +2243,17 @@ impl ProjectsPanel {
             dot: badges.dot.map(|dot| dot.color(theme)),
         };
         let words: SharedString = badges.words.into();
-        let pill = pill.when_some(badges.branch, |this, branch| {
+        let pill = pill
+            .when_some(badges.branch, |this, branch| {
                 // The measured width, plus a pixel against rounding.
-                this.child(badge().min_w_0().max_w(fit.branch - GAP + px(1.)).truncate().text_color(theme.muted_foreground).child(branch))
+                this.child(
+                    badge()
+                        .min_w_0()
+                        .max_w(fit.branch - GAP + px(1.))
+                        .truncate()
+                        .text_color(theme.muted_foreground)
+                        .child(branch),
+                )
             })
             .when(fit.counts && !counts.is_empty(), |this| {
                 this.child(
@@ -2192,8 +2262,12 @@ impl ProjectsPanel {
                         .flex_shrink_0()
                         .gap(GAP)
                         .text_size(BADGE_TEXT)
-                        .children(counts.iter().map(|(count, text)| div().text_color(count.color(theme)).child(text.clone())))
-                        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx)),
+                        .children(
+                            counts.iter().map(|(count, text)| div().text_color(count.color(theme)).child(text.clone())),
+                        )
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx)
+                        }),
                 )
             })
             .when_some(badges.operation, |this, op| this.child(badge().text_color(theme.danger).child(op.label())))
@@ -2228,7 +2302,9 @@ impl ProjectsPanel {
                 .items_center()
                 .when(last, |this| this.mr_1())
                 .child(shown)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                })
                 .test_support()
                 .into_any_element(),
         )
@@ -2285,7 +2361,9 @@ impl ProjectsPanel {
                     .text_color(theme.muted_foreground)
                     .child(div().flex_shrink_0().child("PROJECTS"))
                     // Focus mode, in words as well as by its button (spec 008 R4.1).
-                    .when(focus_on, |this| this.child(div().min_w_0().truncate().text_color(theme.primary).child("· FOCUS"))),
+                    .when(focus_on, |this| {
+                        this.child(div().min_w_0().truncate().text_color(theme.primary).child("· FOCUS"))
+                    }),
             )
             .child(
                 Button::new("explorer-new-project")
@@ -2427,11 +2505,7 @@ fn file_icon(name: &str, is_dir: bool, expanded: bool) -> Icon {
     if is_dir {
         return Icon::new(if expanded { IconName::FolderOpen } else { IconName::Folder });
     }
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     match ext.as_str() {
         "md" | "markdown" | "txt" | "rst" => Icon::new(IconName::FileText),
         "rs" | "java" | "kt" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "py" | "go" | "c" | "h" | "cpp" | "cs" | "rb"
@@ -2530,20 +2604,22 @@ impl Render for ProjectsPanel {
             .children(self.render_inbox_strip(cx))
             .child(self.render_header(cx))
             .when(self.rows.is_empty(), |this| this.child(self.render_empty(cx)))
-            .when(!self.rows.is_empty(), |this| this.child(
-                div()
-                    .id("explorer-rows")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .py_1()
-                    .child(
-                        uniform_list("explorer-list", rows, cx.processor(Self::render_rows))
-                            .size_full()
-                            .track_scroll(&self.scroll),
-                    )
-                    .vertical_scrollbar(&self.scroll),
-            ))
+            .when(!self.rows.is_empty(), |this| {
+                this.child(
+                    div()
+                        .id("explorer-rows")
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .py_1()
+                        .child(
+                            uniform_list("explorer-list", rows, cx.processor(Self::render_rows))
+                                .size_full()
+                                .track_scroll(&self.scroll),
+                        )
+                        .vertical_scrollbar(&self.scroll),
+                )
+            })
     }
 }
 

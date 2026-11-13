@@ -427,7 +427,13 @@ impl BrowserPanel {
     /// Where the workspace says the panel stands this frame (R3.7, R3.12):
     /// the native view shows only when [`Visibility::native`]. `owner_name`
     /// names the owning project while it is not shown.
-    pub fn present(&mut self, view: Visibility, owner_name: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn present(
+        &mut self,
+        view: Visibility,
+        owner_name: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = Visibility { has_page: self.url.is_some(), ..view };
         let native = view.native();
         if let Some(engine) = self.engine.as_mut()
@@ -585,7 +591,9 @@ impl BrowserPanel {
             PageEvent::Download(url) => self.notice = Some(Notice::Download(url)),
             PageEvent::NotLoaded { message, .. } => {
                 self.notice = Some(match self.notice.take() {
-                    Some(Notice::NotLoaded { message: first, more }) => Notice::NotLoaded { message: first, more: more + 1 },
+                    Some(Notice::NotLoaded { message: first, more }) => {
+                        Notice::NotLoaded { message: first, more: more + 1 }
+                    }
                     _ => Notice::NotLoaded { message, more: 0 },
                 });
             }
@@ -624,15 +632,33 @@ impl BrowserPanel {
             (Some(Notice::Invalid(err)), _) => row.child(line(err.clone(), theme.danger)),
             (Some(Notice::External(url)), _) => row
                 .child(line(format!("The page wants to open {url} in another application."), theme.foreground))
-                .child(button("browser-open-offered", "Open externally").on_click(cx.listener(|this, _, window, cx| this.open_offered(window, cx))))
-                .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
+                .child(
+                    button("browser-open-offered", "Open externally")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_offered(window, cx))),
+                )
+                .child(
+                    button("browser-dismiss", "Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx))),
+                ),
             (Some(Notice::Download(url)), _) => row
                 .child(line(format!("The preview does not save downloads: {url}"), theme.foreground))
-                .child(button("browser-open-offered", "Open externally").on_click(cx.listener(|this, _, window, cx| this.open_offered(window, cx))))
-                .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
+                .child(
+                    button("browser-open-offered", "Open externally")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_offered(window, cx))),
+                )
+                .child(
+                    button("browser-dismiss", "Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx))),
+                ),
             (Some(Notice::OpenedExternally(url)), _) => row
-                .child(line(format!("The page opened a new window: {url} opened in your browser."), theme.muted_foreground))
-                .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
+                .child(line(
+                    format!("The page opened a new window: {url} opened in your browser."),
+                    theme.muted_foreground,
+                ))
+                .child(
+                    button("browser-dismiss", "Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx))),
+                ),
             (Some(Notice::NotLoaded { message, more }), _) => row
                 .child(line(
                     match more {
@@ -641,16 +667,26 @@ impl BrowserPanel {
                     },
                     theme.warning,
                 ))
-                .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
-            (Some(Notice::Blocked(url)), _) => row
-                .child(line(format!("Not followed: {url}"), theme.muted_foreground))
-                .child(button("browser-dismiss", "Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)))),
-            (None, LoadState::Loading) => row.child(line(format!("Loading {}…", self.shown_url()), theme.muted_foreground)),
+                .child(
+                    button("browser-dismiss", "Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx))),
+                ),
+            (Some(Notice::Blocked(url)), _) => {
+                row.child(line(format!("Not followed: {url}"), theme.muted_foreground)).child(
+                    button("browser-dismiss", "Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx))),
+                )
+            }
+            (None, LoadState::Loading) => {
+                row.child(line(format!("Loading {}…", self.shown_url()), theme.muted_foreground))
+            }
             (None, LoadState::Failed(err)) => row
                 .child(line(
                     // The address bar has the path; the reason must fit.
                     match (self.media(), self.local_file()) {
-                        (Some(_), Some(file)) => format!("Cannot play {}: {err}", file.file_name().unwrap_or_default().to_string_lossy()),
+                        (Some(_), Some(file)) => {
+                            format!("Cannot play {}: {err}", file.file_name().unwrap_or_default().to_string_lossy())
+                        }
                         (None, Some(file)) if self.unserved.is_some() => {
                             format!("Could not load {}: {err}", file.file_name().unwrap_or_default().to_string_lossy())
                         }
@@ -659,7 +695,10 @@ impl BrowserPanel {
                     theme.danger,
                 ))
                 .child(button("browser-retry", "Retry").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
-                .child(button("browser-open-failed", "Open externally").on_click(cx.listener(|this, _, window, cx| this.open_externally(window, cx)))),
+                .child(
+                    button("browser-open-failed", "Open externally")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_externally(window, cx))),
+                ),
             (None, LoadState::Loaded | LoadState::Blank) => return None,
         };
         Some(element.into_any_element())
@@ -681,7 +720,10 @@ impl BrowserPanel {
             return None;
         }
         let theme = cx.theme();
-        let name = self.local_file().and_then(|file| file.file_name().map(|name| name.to_string_lossy().to_string())).unwrap_or_default();
+        let name = self
+            .local_file()
+            .and_then(|file| file.file_name().map(|name| name.to_string_lossy().to_string()))
+            .unwrap_or_default();
         let row = h_flex()
             .id("browser-saved-notice")
             .w_full()
@@ -691,7 +733,15 @@ impl BrowserPanel {
             .items_center()
             .border_b_1()
             .border_color(theme.border)
-            .child(div().flex_1().min_w_0().text_xs().text_color(theme.warning).truncate().child(format!("Previewing saved file: {name} has unsaved edits")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .truncate()
+                    .child(format!("Previewing saved file: {name} has unsaved edits")),
+            )
             .child(
                 Button::new("browser-saved-source")
                     .xsmall()
@@ -719,10 +769,17 @@ impl BrowserPanel {
         if !self.view.owner_shows && self.url.is_some() {
             let project = self.owner_name.clone().unwrap_or_else(|| "another project".into());
             let owner = self.owner;
-            let element = message(format!("Browser preview of {project}"), "Its page stays open while another project is current.")
-                .child(Button::new("browser-show-owner").small().outline().label(format!("Show {project}")).on_click(move |_, window, cx| {
-                    workspace::update_workspace(window, cx, |ws, _, cx| ws.set_current_project(owner, cx));
-                }));
+            let element = message(
+                format!("Browser preview of {project}"),
+                "Its page stays open while another project is current.",
+            )
+            .child(
+                Button::new("browser-show-owner").small().outline().label(format!("Show {project}")).on_click(
+                    move |_, window, cx| {
+                        workspace::update_workspace(window, cx, |ws, _, cx| ws.set_current_project(owner, cx));
+                    },
+                ),
+            );
             return Some(element.into_any_element());
         }
         if self.url.is_none() && self.unserved.is_none() {
@@ -733,18 +790,28 @@ impl BrowserPanel {
             return Some(element.into_any_element());
         }
         let err = self.engine_error.as_ref()?;
-        let element = message("No web engine".into(), err)
-            .child(Button::new("browser-open-no-engine").small().outline().label("Open in browser").on_click(cx.listener(|this, _, window, cx| this.open_externally(window, cx))));
+        let element = message("No web engine".into(), err).child(
+            Button::new("browser-open-no-engine")
+                .small()
+                .outline()
+                .label("Open in browser")
+                .on_click(cx.listener(|this, _, window, cx| this.open_externally(window, cx))),
+        );
         Some(element.into_any_element())
     }
 }
 
 /// The tab menu's own items: Open in browser, or for a local page Show
 /// source, Show changes (when it has Git changes) and Open in default app.
-fn menu_items(url: Option<String>) -> impl Fn(gpui_kit::component::menu::PopupMenu, &mut Window, &mut App) -> gpui_kit::component::menu::PopupMenu + 'static {
+fn menu_items(
+    url: Option<String>,
+) -> impl Fn(gpui_kit::component::menu::PopupMenu, &mut Window, &mut App) -> gpui_kit::component::menu::PopupMenu + 'static
+{
     move |menu, _, cx| match (url.as_deref().and_then(local::page_file), url.clone()) {
         // A player: the media file has no source.
-        (Some((_, file)), Some(url)) if local::player_file(&url).is_some() => menu.item(super::asset::open_externally_item(file)),
+        (Some((_, file)), Some(url)) if local::player_file(&url).is_some() => {
+            menu.item(super::asset::open_externally_item(file))
+        }
         (Some((_, file)), _) => {
             let (source, diff) = (file.clone(), file.clone());
             menu.item(PopupMenuItem::new("Show source").on_click(move |_, window, cx| {
@@ -851,7 +918,8 @@ impl BasePanel for BrowserPanel {
 
 impl Panel for BrowserPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tooltip: SharedString = self.url.as_deref().map(shown_address).unwrap_or_else(|| "Browser preview".into()).into();
+        let tooltip: SharedString =
+            self.url.as_deref().map(shown_address).unwrap_or_else(|| "Browser preview".into()).into();
         let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
@@ -888,9 +956,21 @@ impl Render for BrowserPanel {
             .items_center()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(icon_button("browser-back", IconName::ArrowLeft, "Back").disabled(!has_page).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
-            .child(icon_button("browser-forward", IconName::ArrowRight, "Forward").disabled(!has_page).on_click(cx.listener(|this, _, _, cx| this.forward(cx))))
-            .child(icon_button("browser-reload", IconName::RotateCw, "Reload").disabled(!has_url).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
+            .child(
+                icon_button("browser-back", IconName::ArrowLeft, "Back")
+                    .disabled(!has_page)
+                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+            )
+            .child(
+                icon_button("browser-forward", IconName::ArrowRight, "Forward")
+                    .disabled(!has_page)
+                    .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+            )
+            .child(
+                icon_button("browser-reload", IconName::RotateCw, "Reload")
+                    .disabled(!has_url)
+                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+            )
             .child(div().flex_1().min_w_0().child(Input::new(&self.address).small()))
             .when(local, |this| {
                 this.child(

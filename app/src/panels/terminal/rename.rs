@@ -36,15 +36,12 @@ pub fn open(session: Entity<TerminalSession>, window: &mut Window, cx: &mut App)
         let input = input.clone();
         dialog.title("Rename").w(px(360.)).content(move |content, _, cx| {
             content.child(
-                v_flex()
-                    .gap_2()
-                    .child(Input::new(&input))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Enter to save; leave empty for the automatic name."),
-                    ),
+                v_flex().gap_2().child(Input::new(&input)).child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Enter to save; leave empty for the automatic name."),
+                ),
             )
         })
     });

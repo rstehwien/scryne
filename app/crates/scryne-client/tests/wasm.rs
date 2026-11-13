@@ -9,7 +9,16 @@ fn protocol_and_client_build_for_wasm32() {
     let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm-check");
     let output = Command::new(env!("CARGO"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["build", "--locked", "--target", "wasm32-unknown-unknown", "-p", "scryne-protocol", "-p", "scryne-client"])
+        .args([
+            "build",
+            "--locked",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-p",
+            "scryne-protocol",
+            "-p",
+            "scryne-client",
+        ])
         .arg("--target-dir")
         .arg(&target_dir)
         .output()

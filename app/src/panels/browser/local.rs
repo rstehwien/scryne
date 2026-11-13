@@ -26,7 +26,23 @@ use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_enco
 use url::Url;
 
 /// What a path segment escapes in a page URL: the URL syntax characters.
-const SEGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'%').add(b'/').add(b'<').add(b'>').add(b'?').add(b'`').add(b'{').add(b'}').add(b'\\').add(b'^').add(b'|').add(b'[').add(b']');
+const SEGMENT: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}')
+    .add(b'\\')
+    .add(b'^')
+    .add(b'|')
+    .add(b'[')
+    .add(b']');
 
 /// The access roots handed out, with their tokens.
 static ROOTS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
@@ -67,9 +83,7 @@ pub(super) fn root_of(token: &str) -> Option<PathBuf> {
 pub fn page_url(file: &Path, root: &Path) -> Result<String, String> {
     let root = root.canonicalize().map_err(|err| format!("{}: {err}", root.display()))?;
     let file = file.canonicalize().map_err(|err| format!("{}: {err}", file.display()))?;
-    let relative = file
-        .strip_prefix(&root)
-        .map_err(|_| format!("{} is outside {}", file.display(), root.display()))?;
+    let relative = file.strip_prefix(&root).map_err(|_| format!("{} is outside {}", file.display(), root.display()))?;
     let origin = stream::origin().map_err(|err| format!("Cannot start the local page server: {err}"))?;
     let mut url = format!("{origin}/{}", token(&root));
     for part in relative.components() {
@@ -116,7 +130,10 @@ pub fn is_local(url: &str) -> bool {
 }
 
 fn ours(url: &Url) -> bool {
-    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some() && url.port() == stream::running_port()
+    url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port().is_some()
+        && url.port() == stream::running_port()
 }
 
 /// The root and the file a local URL names, without looking at the disk:
@@ -178,9 +195,15 @@ pub enum Denied {
     /// A web page asked for a local file, or one is shown.
     Foreign(String),
     /// The path, or what its symlinks lead to, leaves the root.
-    Outside { path: PathBuf, root: PathBuf },
+    Outside {
+        path: PathBuf,
+        root: PathBuf,
+    },
     Missing(PathBuf),
-    Unreadable { path: PathBuf, error: String },
+    Unreadable {
+        path: PathBuf,
+        error: String,
+    },
     /// A byte range outside the file.
     Range(PathBuf),
 }
@@ -199,7 +222,9 @@ impl Denied {
     pub fn message(&self) -> String {
         match self {
             Self::Unknown(url) => format!("{url} is not a file Scryne opened"),
-            Self::Foreign(url) => format!("A web page asked for the local file {url}; local files are only for local pages"),
+            Self::Foreign(url) => {
+                format!("A web page asked for the local file {url}; local files are only for local pages")
+            }
             Self::Outside { path, root } => {
                 format!("Not loaded: {} is outside the preview's folder {}", path.display(), root.display())
             }
@@ -264,7 +289,11 @@ pub enum Body {
     /// `len` bytes of `file` from `start`, copied from the disk a chunk at
     /// a time when sent (R4.2's bounded buffering). The file opened after
     /// the root check, so what is sent is what was checked.
-    File { file: File, start: u64, len: u64 },
+    File {
+        file: File,
+        start: u64,
+        len: u64,
+    },
 }
 
 /// A reply to one request.
@@ -296,14 +325,20 @@ pub fn serve(url: &str, range: Option<&str>, from: Option<&str>) -> Reply {
         Err(denied) => {
             let text = escape_html(&denied.message());
             // A player says why in its title, as it reports media errors.
-            let title = match asks_player(url) && route::media_kind(Path::new(url.split('?').next().unwrap_or_default())).is_some() {
+            let title = match asks_player(url)
+                && route::media_kind(Path::new(url.split('?').next().unwrap_or_default())).is_some()
+            {
                 true => escape_html(&player::not_served_title(&denied.message())),
                 false => "Not loaded".into(),
             };
-            let body = format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><p>{text}</p>\n").into_bytes();
+            let body =
+                format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><p>{text}</p>\n").into_bytes();
             Reply {
                 status: denied.status(),
-                headers: vec![("Content-Type", "text/html; charset=utf-8".into()), ("Cache-Control", "no-store".into())],
+                headers: vec![
+                    ("Content-Type", "text/html; charset=utf-8".into()),
+                    ("Cache-Control", "no-store".into()),
+                ],
                 body: Body::Bytes(body),
                 denied: Some(denied),
             }
@@ -403,7 +438,10 @@ pub(super) fn content_type(path: &Path, head: &[u8]) -> String {
         "html" | "htm" => {
             let sample = String::from_utf8_lossy(&head[..head.len().min(1024)]).to_ascii_lowercase();
             // `<meta charset=…>` or `<meta http-equiv=… content="…; charset=…">`.
-            let declared = sample.split("<meta").skip(1).any(|tag| tag.split('>').next().is_some_and(|tag| tag.contains("charset")));
+            let declared = sample
+                .split("<meta")
+                .skip(1)
+                .any(|tag| tag.split('>').next().is_some_and(|tag| tag.contains("charset")));
             return if declared { "text/html".into() } else { "text/html; charset=utf-8".into() };
         }
         "css" => "text/css; charset=utf-8",
@@ -451,7 +489,10 @@ fn escape_html(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Body, Denied, Reply, access_root, byte_range, content_type, gate_allows, is_local, page_file, page_url, player_file, root_relative, serve, showing, view_url};
+    use super::{
+        Body, Denied, Reply, access_root, byte_range, content_type, gate_allows, is_local, page_file, page_url,
+        player_file, root_relative, serve, showing, view_url,
+    };
     use crate::panels::route::Media;
     use std::path::{Path, PathBuf};
 
@@ -508,7 +549,11 @@ mod tests {
             std::fs::create_dir_all(site.join(dir)).unwrap();
         }
         std::fs::create_dir_all(base.join("outside")).unwrap();
-        std::fs::write(site.join("index.html"), "<!doctype html><title>t</title><link rel=stylesheet href=css/style.css>").unwrap();
+        std::fs::write(
+            site.join("index.html"),
+            "<!doctype html><title>t</title><link rel=stylesheet href=css/style.css>",
+        )
+        .unwrap();
         std::fs::write(site.join("css/style.css"), "body{color:red}").unwrap();
         std::fs::write(site.join("js/app.js"), "export const ok = 1;").unwrap();
         std::fs::write(site.join("img/dot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
@@ -542,7 +587,10 @@ mod tests {
         assert!(!is_local("https://example.com/") && !is_local("file:///etc") && !is_local("scryne"));
         // Another port of 127.0.0.1 is a web page (a development server).
         let port = super::stream::running_port().unwrap();
-        assert!(!is_local(&format!("http://127.0.0.1:{}/x", port.wrapping_add(1))) && !is_local(&format!("http://localhost:{port}/x")));
+        assert!(
+            !is_local(&format!("http://127.0.0.1:{}/x", port.wrapping_add(1)))
+                && !is_local(&format!("http://localhost:{port}/x"))
+        );
         assert!(!is_local(&format!("https://127.0.0.1:{port}/x")));
         // The same root keeps its token; another root gets another.
         let again = page_url(&site.join("css/style.css"), &project).unwrap();
@@ -600,7 +648,10 @@ mod tests {
             "site/..%5c..%5coutside%5csecret.txt",
         ] {
             let reply = serve(&format!("{origin}/{token}/{path}"), None, None);
-            assert!(!String::from_utf8_lossy(&bytes(&reply)).contains("secret") || reply.status != 200, "{path} leaked");
+            assert!(
+                !String::from_utf8_lossy(&bytes(&reply)).contains("secret") || reply.status != 200,
+                "{path} leaked"
+            );
             assert_ne!(reply.status, 200, "{path}");
             assert!(reply.denied.is_some(), "{path}");
         }
@@ -680,8 +731,17 @@ mod tests {
         std::fs::remove_file(&clip).unwrap();
         let gone = serve(&url, None, None);
         // The refusal page reports it as a player would: in its title.
-        let title = String::from_utf8_lossy(&bytes(&gone)).split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or_default().to_string();
-        assert_eq!(crate::panels::browser::player::error_message(&title), Some(format!("Missing: {}", clip.display())), "{title}");
+        let title = String::from_utf8_lossy(&bytes(&gone))
+            .split("<title>")
+            .nth(1)
+            .and_then(|t| t.split("</title>").next())
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(
+            crate::panels::browser::player::error_message(&title),
+            Some(format!("Missing: {}", clip.display())),
+            "{title}"
+        );
         assert_eq!((gone.status, gone.denied), (404, Some(Denied::Missing(clip))));
     }
 
@@ -706,8 +766,14 @@ mod tests {
     fn only_a_meta_tag_declares_an_html_pages_charset() {
         let html = Path::new("page.html");
         assert_eq!(content_type(html, b"<meta charset=\"iso-8859-1\"><p>x"), "text/html");
-        assert_eq!(content_type(html, b"<META http-equiv=Content-Type content=\"text/html; charset=iso-8859-1\">"), "text/html");
-        assert_eq!(content_type(html, b"<meta name=viewport content=width=device-width><p>x"), "text/html; charset=utf-8");
+        assert_eq!(
+            content_type(html, b"<META http-equiv=Content-Type content=\"text/html; charset=iso-8859-1\">"),
+            "text/html"
+        );
+        assert_eq!(
+            content_type(html, b"<meta name=viewport content=width=device-width><p>x"),
+            "text/html; charset=utf-8"
+        );
         // The word elsewhere: a script, a comment, the text.
         assert_eq!(content_type(html, b"<script>var charset = 'x';</script><p>charset"), "text/html; charset=utf-8");
     }

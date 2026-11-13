@@ -7,7 +7,11 @@
 //! real sleeps, and keeps the simulated clock level with real time: the app
 //! measures some waits with `Instant::now()` and sleeps on timers.
 
-use std::{path::Path, sync::Arc, time::{Duration, Instant}};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::component::Root;
 use gpui_kit::*;

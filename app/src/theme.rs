@@ -93,10 +93,7 @@ fn set_themes(light: Rc<ThemeConfig>, dark: Rc<ThemeConfig>, cx: &mut App) {
 }
 
 fn first_installed(preferred: &[&str], installed: &[String]) -> Option<SharedString> {
-    preferred
-        .iter()
-        .find(|name| installed.iter().any(|font| font == *name))
-        .map(|name| SharedString::from(*name))
+    preferred.iter().find(|name| installed.iter().any(|font| font == *name)).map(|name| SharedString::from(*name))
 }
 
 /// Switch between Scryne Dark and Scryne Light.

@@ -5,10 +5,15 @@
 
 use std::path::Path;
 
-use gpui_kit::component::{ActiveTheme as _, Theme, WindowExt as _, dock::DockPlacement, notification::NotificationSettings};
+use gpui_kit::component::{
+    ActiveTheme as _, Theme, WindowExt as _, dock::DockPlacement, notification::NotificationSettings,
+};
 use gpui_kit::*;
 
-use super::{MoveTarget, PanelEntity, PanelInfo, Workspace, projects::{ProjectId, Projects}};
+use super::{
+    MoveTarget, PanelEntity, PanelInfo, Workspace,
+    projects::{ProjectId, Projects},
+};
 use crate::panels::{
     BROWSER_KEY, BrowserPanel, FilePanel,
     browser::{
@@ -33,7 +38,12 @@ impl Workspace {
     /// Open the web address `typed` (R3.2) in the Browser Preview, replacing
     /// its page, for the current project, and focus the page. The browser
     /// opens in the right dock when it is not open yet.
-    pub fn open_url(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<Entity<BrowserPanel>, String> {
+    pub fn open_url(
+        &mut self,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<BrowserPanel>, String> {
         let url = policy::normalize_url(typed)?;
         // The current project, while it still exists; else the one a new
         // session would join.
@@ -50,7 +60,12 @@ impl Workspace {
     /// audio file in its player (R4.1), for the project holding it, and
     /// focus the page. A page already showing that file is only focused,
     /// not reloaded (R2.1).
-    pub fn preview_local(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<Entity<BrowserPanel>, String> {
+    pub fn preview_local(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<BrowserPanel>, String> {
         let path = self.absolute(path, cx);
         if !path.is_file() {
             return Err(format!("{} is not a file.", path.display()));
@@ -63,7 +78,9 @@ impl Workspace {
         }
         // The root comes from the owning project's folders only (R3.4).
         let owner = self.page_owner(&path, window, cx);
-        let folders = owner.and_then(|id| self.projects.read(cx).get(id).map(|project| project.items.clone())).unwrap_or_default();
+        let folders = owner
+            .and_then(|id| self.projects.read(cx).get(id).map(|project| project.items.clone()))
+            .unwrap_or_default();
         let root = local::access_root(&path, &folders);
         let url = local::view_url(&path, &root)?;
         let browser = self.show_browser(window, cx);
@@ -73,7 +90,12 @@ impl Workspace {
     }
 
     /// [`Self::preview_local`], saying why it could not.
-    pub fn open_page_or_say(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Option<PanelEntity> {
+    pub fn open_page_or_say(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PanelEntity> {
         match self.preview_local(path, window, cx) {
             Ok(browser) => Some(PanelEntity::Browser(browser)),
             Err(err) => {
@@ -88,7 +110,9 @@ impl Workspace {
     fn page_owner(&self, path: &Path, window: &Window, cx: &App) -> Option<ProjectId> {
         let projects = self.projects.read(cx);
         let current = self.focus.current.filter(|id| projects.get(*id).is_some());
-        let holds = |id: &ProjectId| projects.get(*id).is_some_and(|project| project.items.iter().any(|item| path.starts_with(item)));
+        let holds = |id: &ProjectId| {
+            projects.get(*id).is_some_and(|project| project.items.iter().any(|item| path.starts_with(item)))
+        };
         current
             .filter(holds)
             .or_else(|| projects.first_holding(path))
@@ -99,7 +123,12 @@ impl Workspace {
     /// The editable source of `path` (an HTML page's Source, R2.1) in the
     /// center: the file panel already showing it, or a new one. One
     /// document either way.
-    pub fn open_source(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<FilePanel>> {
+    pub fn open_source(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<FilePanel>> {
         let path = self.absolute(path, cx);
         let open = self.panels(cx).into_iter().find_map(|info| match &info.entity {
             PanelEntity::File(panel) if *panel.read(cx).path() == path => Some((info.key.clone(), panel.clone())),

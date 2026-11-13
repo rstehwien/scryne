@@ -139,7 +139,9 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
     t.app(|window, cx| e.update(cx, |e, cx| e.reveal(&tp, window, cx)));
     let e2 = e.clone();
     let tp = target.clone();
-    let got = t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&e2, |e, _| e.selected_path() == Some(tp.as_path())));
+    let got = t.wait_until(Duration::from_secs(5), move |t| {
+        t.h.cx.read_entity(&e2, |e, _| e.selected_path() == Some(tp.as_path()))
+    });
     let reveal_ms = ms(start.elapsed());
     let listed = read(t, &e, |e| e.listing_count()) - before;
     let shot = t.shot("tree-revealed");
@@ -264,7 +266,9 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
 fn wait_path(t: &mut Trial, e: &Entity<ProjectsPanel>, p: &Path, present: bool) -> Option<Duration> {
     let p: PathBuf = p.to_path_buf();
     let e = e.clone();
-    t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&e, |e, _| e.visible_paths().contains(&p) == present))
+    t.wait_until(Duration::from_secs(5), move |t| {
+        t.h.cx.read_entity(&e, |e, _| e.visible_paths().contains(&p) == present)
+    })
 }
 
 fn frame_ms(t: &mut Trial) -> f64 {

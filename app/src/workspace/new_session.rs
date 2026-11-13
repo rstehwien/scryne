@@ -33,14 +33,20 @@ pub struct Target {
 /// `first` project. The row's folder (a file's folder) or the session's
 /// start directory comes first; else, or when it is gone, the project's
 /// first folder (a file item's folder) that exists; else `home`.
-pub fn target(origin: Origin, first: Option<ProjectId>, items: impl Fn(ProjectId) -> Vec<PathBuf>, home: &Path) -> Target {
+pub fn target(
+    origin: Origin,
+    first: Option<ProjectId>,
+    items: impl Fn(ProjectId) -> Vec<PathBuf>,
+    home: &Path,
+) -> Target {
     let (project, offered) = match origin {
         Origin { from_panel: true, row: Some(row), .. } => (Some(row.0), row.1),
         Origin { session: Some(session), .. } => (Some(session.0), session.1),
         Origin { row: Some(row), .. } => (Some(row.0), row.1),
         _ => (first, None),
     };
-    let folder = |path: &Path| if path.is_file() { path.parent().map(Path::to_path_buf) } else { Some(path.to_path_buf()) };
+    let folder =
+        |path: &Path| if path.is_file() { path.parent().map(Path::to_path_buf) } else { Some(path.to_path_buf()) };
     let offered = offered.and_then(folder).filter(|dir| dir.is_dir());
     let first_folder = || project.map(&items)?.iter().filter_map(|item| folder(item)).find(|dir| dir.is_dir());
     let dir = offered.or_else(first_folder).unwrap_or_else(|| home.to_path_buf());
@@ -95,22 +101,40 @@ mod tests {
         let session = Some((1, Some(a_dir.as_path())));
 
         // A row decides with the panel focused (or from its menu).
-        assert_eq!(target(Origin { from_panel: true, row, session }, Some(1)), Target { project: Some(2), dir: b_sub.clone() });
+        assert_eq!(
+            target(Origin { from_panel: true, row, session }, Some(1)),
+            Target { project: Some(2), dir: b_sub.clone() }
+        );
         // Else the focused session, with its start directory.
-        assert_eq!(target(Origin { from_panel: false, row, session }, Some(1)), Target { project: Some(1), dir: a_dir.clone() });
+        assert_eq!(
+            target(Origin { from_panel: false, row, session }, Some(1)),
+            Target { project: Some(1), dir: a_dir.clone() }
+        );
         // Else the selected row; a selected file offers its folder.
         let file_row = Some((2, Some(b_file.as_path())));
-        assert_eq!(target(Origin { row: file_row, ..Origin::default() }, Some(1)), Target { project: Some(2), dir: b_dir.clone() });
+        assert_eq!(
+            target(Origin { row: file_row, ..Origin::default() }, Some(1)),
+            Target { project: Some(2), dir: b_dir.clone() }
+        );
         // A project or session row offers its project's first folder (a
         // file item's folder).
-        assert_eq!(target(Origin { row: Some((2, None)), ..Origin::default() }, Some(1)), Target { project: Some(2), dir: b_dir.clone() });
+        assert_eq!(
+            target(Origin { row: Some((2, None)), ..Origin::default() }, Some(1)),
+            Target { project: Some(2), dir: b_dir.clone() }
+        );
         // A gone directory falls back the same way, skipping gone items.
         let gone_session = Some((1, Some(gone.as_path())));
-        assert_eq!(target(Origin { session: gone_session, ..Origin::default() }, Some(2)), Target { project: Some(1), dir: a_dir.clone() });
+        assert_eq!(
+            target(Origin { session: gone_session, ..Origin::default() }, Some(2)),
+            Target { project: Some(1), dir: a_dir.clone() }
+        );
         // Else the first project; with none, a new one, from home.
         assert_eq!(target(Origin::default(), Some(1)), Target { project: Some(1), dir: a_dir.clone() });
         assert_eq!(target(Origin::default(), None), Target { project: None, dir: home.clone() });
-        assert_eq!(target(Origin { row: Some((3, None)), ..Origin::default() }, Some(1)), Target { project: Some(3), dir: home.clone() });
+        assert_eq!(
+            target(Origin { row: Some((3, None)), ..Origin::default() }, Some(1)),
+            Target { project: Some(3), dir: home.clone() }
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

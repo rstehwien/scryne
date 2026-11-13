@@ -90,7 +90,8 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     t.key("escape")?;
     t.settle(300);
     let cancelled = !t.read(|ws, _| ws.is_quit_prompt_open()) && !t.app(|window, cx| window.has_active_dialog(cx));
-    let agents: Vec<String> = prompt.as_ref().map(|p| p.agents.iter().map(|a| a.to_string()).collect()).unwrap_or_default();
+    let agents: Vec<String> =
+        prompt.as_ref().map(|p| p.agents.iter().map(|a| a.to_string()).collect()).unwrap_or_default();
     let listed = started.iter().all(|s| agents.contains(&s.label));
     t.check_shot(
         "sessions.quit-prompt",
@@ -166,8 +167,11 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     );
     let expect = |button: Button, line: &str| Some((button, Some(line.to_string())));
     let fresh_line = format!("echo FRESH {}", fresh_id.clone().unwrap_or_default());
-    let fresh_ok = banners[2] == expect(Button::Restart, &fresh_line) && fresh_id.is_some() && fresh_id != started[2].agent_session;
-    let shown: Vec<_> = banners.iter().map(|b| b.as_ref().map(|(button, line)| json!([button.label(), line]))).collect();
+    let fresh_ok = banners[2] == expect(Button::Restart, &fresh_line)
+        && fresh_id.is_some()
+        && fresh_id != started[2].agent_session;
+    let shown: Vec<_> =
+        banners.iter().map(|b| b.as_ref().map(|(button, line)| json!([button.label(), line]))).collect();
     t.check(
         "restore.resume-banners",
         AREA,
@@ -189,10 +193,31 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     if let Some(button) = &button {
         let position = center(button.bounds());
         h.update(w, |window, cx| {
-            let click = |count| MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: count, first_mouse: false };
-            window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
+            let click = |count| MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: count,
+                first_mouse: false,
+            };
+            window.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                }),
+                cx,
+            );
             window.dispatch_event(PlatformInput::MouseDown(click(1)), cx);
-            window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 }), cx);
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
         })?;
     }
     for _ in 0..20 {
@@ -201,7 +226,8 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
             break;
         }
     }
-    let pressed = button.is_some() && banner(&mut h, 1).is_none() && lines(&mut h, 1).contains(&"RESUMED-ASK".to_string());
+    let pressed =
+        button.is_some() && banner(&mut h, 1).is_none() && lines(&mut h, 1).contains(&"RESUMED-ASK".to_string());
     if restored[2].is_some() {
         h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.focus_key(&started[2].key, window, cx)))?;
         h.settle(w, Duration::from_millis(100));

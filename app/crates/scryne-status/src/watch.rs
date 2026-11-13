@@ -345,10 +345,7 @@ mod tests {
         ];
         let mut p = Probe::with(&rules);
         p.feed(b"Password:\r\nWelcome back\r\nBye now\r\n");
-        assert_eq!(
-            p.hits(),
-            [WatchHit::Match { rule: 1 }, WatchHit::Until { rule: 1 }, WatchHit::Until { rule: 2 }]
-        );
+        assert_eq!(p.hits(), [WatchHit::Match { rule: 1 }, WatchHit::Until { rule: 1 }, WatchHit::Until { rule: 2 }]);
         // A rule with `until` and no pattern match still ends on its line.
         p.feed(b"Welcome\n");
         assert_eq!(p.hits(), [WatchHit::Until { rule: 1 }]);

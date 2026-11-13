@@ -1,10 +1,14 @@
 //! MARKDOWN/FILES: byte-exact saves, Preview of unsaved edits, Diff mode,
 //! open time of the long document.
 
-use std::{path::Path, process::Command, time::{Duration, Instant}};
+use std::{
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::*;
 use anyhow::Context as _;
+use gpui_kit::*;
 use scryne::{
     documents::Documents,
     panels::{
@@ -106,7 +110,13 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
         t.check("files.crlf-edited", AREA, "CRLF round trip", Some(false), json!({"error": format!("{e:#}")}));
     }
     if let Err(e) = round_trip(t, "docs/no-trailing-newline.md", "no-final-newline") {
-        t.check("files.no-final-newline-edited", AREA, "No-final-newline round trip", Some(false), json!({"error": format!("{e:#}")}));
+        t.check(
+            "files.no-final-newline-edited",
+            AREA,
+            "No-final-newline round trip",
+            Some(false),
+            json!({"error": format!("{e:#}")}),
+        );
     }
 
     // --- Diff mode on the modified README of the Git repo.
@@ -117,7 +127,8 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
     t.focus_key(&key);
     set_mode(t, &panel, FileMode::Diff);
     let p2 = panel.clone();
-    let diff_ms = t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| p.diff_stats().is_some()));
+    let diff_ms =
+        t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| p.diff_stats().is_some()));
     t.settle(100);
     let mode = t.h.cx.read_entity(&panel, |p, _| p.mode());
     let stats = t.h.cx.read_entity(&panel, |p, _| p.diff_stats());
@@ -165,10 +176,22 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
     );
 
     if let Err(e) = deleted_then_saved(t) {
-        t.check("files.deleted-clean-save", AREA, "Deleted clean file, then save", Some(false), json!({"error": format!("{e:#}")}));
+        t.check(
+            "files.deleted-clean-save",
+            AREA,
+            "Deleted clean file, then save",
+            Some(false),
+            json!({"error": format!("{e:#}")}),
+        );
     }
     if let Err(e) = unseen_change_then_saved(t) {
-        t.check("files.save-unseen-change", AREA, "External write, then save", Some(false), json!({"error": format!("{e:#}")}));
+        t.check(
+            "files.save-unseen-change",
+            AREA,
+            "External write, then save",
+            Some(false),
+            json!({"error": format!("{e:#}")}),
+        );
     }
     if let Err(e) = image(t) {
         t.check("files.image", AREA, "An image opens in an image tab", Some(false), json!({"error": format!("{e:#}")}));
@@ -302,7 +325,8 @@ fn routing(t: &mut Trial) -> anyhow::Result<()> {
     t.focus_key(&agent);
     t.with_ws(|ws, window, cx| ws.open_any_file(&missing, window, cx));
     t.settle(100);
-    let missing_reason = asset_panel(t, &missing).map(|p| t.h.cx.read_entity(&p, |p, _| (p.reason().clone(), p.can_retry())));
+    let missing_reason =
+        asset_panel(t, &missing).map(|p| t.h.cx.read_entity(&p, |p, _| (p.reason().clone(), p.can_retry())));
     let missing_key = format!("file:{}", missing.display());
     let group = t.panel(&missing_key).map(|i| i.group);
     // Still missing: the panel says so and stays.
@@ -323,7 +347,11 @@ fn routing(t: &mut Trial) -> anyhow::Result<()> {
 
     let mut unreadable_reason = None;
     let mut unlocked_editor = false;
-    let root = Command::new("id").arg("-u").output().map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0").unwrap_or(false);
+    let root = Command::new("id")
+        .arg("-u")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        .unwrap_or(false);
     if !root {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
@@ -336,9 +364,11 @@ fn routing(t: &mut Trial) -> anyhow::Result<()> {
             t.app(|window, cx| panel.update(cx, |p, cx| p.retry(window, cx)));
             t.settle(200);
         }
-        unlocked_editor = matches!(t.panel(&format!("file:{}", locked.display())).map(|i| i.entity), Some(PanelEntity::File(_)));
+        unlocked_editor =
+            matches!(t.panel(&format!("file:{}", locked.display())).map(|i| i.entity), Some(PanelEntity::File(_)));
     }
-    let unreadable_ok = matches!(unreadable_reason, Some(AssetReason::Unreadable(ref err)) if err.contains("ermission"));
+    let unreadable_ok =
+        matches!(unreadable_reason, Some(AssetReason::Unreadable(ref err)) if err.contains("ermission"));
     t.check(
         "files.route-missing-retry",
         AREA,
@@ -360,14 +390,17 @@ fn routing(t: &mut Trial) -> anyhow::Result<()> {
     let Some(panel) = asset_panel(t, &blend) else { anyhow::bail!("the .blend tab is gone") };
     t.app(|window, cx| panel.update(cx, |p, cx| p.open_externally(window, cx)));
     let p2 = panel.clone();
-    let opened_ms = t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| *p.launch() == Launch::Opened));
+    let opened_ms =
+        t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| *p.launch() == Launch::Opened));
     let args = std::fs::read_to_string(&log).unwrap_or_default();
     let literal = args == format!("1\n{}\n", blend.display());
     let no_injection = !dir.join("pwned").exists() && !Path::new("pwned").exists();
     t.app(|_, cx| scryne::external::set_opener(bad.clone(), cx));
     t.app(|window, cx| panel.update(cx, |p, cx| p.open_externally(window, cx)));
     let p2 = panel.clone();
-    t.wait_until(Duration::from_secs(5), move |t| t.h.cx.read_entity(&p2, |p, _| matches!(p.launch(), Launch::Failed(_))));
+    t.wait_until(Duration::from_secs(5), move |t| {
+        t.h.cx.read_entity(&p2, |p, _| matches!(p.launch(), Launch::Failed(_)))
+    });
     let failure = t.h.cx.read_entity(&panel, |p, _| p.launch().clone());
     let reported = matches!(&failure, Launch::Failed(err) if err.contains("no application is registered"));
     let shot = t.shot("files-open-externally-failed");
@@ -586,7 +619,8 @@ fn unseen_change_then_saved(t: &mut Trial) -> anyhow::Result<()> {
     t.settle(50);
     let on_disk = std::fs::read(&path)?;
     let doc = t.h.cx.read_entity(&panel, |p, _| p.document().cloned().expect("a document"));
-    let (conflict, dirty) = t.h.cx.read_entity(&doc, |d, _| (d.conflict().and_then(|c| c.disk_text.clone()), d.is_dirty()));
+    let (conflict, dirty) =
+        t.h.cx.read_entity(&doc, |d, _| (d.conflict().and_then(|c| c.disk_text.clone()), d.is_dirty()));
     let shot = t.shot("files-unseen-change-conflict");
     t.check_shot(
         "files.save-unseen-change",

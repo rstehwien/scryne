@@ -13,7 +13,10 @@ use scryne::{
     actions::NewTerminal,
     config::{Config, Profile},
     headless::Headless,
-    panels::{PanelKind, ProjectsPanel, projects::{CopyPath, model::RowKey}},
+    panels::{
+        PanelKind, ProjectsPanel,
+        projects::{CopyPath, model::RowKey},
+    },
     picker::PickerTarget,
     sessions::{Sessions, TerminalSession, identity, launch::SessionProfile},
     workspace::{
@@ -232,7 +235,8 @@ fn new_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let first_ok = first.len() == 1 && first[0].1.as_deref() == Some(home.as_path());
 
     // New terminal from the project's row.
-    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let ekey =
+        t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
     t.focus_key(&ekey);
     t.app(|_, cx| e.update(cx, |e, cx| e.select_project(id, cx)));
     // From the panel's focus, after its update, as the row's menu does.
@@ -317,7 +321,8 @@ fn session_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let named = |t: &mut Trial| t.app(|_, cx| picker.read(cx).new_session_project().map(str::to_string));
 
     // B's folder selected, the panel focused: Ctrl+Shift+N.
-    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let ekey =
+        t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
     let (sub, item) = (b_sub.clone(), b_dir.clone());
     t.app(|_, cx| e.update(cx, |e, cx| e.reveal_in_item(b, &item, &sub, cx)));
     t.settle(300);
@@ -337,7 +342,13 @@ fn session_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let tooltip = match &started {
         Some((_, _, key)) => {
             let session = t.terminal_session(key)?;
-            t.app(|_, cx| identity::tooltip(&session.read(cx).spec, Projects::name(session.read(cx).spec.project, cx).as_deref(), None))
+            t.app(|_, cx| {
+                identity::tooltip(
+                    &session.read(cx).spec,
+                    Projects::name(session.read(cx).spec.project, cx).as_deref(),
+                    None,
+                )
+            })
         }
         None => String::new(),
     };
@@ -480,13 +491,15 @@ fn single_folder(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
         std::fs::create_dir_all(&dir)?;
         Ok(dir.canonicalize()?)
     };
-    let (one, m1, m2, mixed, other, vanishing) = (dir("one")?, dir("multi-1")?, dir("multi-2")?, dir("mixed")?, dir("elsewhere")?, dir("vanishing")?);
+    let (one, m1, m2, mixed, other, vanishing) =
+        (dir("one")?, dir("multi-1")?, dir("multi-2")?, dir("mixed")?, dir("elsewhere")?, dir("vanishing")?);
     let file = base.join("only-file.md");
     std::fs::write(&file, "")?;
     let gone = base.join("never-there");
     let e = explorer(t)?;
     let picker = t.read(|ws, _| ws.picker().clone());
-    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let ekey =
+        t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
     let projects = [
         ("one", vec![one.clone()]),
         ("multi", vec![m1.clone(), m2]),
@@ -498,7 +511,11 @@ fn single_folder(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let ids: Vec<ProjectId> = projects.iter().map(|(name, items)| create(t, name, items.clone())).collect();
     // New session from a project's row, then `label` chosen: the step it
     // left the picker at (`None`: it closed), and the sessions started.
-    let choose = |t: &mut Trial, ix: usize, label: &str, before: &dyn Fn(&mut Trial)| -> anyhow::Result<(Step, Vec<SessionRow>)> {
+    let choose = |t: &mut Trial,
+                  ix: usize,
+                  label: &str,
+                  before: &dyn Fn(&mut Trial)|
+     -> anyhow::Result<(Step, Vec<SessionRow>)> {
         let id = ids[ix];
         if t.app(|_, cx| picker.read(cx).is_open()) {
             t.key("escape")?;
@@ -615,11 +632,18 @@ fn exists(t: &mut Trial, id: ProjectId) -> bool {
 }
 
 /// A shell in `project`; an agent's profile when `agent`.
-fn shell_in(t: &mut Trial, title: &str, dir: &Path, project: ProjectId, agent: bool) -> anyhow::Result<(String, Entity<TerminalSession>)> {
+fn shell_in(
+    t: &mut Trial,
+    title: &str,
+    dir: &Path,
+    project: ProjectId,
+    agent: bool,
+) -> anyhow::Result<(String, Entity<TerminalSession>)> {
     let mut spec = bash_norc(title, dir, Some("$ "), &[]);
     spec.project = Some(project);
     if agent {
-        spec.profile = Some(SessionProfile { name: "agent".into(), profile: Profile { agent: true, ..Profile::default() } });
+        spec.profile =
+            Some(SessionProfile { name: "agent".into(), profile: Profile { agent: true, ..Profile::default() } });
     }
     let (key, _) = t.new_terminal(spec, DockPlacement::Bottom)?;
     t.settle(200);
@@ -678,7 +702,9 @@ fn shared_tree(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
         let e2 = e.clone();
         let target = cargo.clone();
         t.wait_until(Duration::from_secs(5), move |t| {
-            t.h.cx.read_entity(&e2, |e, _| e.selected().is_some_and(|(p, path)| p == project && path == target) && !e.is_loading())
+            t.h.cx.read_entity(&e2, |e, _| {
+                e.selected().is_some_and(|(p, path)| p == project && path == target) && !e.is_loading()
+            })
         });
     }
     let before = t.app(|_, cx| e.read(cx).rows_showing(&cargo));
@@ -723,7 +749,9 @@ fn session_rows(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let (tunnel_id, agent_id) = (session_id(t, &tunnel), session_id(t, &agent));
     let rows = |t: &mut Trial| -> Vec<u64> {
         let e = e.clone();
-        t.app(move |_, cx| e.read(cx).session_rows().into_iter().filter(|(p, _)| *p == tunnels).map(|(_, s)| s).collect())
+        t.app(move |_, cx| {
+            e.read(cx).session_rows().into_iter().filter(|(p, _)| *p == tunnels).map(|(_, s)| s).collect()
+        })
     };
     let listed = rows(t);
     let agents_first = listed == [agent_id, tunnel_id];
@@ -827,7 +855,8 @@ fn file_item(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     std::fs::write(&file, "# Item\n")?;
     let e = explorer(t)?;
     let p = create(t, "file-item", vec![file.clone()]);
-    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let ekey =
+        t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
     t.focus_key(&ekey);
     let f = file.clone();
     let selected = t.app(|_, cx| e.update(cx, |e, cx| e.select_path(&f, cx)));
@@ -919,7 +948,8 @@ fn reveal(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     t.with_ws(|ws, window, cx| ws.reveal_path(&tp, window, cx));
     let in_b = wait(t, b).is_some();
     let after_b = selected(t);
-    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let ekey =
+        t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
     t.focus_key(&ekey);
     let tp = target.clone();
     t.with_ws(|ws, window, cx| ws.reveal_path(&tp, window, cx));
@@ -929,7 +959,8 @@ fn reveal(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     t.with_ws(|ws, window, cx| ws.reveal_path(&outside, window, cx));
     t.settle(100);
     let unchanged = selected(t) == after_a;
-    let place_of = |sel: &Option<(ProjectId, std::path::PathBuf)>| sel.as_ref().map(|(p, path)| (*p, path.display().to_string()));
+    let place_of =
+        |sel: &Option<(ProjectId, std::path::PathBuf)>| sel.as_ref().map(|(p, path)| (*p, path.display().to_string()));
     t.check(
         "projects.reveal",
         AREA,
@@ -964,7 +995,8 @@ fn copy_path(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
         })
     };
     let file = paths_of(t, &target);
-    let ekey = t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
+    let ekey =
+        t.panels().into_iter().find(|i| i.kind == PanelKind::Explorer).map(|i| i.key.to_string()).unwrap_or_default();
     t.focus_key(&ekey);
     let focus = t.app(|_, cx| e.read(cx).focus_handle(cx));
     let mut copied = Vec::new();
@@ -1000,7 +1032,9 @@ fn migrate(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let mut first = App2::open(&base.join("first-workspace.json"), &layout)?;
     let ws = first.ws.clone();
     first.h.update(first.w, |window, cx| {
-        ws.update(cx, |ws, cx| ws.new_terminal(bash_norc("second", &alpha, None, &[]), DockPlacement::Bottom, window, cx))
+        ws.update(cx, |ws, cx| {
+            ws.new_terminal(bash_norc("second", &alpha, None, &[]), DockPlacement::Bottom, window, cx)
+        })
     })?;
     first.h.settle(first.w, Duration::from_millis(300));
     let json = first.h.update(first.w, |_, cx| ws.read(cx).layout_json(cx))?;
@@ -1185,7 +1219,8 @@ fn cli_path(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
         t.app(move |_, cx| e.read(cx).selected().is_some_and(|(_, path)| path == x))
     });
     let made = t.app(|_, cx| projects.read(cx).get(got_x).map(|p| (p.name.clone(), p.items.clone())));
-    let made_ok = made.as_ref().is_some_and(|(name, items)| name == "x" && *items == [x.clone()]) && count(t) == before + 1;
+    let made_ok =
+        made.as_ref().is_some_and(|(name, items)| name == "x" && *items == [x.clone()]) && count(t) == before + 1;
     let shot = t.shot("projects-cli-path");
     t.check_shot(
         "projects.cli-path",
@@ -1216,9 +1251,12 @@ fn window_size(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let folders = base.join("window-workspace.json");
     let layout = base.join("window-layout.json");
     _ = std::fs::remove_file(&layout);
-    std::fs::write(&folders, serde_json::to_string_pretty(&json!({"version": 2, "next_id": 2, "projects": [
-        {"id": 1, "name": "src", "items": [base.join("src")]},
-    ]}))?)?;
+    std::fs::write(
+        &folders,
+        serde_json::to_string_pretty(&json!({"version": 2, "next_id": 2, "projects": [
+            {"id": 1, "name": "src", "items": [base.join("src")]},
+        ]}))?,
+    )?;
     let mut app = App2::open(&folders, &layout)?;
     app.h.update(app.w, |window, cx| {
         window.resize(size(px(1000.), px(700.)));

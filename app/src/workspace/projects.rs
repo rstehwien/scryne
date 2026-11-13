@@ -89,9 +89,7 @@ impl ProjectsFile {
     /// The saved projects, or `None` when there are none to use (a first run).
     pub fn load(path: &Path) -> Option<Self> {
         let json = std::fs::read_to_string(path).ok()?;
-        Self::parse(&json)
-            .map_err(|err| eprintln!("scryne: ignoring {}: {err:#}", path.display()))
-            .ok()
+        Self::parse(&json).map_err(|err| eprintln!("scryne: ignoring {}: {err:#}", path.display())).ok()
     }
 
     fn create(&mut self, name: String, items: Vec<PathBuf>) -> ProjectId {
@@ -243,7 +241,11 @@ impl Projects {
     }
 
     /// Remove those of `candidates` with no item and no session.
-    pub fn prune(&mut self, candidates: impl IntoIterator<Item = ProjectId>, has_session: impl Fn(ProjectId) -> bool) -> bool {
+    pub fn prune(
+        &mut self,
+        candidates: impl IntoIterator<Item = ProjectId>,
+        has_session: impl Fn(ProjectId) -> bool,
+    ) -> bool {
         let empty: HashSet<ProjectId> = candidates
             .into_iter()
             .filter(|&id| self.get(id).is_some_and(|project| project.items.is_empty()) && !has_session(id))
@@ -464,7 +466,11 @@ mod tests {
 
     #[test]
     fn the_file_round_trips_with_its_closed_folders() {
-        let mut p = Projects::new(ProjectsFile::parse(r#"{ "version": 1, "open": ["/a"], "recent": ["/r"] }"#).ok(), Vec::new(), None);
+        let mut p = Projects::new(
+            ProjectsFile::parse(r#"{ "version": 1, "open": ["/a"], "recent": ["/r"] }"#).ok(),
+            Vec::new(),
+            None,
+        );
         let b = p.create("B", paths(&["/b"]));
         p.rename(b, "tunnels");
         let json = serde_json::to_string(&ProjectsFile { version: PROJECTS_VERSION, ..p.file().clone() }).unwrap();

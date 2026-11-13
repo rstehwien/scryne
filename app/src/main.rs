@@ -34,59 +34,57 @@ fn main() {
         unsafe { std::env::remove_var(name) };
     }
 
-    scryne::platform::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            cx.set_global(config);
-            scryne::init(cx);
+    scryne::platform::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+        cx.set_global(config);
+        scryne::init(cx);
 
-            let window_size = size(px(1440.), px(900.));
-            let window_size = match cx.primary_display() {
-                Some(display) => {
-                    let screen = display.bounds().size;
-                    size(window_size.width.min(screen.width * 0.92), window_size.height.min(screen.height * 0.92))
-                }
-                None => window_size,
-            };
-            let min_size = size(px(760.), px(480.));
-            // As the window was last left, else centred on the primary display.
-            let primary = cx.primary_display().map(|display| display.id());
-            let mut displays: Vec<_> = cx.displays().iter().map(|display| (display.id(), display.bounds())).collect();
-            displays.sort_by_key(|(id, _)| Some(*id) != primary);
-            let displays: Vec<_> = displays.into_iter().map(|(_, bounds)| bounds).collect();
-            let window_bounds = window_state::read(&scryne::workspace::default_layout_path())
-                .map(|saved| saved.to_bounds(&displays, min_size))
-                .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, window_size, cx)));
-            let options = scryne::platform::window_options(WindowOptions {
-                window_bounds: Some(window_bounds),
-                window_min_size: Some(min_size),
-                app_id: Some("scryne".into()),
-                kind: WindowKind::Normal,
-                ..TitleBar::window_options()
-            });
-
-            let opened = gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title("Scryne");
-                cx.new(|cx| Workspace::new(folder, window, cx))
-            });
-            match opened {
-                Ok(_) => {
-                    // Quit with the window: the app has no other window and
-                    // no background role. (The workspace asks about unsaved
-                    // documents before the window may close.)
-                    cx.on_window_closed(|cx, _| {
-                        if cx.windows().is_empty() {
-                            cx.quit();
-                        }
-                    })
-                    .detach();
-                    scryne::platform::quit_on_signals(cx, scryne::workspace::quit_without_prompt);
-                    cx.activate(true);
-                }
-                Err(err) => {
-                    eprintln!("scryne: cannot open a window: {err:#}");
-                    cx.quit();
-                }
+        let window_size = size(px(1440.), px(900.));
+        let window_size = match cx.primary_display() {
+            Some(display) => {
+                let screen = display.bounds().size;
+                size(window_size.width.min(screen.width * 0.92), window_size.height.min(screen.height * 0.92))
             }
+            None => window_size,
+        };
+        let min_size = size(px(760.), px(480.));
+        // As the window was last left, else centred on the primary display.
+        let primary = cx.primary_display().map(|display| display.id());
+        let mut displays: Vec<_> = cx.displays().iter().map(|display| (display.id(), display.bounds())).collect();
+        displays.sort_by_key(|(id, _)| Some(*id) != primary);
+        let displays: Vec<_> = displays.into_iter().map(|(_, bounds)| bounds).collect();
+        let window_bounds = window_state::read(&scryne::workspace::default_layout_path())
+            .map(|saved| saved.to_bounds(&displays, min_size))
+            .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, window_size, cx)));
+        let options = scryne::platform::window_options(WindowOptions {
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(min_size),
+            app_id: Some("scryne".into()),
+            kind: WindowKind::Normal,
+            ..TitleBar::window_options()
         });
+
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            window.set_window_title("Scryne");
+            cx.new(|cx| Workspace::new(folder, window, cx))
+        });
+        match opened {
+            Ok(_) => {
+                // Quit with the window: the app has no other window and
+                // no background role. (The workspace asks about unsaved
+                // documents before the window may close.)
+                cx.on_window_closed(|cx, _| {
+                    if cx.windows().is_empty() {
+                        cx.quit();
+                    }
+                })
+                .detach();
+                scryne::platform::quit_on_signals(cx, scryne::workspace::quit_without_prompt);
+                cx.activate(true);
+            }
+            Err(err) => {
+                eprintln!("scryne: cannot open a window: {err:#}");
+                cx.quit();
+            }
+        }
+    });
 }

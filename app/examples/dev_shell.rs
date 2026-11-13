@@ -6,11 +6,16 @@
 //! `cargo run --features trial --example dev_shell` writes PNGs to
 //! `trial-output/dev/shell-*.png` and prints one line per check.
 
-use std::{cell::RefCell, path::{Path, PathBuf}, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
+use anyhow::Context as _;
 use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
 use gpui_kit::*;
-use anyhow::Context as _;
 use scryne::{
     actions::OpenPicker,
     headless::Headless,
@@ -47,7 +52,14 @@ fn main() -> anyhow::Result<()> {
     h.screenshot(w, format!("{OUT}/shell-dark-default.png"))?;
     let panels = h.update(w, |_, cx| ws.read(cx).panels(cx))?;
     for p in &panels {
-        println!("  panel {:<40} {:?} {:<10} selected={} visible={}", p.key, p.kind, scryne::workspace::area_name(p.placement), p.selected, p.visible);
+        println!(
+            "  panel {:<40} {:?} {:<10} selected={} visible={}",
+            p.key,
+            p.kind,
+            scryne::workspace::area_name(p.placement),
+            p.selected,
+            p.visible
+        );
     }
     checks.check("default layout has explorer, agent, shell, tunnel, logs", {
         let labels: Vec<_> = panels.iter().map(|p| p.kind).collect();
@@ -66,7 +78,10 @@ fn main() -> anyhow::Result<()> {
 
     // Workspace keys a shell needs stay with a focused terminal; the
     // ctrl-shift alternates work there.
-    checks.check(&format!("picker hint in a terminal is ctrl-shift-k ({:?})", picker_hint(&mut h, w)?), picker_hint(&mut h, w)?.as_deref() == Some("ctrl-shift-k"));
+    checks.check(
+        &format!("picker hint in a terminal is ctrl-shift-k ({:?})", picker_hint(&mut h, w)?),
+        picker_hint(&mut h, w)?.as_deref() == Some("ctrl-shift-k"),
+    );
     h.key(w, "ctrl-k")?;
     h.settle(w, Duration::from_millis(200));
     let open = h.update(w, |window, cx| window.has_active_dialog(cx))?;
@@ -110,8 +125,12 @@ fn main() -> anyhow::Result<()> {
     checks.check(&format!("'logs bottom' ranks logs first ({first:?})"), first.as_deref() == Some("logs"));
     h.key(w, "enter")?;
     h.settle(w, Duration::from_millis(300));
-    let focused = h.update(w, |window, cx| ws.read(cx).focused_panel(window, cx).map(|p| (p.label, p.selected, p.visible)))?;
-    checks.check(&format!("enter focuses logs, selected and visible ({focused:?})"), matches!(&focused, Some((l, true, true)) if l.as_ref() == "logs"));
+    let focused =
+        h.update(w, |window, cx| ws.read(cx).focused_panel(window, cx).map(|p| (p.label, p.selected, p.visible)))?;
+    checks.check(
+        &format!("enter focuses logs, selected and visible ({focused:?})"),
+        matches!(&focused, Some((l, true, true)) if l.as_ref() == "logs"),
+    );
     let open = h.update(w, |window, cx| window.has_active_dialog(cx))?;
     checks.check("picker closed after enter", !open);
 
@@ -155,7 +174,10 @@ fn main() -> anyhow::Result<()> {
             ws.session_entries(cx).iter().filter(|(_, entry)| entry.is_attention()).count(),
         )
     })?;
-    checks.check(&format!("next attention opens Utilities, selects and focuses tunnel {state:?}"), state.0 && state.1 && state.2.as_deref() == Some("tunnel"));
+    checks.check(
+        &format!("next attention opens Utilities, selects and focuses tunnel {state:?}"),
+        state.0 && state.1 && state.2.as_deref() == Some("tunnel"),
+    );
 
     // Crowded tabs: 40 files, with many README.md duplicates.
     let mut files = vec![root.join("docs/handoff.md")];
@@ -180,9 +202,15 @@ fn main() -> anyhow::Result<()> {
     h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.open_file(root.join("repo-007/README.md"), window, cx)))?;
     let (count, focused) = h.update(w, |window, cx| {
         let ws = ws.read(cx);
-        (ws.panels(cx).iter().filter(|p| p.kind == PanelKind::File).count(), ws.focused_panel(window, cx).map(|p| p.detail))
+        (
+            ws.panels(cx).iter().filter(|p| p.kind == PanelKind::File).count(),
+            ws.focused_panel(window, cx).map(|p| p.detail),
+        )
     })?;
-    checks.check(&format!("reopening repo-007/README.md focuses it ({count}, {focused:?})"), count == 41 && focused.is_some_and(|d| d.contains("repo-007")));
+    checks.check(
+        &format!("reopening repo-007/README.md focuses it ({count}, {focused:?})"),
+        count == 41 && focused.is_some_and(|d| d.contains("repo-007")),
+    );
     h.settle(w, Duration::from_millis(300));
 
     // The overflow menu: the chevron at the right end of the center tab bar.
@@ -193,7 +221,10 @@ fn main() -> anyhow::Result<()> {
     h.settle(w, Duration::from_millis(100));
 
     // Picker multi-term over duplicates; a file panel has focus, so ctrl-k.
-    checks.check(&format!("picker hint in a file panel is ctrl-k ({:?})", picker_hint(&mut h, w)?), picker_hint(&mut h, w)?.as_deref() == Some("ctrl-k"));
+    checks.check(
+        &format!("picker hint in a file panel is ctrl-k ({:?})", picker_hint(&mut h, w)?),
+        picker_hint(&mut h, w)?.as_deref() == Some("ctrl-k"),
+    );
     h.key(w, "ctrl-k")?;
     h.settle(w, Duration::from_millis(200));
     h.update(w, |window, cx| {
@@ -203,33 +234,50 @@ fn main() -> anyhow::Result<()> {
     h.settle(w, Duration::from_millis(200));
     h.screenshot(w, format!("{OUT}/shell-picker-duplicates.png"))?;
     let first = h.update(w, |_, cx| ws.read(cx).picker().read(cx).entries().first().map(|e| e.detail.clone()))?;
-    checks.check(&format!("'readme repo-033' finds repo-033/README.md first ({first:?})"), first.is_some_and(|d| d.contains("repo-033")));
+    checks.check(
+        &format!("'readme repo-033' finds repo-033/README.md first ({first:?})"),
+        first.is_some_and(|d| d.contains("repo-033")),
+    );
     h.update(w, |window, cx| {
         let picker = ws.read(cx).picker().clone();
         picker.update(cx, |p, cx| p.set_query("repo-040/README.md", window, cx));
     })?;
     let offer = h.update(w, |_, cx| ws.read(cx).picker().read(cx).entries().first().map(|e| e.label.clone()))?;
-    checks.check(&format!("an unopened path is offered ({offer:?})"), offer.is_some_and(|l| l.starts_with("Open repo-040")));
+    checks.check(
+        &format!("an unopened path is offered ({offer:?})"),
+        offer.is_some_and(|l| l.starts_with("Open repo-040")),
+    );
     h.key(w, "enter")?;
     h.settle(w, Duration::from_millis(300));
     let focused = h.update(w, |window, cx| ws.read(cx).focused_panel(window, cx).map(|p| p.detail))?;
-    checks.check(&format!("choosing the offer opens and focuses it ({focused:?})"), focused.is_some_and(|d| d.contains("repo-040")));
+    checks.check(
+        &format!("choosing the offer opens and focuses it ({focused:?})"),
+        focused.is_some_and(|d| d.contains("repo-040")),
+    );
 
     // Moving a panel keeps the same entity (and so the same session).
     let logs = h.update(w, |_, cx| ws.read(cx).panels(cx).into_iter().find(|p| p.label.as_ref() == "logs"))?;
     if let Some(logs) = logs {
         let before = logs.panel_id;
-        let moved = h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, MoveTarget::Region(DockPlacement::Center), window, cx)))?;
+        let moved = h.update(w, |window, cx| {
+            ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, MoveTarget::Region(DockPlacement::Center), window, cx))
+        })?;
         let after = h.update(w, |_, cx| ws.read(cx).panel(&logs.key, cx).map(|p| (p.panel_id, p.placement)))?;
-        checks.check(&format!("move logs to center keeps the panel ({moved}, {after:?})"), moved && after == Some((before, DockPlacement::Center)));
+        checks.check(
+            &format!("move logs to center keeps the panel ({moved}, {after:?})"),
+            moved && after == Some((before, DockPlacement::Center)),
+        );
         let moved = h.update(w, |window, cx| {
             ws.update(cx, |ws, cx| {
-                let agent = ws.panels(cx).into_iter().find(|p| p.label.as_ref() == "agent").map(|p| p.key).unwrap_or_default();
+                let agent =
+                    ws.panels(cx).into_iter().find(|p| p.label.as_ref() == "agent").map(|p| p.key).unwrap_or_default();
                 ws.move_panel_to(&logs.key, MoveTarget::SplitRightOf(agent), window, cx)
             })
         })?;
         checks.check("split logs right of agent", moved);
-        let back = h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, MoveTarget::Region(DockPlacement::Bottom), window, cx)))?;
+        let back = h.update(w, |window, cx| {
+            ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, MoveTarget::Region(DockPlacement::Bottom), window, cx))
+        })?;
         checks.check("move logs back to Utilities", back);
     }
     h.settle(w, Duration::from_millis(300));
@@ -264,7 +312,10 @@ fn main() -> anyhow::Result<()> {
     let after = snapshot(&mut h)?;
     checks.check(&format!("load_layout_json succeeds ({loaded:?})"), loaded.is_ok());
     checks.check(&format!("same {} panel keys after reload", before.0.len()), before.0 == after.0);
-    checks.check(&format!("terminals reattached to the same sessions {:?}", after.1), before.1 == after.1 && !after.1.is_empty());
+    checks.check(
+        &format!("terminals reattached to the same sessions {:?}", after.1),
+        before.1 == after.1 && !after.1.is_empty(),
+    );
     h.screenshot(w, format!("{OUT}/shell-reloaded.png"))?;
 
     // The debounced save wrote the layout file.
@@ -276,7 +327,11 @@ fn main() -> anyhow::Result<()> {
     h.settle(w, Duration::from_millis(400));
     let reset = snapshot(&mut h)?;
     let kinds = h.update(w, |_, cx| {
-        ws.read(cx).panels(cx).into_iter().map(|p| (p.kind, scryne::workspace::area_name(p.placement))).collect::<Vec<_>>()
+        ws.read(cx)
+            .panels(cx)
+            .into_iter()
+            .map(|p| (p.kind, scryne::workspace::area_name(p.placement)))
+            .collect::<Vec<_>>()
     })?;
     checks.check(
         &format!("reset builds the default layout {kinds:?}"),
@@ -287,7 +342,10 @@ fn main() -> anyhow::Result<()> {
     h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.reset_layout(window, cx)))?;
     h.settle(w, Duration::from_millis(400));
     let again = snapshot(&mut h)?;
-    checks.check(&format!("a second reset keeps the default session {:?}", again.1), again.1 == reset.1 && again.1.len() == 1);
+    checks.check(
+        &format!("a second reset keeps the default session {:?}", again.1),
+        again.1 == reset.1 && again.1.len() == 1,
+    );
     // The steps below drive the fixture's panels.
     h.update(w, |window, cx| scryne::fixture::layout(&ws, &root, window, cx))??;
     h.settle(w, Duration::from_millis(400));
@@ -308,14 +366,26 @@ fn picker_hint(h: &mut Headless, w: AnyWindowHandle) -> anyhow::Result<Option<St
     h.update(w, |window, cx| {
         let focus = window.focused(cx)?;
         let binding = window.highest_precedence_binding_for_action_in(&OpenPicker, &focus)?;
-        Some(binding.keystrokes().iter().map(|k| k.as_keystroke().unparse(cx.platform_info().os)).collect::<Vec<_>>().join(" "))
+        Some(
+            binding
+                .keystrokes()
+                .iter()
+                .map(|k| k.as_keystroke().unparse(cx.platform_info().os))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
     })
 }
 
 /// The session behind the panel `key` reports, over OSC 7501, that it is
 /// blocked on the owner, and then keeps running for a while: a report from a
 /// command that has already ended is dropped with it (spec 006 R2.5).
-fn report_blocked(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, key: &SharedString) -> anyhow::Result<()> {
+fn report_blocked(
+    h: &mut Headless,
+    w: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    key: &SharedString,
+) -> anyhow::Result<()> {
     let session = h.update(w, |_, cx| match ws.read(cx).panel(key, cx)?.entity {
         PanelEntity::Terminal(panel) => Some(panel.read(cx).session().clone()),
         _ => None,
@@ -346,8 +416,15 @@ fn picker_opens(h: &mut Headless, w: AnyWindowHandle, keys: &'static str) -> any
 
 /// Workspace keys from the explorer and an editor, and after ctrl-w closes
 /// the focused tab.
-fn keys_in_panels(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, root: &Path, checks: &mut Checks) -> anyhow::Result<()> {
-    let explorer = h.update(w, |_, cx| ws.read(cx).panels(cx).into_iter().find(|p| p.kind == PanelKind::Explorer).map(|p| p.key))?;
+fn keys_in_panels(
+    h: &mut Headless,
+    w: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    root: &Path,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let explorer =
+        h.update(w, |_, cx| ws.read(cx).panels(cx).into_iter().find(|p| p.kind == PanelKind::Explorer).map(|p| p.key))?;
     if let Some(key) = explorer {
         h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.focus_key(&key, window, cx)))?;
     }
@@ -370,14 +447,22 @@ fn keys_in_panels(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, 
     h.key(w, "ctrl-w")?;
     h.settle(w, Duration::from_millis(200));
     let (after, focused) = h.update(w, |window, cx| (ws.read(cx).panels(cx).len(), window.focused(cx).is_some()))?;
-    checks.check(&format!("ctrl-w closes a file tab ({before} -> {after}), focus kept ({focused})"), after + 1 == before && focused);
+    checks.check(
+        &format!("ctrl-w closes a file tab ({before} -> {after}), focus kept ({focused})"),
+        after + 1 == before && focused,
+    );
     checks.check("ctrl-k opens the picker after a tab closed", picker_opens(h, w, "ctrl-k")?);
     Ok(())
 }
 
 /// Attention for a session whose tab was closed: counted, and NextAttention
 /// shows it again. Closing the tab of an exited session forgets it.
-fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, checks: &mut Checks) -> anyhow::Result<()> {
+fn detached_attention(
+    h: &mut Headless,
+    w: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
     focus_label(h, w, ws, "agent")?;
     h.key(w, "ctrl-shift-t")?;
     h.settle(w, Duration::from_millis(400));
@@ -385,7 +470,10 @@ fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspac
     let PanelEntity::Terminal(panel) = &new.entity else { anyhow::bail!("new panel is not a terminal") };
     let session = h.update(w, |_, cx| panel.read(cx).session().clone())?;
     let id = h.update(w, |_, cx| session.read(cx).id)?;
-    checks.check(&format!("ctrl-shift-t starts a terminal in Utilities ({})", new.label), new.placement == DockPlacement::Bottom);
+    checks.check(
+        &format!("ctrl-shift-t starts a terminal in Utilities ({})", new.label),
+        new.placement == DockPlacement::Bottom,
+    );
     h.key(w, "ctrl-shift-w")?;
     h.settle(w, Duration::from_millis(200));
     let detached = h.update(w, |_, cx| ws.read(cx).detached_sessions(cx).iter().any(|s| s.read(cx).id == id))?;
@@ -394,12 +482,16 @@ fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspac
     let key = new.key.clone();
     h.update(w, |_, cx| session.read(cx).write(b"printf '\\033]7501;state=blocked\\033\\\\'; sleep 4\n"))?;
     h.settle(w, Duration::from_millis(300));
-    let reachable = h.update(w, |_, cx| ws.read(cx).session_entries(cx).iter().any(|(k, entry)| *k == key && entry.needs_owner()))?;
+    let reachable =
+        h.update(w, |_, cx| ws.read(cx).session_entries(cx).iter().any(|(k, entry)| *k == key && entry.needs_owner()))?;
     checks.check(&format!("a detached session that needs the owner is counted ({reachable})"), reachable);
     h.key(w, "ctrl-shift-a")?;
     h.settle(w, Duration::from_millis(300));
     let shown = h.update(w, |window, cx| ws.read(cx).focused_panel(window, cx).map(|p| (p.key, p.placement)))?;
-    checks.check(&format!("NextAttention reattaches it in Utilities ({shown:?})"), shown == Some((key.clone(), DockPlacement::Bottom)));
+    checks.check(
+        &format!("NextAttention reattaches it in Utilities ({shown:?})"),
+        shown == Some((key.clone(), DockPlacement::Bottom)),
+    );
 
     h.update(w, |_, cx| session.read(cx).write(b"exit\n"))?;
     let mut exited = false;
@@ -420,7 +512,13 @@ fn detached_attention(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspac
 }
 
 /// A saved terminal whose directory was removed restarts in the root.
-fn restore_missing_cwd(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, root: &Path, checks: &mut Checks) -> anyhow::Result<()> {
+fn restore_missing_cwd(
+    h: &mut Headless,
+    w: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    root: &Path,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
     let json = h.update(w, |_, cx| ws.read(cx).layout_json(cx))?;
     let mut value: serde_json::Value = serde_json::from_str(&json)?;
     let gone = root.join("removed-worktree");
@@ -436,7 +534,8 @@ fn restore_missing_cwd(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspa
             || v.as_object_mut().is_some_and(|o| o.values_mut().any(|c| c.is_object() && patch(c, gone)))
     }
     checks.check("layout has a logs terminal to patch", patch(&mut value, &gone));
-    let loaded = h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.load_layout_json(&value.to_string(), window, cx)))?;
+    let loaded =
+        h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.load_layout_json(&value.to_string(), window, cx)))?;
     h.settle(w, Duration::from_millis(400));
     let logs = h.update(w, |_, cx| {
         ws.read(cx).panels(cx).into_iter().find_map(|p| match &p.entity {
@@ -455,7 +554,12 @@ fn restore_missing_cwd(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspa
 }
 
 /// Quit with an unsaved document asks first; ctrl-q stays with a terminal.
-fn quit_with_unsaved(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace>, checks: &mut Checks) -> anyhow::Result<()> {
+fn quit_with_unsaved(
+    h: &mut Headless,
+    w: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
     focus_label(h, w, ws, "agent")?;
     h.key(w, "ctrl-q")?;
     h.settle(w, Duration::from_millis(100));
@@ -471,7 +575,11 @@ fn quit_with_unsaved(h: &mut Headless, w: AnyWindowHandle, ws: &Entity<Workspace
 fn click(h: &mut Headless, w: AnyWindowHandle, position: Point<Pixels>) -> anyhow::Result<()> {
     h.update(w, |window, cx| {
         window.dispatch_event(
-            PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }),
             cx,
         );
         window.dispatch_event(
@@ -485,7 +593,12 @@ fn click(h: &mut Headless, w: AnyWindowHandle, position: Point<Pixels>) -> anyho
             cx,
         );
         window.dispatch_event(
-            PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
             cx,
         );
     })

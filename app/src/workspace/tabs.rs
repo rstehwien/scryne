@@ -165,7 +165,9 @@ impl Workspace {
             .filter(|info| self.is_dirty(&info.entity, cx))
             .filter_map(|info| info.entity.file_path(cx))
             .filter(|path| {
-                !panels.iter().any(|other| !keys.contains(&other.key) && other.entity.file_path(cx).as_ref() == Some(path))
+                !panels
+                    .iter()
+                    .any(|other| !keys.contains(&other.key) && other.entity.file_path(cx).as_ref() == Some(path))
             })
             .collect();
         let keys: Vec<SharedString> = closing.iter().map(|info| info.key.clone()).collect();
@@ -333,14 +335,20 @@ impl Workspace {
             }));
         }
         // The Projects panel and the Inbox are never hidden, so never pinned.
-        if let Some(info) = info.filter(|info| matches!(info.entity, PanelEntity::Terminal(_) | PanelEntity::File(_) | PanelEntity::Image(_) | PanelEntity::Asset(_))) {
+        if let Some(info) = info.filter(|info| {
+            matches!(
+                info.entity,
+                PanelEntity::Terminal(_) | PanelEntity::File(_) | PanelEntity::Image(_) | PanelEntity::Asset(_)
+            )
+        }) {
             let (key, pinned) = (key.clone(), info.entity.flags(cx).pinned);
-            menu = menu.item(PopupMenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_click(move |_, window, cx| {
-                let key = key.clone();
-                window.defer(cx, move |window, cx| {
-                    super::update_workspace(window, cx, |ws, _, cx| ws.set_pinned(&key, !pinned, cx));
-                });
-            }));
+            menu =
+                menu.item(PopupMenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_click(move |_, window, cx| {
+                    let key = key.clone();
+                    window.defer(cx, move |window, cx| {
+                        super::update_workspace(window, cx, |ws, _, cx| ws.set_pinned(&key, !pinned, cx));
+                    });
+                }));
         }
         for (label, below) in [("Split right", false), ("Split down", true)] {
             let key = key.clone();
@@ -357,7 +365,8 @@ impl Workspace {
                 });
             }));
         }
-        let running = Sessions::global(cx).read(cx).all().into_iter().any(|s| s.read(cx).key() == key && s.read(cx).is_alive());
+        let running =
+            Sessions::global(cx).read(cx).all().into_iter().any(|s| s.read(cx).key() == key && s.read(cx).is_alive());
         if running {
             let key = key.clone();
             menu = menu.separator().item(PopupMenuItem::new("End session").on_click(move |_, window, cx| {
@@ -402,8 +411,18 @@ fn open_close_prompt(prompt: &ClosePrompt, workspace: WeakEntity<Workspace>, win
                     .justify_end()
                     .gap_2()
                     .child(button("close-prompt-cancel", "Cancel", CloseAnswer::Cancel).ghost())
-                    .child(button("close-prompt-discard", if several { "Discard all" } else { "Discard" }, CloseAnswer::Discard).danger())
-                    .child(button("close-prompt-save", if several { "Save all" } else { "Save" }, CloseAnswer::Save).primary()),
+                    .child(
+                        button(
+                            "close-prompt-discard",
+                            if several { "Discard all" } else { "Discard" },
+                            CloseAnswer::Discard,
+                        )
+                        .danger(),
+                    )
+                    .child(
+                        button("close-prompt-save", if several { "Save all" } else { "Save" }, CloseAnswer::Save)
+                            .primary(),
+                    ),
             )
             .on_close(move |_, _, cx| {
                 _ = closed.update(cx, |workspace, _| workspace.close_prompt = None);

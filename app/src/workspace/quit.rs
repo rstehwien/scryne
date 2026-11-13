@@ -35,10 +35,7 @@ impl QuitPrompt {
 /// The running agent sessions (see [`super::is_running_agent`]).
 pub fn running_agents(cx: &App) -> Vec<Entity<TerminalSession>> {
     let sessions = Sessions::global(cx).read(cx).all();
-    sessions
-        .into_iter()
-        .filter(|session| super::is_running_agent(session.read(cx)))
-        .collect()
+    sessions.into_iter().filter(|session| super::is_running_agent(session.read(cx))).collect()
 }
 
 /// A session's label as its tab shows it, with the suffix that tells it
@@ -110,7 +107,12 @@ pub(super) fn open(
                         .gap_1p5()
                         .items_center()
                         .text_sm()
-                        .child(Icon::default().data(&row.icon).xsmall().when_some(row.tint, |icon, tint| icon.text_color(tint)))
+                        .child(
+                            Icon::default()
+                                .data(&row.icon)
+                                .xsmall()
+                                .when_some(row.tint, |icon, tint| icon.text_color(tint)),
+                        )
                         .child(row.label.clone())
                         .child(div().text_color(muted).child(row.status.label()))
                 })))

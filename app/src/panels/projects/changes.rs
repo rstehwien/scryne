@@ -57,7 +57,13 @@ fn insert(nodes: &mut Vec<Node>, dir: &Path, parts: &[&OsStr], change: &Change) 
     let path = dir.join(parts[0]);
     let last = parts.len() == 1;
     if nodes.last().is_none_or(|node| node.path != path) {
-        nodes.push(Node { path: path.clone(), name: parts[0].to_owned(), is_dir: true, changed: false, children: Vec::new() });
+        nodes.push(Node {
+            path: path.clone(),
+            name: parts[0].to_owned(),
+            is_dir: true,
+            changed: false,
+            children: Vec::new(),
+        });
     }
     let node = nodes.last_mut().expect("pushed above");
     if last {
@@ -179,16 +185,7 @@ mod tests {
         ];
         assert_eq!(
             lines(&tree(Path::new("/p"), &changes)),
-            [
-                "0 r/",
-                "1 src/",
-                "2 main.rs*",
-                "2 new.rs*",
-                "1 clash.txt*",
-                "1 gone.txt*",
-                "1 moved.txt*",
-                "1 notes.md*",
-            ]
+            ["0 r/", "1 src/", "2 main.rs*", "2 new.rs*", "1 clash.txt*", "1 gone.txt*", "1 moved.txt*", "1 notes.md*",]
         );
     }
 
@@ -208,12 +205,16 @@ mod tests {
             change("/p/A.txt", Status::Modified),
             change("/p/alpha/x", Status::Modified),
         ];
-        assert_eq!(lines(&tree(Path::new("/p"), &changes)), ["0 alpha/", "1 x*", "0 Zed/", "1 x*", "0 A.txt*", "0 b.txt*"]);
+        assert_eq!(
+            lines(&tree(Path::new("/p"), &changes)),
+            ["0 alpha/", "1 x*", "0 Zed/", "1 x*", "0 A.txt*", "0 b.txt*"]
+        );
     }
 
     #[test]
     fn only_changes_below_the_folder_count() {
-        let changes = [change("/p/r/a", Status::Modified), change("/q/b", Status::Modified), change("/p/r", Status::Untracked)];
+        let changes =
+            [change("/p/r/a", Status::Modified), change("/q/b", Status::Modified), change("/p/r", Status::Untracked)];
         assert_eq!(lines(&tree(Path::new("/p/r"), &changes)), ["0 a*"]);
         assert!(tree(Path::new("/clean"), &changes).is_empty());
     }
@@ -233,8 +234,10 @@ mod tests {
         // A folder inside the first repeats its files; they keep their first place.
         let again = tree(Path::new("/p/one/src"), &[change("/p/one/src/a.rs", Status::Deleted)]);
         let files = files_in_order([first.as_slice(), second.as_slice(), again.as_slice()]);
-        let expected: Vec<PathBuf> =
-            ["/p/one/src/a.rs", "/p/one/src/b.rs", "/p/one/z.txt", "/p/two/x.txt"].into_iter().map(PathBuf::from).collect();
+        let expected: Vec<PathBuf> = ["/p/one/src/a.rs", "/p/one/src/b.rs", "/p/one/z.txt", "/p/two/x.txt"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
         assert_eq!(files, expected);
     }
 

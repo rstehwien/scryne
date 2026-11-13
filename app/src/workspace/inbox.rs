@@ -112,7 +112,9 @@ impl Workspace {
         panels.iter().any(|info| {
             info.kind == PanelKind::Explorer
                 && (info.selected
-                    || panels.iter().any(|other| other.group == info.group && other.selected && other.kind == PanelKind::Inbox))
+                    || panels
+                        .iter()
+                        .any(|other| other.group == info.group && other.selected && other.kind == PanelKind::Inbox))
         })
     }
 
@@ -121,8 +123,9 @@ impl Workspace {
     fn inbox_split(&self, info: &PanelInfo, cx: &App) -> Option<InboxSplit> {
         let area = self.dock_area.read(cx);
         let tree = area.layout(info.placement)?;
-        let alone =
-            tree.find_node(info.group).is_some_and(|group| matches!(group.kind(), PaneRef::Tabs { panels, .. } if panels.len() == 1));
+        let alone = tree
+            .find_node(info.group)
+            .is_some_and(|group| matches!(group.kind(), PaneRef::Tabs { panels, .. } if panels.len() == 1));
         if !alone {
             return None;
         }
@@ -202,7 +205,9 @@ impl Workspace {
             && window.is_window_active()
             && (inbox.read(cx).is_frozen() || split.as_ref().is_some_and(|split| splits::is_hovered(split.node, cx)));
         let laid = inbox.read(cx).laid_lines();
-        if size::applies(laid, lines, pointer_over) && self.size_inbox(lines, &info, split.as_ref(), &inbox, force, window, cx) {
+        if size::applies(laid, lines, pointer_over)
+            && self.size_inbox(lines, &info, split.as_ref(), &inbox, force, window, cx)
+        {
             let focused = inbox.focus_handle(cx).contains_focused(window, cx);
             inbox.update(cx, |inbox, cx| inbox.set_laid(lines, cx));
             if lines == 0 && focused {
@@ -236,8 +241,10 @@ impl Workspace {
             return force;
         };
         splits::set_waiting(false, cx);
-        let tab_bar =
-            std::iter::once(info.group).chain(split.others.iter().copied()).find_map(|node| splits::tab_bar(node, cx)).unwrap_or(TAB_BAR);
+        let tab_bar = std::iter::once(info.group)
+            .chain(split.others.iter().copied())
+            .find_map(|node| splits::tab_bar(node, cx))
+            .unwrap_or(TAB_BAR);
         let height = size::height(rows, tab_bar, group, inbox.read(cx).max_height());
         let sizes = size::split_sizes(&split.sizes, split.ix, height, group);
         self.inbox_slot.set(height);

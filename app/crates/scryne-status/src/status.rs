@@ -386,7 +386,11 @@ impl Model {
             self.identity_rev += 1;
         }
         if !self.records.contains_key(&report.id) && self.records.len() >= MAX_RECORDS {
-            let least = self.records.iter().min_by_key(|(_, (record, seq, _))| (record.urgency(), *seq)).map(|(id, _)| id.clone());
+            let least = self
+                .records
+                .iter()
+                .min_by_key(|(_, (record, seq, _))| (record.urgency(), *seq))
+                .map(|(id, _)| id.clone());
             if let Some(least) = least {
                 self.records.remove(&least);
             }
@@ -409,7 +413,9 @@ impl Model {
         let current = self.status;
         let typed = next == Status::Idle && std::mem::take(&mut self.typed_since_idle);
         // Done and error are left only by typing, working or blocked.
-        if matches!(current, Status::Done | Status::Error) && matches!(next, Status::Idle | Status::Done | Status::Error) {
+        if matches!(current, Status::Done | Status::Error)
+            && matches!(next, Status::Idle | Status::Done | Status::Error)
+        {
             return;
         }
         if current == Status::Working && typed {
@@ -1223,7 +1229,11 @@ mod tests {
         let mut t = T::new();
         t.report(WORKING).wait(1);
         t.m.pattern(0, Status::NeedsInput, t.now);
-        assert_eq!((t.m.unread(), t.status()), (true, Status::Working), "a pattern during a report's quiet time is unread only");
+        assert_eq!(
+            (t.m.unread(), t.status()),
+            (true, Status::Working),
+            "a pattern during a report's quiet time is unread only"
+        );
         let mut t = T::new();
         t.m.pattern(0, Status::NeedsAuth, t.now);
         assert_eq!((t.m.unread(), t.status()), (true, Status::NeedsAuth));

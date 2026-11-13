@@ -73,7 +73,10 @@ mod tests {
         let mut last = fit(px(400.), ROW);
         for available in (0..400).rev() {
             let now = fit(px(available as f32), ROW);
-            assert!(now.branch <= last.branch && (last.counts || !now.counts), "at {available}: {now:?} after {last:?}");
+            assert!(
+                now.branch <= last.branch && (last.counts || !now.counts),
+                "at {available}: {now:?} after {last:?}"
+            );
             last = now;
         }
     }

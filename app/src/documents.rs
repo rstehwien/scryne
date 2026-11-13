@@ -109,12 +109,8 @@ impl Documents {
 
     /// Paths of the documents with unsaved edits, sorted (for a quit prompt).
     pub fn dirty_paths(&self, cx: &App) -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = self
-            .docs
-            .iter()
-            .filter(|(_, doc)| doc.read(cx).is_dirty())
-            .map(|(path, _)| path.clone())
-            .collect();
+        let mut paths: Vec<PathBuf> =
+            self.docs.iter().filter(|(_, doc)| doc.read(cx).is_dirty()).map(|(path, _)| path.clone()).collect();
         paths.sort();
         paths
     }
@@ -144,10 +140,7 @@ impl Documents {
         }
         let probes: Vec<(PathBuf, DiskStamp)> = docs.iter().map(|(_, _, p, s)| (p.clone(), s.clone())).collect();
         let probe = cx.background_spawn(async move {
-            probes
-                .into_iter()
-                .map(|(path, stamp)| probe_disk(&path, &stamp))
-                .collect::<Vec<_>>()
+            probes.into_iter().map(|(path, stamp)| probe_disk(&path, &stamp)).collect::<Vec<_>>()
         });
         cx.spawn(async move |cx| {
             let results = probe.await;
@@ -178,9 +171,7 @@ fn absolute(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
+        std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
     }
 }
 
@@ -226,14 +217,7 @@ impl TextFormat {
             _ => text.to_string(),
         };
         let final_newline = text.ends_with('\n');
-        Ok((
-            text,
-            TextFormat {
-                bom,
-                line_ending,
-                final_newline,
-            },
-        ))
+        Ok((text, TextFormat { bom, line_ending, final_newline }))
     }
 
     /// Encode editor text back into file bytes.
@@ -302,12 +286,7 @@ impl DiskStamp {
     }
 
     fn missing() -> Self {
-        Self {
-            bytes: Arc::new(Vec::new()),
-            modified: None,
-            len: 0,
-            missing: true,
-        }
+        Self { bytes: Arc::new(Vec::new()), modified: None, len: 0, missing: true }
     }
 }
 
@@ -547,12 +526,7 @@ impl Document {
         let modified = std::fs::metadata(&self.path).ok().and_then(|m| m.modified().ok());
         self.saved_text = self.text(cx);
         self.saved_bytes = bytes.clone();
-        self.set_disk(DiskStamp {
-            len: bytes.len() as u64,
-            modified,
-            bytes,
-            missing: false,
-        });
+        self.set_disk(DiskStamp { len: bytes.len() as u64, modified, bytes, missing: false });
         self.deleted = false;
         let had_conflict = self.conflict.take().is_some();
         self.set_dirty(false, cx);
@@ -637,10 +611,7 @@ impl Document {
         self.deleted = true;
         self.set_disk(DiskStamp::missing());
         if always_conflict || self.dirty || !self.saved_text.is_empty() {
-            self.conflict = Some(DiskConflict {
-                disk_text: None,
-                detected_at: Instant::now(),
-            });
+            self.conflict = Some(DiskConflict { disk_text: None, detected_at: Instant::now() });
             cx.emit(DocumentEvent::ConflictChanged);
         }
         cx.notify();
@@ -655,10 +626,7 @@ impl Document {
         };
         self.set_disk(stamp);
         self.deleted = false;
-        self.conflict = Some(DiskConflict {
-            disk_text: Some(disk_text),
-            detected_at: Instant::now(),
-        });
+        self.conflict = Some(DiskConflict { disk_text: Some(disk_text), detected_at: Instant::now() });
         cx.emit(DocumentEvent::ConflictChanged);
         cx.notify();
     }
@@ -683,10 +651,7 @@ impl Document {
                 Err(err) => {
                     // Not reloadable, but a later save must not overwrite it
                     // unannounced either.
-                    eprintln!(
-                        "documents: {} changed on disk but cannot be decoded: {err:#}",
-                        self.path.display()
-                    );
+                    eprintln!("documents: {} changed on disk but cannot be decoded: {err:#}", self.path.display());
                     self.raise_conflict(stamp, cx);
                 }
             },
@@ -696,16 +661,8 @@ impl Document {
 
 /// Highlighter language for a path, limited to the grammars this build enables.
 pub fn language_for(path: &Path) -> &'static str {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     match ext.as_str() {
         "md" | "markdown" | "mdx" => "markdown",
         "rs" => "rust",
@@ -782,14 +739,7 @@ mod tests {
 
     #[test]
     fn encodings_round_trip() {
-        for case in [
-            &b"a\nb\n"[..],
-            b"a\r\nb\r\nc",
-            b"\xEF\xBB\xBFbom\r\nfile\r\n",
-            b"no newline",
-            b"",
-            b"\r\n",
-        ] {
+        for case in [&b"a\nb\n"[..], b"a\r\nb\r\nc", b"\xEF\xBB\xBFbom\r\nfile\r\n", b"no newline", b"", b"\r\n"] {
             assert_eq!(round_trip(case), case, "{:?}", String::from_utf8_lossy(case));
         }
     }

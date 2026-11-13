@@ -52,7 +52,9 @@ pub fn attention(t: &mut Trial) -> anyhow::Result<()> {
         "attn.reveal",
         "attention",
         "NextAttention (ctrl-shift-a) opens Utilities and shows+focuses tunnel; same PTY, output intact",
-        Some(open && info.visible && pid_before == pid_after && alive && text_has && focused.as_deref() == Some(&tunnel)),
+        Some(
+            open && info.visible && pid_before == pid_after && alive && text_has && focused.as_deref() == Some(&tunnel),
+        ),
         json!({"utilities_open": open, "visible": info.visible, "pid_before": pid_before, "pid_after": pid_after,
                "focused": focused, "output_has_marker": text_has}),
         shot,
@@ -105,7 +107,8 @@ pub fn crowded(t: &mut Trial) -> anyhow::Result<()> {
             .cloned()
             .collect();
         let new_roles: Vec<String> = {
-            let mut v: Vec<String> = els.iter().map(|e| format!("{:?}", e.role())).filter(|r| !roles_before.contains(r)).collect();
+            let mut v: Vec<String> =
+                els.iter().map(|e| format!("{:?}", e.role())).filter(|r| !roles_before.contains(r)).collect();
             v.dedup();
             v
         };
@@ -140,7 +143,8 @@ pub fn crowded(t: &mut Trial) -> anyhow::Result<()> {
     t.settle(100);
 
     // Duplicate names: what the workspace reports for the README tabs.
-    let readmes: Vec<_> = t.panels().into_iter().filter(|p| p.kind == PanelKind::File && p.label.as_ref() == "README.md").collect();
+    let readmes: Vec<_> =
+        t.panels().into_iter().filter(|p| p.kind == PanelKind::File && p.label.as_ref() == "README.md").collect();
     let details: std::collections::BTreeSet<_> = readmes.iter().map(|p| p.detail.to_string()).collect();
     t.check(
         "tabs.duplicate-labels",
@@ -194,7 +198,9 @@ pub fn crowded(t: &mut Trial) -> anyhow::Result<()> {
     let before = t.file_count();
     let agent = t.shared.agent_key.clone();
     t.focus_key(&agent);
-    t.app(|window, cx| window.dispatch_action(Box::new(OpenFile { path: target.clone(), diff: false, preview: false }), cx));
+    t.app(|window, cx| {
+        window.dispatch_action(Box::new(OpenFile { path: target.clone(), diff: false, preview: false }), cx)
+    });
     t.settle(200);
     let after = t.file_count();
     let focused = t.focused_key();

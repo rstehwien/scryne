@@ -19,8 +19,8 @@ use scryne::{
             engine::{self, PageEngine, PageEvent, PageSetup},
             local, player, policy,
         },
-        route::{AssetReason, Media},
         file::FileMode,
+        route::{AssetReason, Media},
     },
     workspace::{MoveTarget, PanelEntity},
 };
@@ -200,7 +200,10 @@ pub fn browser_section(t: &mut Trial) -> anyhow::Result<()> {
     // A live project (earlier sections may leave a removed one current).
     let project = t.read(|ws, cx| {
         let projects = ws.projects().read(cx);
-        ws.focus_state().current.filter(|id| projects.get(*id).is_some()).or_else(|| projects.projects().first().map(|p| p.id))
+        ws.focus_state()
+            .current
+            .filter(|id| projects.get(*id).is_some())
+            .or_else(|| projects.projects().first().map(|p| p.id))
     });
     t.with_ws(|ws, _, cx| ws.set_current_project(project, cx));
 
@@ -216,7 +219,9 @@ pub fn browser_section(t: &mut Trial) -> anyhow::Result<()> {
     let first = browser(t);
     let info = t.panel(BROWSER_KEY);
     let (url, owner, state) = match &first {
-        Some(b) => t.app(|_, cx| (b.read(cx).url().map(str::to_string), b.read(cx).owner(), b.read(cx).state().clone())),
+        Some(b) => {
+            t.app(|_, cx| (b.read(cx).url().map(str::to_string), b.read(cx).owner(), b.read(cx).state().clone()))
+        }
         None => (None, None, LoadState::Blank),
     };
     let visible = shown_now(t, &log);
@@ -306,8 +311,19 @@ fn overlays(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
             let at = center(tab.bounds());
             let m = Modifiers::default();
             t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers: m }));
-            t.mouse(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position: at, modifiers: m, click_count: 1, first_mouse: false }));
-            t.mouse(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position: at, modifiers: m, click_count: 1 }));
+            t.mouse(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: m,
+                click_count: 1,
+                first_mouse: false,
+            }));
+            t.mouse(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: m,
+                click_count: 1,
+            }));
             let open = t.app(|window, _| window.context_stack().iter().any(|c| c.contains("PopupMenu")));
             Some((open && !shown_now(t, log), t.shot("browser-under-menu")))
         }
@@ -391,7 +407,8 @@ fn dock_and_zoom(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
     // Another tab in front of it in its group: the document, moved in.
     let doc = t.shared.doc_key.clone();
     let browser_group = t.panel(BROWSER_KEY).map(|p| p.group);
-    let moved = t.with_ws(|ws, window, cx| ws.move_panel_to(&doc, MoveTarget::Region(DockPlacement::Right), window, cx));
+    let moved =
+        t.with_ws(|ws, window, cx| ws.move_panel_to(&doc, MoveTarget::Region(DockPlacement::Right), window, cx));
     t.settle(100);
     let behind = t.panel(BROWSER_KEY).is_some_and(|p| !p.selected) && !shown_now(t, log);
     t.focus_key(BROWSER_KEY);
@@ -517,7 +534,13 @@ fn keys(t: &mut Trial, log: &Log, browser: &Entity<BrowserPanel>) -> anyhow::Res
 fn errors_and_links(t: &mut Trial, log: &Log, browser: &Entity<BrowserPanel>, opened: &Path) -> anyhow::Result<()> {
     let loads = log.borrow().loads.len();
     _ = std::fs::remove_file(opened);
-    send(log, PageEvent::Failed { url: "https://example.com/docs".into(), message: "Could not connect: Connection refused".into() });
+    send(
+        log,
+        PageEvent::Failed {
+            url: "https://example.com/docs".into(),
+            message: "Could not connect: Connection refused".into(),
+        },
+    );
     // The engine then loads its own error page for the same address.
     send(log, PageEvent::Started("https://example.com/docs".into()));
     send(log, PageEvent::Finished("https://example.com/docs".into()));
@@ -565,7 +588,8 @@ fn errors_and_links(t: &mut Trial, log: &Log, browser: &Entity<BrowserPanel>, op
     _ = std::fs::remove_file(opened);
     send(log, PageEvent::NewWindow("vscode://file/etc/hosts".into()));
     t.settle(300);
-    let app_window_offered = t.app(|_, cx| matches!(browser.read(cx).notice(), Some(Notice::External(_)))) && !opened.exists();
+    let app_window_offered =
+        t.app(|_, cx| matches!(browser.read(cx).notice(), Some(Notice::External(_)))) && !opened.exists();
     t.app(|_, cx| browser.update(cx, |b, cx| b.dismiss_notice(cx)));
 
     let focus_ok = t.focused_key().is_some();
@@ -650,7 +674,15 @@ fn restore_and_close(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
 fn fake_opener(dir: &Path, log: &Path) -> anyhow::Result<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     let program = dir.join("opener");
-    std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}.tmp' && mv '{}.tmp' '{}'\n", log.display(), log.display(), log.display()))?;
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}.tmp' && mv '{}.tmp' '{}'\n",
+            log.display(),
+            log.display(),
+            log.display()
+        ),
+    )?;
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
     Ok(program)
 }
@@ -664,14 +696,18 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     let project_dir = dir.join("html-project");
     let site = project_dir.join("site");
     std::fs::create_dir_all(site.join("pages"))?;
-    std::fs::write(site.join("index.html"), "<!doctype html><meta charset=utf-8><title>t</title><link rel=stylesheet href=style.css><p>rev 1\n")?;
+    std::fs::write(
+        site.join("index.html"),
+        "<!doctype html><meta charset=utf-8><title>t</title><link rel=stylesheet href=style.css><p>rev 1\n",
+    )?;
     std::fs::write(site.join("style.css"), "p{color:red}\n")?;
     std::fs::write(site.join("pages/linked.html"), "<!doctype html><p>linked\n")?;
     std::fs::write(site.join("notes.md"), "# Notes\n\n[the page](pages/linked.html)\n")?;
     let project_dir = project_dir.canonicalize()?;
     let index = project_dir.join("site/index.html");
     let linked = project_dir.join("site/pages/linked.html");
-    let project = t.with_ws(|ws, window, cx| ws.create_project("html-pages", vec![project_dir.clone()], None, window, cx));
+    let project =
+        t.with_ws(|ws, window, cx| ws.create_project("html-pages", vec![project_dir.clone()], None, window, cx));
     t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
     let agent = t.shared.agent_key.clone();
     t.focus_key(&agent);
@@ -682,11 +718,19 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     t.settle(200);
     let browser_opened = matches!(opened, Some(PanelEntity::Browser(_)));
     let Some(browser) = browser(t) else {
-        t.check("browser.html-open", AREA, "An .html file opens in the Browser Preview", Some(false), json!({"opened": format!("{opened:?}")}));
+        t.check(
+            "browser.html-open",
+            AREA,
+            "An .html file opens in the Browser Preview",
+            Some(false),
+            json!({"opened": format!("{opened:?}")}),
+        );
         return Ok(());
     };
-    let (url, file, owner, address) =
-        t.app(|_, cx| { let b = browser.read(cx); (b.url().map(str::to_string), b.local_file(), b.owner(), b.address().read(cx).value().to_string()) });
+    let (url, file, owner, address) = t.app(|_, cx| {
+        let b = browser.read(cx);
+        (b.url().map(str::to_string), b.local_file(), b.owner(), b.address().read(cx).value().to_string())
+    });
     let root = url.as_deref().and_then(local::page_file).map(|(root, _)| root);
     let loaded = log.borrow().loads.get(loads).cloned();
     let no_editor = t.panel(&format!("file:{}", index.display())).is_none();
@@ -715,7 +759,8 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     let source_center = t.panel(&source_key).is_some_and(|p| p.placement == DockPlacement::Center);
     let again = t.with_ws(|ws, window, cx| ws.open_source(&index, window, cx));
     let same_source = again.as_ref().map(|p| p.entity_id()) == source.as_ref().map(|p| p.entity_id());
-    let documents = t.app(|_, cx| Documents::global(cx).read(cx).all().filter(|doc| *doc.read(cx).path() == index).count());
+    let documents =
+        t.app(|_, cx| Documents::global(cx).read(cx).all().filter(|doc| *doc.read(cx).path() == index).count());
     if let Some(source) = &source {
         t.app(|window, cx| source.update(cx, |s, cx| s.show_page(window, cx)));
     }
@@ -730,7 +775,9 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
         || t.panel(&source_key).is_some_and(|p| matches!(p.entity, PanelEntity::File(_)));
     let url_kept = t.app(|_, cx| browser.read(cx).local_file()) == Some(index.clone());
     let notes = project_dir.join("site/notes.md");
-    t.app(|window, cx| window.dispatch_action(Box::new(OpenFile { path: linked.clone(), diff: false, preview: false }), cx));
+    t.app(|window, cx| {
+        window.dispatch_action(Box::new(OpenFile { path: linked.clone(), diff: false, preview: false }), cx)
+    });
     t.settle(150);
     let link_routed = t.app(|_, cx| browser.read(cx).local_file()) == Some(linked.clone());
     let md_tabs = t.panels().iter().filter(|p| p.key.as_ref() == format!("file:{}", linked.display())).count();
@@ -769,8 +816,10 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     std::fs::write(&index, "<!doctype html><p>rev 3 from outside\n")?;
     let followed = {
         let doc = document.clone();
-        t.wait_until(Duration::from_secs(4), move |t| doc.as_ref().is_some_and(|d| t.app(|_, cx| d.read(cx).text(cx).contains("rev 3"))))
-            .is_some()
+        t.wait_until(Duration::from_secs(4), move |t| {
+            doc.as_ref().is_some_and(|d| t.app(|_, cx| d.read(cx).text(cx).contains("rev 3")))
+        })
+        .is_some()
     };
     t.settle(300);
     let external_quiet = log.borrow().reloads == reloads + 1;
@@ -788,7 +837,10 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
 
     // A file the page links to was not served: reported, counted.
     let page = t.app(|_, cx| browser.read(cx).url().map(str::to_string)).unwrap_or_default();
-    send(log, PageEvent::NotLoaded { url: page.clone(), message: "Not loaded: /x is outside the preview's folder /p".into() });
+    send(
+        log,
+        PageEvent::NotLoaded { url: page.clone(), message: "Not loaded: /x is outside the preview's folder /p".into() },
+    );
     send(log, PageEvent::NotLoaded { url: page.clone(), message: "Missing: /p/gone.png".into() });
     t.settle(100);
     let reported = t.app(|_, cx| browser.read(cx).notice().cloned());
@@ -796,7 +848,8 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
 
     // The layout keeps the file and its root, not this run's URL.
     let json = t.read(|ws, cx| ws.layout_json(cx));
-    let kept = json.contains(&index.display().to_string()) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
+    let kept = json.contains(&index.display().to_string())
+        && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
     t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
     t.settle(300);
     t.focus_key(BROWSER_KEY);
@@ -849,7 +902,9 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
         t.app(|_, cx| b.update(cx, |b, cx| b.reload(cx)));
         t.settle(200);
     }
-    let retried = t.read(|ws, cx| ws.browser(cx)).map(|b| t.app(|_, cx| (b.read(cx).url().is_some_and(local::is_local), b.read(cx).state().clone())));
+    let retried = t
+        .read(|ws, cx| ws.browser(cx))
+        .map(|b| t.app(|_, cx| (b.read(cx).url().is_some_and(local::is_local), b.read(cx).state().clone())));
     let failed = matches!(&restored, Some((Some(file), LoadState::Failed(_), address)) if *file == gone && *address == gone.display().to_string());
     t.check_shot(
         "browser.html-restore-missing",
@@ -905,7 +960,10 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     // The tab menu's Show changes: only for a file with Git changes.
     let readme = t.root.join("repo-001/README.md");
     let offers = t.app(|_, cx| {
-        (scryne::panels::ProjectsPanel::has_changes(&index, cx), scryne::panels::ProjectsPanel::has_changes(&readme, cx))
+        (
+            scryne::panels::ProjectsPanel::has_changes(&index, cx),
+            scryne::panels::ProjectsPanel::has_changes(&readme, cx),
+        )
     });
     t.check(
         "browser.html-diff-offer",
@@ -983,7 +1041,8 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     std::fs::write(project_dir.join("clips/tone.wav"), b"RIFF\0\0\0\0WAVE stand-in")?;
     std::fs::write(project_dir.join("page.html"), "<!doctype html><p>page\n")?;
     let project_dir = project_dir.canonicalize()?;
-    let (video, audio, page) = (project_dir.join("clips/clip one.mp4"), project_dir.join("clips/tone.wav"), project_dir.join("page.html"));
+    let (video, audio, page) =
+        (project_dir.join("clips/clip one.mp4"), project_dir.join("clips/tone.wav"), project_dir.join("page.html"));
     let project = t.with_ws(|ws, window, cx| ws.create_project("media", vec![project_dir.clone()], None, window, cx));
     t.with_ws(|ws, _, cx| ws.set_current_project(Some(project), cx));
     let agent = t.shared.agent_key.clone();
@@ -995,10 +1054,21 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     t.settle(200);
     let in_browser = matches!(opened, Some(PanelEntity::Browser(_)));
     let Some(browser) = browser(t) else {
-        t.check("browser.media-open", AREA, "A video opens in the Browser Preview", Some(false), json!({"opened": format!("{opened:?}")}));
+        t.check(
+            "browser.media-open",
+            AREA,
+            "A video opens in the Browser Preview",
+            Some(false),
+            json!({"opened": format!("{opened:?}")}),
+        );
         return Ok(());
     };
-    let read = |t: &mut Trial| t.app(|_, cx| { let b = browser.read(cx); (b.url().map(str::to_string), b.media(), b.local_file(), b.owner()) });
+    let read = |t: &mut Trial| {
+        t.app(|_, cx| {
+            let b = browser.read(cx);
+            (b.url().map(str::to_string), b.media(), b.local_file(), b.owner())
+        })
+    };
     let (url, kind, file, owner) = read(t);
     let player_url = url.as_deref().and_then(local::player_file);
     let loaded = log.borrow().loads.get(loads).cloned();
@@ -1011,7 +1081,8 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     t.with_ws(|ws, window, cx| ws.open_any_file(&audio, window, cx));
     t.settle(150);
     let (audio_url, audio_kind, ..) = read(t);
-    let replaced = log.borrow().loads.last() == audio_url.as_ref() && audio_url.as_deref().and_then(local::player_file).is_some();
+    let replaced =
+        log.borrow().loads.last() == audio_url.as_ref() && audio_url.as_deref().and_then(local::player_file).is_some();
     let one_page = log.borrow().built <= built + 1 && log.borrow().alive == 1;
     // Asked for as a diff (changed-only navigation): the asset tab, no text.
     t.with_ws(|ws, window, cx| ws.open_diff(&video, window, cx));
@@ -1022,7 +1093,8 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     };
     t.focus_key(&video_key);
     let play_offered = t.elements().iter().any(|e| last_id(e).contains("asset-play"));
-    let documents = t.app(|_, cx| Documents::global(cx).read(cx).all().filter(|doc| *doc.read(cx).path() == video).count());
+    let documents =
+        t.app(|_, cx| Documents::global(cx).read(cx).all().filter(|doc| *doc.read(cx).path() == video).count());
     close_tab(t, &video_key);
     t.check_shot(
         "browser.media-open",
@@ -1095,7 +1167,11 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     t.settle(100);
     let state = t.app(|_, cx| browser.read(cx).state().clone());
     let title = t.app(|_, cx| browser.read(cx).page_title().map(|t| t.to_string()));
-    let buttons = t.elements().iter().filter(|e| ["browser-retry", "browser-open-failed"].iter().any(|id| last_id(e).contains(id))).count();
+    let buttons = t
+        .elements()
+        .iter()
+        .filter(|e| ["browser-retry", "browser-open-failed"].iter().any(|id| last_id(e).contains(id)))
+        .count();
     let shot = t.shot("browser-media-error");
     t.app(|window, cx| browser.update(cx, |b, cx| b.open_externally(window, cx)));
     let launched = t.wait_until(Duration::from_secs(3), |_| opened_log.exists()).is_some();
@@ -1126,17 +1202,23 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     // The layout keeps the file; restored, it is the player again (paused:
     // no play is ever asked). Replacing and closing release the page.
     let json = t.read(|ws, cx| ws.layout_json(cx));
-    let kept = json.contains(&video.display().to_string()) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
+    let kept = json.contains(&video.display().to_string())
+        && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default());
     t.with_ws(|ws, window, cx| ws.load_layout_json(&json, window, cx))?;
     t.settle(300);
     t.focus_key(BROWSER_KEY);
     t.settle(100);
-    let restored = self::browser(t).map(|b| t.app(|_, cx| (b.read(cx).media(), b.read(cx).local_file(), b.read(cx).url().map(str::to_string))));
-    let restored_ok = restored.as_ref().is_some_and(|(m, f, u)| *m == Some(Media::Video) && f.as_ref() == Some(&video) && u.as_deref().and_then(local::player_file).is_some());
+    let restored = self::browser(t)
+        .map(|b| t.app(|_, cx| (b.read(cx).media(), b.read(cx).local_file(), b.read(cx).url().map(str::to_string))));
+    let restored_ok = restored.as_ref().is_some_and(|(m, f, u)| {
+        *m == Some(Media::Video) && f.as_ref() == Some(&video) && u.as_deref().and_then(local::player_file).is_some()
+    });
     t.with_ws(|ws, window, cx| ws.open_any_file(&page, window, cx));
     t.settle(150);
     let page_url = self::browser(t).and_then(|b| t.app(|_, cx| b.read(cx).url().map(str::to_string)));
-    let replaced = page_url.is_some() && log.borrow().loads.last() == page_url.as_ref() && self::browser(t).is_some_and(|b| t.app(|_, cx| b.read(cx).media().is_none()));
+    let replaced = page_url.is_some()
+        && log.borrow().loads.last() == page_url.as_ref()
+        && self::browser(t).is_some_and(|b| t.app(|_, cx| b.read(cx).media().is_none()));
     let session = t.terminal_session(&agent)?;
     t.with_ws(|ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
     t.settle(200);

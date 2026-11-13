@@ -34,7 +34,7 @@ use scryne::{
         BROWSER_KEY, BrowserPanel,
         browser::{LoadState, local},
     },
-    sessions::{ShellSpec, Sessions},
+    sessions::{Sessions, ShellSpec},
 };
 use serde_json::Value;
 
@@ -122,7 +122,11 @@ impl Probe {
         }
     }
 
-    fn ws<R>(&self, cx: &mut AsyncWindowContext, f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R) -> Option<R> {
+    fn ws<R>(
+        &self,
+        cx: &mut AsyncWindowContext,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+    ) -> Option<R> {
         self.ws.update_in(cx, f).ok()
     }
 
@@ -239,7 +243,11 @@ fn status_kb(pid: &str, field: &str) -> u64 {
         .ok()
         .and_then(|text| {
             text.lines()
-                .find_map(|line| line.strip_prefix(field)?.strip_prefix(':').map(|rest| rest.trim().trim_end_matches(" kB").trim().parse().ok()))
+                .find_map(|line| {
+                    line.strip_prefix(field)?
+                        .strip_prefix(':')
+                        .map(|rest| rest.trim().trim_end_matches(" kB").trim().parse().ok())
+                })
                 .flatten()
         })
         .unwrap_or(0)
@@ -254,7 +262,9 @@ fn descendants() -> Vec<(String, String)> {
             continue;
         }
         let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else { continue };
-        let field = |name: &str| status.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string())).unwrap_or_default();
+        let field = |name: &str| {
+            status.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string())).unwrap_or_default()
+        };
         all.push((pid, field("PPid:"), field("Name:")));
     }
     let mut found: Vec<(String, String)> = Vec::new();
@@ -278,7 +288,9 @@ fn webkit_detail() -> Vec<String> {
         .map(|(pid, name)| {
             let state = std::fs::read_to_string(format!("/proc/{pid}/status"))
                 .ok()
-                .and_then(|s| s.lines().find_map(|l| l.strip_prefix("State:").map(|v| v.trim().chars().next().unwrap_or('?'))))
+                .and_then(|s| {
+                    s.lines().find_map(|l| l.strip_prefix("State:").map(|v| v.trim().chars().next().unwrap_or('?')))
+                })
                 .unwrap_or('?');
             format!("{name}:{state}:{}MB", status_kb(&pid, "VmRSS") / 1024)
         })
@@ -287,7 +299,11 @@ fn webkit_detail() -> Vec<String> {
 
 /// The WebKit processes among [`descendants`], with their resident kB.
 fn webkit() -> Vec<(String, u64)> {
-    descendants().into_iter().filter(|(_, name)| name.starts_with("WebKit")).map(|(pid, name)| (name, status_kb(&pid, "VmRSS"))).collect()
+    descendants()
+        .into_iter()
+        .filter(|(_, name)| name.starts_with("WebKit"))
+        .map(|(pid, name)| (name, status_kb(&pid, "VmRSS")))
+        .collect()
 }
 
 /// Open descriptors of `pid`, and how many lead to files under `under`.
@@ -330,7 +346,12 @@ fn me(field: &str) -> u64 {
 }
 
 /// Milliseconds for `line` typed into a `cat` session to come back.
-async fn echo_ms(p: &Probe, session: &Entity<scryne::sessions::TerminalSession>, line: &str, cx: &mut AsyncWindowContext) -> f64 {
+async fn echo_ms(
+    p: &Probe,
+    session: &Entity<scryne::sessions::TerminalSession>,
+    line: &str,
+    cx: &mut AsyncWindowContext,
+) -> f64 {
     let started = Instant::now();
     _ = cx.update(|_, cx| session.read(cx).write(format!("{line}\n").as_bytes()));
     let deadline = started + Duration::from_secs(5);
@@ -343,7 +364,12 @@ async fn echo_ms(p: &Probe, session: &Entity<scryne::sessions::TerminalSession>,
     }
 }
 
-async fn echo_samples(p: &Probe, session: &Entity<scryne::sessions::TerminalSession>, tag: &str, cx: &mut AsyncWindowContext) -> (f64, f64) {
+async fn echo_samples(
+    p: &Probe,
+    session: &Entity<scryne::sessions::TerminalSession>,
+    tag: &str,
+    cx: &mut AsyncWindowContext,
+) -> (f64, f64) {
     let mut times = Vec::new();
     for ix in 0..15 {
         times.push(echo_ms(p, session, &format!("probe-{tag}-{ix}"), cx).await);
@@ -359,7 +385,9 @@ async fn page_media(p: &Probe, cx: &mut AsyncWindowContext) -> (bool, String) {
     const STATE: &str = "(function () { return ['video', 'audio'].map(function (id) { var m = document.getElementById(id); \
         return m ? { id: id, rs: m.readyState, t: m.currentTime, d: m.duration, paused: m.paused, err: m.error ? m.error.code : 0, \
         seeking: m.seeking, play: (window.probePlays || {})[id] || null } : null; }); })()";
-    let ok = |value: &Option<Value>, test: &dyn Fn(&Value) -> bool| value.as_ref().and_then(Value::as_array).is_some_and(|all| all.len() == 2 && all.iter().all(test));
+    let ok = |value: &Option<Value>, test: &dyn Fn(&Value) -> bool| {
+        value.as_ref().and_then(Value::as_array).is_some_and(|all| all.len() == 2 && all.iter().all(test))
+    };
     let wait_for = async |test: &dyn Fn(&Value) -> bool, cx: &mut AsyncWindowContext| {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -390,7 +418,16 @@ async fn page_media(p: &Probe, cx: &mut AsyncWindowContext) -> (bool, String) {
         && ok(&seeked, &|m| f(m, "t") >= 1.9)
         && ok(&paused, &|m| b(m, "paused"));
     let show = |v: &Option<Value>| v.as_ref().map(Value::to_string).unwrap_or_else(|| "none".into());
-    (passed, format!("opened paused: {} | playing: {} | seeked: {} | paused: {}", show(&loaded), show(&playing), show(&seeked), show(&paused)))
+    (
+        passed,
+        format!(
+            "opened paused: {} | playing: {} | seeked: {} | paused: {}",
+            show(&loaded),
+            show(&playing),
+            show(&seeked),
+            show(&paused)
+        ),
+    )
 }
 
 async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
@@ -402,7 +439,9 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     if !Path::new("/proc/self/status").exists() {
         // macOS: the memory, descriptor and process figures below read 0, so
         // the checks that use them prove nothing about resources there.
-        println!("INFO\tresources\tnot measured: no /proc on this OS; check memory and WebKit processes in Activity Monitor");
+        println!(
+            "INFO\tresources\tnot measured: no /proc on this OS; check memory and WebKit processes in Activity Monitor"
+        );
     }
 
     // A terminal to type into: `cat` echoes each line back.
@@ -429,7 +468,11 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         let url = p.read(cx, |b, _| b.url().map(str::to_string)).flatten().unwrap_or_default();
         p.shot(&format!("{file}-opened"), cx).await;
         let fit = tag == "AUDIO" || first.s("fit") == "contain";
-        let paused_open = first.paused() && first.t() == 0.0 && first.b("controls") && !first.b("autoplay") && first.s("preload") == "metadata";
+        let paused_open = first.paused()
+            && first.t() == 0.0
+            && first.b("controls")
+            && !first.b("autoplay")
+            && first.s("preload") == "metadata";
         let shape = first.s("tag") == tag && first.f("w") == w && first.f("h") == h && fit;
         let playing = p.play_past(0.4, cx).await;
         let duration = playing.f("d");
@@ -440,10 +483,23 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         let state = p.state(cx);
         p.check(
             name,
-            opened && local::player_file(&url).is_some() && paused_open && shape && !playing.paused() && playing.t() > 0.4
-                && (seeked.t() - duration / 2.0).abs() < 0.6 && paused.paused() && (held.t() - paused.t()).abs() < 0.05
+            opened
+                && local::player_file(&url).is_some()
+                && paused_open
+                && shape
+                && !playing.paused()
+                && playing.t() > 0.4
+                && (seeked.t() - duration / 2.0).abs() < 0.6
+                && paused.paused()
+                && (held.t() - paused.t()).abs() < 0.05
                 && state == LoadState::Loaded,
-            format!("opened: {} | playing: {} | seeked: {} | paused: {} | state={state:?}", first.short(), playing.short(), seeked.short(), held.short()),
+            format!(
+                "opened: {} | playing: {} | seeked: {} | paused: {} | state={state:?}",
+                first.short(),
+                playing.short(),
+                seeked.short(),
+                held.short()
+            ),
         );
     }
 
@@ -501,7 +557,10 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     p.check(
         "media.terminal-responsive",
         busy_echo.1 < 250.0 && session.is_some(),
-        format!("cat echo ms median/max idle={:.1}/{:.1} while 1080p plays={:.1}/{:.1}", idle_echo.0, idle_echo.1, busy_echo.0, busy_echo.1),
+        format!(
+            "cat echo ms median/max idle={:.1}/{:.1} while 1080p plays={:.1}/{:.1}",
+            idle_echo.0, idle_echo.1, busy_echo.0, busy_echo.1
+        ),
     );
 
     // Hiding pauses at the position; revealing does not play or reload.
@@ -517,7 +576,12 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     let revealed = p.media(cx).await;
     let shown = p.read(cx, |b, cx| b.native_visible(cx)).unwrap_or(false);
     p.shot("large-revealed-paused", cx).await;
-    let collapse_ok = hidden.paused() && still.paused() && (still.t() - hidden.t()).abs() < 0.05 && revealed.paused() && (revealed.t() - hidden.t()).abs() < 0.05 && shown;
+    let collapse_ok = hidden.paused()
+        && still.paused()
+        && (still.t() - hidden.t()).abs() < 0.05
+        && revealed.paused()
+        && (revealed.t() - hidden.t()).abs() < 0.05
+        && shown;
 
     p.play_past(revealed.t() + 0.5, cx).await;
     p.ws(cx, |ws, window, cx| ws.open_picker(window, cx));
@@ -526,7 +590,8 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     p.ws(cx, |ws, window, cx| ws.picker().clone().update(cx, |picker, cx| picker.close(window, cx)));
     p.wait(1500, cx).await;
     let after_picker = p.media(cx).await;
-    let picker_ok = under_picker.paused() && after_picker.paused() && (after_picker.t() - under_picker.t()).abs() < 0.05;
+    let picker_ok =
+        under_picker.paused() && after_picker.paused() && (after_picker.t() - under_picker.t()).abs() < 0.05;
 
     p.play_past(after_picker.t() + 0.5, cx).await;
     let other = p.ws(cx, |ws, window, cx| ws.create_project("media-other", Vec::new(), None, window, cx));
@@ -580,8 +645,14 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     let file = p.read(cx, |b, _| b.local_file()).flatten();
     p.check(
         "media.reload-restore-paused",
-        reloaded.paused() && reloaded_later.paused() && reloaded_later.t() == 0.0 && restored_later.paused() && restored_later.t() == 0.0
-            && restored.f("rs") >= 1.0 && file.as_ref() == Some(&large) && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default()),
+        reloaded.paused()
+            && reloaded_later.paused()
+            && reloaded_later.t() == 0.0
+            && restored_later.paused()
+            && restored_later.t() == 0.0
+            && restored.f("rs") >= 1.0
+            && file.as_ref() == Some(&large)
+            && !json.contains(&scryne::panels::browser::stream::origin().unwrap_or_default()),
         format!("reloaded: {} | restored: {} file={file:?}", reloaded_later.short(), restored_later.short()),
     );
 
@@ -605,9 +676,15 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     let replaced = p.failed(15, cx).await;
     p.check(
         "media.deleted-replaced",
-        loaded.f("rs") >= 1.0 && missing.as_deref().is_some_and(|m| m.starts_with("Missing")) && back_again.f("rs") >= 1.0
-            && back_state == LoadState::Loaded && replaced.is_some(),
-        format!("deleted={missing:?} | retried: {} {back_state:?} | replaced by a damaged file={replaced:?}", back_again.short()),
+        loaded.f("rs") >= 1.0
+            && missing.as_deref().is_some_and(|m| m.starts_with("Missing"))
+            && back_again.f("rs") >= 1.0
+            && back_state == LoadState::Loaded
+            && replaced.is_some(),
+        format!(
+            "deleted={missing:?} | retried: {} {back_state:?} | replaced by a damaged file={replaced:?}",
+            back_again.short()
+        ),
     );
 
     // Deleted while playing: a later range is missing.
@@ -632,11 +709,7 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     let page_loaded = p.state(cx) == LoadState::Loaded;
     let page_media = page_media(&p, cx).await;
     p.shot("page-media", cx).await;
-    p.check(
-        "media.page-own-media",
-        page_loaded && page_media.0,
-        format!("loaded={page_loaded} {}", page_media.1),
-    );
+    p.check("media.page-own-media", page_loaded && page_media.0, format!("loaded={page_loaded} {}", page_media.1));
 
     // Sound the pause script cannot reach (Web Audio, an Audio object
     // outside the document): the page is muted while hidden, and only then.
@@ -728,9 +801,8 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     let end = (webkit().len(), fds(&pid, &media).0, me("VmRSS"));
     let parked = scryne::panels::browser::parked_page().map(|(view, _, _)| view.entity_id());
     // Each closed page is released, or is the one parked page.
-    let released = views
-        .iter()
-        .all(|v| v.as_ref().is_some_and(|(weak, id)| weak.upgrade().is_none() || Some(*id) == parked));
+    let released =
+        views.iter().all(|v| v.as_ref().is_some_and(|(weak, id)| weak.upgrade().is_none() || Some(*id) == parked));
     let pages: std::collections::BTreeSet<_> = views.iter().flatten().map(|(_, id)| *id).collect();
     let held = media_fds(&media);
     let end_kinds = fd_kinds();
@@ -808,6 +880,9 @@ fn main() {
         cx.activate(true);
     });
     let failed = FAILED.load(std::sync::atomic::Ordering::SeqCst);
-    println!("quit: the app returned ({})", if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") });
+    println!(
+        "quit: the app returned ({})",
+        if failed == usize::MAX { "before the checks ended".to_string() } else { format!("{failed} failed") }
+    );
     std::process::exit(i32::from(failed != 0));
 }

@@ -153,15 +153,14 @@ pub fn chrome(
         })
         .children(button)
         .context_menu(move |menu, window, cx| {
-        let menu = extra(menu, window, cx);
-        let Some(workspace) = workspace::workspace_in(window, cx) else { return menu };
-        let menu = if menu.is_empty() { menu } else { menu.separator() };
-        workspace.read(cx).tab_menu(&key, menu, cx)
-    })
+            let menu = extra(menu, window, cx);
+            let Some(workspace) = workspace::workspace_in(window, cx) else { return menu };
+            let menu = if menu.is_empty() { menu } else { menu.separator() };
+            workspace.read(cx).tab_menu(&key, menu, cx)
+        })
 }
 
 /// No items of the panel's own.
 pub fn no_items(menu: PopupMenu, _: &mut Window, _: &mut App) -> PopupMenu {
     menu
 }
-

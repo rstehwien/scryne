@@ -216,7 +216,8 @@ mod tests {
 
     #[test]
     fn the_label_is_the_typed_name_then_the_title_then_the_profile_then_the_program() {
-        let profile = Profile { label: Some("Claude".into()), command: Some("claude --resume x".into()), ..Default::default() };
+        let profile =
+            Profile { label: Some("Claude".into()), command: Some("claude --resume x".into()), ..Default::default() };
         assert_eq!(label(&spec("mine", Some(profile.clone())), Some("osc"), None), "mine");
         assert_eq!(label(&spec("", Some(profile.clone())), Some("osc"), None), "osc");
         assert_eq!(label(&spec("", Some(profile.clone())), Some("  "), None), "Claude");
@@ -264,7 +265,10 @@ mod tests {
         let own = ShellSpec { icon: Some("codex".into()), ..spec("", Some(profile)) };
         assert_eq!(icon_for(&own, None), IconSource::Glyph("codex"));
         assert_eq!(icon_for(&spec("", None), None), IconSource::Glyph("terminal"));
-        assert_eq!(profile_icon(&Profile { icon: Some("server".into()), ..Default::default() }), IconSource::Glyph("server"));
+        assert_eq!(
+            profile_icon(&Profile { icon: Some("server".into()), ..Default::default() }),
+            IconSource::Glyph("server")
+        );
         assert_eq!(profile_icon(&Profile::default()), IconSource::Glyph("terminal"));
         assert_eq!(icon_source("nonsense"), IconSource::Glyph("terminal"));
         assert_eq!(icon_source("/icons/devbox.svg"), IconSource::File(PathBuf::from("/icons/devbox.svg")));
@@ -327,18 +331,11 @@ mod tests {
             entry("logs", None),
             entry("logs", None),
         ]);
-        let want: Vec<Option<String>> = [
-            Some("api"),
-            Some("web"),
-            None,
-            Some("api 1"),
-            Some("api 2"),
-            Some("1"),
-            Some("2"),
-        ]
-        .into_iter()
-        .map(|s| s.map(str::to_string))
-        .collect();
+        let want: Vec<Option<String>> =
+            [Some("api"), Some("web"), None, Some("api 1"), Some("api 2"), Some("1"), Some("2")]
+                .into_iter()
+                .map(|s| s.map(str::to_string))
+                .collect();
         assert_eq!(got, want);
     }
 }

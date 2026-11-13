@@ -227,7 +227,8 @@ impl TreeModel {
         let mut old = std::mem::take(&mut self.places);
         let mut added = Vec::new();
         for spec in specs {
-            let same = |place: &Place| place.owner == spec.owner && place.path == spec.path && place.is_dir == spec.is_dir;
+            let same =
+                |place: &Place| place.owner == spec.owner && place.path == spec.path && place.is_dir == spec.is_dir;
             if let Some(ix) = old.iter().position(same) {
                 self.places.push(old.remove(ix));
                 continue;
@@ -338,7 +339,9 @@ impl TreeModel {
     /// The repositories directly inside a listed directory, whose own
     /// directories need not be listed.
     pub fn child_repos(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        self.dirs.iter().flat_map(|(dir, state)| state.listing.iter().flat_map(move |listing| listing.repos.iter().map(move |name| dir.join(name))))
+        self.dirs.iter().flat_map(|(dir, state)| {
+            state.listing.iter().flat_map(move |listing| listing.repos.iter().map(move |name| dir.join(name)))
+        })
     }
 
     /// Listed directories that are repository roots.
@@ -390,7 +393,8 @@ impl TreeModel {
 
     /// The expanded directories of `place`, sorted, so parents come first.
     pub fn expanded_dirs(&self, place: PlaceId) -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = self.place(place).map(|place| place.expanded.iter().cloned().collect()).unwrap_or_default();
+        let mut dirs: Vec<PathBuf> =
+            self.place(place).map(|place| place.expanded.iter().cloned().collect()).unwrap_or_default();
         dirs.sort();
         dirs
     }
@@ -400,7 +404,11 @@ impl TreeModel {
         self.places
             .iter()
             .filter(|place| place.is_dir)
-            .map(|place| SavedPlace { owner: place.owner, path: place.path.clone(), expanded: self.expanded_dirs(place.id) })
+            .map(|place| SavedPlace {
+                owner: place.owner,
+                path: place.path.clone(),
+                expanded: self.expanded_dirs(place.id),
+            })
             .collect()
     }
 
@@ -437,13 +445,27 @@ impl TreeModel {
     /// The rows below directory `dir` of `place` as its listings show them,
     /// opening the directories `expanded` names rather than the place's own
     /// expanded ones.
-    pub fn push_listing(&self, place: PlaceId, dir: &Path, depth: usize, rows: &mut Vec<Row>, expanded: &dyn Fn(&Path) -> bool) {
+    pub fn push_listing(
+        &self,
+        place: PlaceId,
+        dir: &Path,
+        depth: usize,
+        rows: &mut Vec<Row>,
+        expanded: &dyn Fn(&Path) -> bool,
+    ) {
         if let Some(place) = self.place(place) {
             self.push_children(place, dir, depth, rows, expanded);
         }
     }
 
-    fn push_children(&self, place: &Place, dir: &Path, depth: usize, rows: &mut Vec<Row>, expanded: &dyn Fn(&Path) -> bool) {
+    fn push_children(
+        &self,
+        place: &Place,
+        dir: &Path,
+        depth: usize,
+        rows: &mut Vec<Row>,
+        expanded: &dyn Fn(&Path) -> bool,
+    ) {
         let placeholder = |kind| Row::Placeholder { place: place.id, parent: dir.to_path_buf(), depth, kind };
         let state = self.dirs.get(dir);
         let Some(listing) = state.and_then(|state| state.listing.as_ref()) else {
@@ -458,7 +480,13 @@ impl TreeModel {
         for entry in &listing.entries {
             let path = dir.join(&entry.name);
             let open = entry.is_dir && expanded(&path);
-            rows.push(Row::Node { place: place.id, path: path.clone(), name: entry.display.clone(), is_dir: entry.is_dir, depth });
+            rows.push(Row::Node {
+                place: place.id,
+                path: path.clone(),
+                name: entry.display.clone(),
+                is_dir: entry.is_dir,
+                depth,
+            });
             if open {
                 self.push_children(place, &path, depth + 1, rows, expanded);
             }
@@ -587,7 +615,9 @@ mod tests {
                 RowKey::Node(w, PathBuf::from("/w/a")),
             ]
         );
-        assert!(rows.iter().all(|row| row.node().is_none() == matches!(row, Row::Project { .. } | Row::Session { .. })));
+        assert!(
+            rows.iter().all(|row| row.node().is_none() == matches!(row, Row::Project { .. } | Row::Session { .. }))
+        );
     }
 
     #[test]

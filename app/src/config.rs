@@ -347,8 +347,7 @@ impl Settings {
                 }
             }
         }
-        if let Some(relative) =
-            self.discovery.exclude.iter().find(|path| !path.is_absolute() && !path.starts_with("~"))
+        if let Some(relative) = self.discovery.exclude.iter().find(|path| !path.is_absolute() && !path.starts_with("~"))
         {
             return Err(Invalid {
                 path: vec!["discovery".into(), "exclude".into()],
@@ -709,7 +708,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        Area, Config, ConfigError, DEFAULT_SCRUB, Position, ProfileKind, Restore, Settings, WatchState, expand, locate, parse, placeholders,
+        Area, Config, ConfigError, DEFAULT_SCRUB, Position, ProfileKind, Restore, Settings, WatchState, expand, locate,
+        parse, placeholders,
     };
 
     fn vars(name: &str) -> Option<String> {
@@ -755,7 +755,9 @@ mod tests {
 
     #[test]
     fn the_default_scrub_list_keeps_the_owners_own_settings() {
-        for name in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "CLAUDE_CODE_CHILD_SESSION"] {
+        for name in
+            ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "CLAUDE_CODE_CHILD_SESSION"]
+        {
             assert!(DEFAULT_SCRUB.contains(&name), "{name}");
         }
         for name in ["CLAUDE_EFFORT", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "MCP_TIMEOUT"] {
@@ -853,7 +855,8 @@ mod tests {
         assert_eq!((d.max_depth, d.dir_budget), (6, 20_000));
         assert!(d.exclude.is_empty());
 
-        let d = ok(r#"{ "discovery": { "max_depth": 2, "exclude": ["~/big", "/abs/x"], "dir_budget": 50 } }"#).discovery;
+        let d =
+            ok(r#"{ "discovery": { "max_depth": 2, "exclude": ["~/big", "/abs/x"], "dir_budget": 50 } }"#).discovery;
         assert_eq!((d.max_depth, d.dir_budget), (2, 50));
         assert_eq!(d.exclude, [PathBuf::from("/home/u/big"), PathBuf::from("/abs/x")]);
         // A key left out keeps its default.
@@ -904,7 +907,9 @@ mod tests {
             ok(&format!(r#"{{ "profiles": {{ "a": {{ "watch": [{{ "pattern": "x", "state": "{state}" }}] }} }} }}"#));
         }
         for bad in ["done", "idle", "needs_input", ""] {
-            let e = err(&format!("{{ \"profiles\": {{ \"a\": {{ \"watch\": [\n{{ \"pattern\": \"x\",\n \"state\": \"{bad}\" }}] }} }} }}"));
+            let e = err(&format!(
+                "{{ \"profiles\": {{ \"a\": {{ \"watch\": [\n{{ \"pattern\": \"x\",\n \"state\": \"{bad}\" }}] }} }} }}"
+            ));
             assert_eq!(line(&e), 3, "{bad}: {e}");
             assert!(e.message.contains("unknown variant"), "{e}");
         }
@@ -942,10 +947,9 @@ mod tests {
     fn columns_count_characters() {
         // Serde's error and a scanner-placed error, each after an accented
         // character on the same line: both count it as one column.
-        for text in [
-            "{ \"profiles\": { \"é\": { \"command\": 5 } } }",
-            "{ \"profiles\": { \"é\": { \"command\": \"{x}\" } } }",
-        ] {
+        for text in
+            ["{ \"profiles\": { \"é\": { \"command\": 5 } } }", "{ \"profiles\": { \"é\": { \"command\": \"{x}\" } } }"]
+        {
             let plain = err(&text.replace('é', "e"));
             assert_eq!(err(text).position, plain.position, "{text}");
         }

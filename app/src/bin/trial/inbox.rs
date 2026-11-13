@@ -5,7 +5,9 @@
 use std::{path::Path, time::Duration};
 
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::{Action, AppContext as _, Entity, Focusable as _, Modifiers, MouseMoveEvent, Pixels, PlatformInput, point, px};
+use gpui_kit::{
+    Action, AppContext as _, Entity, Focusable as _, Modifiers, MouseMoveEvent, Pixels, PlatformInput, point, px,
+};
 use scryne::{
     actions::MinimizeInbox,
     panels::{
@@ -185,7 +187,11 @@ fn dispatch(t: &mut Trial, action: impl Action) {
 /// The pointer leaves the Inbox, so that its order is not kept (R2.5).
 pub fn away(t: &mut Trial) {
     let position = point(px(WINDOW.0 * 0.6), px(WINDOW.1 * 0.4));
-    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    }));
     t.settle(60);
 }
 
@@ -331,7 +337,14 @@ fn collapse(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent, a: ProjectId) -> 
     let mut ok = report(t, b1, "state=done", Status::Done) && wait_row(t, b1.id, |line| line.is_some());
     let Some(inbox) = inbox_panel(t) else { anyhow::bail!("no Inbox") };
     let shot = t.shot("inbox-rows");
-    t.check_shot("inbox.shot", AREA, "A screenshot of the Inbox with two projects' rows, for the owner's eye", Some(true), json!({}), shot);
+    t.check_shot(
+        "inbox.shot",
+        AREA,
+        "A screenshot of the Inbox with two projects' rows, for the owner's eye",
+        Some(true),
+        json!({}),
+        shot,
+    );
     t.key("ctrl-shift-i")?;
     t.settle(100);
     ok &= t.focused_key().as_deref() == Some("inbox");
@@ -347,7 +360,8 @@ fn collapse(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent, a: ProjectId) -> 
     }
     t.key("left")?;
     t.settle(100);
-    let collapsed = lines(t).iter().any(|line| matches!(line, Line::Header { project, collapsed: true, .. } if *project == a));
+    let collapsed =
+        lines(t).iter().any(|line| matches!(line, Line::Header { project, collapsed: true, .. } if *project == a));
     let rows_hidden = row(t, a1.id).is_none() && row(t, a2.id).is_none();
     let badge = drawn(t, &format!("badge-inbox-header:{}:needs-input", a2.key)).is_some();
     let json = t.read(|ws, cx| ws.layout_json(cx));
@@ -394,7 +408,8 @@ fn enter_in_focus_mode(t: &mut Trial, a1: &Agent, b1: &Agent, a: ProjectId, b: P
     t.with_ws(|ws, _, cx| ws.set_current_project(Some(a), cx));
     t.settle(100);
     let hidden = !t.app(|_, cx| scryne::panels::tab::TabFilter::shows(&b1.key, cx));
-    let sent = report(t, b1, "state=blocked:kind=permission", Status::NeedsPermission) && wait_row(t, b1.id, |line| line.is_some());
+    let sent = report(t, b1, "state=blocked:kind=permission", Status::NeedsPermission)
+        && wait_row(t, b1.id, |line| line.is_some());
     let Some(inbox) = inbox_panel(t) else { anyhow::bail!("no Inbox") };
     t.key("ctrl-shift-i")?;
     t.settle(100);
@@ -468,7 +483,8 @@ fn focus_key(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
     // Clear status on A2's needs-input row.
     let needs = in_group(row(t, a2.id).as_ref(), Group::NeedsYou);
     dispatch(t, ClearStatus { session: a2.id });
-    let cleared_status = needs && wait_row(t, a2.id, |line| line.is_none()) && status_of(t, a2) == (Status::Idle, Source::Manual);
+    let cleared_status =
+        needs && wait_row(t, a2.id, |line| line.is_none()) && status_of(t, a2) == (Status::Idle, Source::Manual);
     // With no rows at all: the message, and nothing moves.
     let empty = t.app(|_, cx| scryne::panels::inbox::row_count(cx)) == 0;
     let (mut message, mut stayed, mut cleared) = (None, false, false);
@@ -478,7 +494,8 @@ fn focus_key(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
         t.settle(100);
         message = t.read(|ws, _| ws.message().map(|m| m.to_string()));
         let drawn_message = drawn(t, "status-message").is_some();
-        stayed = t.focused_key() == Some(agent.clone()) && t.read(|ws, cx| ws.layout_json(cx)) == before && drawn_message;
+        stayed =
+            t.focused_key() == Some(agent.clone()) && t.read(|ws, cx| ws.layout_json(cx)) == before && drawn_message;
         cleared = t.wait_until(Duration::from_secs(5), |t| t.read(|ws, _| ws.message().is_none())).is_some();
     }
     t.check(
@@ -511,7 +528,8 @@ fn fits(rows: usize) -> Pixels {
 /// no shorter than the dock's minimum.
 fn want(t: &mut Trial, rows: usize) -> Pixels {
     let group = t.panel("inbox").map(|info| info.group);
-    let tab_bar = group.and_then(|group| t.app(|_, cx| scryne::workspace::splits::tab_bar(group, cx))).unwrap_or(px(32.));
+    let tab_bar =
+        group.and_then(|group| t.app(|_, cx| scryne::workspace::splits::tab_bar(group, cx))).unwrap_or(px(32.));
     fits(rows).max(SLOT_MIN - tab_bar - HEADER_HEIGHT)
 }
 
@@ -555,7 +573,11 @@ fn height(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Result<(
     };
     // A second row while the pointer is over the Projects panel waits.
     let over = point(px(150.), px(WINDOW.1 * 0.8));
-    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: over, pressed_button: None, modifiers: Modifiers::default() }));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position: over,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    }));
     t.settle(60);
     ok &= report(t, a2, "state=blocked", Status::NeedsInput) && wait_row(t, a2.id, |line| line.is_some());
     t.settle(300);
@@ -626,9 +648,14 @@ fn leave_missed(t: &mut Trial, b1: &Agent) -> anyhow::Result<()> {
     away(t);
     let split = slot(t).map(|(split, ..)| split);
     let over = point(px(150.), px(WINDOW.1 * 0.8));
-    t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: over, pressed_button: None, modifiers: Modifiers::default() }));
+    t.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position: over,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    }));
     t.settle(60);
-    let hovered = |t: &mut Trial| split.is_some_and(|split| t.app(|_, cx| scryne::workspace::splits::is_hovered(split, cx)));
+    let hovered =
+        |t: &mut Trial| split.is_some_and(|split| t.app(|_, cx| scryne::workspace::splits::is_hovered(split, cx)));
     let over_split = hovered(t);
     // Another window takes the focus, with no mouse-leave, and gives it back.
     let other = t.h.open(gpui_kit::size(px(200.), px(100.)), |_, cx| cx.new(|_| Blank))?;
@@ -678,8 +705,9 @@ fn minimize(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
     }
     t.settle(200);
     away(t);
-    let minimized =
-        !shown(t) && drawn(t, "inbox").is_none() && inbox_panel(t).is_some_and(|inbox| t.app(|_, cx| inbox.read(cx).is_minimized()));
+    let minimized = !shown(t)
+        && drawn(t, "inbox").is_none()
+        && inbox_panel(t).is_some_and(|inbox| t.app(|_, cx| inbox.read(cx).is_minimized()));
     let strip = drawn(t, "inbox-strip");
     let counts = t.app(|_, cx| inbox_mod::strip(cx));
     let drawn_counts = drawn(t, "inbox-strip:needs").is_some() && drawn(t, "inbox-strip:done").is_some();
@@ -726,7 +754,9 @@ fn minimize(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
         dispatch(t, Dismiss { session });
     }
     let hidden = t
-        .wait_until(Duration::from_secs(5), |t| t.app(|_, cx| inbox_mod::row_count(cx)) == 0 && !shown(t) && drawn(t, "inbox").is_none())
+        .wait_until(Duration::from_secs(5), |t| {
+            t.app(|_, cx| inbox_mod::row_count(cx)) == 0 && !shown(t) && drawn(t, "inbox").is_none()
+        })
         .is_some();
     t.check(
         "inbox.minimize",

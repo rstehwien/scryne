@@ -33,7 +33,8 @@ pub fn has_unsaved_edits(path: &std::path::Path, cx: &App) -> bool {
 /// notification says the saved file opens. A failure is a notification
 /// too, and the task's error.
 pub fn open(path: PathBuf, window: &mut Window, cx: &mut App) -> Task<Result<(), SharedString>> {
-    let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string());
+    let name =
+        path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string());
     if has_unsaved_edits(&path, cx) {
         window.push_notification(
             format!("Opening the saved {name}: its unsaved edits in Scryne are not included and stay unsaved."),
@@ -61,7 +62,8 @@ fn launch(
 ) -> Task<Result<(), SharedString>> {
     let (tx, rx) = async_channel::bounded(1);
     // Its own thread: an opener may wait for the application it starts.
-    let spawned = std::thread::Builder::new().name("scryne-opener".into()).spawn(move || _ = tx.send_blocking(opener()));
+    let spawned =
+        std::thread::Builder::new().name("scryne-opener".into()).spawn(move || _ = tx.send_blocking(opener()));
     window.spawn(cx, async move |cx| {
         let result = match spawned {
             Ok(_) => rx.recv().await.unwrap_or_else(|_| Err("the opener stopped without a result".into())),

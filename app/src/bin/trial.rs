@@ -42,10 +42,10 @@ mod paste;
 mod profiles;
 #[path = "trial/projects.rs"]
 mod projects;
-#[path = "trial/repos.rs"]
-mod repos;
 #[path = "trial/reports.rs"]
 mod reports;
+#[path = "trial/repos.rs"]
+mod repos;
 #[path = "trial/restart.rs"]
 mod restart;
 #[path = "trial/resume.rs"]
@@ -192,7 +192,9 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     t.metrics.insert("fixture_files".into(), json!(fixture.files));
     t.metrics.insert("rss_kb_process_start".into(), json!(rss_start));
 
-    let gpu = t.app(|window, _| window.gpu_specs().map(|g| format!("{} / {} {}", g.device_name, g.driver_name, g.driver_info)));
+    let gpu = t.app(|window, _| {
+        window.gpu_specs().map(|g| format!("{} / {} {}", g.device_name, g.driver_name, g.driver_info))
+    });
 
     // PERF: first frame of the full default workspace, then terminals ready.
     let agent_prompt = {
@@ -275,10 +277,14 @@ fn environment(gpu: Option<String>) -> Value {
         .ok()
         .and_then(|s| s.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l[12..].trim_matches('"').to_string()));
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|s| s.trim().to_string());
-    let rustc = Command::new("rustc").arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let cpu = std::fs::read_to_string("/proc/cpuinfo")
+    let rustc = Command::new("rustc")
+        .arg("--version")
+        .output()
         .ok()
-        .and_then(|s| s.lines().find(|l| l.starts_with("model name")).and_then(|l| l.split(':').nth(1)).map(|s| s.trim().to_string()));
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let cpu = std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|s| {
+        s.lines().find(|l| l.starts_with("model name")).and_then(|l| l.split(':').nth(1)).map(|s| s.trim().to_string())
+    });
     let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).unwrap_or_default();
     let version = |name: &str| -> Option<String> {
         let marker = format!("name = \"{name}\"\n");

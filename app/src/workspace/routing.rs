@@ -20,7 +20,9 @@ impl Workspace {
     /// that open pages check [`Self::opens_page`] first.
     pub(super) fn file_panel(&self, path: PathBuf, intent: Intent, window: &mut Window, cx: &mut App) -> PanelEntity {
         let diff = intent == Intent::Diff;
-        let asset = |path: PathBuf, reason: AssetReason, cx: &mut App| PanelEntity::Asset(AssetPanel::open(path, reason, diff, cx));
+        let asset = |path: PathBuf, reason: AssetReason, cx: &mut App| {
+            PanelEntity::Asset(AssetPanel::open(path, reason, diff, cx))
+        };
         match route::route(&path, intent) {
             Surface::Editor { .. } | Surface::Web => match FilePanel::open(path.clone(), window, cx) {
                 Ok(panel) => PanelEntity::File(panel),
@@ -72,7 +74,8 @@ impl Workspace {
         let flags = info.entity.flags(cx);
         panel.set_preview(flags.preview, cx);
         panel.set_pinned(flags.pinned, cx);
-        let ix = self.panels(cx).iter().filter(|other| other.group == info.group).position(|other| other.key == info.key);
+        let ix =
+            self.panels(cx).iter().filter(|other| other.group == info.group).position(|other| other.key == info.key);
         let (handle, id) = (panel.dock_handle(), panel.panel_id());
         // Added before the old tab goes, so its group still exists; removed
         // by entity, as both have the same key.

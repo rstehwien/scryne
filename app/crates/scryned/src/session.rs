@@ -340,7 +340,14 @@ impl Session {
 
     /// Attaches `conn` on `stream`, calling `reply` before the checkpoint
     /// goes out. Fails once the session has exited.
-    pub fn attach(&self, owner: &dyn Owner, conn: &Arc<Conn>, stream: u32, mode: AttachMode, reply: impl FnOnce()) -> bool {
+    pub fn attach(
+        &self,
+        owner: &dyn Owner,
+        conn: &Arc<Conn>,
+        stream: u32,
+        mode: AttachMode,
+        reply: impl FnOnce(),
+    ) -> bool {
         let mut st = self.state();
         if self.removed.load(Ordering::Acquire) {
             return false;

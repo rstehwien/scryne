@@ -3,13 +3,13 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use gpui_kit::AppContext as _;
 use gpui_kit::component::dock::DockPlacement;
 use scryne::{
     panels::file::FileMode,
     sessions::{Sessions, ShellSpec, status::Status},
     workspace::MoveTarget,
 };
-use gpui_kit::AppContext as _;
 use serde_json::json;
 
 use crate::{harness::*, layout::parent_split};
@@ -115,7 +115,8 @@ fn redraw_case(t: &mut Trial, id: &str, label: &str, spec: ShellSpec) -> anyhow:
     let program = spec.resolved_program();
     let args = spec.args.clone();
     let (key, panel) = t.new_terminal(spec, DockPlacement::Center)?;
-    let mv = t.with_ws(|ws, window, cx| ws.move_panel_to(&key, MoveTarget::SplitRightOf(agent.clone().into()), window, cx));
+    let mv =
+        t.with_ws(|ws, window, cx| ws.move_panel_to(&key, MoveTarget::SplitRightOf(agent.clone().into()), window, cx));
     t.focus_key(&key);
     let s = t.terminal_session(&key)?;
     let prompt_ms = t.wait_text(&s, Duration::from_secs(10), |x| !x.trim().is_empty());
@@ -192,18 +193,36 @@ pub fn resize_redraw(t: &mut Trial) -> anyhow::Result<()> {
     };
     // ShellSpec with program None runs `$SHELL -l` with the user's rc files.
     if let Err(e) = redraw_case(t, "Login shell ($SHELL -l, user's rc)", "login", login) {
-        t.check("term.resize-redraw-login", "terminal", "Login shell resize redraw", Some(false), json!({"error": format!("{e:#}")}));
+        t.check(
+            "term.resize-redraw-login",
+            "terminal",
+            "Login shell resize redraw",
+            Some(false),
+            json!({"error": format!("{e:#}")}),
+        );
     }
     let norc = bash_norc("redraw-norc", &root, None, &[]);
     if let Err(e) = redraw_case(t, "bash --norc (default PS1)", "norc", norc) {
-        t.check("term.resize-redraw-norc", "terminal", "bash --norc resize redraw", Some(false), json!({"error": format!("{e:#}")}));
+        t.check(
+            "term.resize-redraw-norc",
+            "terminal",
+            "bash --norc resize redraw",
+            Some(false),
+            json!({"error": format!("{e:#}")}),
+        );
     }
     // Diagnostic: no user rc, but a 70-column prompt like the login shell's.
     // Isolates "prompt wider than the narrow grid" from anything in ~/.bashrc.
     const LONG_PS1: &str = "trial@host:~/src/scryne/prototypes/gpui-trial/trial-output/fixture-xx$ ";
     let long = bash_norc("redraw-norc-longprompt", &root, Some(LONG_PS1), &[]);
     if let Err(e) = redraw_case(t, "bash --norc with a 71-char PS1 (diagnostic)", "norc-longprompt", long) {
-        t.check("term.resize-redraw-norc-longprompt", "terminal", "bash --norc long-prompt resize redraw", Some(false), json!({"error": format!("{e:#}")}));
+        t.check(
+            "term.resize-redraw-norc-longprompt",
+            "terminal",
+            "bash --norc long-prompt resize redraw",
+            Some(false),
+            json!({"error": format!("{e:#}")}),
+        );
     }
     Ok(())
 }

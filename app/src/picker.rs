@@ -31,11 +31,7 @@ use crate::{
     attention::AttentionEntry,
     config::{Profile, ProfileKind},
     panels::{PanelKind, browser::policy},
-    sessions::{
-        TerminalSession,
-        identity,
-        status::Status,
-    },
+    sessions::{TerminalSession, identity, status::Status},
     workspace::{PanelInfo, Workspace, area_name, projects::ProjectId},
 };
 
@@ -107,8 +103,14 @@ pub enum PickerCommand {
 }
 
 impl PickerCommand {
-    pub const ALL: [Self; 6] =
-        [Self::NewProject, Self::AddFolder, Self::Browser, Self::ReloadSettings, Self::ResetLayout, Self::MinimizeInbox];
+    pub const ALL: [Self; 6] = [
+        Self::NewProject,
+        Self::AddFolder,
+        Self::Browser,
+        Self::ReloadSettings,
+        Self::ResetLayout,
+        Self::MinimizeInbox,
+    ];
 }
 
 /// One row of the picker.
@@ -179,8 +181,7 @@ impl Picker {
 
     /// Type `query` into the open picker.
     pub fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.set_query(query.to_string(), window, cx));
+        self.state.update(cx, |state, cx| state.set_query(query.to_string(), window, cx));
         self.on_query(query, cx);
     }
 
@@ -285,10 +286,7 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_paths = panels
-            .iter()
-            .filter_map(|info| info.entity.file_path(cx))
-            .collect();
+        self.open_paths = panels.iter().filter_map(|info| info.entity.file_path(cx)).collect();
         self.all = panels.iter().map(|info| panel_entry(info, &folders)).collect();
         self.all.extend(detached.iter().map(|session| {
             let session = session.read(cx);
@@ -360,7 +358,9 @@ impl Picker {
         self.query = query.to_string();
         self.entries = rank(&self.all, query).into_iter().map(|ix| self.all[ix].clone()).collect();
         // A web address the owner typed comes first, then a file path.
-        if let Some(open) = self.path_entry(query.trim()).or_else(|| url_entry(query).filter(|_| self.mode == Mode::Panels)) {
+        if let Some(open) =
+            self.path_entry(query.trim()).or_else(|| url_entry(query).filter(|_| self.mode == Mode::Panels))
+        {
             self.entries.insert(0, open);
         }
         cx.notify();
@@ -487,7 +487,8 @@ impl Picker {
     ) {
         self.mode = Mode::Directory(profile);
         self.all = vec![directory_entry(default.clone(), "Default")];
-        self.all.extend(folders.iter().filter(|dir| **dir != default).map(|dir| directory_entry(dir.clone(), "Folder")));
+        self.all
+            .extend(folders.iter().filter(|dir| **dir != default).map(|dir| directory_entry(dir.clone(), "Folder")));
         self.default_dir = Some(default);
         self.folders = folders;
         self.set_query("", window, cx);
@@ -498,8 +499,7 @@ impl Picker {
     /// highlighted in the list it showed before, which an unchanged (empty)
     /// query does not reset.
     fn highlight_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(0)), window, cx));
+        self.state.update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(0)), window, cx));
     }
 
     /// The highlighted row of [`Self::entries`], which Enter chooses.
@@ -548,7 +548,8 @@ fn panel_entry(info: &PanelInfo, folders: &[PathBuf]) -> PickerEntry {
 fn new_session_entries(profiles: &IndexMap<String, Profile>, folder: Option<&Path>) -> Vec<PickerEntry> {
     let agent = |profile: &Profile| profile.kind() == ProfileKind::Agent;
     let quick = |profile: &Profile| folder.filter(|_| agent(profile));
-    let mut all: Vec<PickerEntry> = profiles.iter().map(|(name, profile)| profile_entry(name, profile, quick(profile))).collect();
+    let mut all: Vec<PickerEntry> =
+        profiles.iter().map(|(name, profile)| profile_entry(name, profile, quick(profile))).collect();
     if let Some(folder) = folder {
         all.extend(profiles.iter().filter(|(_, profile)| agent(profile)).map(|(name, profile)| PickerEntry {
             target: PickerTarget::ChooseDirectory(name.clone()),
@@ -646,11 +647,8 @@ fn command_entry(command: PickerCommand) -> PickerEntry {
 /// order of `all` (the layout's, then the commands), with attention on top.
 fn rank(all: &[PickerEntry], query: &str) -> Vec<usize> {
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut scored: Vec<(i32, usize)> = all
-        .iter()
-        .enumerate()
-        .filter_map(|(ix, entry)| score(entry, &terms).map(|score| (score, ix)))
-        .collect();
+    let mut scored: Vec<(i32, usize)> =
+        all.iter().enumerate().filter_map(|(ix, entry)| score(entry, &terms).map(|score| (score, ix))).collect();
     scored.sort_by_key(|(score, ix)| (-score, all[*ix].attention.is_none(), *ix));
     scored.into_iter().map(|(_, ix)| ix).collect()
 }
@@ -741,12 +739,7 @@ fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
                 .gap_2()
                 .child(div().flex_none().text_sm().text_color(theme.foreground).child(entry.label.clone()))
                 .child(
-                    div()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .truncate()
-                        .child(entry.detail.clone()),
+                    div().min_w_0().text_xs().text_color(theme.muted_foreground).truncate().child(entry.detail.clone()),
                 ),
         )
         .when_some(attention, |this, label| {
@@ -787,11 +780,7 @@ fn key_hint(keys: &'static str, label: &'static str, cx: &App) -> impl IntoEleme
     let theme = cx.theme();
     h_flex()
         .gap_1()
-        .children(
-            keys.split(' ')
-                .filter_map(|key| Keystroke::parse(key).ok())
-                .map(|key| Kbd::new(key).outline()),
-        )
+        .children(keys.split(' ').filter_map(|key| Keystroke::parse(key).ok()).map(|key| Kbd::new(key).outline()))
         .child(div().text_color(theme.muted_foreground).child(label))
 }
 
@@ -913,7 +902,10 @@ mod tests {
         assert_eq!(entry.target, PickerTarget::OpenUrl("http://localhost:5173/".into()));
         assert_eq!(entry.kind, Some(crate::panels::PanelKind::Browser));
         assert_eq!(entry.label.as_ref(), "Open http://localhost:5173/");
-        assert_eq!(url_entry(" https://example.com/docs ").map(|e| e.target), Some(PickerTarget::OpenUrl("https://example.com/docs".into())));
+        assert_eq!(
+            url_entry(" https://example.com/docs ").map(|e| e.target),
+            Some(PickerTarget::OpenUrl("https://example.com/docs".into()))
+        );
         for query in ["readme", "src/main.rs", "index.html", "agent shell", ""] {
             assert!(url_entry(query).is_none(), "{query:?}");
         }
@@ -931,7 +923,8 @@ mod tests {
         use crate::config::Profile;
         let mut profiles = indexmap::IndexMap::new();
         profiles.insert("shell".to_string(), Profile::default());
-        let agent = Profile { agent: true, command: Some("claude".into()), label: Some("Claude".into()), ..Default::default() };
+        let agent =
+            Profile { agent: true, command: Some("claude".into()), label: Some("Claude".into()), ..Default::default() };
         profiles.insert("claude".to_string(), agent);
         let folder = std::path::Path::new("/w/app");
 
@@ -939,7 +932,11 @@ mod tests {
         let targets: Vec<_> = rows.iter().map(|row| row.target.clone()).collect();
         assert_eq!(
             targets,
-            [PickerTarget::Profile("shell".into()), PickerTarget::Profile("claude".into()), PickerTarget::ChooseDirectory("claude".into())]
+            [
+                PickerTarget::Profile("shell".into()),
+                PickerTarget::Profile("claude".into()),
+                PickerTarget::ChooseDirectory("claude".into())
+            ]
         );
         assert_eq!(rows[1].detail.as_ref(), "in /w/app · claude · claude", "the agent says where it starts");
         assert_eq!(rows[0].detail.as_ref(), "shell", "a shell still asks");

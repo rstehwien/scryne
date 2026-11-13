@@ -1,18 +1,20 @@
 //! Window chrome: the title bar and the status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     dock::DockPlacement,
     h_flex,
     kbd::Kbd,
     status_bar::StatusBar,
-    TitleBar,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{PanelInfo, Workspace, area_name, skin::{kind_icon, relative_detail}};
+use super::{
+    PanelInfo, Workspace, area_name,
+    skin::{kind_icon, relative_detail},
+};
 use crate::actions::{NextAttention, OpenPicker, ToggleExplorer, ToggleTheme, ToggleUtilities};
 
 pub(super) fn title_bar(
@@ -108,7 +110,12 @@ pub(super) fn title_bar(
             this.child(count_button("count-needs", counts.needs, theme.warning, "Sessions that need you or failed"))
         })
         .when(counts.finished > 0, |this| {
-            this.child(count_button("count-done", counts.finished, theme.green, "Sessions that finished since you looked"))
+            this.child(count_button(
+                "count-done",
+                counts.finished,
+                theme.green,
+                "Sessions that finished since you looked",
+            ))
         });
 
     let theme_button = Button::new("toggle-theme")
@@ -123,9 +130,8 @@ pub(super) fn title_bar(
     let workspace_entity = cx.weak_entity();
     TitleBar::new()
         .on_close_window(move |_, window, cx| {
-            let close = workspace_entity
-                .update(cx, |workspace, cx| workspace.should_close_window(window, cx))
-                .unwrap_or(true);
+            let close =
+                workspace_entity.update(cx, |workspace, cx| workspace.should_close_window(window, cx)).unwrap_or(true);
             if close {
                 window.remove_window();
             }
@@ -153,10 +159,7 @@ pub(super) fn status_bar(
     let theme = cx.theme();
     let dock_open = |placement| workspace.is_dock_open(placement, cx);
     let hidden_attention = |placement| {
-        panels
-            .iter()
-            .filter(|info| info.placement == placement && info.attention.is_some() && !info.visible)
-            .count()
+        panels.iter().filter(|info| info.placement == placement && info.attention.is_some() && !info.visible).count()
     };
 
     let active = workspace.active_panel(window, cx);

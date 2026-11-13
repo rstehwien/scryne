@@ -171,7 +171,8 @@ fn status(t: &mut Trial) -> anyhow::Result<()> {
 
     // A monitored command ending while the session is unfocused, with exit 1.
     let mut spec = bash_norc("monitored", &root, Some("$ "), &[]);
-    spec.profile = Some(SessionProfile { name: "monitored".into(), profile: Profile { monitor: true, ..Default::default() } });
+    spec.profile =
+        Some(SessionProfile { name: "monitored".into(), profile: Profile { monitor: true, ..Default::default() } });
     let (key, _) = t.new_terminal(spec, DockPlacement::Center)?;
     let s = t.terminal_session(&key)?;
     t.wait_text(&s, Duration::from_secs(5), |x| x.trim_end().ends_with('$'));
@@ -230,7 +231,8 @@ fn hand_typed_agent(t: &mut Trial) -> anyhow::Result<()> {
     t.wait_text(&s, Duration::from_secs(5), |x| x.trim_end().ends_with('$'));
     t.focus_key(&agent);
     let view = |t: &mut Trial| {
-        t.h.cx.read_entity(&s, |s, _| (s.status().is_agent(), s.icon_source(), s.label().to_string(), s.spec.session_id))
+        t.h.cx
+            .read_entity(&s, |s, _| (s.status().is_agent(), s.icon_source(), s.label().to_string(), s.spec.session_id))
     };
     let (was_agent, was_icon, ..) = view(t);
     emit(t, &s, "7501;state=idle:app=claude:title=QnVpbGQgYm94");
@@ -422,7 +424,9 @@ fn drawn_badges(t: &mut Trial, key: &str) -> (Vec<String>, Vec<String>) {
     let ids: Vec<String> = t.elements().iter().map(last_id).collect();
     let names = |prefix: &str| {
         ids.iter()
-            .filter_map(|id| id.strip_prefix("Name(\"").and_then(|id| id.strip_suffix("\")")).and_then(|id| id.strip_prefix(prefix)))
+            .filter_map(|id| {
+                id.strip_prefix("Name(\"").and_then(|id| id.strip_suffix("\")")).and_then(|id| id.strip_prefix(prefix))
+            })
             .map(str::to_string)
             .collect::<Vec<_>>()
     };
@@ -457,7 +461,8 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
         PanelEntity::Explorer(explorer) => Some(explorer),
         _ => None,
     });
-    let others: Vec<_> = t.app(|_, cx| projects.read(cx).projects().iter().map(|p| p.id).filter(|id| *id != project).collect());
+    let others: Vec<_> =
+        t.app(|_, cx| projects.read(cx).projects().iter().map(|p| p.id).filter(|id| *id != project).collect());
     if let Some(explorer) = &explorer {
         t.app(|_, cx| {
             explorer.update(cx, |explorer, cx| {
@@ -568,7 +573,9 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
     wait_status(t, &other, Status::Done);
     let finished = counts(t);
     let other_state = t.h.cx.read_entity(&other, |s, _| (s.status().status().label(), s.status().unread()));
-    let delta = |a: scryne::attention::Counts, b: scryne::attention::Counts| (a.needs as i64 - b.needs as i64, a.finished as i64 - b.finished as i64);
+    let delta = |a: scryne::attention::Counts, b: scryne::attention::Counts| {
+        (a.needs as i64 - b.needs as i64, a.finished as i64 - b.finished as i64)
+    };
     t.check(
         "reports.counts",
         AREA,
@@ -597,7 +604,9 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
         clicked_to = t.focused_key();
     }
     let focused_needs = clicked_to.as_ref().is_some_and(|focused| {
-        t.read(|ws, cx| ws.session_entries(cx).into_iter().any(|(k, entry)| k.as_ref() == focused && entry.needs_owner()))
+        t.read(|ws, cx| {
+            ws.session_entries(cx).into_iter().any(|(k, entry)| k.as_ref() == focused && entry.needs_owner())
+        })
     });
     t.check(
         "reports.count-click",

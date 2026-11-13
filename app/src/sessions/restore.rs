@@ -123,7 +123,9 @@ fn report_only(spec: &mut ShellSpec, new_id: &str, profiles: &IndexMap<String, P
     let Some(app) = spec.last_app.clone().filter(|_| spec.was_agent == Some(true)) else {
         return Restored::Shell;
     };
-    let matching = profiles.values().find(|profile| profile.kind() == ProfileKind::Agent && identity::icon_matches_app(profile, &app));
+    let matching = profiles
+        .values()
+        .find(|profile| profile.kind() == ProfileKind::Agent && identity::icon_matches_app(profile, &app));
     match matching {
         Some(profile) => ask(spec, &profile.clone(), new_id),
         None => Restored::Shell,
@@ -348,7 +350,11 @@ mod tests {
         };
         let first_claude = banner(Button::Resume, "claude --resume-pick work");
         assert_eq!(reported(None, Some(true), Some("claude")), first_claude, "the first agent profile with the glyph");
-        assert_eq!(reported(Some(Profile::default()), Some(true), Some("claude")), first_claude, "in a terminal profile's shell");
+        assert_eq!(
+            reported(Some(Profile::default()), Some(true), Some("claude")),
+            first_claude,
+            "in a terminal profile's shell"
+        );
         assert_eq!(reported(None, Some(true), Some("codex")), banner(Button::Resume, "codex resume"));
         assert_eq!(reported(None, Some(true), Some("pi")), Restored::Shell, "no profile has that glyph");
         assert_eq!(reported(None, Some(true), None), Restored::Shell, "no app was reported");

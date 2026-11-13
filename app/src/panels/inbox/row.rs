@@ -112,7 +112,10 @@ mod tests {
         for available in (0..400).rev() {
             let now = fit(px(available as f32), ROW);
             assert!(now.label <= last.label && now.detail <= last.detail, "at {available}: {now:?} after {last:?}");
-            assert!(now.label == ROW.label || now.detail == px(0.), "at {available}: the label shortened before the detail went");
+            assert!(
+                now.label == ROW.label || now.detail == px(0.),
+                "at {available}: the label shortened before the detail went"
+            );
             last = now;
         }
     }

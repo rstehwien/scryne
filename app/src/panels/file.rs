@@ -31,7 +31,10 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::{Deserialize, Serialize};
 
-use super::{FILE_PANEL, PanelKind, ProjectsPanel, ScrynePanel, tab::{self, TabFlags}};
+use super::{
+    FILE_PANEL, PanelKind, ProjectsPanel, ScrynePanel,
+    tab::{self, TabFlags},
+};
 use crate::{
     actions::StepFile,
     documents::{Document, DocumentEvent, Documents, SaveConflict},
@@ -179,7 +182,13 @@ impl FilePanel {
         Self::new(path, None, FileMode::Diff, window, cx)
     }
 
-    fn new(path: PathBuf, document: Option<Entity<Document>>, mode: FileMode, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    fn new(
+        path: PathBuf,
+        document: Option<Entity<Document>>,
+        mode: FileMode,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let markdown = document.as_ref().is_some_and(|doc| doc.read(cx).is_markdown());
         let repo_relative = repo_relative(&path);
         cx.new(|cx| {
@@ -189,7 +198,8 @@ impl FilePanel {
                 cx.new(|cx| TextViewState::markdown(&text, cx))
             });
             let preview_revision = preview.as_ref().zip(document.as_ref()).map(|(_, doc)| doc.read(cx).revision());
-            let mut subscriptions = vec![cx.on_focus(&focus, window, |this: &mut Self, window, cx| this.focus_mode_target(window, cx))];
+            let mut subscriptions =
+                vec![cx.on_focus(&focus, window, |this: &mut Self, window, cx| this.focus_mode_target(window, cx))];
             if let Some(document) = &document {
                 subscriptions.push(cx.subscribe(document, Self::on_document_event));
             }
@@ -315,10 +325,7 @@ impl FilePanel {
     pub fn save(&mut self, cx: &mut Context<Self>) {
         let Some(document) = self.document.clone() else { return };
         let result = document.update(cx, |doc, cx| doc.save(cx));
-        self.save_error = result
-            .err()
-            .filter(|err| !err.is::<SaveConflict>())
-            .map(|err| format!("{err:#}").into());
+        self.save_error = result.err().filter(|err| !err.is::<SaveConflict>()).map(|err| format!("{err:#}").into());
         cx.notify();
     }
 
@@ -338,9 +345,7 @@ impl FilePanel {
             return None;
         }
         match &self.diff {
-            DiffView::Ready {
-                additions, deletions, ..
-            } => Some((*additions, *deletions)),
+            DiffView::Ready { additions, deletions, .. } => Some((*additions, *deletions)),
             DiffView::NoChanges => Some((0, 0)),
             _ => None,
         }
@@ -370,9 +375,7 @@ impl FilePanel {
     pub fn set_diff_whole_file(&mut self, on: bool, cx: &mut Context<Self>) {
         self.diff_whole_file = on;
         if let Some(state) = self.diff_state().cloned() {
-            state.update(cx, |state, cx| {
-                if on { state.expand_unchanged(cx) } else { state.collapse_unchanged(cx) }
-            });
+            state.update(cx, |state, cx| if on { state.expand_unchanged(cx) } else { state.collapse_unchanged(cx) });
         }
         cx.notify();
     }
@@ -497,9 +500,8 @@ impl FilePanel {
                     Ok(GitDiff::NoChanges) => DiffView::NoChanges,
                     Ok(GitDiff::Patch { patch, untracked, .. }) => match DiffFile::parse(&patch) {
                         Ok(files) => {
-                            let (additions, deletions) = files
-                                .iter()
-                                .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
+                            let (additions, deletions) =
+                                files.iter().fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
                             // A new state each time: `set_files` would reset
                             // the folds and scroll anyway. The switches carry over.
                             let (whole_file, side_by_side) = this.diff_switches();
@@ -515,12 +517,7 @@ impl FilePanel {
                                 state
                             });
                             this._diff_subscription = Some(cx.observe(&state, |_, _, cx| cx.notify()));
-                            DiffView::Ready {
-                                state,
-                                untracked,
-                                additions,
-                                deletions,
-                            }
+                            DiffView::Ready { state, untracked, additions, deletions }
                         }
                         Err(err) => DiffView::Error(format!("cannot parse git diff: {err:?}").into()),
                     },
@@ -546,7 +543,9 @@ impl FilePanel {
         }
         let path = self.path.clone();
         window.defer(cx, move |window, cx| {
-            crate::workspace::update_workspace(window, cx, |ws, window, cx| drop(ws.open_page_or_say(&path, window, cx)));
+            crate::workspace::update_workspace(window, cx, |ws, window, cx| {
+                drop(ws.open_page_or_say(&path, window, cx))
+            });
         });
     }
 
@@ -612,12 +611,7 @@ impl FilePanel {
                     .items_center()
                     .overflow_hidden()
                     .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(self.detail(cx)),
+                        div().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(self.detail(cx)),
                     )
                     .children(facts.into_iter().map(|fact| {
                         div()
@@ -690,20 +684,16 @@ impl FilePanel {
                 this.child(
                     banner("conflict", theme.warning, IconName::TriangleAlert, message)
                         .when(can_reload, |this| {
-                            this.child(
-                                Button::new("reload")
-                                    .xsmall()
-                                    .outline()
-                                    .label("Reload from disk")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let Some(document) = this.document.clone() else { return };
-                                        let result = document.update(cx, |doc, cx| doc.reload_from_disk(window, cx));
-                                        if let Err(err) = result {
-                                            this.save_error = Some(format!("{err:#}").into());
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
+                            this.child(Button::new("reload").xsmall().outline().label("Reload from disk").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    let Some(document) = this.document.clone() else { return };
+                                    let result = document.update(cx, |doc, cx| doc.reload_from_disk(window, cx));
+                                    if let Err(err) = result {
+                                        this.save_error = Some(format!("{err:#}").into());
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
                         })
                         .child(
                             Button::new("save-mine")
@@ -713,17 +703,13 @@ impl FilePanel {
                                 .tooltip("Overwrite the file on disk with this buffer")
                                 .on_click(cx.listener(|this, _, _, cx| this.force_save(cx))),
                         )
-                        .child(
-                            Button::new("keep")
-                                .xsmall()
-                                .ghost()
-                                .label("Keep my version")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(document) = &this.document {
-                                        document.update(cx, |doc, cx| doc.dismiss_conflict(cx));
-                                    }
-                                })),
-                        ),
+                        .child(Button::new("keep").xsmall().ghost().label("Keep my version").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                if let Some(document) = &this.document {
+                                    document.update(cx, |doc, cx| doc.dismiss_conflict(cx));
+                                }
+                            },
+                        ))),
                 )
             })
             .when_some(self.save_error.clone(), |this, err| {
@@ -799,13 +785,7 @@ impl FilePanel {
                 .gap_1()
                 .child(div().text_sm().font_medium().child(title.to_string()))
                 .when_some(detail, |this, detail| {
-                    this.child(
-                        div()
-                            .max_w(px(520.))
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(detail),
-                    )
+                    this.child(div().max_w(px(520.)).text_xs().text_color(theme.muted_foreground).child(detail))
                 })
                 .into_any_element()
         };
@@ -816,25 +796,17 @@ impl FilePanel {
             .then(|| SharedString::from("Unsaved edits are not included until you save."));
         match &self.diff {
             DiffView::Idle | DiffView::Loading => message("Running git diff…", None),
-            DiffView::NotRepo => message(
-                "Not in a git repository",
-                Some("Diff compares the file with its git HEAD.".into()),
-            ),
-            DiffView::Ignored => message(
-                "Ignored by git",
-                Some("A .gitignore rule matches this file, so git does not track it.".into()),
-            ),
-            DiffView::NoChanges => message(
-                "No changes",
-                Some(dirty_note.unwrap_or_else(|| "The file matches HEAD.".into())),
-            ),
+            DiffView::NotRepo => {
+                message("Not in a git repository", Some("Diff compares the file with its git HEAD.".into()))
+            }
+            DiffView::Ignored => {
+                message("Ignored by git", Some("A .gitignore rule matches this file, so git does not track it.".into()))
+            }
+            DiffView::NoChanges => {
+                message("No changes", Some(dirty_note.unwrap_or_else(|| "The file matches HEAD.".into())))
+            }
             DiffView::Error(err) => message("git diff failed", Some(err.clone())),
-            DiffView::Ready {
-                state,
-                untracked,
-                additions,
-                deletions,
-            } => v_flex()
+            DiffView::Ready { state, untracked, additions, deletions } => v_flex()
                 .size_full()
                 .child(
                     h_flex()
@@ -899,11 +871,7 @@ impl FilePanel {
                         ),
                 )
                 .child(
-                    Diff::new(state)
-                        .flex_1()
-                        .w_full()
-                        .hover_highlight(DiffHoverHighlight::Line)
-                        .header_visible(false),
+                    Diff::new(state).flex_1().w_full().hover_highlight(DiffHoverHighlight::Line).header_visible(false),
                 )
                 .into_any_element(),
         }
@@ -949,20 +917,14 @@ impl ScrynePanel for FilePanel {
         PanelKind::File
     }
     fn label(&self, _cx: &App) -> SharedString {
-        self.path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default()
-            .into()
+        self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into()
     }
     fn detail(&self, cx: &App) -> SharedString {
         let folders = Projects::paths(cx);
         if folder_of(&self.path, &folders).is_some() {
             return display_path(&self.path, &folders).into();
         }
-        self.repo_relative
-            .clone()
-            .unwrap_or_else(|| self.path.display().to_string().into())
+        self.repo_relative.clone().unwrap_or_else(|| self.path.display().to_string().into())
     }
 }
 
@@ -1019,9 +981,8 @@ impl Panel for FilePanel {
             let path = doc.read(cx).path();
             path != &self.path && path.file_name() == self.path.file_name()
         });
-        let parent = duplicate
-            .then(|| self.path.parent()?.file_name().map(|n| n.to_string_lossy().to_string()))
-            .flatten();
+        let parent =
+            duplicate.then(|| self.path.parent()?.file_name().map(|n| n.to_string_lossy().to_string())).flatten();
         let tooltip: SharedString = self.path.display().to_string().into();
         let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
@@ -1031,9 +992,7 @@ impl Panel for FilePanel {
             .when_some(parent, |this, parent| {
                 this.child(div().text_xs().text_color(theme.muted_foreground).child(parent))
             })
-            .when(dirty, |this| {
-                this.child(div().text_xs().text_color(theme.muted_foreground).child("●"))
-            })
+            .when(dirty, |this| this.child(div().text_xs().text_color(theme.muted_foreground).child("●")))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
         let path = self.path.clone();
         let deleted = self.document.is_none();

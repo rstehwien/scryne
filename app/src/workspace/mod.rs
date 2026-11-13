@@ -19,10 +19,10 @@ pub mod preview;
 pub mod projects;
 pub mod quit;
 mod routing;
-pub mod tabs;
-pub mod window_state;
 mod skin;
 pub mod splits;
+pub mod tabs;
+pub mod window_state;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -35,8 +35,8 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Placement, WindowExt as _,
     dock::{
-        BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget,
-        NodeId, PaneNode, PaneRef, PanelEvent, PanelId, ToggleZoom, panel_handle,
+        BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneNode,
+        PaneRef, PanelEvent, PanelId, ToggleZoom, panel_handle,
     },
 };
 use gpui_kit::*;
@@ -48,13 +48,15 @@ use self::{
 };
 use crate::{
     actions::{
-        CloseTab, EditProfiles, FocusInbox, MinimizeInbox, NewProject, NewSession, NewTerminal, NextAttention, OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject,
-        ResetLayout, SaveLayout, ShowSession, StepFile, ToggleExplorer, ToggleFocusMode, ToggleTheme, ToggleUtilities,
+        CloseTab, EditProfiles, FocusInbox, MinimizeInbox, NewProject, NewSession, NewTerminal, NextAttention,
+        OpenFile, OpenPicker, Quit, ReloadSettings, RemoveProject, ResetLayout, SaveLayout, ShowSession, StepFile,
+        ToggleExplorer, ToggleFocusMode, ToggleTheme, ToggleUtilities,
     },
     attention::{self, Attention, AttentionEntry},
     config::ConfigError,
     panels::{
-        AssetPanel, BrowserPanel, EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel, ScrynePanel, TerminalPanel,
+        AssetPanel, BrowserPanel, EXPLORER_KEY, FilePanel, ImagePanel, InboxPanel, PanelKind, ProjectsPanel,
+        ScrynePanel, TerminalPanel,
         file::FileMode,
         route::Intent,
         tab::{TabFilter, TabFlags},
@@ -163,11 +165,7 @@ pub fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     let Some(open) = cx.try_global::<OpenWorkspaces>() else {
         return Vec::new();
     };
-    let live: Vec<_> = open
-        .0
-        .iter()
-        .filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?)))
-        .collect();
+    let live: Vec<_> = open.0.iter().filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?))).collect();
     cx.set_global(OpenWorkspaces(live.iter().map(|(w, e)| (*w, e.downgrade())).collect()));
     live
 }
@@ -541,7 +539,9 @@ impl Workspace {
         };
         let mut projects = Projects::new(saved, seed, folders_path);
         let opened = folder.map(|folder| (projects.open_path(&folder), folder));
-        if (first_run || migrated || opened.is_some()) && let Err(err) = projects.save() {
+        if (first_run || migrated || opened.is_some())
+            && let Err(err) = projects.save()
+        {
             eprintln!("scryne: could not save the projects: {err:#}");
         }
         let projects = Projects::set_global(projects, cx);
@@ -647,9 +647,7 @@ impl Workspace {
         .detach();
         let workspace = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            workspace
-                .update(cx, |workspace, cx| workspace.should_close_window(window, cx))
-                .unwrap_or(true)
+            workspace.update(cx, |workspace, cx| workspace.should_close_window(window, cx)).unwrap_or(true)
         });
         let entry = (window.window_handle(), cx.weak_entity());
         match cx.try_global::<OpenWorkspaces>() {
@@ -789,12 +787,7 @@ impl Workspace {
     pub fn panels(&self, cx: &App) -> Vec<PanelInfo> {
         let area = self.dock_area.read(cx);
         let mut out = Vec::new();
-        for placement in [
-            DockPlacement::Center,
-            DockPlacement::Left,
-            DockPlacement::Bottom,
-            DockPlacement::Right,
-        ] {
+        for placement in [DockPlacement::Center, DockPlacement::Left, DockPlacement::Bottom, DockPlacement::Right] {
             let Some(tree) = area.layout(placement) else {
                 continue;
             };
@@ -837,9 +830,7 @@ impl Workspace {
 
     /// The panel that holds keyboard focus, if any.
     pub fn focused_panel(&self, window: &Window, cx: &App) -> Option<PanelInfo> {
-        self.panels(cx)
-            .into_iter()
-            .find(|info| info.entity.focus_handle(cx).contains_focused(window, cx))
+        self.panels(cx).into_iter().find(|info| info.entity.focus_handle(cx).contains_focused(window, cx))
     }
 
     /// The focused panel, or the one that last had focus.
@@ -857,16 +848,15 @@ impl Workspace {
     }
 
     pub fn toggle_dock(&mut self, placement: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
-        let had_focus = self
-            .focused_panel(window, cx)
-            .is_some_and(|info| info.placement == placement);
-        self.dock_area
-            .update(cx, |area, cx| area.toggle_dock(placement, window, cx));
+        let had_focus = self.focused_panel(window, cx).is_some_and(|info| info.placement == placement);
+        self.dock_area.update(cx, |area, cx| area.toggle_dock(placement, window, cx));
         if self.is_dock_open(placement, cx) {
             // Opening a dock is a request to work in it.
             // Not a tab focus mode hides.
-            if let Some(info) =
-                self.panels(cx).into_iter().find(|i| i.placement == placement && i.selected && TabFilter::shows(&i.key, cx))
+            if let Some(info) = self
+                .panels(cx)
+                .into_iter()
+                .find(|i| i.placement == placement && i.selected && TabFilter::shows(&i.key, cx))
             {
                 info.entity.focus_handle(cx).focus(window, cx);
             }
@@ -878,8 +868,7 @@ impl Workspace {
 
     fn set_dock_open(&mut self, placement: DockPlacement, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if placement != DockPlacement::Center && self.is_dock_open(placement, cx) != open {
-            self.dock_area
-                .update(cx, |area, cx| area.toggle_dock(placement, window, cx));
+            self.dock_area.update(cx, |area, cx| area.toggle_dock(placement, window, cx));
         }
     }
 
@@ -1011,10 +1000,7 @@ impl Workspace {
         let gone: Vec<u64> = self.shown_sessions.difference(&shown).copied().collect();
         self.shown_sessions = shown;
         for id in gone {
-            let exited = Sessions::global(cx)
-                .read(cx)
-                .get(id)
-                .is_some_and(|session| !session.read(cx).is_alive());
+            let exited = Sessions::global(cx).read(cx).get(id).is_some_and(|session| !session.read(cx).is_alive());
             if exited {
                 Sessions::close(id, cx);
             }
@@ -1049,10 +1035,7 @@ impl Workspace {
         if Self::opens_page(&path, Intent::Open) {
             return self.open_page_or_say(&path, window, cx);
         }
-        let existing = self
-            .panels(cx)
-            .into_iter()
-            .find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
+        let existing = self.panels(cx).into_iter().find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
         if let Some(info) = existing {
             self.focus_key(&info.key, window, cx);
             return Some(info.entity);
@@ -1066,7 +1049,12 @@ impl Workspace {
     /// Open a file in Diff, or focus its panel and switch it to Diff (spec
     /// 007 R3.1). A text file not on disk opens as a Diff-only panel (R3.2);
     /// binary data opens in its own surface, never a text diff.
-    pub fn open_diff(&mut self, path: impl AsRef<Path>, window: &mut Window, cx: &mut Context<Self>) -> Option<PanelEntity> {
+    pub fn open_diff(
+        &mut self,
+        path: impl AsRef<Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PanelEntity> {
         self.open_diff_in(path.as_ref(), None, window, cx)
     }
 
@@ -1107,7 +1095,10 @@ impl Workspace {
         let group = self
             .panels(cx)
             .into_iter()
-            .find(|info| info.placement == DockPlacement::Center && info.entity.file_path(cx).as_deref() == Some(action.from.as_path()))
+            .find(|info| {
+                info.placement == DockPlacement::Center
+                    && info.entity.file_path(cx).as_deref() == Some(action.from.as_path())
+            })
             .map(|info| info.group);
         self.preview_file(&action.to, true, group, window, cx);
     }
@@ -1121,10 +1112,12 @@ impl Workspace {
     /// Explorer or Inbox dropped into the center is not a target: a file
     /// opened from it joins a center group of sessions and files instead.
     fn center_target_group(&self, window: &Window, cx: &App) -> Option<NodeId> {
-        let holds_work =
-            |info: &PanelInfo| info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File);
+        let holds_work = |info: &PanelInfo| {
+            info.placement == DockPlacement::Center && matches!(info.kind, PanelKind::Terminal | PanelKind::File)
+        };
         let panels = self.panels(cx);
-        let last = self.last_center_group.filter(|group| panels.iter().any(|info| info.group == *group && holds_work(info)));
+        let last =
+            self.last_center_group.filter(|group| panels.iter().any(|info| info.group == *group && holds_work(info)));
         self.active_panel(window, cx)
             .filter(holds_work)
             .map(|info| info.group)
@@ -1161,10 +1154,15 @@ impl Workspace {
 
     /// After a panel joined `placement`: let that dock collapse, open it and
     /// focus the panel.
-    fn reveal_placed(&mut self, panel: &PanelEntity, placement: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
+    fn reveal_placed(
+        &mut self,
+        panel: &PanelEntity,
+        placement: DockPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if placement != DockPlacement::Center {
-            self.dock_area
-                .update(cx, |area, cx| area.set_dock_collapsible(placement, true, window, cx));
+            self.dock_area.update(cx, |area, cx| area.set_dock_collapsible(placement, true, window, cx));
         }
         self.set_dock_open(placement, true, window, cx);
         panel.focus_handle(cx).focus(window, cx);
@@ -1195,8 +1193,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
-        self.try_new_terminal(spec, placement, window, cx)
-            .expect("start terminal session")
+        self.try_new_terminal(spec, placement, window, cx).expect("start terminal session")
     }
 
     /// Show a session that no panel shows any more (its tab was closed; the
@@ -1592,8 +1589,7 @@ impl Workspace {
             project: target.project,
             dir: target.dir,
         };
-        self.picker
-            .update(cx, |picker, cx| picker.open_new_session(&settings.profiles, target, window, cx));
+        self.picker.update(cx, |picker, cx| picker.open_new_session(&settings.profiles, target, window, cx));
     }
 
     /// The folder an agent of `project` starts in without asking, read now
@@ -1675,7 +1671,11 @@ impl Workspace {
     }
 
     /// New project… (spec R3): open the dialog.
-    pub fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<new_project::NewProjectDialog> {
+    pub fn open_new_project(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<new_project::NewProjectDialog> {
         let dialog = new_project::NewProjectDialog::open(cx.weak_entity(), window, cx);
         self.new_project = Some(dialog.downgrade());
         dialog
@@ -1744,7 +1744,12 @@ impl Workspace {
 
     /// Add `folders` to `project`; with none (or a gone one), to a new
     /// project named after the first folder. Returns the project.
-    pub fn add_folders(&mut self, project: Option<ProjectId>, folders: Vec<PathBuf>, cx: &mut Context<Self>) -> Option<ProjectId> {
+    pub fn add_folders(
+        &mut self,
+        project: Option<ProjectId>,
+        folders: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Option<ProjectId> {
         let folders: Vec<PathBuf> = folders.into_iter().map(|path| path.canonicalize().unwrap_or(path)).collect();
         let first = folders.first()?.clone();
         Some(self.projects.update(cx, |projects, cx| {
@@ -1761,7 +1766,12 @@ impl Workspace {
     }
 
     /// [`Self::start_session`], saying why when the session cannot start.
-    fn start_or_say(&mut self, spec: ShellSpec, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TerminalPanel>> {
+    fn start_or_say(
+        &mut self,
+        spec: ShellSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalPanel>> {
         match self.start_session(spec, window, cx) {
             Ok(panel) => Some(panel),
             Err(err) => {
@@ -1953,11 +1963,7 @@ fn show_settings_error(err: &ConfigError, outcome: &str, window: &mut Window, cx
 
 /// The directories among `paths`, canonical, in order.
 fn existing_dirs(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
-    paths
-        .into_iter()
-        .filter(|path| path.is_dir())
-        .map(|path| path.canonicalize().unwrap_or(path))
-        .collect()
+    paths.into_iter().filter(|path| path.is_dir()).map(|path| path.canonicalize().unwrap_or(path)).collect()
 }
 
 /// An agent session counts as running if it is an agent (see
@@ -1984,7 +1990,14 @@ impl Render for Workspace {
         if let Some(info) = self.focused_panel(window, cx) {
             if info.placement == DockPlacement::Center
                 && let PanelEntity::Terminal(panel) = &info.entity
-                && panel.read(cx).session().read(cx).spec.profile.as_ref().is_some_and(|p| p.profile.kind() == crate::config::ProfileKind::Agent)
+                && panel
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .spec
+                    .profile
+                    .as_ref()
+                    .is_some_and(|p| p.profile.kind() == crate::config::ProfileKind::Agent)
             {
                 self.last_agent_group = Some(info.group);
             }

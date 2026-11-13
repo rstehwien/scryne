@@ -123,7 +123,10 @@ fn reply(mut stream: TcpStream, port: u16) -> io::Result<()> {
         return status(&mut stream, 400, "Bad Request");
     }
     if let Some(location) = local::root_relative(&request.target, request.referer.as_deref()) {
-        return write!(stream, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return write!(
+            stream,
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
     }
     let url = format!("http://127.0.0.1:{port}{}", request.target);
     let from = request.origin.as_deref().or(request.referer.as_deref());
@@ -198,7 +201,8 @@ mod tests {
         let rest = url.strip_prefix("http://").unwrap();
         let (host, path) = rest.split_at(rest.find('/').unwrap());
         let mut stream = TcpStream::connect(host).unwrap();
-        let host_line = if extra.to_ascii_lowercase().contains("host:") { String::new() } else { format!("Host: {host}\r\n") };
+        let host_line =
+            if extra.to_ascii_lowercase().contains("host:") { String::new() } else { format!("Host: {host}\r\n") };
         write!(stream, "{method} {path} HTTP/1.1\r\n{host_line}{extra}\r\n").unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).unwrap();
@@ -219,7 +223,9 @@ mod tests {
 
     #[test]
     fn requests_are_read_from_their_head() {
-        let request = parse("GET /t/a.css?v=1 HTTP/1.1\r\nHost: 127.0.0.1:9\r\nrange: bytes=0-1\r\nOrigin: null\r\nReferer: http://x/\r\n\r\n");
+        let request = parse(
+            "GET /t/a.css?v=1 HTTP/1.1\r\nHost: 127.0.0.1:9\r\nrange: bytes=0-1\r\nOrigin: null\r\nReferer: http://x/\r\n\r\n",
+        );
         assert_eq!(
             request,
             Request {
@@ -288,7 +294,9 @@ mod tests {
             assert!(body.is_empty());
         }
         // A web page's request, by its origin or referrer.
-        for from in ["Origin: http://127.0.0.1:5173\r\n", "Referer: https://example.com/\r\n", "Origin: http://localhost:1\r\n"] {
+        for from in
+            ["Origin: http://127.0.0.1:5173\r\n", "Referer: https://example.com/\r\n", "Origin: http://localhost:1\r\n"]
+        {
             let (status, _, body) = get(&url, "GET", from);
             assert_eq!(status, 403, "{from}");
             assert!(!String::from_utf8_lossy(&body).contains("<p>page"));

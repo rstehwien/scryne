@@ -14,8 +14,8 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{
-        BasePanelView, DockArea, DockAreaRenderer, DockContext, DockSkin, DropIndicator, NodeId,
-        PanelState, PanelStyle, TabGroupContext, TabGroupRenderer,
+        BasePanelView, DockArea, DockAreaRenderer, DockContext, DockSkin, DropIndicator, NodeId, PanelState,
+        PanelStyle, TabGroupContext, TabGroupRenderer,
     },
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -44,8 +44,7 @@ pub(super) fn dock_area(window: &mut Window, cx: &mut App) -> (Entity<DockArea>,
     let area = cx.new(|cx| {
         let inner = DockSkin::new(cx);
         skin = Some(inner.clone());
-        DockArea::new(DOCK_AREA_ID, Some(LAYOUT_VERSION), window, cx)
-            .with_renderer(Rc::new(ScryneSkin { inner }))
+        DockArea::new(DOCK_AREA_ID, Some(LAYOUT_VERSION), window, cx).with_renderer(Rc::new(ScryneSkin { inner }))
     });
     let skin = skin.expect("DockSkin is built inside the constructor");
     skin.set_close_button_visible(true, cx);
@@ -90,7 +89,12 @@ impl DockAreaRenderer for ScryneSkin {
         self.inner.render_dock(dock, content, window, cx)
     }
 
-    fn build_placeholder(&self, state: &PanelState, window: &mut Window, cx: &mut App) -> Option<Arc<dyn BasePanelView>> {
+    fn build_placeholder(
+        &self,
+        state: &PanelState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<dyn BasePanelView>> {
         self.inner.build_placeholder(state, window, cx)
     }
 
@@ -109,7 +113,9 @@ impl TabGroupRenderer for OverflowTabs {
     /// 010 R5.2).
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let node = group.node();
-        self.inner.frame(group, window, cx).on_prepaint(move |bounds, _, cx| splits::set_group(node, Some(bounds.size.height), None, cx))
+        self.inner
+            .frame(group, window, cx)
+            .on_prepaint(move |bounds, _, cx| splits::set_group(node, Some(bounds.size.height), None, cx))
     }
 
     fn content_frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
@@ -149,7 +155,13 @@ impl TabGroupRenderer for OverflowTabs {
             .into_any_element()
     }
 
-    fn render_active_panel(&self, panel: AnyView, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn render_active_panel(
+        &self,
+        panel: AnyView,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         match stand_in(group, cx) {
             Some(project) => nothing_open(project, cx),
             None => self.inner.render_active_panel(panel, group, window, cx),
@@ -287,12 +299,13 @@ fn overflow_button(group: &TabGroupContext, count: usize) -> impl IntoElement {
             for row in rows {
                 let group = group.clone();
                 let ix = row.ix;
-                let item = PopupMenuItem::element(move |_, cx| tab_row_element(&row, cx)).on_click(move |_, window, cx| {
-                    group.select_tab(ix, window, cx);
-                    if let Some(panel) = group.panels().get(ix) {
-                        panel.focus_handle(cx).focus(window, cx);
-                    }
-                });
+                let item =
+                    PopupMenuItem::element(move |_, cx| tab_row_element(&row, cx)).on_click(move |_, window, cx| {
+                        group.select_tab(ix, window, cx);
+                        if let Some(panel) = group.panels().get(ix) {
+                            panel.focus_handle(cx).focus(window, cx);
+                        }
+                    });
                 menu = menu.item(item);
             }
             menu
@@ -309,7 +322,8 @@ fn tab_row_element(row: &TabRow, cx: &App) -> AnyElement {
         .py_0p5()
         .child(match &row.session {
             Some(session) => {
-                badges::icon_with_badge("menu", &session.key, &session.icon, session.tint, session.badge, cx).into_any_element()
+                badges::icon_with_badge("menu", &session.key, &session.icon, session.tint, session.badge, cx)
+                    .into_any_element()
             }
             None => Icon::new(kind_icon(row.kind)).size_3p5().text_color(theme.muted_foreground).into_any_element(),
         })
@@ -321,19 +335,17 @@ fn tab_row_element(row: &TabRow, cx: &App) -> AnyElement {
                     div()
                         .text_sm()
                         .truncate()
-                        .when(row.selected || style.is_some_and(|style| style.semibold), |this| this.font_weight(FontWeight::SEMIBOLD))
+                        .when(row.selected || style.is_some_and(|style| style.semibold), |this| {
+                            this.font_weight(FontWeight::SEMIBOLD)
+                        })
                         .when(row.selected, |this| this.text_color(theme.primary))
-                        .when(style.is_some_and(|style| style.dimmed) && !row.selected, |this| this.text_color(theme.muted_foreground))
+                        .when(style.is_some_and(|style| style.dimmed) && !row.selected, |this| {
+                            this.text_color(theme.muted_foreground)
+                        })
                         .child(row.label.clone()),
                 )
                 .when(!row.detail.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .text_xs()
-                            .truncate()
-                            .text_color(theme.muted_foreground)
-                            .child(row.detail.clone()),
-                    )
+                    this.child(div().text_xs().truncate().text_color(theme.muted_foreground).child(row.detail.clone()))
                 }),
         )
         .into_any_element()

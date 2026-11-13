@@ -81,11 +81,8 @@ pub fn doc_state(t: &mut Trial) -> anyhow::Result<(String, bool, usize)> {
 /// Process, terminal output and document state, compared with the baseline.
 fn lifecycle_state(t: &mut Trial, before: &BTreeMap<String, u64>) -> (bool, Value) {
     let after = t.entity_ids();
-    let remounted: Vec<_> = before
-        .iter()
-        .filter(|(k, v)| after.get(*k).is_some_and(|a| a != *v))
-        .map(|(k, _)| k.clone())
-        .collect();
+    let remounted: Vec<_> =
+        before.iter().filter(|(k, v)| after.get(*k).is_some_and(|a| a != *v)).map(|(k, _)| k.clone()).collect();
     let missing: Vec<_> = before.keys().filter(|k| !after.contains_key(*k)).cloned().collect();
     let mut pids_stable = true;
     let mut terms = Vec::new();
@@ -95,10 +92,8 @@ fn lifecycle_state(t: &mut Trial, before: &BTreeMap<String, u64>) -> (bool, Valu
         pids_stable &= same;
         terms.push(json!({"key": key, "pid_before": pid, "pid_now": now.and_then(|n| n.1), "same": same}));
     }
-    let marker = t
-        .terminal_session(&t.shared.agent_key.clone())
-        .map(|s| t.text(&s).contains(MARK_TERM))
-        .unwrap_or(false);
+    let marker =
+        t.terminal_session(&t.shared.agent_key.clone()).map(|s| t.text(&s).contains(MARK_TERM)).unwrap_or(false);
     let (doc_ok, dirty, cursor_same, doc_where) = match doc_state(t) {
         Ok((text, dirty, cursor)) => {
             let place = t.panel(&t.shared.doc_key.clone()).map(|p| scryne::workspace::area_name(p.placement));
@@ -145,7 +140,9 @@ fn life(
     let screenshot = shot.and_then(|s| t.shot(s));
     let pass = ok && acted_ok && (!expect_same_entities || remounted == 0);
     let desc = if expect_same_entities {
-        format!("{name}: same session ids+pids, terminal output, dirty doc + cursor intact; same panel entities (no rebuild)")
+        format!(
+            "{name}: same session ids+pids, terminal output, dirty doc + cursor intact; same panel entities (no rebuild)"
+        )
     } else {
         format!("{name}: same session ids+pids, terminal output, dirty doc + cursor intact")
     };
@@ -166,12 +163,22 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
     ensure!(!agent.is_empty() && !doc.is_empty(), "baseline did not run");
     let agent_entity = t.panel(&agent).map(|p| eid(&p.entity));
 
-    life(t, "move-tabset", "Move the agent terminal tab into another tab group (Utilities' first group)", true, None, |t| {
-        Ok(moved(t, &agent, MoveTarget::Region(DockPlacement::Bottom)))
-    })?;
-    life(t, "split", "Split: move the agent terminal into a new group right of the document", true, Some("life-split"), |t| {
-        Ok(moved(t, &agent, MoveTarget::SplitRightOf(doc.clone().into())))
-    })?;
+    life(
+        t,
+        "move-tabset",
+        "Move the agent terminal tab into another tab group (Utilities' first group)",
+        true,
+        None,
+        |t| Ok(moved(t, &agent, MoveTarget::Region(DockPlacement::Bottom))),
+    )?;
+    life(
+        t,
+        "split",
+        "Split: move the agent terminal into a new group right of the document",
+        true,
+        Some("life-split"),
+        |t| Ok(moved(t, &agent, MoveTarget::SplitRightOf(doc.clone().into()))),
+    )?;
     let after_split = t.panel(&agent).map(|p| eid(&p.entity));
     t.check(
         "life.terminal-entity",
@@ -181,22 +188,29 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
         json!({"before": agent_entity, "after": after_split}),
     );
 
-    life(t, "maximize", "Zoom (maximize) the agent's group, beside the document group, and restore it (shift-escape)", true, None, |t| {
-        t.focus_key(&agent);
-        let group = t.panel(&agent).map(|p| p.group);
-        t.key("shift-escape")?;
-        t.settle(150);
-        let zoomed = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group());
-        let shot = t.shot("life-zoomed");
-        t.key("shift-escape")?;
-        t.settle(150);
-        let after = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group());
-        Ok(json!({
-            "ok": zoomed.is_some() && zoomed == group && after.is_none(),
-            "zoomed_group": zoomed.map(|n| n.as_u64()), "agent_group": group.map(|n| n.as_u64()),
-            "after_restore": after.map(|n| n.as_u64()), "zoom_screenshot": shot,
-        }))
-    })?;
+    life(
+        t,
+        "maximize",
+        "Zoom (maximize) the agent's group, beside the document group, and restore it (shift-escape)",
+        true,
+        None,
+        |t| {
+            t.focus_key(&agent);
+            let group = t.panel(&agent).map(|p| p.group);
+            t.key("shift-escape")?;
+            t.settle(150);
+            let zoomed = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group());
+            let shot = t.shot("life-zoomed");
+            t.key("shift-escape")?;
+            t.settle(150);
+            let after = t.read(|ws, cx| ws.dock_area().read(cx).zoomed_group());
+            Ok(json!({
+                "ok": zoomed.is_some() && zoomed == group && after.is_none(),
+                "zoomed_group": zoomed.map(|n| n.as_u64()), "agent_group": group.map(|n| n.as_u64()),
+                "after_restore": after.map(|n| n.as_u64()), "zoom_screenshot": shot,
+            }))
+        },
+    )?;
     life(t, "into-area", "Move the dirty document into the collapsed Utilities area (bottom dock)", true, None, |t| {
         t.set_dock(DockPlacement::Bottom, false);
         let mut v = moved(t, &doc, MoveTarget::Region(DockPlacement::Bottom));
@@ -238,21 +252,22 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
 
 /// The tab-group element (`tab-panel`) whose box holds `p`, smallest first.
 pub(crate) fn group_element_at(t: &mut Trial, p: Point<Pixels>) -> Option<gpui_kit::test::ElementSnapshot> {
-    let mut els: Vec<_> = t
-        .elements()
-        .into_iter()
-        .filter(|e| last_id(e) == "Name(\"tab-panel\")" && contains(e.bounds(), p))
-        .collect();
+    let mut els: Vec<_> =
+        t.elements().into_iter().filter(|e| last_id(e) == "Name(\"tab-panel\")" && contains(e.bounds(), p)).collect();
     els.sort_by(|a, b| area(a.bounds()).total_cmp(&area(b.bounds())));
     els.into_iter().next()
 }
 
 /// The tab element for the `ix`-th tab of the group element `group`.
-fn tab_element(t: &mut Trial, group: &gpui_kit::test::ElementSnapshot, ix: usize) -> Option<gpui_kit::test::ElementSnapshot> {
+fn tab_element(
+    t: &mut Trial,
+    group: &gpui_kit::test::ElementSnapshot,
+    ix: usize,
+) -> Option<gpui_kit::test::ElementSnapshot> {
     let want = format!("Integer({ix})");
-    t.elements().into_iter().find(|e| {
-        format!("{:?}", e.role()) == "Some(Tab)" && e.path().starts_with(group.path()) && last_id(e) == want
-    })
+    t.elements()
+        .into_iter()
+        .find(|e| format!("{:?}", e.role()) == "Some(Tab)" && e.path().starts_with(group.path()) && last_id(e) == want)
 }
 
 /// The tab element of the terminal `key`.
@@ -287,11 +302,8 @@ pub fn pointer_drag(t: &mut Trial) -> anyhow::Result<()> {
     let dst_group = t.panel(&agent).context("agent")?.group;
 
     // Locate the logs group on screen through a cell of its selected terminal.
-    let tunnel_or_logs_panel = t
-        .panels()
-        .into_iter()
-        .find(|p| p.group == src_group && p.selected)
-        .context("selected tab in logs group")?;
+    let tunnel_or_logs_panel =
+        t.panels().into_iter().find(|p| p.group == src_group && p.selected).context("selected tab in logs group")?;
     let anchor = match &tunnel_or_logs_panel.entity {
         PanelEntity::Terminal(p) => t.h.cx.read_entity(p, |p, _| p.cell_center(0, 0)),
         _ => None,
@@ -307,17 +319,32 @@ pub fn pointer_drag(t: &mut Trial) -> anyhow::Result<()> {
 
     let m = Modifiers::default();
     t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers: m }));
-    t.mouse(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers: m, click_count: 1, first_mouse: false }));
+    t.mouse(PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Left,
+        position: from,
+        modifiers: m,
+        click_count: 1,
+        first_mouse: false,
+    }));
     let steps = 20;
     for i in 1..=steps {
         let f = i as f32 / steps as f32;
         let p = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
-        t.mouse(PlatformInput::MouseMove(MouseMoveEvent { position: p, pressed_button: Some(MouseButton::Left), modifiers: m }));
+        t.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+            position: p,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: m,
+        }));
         t.settle(10);
     }
     let mid = t.shot("drag-in-progress");
     let dragging = t.app(|_, cx| cx.has_active_drag());
-    t.mouse(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers: m, click_count: 1 }));
+    t.mouse(PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position: to,
+        modifiers: m,
+        click_count: 1,
+    }));
     t.settle(300);
     let after = t.panel(&logs);
     let (_, pid_after, alive) = t.sess_info(&logs_session);
@@ -345,7 +372,8 @@ pub fn pointer_drag(t: &mut Trial) -> anyhow::Result<()> {
 
 /// Rebuild the dock from its own JSON (`load_layout_json`).
 pub fn rebuild(t: &mut Trial) -> anyhow::Result<()> {
-    let keys_before: Vec<_> = t.panels().iter().map(|p| (p.key.to_string(), scryne::workspace::area_name(p.placement))).collect();
+    let keys_before: Vec<_> =
+        t.panels().iter().map(|p| (p.key.to_string(), scryne::workspace::area_name(p.placement))).collect();
     let doc_entity_before = doc_entity(t)?;
     let ids_before = t.entity_ids();
     let json = t.read(|ws, cx| ws.layout_json(cx));
@@ -360,7 +388,8 @@ pub fn rebuild(t: &mut Trial) -> anyhow::Result<()> {
         Ok(json!({"ok": r.is_ok()}))
     })?;
     let ids_after = t.entity_ids();
-    let recreated: Vec<_> = before.iter().filter(|(k, v)| ids_after.get(*k).is_some_and(|a| a != *v)).map(|(k, _)| k.clone()).collect();
+    let recreated: Vec<_> =
+        before.iter().filter(|(k, v)| ids_after.get(*k).is_some_and(|a| a != *v)).map(|(k, _)| k.clone()).collect();
     let kept: Vec<_> = before.iter().filter(|(k, v)| ids_after.get(*k) == Some(*v)).map(|(k, _)| k.clone()).collect();
     t.check(
         "rebuild.panels-recreated",
@@ -369,7 +398,8 @@ pub fn rebuild(t: &mut Trial) -> anyhow::Result<()> {
         Some(!recreated.is_empty() && kept.is_empty()),
         json!({"recreated": recreated.len(), "kept": kept, "total": before.len(), "load_error": load_err}),
     );
-    let keys_after: Vec<_> = t.panels().iter().map(|p| (p.key.to_string(), scryne::workspace::area_name(p.placement))).collect();
+    let keys_after: Vec<_> =
+        t.panels().iter().map(|p| (p.key.to_string(), scryne::workspace::area_name(p.placement))).collect();
     t.check(
         "restore.reload-structure",
         AREA,
@@ -441,7 +471,11 @@ fn doc_entity(t: &mut Trial) -> anyhow::Result<u64> {
 }
 
 /// The split holding `group` in `placement`: (split node, index, children).
-pub fn parent_split(t: &mut Trial, placement: DockPlacement, group: NodeId) -> Option<(NodeId, usize, usize, Vec<Option<f32>>)> {
+pub fn parent_split(
+    t: &mut Trial,
+    placement: DockPlacement,
+    group: NodeId,
+) -> Option<(NodeId, usize, usize, Vec<Option<f32>>)> {
     t.read(|ws, cx| {
         let area = ws.dock_area().read(cx);
         let tree = area.layout(placement)?;

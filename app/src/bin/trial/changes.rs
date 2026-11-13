@@ -89,7 +89,10 @@ pub fn changes(t: &mut Trial) -> anyhow::Result<()> {
     t.app(|window, _| window.activate_window());
     t.settle(60);
     let root = t.root.clone();
-    let project = t.h.cx.read_entity(&e, |e, _| e.places_holding(&root).first().map(|(project, _)| *project)).context("fixture project")?;
+    let project =
+        t.h.cx
+            .read_entity(&e, |e, _| e.places_holding(&root).first().map(|(project, _)| *project))
+            .context("fixture project")?;
     let path = |rel: &str| root.join(rel);
     let (repo1, clean, deep, clone) =
         (path(fixture::GIT_REPO), path(fixture::CLEAN_REPO), path(fixture::DEEP_REPO), path(fixture::CLONE_REPO));
@@ -148,14 +151,27 @@ fn root_expansion(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, 
 /// README.md, App.java and NOTES.md and the deep repository's changes,
 /// with the directories leading to them, and nothing from the clean
 /// repository or the clone.
-fn list(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, [repo1, clean, deep, clone]: [&PathBuf; 4]) -> anyhow::Result<()> {
-    let expected: Vec<PathBuf> =
-        vec![repo1.join("README.md"), repo1.join("src/main/java/App.java"), repo1.join("NOTES.md"), deep.join("scratch.txt")];
+fn list(
+    t: &mut Trial,
+    e: &Entity<ProjectsPanel>,
+    root: &Path,
+    [repo1, clean, deep, clone]: [&PathBuf; 4],
+) -> anyhow::Result<()> {
+    let expected: Vec<PathBuf> = vec![
+        repo1.join("README.md"),
+        repo1.join("src/main/java/App.java"),
+        repo1.join("NOTES.md"),
+        deep.join("scratch.txt"),
+    ];
     let rows = shown(t, e, root);
-    let leading: HashSet<PathBuf> =
-        expected.iter().flat_map(|file| file.ancestors().skip(1).take_while(|dir| dir.starts_with(root))).map(Path::to_path_buf).collect();
+    let leading: HashSet<PathBuf> = expected
+        .iter()
+        .flat_map(|file| file.ancestors().skip(1).take_while(|dir| dir.starts_with(root)))
+        .map(Path::to_path_buf)
+        .collect();
     let all_shown = expected.iter().all(|file| rows.contains(file));
-    let extra: Vec<PathBuf> = rows.iter().filter(|row| !expected.contains(row) && !leading.contains(*row)).cloned().collect();
+    let extra: Vec<PathBuf> =
+        rows.iter().filter(|row| !expected.contains(row) && !leading.contains(*row)).cloned().collect();
     let from_clean = rows.iter().any(|row| row.starts_with(clean) || row.starts_with(clone));
     let letters: Vec<Option<&str>> = expected.iter().map(|file| letter(t, e, file)).collect();
     let saved = t.h.cx.read_entity(e, |e, _| e.saved_view());
@@ -229,7 +245,9 @@ fn deleted_diff(t: &mut Trial, e: &Entity<ProjectsPanel>, repo1: &Path) {
     let gone = repo1.join("pom.xml");
     let lines = git_show_lines(repo1, "pom.xml");
     let panel = activate(t, e, &gone);
-    let read = |t: &mut Trial, p: &Entity<FilePanel>| t.h.cx.read_entity(p, |f, _| (f.is_diff_only(), f.mode(), f.diff_stats()));
+    let read = |t: &mut Trial, p: &Entity<FilePanel>| {
+        t.h.cx.read_entity(p, |f, _| (f.is_diff_only(), f.mode(), f.diff_stats()))
+    };
     let opened = panel.as_ref().map(|p| read(t, p));
     let shot = t.shot("changes-deleted-diff");
     let restored = git(repo1, &["checkout", "--quiet", "--", "pom.xml"]);
@@ -289,7 +307,8 @@ fn renamed(t: &mut Trial, e: &Entity<ProjectsPanel>, repo1: &Path) {
     if let Some(p) = &panel {
         close(t, p);
     }
-    let restored = git(repo1, &["mv", "docs/design.md", "docs/spec.md"]) && git(repo1, &["checkout", "--quiet", "--", "docs/spec.md"]);
+    let restored = git(repo1, &["mv", "docs/design.md", "docs/spec.md"])
+        && git(repo1, &["checkout", "--quiet", "--", "docs/spec.md"]);
     t.check(
         "changes.rename",
         AREA,
@@ -336,12 +355,21 @@ fn shell_edit(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path
     let unexpanded = !t.h.cx.read_entity(e, |e, _| e.is_expanded(deep) || e.is_expanded(&root.join("work")));
     // Past the re-read that turning the view on started.
     t.settle(200);
-    let wrote = Command::new("sh").arg("-c").arg("echo new > changes-shell.txt").current_dir(deep).status().is_ok_and(|s| s.success());
+    let wrote = Command::new("sh")
+        .arg("-c")
+        .arg("echo new > changes-shell.txt")
+        .current_dir(deep)
+        .status()
+        .is_ok_and(|s| s.success());
     let (e2, f) = (e.clone(), file.clone());
-    let shown_in = wait_real(t, EDIT_SHOWS + Duration::from_secs(1), move |t| t.h.cx.read_entity(&e2, |e, _| e.visible_paths().contains(&f)));
+    let shown_in = wait_real(t, EDIT_SHOWS + Duration::from_secs(1), move |t| {
+        t.h.cx.read_entity(&e2, |e, _| e.visible_paths().contains(&f))
+    });
     let removed = std::fs::remove_file(&file).is_ok();
     let (e2, f) = (e.clone(), file.clone());
-    let gone_in = wait_real(t, EDIT_SHOWS + Duration::from_secs(1), move |t| !t.h.cx.read_entity(&e2, |e, _| e.visible_paths().contains(&f)));
+    let gone_in = wait_real(t, EDIT_SHOWS + Duration::from_secs(1), move |t| {
+        !t.h.cx.read_entity(&e2, |e, _| e.visible_paths().contains(&f))
+    });
     t.check(
         "changes.shell-edit",
         AREA,
@@ -386,7 +414,14 @@ fn new_project(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
 
 /// Acceptance 8 and R2.6: normal expansion survives changes to both roots
 /// and inner directories, and each entry inherits the normal root state.
-fn toggle_off(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, root: &Path, repo1: &Path, before: &[PathBuf]) {
+fn toggle_off(
+    t: &mut Trial,
+    e: &Entity<ProjectsPanel>,
+    project: ProjectId,
+    root: &Path,
+    repo1: &Path,
+    before: &[PathBuf],
+) {
     t.app(|_, cx| e.update(cx, |e, cx| e.set_expanded_in(project, root, true, cx)));
     let src = repo1.join("src");
     let app = repo1.join("src/main/java/App.java");
@@ -457,8 +492,12 @@ fn has_neighbour(t: &mut Trial, path: &Path, forward: bool) -> bool {
 /// so App.java's gives way to the next; NOTES.md, edited and so kept, stays,
 /// and so does README.md, open before.
 fn step(t: &mut Trial, e: &Entity<ProjectsPanel>, repo1: &Path, deep: &Path) -> anyhow::Result<()> {
-    let (readme, app, notes, scratch) =
-        (repo1.join("README.md"), repo1.join("src/main/java/App.java"), repo1.join("NOTES.md"), deep.join("scratch.txt"));
+    let (readme, app, notes, scratch) = (
+        repo1.join("README.md"),
+        repo1.join("src/main/java/App.java"),
+        repo1.join("NOTES.md"),
+        deep.join("scratch.txt"),
+    );
     let order = t.h.cx.read_entity(e, |e, _| e.changed_files_for(&readme));
     activate(t, e, &readme).context("README.md's panel")?;
     let mut visited = vec![readme.clone()];

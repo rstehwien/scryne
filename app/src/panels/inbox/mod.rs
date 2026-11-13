@@ -127,8 +127,9 @@ pub fn init(cx: &mut App) {
 /// projects in order, then each project's agents, then its other sessions.
 /// A session with no project yet is left out.
 pub fn entries(cx: &App) -> Vec<Entry> {
-    let projects: Vec<ProjectId> =
-        Projects::global(cx).map(|projects| projects.read(cx).projects().iter().map(|project| project.id).collect()).unwrap_or_default();
+    let projects: Vec<ProjectId> = Projects::global(cx)
+        .map(|projects| projects.read(cx).projects().iter().map(|project| project.id).collect())
+        .unwrap_or_default();
     let mut entries: Vec<(usize, Entry)> = Sessions::global(cx)
         .read(cx)
         .all()
@@ -221,8 +222,21 @@ pub enum Item {
 /// A line as drawn (R2, R3), for the trial as well as the render.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    Header { project: ProjectId, name: SharedString, counts: Counts, collapsed: bool },
-    Row { session: u64, project: ProjectId, group: Group, label: SharedString, detail: SharedString, time: String, unread: bool },
+    Header {
+        project: ProjectId,
+        name: SharedString,
+        counts: Counts,
+        collapsed: bool,
+    },
+    Row {
+        session: u64,
+        project: ProjectId,
+        group: Group,
+        label: SharedString,
+        detail: SharedString,
+        time: String,
+        unread: bool,
+    },
 }
 
 impl Line {
@@ -501,7 +515,8 @@ impl InboxPanel {
             }
             for row in &header.rows {
                 let session = row.entry.session;
-                let mark = self.marks.get(&session).cloned().or_else(|| sessions.get(session).map(|s| Mark::of(&s, cx)));
+                let mark =
+                    self.marks.get(&session).cloned().or_else(|| sessions.get(session).map(|s| Mark::of(&s, cx)));
                 let Some(mark) = mark else { continue };
                 lines.push(Line::Row {
                     session,
@@ -702,11 +717,22 @@ impl InboxPanel {
                     })),
             )
             .context_menu(move |menu: PopupMenu, _, _| {
-                menu.action_context(focus.clone()).menu_with_disabled("Dismiss all done", Box::new(DismissAllDone), counts.done == 0)
+                menu.action_context(focus.clone()).menu_with_disabled(
+                    "Dismiss all done",
+                    Box::new(DismissAllDone),
+                    counts.done == 0,
+                )
             })
     }
 
-    fn render_line(&self, line: Line, indent: bool, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_line(
+        &self,
+        line: Line,
+        indent: bool,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let item = line.item();
         let selected = self.selected == Some(item);
@@ -744,13 +770,19 @@ impl InboxPanel {
         match line {
             Line::Header { project, name, counts, collapsed } => {
                 // A collapsed header shows its most urgent row's badge (R2.6).
-                let urgent =
-                    collapsed.then(|| self.shown.headers.iter().find(|header| header.project == project)?.most_urgent().copied()).flatten();
+                let urgent = collapsed
+                    .then(|| self.shown.headers.iter().find(|header| header.project == project)?.most_urgent().copied())
+                    .flatten();
                 let badge = urgent.and_then(|row| {
                     let badge = badges::badge(row.entry.status, row.entry.unread)?;
                     Some(
-                        badges::badge_alone("inbox-header", &crate::sessions::terminal::key_for(row.entry.session), badge, cx)
-                            .into_any_element(),
+                        badges::badge_alone(
+                            "inbox-header",
+                            &crate::sessions::terminal::key_for(row.entry.session),
+                            badge,
+                            cx,
+                        )
+                        .into_any_element(),
                     )
                 });
                 let chevron = Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
@@ -766,7 +798,9 @@ impl InboxPanel {
                     .into_any_element()
             }
             Line::Row { session, group, label, detail, time, unread, .. } => {
-                let Some(entity) = Sessions::global(cx).read(cx).get(session) else { return line_div.into_any_element() };
+                let Some(entity) = Sessions::global(cx).read(cx).get(session) else {
+                    return line_div.into_any_element();
+                };
                 let read = entity.read(cx);
                 let (key, spec) = (read.key(), &read.spec);
                 let status = read.status();
@@ -815,7 +849,9 @@ impl InboxPanel {
                             .child(div().flex_1())
                             .child(div().flex_shrink_0().mr_1().text_size(TIME_TEXT).text_color(muted).child(time)),
                     )
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    })
                     .context_menu(move |menu: PopupMenu, _, _| {
                         let menu = menu
                             .action_context(menu_focus.clone())
@@ -852,7 +888,14 @@ impl InboxPanel {
         };
         let width = self.scroll.bounds().size.width;
         let available = if width > px(0.) {
-            width - ROW_INSET * 2. - px(2.) - ROW_PAD_LEFT - if indent { INDENT } else { px(0.) } - px(4.) - ICON_WIDTH - GAP
+            width
+                - ROW_INSET * 2.
+                - px(2.)
+                - ROW_PAD_LEFT
+                - if indent { INDENT } else { px(0.) }
+                - px(4.)
+                - ICON_WIDTH
+                - GAP
         } else {
             Pixels::MAX
         };
@@ -892,7 +935,11 @@ pub fn render_counts(id: &str, counts: Counts, cx: &App) -> impl IntoElement {
                 .child(count.to_string())
         })
     };
-    h_flex().flex_shrink_0().gap_1().children(count("needs", counts.needs, theme.warning)).children(count("done", counts.done, theme.green))
+    h_flex().flex_shrink_0().gap_1().children(count("needs", counts.needs, theme.warning)).children(count(
+        "done",
+        counts.done,
+        theme.green,
+    ))
 }
 
 fn with_session(id: u64, cx: &mut App, f: impl FnOnce(&mut TerminalSession, &mut Context<TerminalSession>)) {

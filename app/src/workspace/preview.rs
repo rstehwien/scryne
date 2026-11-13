@@ -108,7 +108,13 @@ impl Workspace {
 
     /// Put a new panel in `group`'s preview tab (else the last focused
     /// center group's), in the old preview's place, and close the old one.
-    fn show_in_preview(&mut self, panel: PanelEntity, group: Option<NodeId>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_in_preview(
+        &mut self,
+        panel: PanelEntity,
+        group: Option<NodeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         panel.set_preview(true, cx);
         let center = |group: &NodeId| {
             self.dock_area.read(cx).layout(DockPlacement::Center).is_some_and(|tree| tree.find_node(*group).is_some())
