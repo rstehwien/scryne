@@ -302,14 +302,14 @@ impl Handler {
                     Ok(Received::Message(message)) => self.message(message, conn)?,
                     Ok(Received::Unsupported { id, t }) => match conn {
                         Some(conn) => {
-                            conn.send(&error(id, UNSUPPORTED, format!("{t} is not a request this daemon knows")))
+                            conn.send(&error(id, UNSUPPORTED, format!("{t} is not a request this daemon knows")));
                         }
                         None => return Err(End::Protocol(format!("{t} before hello"))),
                     },
                     Ok(Received::Ignored { .. }) => {}
                     Err(decode) => match (decode.id, conn) {
                         (Some(id), Some(conn)) if decode.t.is_some() => {
-                            conn.send(&error(id, INVALID, decode.to_string()))
+                            conn.send(&error(id, INVALID, decode.to_string()));
                         }
                         _ => return Err(End::Protocol(decode.to_string())),
                     },
@@ -401,7 +401,7 @@ impl Handler {
                 Err(error) => reply(Err(error)),
             },
             Request::SessionList {} => {
-                reply(Ok(Reply::Sessions(daemon.sessions().iter().map(|session| session.info()).collect())))
+                reply(Ok(Reply::Sessions(daemon.sessions().iter().map(|session| session.info()).collect())));
             }
             Request::SessionAttach { session_id, mode } => {
                 let stream = daemon.next_stream.fetch_add(1, Ordering::Relaxed);
@@ -414,16 +414,15 @@ impl Handler {
                     Err(error) => reply(Err(error)),
                 }
             }
-            Request::SessionDetach { stream } => match conn.session_of(stream).and_then(|id| daemon.session(id)) {
-                Some(session) => {
+            Request::SessionDetach { stream } => {
+                if let Some(session) = conn.session_of(stream).and_then(|id| daemon.session(id)) {
                     session.detach(daemon, conn, stream);
                     reply(Ok(Reply::Done));
-                }
-                None => {
+                } else {
                     conn.remove_stream(stream, true);
                     reply(Err(ErrorBody::new("not-attached", format!("stream {stream} is not attached"))));
                 }
-            },
+            }
             Request::SessionResize { session_id, size } => reply(session(session_id).and_then(|session| {
                 if !session.controlled_by(conn) {
                     return Err(ErrorBody::new("not-controller", "only the controller resizes"));
@@ -507,8 +506,8 @@ fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
             stream.as_raw_fd(),
             libc::SOL_SOCKET,
             libc::SO_PEERCRED,
-            &mut cred as *mut _ as *mut libc::c_void,
-            &mut len,
+            (&raw mut cred).cast::<libc::c_void>(),
+            &raw mut len,
         )
     };
     if result < 0 {

@@ -56,7 +56,13 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    Action, AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, Global, Hsla, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, PathPromptOptions, Pixels, Render, Role, ScrollStrategy, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, UniformListScrollHandle, WeakEntity,
+    Window, div, point, prelude::FluentBuilder as _, px, transparent_black, uniform_list,
+};
 use serde::Deserialize;
 
 pub use self::git::{Ahead, Count, Dot, Operation, RepoSummary};
@@ -124,7 +130,7 @@ const POLL_EVERY: Duration = Duration::from_secs(2);
 /// How often a full sweep runs while the window is focused, and while it
 /// is not (spec R2.4).
 const SWEEP_FOCUSED: Duration = Duration::from_secs(60);
-const SWEEP_UNFOCUSED: Duration = Duration::from_secs(5 * 60);
+const SWEEP_UNFOCUSED: Duration = Duration::from_mins(5);
 /// How often the changed-only view reads every status again while the
 /// window is focused, so an edit shows within 5 s (spec 007 R1.3).
 const CHANGED_READ_EVERY: Duration = Duration::from_secs(4);
@@ -443,7 +449,7 @@ impl ProjectsPanel {
     /// Paths that are not UTF-8 are left out.
     fn view_state(&self) -> serde_json::Value {
         let mut collapsed: Vec<ProjectId> = self.collapsed.iter().copied().collect();
-        collapsed.sort();
+        collapsed.sort_unstable();
         let places: Vec<serde_json::Value> = self
             .model
             .expansion()
@@ -1438,7 +1444,7 @@ impl ProjectsPanel {
                 Some((session.spec.project?, !session.status().is_agent(), session.id))
             })
             .collect();
-        sessions.sort();
+        sessions.sort_unstable();
         let mut rows = Vec::with_capacity(self.rows.len());
         let mut untracked = HashSet::new();
         for project in projects {
@@ -1559,10 +1565,7 @@ impl ProjectsPanel {
     }
 
     pub fn set_project_expanded(&mut self, project: ProjectId, expanded: bool, cx: &mut Context<Self>) {
-        let changed = match expanded {
-            true => self.collapsed.remove(&project),
-            false => self.collapsed.insert(project),
-        };
+        let changed = if expanded { self.collapsed.remove(&project) } else { self.collapsed.insert(project) };
         if changed {
             self.rebuild_rows(cx);
             cx.notify();
@@ -1948,7 +1951,7 @@ impl ProjectsPanel {
 
     /// Tell the status queue which rows are on screen (spec R2.7). From
     /// the scroll position, not the range drawn, which includes
-    /// uniform_list's one-row measuring call.
+    /// `uniform_list`'s one-row measuring call.
     fn note_on_screen(&mut self) {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
         let top = self.scroll_top_row();

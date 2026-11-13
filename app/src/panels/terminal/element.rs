@@ -17,7 +17,13 @@ use alacritty_terminal::{
     vte::ansi::CursorShape,
 };
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::*;
+use gpui_kit::{
+    App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element, ElementId, ElementInputHandler, Entity, FocusHandle,
+    Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Size,
+    StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px, quad, relative,
+    size, transparent_black,
+};
 
 use super::{TerminalPanel, boxdraw, palette::Palette};
 
@@ -138,7 +144,7 @@ impl Metrics {
         let font_size = theme.mono_font_size.max(px(13.));
         let text_system = window.text_system();
         let font_id = text_system.resolve_font(&font);
-        let width = text_system.advance(font_id, font_size, 'm').map(|s| s.width).unwrap_or(font_size * 0.6);
+        let width = text_system.advance(font_id, font_size, 'm').map_or(font_size * 0.6, |s| s.width);
         // A little more leading than the font's default makes dense agent
         // output easier to scan; whole pixels keep rows crisp.
         let height = (font_size * 1.32).round();
@@ -249,7 +255,7 @@ impl Element for TerminalElement {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut (),
+        (): &mut (),
         window: &mut Window,
         cx: &mut App,
     ) -> Prepainted {
@@ -542,7 +548,7 @@ impl Element for TerminalElement {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut (),
+        (): &mut (),
         state: &mut Prepainted,
         window: &mut Window,
         cx: &mut App,

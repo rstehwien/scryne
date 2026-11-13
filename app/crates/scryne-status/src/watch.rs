@@ -285,7 +285,7 @@ mod tests {
         let mut p = Probe::new(&["[Pp]assword:"]);
         p.feed(b"user@host's pass");
         p.idle();
-        assert!(p.take().is_empty());
+        assert_eq!(p.take(), [] as [usize; 0]);
         p.feed(b"word: ");
         p.idle();
         assert_eq!(p.take(), vec![0]);
@@ -294,7 +294,7 @@ mod tests {
         p.feed(b"\x1b[0m");
         p.idle();
         p.feed(b"\r\n");
-        assert!(p.take().is_empty());
+        assert_eq!(p.take(), [] as [usize; 0]);
         // The next line can raise again.
         p.feed(b"Password: ");
         p.idle();

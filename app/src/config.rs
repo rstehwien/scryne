@@ -453,25 +453,21 @@ pub fn expand(text: &str, vars: Vars) -> String {
         out.push_str(&rest[..dollar]);
         let after = &rest[dollar + 1..];
         // `${NAME}` or `$NAME`, and how much of `after` it takes.
-        let (name, taken) = match after.strip_prefix('{') {
-            Some(braced) => match braced.find('}') {
+        let (name, taken) = if let Some(braced) = after.strip_prefix('{') {
+            match braced.find('}') {
                 Some(end) if name_len(braced) == end => (&braced[..end], end + 2),
                 _ => ("", 0),
-            },
-            None => {
-                let len = name_len(after);
-                (&after[..len], len)
             }
+        } else {
+            let len = name_len(after);
+            (&after[..len], len)
         };
-        match Some(name).filter(|name| !name.is_empty()).and_then(vars) {
-            Some(value) => {
-                out.push_str(&value);
-                rest = &after[taken..];
-            }
-            None => {
-                out.push('$');
-                rest = after;
-            }
+        if let Some(value) = Some(name).filter(|name| !name.is_empty()).and_then(vars) {
+            out.push_str(&value);
+            rest = &after[taken..];
+        } else {
+            out.push('$');
+            rest = after;
         }
     }
     out.push_str(rest);

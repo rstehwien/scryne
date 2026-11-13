@@ -237,8 +237,7 @@ impl TreeModel {
             let name = spec
                 .path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| spec.path.display().to_string());
+                .map_or_else(|| spec.path.display().to_string(), |name| name.to_string_lossy().into_owned());
             let expanded = match self.saved.remove(&(spec.owner, spec.path.clone())) {
                 Some(saved) if spec.is_dir => saved.into_iter().filter(|dir| dir.starts_with(&spec.path)).collect(),
                 _ => spec.is_dir.then(|| spec.path.clone()).into_iter().collect(),

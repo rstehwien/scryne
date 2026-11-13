@@ -6,7 +6,7 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::*;
+use gpui_kit::{App, Global, Result, SharedString, Task, Window};
 
 use crate::{documents::Documents, platform};
 
@@ -21,7 +21,7 @@ pub fn set_opener(program: impl Into<OsString>, cx: &mut App) {
 }
 
 fn opener(cx: &App) -> OsString {
-    cx.try_global::<Opener>().map(|opener| opener.0.clone()).unwrap_or_else(platform::default_opener)
+    cx.try_global::<Opener>().map_or_else(platform::default_opener, |opener| opener.0.clone())
 }
 
 /// Whether `path` has an open document with unsaved edits.
@@ -33,8 +33,7 @@ pub fn has_unsaved_edits(path: &std::path::Path, cx: &App) -> bool {
 /// notification says the saved file opens. A failure is a notification
 /// too, and the task's error.
 pub fn open(path: PathBuf, window: &mut Window, cx: &mut App) -> Task<Result<(), SharedString>> {
-    let name =
-        path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string());
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().to_string());
     if has_unsaved_edits(&path, cx) {
         window.push_notification(
             format!("Opening the saved {name}: its unsaved edits in Scryne are not included and stay unsaved."),

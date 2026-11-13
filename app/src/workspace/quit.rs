@@ -7,7 +7,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, WindowExt as _, button::ButtonVariant, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{App, Entity, Hsla, ParentElement, SharedString, Styled, WeakEntity, Window, div};
 
 use super::Workspace;
 use crate::sessions::{Sessions, TerminalSession, identity, status::Status};

@@ -12,7 +12,11 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
+};
 
 use super::{Workspace, folders::display_path, projects::ProjectId};
 
@@ -153,9 +157,12 @@ impl Render for NewProjectDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let folders: Vec<PathBuf> = self.items.clone();
-        let items = v_flex().gap_0p5().text_sm().map(|this| match folders.is_empty() {
-            true => this.child(div().text_color(muted).child("None yet")),
-            false => this.children(self.items.iter().map(|item| div().truncate().child(display_path(item, &[])))),
+        let items = v_flex().gap_0p5().text_sm().map(|this| {
+            if folders.is_empty() {
+                this.child(div().text_color(muted).child("None yet"))
+            } else {
+                this.children(self.items.iter().map(|item| div().truncate().child(display_path(item, &[]))))
+            }
         });
         let none = self.profile_row(0, None, "None".into(), cx).into_any_element();
         let rows: Vec<AnyElement> = self

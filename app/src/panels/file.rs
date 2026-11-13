@@ -28,7 +28,11 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, KeyBinding, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -544,7 +548,7 @@ impl FilePanel {
         let path = self.path.clone();
         window.defer(cx, move |window, cx| {
             crate::workspace::update_workspace(window, cx, |ws, window, cx| {
-                drop(ws.open_page_or_say(&path, window, cx))
+                drop(ws.open_page_or_say(&path, window, cx));
             });
         });
     }
@@ -552,10 +556,7 @@ impl FilePanel {
     /// Preview (the shortcut): Markdown's mode, or an HTML page in the
     /// browser.
     fn on_show_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.preview.is_some() {
-            true => self.set_mode(FileMode::Preview, window, cx),
-            false => self.show_page(window, cx),
-        }
+        if self.preview.is_some() { self.set_mode(FileMode::Preview, window, cx) } else { self.show_page(window, cx) }
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -754,7 +755,7 @@ impl FilePanel {
                             cx.notify(view_id);
                         }
                     },
-                    |_, _, _, _| {},
+                    |_, (), _, _| {},
                 )
                 .absolute()
                 .size_full(),

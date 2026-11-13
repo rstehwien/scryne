@@ -8,7 +8,11 @@
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, dock::DockPlacement};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PlatformInput, Render, Styled, Window,
+    div, px, rgb, size,
+};
 use scryne::{
     actions::OpenFile,
     documents::Documents,
@@ -26,7 +30,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, center, last_id};
 
 const AREA: &str = "browser";
 
@@ -138,7 +142,7 @@ fn install(t: &mut Trial) -> Log {
                 Ok(Box::new(engine) as Box<dyn PageEngine>)
             }),
             cx,
-        )
+        );
     });
     log
 }
@@ -776,7 +780,7 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
     let url_kept = t.app(|_, cx| browser.read(cx).local_file()) == Some(index.clone());
     let notes = project_dir.join("site/notes.md");
     t.app(|window, cx| {
-        window.dispatch_action(Box::new(OpenFile { path: linked.clone(), diff: false, preview: false }), cx)
+        window.dispatch_action(Box::new(OpenFile { path: linked.clone(), diff: false, preview: false }), cx);
     });
     t.settle(150);
     let link_routed = t.app(|_, cx| browser.read(cx).local_file()) == Some(linked.clone());

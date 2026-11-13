@@ -86,10 +86,7 @@ pub fn error_message(title: &str) -> Option<String> {
         _ => "the media could not be played",
     };
     let detail = detail.trim();
-    Some(match detail.is_empty() {
-        true => what.to_string(),
-        false => format!("{what} ({detail})"),
-    })
+    Some(if detail.is_empty() { what.to_string() } else { format!("{what} ({detail})") })
 }
 
 #[cfg(test)]

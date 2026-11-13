@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry, ThemeSet, scroll::ScrollbarMode};
-use gpui_kit::*;
+use gpui_kit::{App, SharedString};
 
 const THEMES: &str = include_str!("../assets/themes/scryne.json");
 

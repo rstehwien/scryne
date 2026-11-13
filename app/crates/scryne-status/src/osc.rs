@@ -266,7 +266,7 @@ fn parse_report(text: &str) -> Option<Report> {
                     "question" => Blocked::Input,
                     "auth" => Blocked::Auth,
                     _ => return None,
-                })
+                });
             }
             "app" => {
                 if value.len() > MAX_APP || value.chars().any(char::is_control) {
@@ -326,7 +326,7 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
             b'/' => 63,
             _ => return None,
         };
-        bits = bits << 6 | value as u32;
+        bits = bits << 6 | u32::from(value);
         have += 6;
         if have >= 8 {
             have -= 8;
@@ -404,7 +404,7 @@ mod tests {
         const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
         for chunk in text.as_bytes().chunks(3) {
-            let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+            let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
             for i in 0..=chunk.len() {
                 out.push(DIGITS[(n >> (18 - 6 * i) & 63) as usize] as char);
             }

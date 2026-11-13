@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::Context as _;
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::*;
+use gpui_kit::{AppContext, Entity};
 use scryne::{
     fixture,
     panels::{PanelKind, ProjectsPanel, projects::model::RowKey},
@@ -15,7 +15,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, ms, ms_opt};
 
 const AREA: &str = "tree";
 /// Explorer row height (`ROW_HEIGHT` in the panel).
@@ -250,7 +250,7 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
     let after_l = read(t, &e, |e| e.listing_count());
     let rows_after = read(t, &e, |e| e.visible_row_count());
     let kept = read(t, &e, |e| e.is_expanded(&java) && e.is_expanded(&big) && e.is_expanded(&repo2));
-    let same_entity = explorer(t).map(|(_, e2)| e2 == e).unwrap_or(false);
+    let same_entity = explorer(t).is_ok_and(|(_, e2)| e2 == e);
     let shot = t.shot("tree-hide-show");
     t.check_shot(
         "tree.hide-show",

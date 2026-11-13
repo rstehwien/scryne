@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui_kit::{component::ActiveTheme as _, *};
+use gpui_kit::{AppContext, Entity, component::ActiveTheme as _};
 use scryne::{
     config::Config,
     fixture,
@@ -25,7 +25,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, ms_opt};
 
 const AREA: &str = "repos";
 /// Spec R2.2: a Git command shows within this.

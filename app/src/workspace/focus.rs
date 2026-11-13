@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::dock::{DockPlacement, NodeId};
-use gpui_kit::*;
+use gpui_kit::{App, BorrowAppContext, Context, SharedString};
 use serde::{Deserialize, Serialize};
 
 use super::{

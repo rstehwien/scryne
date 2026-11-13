@@ -9,7 +9,10 @@ use gpui_kit::component::{
     status_bar::StatusBar,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, Context, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
+};
 
 use super::{
     PanelInfo, Workspace, area_name,

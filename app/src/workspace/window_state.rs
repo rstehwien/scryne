@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use gpui_kit::*;
+use gpui_kit::{Bounds, Pixels, Size, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

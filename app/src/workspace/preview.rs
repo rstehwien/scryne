@@ -8,7 +8,7 @@
 use std::{collections::HashMap, path::Path};
 
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId};
-use gpui_kit::*;
+use gpui_kit::{App, Context, SharedString, Window};
 
 use super::{PanelEntity, Workspace};
 use crate::{
@@ -75,17 +75,14 @@ impl Workspace {
             return self.open_page_or_say(&path, window, cx);
         }
         let open = self.panels(cx).into_iter().find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
-        let panel = match open {
-            Some(info) => {
-                self.focus_key(&info.key, window, cx);
-                info.entity
-            }
-            None => {
-                let intent = if diff { Intent::Diff } else { Intent::Open };
-                let panel = self.file_panel(path, intent, window, cx);
-                self.show_in_preview(panel.clone(), group, window, cx);
-                panel
-            }
+        let panel = if let Some(info) = open {
+            self.focus_key(&info.key, window, cx);
+            info.entity
+        } else {
+            let intent = if diff { Intent::Diff } else { Intent::Open };
+            let panel = self.file_panel(path, intent, window, cx);
+            self.show_in_preview(panel.clone(), group, window, cx);
+            panel
         };
         if diff && let PanelEntity::File(file) = &panel {
             file.update(cx, |file, cx| file.set_mode(FileMode::Diff, window, cx));

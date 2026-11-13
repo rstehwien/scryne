@@ -10,3 +10,6 @@ description = "A session's status from its output and input: OSC reports, watch 
 [dependencies]
 regex = "=1.13.1"
 serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

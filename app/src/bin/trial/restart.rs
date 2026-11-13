@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 use anyhow::Context as _;
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::*;
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, px, size};
 use scryne::{
     headless::Headless,
     panels::{EXPLORER_KEY, INBOX_KEY, PanelKind},
@@ -13,7 +13,10 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::{harness::*, layout::MARK_DOC};
+use crate::{
+    harness::{Trial, WINDOW, center},
+    layout::MARK_DOC,
+};
 
 pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
     // Toggle Explorer follows the Explorer: moved to the right dock, it
@@ -153,7 +156,7 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
                 (s.pid(), s.is_alive(), s.spec.session_id.to_string())
             });
             ids_after.insert(p.key.to_string(), id);
-            let old = pids_before.get(p.key.as_ref()).cloned().flatten();
+            let old = pids_before.get(p.key.as_ref()).copied().flatten();
             let new_proc = pid.is_some() && pid != old && alive;
             all_new &= new_proc;
             terms.push(json!({"key": p.key.to_string(), "label": p.label.to_string(), "pid_before": old, "pid_after": pid, "alive": alive}));
@@ -172,7 +175,7 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         .unwrap_or_default();
     let shot = {
         let file = "restart.png".to_string();
-        h.screenshot(w, t.out.join(&file)).ok().map(|_| file)
+        h.screenshot(w, t.out.join(&file)).ok().map(|()| file)
     };
     let diff: Vec<_> =
         before.iter().zip(after.iter()).filter(|(a, b)| a != b).take(5).map(|(a, b)| json!([a, b])).collect();

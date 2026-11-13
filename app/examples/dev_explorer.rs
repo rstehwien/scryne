@@ -3,7 +3,7 @@
 //! `cargo run --features trial --example dev_explorer` writes screenshots to
 //! `trial-output/dev/explorer-*.png` and asserts laziness, virtualization,
 //! reveal, watcher refreshes, Git status refreshes, keyboard navigation,
-//! OpenFile dispatch, and non-UTF-8 names.
+//! `OpenFile` dispatch, and non-UTF-8 names.
 
 use std::{
     cell::RefCell,
@@ -14,7 +14,11 @@ use std::{
 };
 
 use anyhow::{Context as _, ensure};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PlatformInput, Render, Styled, Window, div, point, px,
+    size,
+};
 use scryne::{
     actions::OpenFile,
     fixture::{self, make_fixture},
@@ -23,7 +27,7 @@ use scryne::{
     workspace::projects::Projects,
 };
 
-/// Wraps the explorer and records the OpenFile actions that bubble out of it.
+/// Wraps the explorer and records the `OpenFile` actions that bubble out of it.
 struct Harness {
     explorer: Entity<ProjectsPanel>,
     opened: Rc<RefCell<Vec<PathBuf>>>,

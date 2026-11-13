@@ -1,4 +1,4 @@
-//! Terminal sessions: a PTY plus an alacritty_terminal `Term`, owned by [`Sessions`].
+//! Terminal sessions: a PTY plus an `alacritty_terminal` `Term`, owned by [`Sessions`].
 //!
 //! A session lives as long as the app (or until [`Sessions::close`]), never as
 //! long as a panel. The PTY reader thread (alacritty's `EventLoop`) parses
@@ -31,7 +31,10 @@ use alacritty_terminal::{
     vte::ansi::Rgb,
 };
 use gpui_kit::component::{ActiveTheme as _, Theme};
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, AsyncApp, ClipboardItem, Context, Entity, Global, Result, SharedString, Subscription, Task,
+    WeakEntity,
+};
 use scryne_status::watch::{LineWatcher, WatchHit};
 use uuid::Uuid;
 
@@ -895,7 +898,7 @@ impl OscTee {
 /// The PTY with a reader that also feeds the watch-pattern line scanner and
 /// notes when output arrived. alacritty's `EventLoop` only exposes parsed
 /// state, so scanning raw output for lines needs this tee at the reader. It
-/// wraps alacritty's own reader (a `File` on unix, a ConPTY pipe on
+/// wraps alacritty's own reader (a `File` on unix, a `ConPTY` pipe on
 /// Windows), so it is platform neutral.
 struct WatchedPty(WatchReader);
 
@@ -976,7 +979,7 @@ impl EventedPty for WatchedPty {
 
 impl OnResize for WatchedPty {
     fn on_resize(&mut self, size: WindowSize) {
-        self.0.pty.on_resize(size)
+        self.0.pty.on_resize(size);
     }
 }
 
@@ -1019,10 +1022,8 @@ impl Sessions {
         let shared = Arc::new(Shared::default());
         // Built first, so that a pattern that is not a regex fails before a
         // child is started.
-        let watcher = match spec.watch.is_empty() {
-            true => None,
-            false => Some(WatchTee::new(&spec.watch, shared.clone(), tx.clone())?),
-        };
+        let watcher =
+            if spec.watch.is_empty() { None } else { Some(WatchTee::new(&spec.watch, shared.clone(), tx.clone())?) };
         let pty_slot = Arc::new(OnceLock::new());
         let listener = Listener { tx: tx.clone(), shared: shared.clone(), pty: pty_slot.clone() };
 
@@ -1143,7 +1144,7 @@ impl Sessions {
         self.latest = restore::latest_sessions(layout, cwd);
         let mut max = 0;
         restore::for_each_spec(layout, |info| {
-            max = max.max(info.get("last_focused").and_then(|v| v.as_u64()).unwrap_or(0))
+            max = max.max(info.get("last_focused").and_then(|v| v.as_u64()).unwrap_or(0));
         });
         self.focus_count = self.focus_count.max(max);
     }

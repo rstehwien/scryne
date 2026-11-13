@@ -11,3 +11,6 @@ description = "I/O for scryned's Rust clients: where the daemon lives, and its l
 scryne-client = { path = "../scryne-client" }
 scryne-protocol = { path = "../scryne-protocol" }
 uuid = { version = "=1.29.0", features = ["serde"] }
+
+[lints]
+workspace = true

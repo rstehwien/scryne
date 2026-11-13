@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::*;
+use gpui_kit::Action;
 use serde::Deserialize;
 
 /// Open a file, or focus the panel that already shows it. Dispatched by the

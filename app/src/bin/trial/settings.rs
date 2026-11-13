@@ -3,11 +3,11 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::*;
+use gpui_kit::Entity;
 use scryne::{config::Config, picker::PickerTarget};
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{RecordedPrompt, Trial, answer_prompts, record_prompts, stop_prompt_recording};
 
 pub fn reload(t: &mut Trial) -> anyhow::Result<()> {
     let dir = t.out.join("settings");

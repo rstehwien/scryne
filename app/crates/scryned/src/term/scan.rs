@@ -84,7 +84,10 @@ impl Scan {
     }
 
     fn step(&mut self, byte: u8) {
-        use State::*;
+        use State::{
+            CsiEntry, CsiIgnore, CsiIntermediate, CsiParam, DcsEntry, DcsIgnore, DcsIntermediate, DcsParam,
+            DcsPassthrough, Escape, EscapeIntermediate, Ground, OscString, SosPmApcString,
+        };
         self.state = match self.state {
             Ground => return self.ground(byte),
             Escape => match byte {

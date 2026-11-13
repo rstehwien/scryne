@@ -1,7 +1,7 @@
 //! Shows a recording as plain text screens, read through the daemon's own
 //! emulator: evenly spaced frames, then the end.
 //!
-//!   cargo run -p scryned --example show_recording -- NAME [FRAMES]
+//!   cargo run -p scryned --example `show_recording` -- NAME [FRAMES]
 //!
 //! NAME is a recording in tests/recordings (`claude`) or a path to a .pty
 //! file with its .size beside it. FRAMES defaults to 6.

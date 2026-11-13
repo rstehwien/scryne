@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui_kit::component::dock::{DockPlacement, NodeId, PaneRef, PanelEvent};
-use gpui_kit::*;
+use gpui_kit::{App, Axis, Context, Entity, Focusable, Pixels, SharedString, Window, px};
 
 use super::{PanelEntity, PanelInfo, Workspace, splits};
 use crate::panels::{
@@ -51,19 +51,16 @@ impl Workspace {
         if let Some(info) = self.focused_panel(window, cx) {
             self.before_inbox = Some(info.key);
         }
-        match inbox {
-            Some(info) => {
-                // Back from its strip, laid out for its rows now (R5.3).
-                if let PanelEntity::Inbox(panel) = &info.entity {
-                    panel.update(cx, |panel, cx| panel.set_minimized(false, cx));
-                }
-                self.sync_inbox(true, window, cx);
-                self.focus_key(&info.key, window, cx);
+        if let Some(info) = inbox {
+            // Back from its strip, laid out for its rows now (R5.3).
+            if let PanelEntity::Inbox(panel) = &info.entity {
+                panel.update(cx, |panel, cx| panel.set_minimized(false, cx));
             }
-            None => {
-                let inbox = InboxPanel::new(window, cx);
-                self.place(PanelEntity::Inbox(inbox), DockPlacement::Left, None, window, cx);
-            }
+            self.sync_inbox(true, window, cx);
+            self.focus_key(&info.key, window, cx);
+        } else {
+            let inbox = InboxPanel::new(window, cx);
+            self.place(PanelEntity::Inbox(inbox), DockPlacement::Left, None, window, cx);
         }
     }
 

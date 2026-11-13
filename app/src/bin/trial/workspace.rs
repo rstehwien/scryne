@@ -12,7 +12,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, bash_norc, center, last_id, ms, ms_opt};
 
 pub fn attention(t: &mut Trial) -> anyhow::Result<()> {
     let tunnel = t.panel_by_label("tunnel").context("tunnel panel")?.key.to_string();
@@ -199,7 +199,7 @@ pub fn crowded(t: &mut Trial) -> anyhow::Result<()> {
     let agent = t.shared.agent_key.clone();
     t.focus_key(&agent);
     t.app(|window, cx| {
-        window.dispatch_action(Box::new(OpenFile { path: target.clone(), diff: false, preview: false }), cx)
+        window.dispatch_action(Box::new(OpenFile { path: target.clone(), diff: false, preview: false }), cx);
     });
     t.settle(200);
     let after = t.file_count();

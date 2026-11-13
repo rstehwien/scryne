@@ -26,7 +26,7 @@ use std::{
 
 use anyhow::Context as _;
 use gpui_kit::component::input::{EditorState, InputEvent, RopeExt as _};
-use gpui_kit::*;
+use gpui_kit::{AnyWindowHandle, App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task, Window};
 
 /// How often open documents are compared with the disk.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -155,7 +155,7 @@ impl Documents {
                         if doc.disk_generation == generation {
                             doc.apply_disk_change(change, window, cx);
                         }
-                    })
+                    });
                 });
                 if let Err(err) = applied {
                     eprintln!("documents: cannot apply disk change: {err:#}");
@@ -171,7 +171,7 @@ fn absolute(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
     }
 }
 

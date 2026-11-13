@@ -11,7 +11,7 @@ use alacritty_terminal::{
     vte::ansi::{Color, NamedColor, Rgb},
 };
 use gpui_kit::component::Theme;
-use gpui_kit::*;
+use gpui_kit::{Hsla, Rgba};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
@@ -85,7 +85,10 @@ impl Palette {
     }
 
     fn named(&self, name: NamedColor) -> Hsla {
-        use NamedColor::*;
+        use NamedColor::{
+            Background, BrightForeground, Cursor, DimBlack, DimBlue, DimCyan, DimForeground, DimGreen, DimMagenta,
+            DimRed, DimWhite, DimYellow, Foreground,
+        };
         match name {
             Foreground | BrightForeground => self.foreground,
             Background => self.background,
@@ -161,7 +164,7 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 }
 
 pub fn rgb_to_hsla(c: Rgb) -> Hsla {
-    Rgba { r: c.r as f32 / 255.0, g: c.g as f32 / 255.0, b: c.b as f32 / 255.0, a: 1.0 }.into()
+    Rgba { r: f32::from(c.r) / 255.0, g: f32::from(c.g) / 255.0, b: f32::from(c.b) / 255.0, a: 1.0 }.into()
 }
 
 fn hsla_to_rgb(c: Hsla) -> Rgb {

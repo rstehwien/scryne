@@ -1,5 +1,5 @@
 //! The platform web engine behind [`super::engine::PageEngine`]:
-//! `gpui-webview` (WebKitGTK on Linux, WKWebView on macOS).
+//! `gpui-webview` (`WebKitGTK` on Linux, `WKWebView` on macOS).
 //!
 //! Pages get no IPC handler and no custom scheme, so nothing in a page can
 //! reach Scryne (spec 009 R3.5): Wry still defines `window.ipc`, and a post
@@ -11,7 +11,7 @@
 //!
 //! On Linux the native page is kept for the session (R1.4): closing the
 //! browser parks it hidden and blank, its web process ended, and the next
-//! browser reuses it. Tearing a page down leaks WebKit render
+//! browser reuses it. Tearing a page down leaks `WebKit` render
 //! buffers there (see [`release`]).
 
 use std::{
@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::*;
+use gpui_kit::{AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Entity, Result, Window};
 use gpui_webview::{WebView, WebViewHandle};
 
 use super::{
@@ -225,7 +225,7 @@ fn new_page(window: &mut Window, cx: &mut App) -> Result<Page, String> {
                     PageEvent::Started(url)
                 }
                 wry::PageLoadEvent::Finished => PageEvent::Finished(url),
-            })
+            });
         }),
         title: Box::new(move |text| title.send(PageEvent::Title(text))),
         download: Box::new(move |url, _| {
@@ -245,7 +245,7 @@ fn new_page(window: &mut Window, cx: &mut App) -> Result<Page, String> {
     Ok(Page { view: cx.new(|_| view), handle, local: loads, route, window: window.window_handle() })
 }
 
-/// One WebKit context for every page (Linux). WebKitGTK gives each
+/// One `WebKit` context for every page (Linux). `WebKitGTK` gives each
 /// context its own network process, which outlives every page made with
 /// it: one per page would pile up (R1.4). The context is made with the
 /// first page and kept for the process, so the one network process is too.
@@ -253,7 +253,7 @@ fn new_page(window: &mut Window, cx: &mut App) -> Result<Page, String> {
 mod shared {
     use std::{cell::RefCell, mem::ManuallyDrop};
 
-    use gpui_kit::*;
+    use gpui_kit::{App, Window};
     use gpui_webview::WebView;
 
     use super::{Callbacks, configure};
@@ -283,7 +283,7 @@ mod shared {
 mod parking {
     use std::{cell::RefCell, mem::ManuallyDrop};
 
-    use gpui_kit::*;
+    use gpui_kit::{AnyView, AnyWindowHandle};
 
     use super::Page;
 
@@ -334,7 +334,7 @@ pub fn parked_page() -> Option<(AnyView, bool, String)> {
     parking::parked()
 }
 
-/// WebKitGTK's `load-failed`, which Wry does not report. Cancelled loads
+/// `WebKitGTK`'s `load-failed`, which Wry does not report. Cancelled loads
 /// (another load replaced it, or the rules stopped it) are not failures.
 #[cfg(target_os = "linux")]
 fn report_load_failures(page: &WebView, route: Route) {
@@ -514,7 +514,7 @@ impl Drop for Native {
 /// Drop the last handle on a page. On Linux Wry destroys the page's X11
 /// window and then closes the GTK window on it from an idle callback; GDK's
 /// default handler ends the process on the resulting `BadWindow`, so X
-/// errors are ignored until that has run. Two descriptors of WebKit render
+/// errors are ignored until that has run. Two descriptors of `WebKit` render
 /// buffers (a dmabuf, shared memory) still stay behind per torn-down page,
 /// which is why Linux parks closed pages instead; destroying that GTK
 /// window here first fails a GTK assertion on Wry's foreign window.

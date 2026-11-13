@@ -28,7 +28,12 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, NoAction, ParentElement, Pixels, Point, Render, ScrollEvent,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, UTF16Selection, Window, div, point, px,
+};
 
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL, tab};
 use crate::platform::{self, primary};

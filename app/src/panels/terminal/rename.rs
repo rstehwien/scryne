@@ -8,7 +8,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{App, AppContext, Entity, Focusable, ParentElement, Styled, Window, div, px};
 
 use crate::sessions::TerminalSession;
 

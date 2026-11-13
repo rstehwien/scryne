@@ -8,7 +8,7 @@ use gpui_kit::component::dock::DockPlacement;
 use scryne::panels::file::FileMode;
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, bash_norc, ms};
 
 const CLONE: &str = "git@github.com:example/repo.git";
 
@@ -40,10 +40,8 @@ pub fn paste(t: &mut Trial) -> anyhow::Result<()> {
     t.settle(200);
     t.write(&s, &format!("echo PASTED=$(grep -cx '{CLONE}' '{}')\n", file.display()));
     let got = t.wait_text(&s, Duration::from_secs(5), |x| x.lines().any(|l| parse_eq(l, "PASTED=").is_some()));
-    let count = parse_eq(
-        &t.text(&s).lines().rev().find(|l| parse_eq(l, "PASTED=").is_some()).unwrap_or_default().to_string(),
-        "PASTED=",
-    );
+    let count =
+        parse_eq(t.text(&s).lines().rev().find(|l| parse_eq(l, "PASTED=").is_some()).unwrap_or_default(), "PASTED=");
     let file_lines = std::fs::read_to_string(&file).map(|f| f.lines().filter(|l| *l == CLONE).count()).ok();
     t.check(
         "paste.terminal-short",

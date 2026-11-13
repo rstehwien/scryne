@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::dock::NodeId;
-use gpui_kit::*;
+use gpui_kit::{App, Global, Pixels, Window, px};
 
 use super::update_workspace;
 

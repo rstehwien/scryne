@@ -17,7 +17,7 @@ pub fn to_esc(ks: &Keystroke, mode: TermMode, shift_enter: &[u8]) -> Option<Vec<
     }
     let app_cursor = mode.contains(TermMode::APP_CURSOR);
     // xterm modifier parameter: 1 + shift + 2*alt + 4*ctrl.
-    let modifier = 1 + m.shift as u8 + 2 * m.alt as u8 + 4 * m.control as u8;
+    let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
     let modified = modifier > 1;
 
     let csi_letter = |letter: char| -> Vec<u8> {
@@ -105,7 +105,7 @@ pub fn to_esc(ks: &Keystroke, mode: TermMode, shift_enter: &[u8]) -> Option<Vec<
 ///   layouts, Option+5 is `[`, Option+7 is `|`. On US layouts this means
 ///   Option+letter types the symbol (as Terminal.app does by default), so
 ///   Meta needs a future "Option as Meta" setting.
-/// - Linux and Windows: AltGr arrives as ctrl+alt with a `key_char` that
+/// - Linux and Windows: `AltGr` arrives as ctrl+alt with a `key_char` that
 ///   differs from the key (AltGr+Q is `@` on German layouts). Ctrl+alt+letter
 ///   without a layout mapping has no `key_char` and stays ESC + C0.
 fn composes_text(ks: &Keystroke) -> bool {

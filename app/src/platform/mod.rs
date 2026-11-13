@@ -64,7 +64,7 @@ pub fn window_options(options: WindowOptions) -> WindowOptions {
     options
 }
 
-/// The windowed application. On Linux it connects only to X11 (XWayland in a
+/// The windowed application. On Linux it connects only to X11 (`XWayland` in a
 /// Wayland session), which native web and media views require; elsewhere it
 /// is the platform's own.
 pub fn application() -> gpui_kit::Application {

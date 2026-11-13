@@ -13,3 +13,6 @@ serde_json = "1"
 # No `v4`: IDs are made by the caller, so the crate builds for wasm32 with no
 # random source.
 uuid = { version = "=1.29.0", features = ["serde"] }
+
+[lints]
+workspace = true

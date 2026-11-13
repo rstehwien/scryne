@@ -12,7 +12,10 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::{harness::*, layout::parent_split};
+use crate::{
+    harness::{Trial, WINDOW, bash_norc, ms, ms_opt, rss_kb},
+    layout::parent_split,
+};
 
 pub fn flood(t: &mut Trial) -> anyhow::Result<()> {
     let agent = t.shared.agent_key.clone();
@@ -121,7 +124,7 @@ fn redraw_case(t: &mut Trial, id: &str, label: &str, spec: ShellSpec) -> anyhow:
     let s = t.terminal_session(&key)?;
     let prompt_ms = t.wait_text(&s, Duration::from_secs(10), |x| !x.trim().is_empty());
     t.settle(1200); // let a login rc finish
-    let prompt_line = t.screen(&s).lines().filter(|l| !l.trim().is_empty()).last().unwrap_or_default().to_string();
+    let prompt_line = t.screen(&s).lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
     let cols0 = t.h.cx.read_entity(&s, |s, _| s.grid_size());
     t.write(&s, "for i in $(seq 1 30); do echo REDRAW-$i; done\n");
     let printed = t.wait_text(&s, Duration::from_secs(10), |x| x.lines().any(|l| l.trim() == "REDRAW-30"));
@@ -130,7 +133,7 @@ fn redraw_case(t: &mut Trial, id: &str, label: &str, spec: ShellSpec) -> anyhow:
     let group = t.panel(&key).context("redraw panel")?.group;
     let (split, ix, n, sizes0) = parent_split(t, DockPlacement::Center, group).context("parent split")?;
     let left = if t.dock_open(DockPlacement::Left) {
-        t.read(|ws, cx| ws.dock_area().read(cx).dock_size(DockPlacement::Left)).map(f32::from).unwrap_or(0.)
+        t.read(|ws, cx| ws.dock_area().read(cx).dock_size(DockPlacement::Left)).map_or(0., f32::from)
     } else {
         0.
     };
@@ -247,7 +250,7 @@ pub fn partial_prompt(t: &mut Trial) -> anyhow::Result<()> {
     let status = t.panel(&key).and_then(|info| info.attention).map(|entry| entry.status.label());
     let hidden = t.read(|ws, cx| ws.hidden_attention(DockPlacement::Bottom, cx));
     let screen = t.screen(&s);
-    let last = screen.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or_default().to_string();
+    let last = screen.lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
     t.check(
         "attn.partial-line-prompt",
         "attention",

@@ -11,7 +11,7 @@ use std::{
 use crate::osc::{Blocked, Report, ReportState};
 
 /// How long after a 7501 report a watch pattern only sets unread.
-pub const PATTERN_QUIET: Duration = Duration::from_secs(30 * 60);
+pub const PATTERN_QUIET: Duration = Duration::from_mins(30);
 /// The most 7501 records a session keeps.
 pub const MAX_RECORDS: usize = 256;
 /// A session becomes unread for one state and kind at most this often.

@@ -32,9 +32,10 @@ pub fn height(rows: usize, tab_bar: Pixels, group: Pixels, dragged: Option<Pixel
 pub fn split_sizes(current: &[Option<Pixels>], ix: usize, height: Pixels, group: Pixels) -> Vec<Pixels> {
     let others: Vec<Pixels> =
         current.iter().enumerate().filter(|(i, _)| *i != ix).filter_map(|(_, size)| *size).collect();
-    let average = match others.is_empty() {
-        true => px(1.),
-        false => others.iter().fold(px(0.), |sum, size| sum + *size) / others.len() as f32,
+    let average = if others.is_empty() {
+        px(1.)
+    } else {
+        others.iter().fold(px(0.), |sum, size| sum + *size) / others.len() as f32
     };
     let weight = |size: Option<Pixels>| size.unwrap_or(average).max(px(0.));
     let total = current.iter().enumerate().filter(|(i, _)| *i != ix).fold(px(0.), |sum, (_, size)| sum + weight(*size));

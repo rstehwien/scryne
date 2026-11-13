@@ -24,7 +24,12 @@ use gpui_kit::component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    Action, AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Global, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    Window, div, prelude::FluentBuilder as _, px, transparent_black,
+};
 use serde::Deserialize;
 
 use self::{
@@ -906,13 +911,12 @@ impl InboxPanel {
 
 /// A row's detail (R3.1): the shown record's `msg`, else the status.
 fn detail(status: status::Status, msg: Option<&str>) -> SharedString {
-    match msg {
-        Some(msg) => msg.to_string().into(),
-        None => {
-            let label = status.label();
-            let mut chars = label.chars();
-            chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default().into()
-        }
+    if let Some(msg) = msg {
+        msg.to_string().into()
+    } else {
+        let label = status.label();
+        let mut chars = label.chars();
+        chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default().into()
     }
 }
 
@@ -981,7 +985,7 @@ impl BasePanel for InboxPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
         let mut collapsed: Vec<ProjectId> = self.collapsed.iter().copied().collect();
-        collapsed.sort();
+        collapsed.sort_unstable();
         let mut info = serde_json::json!({"collapsed": collapsed});
         if self.minimized {
             info["minimized"] = true.into();

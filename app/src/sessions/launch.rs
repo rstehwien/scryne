@@ -129,7 +129,7 @@ pub fn session_env(spec: &ShellSpec) -> Vec<(String, String)> {
 /// that are set, when Scryne was started from inside Claude Code
 /// (`CLAUDECODE` is set), else none. A name that cannot be a variable (empty,
 /// or with `=` or NUL) is skipped: removing it would panic.
-pub fn to_scrub<'a>(names: &'a [String], is_set: impl Fn(&str) -> bool) -> Vec<&'a str> {
+pub fn to_scrub(names: &[String], is_set: impl Fn(&str) -> bool) -> Vec<&str> {
     if !is_set("CLAUDECODE") {
         return Vec::new();
     }

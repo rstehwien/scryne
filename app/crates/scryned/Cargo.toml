@@ -27,3 +27,6 @@ uuid = { version = "=1.29.0", features = ["v4", "serde"] }
 [dev-dependencies]
 scryne-client = { path = "../scryne-client" }
 serde_json = "1"
+
+[lints]
+workspace = true

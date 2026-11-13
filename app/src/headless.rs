@@ -14,7 +14,9 @@ use std::{
 };
 
 use gpui_kit::component::Root;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Entity, HeadlessAppContext, Keystroke, Pixels, Render, Size, Window, WindowHandle,
+};
 
 pub struct Headless {
     pub cx: HeadlessAppContext,
@@ -32,7 +34,7 @@ impl Headless {
             gpui_kit::platform::current_headless_renderer,
         );
         cx.allow_parking();
-        cx.update(|cx| crate::init(cx));
+        cx.update(crate::init);
         Self { cx, clock: Instant::now() }
     }
 

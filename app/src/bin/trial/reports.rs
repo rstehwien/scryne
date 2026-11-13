@@ -18,7 +18,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, bash_norc, center, last_id, ms_opt};
 
 const AREA: &str = "reports";
 
@@ -470,7 +470,7 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
                     explorer.set_project_expanded(*id, false, cx);
                 }
                 explorer.scroll_by_rows(-(explorer.scroll_top_row() as isize), cx);
-            })
+            });
         });
     }
     let in_project = |name: &str| ShellSpec { project: Some(project), ..bash_norc(name, &root, Some("$ "), &[]) };
@@ -664,7 +664,7 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
         projects.update(cx, |projects, cx| {
             projects.remove(project);
             projects.changed(cx);
-        })
+        });
     });
     if let Some(explorer) = &explorer {
         t.app(|_, cx| {
@@ -672,7 +672,7 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
                 for id in &others {
                     explorer.set_project_expanded(*id, true, cx);
                 }
-            })
+            });
         });
     }
     t.settle(200);

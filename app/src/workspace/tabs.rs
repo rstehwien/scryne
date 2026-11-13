@@ -15,7 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{App, Context, ParentElement, SharedString, Styled, WeakEntity, Window, div};
 
 use super::{MoveTarget, PanelEntity, Workspace, folders::display_path};
 use crate::{
@@ -356,9 +356,10 @@ impl Workspace {
                 let key = key.clone();
                 window.defer(cx, move |window, cx| {
                     super::update_workspace(window, cx, |ws, window, cx| {
-                        let target = match below {
-                            true => MoveTarget::SplitBelow(key.clone()),
-                            false => MoveTarget::SplitRightOf(key.clone()),
+                        let target = if below {
+                            MoveTarget::SplitBelow(key.clone())
+                        } else {
+                            MoveTarget::SplitRightOf(key.clone())
                         };
                         ws.move_panel_to(&key, target, window, cx)
                     });

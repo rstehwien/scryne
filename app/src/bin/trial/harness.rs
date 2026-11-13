@@ -13,7 +13,11 @@ use std::{
 use anyhow::{Context as _, anyhow};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, Point, PromptResponse, Render, Window, div, point, px, size,
+};
 use scryne::{
     headless::Headless,
     panels::{FilePanel, PanelKind, TerminalPanel},
@@ -156,8 +160,7 @@ impl Trial {
                     .downcast_ref::<String>()
                     .cloned()
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .map(|s| format!("panic: {s}"))
-                    .unwrap_or_else(|| "panic".into()),
+                    .map_or_else(|| "panic".into(), |s| format!("panic: {s}")),
             ),
         };
         if let Some(error) = error {
@@ -440,7 +443,7 @@ pub fn ms(d: Duration) -> f64 {
 }
 
 pub fn ms_opt(d: Option<Duration>) -> Value {
-    d.map(|d| json!(ms(d))).unwrap_or(Value::Null)
+    d.map_or(Value::Null, |d| json!(ms(d)))
 }
 
 fn short(v: &Value) -> String {

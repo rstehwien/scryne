@@ -8,7 +8,7 @@ use std::{cell::RefCell, collections::BTreeMap, path::Path, rc::Rc, time::Durati
 
 use anyhow::Context as _;
 use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
-use gpui_kit::*;
+use gpui_kit::{AnyWindowHandle, AppContext, Context, Entity, Focusable, WindowBounds, px, size};
 use scryne::{
     actions::NewTerminal,
     config::{Config, Profile},
@@ -27,7 +27,7 @@ use scryne::{
 };
 use serde_json::{Value, json};
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, bash_norc, ms_opt};
 
 const AREA: &str = "projects";
 
@@ -439,7 +439,7 @@ fn new_project_current(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
         dialog.update(cx, |d, cx| {
             d.add_items(vec![dir], cx);
             d.set_profile(Some("shell".into()), cx);
-        })
+        });
     });
     let id = t.app(|window, cx| dialog.update(cx, |d, cx| d.create(window, cx)));
     // Current as Create returns, before anything settles.
@@ -621,7 +621,7 @@ fn remove_projects(t: &mut Trial, ids: &[ProjectId]) {
                 p.remove(id);
             }
             p.changed(cx);
-        })
+        });
     });
     t.settle(200);
 }
@@ -1060,7 +1060,7 @@ fn migrate(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     second.save_layout()?;
     let shot = {
         let file = "projects-migrate.png".to_string();
-        second.h.screenshot(second.w, t.out.join(&file)).ok().map(|_| file)
+        second.h.screenshot(second.w, t.out.join(&file)).ok().map(|()| file)
     };
     drop(second);
     t.check_shot(
@@ -1146,7 +1146,7 @@ fn expansion(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     })?;
     let shot = {
         let file = "projects-expansion.png".to_string();
-        second.h.screenshot(second.w, t.out.join(&file)).ok().map(|_| file)
+        second.h.screenshot(second.w, t.out.join(&file)).ok().map(|()| file)
     };
     drop(second);
     std::fs::create_dir_all(&dragon)?;
@@ -1239,7 +1239,7 @@ fn cli_path(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
                 p.remove(id);
             }
             p.changed(cx);
-        })
+        });
     });
     t.settle(200);
     Ok(())

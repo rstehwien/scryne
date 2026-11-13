@@ -1,7 +1,7 @@
 //! Dev check for terminal sessions and the terminal panel.
 //!
 //! `cargo run --features trial --example dev_terminal` starts real bash
-//! sessions, drives a TerminalPanel inside a DockArea headlessly (typing
+//! sessions, drives a `TerminalPanel` inside a `DockArea` headlessly (typing
 //! through the window's key dispatch, mouse selection, resize, theme switch),
 //! asserts session invariants (output, attention for bell / watch pattern /
 //! exit, no PTY resize on degenerate sizes, a 300k-line flood keeps the UI
@@ -19,7 +19,11 @@ use gpui_kit::component::{
     dock::{BasePanel as _, DockArea, DockLayout, DockSkin, PanelInfo, panel_handle},
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, PlatformInput, Render, ScrollDelta, ScrollEvent, SharedString, Styled, Window, div, point, px, size,
+};
 use scryne::{
     headless::Headless,
     panels::TerminalPanel,
@@ -84,7 +88,7 @@ fn main() -> anyhow::Result<()> {
             KeyBinding::new("ctrl-k", WsPicker, Some("Workspace")),
             KeyBinding::new("ctrl-b", WsExplorer, Some("Workspace")),
             KeyBinding::new("ctrl-q", WsQuit, Some("Workspace")),
-        ])
+        ]);
     });
 
     let mut built = None;
@@ -105,7 +109,7 @@ fn main() -> anyhow::Result<()> {
     let w: AnyWindowHandle = window.into();
 
     // --- Prompt, then typing through the panel's key handling.
-    ensure!(wait_for(&mut h, w, &session, |t| t.ends_with("$"), 5), "bash prompt appears");
+    ensure!(wait_for(&mut h, w, &session, |t| t.ends_with('$'), 5), "bash prompt appears");
     let key = h.cx.read_entity(&session, |s, _| s.key());
     let panel_key = h.cx.read_entity(&panel, |p, _| scryne::panels::ScrynePanel::key(p));
     ensure!(key == panel_key, "panel key {panel_key} == session key {key}");
@@ -155,7 +159,7 @@ fn main() -> anyhow::Result<()> {
     // Outside the terminal the same keys reach the Workspace bindings.
     h.update(w, |window, cx| {
         let focus = frame.read(cx).focus.clone();
-        window.focus(&focus, cx)
+        window.focus(&focus, cx);
     })?;
     for key in ["ctrl-w", "ctrl-k", "ctrl-b", "ctrl-q"] {
         h.key(w, key)?;
@@ -379,7 +383,7 @@ fn main() -> anyhow::Result<()> {
     // --- A second session with no panel: attention raised while hidden.
     let other = h.update(w, |_, cx| Sessions::spawn(bash_spec("agent", &["NEEDS_INPUT"]), cx))??;
     let other_key = h.cx.read_entity(&other, |s, _| s.key());
-    ensure!(wait_for(&mut h, w, &other, |t| t.ends_with("$"), 5), "second prompt");
+    ensure!(wait_for(&mut h, w, &other, |t| t.ends_with('$'), 5), "second prompt");
     write(&mut h, &other, "printf '\\a'\n");
     ensure!(wait_attention(&mut h, w, &other_key, AttentionKind::Bell), "bell raises attention");
     write(&mut h, &other, "printf 'Agent NEEDS_%s now\\n' INPUT\n");
@@ -395,7 +399,7 @@ fn main() -> anyhow::Result<()> {
     // Color queries are answered before any panel paints the session, and
     // follow the theme while it stays hidden.
     let colors = h.update(w, |_, cx| Sessions::spawn(bash_spec("colors", &[]), cx))??;
-    ensure!(wait_for(&mut h, w, &colors, |t| t.ends_with("$"), 5), "colors prompt");
+    ensure!(wait_for(&mut h, w, &colors, |t| t.ends_with('$'), 5), "colors prompt");
     // Prints `<marker>=rgb:rrrr/gggg/bbbb.` (or `<marker>=.` without a reply).
     let background = |h: &mut Headless, marker: &'static str| -> anyhow::Result<String> {
         let query = format!(

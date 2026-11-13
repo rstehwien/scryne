@@ -16,7 +16,11 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    prelude::FluentBuilder as _, px,
+};
 
 use super::{
     ASSET_PANEL, PanelKind, ScrynePanel,
@@ -181,8 +185,7 @@ impl AssetPanel {
         let kind = self
             .path
             .extension()
-            .map(|ext| format!("{} file", ext.to_string_lossy().to_uppercase()))
-            .unwrap_or_else(|| "File".into());
+            .map_or_else(|| "File".into(), |ext| format!("{} file", ext.to_string_lossy().to_uppercase()));
         Some(format!("{kind} · {}", super::image::byte_size(size as usize)))
     }
 }

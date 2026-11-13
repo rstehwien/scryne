@@ -23,7 +23,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, Focusable, Hsla, IntoElement, Keystroke, ParentElement, Render,
+    SharedString, Styled, Subscription, WeakEntity, Window, div, px,
+};
 
 use indexmap::IndexMap;
 
@@ -407,9 +410,10 @@ impl Picker {
             return None;
         }
         let query = Path::new(query);
-        let candidates: Vec<PathBuf> = match query.is_absolute() {
-            true => vec![query.to_path_buf()],
-            false => self.folders.iter().map(|folder| folder.join(query)).collect(),
+        let candidates: Vec<PathBuf> = if query.is_absolute() {
+            vec![query.to_path_buf()]
+        } else {
+            self.folders.iter().map(|folder| folder.join(query)).collect()
         };
         let path = candidates.into_iter().find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))?;
         if self.open_paths.contains(&path) {

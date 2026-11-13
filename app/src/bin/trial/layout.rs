@@ -5,14 +5,17 @@ use std::{collections::BTreeMap, time::Duration};
 
 use anyhow::{Context as _, ensure};
 use gpui_kit::component::dock::{DockPlacement, NodeId, PaneRef};
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    point,
+};
 use scryne::{
     panels::file::FileMode,
     workspace::{MoveTarget, PanelEntity},
 };
 use serde_json::{Value, json};
 
-use crate::harness::*;
+use crate::harness::{Trial, area, center, contains, eid, last_id, ms_opt};
 
 const AREA: &str = "layout";
 pub const MARK_TERM: &str = "MARK-42-A1";
@@ -92,8 +95,7 @@ fn lifecycle_state(t: &mut Trial, before: &BTreeMap<String, u64>) -> (bool, Valu
         pids_stable &= same;
         terms.push(json!({"key": key, "pid_before": pid, "pid_now": now.and_then(|n| n.1), "same": same}));
     }
-    let marker =
-        t.terminal_session(&t.shared.agent_key.clone()).map(|s| t.text(&s).contains(MARK_TERM)).unwrap_or(false);
+    let marker = t.terminal_session(&t.shared.agent_key.clone()).is_ok_and(|s| t.text(&s).contains(MARK_TERM));
     let (doc_ok, dirty, cursor_same, doc_where) = match doc_state(t) {
         Ok((text, dirty, cursor)) => {
             let place = t.panel(&t.shared.doc_key.clone()).map(|p| scryne::workspace::area_name(p.placement));
@@ -126,7 +128,7 @@ fn life(
     let acted = act(t);
     t.settle(250);
     let (ok, mut ev) = lifecycle_state(t, &before);
-    let remounted = ev["remounted"].as_array().map(|a| a.len()).unwrap_or(0);
+    let remounted = ev["remounted"].as_array().map_or(0, |a| a.len());
     let acted_ok = match &acted {
         Ok(v) => {
             ev["action"] = v.clone();
@@ -408,7 +410,7 @@ pub fn rebuild(t: &mut Trial) -> anyhow::Result<()> {
         json!({"panels": keys_after.len(), "before": keys_before.len()}),
     );
     let agent = t.shared.agent_key.clone();
-    let (id0, pid0) = t.shared.baseline_terms.get(&agent).cloned().unwrap_or_default();
+    let (id0, pid0) = t.shared.baseline_terms.get(&agent).copied().unwrap_or_default();
     let s = t.terminal_session(&agent)?;
     let (id1, pid1, _) = t.sess_info(&s);
     let has_marker = t.text(&s).contains(MARK_TERM);

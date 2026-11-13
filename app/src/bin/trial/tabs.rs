@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::Context as _;
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PanelId};
-use gpui_kit::*;
+use gpui_kit::{AppContext, Bounds, Entity, Pixels};
 use scryne::{
     documents::Documents,
     panels::{ProjectsPanel, tab::TabFilter},
@@ -21,7 +21,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, bash_norc, center, last_id, ms_opt};
 
 const AREA: &str = "tabs";
 
@@ -57,8 +57,8 @@ fn into_group(t: &mut Trial, key: &str, group: NodeId) -> anyhow::Result<()> {
     let id: PanelId = info.panel_id;
     t.app(|window, cx| {
         area.update(cx, |area, cx| {
-            area.move_panel(id, InsertTarget::Tabs { node: group, ix: None, activate: true }, window, cx)
-        })
+            area.move_panel(id, InsertTarget::Tabs { node: group, ix: None, activate: true }, window, cx);
+        });
     });
     t.settle(60);
     Ok(())
@@ -408,7 +408,7 @@ fn preview_clicks(t: &mut Trial) -> anyhow::Result<()> {
     let before = t.file_count();
     let mut clicked = 0;
     for path in &files[..3] {
-        clicked += click_path(t, &e, path) as usize;
+        clicked += usize::from(click_path(t, &e, path));
     }
     let after_three = previews(t);
     let open_after_three: Vec<bool> = keys[..3].iter().map(|key| t.panel(key).is_some()).collect();
@@ -416,7 +416,7 @@ fn preview_clicks(t: &mut Trial) -> anyhow::Result<()> {
 
     let typed = edit(t, &keys[2])?;
     let kept = !is_preview(t, &keys[2]);
-    clicked += click_path(t, &e, &files[3]) as usize;
+    clicked += usize::from(click_path(t, &e, &files[3]));
     let after_fourth = previews(t);
     let third_open = t.panel(&keys[2]).is_some();
     let added = t.file_count() - before;
@@ -625,7 +625,7 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
         e.update(cx, |e, cx| {
             e.set_project_expanded(a, true, cx);
             e.set_project_expanded(b, true, cx);
-        })
+        });
     });
     let agent = t.shared.agent_key.clone();
     t.focus_key(&agent);
@@ -788,7 +788,7 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
             p.remove(a);
             p.remove(b);
             p.changed(cx);
-        })
+        });
     });
     t.settle(200);
     Ok(())

@@ -11,7 +11,10 @@ use gpui_kit::component::{
     menu::{ContextMenuExt as _, PopupMenu},
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    App, Div, Global, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Stateful, Styled,
+    Window, px,
+};
 use std::collections::{HashMap, HashSet};
 
 use crate::workspace::{self, projects::ProjectId};

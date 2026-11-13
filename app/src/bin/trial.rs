@@ -70,7 +70,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use harness::*;
+use harness::{Trial, ms, ms_opt, rss_kb};
 use serde_json::{Value, json};
 
 fn out_dir() -> PathBuf {
@@ -142,7 +142,7 @@ fn orchestrate() -> anyhow::Result<()> {
     let mut checks = base["checks"].as_array().cloned().unwrap_or_default();
     for c in &mut checks {
         let id = c["id"].as_str().unwrap_or_default().to_string();
-        let p2 = o2.iter().find(|(i, _)| *i == id).map(|(_, p)| p.clone()).unwrap_or(Value::Null);
+        let p2 = o2.iter().find(|(i, _)| *i == id).map_or(Value::Null, |(_, p)| p.clone());
         c["pass_run2"] = p2;
     }
     let mut merged = json!({

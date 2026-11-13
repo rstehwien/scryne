@@ -26,7 +26,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, bash_norc, center, last_id};
 
 const AREA: &str = "inbox";
 /// `Allow edit of src/main.rs?`, the blocked report's `msg`.
@@ -102,7 +102,7 @@ pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
             p.remove(a);
             p.remove(b);
             p.changed(cx);
-        })
+        });
     });
     t.settle(200);
     result
@@ -642,7 +642,7 @@ impl gpui_kit::Render for Blank {
 /// resizes the Inbox. GPUI re-reads the pointer on every focus change and
 /// re-checks hover on the next paint, which ends the split's hover; this
 /// checks that the Inbox follows. The headless platform reads the pointer
-/// as (0, 0), not where X11's QueryPointer would put it. Leaves `b1` done
+/// as (0, 0), not where X11's `QueryPointer` would put it. Leaves `b1` done
 /// again, as the section before left it.
 fn leave_missed(t: &mut Trial, b1: &Agent) -> anyhow::Result<()> {
     away(t);

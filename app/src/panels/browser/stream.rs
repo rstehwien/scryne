@@ -1,6 +1,6 @@
 //! Scryne's loopback server for local pages (spec 009 R3.3–R3.6, R4.1–R4.2):
 //! saved HTML, the files it links to, and the player pages of video and
-//! audio with their media. Plain HTTP because WebKitGTK's media player
+//! audio with their media. Plain HTTP because `WebKitGTK`'s media player
 //! reads only http(s) and blob URLs: a custom scheme never reaches it, so a
 //! page's own `<video>` would not play.
 //!

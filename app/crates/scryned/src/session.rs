@@ -112,9 +112,10 @@ impl Session {
             return Err(CreateError::Invalid("the size has no cells".into()));
         }
         let rules: Vec<watch::WatchRule> = request.watch.iter().map(rule).collect();
-        let watcher = match rules.is_empty() {
-            true => None,
-            false => Some(LineWatcher::new(&rules, 0).map_err(|error| CreateError::Invalid(error.to_string()))?),
+        let watcher = if rules.is_empty() {
+            None
+        } else {
+            Some(LineWatcher::new(&rules, 0).map_err(|error| CreateError::Invalid(error.to_string()))?)
         };
         let mut env = BTreeMap::from([
             ("TERM".to_string(), "xterm-256color".to_string()),

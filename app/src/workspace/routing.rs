@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::dock::{DockPlacement, InsertTarget};
-use gpui_kit::*;
+use gpui_kit::{App, Context, Window};
 
 use super::{PanelEntity, Workspace};
 use crate::panels::{

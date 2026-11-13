@@ -20,7 +20,10 @@ use alacritty_terminal::{
     grid::Dimensions as _,
     index::{Column, Line, Point as GridPoint},
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, AsyncWindowContext, Bounds, Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, WeakEntity, Window, WindowBounds, WindowOptions, point, px, size,
+};
 use scryne::{
     Workspace,
     panels::{PanelKind, tab::TabFilter, terminal::TerminalPanel},
@@ -273,7 +276,7 @@ async fn run(p: &mut Probe, scratch: PathBuf, cx: &mut AsyncWindowContext) -> bo
     let key = cx.update(|_, cx| agent.read(cx).key().to_string()).unwrap_or_default();
     p.ws(cx, |ws, window, cx| ws.focus_key(&key, window, cx));
     _ = cx.update(|_, cx| {
-        agent.read(cx).write(b"seq 1 3000; i=0; while :; do echo tick $i; i=$((i+1)); sleep 0.02; done\r")
+        agent.read(cx).write(b"seq 1 3000; i=0; while :; do echo tick $i; i=$((i+1)); sleep 0.02; done\r");
     });
     p.wait(2500, cx).await;
     let track = cx.update(|_, cx| panel.read(cx).scroll_track()).ok().flatten();

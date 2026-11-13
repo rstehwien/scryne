@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::TitleBar;
-use gpui_kit::*;
+use gpui_kit::{AppContext, Bounds, WindowBounds, WindowKind, WindowOptions, px, size};
 use scryne::{Workspace, workspace::window_state};
 
 fn main() {
@@ -52,9 +52,10 @@ fn main() {
         let mut displays: Vec<_> = cx.displays().iter().map(|display| (display.id(), display.bounds())).collect();
         displays.sort_by_key(|(id, _)| Some(*id) != primary);
         let displays: Vec<_> = displays.into_iter().map(|(_, bounds)| bounds).collect();
-        let window_bounds = window_state::read(&scryne::workspace::default_layout_path())
-            .map(|saved| saved.to_bounds(&displays, min_size))
-            .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, window_size, cx)));
+        let window_bounds = window_state::read(&scryne::workspace::default_layout_path()).map_or_else(
+            || WindowBounds::Windowed(Bounds::centered(None, window_size, cx)),
+            |saved| saved.to_bounds(&displays, min_size),
+        );
         let options = scryne::platform::window_options(WindowOptions {
             window_bounds: Some(window_bounds),
             window_min_size: Some(min_size),

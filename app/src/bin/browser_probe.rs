@@ -1,16 +1,16 @@
 //! `browser-probe BASE_URL CLOSED_URL SHOTS`: spec 009 Phase 03's native
 //! check of the Browser Preview. It opens the real workspace in one X11
 //! window (use a scratch `SCRYNE_CONFIG`, `SCRYNE_STATE_DIR` and
-//! `SCRYNE_OPENER`), opens BASE_URL (a local development server) in the
+//! `SCRYNE_OPENER`), opens `BASE_URL` (a local development server) in the
 //! browser, and checks what the platform engine itself reports: the page
 //! loads and shows, hides under the picker, a dialog, a collapsed dock and
 //! another project, stays shown beside a notification, comes back without
 //! reloading, does not follow links to other applications or `file:`,
-//! reports a refused connection at CLOSED_URL, and is parked (Linux) or
-//! released on close. (WebKit blocks
+//! reports a refused connection at `CLOSED_URL`, and is parked (Linux) or
+//! released on close. (`WebKit` blocks
 //! `window.open` without a user gesture, so new windows are only reported.)
 //!
-//! The pages under BASE_URL are `index.html` (it posts to Wry's IPC bridge,
+//! The pages under `BASE_URL` are `index.html` (it posts to Wry's IPC bridge,
 //! which must reach nothing, and reports in its title), `mailto.html`,
 //! `popup.html` and `file.html`. With `$PROBE_SHOT` set (a command taking OUT
 //! and the window title), each step saves a screenshot to SHOTS. Prints one
@@ -24,7 +24,10 @@ use std::{
 };
 
 use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWeakView, App, AppContext, AsyncWindowContext, Bounds, Context, Entity, Result, WeakEntity, Window,
+    WindowBounds, WindowOptions, px, size,
+};
 use scryne::{
     Workspace,
     panels::{
@@ -191,7 +194,7 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     let back = p.shown_within(true, cx).await;
     p.check("dock.collapse", hidden && back, format!("hidden={hidden} back={back}"));
     p.ws(cx, |ws, window, cx| {
-        ws.dock_area().clone().update(cx, |area, cx| area.set_dock_size(DockPlacement::Right, px(520.), window, cx))
+        ws.dock_area().clone().update(cx, |area, cx| area.set_dock_size(DockPlacement::Right, px(520.), window, cx));
     });
     let shown = p.shown_within(true, cx).await;
     p.shot("06-resized", cx).await;

@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui_kit::*;
+use gpui_kit::{AppContext, Entity};
 use scryne::{
     fixture,
     panels::{FilePanel, ProjectsPanel, file::FileMode},
@@ -20,7 +20,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, ms_opt};
 
 const AREA: &str = "changes";
 /// Spec R1.3: an edit in a counted repository shows within this.
@@ -282,8 +282,7 @@ fn git_show_lines(repo: &Path, rel: &str) -> usize {
         .arg(repo)
         .args(["show", &format!("HEAD:{rel}")])
         .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).lines().count())
-        .unwrap_or(0)
+        .map_or(0, |out| String::from_utf8_lossy(&out.stdout).lines().count())
 }
 
 /// Acceptance 5: a file renamed with `git mv` and one line changed shows a
@@ -405,7 +404,7 @@ fn new_project(t: &mut Trial, e: &Entity<ProjectsPanel>) -> anyhow::Result<()> {
         projects.update(cx, |p, cx| {
             p.remove(id);
             p.changed(cx);
-        })
+        });
     });
     t.settle(100);
     let _ = std::fs::remove_dir_all(&dir);

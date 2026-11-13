@@ -1,7 +1,7 @@
 //! Dev check for documents and the file panel (Source / Preview / Diff).
 //!
 //! `cargo run --features trial --example dev_file` writes sample files under
-//! trial-output/dev/files, drives a FilePanel inside a DockArea headlessly,
+//! trial-output/dev/files, drives a `FilePanel` inside a `DockArea` headlessly,
 //! asserts the document invariants (dirty state, rebuild keeps the buffer,
 //! byte-exact save, external reload / conflict, deletion, save-time disk
 //! check, poll/save race, Diff counts), and saves screenshots to
@@ -15,7 +15,7 @@ use std::{
 
 use anyhow::{Context as _, ensure};
 use gpui_kit::component::dock::{BasePanel as _, DockArea, DockLayout, DockSkin, PanelInfo, panel_handle};
-use gpui_kit::*;
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, Focusable, Pixels, Size, WindowHandle, px, size};
 use scryne::{
     documents::{Documents, SaveConflict},
     headless::Headless,
@@ -443,7 +443,7 @@ fn write_png(path: &PathBuf) -> anyhow::Result<()> {
         } else {
             let t = y as f32 / h as f32;
             let v = (246.0 - 10.0 * t) as u8;
-            image::Rgba([v, v, (v as u16 + 4).min(255) as u8, 255])
+            image::Rgba([v, v, (u16::from(v) + 4).min(255) as u8, 255])
         }
     });
     img.save(path)?;
@@ -473,7 +473,7 @@ fn long_markdown(lines: usize) -> String {
     out
 }
 
-const NOTES: &str = r#"# Scryne file panel
+const NOTES: &str = r"# Scryne file panel
 
 The **file panel** shows one document in three modes: *Source*, *Preview* and *Diff*.
 Edits live in the document store, so moving this panel never loses them. See
@@ -513,7 +513,7 @@ pub fn open(path: PathBuf, window: &mut Window, cx: &mut App) -> Result<Entity<D
 
 1. Ordered item one
 2. Ordered item two, with `inline code`
-"#;
+";
 
 const RUST: &str = r#"//! Sample Rust file for highlighting.
 

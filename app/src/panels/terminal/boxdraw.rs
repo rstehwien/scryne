@@ -5,7 +5,9 @@
 //! between rows. Drawing them from the cell geometry makes lines meet
 //! exactly, at any line height.
 
-use gpui_kit::*;
+use gpui_kit::{
+    BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, fill, point, px, quad, transparent_black,
+};
 
 /// Line weight of one arm of a box-drawing character.
 #[derive(Clone, Copy, PartialEq, Eq)]

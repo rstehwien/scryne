@@ -20,7 +20,7 @@ use std::{
 };
 
 use gpui_kit::component::Theme;
-use gpui_kit::*;
+use gpui_kit::{Context, Hsla};
 
 use super::{ProjectsPanel, changes::Change};
 use crate::platform::path_from_bytes;
@@ -94,7 +94,7 @@ impl Status {
     fn parse(x: u8, y: u8) -> Self {
         match (x, y) {
             (b'D', _) | (_, b'D') => Status::Deleted,
-            (b'R', _) | (b'C', _) => Status::Renamed,
+            (b'R' | b'C', _) => Status::Renamed,
             (b'A', _) => Status::Added,
             _ => Status::Modified,
         }

@@ -28,7 +28,7 @@ use std::{
 
 use anyhow::{Context as _, bail};
 use gpui_kit::component::dock::{BasePanelView, DockLayout, DockPlacement, panel_handle};
-use gpui_kit::*;
+use gpui_kit::{App, Entity, Result, Window};
 
 use crate::{
     panels::{ScrynePanel as _, TerminalPanel},
@@ -84,14 +84,14 @@ pub fn make_fixture(dir: &Path) -> anyhow::Result<FixtureSummary> {
     for n in 1..=REPO_COUNT {
         let repo = repo_name(n);
         // Every repo has a README.md so basename collisions are realistic.
-        w.write(&format!("{repo}/README.md"), &format!("# {repo}\n\nFixture repository.\n"))?;
-        w.write(&format!("{repo}/pom.xml"), &format!("<project><artifactId>{repo}</artifactId></project>\n"))?;
+        w.write(&format!("{repo}/README.md"), format!("# {repo}\n\nFixture repository.\n"))?;
+        w.write(&format!("{repo}/pom.xml"), format!("<project><artifactId>{repo}</artifactId></project>\n"))?;
         w.write(
             &format!("{repo}/src/main/java/App.java"),
-            &format!("class App {{\n    // {repo}\n    public static void main(String[] args) {{\n        System.out.println(\"{repo}\");\n    }}\n}}\n"),
+            format!("class App {{\n    // {repo}\n    public static void main(String[] args) {{\n        System.out.println(\"{repo}\");\n    }}\n}}\n"),
         )?;
         w.write(&format!("{repo}/src/test/java/AppTest.java"), "class AppTest {}\n")?;
-        w.write(&format!("{repo}/docs/spec.md"), &format!("# Spec {repo}\n\n> Decision: fixture.\n"))?;
+        w.write(&format!("{repo}/docs/spec.md"), format!("# Spec {repo}\n\n> Decision: fixture.\n"))?;
     }
 
     let big = root.join(BIG_DIR);
@@ -505,10 +505,8 @@ pub fn layout(workspace: &Entity<Workspace>, root: &Path, window: &mut Window, c
     let tunnel = panel_handle(terminal("tunnel", &["NEEDS_INPUT", "[Pp]assword:"], window, cx)?);
     let logs = panel_handle(terminal("logs", &[], window, cx)?);
     let readme = root.join("README.md");
-    let readme = match readme.is_file() {
-        true => Some(panel_handle(crate::panels::FilePanel::open(readme, window, cx)?)),
-        false => None,
-    };
+    let readme =
+        if readme.is_file() { Some(panel_handle(crate::panels::FilePanel::open(readme, window, cx)?)) } else { None };
     let tabs = |panels: Vec<Arc<dyn BasePanelView>>, cx: &App| {
         panels.into_iter().fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
     };

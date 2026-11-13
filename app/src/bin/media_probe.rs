@@ -27,7 +27,10 @@ use std::{
 };
 
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, AsyncWindowContext, Bounds, Context, Entity, Result, WeakEntity, Window, WindowBounds,
+    WindowOptions, px, size,
+};
 use scryne::{
     Workspace,
     panels::{
@@ -280,7 +283,7 @@ fn descendants() -> Vec<(String, String)> {
     found
 }
 
-/// Each WebKit process among [`descendants`]: name, state, resident MB.
+/// Each `WebKit` process among [`descendants`]: name, state, resident MB.
 fn webkit_detail() -> Vec<String> {
     descendants()
         .into_iter()
@@ -297,7 +300,7 @@ fn webkit_detail() -> Vec<String> {
         .collect()
 }
 
-/// The WebKit processes among [`descendants`], with their resident kB.
+/// The `WebKit` processes among [`descendants`], with their resident kB.
 fn webkit() -> Vec<(String, u64)> {
     descendants()
         .into_iter()
@@ -313,7 +316,7 @@ fn fds(pid: &str, under: &Path) -> (usize, usize) {
     (links.len(), links.iter().filter(|l| l.starts_with(under)).count())
 }
 
-/// This process's descriptors by kind (socket, pipe, anon_inode:…, file).
+/// This process's descriptors by kind (socket, pipe, `anon_inode`:…, file).
 fn fd_kinds() -> std::collections::BTreeMap<String, usize> {
     let mut kinds = std::collections::BTreeMap::new();
     for entry in std::fs::read_dir("/proc/self/fd").into_iter().flatten().flatten() {
@@ -330,7 +333,7 @@ fn fd_kinds() -> std::collections::BTreeMap<String, usize> {
     kinds
 }
 
-/// Descriptors to files under `under` in this process and its WebKit processes.
+/// Descriptors to files under `under` in this process and its `WebKit` processes.
 fn media_fds(under: &Path) -> usize {
     let me = std::process::id().to_string();
     fds(&me, under).1 + descendants().iter().map(|(pid, _)| fds(pid, under).1).sum::<usize>()
@@ -417,7 +420,7 @@ async fn page_media(p: &Probe, cx: &mut AsyncWindowContext) -> (bool, String) {
         && ok(&playing, &|m| !b(m, "paused") && f(m, "t") > 0.5)
         && ok(&seeked, &|m| f(m, "t") >= 1.9)
         && ok(&paused, &|m| b(m, "paused"));
-    let show = |v: &Option<Value>| v.as_ref().map(Value::to_string).unwrap_or_else(|| "none".into());
+    let show = |v: &Option<Value>| v.as_ref().map_or_else(|| "none".into(), Value::to_string);
     (
         passed,
         format!(
@@ -518,7 +521,7 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
 
     // A large file: playing and seeking read it in bounded ranges.
     let large = media.join("large.mp4");
-    let size = std::fs::metadata(&large).map(|m| m.len()).unwrap_or(0);
+    let size = std::fs::metadata(&large).map_or(0, |m| m.len());
     let rss_before = me("VmRSS");
     reset_peak();
     let webkit_before: u64 = webkit().iter().map(|(_, kb)| kb).sum();
@@ -783,10 +786,7 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     for round in 0..20 {
         let file = ["h264-aac.mp4", "vp9-opus.mkv", "pcm.wav", "media-page.html"][round % 4];
         p.open(&media.join(file), cx).await;
-        let state = match file.ends_with(".html") {
-            true => State::default(),
-            false => p.metadata(cx).await,
-        };
+        let state = if file.ends_with(".html") { State::default() } else { p.metadata(cx).await };
         if round % 2 == 1 && !file.ends_with(".html") {
             p.play_past(0.3, cx).await;
         }

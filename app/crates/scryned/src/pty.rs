@@ -62,7 +62,7 @@ fn open(size: Size) -> io::Result<(OwnedFd, OwnedFd)> {
     let mut winsize = winsize(size);
     // SAFETY: the out pointers are valid; a null name and termios are allowed.
     let result = unsafe {
-        libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut winsize as *mut _)
+        libc::openpty(&raw mut master, &raw mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut winsize)
     };
     if result < 0 {
         return Err(io::Error::last_os_error());
@@ -86,11 +86,11 @@ fn utf8_input(fd: RawFd) -> io::Result<()> {
     // SAFETY: termios is plain data, filled by tcgetattr before use.
     unsafe {
         let mut termios: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(fd, &mut termios) < 0 {
+        if libc::tcgetattr(fd, &raw mut termios) < 0 {
             return Err(io::Error::last_os_error());
         }
         termios.c_iflag |= libc::IUTF8;
-        if libc::tcsetattr(fd, libc::TCSANOW, &termios) < 0 {
+        if libc::tcsetattr(fd, libc::TCSANOW, &raw const termios) < 0 {
             return Err(io::Error::last_os_error());
         }
     }
@@ -139,7 +139,7 @@ pub fn wait(fd: RawFd, out: bool, timeout: Duration) -> io::Result<bool> {
     let mut poll = libc::pollfd { fd, events, revents: 0 };
     let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
     // SAFETY: one valid pollfd.
-    let result = unsafe { libc::poll(&mut poll, 1, millis) };
+    let result = unsafe { libc::poll(&raw mut poll, 1, millis) };
     if result < 0 {
         let error = io::Error::last_os_error();
         return if error.kind() == io::ErrorKind::Interrupted { Ok(false) } else { Err(error) };

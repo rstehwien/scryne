@@ -14,7 +14,10 @@ use alacritty_terminal::{
 use anyhow::Context as _;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::TestQueryExt as _;
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, point, px,
+};
 use scryne::{
     config::Profile,
     panels::terminal::TerminalPanel,
@@ -22,7 +25,10 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::{harness::*, layout};
+use crate::{
+    harness::{Trial, bash_norc, center, last_id},
+    layout,
+};
 
 const AREA: &str = "terminal";
 
@@ -334,7 +340,7 @@ fn clear(
     t.wait_text(s, Duration::from_secs(5), |x| x.matches("hello").count() >= 2);
     t.app(|_, cx| panel.update(cx, |p, cx| p.clear(cx)));
     t.settle(400);
-    let silent = !t.text(s).contains("hello") && !t.text(s).contains("^");
+    let silent = !t.text(s).contains("hello") && !t.text(s).contains('^');
     t.write(s, "after\r");
     let answered = t.wait_text(s, Duration::from_secs(5), |x| x.matches("after").count() >= 2).is_some();
     t.write(s, "\x04");

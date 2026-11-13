@@ -6,12 +6,11 @@ const USAGE: &str = "usage: scryned serve\n\n  serve   run the daemon in the for
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["serve"] => serve(),
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
+    if let ["serve"] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        serve()
+    } else {
+        eprintln!("{USAGE}");
+        ExitCode::from(2)
     }
 }
 

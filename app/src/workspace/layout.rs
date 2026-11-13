@@ -15,7 +15,10 @@ use gpui_kit::component::{
     },
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, Styled, Window,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{focus::FocusState, projects::Projects, window_state::SavedWindow};
@@ -136,22 +139,20 @@ pub(super) fn register_panels(cx: &mut App) {
     });
     register_panel(cx, FILE_PANEL, |context, window, cx| {
         let info = panel_json(&context);
-        match FilePanel::restore(&info, window, cx) {
-            Some(panel) => panel_handle(panel),
-            None => {
-                let path = info.get("path").and_then(|p| p.as_str()).unwrap_or("?");
-                unavailable(context.state(), format!("{path} could not be opened."), cx)
-            }
+        if let Some(panel) = FilePanel::restore(&info, window, cx) {
+            panel_handle(panel)
+        } else {
+            let path = info.get("path").and_then(|p| p.as_str()).unwrap_or("?");
+            unavailable(context.state(), format!("{path} could not be opened."), cx)
         }
     });
     register_panel(cx, IMAGE_PANEL, |context, window, cx| {
         let info = panel_json(&context);
-        match ImagePanel::restore(&info, window, cx) {
-            Some(panel) => panel_handle(panel),
-            None => {
-                let path = info.get("path").and_then(|p| p.as_str()).unwrap_or("?");
-                unavailable(context.state(), format!("{path} could not be opened."), cx)
-            }
+        if let Some(panel) = ImagePanel::restore(&info, window, cx) {
+            panel_handle(panel)
+        } else {
+            let path = info.get("path").and_then(|p| p.as_str()).unwrap_or("?");
+            unavailable(context.state(), format!("{path} could not be opened."), cx)
         }
     });
     // Routed again: a file that has become readable text or an image

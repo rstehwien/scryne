@@ -1,7 +1,7 @@
 //! `preview-probe [--auto] FIXTURES`: spec 009's native engine probe.
 //!
 //! FIXTURES is the folder `scripts/preview-fixtures.sh` writes. The probe opens
-//! one X11 window (XWayland in a Wayland session) holding a `gpui-webview`
+//! one X11 window (`XWayland` in a Wayland session) holding a `gpui-webview`
 //! page, with buttons to hide/show it and to simulate an overlapping overlay
 //! (the page hides beneath it). The page runs JavaScript, draws WebGL and shows
 //! each media fixture, paused, in the engine's own `<video>` and `<audio>`
@@ -18,7 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    App, AppContext, AsyncWindowContext, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, WindowBounds,
+    WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
+};
 use gpui_webview::WebView;
 use url::Url;
 
@@ -207,7 +211,7 @@ async fn run_auto(probe: WeakEntity<Probe>, reports: async_channel::Receiver<Str
 
     let failed = checks.iter().filter(|check| !check.ok).count();
     println!("{} checks, {failed} failed", checks.len());
-    std::process::exit(if failed == 0 { 0 } else { 1 });
+    std::process::exit(i32::from(failed != 0));
 }
 
 fn main() {

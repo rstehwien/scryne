@@ -34,7 +34,7 @@ pub fn hostname() -> &'static str {
 pub const PROBE_ARGS: [&str; 3] = ["-l", "-i", "-c"];
 
 /// Whether the login shell takes `-l` for a login shell. (All Unix shells
-/// Scryne meets do; ConPTY's PowerShell does not.)
+/// Scryne meets do; `ConPTY`'s PowerShell does not.)
 pub const LOGIN_FLAG: bool = true;
 
 /// PTY options for `shell` in `cwd` with `env`.

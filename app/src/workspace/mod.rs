@@ -39,7 +39,11 @@ use gpui_kit::component::{
         PaneRef, PanelEvent, PanelId, ToggleZoom, panel_handle,
     },
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyView, AnyWindowHandle, App, AppContext, BorrowAppContext, Context, Entity, EntityId, FocusHandle, Focusable,
+    Global, InteractiveElement, IntoElement, KeyBinding, ParentElement, PathPromptOptions, PromptLevel, Render,
+    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
+};
 
 use self::{
     folders::display_path,
@@ -81,7 +85,7 @@ pub const KEY_CONTEXT: &str = "Workspace";
 /// sits above every panel. At equal depth the binding added later wins. A
 /// `NoAction` binding hides every binding it out-ranks for that keystroke, so
 /// the terminal's `NoAction` overrides for ctrl-w, ctrl-k, ctrl-b and ctrl-q
-/// in "ScryneTerminal" (deeper than "Workspace") hand those keys to the shell
+/// in "`ScryneTerminal`" (deeper than "Workspace") hand those keys to the shell
 /// whatever the registration order. Actions are dispatched before
 /// `on_key_down`, so without them the terminal would never see the keys.
 ///
@@ -533,9 +537,10 @@ impl Workspace {
         let first_run = saved.is_none();
         let migrated = saved.as_ref().is_some_and(|file| !file.is_current());
         // The config's `folders` seed only a first run.
-        let seed = match first_run && folders_path.is_some() {
-            true => existing_dirs(crate::config::settings(cx).folders.iter().cloned()),
-            false => Vec::new(),
+        let seed = if first_run && folders_path.is_some() {
+            existing_dirs(crate::config::settings(cx).folders.iter().cloned())
+        } else {
+            Vec::new()
         };
         let mut projects = Projects::new(saved, seed, folders_path);
         let opened = folder.map(|folder| (projects.open_path(&folder), folder));
@@ -1068,20 +1073,17 @@ impl Workspace {
     ) -> Option<PanelEntity> {
         let path = self.absolute(path, cx);
         let open = self.panels(cx).into_iter().find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
-        let panel = match open {
-            Some(info) => {
-                self.focus_key(&info.key, window, cx);
-                info.entity
-            }
-            None => {
-                let panel = self.file_panel(path, Intent::Diff, window, cx);
-                let (placement, target) = match group {
-                    Some((placement, group)) => (placement, Some(group)),
-                    None => (DockPlacement::Center, self.center_target_group(window, cx)),
-                };
-                self.place(panel.clone(), placement, target, window, cx);
-                panel
-            }
+        let panel = if let Some(info) = open {
+            self.focus_key(&info.key, window, cx);
+            info.entity
+        } else {
+            let panel = self.file_panel(path, Intent::Diff, window, cx);
+            let (placement, target) = match group {
+                Some((placement, group)) => (placement, Some(group)),
+                None => (DockPlacement::Center, self.center_target_group(window, cx)),
+            };
+            self.place(panel.clone(), placement, target, window, cx);
+            panel
         };
         if let PanelEntity::File(file) = &panel {
             file.update(cx, |file, cx| file.set_mode(FileMode::Diff, window, cx));

@@ -15,7 +15,11 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Image, ImageFormat, ImageSource,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, Result, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
+};
 
 use super::{
     IMAGE_PANEL, PanelKind, ScrynePanel,

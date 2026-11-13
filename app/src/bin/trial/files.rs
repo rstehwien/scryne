@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui_kit::*;
+use gpui_kit::{AppContext, Entity, SharedString};
 use scryne::{
     documents::Documents,
     panels::{
@@ -21,7 +21,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, last_id, ms, ms_opt};
 
 const AREA: &str = "files";
 
@@ -44,7 +44,7 @@ fn round_trip(t: &mut Trial, rel: &str, label: &str) -> anyhow::Result<()> {
     t.settle(200);
     let format = t.app(|_, cx| {
         let f = panel.read(cx).document().expect("a document").read(cx).format();
-        format!("{:?}", f)
+        format!("{f:?}")
     });
     save(t, &panel)?;
     let unedited = std::fs::read(&path)?;
@@ -347,11 +347,7 @@ fn routing(t: &mut Trial) -> anyhow::Result<()> {
 
     let mut unreadable_reason = None;
     let mut unlocked_editor = false;
-    let root = Command::new("id")
-        .arg("-u")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
-        .unwrap_or(false);
+    let root = Command::new("id").arg("-u").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0");
     if !root {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
@@ -487,7 +483,7 @@ fn image(t: &mut Trial) -> anyhow::Result<()> {
     // Square (not clipped) and centred in the main area, above its footer
     // and the bottom area (which starts about two thirds down).
     let (box_w, box_h) = ((red_box[2] - red_box[0]) * WINDOW.0, (red_box[3] - red_box[1]) * WINDOW.1);
-    let placed = (box_w - box_h).abs() < 3. && (red_box[1] + red_box[3]) / 2. < 0.5;
+    let placed = (box_w - box_h).abs() < 3. && f32::midpoint(red_box[1], red_box[3]) < 0.5;
     let shot = t.shot("files-image");
 
     // Wider than the area: scaled down whole, keeping its shape.
@@ -644,7 +640,7 @@ fn fold_rows(t: &mut Trial) -> Vec<usize> {
         .iter()
         .filter_map(|e| last_id(e).strip_prefix("NamedInteger(\"expand\", ")?.strip_suffix(')')?.parse().ok())
         .collect();
-    folds.sort();
+    folds.sort_unstable();
     folds
 }
 

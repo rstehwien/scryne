@@ -10,7 +10,7 @@
 //! saved-file notice, saving refreshes the page, an external write waits
 //! for Reload; opening again only focuses; a followed link, WebGL, a
 //! self-contained page, an unreachable CDN, three.js from its CDN (needs
-//! the network: reported, not checked), a web page at WEB_URL that tries
+//! the network: reported, not checked), a web page at `WEB_URL` that tries
 //! the local page's URL, the layout and close.
 //!
 //! `$PROBE_EXTRA` names more HTML files (colon-separated) to open and
@@ -27,7 +27,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWeakView, App, AppContext, AsyncWindowContext, Bounds, Context, Entity, WeakEntity, Window, WindowBounds,
+    WindowOptions, px, size,
+};
 use scryne::{
     Workspace,
     documents::Documents,
@@ -222,8 +225,7 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     p.wait(3000, cx).await;
     let buffer = document
         .as_ref()
-        .map(|doc| cx.update(|_, cx| doc.read(cx).text(cx).contains("content=\"3\"")).unwrap_or(false))
-        .unwrap_or(false);
+        .is_some_and(|doc| cx.update(|_, cx| doc.read(cx).text(cx).contains("content=\"3\"")).unwrap_or(false));
     let waited = p.title(cx).starts_with("site rev=2") && p.loads(cx) == loads;
     if let Some(browser) = p.browser(cx) {
         _ = cx.update(|_, cx| browser.update(cx, |b, cx| b.reload(cx)));

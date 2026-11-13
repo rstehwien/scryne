@@ -13,7 +13,7 @@ use scryne::{
 };
 use serde_json::{Value, json};
 
-use crate::harness::*;
+use crate::harness::{Trial, last_id};
 use crate::inbox::{Agent, away, drawn, fake_agent, new_project, report};
 use crate::repos::{explorer, git};
 
@@ -76,7 +76,7 @@ pub fn indicators(t: &mut Trial) -> anyhow::Result<()> {
         projects.update(cx, |p, cx| {
             p.remove(project);
             p.changed(cx);
-        })
+        });
     });
     t.settle(200);
     result
@@ -88,7 +88,7 @@ fn expand(t: &mut Trial, e: &Entity<ProjectsPanel>, projects: &[ProjectId], expa
             for &project in projects {
                 e.set_project_expanded(project, expanded, cx);
             }
-        })
+        });
     });
     t.settle(60);
 }

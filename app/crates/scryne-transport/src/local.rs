@@ -160,8 +160,7 @@ impl Link {
             let wait = self
                 .client
                 .next_deadline()
-                .map(|due| due.saturating_sub(self.now()))
-                .unwrap_or(Duration::MAX)
+                .map_or(Duration::MAX, |due| due.saturating_sub(self.now()))
                 .min(deadline - now)
                 .max(Duration::from_millis(1));
             self.stream.set_read_timeout(Some(wait))?;

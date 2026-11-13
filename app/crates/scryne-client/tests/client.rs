@@ -428,8 +428,8 @@ fn reconnect_waits_1_2_5_10_then_30_seconds() {
     let mut waits = Vec::new();
     for _ in 0..6 {
         let due = client.next_deadline().unwrap();
-        waits.push((due - now).as_secs());
-        client.tick(due - Duration::from_millis(1));
+        waits.push(due.checked_sub(now).unwrap().as_secs());
+        client.tick(due.checked_sub(Duration::from_millis(1)).unwrap());
         assert!(!events(&mut client).iter().any(|event| matches!(event, Event::ReconnectDue { .. })));
         client.tick(due);
         assert!(events(&mut client).contains(&Event::ReconnectDue { conn }));
@@ -540,10 +540,10 @@ fn ping_after_15_seconds_idle() {
     let (mut client, conn, mut daemon) = connected();
     assert_eq!(client.next_deadline(), Some(secs(15)));
     client.tick(secs(14));
-    assert!(daemon.requests(&mut client, conn).is_empty());
+    assert_eq!(daemon.requests(&mut client, conn), [] as [(u64, scryne_protocol::Request); 0]);
     send(&mut client, conn, changed(None), secs(10)); // traffic resets idle
     client.tick(secs(24));
-    assert!(daemon.requests(&mut client, conn).is_empty());
+    assert_eq!(daemon.requests(&mut client, conn), [] as [(u64, scryne_protocol::Request); 0]);
     client.tick(secs(25));
     let sent = daemon.requests(&mut client, conn);
     let [(id, Request::Ping {})] = sent[..] else { panic!("{sent:?}") };

@@ -12,6 +12,28 @@ description = "Scryne: a desktop workspace for terminals, agents and files, buil
 [workspace]
 members = ["crates/*"]
 
+# Clippy's pedantic group, for every crate. A pedantic lint that does not fit
+# is turned off here, with its reason; never with #[allow] at the call site.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Fires on nearly every getter and constructor; nothing here is a published API.
+must_use_candidate = "allow"
+# Nothing here is a published API, and each error type names its own causes.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Pixel and cell arithmetic: usize and u32 values far below f32's 2^24 exact range.
+cast_precision_loss = "allow"
+# GPUI views are one declarative element tree each; splitting one scatters its layout.
+too_many_lines = "allow"
+# Flags pairs such as `rows`/`cols` and `start`/`stop` that read clearly.
+similar_names = "allow"
+# Its replacements are fully qualified paths (`std::string::ToString::to_string`)
+# that read worse than the closure, and some name private modules.
+redundant_closure_for_method_calls = "allow"
+
+[lints]
+workspace = true
+
 [lib]
 path = "src/lib.rs"
 

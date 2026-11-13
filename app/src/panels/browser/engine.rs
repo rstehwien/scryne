@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::*;
+use gpui_kit::{AnyView, App, Global, Result, Window};
 
 /// What a page reports, in the order it happens.
 #[derive(Clone, Debug, PartialEq, Eq)]

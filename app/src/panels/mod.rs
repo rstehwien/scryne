@@ -19,7 +19,7 @@ pub mod route;
 pub mod tab;
 pub mod terminal;
 
-use gpui_kit::*;
+use gpui_kit::{App, SharedString};
 
 pub use asset::AssetPanel;
 pub use browser::BrowserPanel;

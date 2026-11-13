@@ -12,7 +12,7 @@ use gpui_kit::component::dock::DockPlacement;
 use scryne::{config::ProfileKind, sessions::launch};
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, ms, ms_opt};
 
 pub fn profiles(t: &mut Trial) -> anyhow::Result<()> {
     let dir = t.out.join("profiles");

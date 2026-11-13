@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 fn main() -> anyhow::Result<()> {
-    let dir = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".fixture"));
+    let dir = std::env::args().nth(1).map_or_else(|| PathBuf::from(".fixture"), PathBuf::from);
     let started = std::time::Instant::now();
     let summary = scryne::fixture::make_fixture(&dir)?;
     println!(

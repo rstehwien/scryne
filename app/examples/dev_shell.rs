@@ -15,7 +15,10 @@ use std::{
 
 use anyhow::Context as _;
 use gpui_kit::component::{WindowExt as _, dock::DockPlacement};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, AsKeystroke, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, SharedString, point, px, size,
+};
 use scryne::{
     actions::OpenPicker,
     headless::Headless,
@@ -192,7 +195,7 @@ fn main() -> anyhow::Result<()> {
             for file in &files {
                 ws.open_file(file, window, cx);
             }
-        })
+        });
     })?;
     h.settle(w, Duration::from_millis(600));
     h.screenshot(w, format!("{OUT}/shell-crowded-tabs.png"))?;
@@ -455,7 +458,7 @@ fn keys_in_panels(
     Ok(())
 }
 
-/// Attention for a session whose tab was closed: counted, and NextAttention
+/// Attention for a session whose tab was closed: counted, and `NextAttention`
 /// shows it again. Closing the tab of an exited session forgets it.
 fn detached_attention(
     h: &mut Headless,

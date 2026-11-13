@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui_kit::*;
+use gpui_kit::{App, AppContext, Context, Entity, Global, Subscription};
 use serde::{Deserialize, Serialize};
 
 use crate::sessions::Sessions;
@@ -108,7 +108,7 @@ impl ProjectsFile {
 
 /// The last component of `path`, else the whole path.
 pub fn name_of(path: &Path) -> String {
-    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
 /// The projects of this run. One per app, as a global entity the Projects
@@ -277,12 +277,11 @@ impl Projects {
     /// The project a session whose project is gone joins: the first one,
     /// else a new one named after its start directory.
     pub fn adopt(&mut self, cwd: Option<&Path>) -> ProjectId {
-        match self.file.projects.first() {
-            Some(project) => project.id,
-            None => {
-                let home = crate::paths::home();
-                self.create(&name_of(cwd.unwrap_or(&home)), Vec::new())
-            }
+        if let Some(project) = self.file.projects.first() {
+            project.id
+        } else {
+            let home = crate::paths::home();
+            self.create(&name_of(cwd.unwrap_or(&home)), Vec::new())
         }
     }
 
@@ -297,14 +296,13 @@ impl Projects {
                 let session = session.read(cx);
                 (session.id, session.spec.project, session.spec.cwd.clone())
             };
-            let project = match project.filter(|&project| self.get(project).is_some()) {
-                Some(project) => project,
-                None => {
-                    let project = self.adopt(cwd.as_deref());
-                    session.update(cx, |session, _| session.spec.project = Some(project));
-                    changed = true;
-                    project
-                }
+            let project = if let Some(project) = project.filter(|&project| self.get(project).is_some()) {
+                project
+            } else {
+                let project = self.adopt(cwd.as_deref());
+                session.update(cx, |session, _| session.spec.project = Some(project));
+                changed = true;
+                project
             };
             now.insert(id, project);
         }

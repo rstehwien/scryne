@@ -8,7 +8,7 @@ use std::path::Path;
 use gpui_kit::component::{
     ActiveTheme as _, Theme, WindowExt as _, dock::DockPlacement, notification::NotificationSettings,
 };
-use gpui_kit::*;
+use gpui_kit::{Anchor, App, Context, Entity, Result, SharedString, Window, px};
 
 use super::{
     MoveTarget, PanelEntity, PanelInfo, Workspace,

@@ -9,7 +9,7 @@
 //! resolved again: the canonical path (symlinks followed) must stay inside
 //! the root, and nothing is served while a web page is shown ([`showing`])
 //! or to a request from another origin. Being plain HTTP, a page's own
-//! `<video>` and `<audio>` play (WebKitGTK plays no custom-scheme media).
+//! `<video>` and `<audio>` play (`WebKitGTK` plays no custom-scheme media).
 //!
 //! Replies come straight from the disk (saved contents, R3.6) with
 //! `Cache-Control: no-store`, so a reload rereads every linked file (R3.11).
@@ -60,7 +60,7 @@ pub fn access_root(file: &Path, folders: &[PathBuf]) -> PathBuf {
         .filter_map(|folder| folder.canonicalize().ok())
         .filter(|folder| folder.is_dir() && file.starts_with(folder) && file != *folder)
         .min_by_key(|folder| folder.components().count())
-        .unwrap_or_else(|| file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/")))
+        .unwrap_or_else(|| file.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf))
 }
 
 /// The token of `root` (canonical), handing out a new one the first time.
@@ -172,7 +172,7 @@ pub fn showing(url: Option<&str>) {
 }
 
 /// A navigation to the local page `url` was allowed: it and what it links
-/// to are served before the main frame is reported there (WebKit asks for
+/// to are served before the main frame is reported there (`WebKit` asks for
 /// them first).
 pub fn approve(url: &str) {
     if is_local(url) {
@@ -325,11 +325,12 @@ pub fn serve(url: &str, range: Option<&str>, from: Option<&str>) -> Reply {
         Err(denied) => {
             let text = escape_html(&denied.message());
             // A player says why in its title, as it reports media errors.
-            let title = match asks_player(url)
+            let title = if asks_player(url)
                 && route::media_kind(Path::new(url.split('?').next().unwrap_or_default())).is_some()
             {
-                true => escape_html(&player::not_served_title(&denied.message())),
-                false => "Not loaded".into(),
+                escape_html(&player::not_served_title(&denied.message()))
+            } else {
+                "Not loaded".into()
             };
             let body =
                 format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><p>{text}</p>\n").into_bytes();

@@ -22,7 +22,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    Along, Anchor, AnyElement, AnyView, App, AppContext, Axis, Div, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use super::{
     LAYOUT_VERSION, PanelEntity, badges,

@@ -56,9 +56,12 @@ fn config_file_in(vars: Vars) -> PathBuf {
 }
 
 fn state_dir_in(vars: Vars, macos: bool) -> PathBuf {
-    override_path(vars, "SCRYNE_STATE_DIR").unwrap_or_else(|| match macos {
-        true => home_in(vars).join("Library/Application Support").join(APP_DIR),
-        false => xdg_dir(vars, "XDG_STATE_HOME", ".local/state").join(APP_DIR),
+    override_path(vars, "SCRYNE_STATE_DIR").unwrap_or_else(|| {
+        if macos {
+            home_in(vars).join("Library/Application Support").join(APP_DIR)
+        } else {
+            xdg_dir(vars, "XDG_STATE_HOME", ".local/state").join(APP_DIR)
+        }
     })
 }
 

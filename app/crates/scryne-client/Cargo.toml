@@ -11,3 +11,6 @@ description = "Client state for scryned connections: bytes and the time in, byte
 scryne-protocol = { path = "../scryne-protocol" }
 serde_json = "1"
 uuid = { version = "=1.29.0", features = ["serde"] }
+
+[lints]
+workspace = true

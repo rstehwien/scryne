@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use gpui_kit::*;
+use gpui_kit::{App, ClickEvent, Image, ImageFormat, ImageSource, SharedString, SharedUri, Window};
 
 use crate::actions::OpenFile;
 

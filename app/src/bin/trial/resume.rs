@@ -7,7 +7,10 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use anyhow::Context as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestQueryExt as _;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PlatformInput, px, size,
+};
 use scryne::{
     config::Config,
     headless::Headless,
@@ -17,7 +20,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::{Trial, WINDOW, center, last_id};
 
 const AREA: &str = "restore";
 
@@ -185,7 +188,7 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     h.settle(w, Duration::from_millis(300));
     let shot = {
         let file = "resume-banner.png".to_string();
-        h.screenshot(w, t.out.join(&file)).ok().map(|_| file)
+        h.screenshot(w, t.out.join(&file)).ok().map(|()| file)
     };
     // Click the banner's button.
     let button_id = format!("Name(\"banner-{}\")", started[1].key);

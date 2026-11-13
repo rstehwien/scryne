@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::dock::NodeId;
-use gpui_kit::*;
+use gpui_kit::{AppContext, Entity};
 use scryne::{
     config::Config,
     panels::{FilePanel, PanelKind, ProjectsPanel, TerminalPanel},
@@ -15,7 +15,7 @@ use scryne::{
 };
 use serde_json::json;
 
-use crate::harness::*;
+use crate::harness::Trial;
 
 const AREA: &str = "sessions";
 
@@ -244,7 +244,7 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
         let doc = t.h.cx.read_entity(panel, |p, _| p.document().cloned().expect("a document"));
         let editor = t.app(|_, cx| doc.read(cx).editor().clone());
         t.app(|window, cx| {
-            editor.update(cx, |e, cx| e.set_value("{ \"profiles\": { \"edited\": {} } }\n", window, cx))
+            editor.update(cx, |e, cx| e.set_value("{ \"profiles\": { \"edited\": {} } }\n", window, cx));
         });
         t.focus_key(key);
         t.settle(100);

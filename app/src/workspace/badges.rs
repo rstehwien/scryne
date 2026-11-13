@@ -3,7 +3,10 @@
 
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    App, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
+};
 
 use crate::sessions::status::Status;
 

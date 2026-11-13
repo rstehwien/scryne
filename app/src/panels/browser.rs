@@ -39,7 +39,11 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    AnyElement, AnyView, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _,
+};
 
 use self::{
     engine::{PageEngine, PageEvent, PageSetup},
@@ -183,12 +187,11 @@ impl BrowserPanel {
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let path = |key: &str| info.get(key).and_then(|path| path.as_str()).map(PathBuf::from);
         let owner = info.get("owner").and_then(serde_json::Value::as_u64);
-        let (file, root) = match (path("file"), path("root")) {
-            (Some(file), Some(root)) => (file, root),
-            _ => {
-                let url = info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok());
-                return Self::new(url, owner, window, cx);
-            }
+        let (file, root) = if let (Some(file), Some(root)) = (path("file"), path("root")) {
+            (file, root)
+        } else {
+            let url = info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok());
+            return Self::new(url, owner, window, cx);
         };
         match local::view_url(&file, &root) {
             Ok(url) => Self::new(Some(url), owner, window, cx),
@@ -460,9 +463,10 @@ impl BrowserPanel {
     /// The panel itself was focused (by the dock, a shortcut, the picker):
     /// focus the page, or the address bar while there is none.
     fn focus_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.url.is_some() {
-            true => self.page_focus.focus(window, cx),
-            false => self.address.read(cx).focus_handle(cx).focus(window, cx),
+        if self.url.is_some() {
+            self.page_focus.focus(window, cx)
+        } else {
+            self.address.read(cx).focus_handle(cx).focus(window, cx)
         }
     }
 
@@ -481,10 +485,7 @@ impl BrowserPanel {
         }
         self.page_focused = focused;
         if let Some(engine) = self.engine.as_mut() {
-            match focused {
-                true => engine.focus_page(cx),
-                false => engine.release_focus(cx),
-            }
+            if focused { engine.focus_page(cx) } else { engine.release_focus(cx) }
         }
     }
 
@@ -865,10 +866,7 @@ impl ScrynePanel for BrowserPanel {
         "Browser".into()
     }
     fn detail(&self, _cx: &App) -> SharedString {
-        match self.url.is_some() || self.unserved.is_some() {
-            true => self.shown_url().into(),
-            false => "no page".into(),
-        }
+        if self.url.is_some() || self.unserved.is_some() { self.shown_url().into() } else { "no page".into() }
     }
 }
 
@@ -918,8 +916,7 @@ impl BasePanel for BrowserPanel {
 
 impl Panel for BrowserPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tooltip: SharedString =
-            self.url.as_deref().map(shown_address).unwrap_or_else(|| "Browser preview".into()).into();
+        let tooltip: SharedString = self.url.as_deref().map_or_else(|| "Browser preview".into(), shown_address).into();
         let title = h_flex()
             .id(SharedString::from(format!("tab-{}", self.key())))
             .gap_1p5()
@@ -1009,7 +1006,7 @@ impl Render for BrowserPanel {
                             window.request_animation_frame();
                         }
                     },
-                    |_, _, _, _| {},
+                    |_, (), _, _| {},
                 )
                 .absolute()
                 .size_full()

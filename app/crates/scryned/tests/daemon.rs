@@ -236,7 +236,7 @@ fn end_hangs_up_and_an_exit_removes_the_session() {
         }
         _ => None,
     });
-    assert!(list(&mut link).is_empty());
+    assert_eq!(list(&mut link), [] as [scryne_protocol::SessionInfo; 0]);
 
     let info = create(&mut link, &["sh", "-c", "exit 3"]);
     let exited = changed(&mut link, info.session_id, |changed| changed.exit.is_some());
