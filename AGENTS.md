@@ -21,7 +21,6 @@ cargo audit
 
 The checks above are the target. Until an item below is met, that check does not block a phase, but a change must not make it worse. Remove each item once it is met.
 
-- The code is not yet formatted. Formatting lands as one commit of its own, listed in `.git-blame-ignore-revs`.
 - Pedantic is not yet enabled. Enabling it gives about 1,140 warnings, about 200 of them in `app/crates/`.
 - 12 default clippy warnings remain in `app/src/`.
 - `cargo audit` is not installed (`cargo install cargo-audit --locked`).
