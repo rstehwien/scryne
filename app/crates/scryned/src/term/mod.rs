@@ -19,6 +19,11 @@ use alacritty_terminal::vte::ansi::Processor;
 
 use mirror::{Mirror, Tracked};
 use scan::Scan;
+
+/// A count of grid lines as alacritty's `Line` index type.
+fn line_count(lines: usize) -> i32 {
+    i32::try_from(lines).expect("alacritty indexes grid lines with i32")
+}
 pub use snapshot::{CellValue, CursorValue, Screen, Snapshot};
 
 /// Rows of scrollback each session keeps.
@@ -140,8 +145,8 @@ impl Emulator {
     /// blanks and empty rows at the end trimmed.
     pub fn text(&self) -> String {
         let grid = self.term.grid();
-        let history = grid.history_size() as i32;
-        let mut lines: Vec<String> = (-history..grid.screen_lines() as i32)
+        let history = line_count(grid.history_size());
+        let mut lines: Vec<String> = (-history..line_count(grid.screen_lines()))
             .map(|line| {
                 let row = &grid[Line(line)];
                 let text: String = (0..grid.columns()).map(|col| row[Column(col)].c).collect();

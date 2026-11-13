@@ -54,7 +54,7 @@ pub fn icon_source(value: &str) -> IconSource {
     if let Some((name, _)) = GLYPHS.iter().find(|(name, _)| *name == value) {
         return IconSource::Glyph(name);
     }
-    if value.contains('/') || value.ends_with(".svg") {
+    if value.contains('/') || Path::new(value).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) {
         let path = match value.strip_prefix("~/") {
             Some(rest) => crate::paths::home().join(rest),
             None => PathBuf::from(value),

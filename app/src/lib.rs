@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod attention;
 pub mod config;
+pub mod convert;
 pub mod documents;
 pub mod external;
 pub mod fixture;

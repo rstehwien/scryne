@@ -117,7 +117,7 @@ fn a_slow_client_leaves_memory_bounded_and_echo_fast() {
 
 /// R10's full minute; run with `--ignored`.
 #[test]
-#[ignore]
+#[ignore = "takes a minute"]
 fn a_slow_client_for_a_minute() {
     slow_client(Duration::from_secs(60));
 }

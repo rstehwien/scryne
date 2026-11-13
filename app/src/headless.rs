@@ -108,3 +108,9 @@ impl Headless {
         Ok(())
     }
 }
+
+impl Default for Headless {
+    fn default() -> Self {
+        Self::new()
+    }
+}

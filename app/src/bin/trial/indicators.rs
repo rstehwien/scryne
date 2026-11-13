@@ -59,10 +59,7 @@ pub fn indicators(t: &mut Trial) -> anyhow::Result<()> {
             .is_some()
     };
 
-    let result = (|| -> anyhow::Result<()> {
-        ranks(t, &e, project, &dir, made && read, [&c1, &c2, &c3])?;
-        Ok(())
-    })();
+    ranks(t, &e, project, &dir, made && read, [&c1, &c2, &c3]);
 
     // Put things back.
     let _ = git(&dir, &["merge", "--abort"]);
@@ -79,7 +76,7 @@ pub fn indicators(t: &mut Trial) -> anyhow::Result<()> {
         });
     });
     t.settle(200);
-    result
+    Ok(())
 }
 
 fn expand(t: &mut Trial, e: &Entity<ProjectsPanel>, projects: &[ProjectId], expanded: bool) {
@@ -183,7 +180,7 @@ fn ranks(
     dir: &Path,
     ready: bool,
     [c1, c2, c3]: [&Agent; 3],
-) -> anyhow::Result<()> {
+) {
     let header = "on its project's header, at its right edge before the focus-mode icon, in the render after the change, and the same once the project is collapsed";
     let none = shows(t, e, project, &[]);
     check(
@@ -311,5 +308,4 @@ fn ranks(
         json!({}),
         shot,
     );
-    Ok(())
 }

@@ -102,8 +102,16 @@ impl Trial {
         let _img = h.cx.capture_screenshot(w)?;
         let first_frame = started.elapsed();
         let ws = cell.borrow().clone().context("workspace not built")?;
-        let t =
-            Self { h, w, ws, root, out, checks: Vec::new(), metrics: Default::default(), shared: Shared::default() };
+        let t = Self {
+            h,
+            w,
+            ws,
+            root,
+            out,
+            checks: Vec::new(),
+            metrics: serde_json::Map::default(),
+            shared: Shared::default(),
+        };
         Ok((t, first_frame, started.elapsed()))
     }
 
@@ -172,7 +180,10 @@ impl Trial {
                 json!({ "error": error }),
             );
         }
-        self.metrics.insert(format!("section_ms.{name}"), json!(started.elapsed().as_millis() as u64));
+        self.metrics.insert(
+            format!("section_ms.{name}"),
+            json!(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
+        );
     }
 
     // MARK: time

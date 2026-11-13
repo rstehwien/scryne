@@ -38,7 +38,7 @@ pub fn spec_for(name: &str, profile: &Profile, cwd: PathBuf) -> ShellSpec {
         spec.program = Some(program.clone());
         spec.args = args.to_vec();
     }
-    spec.watch = profile.watch.clone();
+    spec.watch.clone_from(&profile.watch);
     if let Some(command) = &profile.command {
         if config::placeholders(command).contains(&"agent_session") {
             spec.agent_session = Some(Uuid::new_v4().to_string());
@@ -231,7 +231,7 @@ mod tests {
     fn a_terminal_profile_runs_the_login_shell() {
         let s = spec(r#"{ "profiles": { "t": {} } }"#, "t", "/w");
         assert_eq!(s.program, None);
-        assert!(s.args.is_empty());
+        assert!(s.args.is_empty(), "{:?}", s.args);
         assert_eq!(s.cwd.as_deref(), Some(Path::new("/w")));
         assert_eq!(s.command, None);
         assert_eq!(s.agent_session, None);
@@ -255,7 +255,7 @@ mod tests {
             "/w",
         );
         assert_eq!(s.program.as_deref(), Some("/home/me/bin/tunnel.sh"));
-        assert!(s.args.is_empty());
+        assert!(s.args.is_empty(), "{:?}", s.args);
         assert_eq!(s.command, None);
         assert_eq!(s.watch, [config::WatchRule::new("Password:")]);
     }
@@ -317,13 +317,15 @@ mod tests {
         let defaults = config::Settings::default().scrub_parent_agent_env;
         assert_eq!(defaults, config::DEFAULT_SCRUB);
         assert_eq!(to_scrub(&defaults, |_| true), defaults);
-        assert!(to_scrub(&defaults, |name| name == "CLAUDE_CODE_ENTRYPOINT").is_empty());
+        let found = to_scrub(&defaults, |name| name == "CLAUDE_CODE_ENTRYPOINT");
+        assert!(found.is_empty(), "{found:?}");
         // Only the variables that are set.
         let set = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"];
         assert_eq!(to_scrub(&defaults, |name| set.contains(&name)), set);
         let own = profiles(r#"{ "scrub_parent_agent_env": ["CLAUDECODE", "MY_VAR"] }"#).scrub_parent_agent_env;
         assert_eq!(to_scrub(&own, |_| true), ["CLAUDECODE", "MY_VAR"]);
-        assert!(to_scrub(&[], |_| true).is_empty());
+        let found = to_scrub(&[], |_| true);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

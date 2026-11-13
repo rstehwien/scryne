@@ -156,19 +156,19 @@ pub struct FilePanel {
 impl FilePanel {
     /// Open `path` (absolute) in a new panel. The workspace guarantees there is
     /// no other panel for the same path unless a second view was asked for.
-    pub fn open(path: PathBuf, window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
+    pub fn open(path: &std::path::Path, window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
         Self::open_with_mode(path, None, window, cx)
     }
 
     /// Like [`Self::open`], starting in `mode` (Preview falls back to Source
     /// for non-Markdown files). `None` picks the default for the file type.
     pub fn open_with_mode(
-        path: PathBuf,
+        path: &std::path::Path,
         mode: Option<FileMode>,
         window: &mut Window,
         cx: &mut App,
     ) -> anyhow::Result<Entity<Self>> {
-        let document = Documents::open(&path, window, cx)?;
+        let document = Documents::open(path, window, cx)?;
         let path = document.read(cx).path().clone();
         let markdown = document.read(cx).is_markdown();
         let mode = match mode {
@@ -281,7 +281,7 @@ impl FilePanel {
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Option<Entity<Self>> {
         let path = PathBuf::from(info.get("path")?.as_str()?);
         let mode = info.get("mode").and_then(|m| serde_json::from_value(m.clone()).ok());
-        match Self::open_with_mode(path, mode, window, cx) {
+        match Self::open_with_mode(&path, mode, window, cx) {
             Ok(panel) => {
                 let flags = TabFlags::from_layout(info);
                 panel.update(cx, |panel, _| panel.flags = flags);

@@ -849,7 +849,7 @@ mod tests {
     fn discovery_has_defaults_and_rejects_unknown_keys() {
         let d = ok("{}").discovery;
         assert_eq!((d.max_depth, d.dir_budget), (6, 20_000));
-        assert!(d.exclude.is_empty());
+        assert!(d.exclude.is_empty(), "{:?}", d.exclude);
 
         let d =
             ok(r#"{ "discovery": { "max_depth": 2, "exclude": ["~/big", "/abs/x"], "dir_budget": 50 } }"#).discovery;
@@ -936,7 +936,7 @@ mod tests {
     #[test]
     fn null_shell_is_unset() {
         let s = ok(r#"{ "profiles": { "a": { "shell": null, "command": null } } }"#);
-        assert_eq!(s.profiles["a"], Default::default());
+        assert_eq!(s.profiles["a"], super::Profile::default());
     }
 
     #[test]

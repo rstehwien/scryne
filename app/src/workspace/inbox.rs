@@ -60,7 +60,7 @@ impl Workspace {
             self.focus_key(&info.key, window, cx);
         } else {
             let inbox = InboxPanel::new(window, cx);
-            self.place(PanelEntity::Inbox(inbox), DockPlacement::Left, None, window, cx);
+            self.place(&PanelEntity::Inbox(inbox), DockPlacement::Left, None, window, cx);
         }
     }
 
@@ -170,7 +170,7 @@ impl Workspace {
     pub(super) fn on_inbox_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch_inbox(window, cx);
         let Some((info, inbox)) = self.inbox(cx) else {
-            self.inbox_slot = Default::default();
+            self.inbox_slot = crate::panels::inbox::size::Slot::default();
             if inbox::set_strip(None, cx) {
                 cx.refresh_windows();
             }

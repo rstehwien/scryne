@@ -115,7 +115,6 @@ impl Scanner {
         for &b in bytes {
             self.state = match self.state {
                 State::Ground => self.ground(b),
-                State::Esc => self.after_esc(b),
                 State::Osc => match b {
                     0x07 => self.finish(out),
                     0x1b => State::OscEsc,
@@ -131,14 +130,13 @@ impl Scanner {
                     }
                 },
                 State::OscEsc if b == b'\\' => self.finish(out),
-                State::OscEsc => self.after_esc(b),
                 State::Str => match b {
                     0x1b => State::StrEsc,
                     0x18 | 0x1a => State::Ground,
                     _ => State::Str,
                 },
                 State::StrEsc if b == b'\\' => State::Ground,
-                State::StrEsc => self.after_esc(b),
+                State::Esc | State::OscEsc | State::StrEsc => self.after_esc(b),
             };
         }
     }
@@ -280,8 +278,8 @@ fn parse_report(text: &str) -> Option<Report> {
                 }
                 id = value.to_string();
             }
-            "msg" => msg = decode_text(value)?,
-            "title" => title = decode_text(value)?,
+            "msg" => msg = decode_text(value).ok()?,
+            "title" => title = decode_text(value).ok()?,
             _ => {}
         }
     }
@@ -298,14 +296,17 @@ fn parse_report(text: &str) -> Option<Report> {
     Some(Report { state, app, id, msg, title })
 }
 
-/// A base64 field as text: `None` when it is not base64 or has a control
-/// character, `Some(None)` when it is empty.
-fn decode_text(value: &str) -> Option<Option<String>> {
-    let text = String::from_utf8(base64_decode(value)?).ok()?;
+/// A field that is not base64 text, or has a control character.
+struct InvalidText;
+
+/// A base64 field as text, `None` when it is empty.
+fn decode_text(value: &str) -> Result<Option<String>, InvalidText> {
+    let bytes = base64_decode(value).ok_or(InvalidText)?;
+    let text = String::from_utf8(bytes).map_err(|_| InvalidText)?;
     if text.chars().any(char::is_control) {
-        return None;
+        return Err(InvalidText);
     }
-    Some(Some(text).filter(|text| !text.is_empty()))
+    Ok(Some(text).filter(|text| !text.is_empty()))
 }
 
 /// Standard base64, with or without padding; `None` for anything else.
@@ -330,7 +331,7 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
         have += 6;
         if have >= 8 {
             have -= 8;
-            out.push((bits >> have) as u8);
+            out.push(u8::try_from(bits >> have).expect("eight bits"));
             bits &= (1 << have) - 1;
         }
     }
@@ -348,7 +349,7 @@ fn unescape(value: &[u8]) -> Vec<u8> {
             && value.get(i + 1) == Some(&b'x')
             && let (Some(hi), Some(lo)) = (hex(i + 2), hex(i + 3))
         {
-            out.push((hi * 16 + lo) as u8);
+            out.push(u8::try_from(hi * 16 + lo).expect("two hex digits make a byte"));
             i += 4;
             continue;
         }
@@ -366,7 +367,7 @@ fn percent_decode(value: &[u8]) -> Vec<u8> {
         if value[i] == b'%'
             && let (Some(hi), Some(lo)) = (hex(i + 1), hex(i + 2))
         {
-            out.push((hi * 16 + lo) as u8);
+            out.push(u8::try_from(hi * 16 + lo).expect("two hex digits make a byte"));
             i += 3;
             continue;
         }

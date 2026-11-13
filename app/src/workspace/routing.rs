@@ -24,7 +24,7 @@ impl Workspace {
             PanelEntity::Asset(AssetPanel::open(path, reason, diff, cx))
         };
         match route::route(&path, intent) {
-            Surface::Editor { .. } | Surface::Web => match FilePanel::open(path.clone(), window, cx) {
+            Surface::Editor { .. } | Surface::Web => match FilePanel::open(&path.clone(), window, cx) {
                 Ok(panel) => PanelEntity::File(panel),
                 Err(err) => asset(path, unreadable(&err), cx),
             },

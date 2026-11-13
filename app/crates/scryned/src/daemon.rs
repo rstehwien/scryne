@@ -128,7 +128,7 @@ impl Daemon {
     }
 
     /// Accepts connections until `daemon.stop` ends the daemon.
-    pub fn serve(self: &Arc<Self>, listener: UnixListener) -> io::Result<()> {
+    pub fn serve(self: &Arc<Self>, listener: &UnixListener) -> io::Result<()> {
         log!("listening on {}", self.config.socket().display());
         for stream in listener.incoming() {
             if self.stopping.load(Ordering::Acquire) {
@@ -459,7 +459,8 @@ impl Handler {
             }
             Request::DaemonRetire {} => {
                 daemon.retired.store(true, Ordering::Release);
-                reply(Ok(Reply::Retired { sessions: lock(&daemon.sessions).len() as u32 }));
+                let sessions = u32::try_from(lock(&daemon.sessions).len()).unwrap_or(u32::MAX);
+                reply(Ok(Reply::Retired { sessions }));
             }
             Request::Ping {} => reply(Ok(Reply::Done)),
         }
@@ -499,7 +500,7 @@ fn error(id: RequestId, code: &str, message: String) -> ToClient {
 fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     use std::os::fd::AsRawFd;
     let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let mut len = libc::socklen_t::try_from(std::mem::size_of::<libc::ucred>()).expect("a ucred is a few bytes");
     // SAFETY: cred and len are valid for getsockopt to fill.
     let result = unsafe {
         libc::getsockopt(

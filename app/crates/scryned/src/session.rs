@@ -267,7 +267,7 @@ impl Session {
         self.emulator_events(st, now);
         let start = st.offset;
         st.offset += bytes.len() as u64;
-        let keep = (st.offset - st.emulator.settled()) as usize;
+        let keep = usize::try_from(st.offset - st.emulator.settled()).expect("the unsettled tail is in memory");
         st.tail.extend_from_slice(bytes);
         let excess = st.tail.len().saturating_sub(keep);
         st.tail.drain(..excess);
@@ -517,7 +517,7 @@ impl State {
             agent: model.is_agent(),
             unread: model.unread(),
             title: model.title().map(str::to_owned),
-            age_ms: model.since().elapsed().as_millis() as u64,
+            age_ms: u64::try_from(model.since().elapsed().as_millis()).unwrap_or(u64::MAX),
         }
     }
 

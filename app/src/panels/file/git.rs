@@ -181,7 +181,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("scryne-diff-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let lines: String = (1..=500).map(|n| format!("{n}\n")).collect();
+        let lines = (1..=500).map(|n| format!("{n}\n")).collect::<Vec<_>>().concat();
         std::fs::write(root.join("f.txt"), lines).unwrap();
         let git = |args: &[&str]| {
             let ok = Command::new("git")

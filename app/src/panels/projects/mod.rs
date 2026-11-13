@@ -362,7 +362,7 @@ impl ProjectsPanel {
                 pending_reveal: None,
                 rendered_rows: 0,
                 #[cfg(feature = "trial")]
-                drawn: Default::default(),
+                drawn: std::cell::RefCell::default(),
                 watcher,
                 git: GitState::default(),
                 root_repos: HashMap::new(),
@@ -781,7 +781,7 @@ impl ProjectsPanel {
                 // A changed file item walks as a tree of itself.
                 Some(item) if !item.is_dir => vec![Node {
                     path: item.path.clone(),
-                    name: Default::default(),
+                    name: std::ffi::OsString::default(),
                     is_dir: false,
                     changed: true,
                     children: Vec::new(),
@@ -1042,7 +1042,7 @@ impl ProjectsPanel {
     /// Index of the first visible row.
     pub fn scroll_top_row(&self) -> usize {
         let offset = self.scroll.0.borrow().base_handle.offset();
-        ((-offset.y) / ROW_HEIGHT).floor().max(0.) as usize
+        crate::convert::to_usize(((-offset.y) / ROW_HEIGHT).floor())
     }
 
     /// Expand ancestors of `path` (loading them as needed: exactly one listing
@@ -1430,7 +1430,7 @@ impl ProjectsPanel {
         }
         let handle = self.scroll.0.borrow().base_handle.clone();
         let offset = handle.offset();
-        let top = ((-offset.y) / ROW_HEIGHT).floor().max(0.) as usize;
+        let top = crate::convert::to_usize(((-offset.y) / ROW_HEIGHT).floor());
         let anchor = self.rows.get(top).cloned();
         let projects: Vec<ProjectId> = Projects::global(cx)
             .map(|projects| projects.read(cx).projects().iter().map(|project| project.id).collect())
@@ -1613,7 +1613,7 @@ impl ProjectsPanel {
 
     fn page_rows(&self) -> usize {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
-        ((height / ROW_HEIGHT).floor() as usize).saturating_sub(1).max(1)
+        crate::convert::to_usize((height / ROW_HEIGHT).floor()).saturating_sub(1).max(1)
     }
 
     fn current_row(&self) -> Option<usize> {
@@ -1955,7 +1955,7 @@ impl ProjectsPanel {
     fn note_on_screen(&mut self) {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
         let top = self.scroll_top_row();
-        let shown = (height / ROW_HEIGHT).ceil() as usize + 1;
+        let shown = crate::convert::to_usize((height / ROW_HEIGHT).ceil()) + 1;
         let paths =
             self.rows.iter().skip(top).take(shown).filter_map(|row| row.node().map(|(_, path)| path.to_path_buf()));
         self.git.set_on_screen(paths.collect());
@@ -2572,7 +2572,7 @@ impl Panel for ProjectsPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Kit's X stays: closing the Projects panel asks nothing.
         let title = h_flex().id("tab-explorer").gap_1p5().child(self.label(cx));
-        super::tab::chrome(self.key(), title, Default::default(), false, super::tab::no_items, cx)
+        super::tab::chrome(self.key(), title, super::tab::TabFlags::default(), false, super::tab::no_items, cx)
     }
 
     fn inner_padding(&self, _: &App) -> bool {

@@ -282,7 +282,8 @@ pi
             timeout: Duration::from_millis(200),
         };
         let started = Instant::now();
-        assert!(shell.find(&["sh"]).is_empty());
+        let found = shell.find(&["sh"]);
+        assert!(found.is_empty(), "{found:?}");
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 

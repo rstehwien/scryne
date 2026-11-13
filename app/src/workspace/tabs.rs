@@ -148,12 +148,12 @@ impl Workspace {
     /// A Close item on `key`'s tab.
     pub fn close_scope(&mut self, key: &str, scope: CloseScope, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let keys = to_close(scope, &self.group_tabs(key, cx), key);
-        self.close_tabs(keys, window, cx)
+        self.close_tabs(&keys, window, cx)
     }
 
     /// Close these tabs, first asking about unsaved files among them (R2).
     /// Returns whether they closed now; false while the prompt is open.
-    pub fn close_tabs(&mut self, keys: Vec<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn close_tabs(&mut self, keys: &[SharedString], window: &mut Window, cx: &mut Context<Self>) -> bool {
         let panels = self.panels(cx);
         let closing: Vec<_> = panels.iter().filter(|info| keys.contains(&info.key)).collect();
         if closing.is_empty() {
@@ -249,7 +249,7 @@ impl Workspace {
     /// The Close panel key: close the focused tab.
     pub(super) fn on_close_tab(&mut self, _: &crate::actions::CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(info) = self.focused_panel(window, cx) {
-            self.close_tabs(vec![info.key], window, cx);
+            self.close_tabs(&[info.key], window, cx);
         }
     }
 
@@ -361,7 +361,7 @@ impl Workspace {
                         } else {
                             MoveTarget::SplitRightOf(key.clone())
                         };
-                        ws.move_panel_to(&key, target, window, cx)
+                        ws.move_panel_to(&key, &target, window, cx)
                     });
                 });
             }));
@@ -475,8 +475,10 @@ mod tests {
 
     #[test]
     fn a_disabled_item_has_nothing_to_close() {
-        assert!(to_close(CloseScope::Others, &tabs("a"), "a").is_empty());
-        assert!(to_close(CloseScope::Saved, &tabs("AB"), "a").is_empty());
+        let found = to_close(CloseScope::Others, &tabs("a"), "a");
+        assert!(found.is_empty(), "{found:?}");
+        let found = to_close(CloseScope::Saved, &tabs("AB"), "a");
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

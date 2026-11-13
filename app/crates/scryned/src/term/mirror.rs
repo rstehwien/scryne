@@ -286,8 +286,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
         let rows = self.mirror.rows;
         let bottom = bottom.unwrap_or(rows);
         if top < bottom {
-            let start = (top as i64 - 1).min(rows as i64);
-            self.mirror.region = (start.max(0) as usize, bottom.min(rows));
+            self.mirror.region = (top.saturating_sub(1).min(rows), bottom.min(rows));
         }
         self.term.set_scrolling_region(top, Some(bottom));
     }

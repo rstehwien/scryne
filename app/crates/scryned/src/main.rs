@@ -16,7 +16,7 @@ fn main() -> ExitCode {
 
 fn serve() -> ExitCode {
     let started = Daemon::new(Config::from_env()).and_then(|daemon| Ok((daemon.bind()?, daemon)));
-    match started.and_then(|(listener, daemon)| daemon.serve(listener)) {
+    match started.and_then(|(listener, daemon)| daemon.serve(&listener)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("scryned: {error}");

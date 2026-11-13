@@ -99,7 +99,7 @@ pub fn tree(t: &mut Trial) -> anyhow::Result<()> {
     // visible range). The explorer is at most the window's height, so the
     // bound is the window height in rows plus a little overscan.
     let rendered = read(t, &e, |e| e.last_rendered_rows());
-    let bound = (WINDOW.1 / ROW_PX).ceil() as usize + 4;
+    let bound = scryne::convert::to_usize((WINDOW.1 / ROW_PX).ceil()) + 4;
     let frame_big = frame_ms(t);
     t.check(
         "tree.virtualized",

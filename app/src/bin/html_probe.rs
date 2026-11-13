@@ -359,7 +359,7 @@ async fn run(mut p: Probe, project: PathBuf, web: String, cx: &mut AsyncWindowCo
     // server serves nothing more, and the app lives on.
     let view = p.read(cx, |b, _| b.engine_view().map(|v| v.downgrade())).flatten();
     let page_url = local::page_url(&index, &project).unwrap_or_default();
-    p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    p.ws(cx, |ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
     p.wait(3500, cx).await;
     let released = view.as_ref().is_some_and(|view| view.upgrade().is_none());
     let parked = scryne::panels::browser::parked_page().filter(|(parked, shown, url)| {

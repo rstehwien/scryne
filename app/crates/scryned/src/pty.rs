@@ -98,7 +98,9 @@ fn utf8_input(fd: RawFd) -> io::Result<()> {
 }
 
 fn winsize(size: Size) -> libc::winsize {
-    libc::winsize { ws_row: size.rows as u16, ws_col: size.cols as u16, ws_xpixel: 0, ws_ypixel: 0 }
+    // A terminal past 65535 rows or columns gets the largest the kernel holds.
+    let fit = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+    libc::winsize { ws_row: fit(size.rows), ws_col: fit(size.cols), ws_xpixel: 0, ws_ypixel: 0 }
 }
 
 fn set_nonblocking(fd: RawFd) -> io::Result<()> {
@@ -137,7 +139,7 @@ pub fn signal_group(pgid: u32, signal: i32) -> io::Result<()> {
 pub fn wait(fd: RawFd, out: bool, timeout: Duration) -> io::Result<bool> {
     let events = if out { libc::POLLOUT } else { libc::POLLIN };
     let mut poll = libc::pollfd { fd, events, revents: 0 };
-    let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
+    let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
     // SAFETY: one valid pollfd.
     let result = unsafe { libc::poll(&raw mut poll, 1, millis) };
     if result < 0 {

@@ -138,7 +138,7 @@ pub fn chrome(
                 // Not also a click on the tab, which would select it.
                 cx.stop_propagation();
                 let key = key.clone();
-                workspace::update_workspace(window, cx, |ws, window, cx| ws.close_tabs(vec![key], window, cx));
+                workspace::update_workspace(window, cx, |ws, window, cx| ws.close_tabs(&[key], window, cx));
             })
     });
     let keep = key.clone();

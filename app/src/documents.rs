@@ -585,7 +585,7 @@ impl Document {
     /// Replace the buffer with `text` as the new saved state, keeping the
     /// cursor near where it was and the undo history (so a reload can be undone).
     fn replace_buffer(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.saved_text = text.clone();
+        self.saved_text.clone_from(&text);
         self.editor.update(cx, |editor, cx| {
             let cursor = editor.cursor_position();
             let scroll = editor.scroll_offset();

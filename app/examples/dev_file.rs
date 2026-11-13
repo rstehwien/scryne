@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use std::fmt::Write as _;
+
 use anyhow::{Context as _, ensure};
 use gpui_kit::component::dock::{BasePanel as _, DockArea, DockLayout, DockSkin, PanelInfo, panel_handle};
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, Focusable, Pixels, Size, WindowHandle, px, size};
@@ -352,7 +354,7 @@ fn open_in_dock(
     let mut out = None;
     let window = h.open(size, |window, cx| {
         let (dock, _skin) = DockSkin::dock_area("dev-file", Some(1), window, cx);
-        let panel = FilePanel::open(path, window, cx).expect("open file panel");
+        let panel = FilePanel::open(&path, window, cx).expect("open file panel");
         let layout = DockLayout::tabs().panel_view(panel_handle(panel.clone()), cx);
         dock.update(cx, |d, cx| d.set_center(layout, window, cx));
         let focus = panel.read(cx).focus_handle(cx);
@@ -442,7 +444,7 @@ fn write_png(path: &PathBuf) -> anyhow::Result<()> {
             image::Rgba([90, 120, 200, 255])
         } else {
             let t = y as f32 / h as f32;
-            let v = (246.0 - 10.0 * t) as u8;
+            let v = scryne::convert::to_u8(246.0 - 10.0 * t);
             image::Rgba([v, v, (u16::from(v) + 4).min(255) as u8, 255])
         }
     });
@@ -455,12 +457,13 @@ fn long_markdown(lines: usize) -> String {
     let mut section = 0;
     while out.lines().count() < lines {
         section += 1;
-        out.push_str(&format!("## Section {section}\n\n"));
+        let _ = write!(out, "## Section {section}\n\n");
         for p in 0..3 {
-            out.push_str(&format!(
+            let _ = write!(
+                out,
                 "Paragraph {p} of section {section}. Terminals and documents are owned by app-level stores; \
                  panels only borrow them, so moving a panel never kills a process or loses a buffer.\n\n"
-            ));
+            );
         }
         out.push_str("- item one\n- item two with `code`\n- item three\n\n");
         if section % 4 == 0 {

@@ -211,9 +211,8 @@ pub enum Denied {
 impl Denied {
     pub fn status(&self) -> u16 {
         match self {
-            Self::Unknown(_) => 404,
             Self::Foreign(_) | Self::Outside { .. } | Self::Unreadable { .. } => 403,
-            Self::Missing(_) => 404,
+            Self::Unknown(_) | Self::Missing(_) => 404,
             Self::Range(_) => 416,
         }
     }

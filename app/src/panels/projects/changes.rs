@@ -194,7 +194,7 @@ mod tests {
         let changes = [Change { path: PathBuf::from("/p/r/new"), status: Status::Untracked, is_dir: true }];
         let nodes = tree(Path::new("/p/r"), &changes);
         assert_eq!(lines(&nodes), ["0 new/*"]);
-        assert!(nodes[0].children.is_empty());
+        assert!(nodes[0].children.is_empty(), "{:?}", nodes[0].children);
     }
 
     #[test]
@@ -216,7 +216,8 @@ mod tests {
         let changes =
             [change("/p/r/a", Status::Modified), change("/q/b", Status::Modified), change("/p/r", Status::Untracked)];
         assert_eq!(lines(&tree(Path::new("/p/r"), &changes)), ["0 a*"]);
-        assert!(tree(Path::new("/clean"), &changes).is_empty());
+        let found = tree(Path::new("/clean"), &changes);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

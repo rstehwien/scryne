@@ -110,7 +110,7 @@ pub fn changes(t: &mut Trial) -> anyhow::Result<()> {
 
     set_changed_only(t, &e, true);
     root_expansion(t, &e, project, &root, &before);
-    list(t, &e, &root, [&repo1, &clean, &deep, &clone])?;
+    list(t, &e, &root, [&repo1, &clean, &deep, &clone]);
     deleted_row(t, &e, &repo1);
     deleted_diff(t, &e, &repo1);
     renamed(t, &e, &repo1);
@@ -151,12 +151,7 @@ fn root_expansion(t: &mut Trial, e: &Entity<ProjectsPanel>, project: ProjectId, 
 /// README.md, App.java and NOTES.md and the deep repository's changes,
 /// with the directories leading to them, and nothing from the clean
 /// repository or the clone.
-fn list(
-    t: &mut Trial,
-    e: &Entity<ProjectsPanel>,
-    root: &Path,
-    [repo1, clean, deep, clone]: [&PathBuf; 4],
-) -> anyhow::Result<()> {
+fn list(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, [repo1, clean, deep, clone]: [&PathBuf; 4]) {
     let expected: Vec<PathBuf> = vec![
         repo1.join("README.md"),
         repo1.join("src/main/java/App.java"),
@@ -190,7 +185,6 @@ fn list(
         json!({"rows": names(&rows, root), "extra": names(&extra, root), "letters": letters, "saved_changed_only": saved.get("changed_only")}),
         shot,
     );
-    Ok(())
 }
 
 /// Acceptance 4, the row: a file deleted in repo-001 shows as `D`.

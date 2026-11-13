@@ -101,7 +101,7 @@ pub fn write<T: EventListener>(term: &mut Term<T>, mirror: &Mirror, cwd: Option<
         term.swap_alt();
         *term.grid_mut() = alt;
         w.out.extend_from_slice(b"\x1b[?1049h");
-        w.charsets(&[StandardCharset::Ascii; 4]);
+        w.charsets([StandardCharset::Ascii; 4]);
         w.out.extend_from_slice(b"\x1b[H");
     }
     let grid = term.grid();
@@ -111,7 +111,7 @@ pub fn write<T: EventListener>(term: &mut Term<T>, mirror: &Mirror, cwd: Option<
     let saved = &grid.saved_cursor;
     w.place(grid, saved);
     w.out.extend_from_slice(b"\x1b7");
-    w.charsets(&[StandardCharset::Ascii; 4]);
+    w.charsets([StandardCharset::Ascii; 4]);
 
     w.tabs(mirror);
     let (top, bottom) = mirror.region;
@@ -126,7 +126,7 @@ pub fn write<T: EventListener>(term: &mut Term<T>, mirror: &Mirror, cwd: Option<
 
     w.modes(mode);
     w.cursor_style(term);
-    w.charsets(&CHARSETS.map(|index| grid.cursor.charsets[index]));
+    w.charsets(CHARSETS.map(|index| grid.cursor.charsets[index]));
     if mirror.active_charset == CharsetIndex::G1 {
         w.out.push(0x0E);
     }
@@ -170,8 +170,8 @@ impl Writer {
     /// each mode at its default. With scrollback every line is written, so
     /// that the lines above the screen scroll into it.
     fn draw(&mut self, grid: &Grid<Cell>) {
-        let history = grid.history_size() as i32;
-        let rows = grid.screen_lines() as i32;
+        let history = super::line_count(grid.history_size());
+        let rows = super::line_count(grid.screen_lines());
         let cols = grid.columns();
         let last_line = if history > 0 {
             rows - 1
@@ -236,14 +236,14 @@ impl Writer {
     fn place(&mut self, grid: &Grid<Cell>, cursor: &Cursor<Cell>) {
         self.place_point(grid, cursor, 0);
         self.set_pen(Pen::of(&cursor.template));
-        self.charsets(&CHARSETS.map(|index| cursor.charsets[index]));
+        self.charsets(CHARSETS.map(|index| cursor.charsets[index]));
     }
 
     /// Moves to a cursor's place; `top` is the origin's line.
     fn place_point(&mut self, grid: &Grid<Cell>, cursor: &Cursor<Cell>, top: usize) {
         let line = cursor.point.line;
         let col = cursor.point.column.0;
-        let row = (line.0 as usize).saturating_sub(top) + 1;
+        let row = usize::try_from(line.0).unwrap_or(0).saturating_sub(top) + 1;
         if !cursor.input_needs_wrap {
             let _ = write!(self.out, "\x1b[{row};{}H", col + 1);
             return;
@@ -257,7 +257,7 @@ impl Writer {
         self.print(cell);
     }
 
-    fn charsets(&mut self, charsets: &[StandardCharset; 4]) {
+    fn charsets(&mut self, charsets: [StandardCharset; 4]) {
         for (designator, charset) in b"()*+".iter().copied().zip(charsets) {
             let set = match charset {
                 StandardCharset::Ascii => b'B',
@@ -301,7 +301,7 @@ impl Writer {
 
     fn cursor_style<T>(&mut self, term: &Term<T>) {
         let style = term.cursor_style();
-        if style == Default::default() {
+        if style == alacritty_terminal::vte::ansi::CursorStyle::default() {
             return;
         }
         let shape = match style.shape {
@@ -362,10 +362,10 @@ impl Writer {
 fn color(color: Color, base: u16, bright: u16, extended: u16) -> Option<String> {
     match color {
         Color::Named(named) => {
-            let index = named as usize;
+            let index = named as u16;
             match index {
-                0..=7 if base != extended => Some((base + index as u16).to_string()),
-                8..=15 if base != extended => Some((bright + index as u16 - 8).to_string()),
+                0..=7 if base != extended => Some((base + index).to_string()),
+                8..=15 if base != extended => Some((bright + index - 8).to_string()),
                 0..=15 => Some(format!("{extended}:5:{index}")),
                 _ => None,
             }

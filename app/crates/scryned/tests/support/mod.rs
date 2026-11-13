@@ -57,7 +57,7 @@ impl TestDaemon {
         let daemon = Daemon::new(config).unwrap();
         let listener = daemon.bind().unwrap();
         let serving = daemon.clone();
-        std::thread::spawn(move || serving.serve(listener));
+        std::thread::spawn(move || serving.serve(&listener));
         Self { dir, daemon, socket }
     }
 
@@ -94,11 +94,11 @@ pub fn create_request(argv: &[&str]) -> SessionCreate {
         session_id: Uuid::new_v4(),
         argv: argv.iter().map(|arg| arg.to_string()).collect(),
         cwd: None,
-        env: Default::default(),
+        env: std::collections::BTreeMap::default(),
         size: SIZE,
         watch: Vec::new(),
-        setup: Default::default(),
-        meta: Default::default(),
+        setup: scryne_protocol::Setup::default(),
+        meta: serde_json::Map::default(),
     }
 }
 
@@ -231,7 +231,7 @@ impl Raw {
                 Some(Frame::Data { stream, payload }) if self.keep_data => self.data.push((stream, payload)),
                 Some(Frame::Data { .. }) => {}
                 None => {
-                    let mut buf = [0u8; 65536];
+                    let mut buf = vec![0u8; 65536];
                     match self.stream.read(&mut buf) {
                         Ok(0) => return None,
                         Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => return None,

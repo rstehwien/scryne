@@ -70,8 +70,8 @@ pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
     for line in &others {
         if let Line::Row { session, group, .. } = line {
             match group {
-                Group::NeedsYou => dispatch(t, ClearStatus { session: *session }),
-                Group::Done => dispatch(t, Dismiss { session: *session }),
+                Group::NeedsYou => dispatch(t, &ClearStatus { session: *session }),
+                Group::Done => dispatch(t, &Dismiss { session: *session }),
             }
         }
     }
@@ -79,14 +79,14 @@ pub fn inbox(t: &mut Trial) -> anyhow::Result<()> {
     t.metrics.insert("inbox_rows_cleared_before".into(), json!({"rows": others.len(), "emptied": emptied}));
 
     let result = (|| -> anyhow::Result<()> {
-        blocked(t, &a1, a)?;
+        blocked(t, &a1, a);
         done(t, &a1)?;
-        dismiss_all(t, &a1, &a2, &b1)?;
-        order(t, &a1, &a2, &b1, a, b)?;
+        dismiss_all(t, &a1, &a2, &b1);
+        order(t, &a1, &a2, &b1, a, b);
         collapse(t, &a1, &a2, &b1, a)?;
         enter_in_focus_mode(t, &a1, &b1, a, b)?;
         focus_key(t, &a1, &a2)?;
-        height(t, &a1, &a2, &b1)?;
+        height(t, &a1, &a2, &b1);
         leave_missed(t, &b1)?;
         minimize(t, &a1, &a2)
     })();
@@ -174,11 +174,11 @@ fn order_of(lines: &[Line]) -> Vec<Item> {
 }
 
 /// Dispatch `action` from the Inbox, as its menus do.
-fn dispatch(t: &mut Trial, action: impl Action) {
+fn dispatch(t: &mut Trial, action: &impl Action) {
     if let Some(inbox) = inbox_panel(t) {
         t.app(|window, cx| {
             let focus = inbox.read(cx).focus_handle(cx);
-            focus.dispatch_action(&action, window, cx);
+            focus.dispatch_action(action, window, cx);
         });
     }
     t.settle(100);
@@ -203,7 +203,7 @@ pub fn drawn(t: &mut Trial, id: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixel
 /// R1, R3, R4.1: a blocked agent's row is under its project in Needs you,
 /// with its `msg`; a click goes to its tab and changes no status; `working`
 /// takes the row away.
-fn blocked(t: &mut Trial, a1: &Agent, a: ProjectId) -> anyhow::Result<()> {
+fn blocked(t: &mut Trial, a1: &Agent, a: ProjectId) {
     let sent = report(t, a1, &format!("state=blocked:kind=permission:msg={MSG_B64}"), Status::NeedsPermission);
     let shown = wait_row(t, a1.id, |line| in_group(line, Group::NeedsYou));
     let line = row(t, a1.id);
@@ -234,7 +234,6 @@ fn blocked(t: &mut Trial, a1: &Agent, a: ProjectId) -> anyhow::Result<()> {
         json!({"needs_row": shown, "under_its_project": project == Some(a), "detail": detail, "drawn": bounds.is_some(), "badge": badge,
                "click_focused_tab": went, "status_kept": kept, "left_on_working": left}),
     );
-    Ok(())
 }
 
 /// R1.1, R1.2, R4.3, R4.8: a `done` row stays after focus reads it, leaves
@@ -253,7 +252,7 @@ fn done(t: &mut Trial, a1: &Agent) -> anyhow::Result<()> {
     t.key("backspace")?;
     t.focus_key(&agent);
     let again = report(t, a1, "state=done", Status::Done) && wait_row(t, a1.id, |line| in_group(line, Group::Done));
-    dispatch(t, Dismiss { session: a1.id });
+    dispatch(t, &Dismiss { session: a1.id });
     let dismissed = wait_row(t, a1.id, |line| line.is_none());
     let (after, source) = status_of(t, a1);
     let words = status::describe(after, source).unwrap_or_default();
@@ -269,14 +268,14 @@ fn done(t: &mut Trial, a1: &Agent) -> anyhow::Result<()> {
 }
 
 /// R4.3: Dismiss all done takes every Done row and leaves Needs you.
-fn dismiss_all(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Result<()> {
+fn dismiss_all(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) {
     let sent = report(t, a1, "state=done", Status::Done)
         && report(t, b1, "state=done", Status::Done)
         && report(t, a2, "state=blocked:kind=permission", Status::NeedsPermission);
     let all = wait_row(t, a1.id, |line| in_group(line, Group::Done))
         && wait_row(t, b1.id, |line| in_group(line, Group::Done))
         && wait_row(t, a2.id, |line| in_group(line, Group::NeedsYou));
-    dispatch(t, DismissAllDone);
+    dispatch(t, &DismissAllDone);
     let done_left = wait_row(t, a1.id, |line| line.is_none()) && wait_row(t, b1.id, |line| line.is_none());
     let any_done = lines(t).iter().any(|line| matches!(line, Line::Row { group: Group::Done, .. }));
     let needs_kept = in_group(row(t, a2.id).as_ref(), Group::NeedsYou);
@@ -288,13 +287,12 @@ fn dismiss_all(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Res
         Some(sent && all && done_left && !any_done && needs_kept && cleared),
         json!({"rows_shown": all, "done_left": done_left, "any_done_row": any_done, "needs_kept": needs_kept}),
     );
-    Ok(())
 }
 
 /// R2.2, R2.4, R2.3: headers sort by their most urgent row, the longest
 /// waiting first; with one project's rows only, its header hides; a
 /// project's Needs you rows come before its Done rows.
-fn order(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent, a: ProjectId, b: ProjectId) -> anyhow::Result<()> {
+fn order(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent, a: ProjectId, b: ProjectId) {
     away(t);
     let others = lines(t).len();
     let mut ok = report(t, a1, "state=done", Status::Done);
@@ -327,7 +325,6 @@ fn order(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent, a: ProjectId, b: Pro
         json!({"two_projects": format!("{two:?}"), "want": format!("{want_two:?}"), "one_project": format!("{:?}", order_of(&one)),
                "single_checked": single, "other_rows_before": others}),
     );
-    Ok(())
 }
 
 /// R2.6: a collapsed header shows its most urgent row's badge, the layout
@@ -482,7 +479,7 @@ fn focus_key(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
     ok &= t.focused_key() == Some(agent.clone());
     // Clear status on A2's needs-input row.
     let needs = in_group(row(t, a2.id).as_ref(), Group::NeedsYou);
-    dispatch(t, ClearStatus { session: a2.id });
+    dispatch(t, &ClearStatus { session: a2.id });
     let cleared_status =
         needs && wait_row(t, a2.id, |line| line.is_none()) && status_of(t, a2) == (Status::Idle, Source::Manual);
     // With no rows at all: the message, and nothing moves.
@@ -553,7 +550,7 @@ fn slot(t: &mut Trial) -> Option<(gpui_kit::component::dock::NodeId, usize, Vec<
 /// its slot; its height follows its rows, waiting while the pointer is
 /// over the Projects panel; a height the owner drags is its maximum, kept
 /// by the layout.
-fn height(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Result<()> {
+fn height(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) {
     away(t);
     let none = t.app(|_, cx| inbox_mod::row_count(cx)) == 0;
     let hidden = t.wait_until(Duration::from_secs(5), |t| !shown(t) && drawn(t, "inbox").is_none()).is_some();
@@ -624,7 +621,6 @@ fn height(t: &mut Trial, a1: &Agent, a2: &Agent, b1: &Agent) -> anyhow::Result<(
     if let Some(inbox) = inbox_panel(t) {
         t.app(|_, cx| inbox.update(cx, |inbox, cx| inbox.set_max_height(None, cx)));
     }
-    Ok(())
 }
 
 /// A window that takes the focus from the workspace's.
@@ -734,7 +730,7 @@ fn minimize(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
     t.app(|window, cx| window.dispatch_action(Box::new(MinimizeInbox), cx));
     t.settle(100);
     let again = !shown(t) && drawn(t, "inbox-strip").is_some();
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec!["explorer".into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&["explorer".into()], window, cx));
     t.settle(200);
     let gone = t.panel("explorer").is_none();
     let back = shown(t) && t.app(|_, cx| inbox_mod::strip(cx)).is_none();
@@ -751,7 +747,7 @@ fn minimize(t: &mut Trial, a1: &Agent, a2: &Agent) -> anyhow::Result<()> {
         })
         .collect();
     for session in done {
-        dispatch(t, Dismiss { session });
+        dispatch(t, &Dismiss { session });
     }
     let hidden = t
         .wait_until(Duration::from_secs(5), |t| {

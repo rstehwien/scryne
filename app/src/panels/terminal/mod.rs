@@ -36,6 +36,7 @@ use gpui_kit::{
 };
 
 use super::{PanelKind, ScrynePanel, TERMINAL_PANEL, tab};
+use crate::convert;
 use crate::platform::{self, primary};
 use crate::sessions::status;
 use crate::sessions::{Sessions, ShellSpec, TerminalSession, identity, launch, restore};
@@ -375,7 +376,7 @@ impl TerminalPanel {
         self.session.read(cx).term().lock().grid().display_offset()
     }
 
-    fn mouse_mode(&self, modifiers: &Modifiers, cx: &App) -> Option<TermMode> {
+    fn mouse_mode(&self, modifiers: Modifiers, cx: &App) -> Option<TermMode> {
         // Shift forces local selection even when the program grabbed the mouse.
         let mode = self.session.read(cx).mode();
         (mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift).then_some(mode)
@@ -431,7 +432,7 @@ impl TerminalPanel {
         let mut term = session.term().lock();
         let target = track.offset_at(term.grid().history_size(), y - grab);
         let current = term.grid().display_offset();
-        term.scroll_display(Scroll::Delta(target as i32 - current as i32));
+        term.scroll_display(Scroll::Delta(convert::line(target) - convert::line(current)));
         drop(term);
         cx.notify();
     }
@@ -452,8 +453,8 @@ impl TerminalPanel {
         }
         let Some(layout) = self.layout else { return };
         let (row, col, side) = layout.cell_at(event.position);
-        if let Some(mode) = self.mouse_mode(&event.modifiers, cx) {
-            self.report_mouse(mode, 0, true, row, col, &event.modifiers, cx);
+        if let Some(mode) = self.mouse_mode(event.modifiers, cx) {
+            self.report_mouse(mode, 0, true, row, col, event.modifiers, cx);
             return;
         }
         let point = GridLayout::grid_point(row, col, self.display_offset(cx));
@@ -509,12 +510,12 @@ impl TerminalPanel {
         }
         if event.button == MouseButton::Left
             && let Some(layout) = self.layout
-            && let Some(mode) = self.mouse_mode(&event.modifiers, cx)
+            && let Some(mode) = self.mouse_mode(event.modifiers, cx)
             && self.focus.is_focused(window)
         {
             let (row, col, _) = layout.cell_at(event.position);
             if layout_contains(&layout, event.position) {
-                self.report_mouse(mode, 0, false, row, col, &event.modifiers, cx);
+                self.report_mouse(mode, 0, false, row, col, event.modifiers, cx);
             }
         }
         if !self.selecting {
@@ -534,7 +535,7 @@ impl TerminalPanel {
         let Some(layout) = self.layout else { return };
         let line_height = layout.cell.height;
         self.scroll_remainder += f32::from(event.delta.pixel_delta(line_height).y);
-        let lines = (self.scroll_remainder / f32::from(line_height)).trunc() as i32;
+        let lines = convert::to_i32(self.scroll_remainder / f32::from(line_height));
         if lines == 0 {
             return;
         }
@@ -542,11 +543,11 @@ impl TerminalPanel {
         cx.stop_propagation();
 
         let mode = self.session.read(cx).mode();
-        if let Some(mode) = self.mouse_mode(&event.modifiers, cx) {
+        if let Some(mode) = self.mouse_mode(event.modifiers, cx) {
             let (row, col, _) = layout.cell_at(event.position);
             let button = if lines > 0 { 64 } else { 65 };
             for _ in 0..lines.unsigned_abs().min(10) {
-                self.report_mouse(mode, button, true, row, col, &event.modifiers, cx);
+                self.report_mouse(mode, button, true, row, col, event.modifiers, cx);
             }
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
             // Full-screen programs without mouse support get arrow keys.
@@ -575,7 +576,7 @@ impl TerminalPanel {
         pressed: bool,
         row: usize,
         col: usize,
-        modifiers: &Modifiers,
+        modifiers: Modifiers,
         cx: &App,
     ) {
         let mut code = button;
@@ -592,11 +593,12 @@ impl TerminalPanel {
         let bytes = if mode.contains(TermMode::SGR_MOUSE) {
             format!("\x1b[<{code};{x};{y}{}", if pressed { 'M' } else { 'm' }).into_bytes()
         } else {
-            if x > 223 || y > 223 {
+            // X10 encoding puts each coordinate in one byte, after 32.
+            let (Ok(x @ ..=223), Ok(y @ ..=223)) = (u8::try_from(x), u8::try_from(y)) else {
                 return;
-            }
+            };
             let code = if pressed { code } else { 3 + (code & !3) };
-            vec![0x1b, b'[', b'M', 32 + code, 32 + x as u8, 32 + y as u8]
+            vec![0x1b, b'[', b'M', 32 + code, 32 + x, 32 + y]
         };
         self.session.read(cx).write(&bytes);
     }
@@ -816,7 +818,7 @@ impl EntityInputHandler for TerminalPanel {
         let term = self.session.read(cx).term().clone();
         let term = term.lock();
         let cursor = term.grid().cursor.point;
-        let row = cursor.line.0 + term.grid().display_offset() as i32;
+        let row = cursor.line.0 + convert::line(term.grid().display_offset());
         let origin = point(
             layout.origin.x + layout.cell.width * cursor.column.0 as f32,
             layout.origin.y + layout.cell.height * row.max(0) as f32,

@@ -21,8 +21,9 @@ use crate::{
 pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
     // Toggle Explorer follows the Explorer: moved to the right dock, it
     // collapses and reveals that dock, and the Inbox stays in view.
-    let moved = t
-        .with_ws(|ws, window, cx| ws.move_panel_to(EXPLORER_KEY, MoveTarget::Region(DockPlacement::Right), window, cx));
+    let moved = t.with_ws(|ws, window, cx| {
+        ws.move_panel_to(EXPLORER_KEY, &MoveTarget::Region(DockPlacement::Right), window, cx)
+    });
     t.settle(150);
     let moved_to = t.read(|ws, cx| area_name(ws.explorer_area(cx)));
     t.with_ws(|ws, window, cx| ws.toggle_explorer(window, cx));

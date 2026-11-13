@@ -94,7 +94,7 @@ pub fn paste(t: &mut Trial) -> anyhow::Result<()> {
     );
 
     // --- 2000-line paste into the editor and into `wc -l`.
-    let big: String = (1..=2000).map(|i| format!("L2K-{i:04}\n")).collect();
+    let big = (1..=2000).map(|i| format!("L2K-{i:04}\n")).collect::<Vec<_>>().concat();
     t.clipboard(&big);
     t.key("ctrl-end")?;
     let start = Instant::now();

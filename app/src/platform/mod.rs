@@ -118,10 +118,7 @@ pub fn x11_connection_error(display: Option<&str>, xauthority: Option<&std::ffi:
         Some(Err(_)) => return Some(format!("scryne: DISPLAY={display:?} is not a display name.")),
         None => None,
     };
-    let error = match x11rb::xcb_ffi::XCBConnection::connect(name.as_deref()) {
-        Ok(_) => return None,
-        Err(error) => error,
-    };
+    let Err(error) = x11rb::xcb_ffi::XCBConnection::connect(name.as_deref()) else { return None };
     let display = display.unwrap_or_default();
     let xauthority = match xauthority.filter(|value| !value.is_empty()) {
         Some(value) => format!("XAUTHORITY={}", value.to_string_lossy()),
@@ -330,7 +327,7 @@ mod tests {
             for _ in 0..50 {
                 match result {
                     Err(ref err) if err.contains("os error 26") => {
-                        std::thread::sleep(std::time::Duration::from_millis(20))
+                        std::thread::sleep(std::time::Duration::from_millis(20));
                     }
                     _ => break,
                 }

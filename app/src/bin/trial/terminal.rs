@@ -119,7 +119,7 @@ fn redraw_case(t: &mut Trial, id: &str, label: &str, spec: ShellSpec) -> anyhow:
     let args = spec.args.clone();
     let (key, panel) = t.new_terminal(spec, DockPlacement::Center)?;
     let mv =
-        t.with_ws(|ws, window, cx| ws.move_panel_to(&key, MoveTarget::SplitRightOf(agent.clone().into()), window, cx));
+        t.with_ws(|ws, window, cx| ws.move_panel_to(&key, &MoveTarget::SplitRightOf(agent.clone().into()), window, cx));
     t.focus_key(&key);
     let s = t.terminal_session(&key)?;
     let prompt_ms = t.wait_text(&s, Duration::from_secs(10), |x| !x.trim().is_empty());
@@ -185,7 +185,11 @@ fn redraw_case(t: &mut Trial, id: &str, label: &str, spec: ShellSpec) -> anyhow:
     Ok(())
 }
 
-pub fn resize_redraw(t: &mut Trial) -> anyhow::Result<()> {
+pub fn resize_redraw(t: &mut Trial) {
+    // Diagnostic: no user rc, but a 70-column prompt like the login shell's.
+    // Isolates "prompt wider than the narrow grid" from anything in ~/.bashrc.
+    const LONG_PS1: &str = "trial@host:~/src/scryne/prototypes/gpui-trial/trial-output/fixture-xx$ ";
+
     let root = t.root.clone();
     let login = ShellSpec {
         title: "redraw-login".into(),
@@ -214,9 +218,6 @@ pub fn resize_redraw(t: &mut Trial) -> anyhow::Result<()> {
             json!({"error": format!("{e:#}")}),
         );
     }
-    // Diagnostic: no user rc, but a 70-column prompt like the login shell's.
-    // Isolates "prompt wider than the narrow grid" from anything in ~/.bashrc.
-    const LONG_PS1: &str = "trial@host:~/src/scryne/prototypes/gpui-trial/trial-output/fixture-xx$ ";
     let long = bash_norc("redraw-norc-longprompt", &root, Some(LONG_PS1), &[]);
     if let Err(e) = redraw_case(t, "bash --norc with a 71-char PS1 (diagnostic)", "norc-longprompt", long) {
         t.check(
@@ -227,7 +228,6 @@ pub fn resize_redraw(t: &mut Trial) -> anyhow::Result<()> {
             json!({"error": format!("{e:#}")}),
         );
     }
-    Ok(())
 }
 
 /// A watch pattern matches a prompt that ends without a newline (the shell

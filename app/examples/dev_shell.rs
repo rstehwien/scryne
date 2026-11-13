@@ -263,7 +263,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(logs) = logs {
         let before = logs.panel_id;
         let moved = h.update(w, |window, cx| {
-            ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, MoveTarget::Region(DockPlacement::Center), window, cx))
+            ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, &MoveTarget::Region(DockPlacement::Center), window, cx))
         })?;
         let after = h.update(w, |_, cx| ws.read(cx).panel(&logs.key, cx).map(|p| (p.panel_id, p.placement)))?;
         checks.check(
@@ -274,12 +274,12 @@ fn main() -> anyhow::Result<()> {
             ws.update(cx, |ws, cx| {
                 let agent =
                     ws.panels(cx).into_iter().find(|p| p.label.as_ref() == "agent").map(|p| p.key).unwrap_or_default();
-                ws.move_panel_to(&logs.key, MoveTarget::SplitRightOf(agent), window, cx)
+                ws.move_panel_to(&logs.key, &MoveTarget::SplitRightOf(agent), window, cx)
             })
         })?;
         checks.check("split logs right of agent", moved);
         let back = h.update(w, |window, cx| {
-            ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, MoveTarget::Region(DockPlacement::Bottom), window, cx))
+            ws.update(cx, |ws, cx| ws.move_panel_to(&logs.key, &MoveTarget::Region(DockPlacement::Bottom), window, cx))
         })?;
         checks.check("move logs back to Utilities", back);
     }
@@ -522,9 +522,6 @@ fn restore_missing_cwd(
     root: &Path,
     checks: &mut Checks,
 ) -> anyhow::Result<()> {
-    let json = h.update(w, |_, cx| ws.read(cx).layout_json(cx))?;
-    let mut value: serde_json::Value = serde_json::from_str(&json)?;
-    let gone = root.join("removed-worktree");
     fn patch(v: &mut serde_json::Value, gone: &Path) -> bool {
         if let Some(panel) = v.pointer_mut("/info/panel")
             && panel.get("title").and_then(|t| t.as_str()) == Some("logs")
@@ -536,6 +533,10 @@ fn restore_missing_cwd(
         v.get_mut("children").and_then(|c| c.as_array_mut()).is_some_and(|c| c.iter_mut().any(|c| patch(c, gone)))
             || v.as_object_mut().is_some_and(|o| o.values_mut().any(|c| c.is_object() && patch(c, gone)))
     }
+
+    let json = h.update(w, |_, cx| ws.read(cx).layout_json(cx))?;
+    let mut value: serde_json::Value = serde_json::from_str(&json)?;
+    let gone = root.join("removed-worktree");
     checks.check("layout has a logs terminal to patch", patch(&mut value, &gone));
     let loaded =
         h.update(w, |window, cx| ws.update(cx, |ws, cx| ws.load_layout_json(&value.to_string(), window, cx)))?;

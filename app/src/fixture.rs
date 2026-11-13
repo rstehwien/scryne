@@ -419,7 +419,8 @@ fn diagram_png(width: u32, height: u32) -> Vec<u8> {
                 (148, 163, 184)
             } else {
                 let t = (x + y) * 40 / (width + height);
-                (236 - t as u8, 242 - t as u8, 250)
+                let t = u8::try_from(t).expect("at most 40");
+                (236 - t, 242 - t, 250)
             };
             raw.extend([r, g, b]);
         }
@@ -429,7 +430,7 @@ fn diagram_png(width: u32, height: u32) -> Vec<u8> {
     let mut chunks = raw.chunks(65_535).peekable();
     while let Some(block) = chunks.next() {
         zlib.push(u8::from(chunks.peek().is_none()));
-        let len = block.len() as u16;
+        let len = u16::try_from(block.len()).expect("a stored block is at most 65535 bytes");
         zlib.extend(len.to_le_bytes());
         zlib.extend((!len).to_le_bytes());
         zlib.extend(block);
@@ -443,7 +444,7 @@ fn diagram_png(width: u32, height: u32) -> Vec<u8> {
 
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     for (kind, data) in [(b"IHDR", ihdr.as_slice()), (b"IDAT", &zlib), (b"IEND", &[])] {
-        png.extend((data.len() as u32).to_be_bytes());
+        png.extend(u32::try_from(data.len()).expect("a fixture chunk fits u32").to_be_bytes());
         let start = png.len();
         png.extend(kind);
         png.extend(data);
@@ -506,7 +507,7 @@ pub fn layout(workspace: &Entity<Workspace>, root: &Path, window: &mut Window, c
     let logs = panel_handle(terminal("logs", &[], window, cx)?);
     let readme = root.join("README.md");
     let readme =
-        if readme.is_file() { Some(panel_handle(crate::panels::FilePanel::open(readme, window, cx)?)) } else { None };
+        if readme.is_file() { Some(panel_handle(crate::panels::FilePanel::open(&readme, window, cx)?)) } else { None };
     let tabs = |panels: Vec<Arc<dyn BasePanelView>>, cx: &App| {
         panels.into_iter().fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
     };

@@ -50,7 +50,7 @@ impl Workspace {
         let current = self.focus.current.filter(|id| self.projects.read(cx).get(*id).is_some());
         let owner = current.or_else(|| self.session_target(window, cx).project);
         let browser = self.show_browser(window, cx);
-        browser.update(cx, |browser, cx| browser.navigate(url, owner, window, cx));
+        browser.update(cx, |browser, cx| browser.navigate(&url, owner, window, cx));
         browser.read(cx).page_focus().clone().focus(window, cx);
         Ok(browser)
     }
@@ -84,7 +84,7 @@ impl Workspace {
         let root = local::access_root(&path, &folders);
         let url = local::view_url(&path, &root)?;
         let browser = self.show_browser(window, cx);
-        browser.update(cx, |browser, cx| browser.navigate(url, owner, window, cx));
+        browser.update(cx, |browser, cx| browser.navigate(&url, owner, window, cx));
         browser.read(cx).page_focus().clone().focus(window, cx);
         Ok(browser)
     }
@@ -140,7 +140,7 @@ impl Workspace {
         }
         let panel = self.file_panel(path, Intent::Source, window, cx);
         let target = self.center_target_group(window, cx);
-        self.place(panel.clone(), DockPlacement::Center, target, window, cx);
+        self.place(&panel.clone(), DockPlacement::Center, target, window, cx);
         match panel {
             PanelEntity::File(panel) => Some(panel),
             _ => None,
@@ -156,18 +156,17 @@ impl Workspace {
         }
         let browser = BrowserPanel::new(None, None, window, cx);
         let panel = PanelEntity::Browser(browser.clone());
-        match self.dock_area.read(cx).layout(DockPlacement::Right) {
-            Some(_) => self.place(panel, DockPlacement::Right, None, window, cx),
+        if self.dock_area.read(cx).layout(DockPlacement::Right).is_some() {
+            self.place(&panel, DockPlacement::Right, None, window, cx);
+        } else {
             // A new right dock, wide enough for a page.
-            None => {
-                let width = (window.viewport_size().width * DOCK_SHARE).clamp(px(420.), px(760.));
-                let (handle, id) = (panel.dock_handle(), panel.panel_id());
-                self.dock_area.update(cx, |area, cx| {
-                    area.add_panel_view(handle, DockPlacement::Right, Some(width), window, cx);
-                    area.select_panel(id, window, cx);
-                });
-                self.reveal_placed(&panel, DockPlacement::Right, window, cx);
-            }
+            let width = (window.viewport_size().width * DOCK_SHARE).clamp(px(420.), px(760.));
+            let (handle, id) = (panel.dock_handle(), panel.panel_id());
+            self.dock_area.update(cx, |area, cx| {
+                area.add_panel_view(handle, DockPlacement::Right, Some(width), window, cx);
+                area.select_panel(id, window, cx);
+            });
+            self.reveal_placed(&panel, DockPlacement::Right, window, cx);
         }
         browser
     }
@@ -195,7 +194,7 @@ impl Workspace {
         if info.placement == DockPlacement::Right {
             return;
         }
-        self.move_panel_to(BROWSER_KEY, MoveTarget::Region(DockPlacement::Right), window, cx);
+        self.move_panel_to(BROWSER_KEY, &MoveTarget::Region(DockPlacement::Right), window, cx);
     }
 
     /// Decide whether the native page may be on screen this frame (R3.7,

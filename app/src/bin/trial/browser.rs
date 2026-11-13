@@ -284,7 +284,7 @@ pub fn browser_section(t: &mut Trial) -> anyhow::Result<()> {
 
     overlays(t, &log)?;
     dock_and_zoom(t, &log)?;
-    projects(t, &log, &first)?;
+    projects(t, &log, &first);
     keys(t, &log, &first)?;
     errors_and_links(t, &log, &first, &opened)?;
     restore_and_close(t, &log)?;
@@ -412,12 +412,12 @@ fn dock_and_zoom(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
     let doc = t.shared.doc_key.clone();
     let browser_group = t.panel(BROWSER_KEY).map(|p| p.group);
     let moved =
-        t.with_ws(|ws, window, cx| ws.move_panel_to(&doc, MoveTarget::Region(DockPlacement::Right), window, cx));
+        t.with_ws(|ws, window, cx| ws.move_panel_to(&doc, &MoveTarget::Region(DockPlacement::Right), window, cx));
     t.settle(100);
     let behind = t.panel(BROWSER_KEY).is_some_and(|p| !p.selected) && !shown_now(t, log);
     t.focus_key(BROWSER_KEY);
     let in_front = shown_now(t, log);
-    t.with_ws(|ws, window, cx| ws.move_panel_to(&doc, MoveTarget::Region(DockPlacement::Center), window, cx));
+    t.with_ws(|ws, window, cx| ws.move_panel_to(&doc, &MoveTarget::Region(DockPlacement::Center), window, cx));
     t.settle(100);
     let same_group = t.panel(BROWSER_KEY).map(|p| p.group) == browser_group;
 
@@ -436,7 +436,7 @@ fn dock_and_zoom(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
     );
 
     // Dragged (moved) to Main, it goes back to the right dock with its page.
-    t.with_ws(|ws, window, cx| ws.move_panel_to(BROWSER_KEY, MoveTarget::Region(DockPlacement::Center), window, cx));
+    t.with_ws(|ws, window, cx| ws.move_panel_to(BROWSER_KEY, &MoveTarget::Region(DockPlacement::Center), window, cx));
     t.settle(150);
     let placement = t.panel(BROWSER_KEY).map(|p| p.placement);
     let page_kept = log.borrow().built == built && log.borrow().alive == 1;
@@ -453,7 +453,7 @@ fn dock_and_zoom(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
 
 /// R3.12, R2.4: in focus mode the page follows its project; switching away
 /// hides it without navigation or reload, and switching back shows it.
-fn projects(t: &mut Trial, log: &Log, browser: &Entity<BrowserPanel>) -> anyhow::Result<()> {
+fn projects(t: &mut Trial, log: &Log, browser: &Entity<BrowserPanel>) {
     let (loads, built) = (log.borrow().loads.len(), log.borrow().built);
     let owner = t.app(|_, cx| browser.read(cx).owner());
     let other = t.with_ws(|ws, window, cx| ws.create_project("browser-other", Vec::new(), None, window, cx));
@@ -493,7 +493,6 @@ fn projects(t: &mut Trial, log: &Log, browser: &Entity<BrowserPanel>) -> anyhow:
                "loads": log.borrow().loads.len() - loads, "engines_built": log.borrow().built - built}),
         shot,
     );
-    Ok(())
 }
 
 /// R3.8: keys typed with the page focused do not reach a terminal; focus
@@ -648,7 +647,7 @@ fn restore_and_close(t: &mut Trial, log: &Log) -> anyhow::Result<()> {
 
     let agent = t.shared.agent_key.clone();
     let session = t.terminal_session(&agent)?;
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
     t.settle(200);
     let gone = t.panel(BROWSER_KEY).is_none();
     let released = log.borrow().alive == 0 && !log.borrow().visible;
@@ -979,7 +978,7 @@ fn local_pages(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
 
     // Leave things as later sections expect: no browser, no right dock, no
     // extra project or tabs.
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into(), source_key.clone().into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into(), source_key.clone().into()], window, cx));
     t.settle(200);
     if t.panels().iter().all(|p| p.placement != DockPlacement::Right) {
         let ws = t.ws.clone();
@@ -1224,7 +1223,7 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
         && log.borrow().loads.last() == page_url.as_ref()
         && self::browser(t).is_some_and(|b| t.app(|_, cx| b.read(cx).media().is_none()));
     let session = t.terminal_session(&agent)?;
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
     t.settle(200);
     let released = log.borrow().alive == 0 && !log.borrow().visible;
     let alive = t.sess_info(&session).2;
@@ -1252,6 +1251,6 @@ fn media(t: &mut Trial, log: &Log, dir: &Path) -> anyhow::Result<()> {
 
 fn close_tab(t: &mut Trial, key: &str) {
     let key = key.to_string();
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![key.into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[key.into()], window, cx));
     t.settle(100);
 }

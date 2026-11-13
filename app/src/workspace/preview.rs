@@ -19,7 +19,10 @@ use crate::{
 /// The previews that moved to another group since `before`, which maps
 /// each preview then to its group: dragging a preview keeps it (R1.5). A
 /// preview that was not there before is new, not dragged.
-pub fn dragged<G: PartialEq + Copy>(before: &HashMap<SharedString, G>, now: &[(SharedString, G)]) -> Vec<SharedString> {
+pub fn dragged<G: PartialEq + Copy, S: std::hash::BuildHasher>(
+    before: &HashMap<SharedString, G, S>,
+    now: &[(SharedString, G)],
+) -> Vec<SharedString> {
     now.iter()
         .filter(|(key, group)| before.get(key).is_some_and(|was| was != group))
         .map(|(key, _)| key.clone())
@@ -81,7 +84,7 @@ impl Workspace {
         } else {
             let intent = if diff { Intent::Diff } else { Intent::Open };
             let panel = self.file_panel(path, intent, window, cx);
-            self.show_in_preview(panel.clone(), group, window, cx);
+            self.show_in_preview(&panel.clone(), group, window, cx);
             panel
         };
         if diff && let PanelEntity::File(file) = &panel {
@@ -99,7 +102,7 @@ impl Workspace {
             return true;
         }
         let panel = TerminalPanel::new(session, window, cx);
-        self.show_in_preview(PanelEntity::Terminal(panel), None, window, cx);
+        self.show_in_preview(&PanelEntity::Terminal(panel), None, window, cx);
         true
     }
 
@@ -107,7 +110,7 @@ impl Workspace {
     /// center group's), in the old preview's place, and close the old one.
     fn show_in_preview(
         &mut self,
-        panel: PanelEntity,
+        panel: &PanelEntity,
         group: Option<NodeId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -153,6 +156,7 @@ mod tests {
         let before: HashMap<SharedString, u32> = [(key("a"), 1), (key("b"), 2)].into();
         let now = [(key("a"), 1), (key("b"), 3), (key("c"), 4)];
         assert_eq!(dragged(&before, &now), vec![key("b")]);
-        assert!(dragged(&HashMap::new(), &now).is_empty());
+        let found = dragged(&HashMap::new(), &now);
+        assert!(found.is_empty(), "{found:?}");
     }
 }

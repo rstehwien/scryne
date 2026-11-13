@@ -443,6 +443,13 @@ fn drawn_counts(t: &mut Trial) -> (bool, bool) {
 /// Every badge of the table on a tab and on a Projects panel row, and the
 /// title bar's two counts.
 fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
+    // One scenario per row of the table: what the fake agent sends, what the
+    // owner does, and the badge both places must draw.
+    enum Step {
+        Send(&'static str),
+        Read,
+    }
+
     let root = t.root.clone();
     let agent = t.shared.agent_key.clone();
     t.app(|window, _| window.activate_window());
@@ -469,7 +476,7 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
                 for id in &others {
                     explorer.set_project_expanded(*id, false, cx);
                 }
-                explorer.scroll_by_rows(-(explorer.scroll_top_row() as isize), cx);
+                explorer.scroll_by_rows(-explorer.scroll_top_row().cast_signed(), cx);
             });
         });
     }
@@ -482,12 +489,6 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
     let counts = |t: &mut Trial| t.read(|ws, cx| ws.attention_counts(cx));
     let baseline = counts(t);
 
-    // One scenario per row of the table: what the fake agent sends, what the
-    // owner does, and the badge both places must draw.
-    enum Step {
-        Send(&'static str),
-        Read,
-    }
     let scenarios: [(&str, Step, &str); 8] = [
         ("needs-permission", Step::Send("7501;state=blocked:kind=permission"), "needs-permission"),
         ("needs-input", Step::Send("7501;state=blocked"), "needs-input"),
@@ -574,7 +575,7 @@ fn badges_and_counts(t: &mut Trial) -> anyhow::Result<()> {
     let finished = counts(t);
     let other_state = t.h.cx.read_entity(&other, |s, _| (s.status().status().label(), s.status().unread()));
     let delta = |a: scryne::attention::Counts, b: scryne::attention::Counts| {
-        (a.needs as i64 - b.needs as i64, a.finished as i64 - b.finished as i64)
+        (a.needs.cast_signed() - b.needs.cast_signed(), a.finished.cast_signed() - b.finished.cast_signed())
     };
     t.check(
         "reports.counts",

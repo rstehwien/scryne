@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn output_chunks_carry_the_offset_of_their_first_byte() {
         let mut writer = Writer::new();
-        let bytes: Vec<u8> = (0..CHUNK + 100).map(|i| i as u8).collect();
+        let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(CHUNK + 100).collect();
         writer.push_data(4, Some(1000), bytes.clone()).unwrap();
         writer.push_data(4, Some(1000 + bytes.len() as u64), b"tail".to_vec()).unwrap();
         let mut joined = Vec::new();

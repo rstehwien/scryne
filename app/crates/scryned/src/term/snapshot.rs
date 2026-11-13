@@ -93,7 +93,7 @@ impl CursorValue {
 impl Screen {
     fn of(grid: &Grid<Cell>) -> Self {
         let history = grid.history_size();
-        let lines = (-(history as i32)..grid.screen_lines() as i32)
+        let lines = (-super::line_count(history)..super::line_count(grid.screen_lines()))
             .map(|line| {
                 let row = &grid[Line(line)];
                 (0..grid.columns()).map(|col| CellValue::of(&row[Column(col)])).collect()

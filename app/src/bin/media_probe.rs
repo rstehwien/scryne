@@ -464,7 +464,10 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
         ("vp9-opus.mkv", "VIDEO", 320.0, 240.0, "media.mkv-vp9-opus"),
         ("pcm.wav", "AUDIO", 0.0, 0.0, "media.wav-pcm"),
     ];
-    for (file, tag, w, h, name) in fixtures.into_iter().filter(|f| !(mac && f.0.ends_with(".mkv"))) {
+    for (file, tag, w, h, name) in fixtures
+        .into_iter()
+        .filter(|f| !(mac && std::path::Path::new(f.0).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))))
+    {
         let path = media.join(file);
         let opened = p.open(&path, cx).await;
         let first = p.metadata(cx).await;
@@ -476,7 +479,7 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
             && first.b("controls")
             && !first.b("autoplay")
             && first.s("preload") == "metadata";
-        let shape = first.s("tag") == tag && first.f("w") == w && first.f("h") == h && fit;
+        let shape = first.s("tag") == tag && (first.f("w") - w).abs() < 0.5 && (first.f("h") - h).abs() < 0.5 && fit;
         let playing = p.play_past(0.4, cx).await;
         let duration = playing.f("d");
         let seeked = p.seek(duration / 2.0, cx).await;
@@ -777,7 +780,7 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     // Repeated open and close of the panel (20 times): no page, process or
     // descriptor accumulates. On Linux the closed page is parked and reused.
     let mut rows = Vec::new();
-    p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    p.ws(cx, |ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
     p.wait(3500, cx).await;
     let base = (webkit().len(), fds(&pid, &media).0, me("VmRSS"));
     let base_kinds = fd_kinds();
@@ -786,12 +789,13 @@ async fn run(mut p: Probe, project: PathBuf, cx: &mut AsyncWindowContext) {
     for round in 0..20 {
         let file = ["h264-aac.mp4", "vp9-opus.mkv", "pcm.wav", "media-page.html"][round % 4];
         p.open(&media.join(file), cx).await;
-        let state = if file.ends_with(".html") { State::default() } else { p.metadata(cx).await };
-        if round % 2 == 1 && !file.ends_with(".html") {
+        let page = std::path::Path::new(file).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+        let state = if page { State::default() } else { p.metadata(cx).await };
+        if round % 2 == 1 && !page {
             p.play_past(0.3, cx).await;
         }
         views.push(p.read(cx, |b, _| b.engine_view().map(|v| (v.downgrade(), v.entity_id()))).flatten());
-        p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+        p.ws(cx, |ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
         p.wait(1500, cx).await;
         let parked = scryne::panels::browser::parked_page();
         hidden_closed &= parked.as_ref().is_none_or(|(_, shown, _)| !shown);

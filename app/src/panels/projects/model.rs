@@ -701,7 +701,8 @@ mod tests {
         m.restore_expansion(saved);
         let added = m.set_places(&[dir("/w"), PlaceSpec { owner: 1, ..dir("/w") }, dir("/x")]);
         assert_eq!(m.expanded_dirs(added[0]), [PathBuf::from("/w"), PathBuf::from("/w/a")]);
-        assert!(m.expanded_dirs(added[1]).is_empty());
+        let found = m.expanded_dirs(added[1]);
+        assert!(found.is_empty(), "{found:?}");
         assert_eq!(m.expanded_dirs(added[2]), [PathBuf::from("/x")]);
         assert_eq!(m.listed_dirs().count(), 0);
 

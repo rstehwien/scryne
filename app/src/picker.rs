@@ -283,8 +283,8 @@ impl Picker {
     /// paths relative. Called by the workspace.
     pub fn open(
         &mut self,
-        panels: Vec<PanelInfo>,
-        detached: Vec<Entity<TerminalSession>>,
+        panels: &[PanelInfo],
+        detached: &[Entity<TerminalSession>],
         folders: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -704,14 +704,12 @@ fn kind_name(kind: Option<PanelKind>) -> &'static str {
 fn entry_row(entry: &PickerEntry, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let icon = match (&entry.target, entry.kind) {
-        (PickerTarget::OpenPath(_), _) => IconName::Plus,
-        (PickerTarget::Command(PickerCommand::NewProject), _) => IconName::Plus,
+        (PickerTarget::OpenPath(_) | PickerTarget::Command(PickerCommand::NewProject), _) => IconName::Plus,
         (PickerTarget::Command(PickerCommand::AddFolder), _) => IconName::FolderOpen,
-        (PickerTarget::Command(PickerCommand::ReloadSettings), _) => IconName::Settings,
         (PickerTarget::Command(PickerCommand::ResetLayout), _) => IconName::LayoutDashboard,
         (PickerTarget::Command(PickerCommand::MinimizeInbox), _) => IconName::Minus,
         (PickerTarget::Command(PickerCommand::Browser) | PickerTarget::OpenUrl(_), _) => IconName::Globe,
-        (PickerTarget::EditProfiles, _) => IconName::Settings,
+        (PickerTarget::Command(PickerCommand::ReloadSettings) | PickerTarget::EditProfiles, _) => IconName::Settings,
         (PickerTarget::StartIn(_) | PickerTarget::ChooseDirectory(_), _) => IconName::Folder,
         (_, Some(PanelKind::Terminal)) if entry.label.as_ref() == "agent" => IconName::Bot,
         (_, Some(PanelKind::Terminal)) => IconName::SquareTerminal,

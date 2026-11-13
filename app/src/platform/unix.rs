@@ -41,9 +41,9 @@ pub const LOGIN_FLAG: bool = true;
 pub fn pty_options(
     shell: tty::Shell,
     working_directory: Option<PathBuf>,
-    env: std::collections::HashMap<String, String>,
+    env: impl IntoIterator<Item = (String, String)>,
 ) -> tty::Options {
-    tty::Options { shell: Some(shell), working_directory, drain_on_exit: true, env }
+    tty::Options { shell: Some(shell), working_directory, drain_on_exit: true, env: env.into_iter().collect() }
 }
 
 /// The child's process id.

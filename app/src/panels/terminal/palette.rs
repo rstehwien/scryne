@@ -128,7 +128,7 @@ impl Palette {
     pub fn rgb_table(&self) -> [Rgb; 269] {
         let mut table = [Rgb { r: 0, g: 0, b: 0 }; 269];
         for (i, slot) in table.iter_mut().enumerate().take(256) {
-            *slot = hsla_to_rgb(self.indexed(i as u8));
+            *slot = hsla_to_rgb(self.indexed(u8::try_from(i).expect("the first 256 entries")));
         }
         table[NamedColor::Foreground as usize] = hsla_to_rgb(self.foreground);
         table[NamedColor::Background as usize] = hsla_to_rgb(self.background);
@@ -169,6 +169,6 @@ pub fn rgb_to_hsla(c: Rgb) -> Hsla {
 
 fn hsla_to_rgb(c: Hsla) -> Rgb {
     let c = c.to_rgb();
-    let u = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let u = |v: f32| crate::convert::to_u8((v.clamp(0.0, 1.0) * 255.0).round());
     Rgb { r: u(c.r), g: u(c.g), b: u(c.b) }
 }

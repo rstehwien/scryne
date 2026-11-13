@@ -582,16 +582,16 @@ impl Head {
         Ok(Self { t: t.to_owned(), id })
     }
 
-    fn error(&self, message: impl ToString) -> DecodeError {
-        DecodeError { t: Some(self.t.clone()), id: self.id, message: message.to_string() }
+    fn error(&self, message: String) -> DecodeError {
+        DecodeError { t: Some(self.t.clone()), id: self.id, message }
     }
 
     fn parse<T: DeserializeOwned>(&self, map: Map<String, Value>) -> Result<T, DecodeError> {
-        serde_json::from_value(Value::Object(map)).map_err(|error| self.error(error))
+        serde_json::from_value(Value::Object(map)).map_err(|error| self.error(error.to_string()))
     }
 
     fn id(&self) -> Result<RequestId, DecodeError> {
-        self.id.ok_or_else(|| self.error("no id"))
+        self.id.ok_or_else(|| self.error("no id".into()))
     }
 
     /// `ok`, `error` and `protocol-error`, which both sides send.

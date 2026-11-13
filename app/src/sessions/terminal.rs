@@ -221,7 +221,7 @@ pub struct ExitInfo {
 }
 
 #[cfg(unix)]
-fn signal_of(status: &std::process::ExitStatus) -> Option<i32> {
+fn signal_of(status: std::process::ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt as _;
     status.signal()
 }
@@ -552,7 +552,7 @@ impl TerminalSession {
                 SessionEvent::Watch => {
                     let hits = std::mem::take(&mut *self.shared.watch.lock().unwrap_or_else(|e| e.into_inner()));
                     for hit in hits {
-                        self.handle_hit(hit, cx);
+                        self.handle_hit(&hit, cx);
                     }
                 }
                 SessionEvent::Osc => {
@@ -568,14 +568,14 @@ impl TerminalSession {
         cx.notify();
     }
 
-    fn handle_hit(&mut self, hit: WatchHit, _cx: &mut Context<Self>) {
+    fn handle_hit(&mut self, hit: &WatchHit, _cx: &mut Context<Self>) {
         match hit {
             WatchHit::Match { rule, .. } => {
-                if let Some(rule_state) = self.spec.watch.get(rule).map(WatchRule::status) {
-                    self.status.pattern(rule, rule_state, Instant::now());
+                if let Some(rule_state) = self.spec.watch.get(*rule).map(WatchRule::status) {
+                    self.status.pattern(*rule, rule_state, Instant::now());
                 }
             }
-            WatchHit::Until { rule } => self.status.until(rule, Instant::now()),
+            WatchHit::Until { rule } => self.status.until(*rule, Instant::now()),
         }
     }
 
@@ -604,7 +604,7 @@ impl TerminalSession {
             // Sent as `SessionEvent::Bell` by the listener; kept for completeness.
             TermEvent::Bell => self.status.bell(Instant::now()),
             TermEvent::ChildExit(status) => {
-                let exit = ExitInfo { code: status.code(), signal: signal_of(&status) };
+                let exit = ExitInfo { code: status.code(), signal: signal_of(status) };
                 self.exit = Some(exit);
                 self.status.exited(exit.code, exit.signal, Instant::now());
             }
@@ -986,7 +986,7 @@ impl OnResize for WatchedPty {
 #[derive(Default)]
 pub struct Sessions {
     next_id: u64,
-    sessions: BTreeMap<u64, Entity<TerminalSession>>,
+    by_id: BTreeMap<u64, Entity<TerminalSession>>,
     /// The last value [`Self::next_focus`] gave out.
     focus_count: u64,
     /// The sessions of the layout being restored that resume with a
@@ -1120,7 +1120,7 @@ impl Sessions {
             }
         });
         Self::global(cx).update(cx, |s, cx| {
-            s.sessions.insert(id, session.clone());
+            s.by_id.insert(id, session.clone());
             cx.notify();
         });
         Ok(session)
@@ -1130,7 +1130,7 @@ impl Sessions {
     /// is gone). Fails if the id is taken.
     pub fn spawn_as(id: u64, spec: ShellSpec, cx: &mut App) -> anyhow::Result<Entity<TerminalSession>> {
         let sessions = Self::global(cx);
-        if sessions.read(cx).sessions.contains_key(&id) {
+        if sessions.read(cx).by_id.contains_key(&id) {
             anyhow::bail!("terminal session {id} already exists");
         }
         sessions.update(cx, |s, _| s.next_id = s.next_id.max(id));
@@ -1161,11 +1161,11 @@ impl Sessions {
     }
 
     pub fn get(&self, id: u64) -> Option<Entity<TerminalSession>> {
-        self.sessions.get(&id).cloned()
+        self.by_id.get(&id).cloned()
     }
 
     pub fn all(&self) -> Vec<Entity<TerminalSession>> {
-        self.sessions.values().cloned().collect()
+        self.by_id.values().cloned().collect()
     }
 
     /// Stop a session's process and forget it. Panels still holding the
@@ -1173,7 +1173,7 @@ impl Sessions {
     pub fn close(id: u64, cx: &mut App) {
         let removed = Self::global(cx).update(cx, |s, cx| {
             cx.notify();
-            s.sessions.remove(&id)
+            s.by_id.remove(&id)
         });
         if let Some(session) = removed {
             session.update(cx, |s, _| s.shutdown());
@@ -1414,10 +1414,7 @@ mod tests {
             index::{Column, Line, Point, Side},
             selection::{Selection, SelectionType},
         };
-        let mut out = String::new();
-        for n in 0..40 {
-            out.push_str(&format!("old {n}\r\n"));
-        }
+        let mut out: String = (0..40).map(|n| format!("old {n}\r\n")).collect::<Vec<_>>().concat();
         out.push_str("$ ls");
         let (mut term, mut parser) = term_with(20, 5, out.as_bytes());
         term.scroll_display(Scroll::Delta(10));

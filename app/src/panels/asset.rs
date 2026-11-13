@@ -186,7 +186,7 @@ impl AssetPanel {
             .path
             .extension()
             .map_or_else(|| "File".into(), |ext| format!("{} file", ext.to_string_lossy().to_uppercase()));
-        Some(format!("{kind} · {}", super::image::byte_size(size as usize)))
+        Some(format!("{kind} · {}", super::image::byte_size(usize::try_from(size).unwrap_or(usize::MAX))))
     }
 }
 

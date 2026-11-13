@@ -44,7 +44,7 @@ fn files(t: &mut Trial, names: &[&str]) -> anyhow::Result<Vec<PathBuf>> {
 fn new_group(t: &mut Trial, first: &Path) -> anyhow::Result<(String, NodeId)> {
     let (key, _) = t.open_file(first)?;
     let agent = t.shared.agent_key.clone();
-    t.with_ws(|ws, window, cx| ws.move_panel_to(&key, MoveTarget::SplitRightOf(agent.into()), window, cx));
+    t.with_ws(|ws, window, cx| ws.move_panel_to(&key, &MoveTarget::SplitRightOf(agent.into()), window, cx));
     t.settle(60);
     let group = t.panel(&key).context("the group's first tab")?.group;
     Ok((key, group))
@@ -316,7 +316,7 @@ fn x_and_end_session(t: &mut Trial) -> anyhow::Result<()> {
 
     let mut rest = group_keys(t, group);
     rest.push(agent);
-    t.with_ws(|ws, window, cx| ws.close_tabs(rest.into_iter().map(Into::into).collect(), window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&rest.into_iter().map(Into::into).collect::<Vec<_>>(), window, cx));
     t.app(|_, cx| Sessions::close(id, cx));
     t.settle(100);
     Ok(())
@@ -383,7 +383,7 @@ fn discard(t: &mut Trial, keys: &[String]) {
             t.app(|window, cx| doc.update(cx, |d, cx| d.reload_from_disk(window, cx).is_ok()));
         }
     }
-    t.with_ws(|ws, window, cx| ws.close_tabs(keys.iter().cloned().map(Into::into).collect(), window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&keys.iter().cloned().map(Into::into).collect::<Vec<_>>(), window, cx));
     t.settle(100);
 }
 
@@ -469,7 +469,7 @@ fn preview_session(t: &mut Trial) -> anyhow::Result<()> {
     let s = t.terminal_session(&key)?;
     t.wait_text(&s, Duration::from_secs(5), |x| x.trim_end().ends_with('$'));
     let id = t.sess_info(&s).0;
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![key.clone().into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[key.clone().into()], window, cx));
     t.settle(100);
     let tabless = t.panel(&key).is_none() && alive(t, &s);
     let row = t.h.cx.read_entity(&e, |e, _| e.session_row(id));
@@ -488,7 +488,7 @@ fn preview_session(t: &mut Trial) -> anyhow::Result<()> {
         Some(tabless && clicked && in_center && previewed && kept),
         json!({"tabless": tabless, "row_clicked": clicked, "in_center": in_center, "previewed": previewed, "kept_after_typing": kept}),
     );
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![key.clone().into()], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[key.clone().into()], window, cx));
     t.app(|_, cx| Sessions::close(id, cx));
     t.settle(100);
     Ok(())
@@ -639,7 +639,7 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
     // A second of A's terminals alone in a group of its own.
     let (alone_a, _) = project_shell(t, "alpha-alone", &dir_a, a)?;
     let target = MoveTarget::SplitRightOf(agent.clone().into());
-    t.with_ws(|ws, window, cx| ws.move_panel_to(&alone_a, target, window, cx));
+    t.with_ws(|ws, window, cx| ws.move_panel_to(&alone_a, &target, window, cx));
     t.settle(100);
 
     let current = |t: &mut Trial| t.read(|ws, _| ws.focus_state().current);
@@ -778,7 +778,7 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
             ids.push(t.sess_info(&s).0);
         }
     }
-    t.with_ws(|ws, window, cx| ws.close_tabs(terms.iter().cloned().map(Into::into).collect(), window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&terms.iter().cloned().map(Into::into).collect::<Vec<_>>(), window, cx));
     for id in ids {
         t.app(|_, cx| Sessions::close(id, cx));
     }

@@ -70,9 +70,8 @@ pub fn placement(profile: Option<&Profile>) -> DockPlacement {
         Some(Area::Center) => DockPlacement::Center,
         Some(Area::Left) => DockPlacement::Left,
         Some(Area::Right) => DockPlacement::Right,
-        Some(Area::Bottom) => DockPlacement::Bottom,
         None if profile.is_some_and(|profile| profile.kind() == ProfileKind::Agent) => DockPlacement::Center,
-        None => DockPlacement::Bottom,
+        Some(Area::Bottom) | None => DockPlacement::Bottom,
     }
 }
 

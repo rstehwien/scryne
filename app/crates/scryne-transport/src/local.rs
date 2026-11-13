@@ -149,6 +149,7 @@ impl Link {
     }
 
     fn wait_event(&mut self, deadline: Instant) -> Result<Event, LinkError> {
+        let mut buf = vec![0u8; 64 * 1024];
         loop {
             if let Some(event) = self.events.pop_front().or_else(|| self.client.poll_event()) {
                 return Ok(event);
@@ -164,7 +165,6 @@ impl Link {
                 .min(deadline - now)
                 .max(Duration::from_millis(1));
             self.stream.set_read_timeout(Some(wait))?;
-            let mut buf = [0u8; 64 * 1024];
             match self.stream.read(&mut buf) {
                 Ok(0) => self.client.closed(self.conn, self.now()),
                 Ok(n) => self.client.receive(self.conn, &buf[..n], self.now()),

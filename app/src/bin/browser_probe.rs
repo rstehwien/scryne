@@ -276,7 +276,7 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     // for the next one (Linux), or released.
     let view = p.read(cx, |b, _| b.engine_view().map(|v| v.downgrade())).flatten();
     let page_id = p.read(cx, |b, _| b.engine_view().map(|v| v.entity_id())).flatten();
-    p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    p.ws(cx, |ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
     p.wait(800, cx).await;
     let gone = p.browser(cx).is_none();
     let (released, parked) = closed_page(view.as_ref());
@@ -295,7 +295,7 @@ async fn run(mut p: Probe, base: String, closed: String, cx: &mut AsyncWindowCon
     let shown = p.shown_within(true, cx).await;
     let reused = p.read(cx, |b, _| b.engine_view().map(|v| v.entity_id())).flatten() == page_id;
     p.shot("11-reopened", cx).await;
-    p.ws(cx, |ws, window, cx| ws.close_tabs(vec![BROWSER_KEY.into()], window, cx));
+    p.ws(cx, |ws, window, cx| ws.close_tabs(&[BROWSER_KEY.into()], window, cx));
     p.wait(3500, cx).await;
     p.check(
         "close.reopen",

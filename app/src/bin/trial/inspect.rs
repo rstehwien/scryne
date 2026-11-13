@@ -68,8 +68,8 @@ fn viewport(t: &mut Trial, s: &Entity<TerminalSession>) -> String {
     t.h.cx.read_entity(s, |s, _| {
         let term = s.term().lock();
         let grid = term.grid();
-        let top = -(grid.display_offset() as i32);
-        let end = GridPoint::new(Line(top + term.screen_lines() as i32 - 1), grid.last_column());
+        let top = -scryne::convert::line(grid.display_offset());
+        let end = GridPoint::new(Line(top + scryne::convert::line(term.screen_lines()) - 1), grid.last_column());
         term.bounds_to_string(GridPoint::new(Line(top), Column(0)), end)
     })
 }

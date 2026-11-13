@@ -212,14 +212,14 @@ impl Connection {
         self.attachments.iter().find(|(_, attachment)| attachment.stream == Some(stream)).map(|(id, _)| *id)
     }
 
-    fn send(&mut self, message: ToDaemon) {
+    fn send(&mut self, message: &ToDaemon) {
         self.writer.push_control(message.frame().expect("control messages fit in a frame"));
     }
 
     fn send_request(&mut self, request: Request, internal: bool) -> RequestId {
         let id = self.next_id;
         self.next_id += 1;
-        self.send(ToDaemon::Request { id, request: request.clone() });
+        self.send(&ToDaemon::Request { id, request: request.clone() });
         self.pending.insert(id, Pending { request, internal });
         id
     }
@@ -464,7 +464,7 @@ impl Client {
                     Ok(Received::Message(message)) => self.on_message(conn, message, now),
                     Ok(Received::Unsupported { id, t }) => {
                         let error = ErrorBody::new(UNSUPPORTED, t);
-                        self.conn_mut(conn).send(ToDaemon::Reply { id, result: Err(error) });
+                        self.conn_mut(conn).send(&ToDaemon::Reply { id, result: Err(error) });
                         Ok(())
                     }
                     Ok(Received::Ignored { .. }) => Ok(()),
@@ -626,7 +626,7 @@ impl Client {
         if end <= attachment.held {
             return Ok(());
         }
-        let skip = attachment.held.saturating_sub(offset) as usize;
+        let skip = usize::try_from(attachment.held.saturating_sub(offset)).expect("the overlap is inside this chunk");
         attachment.held = end;
         self.events.push_back(Event::Output { conn, session_id, bytes: bytes[skip..].to_vec() });
         Ok(())
@@ -635,7 +635,7 @@ impl Client {
     fn protocol_error(&mut self, conn: ConnId, now: Duration, message: String) {
         self.lose(conn, now, message.clone());
         // After `lose`, so this is all that is left to write.
-        self.conn_mut(conn).send(ToDaemon::ProtocolError { message });
+        self.conn_mut(conn).send(&ToDaemon::ProtocolError { message });
     }
 
     fn fail_pending(&mut self, conn: ConnId, reason: &str) {

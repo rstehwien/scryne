@@ -291,7 +291,8 @@ impl InboxPanel {
             .map(|ids| ids.iter().filter_map(|id| id.as_u64()).collect())
             .unwrap_or_default();
         let minimized = info.get("minimized").and_then(|v| v.as_bool()).unwrap_or(false);
-        let max_height = info.get("max_height").and_then(|v| v.as_f64()).filter(|h| *h > 0.).map(|h| px(h as f32));
+        let max_height =
+            info.get("max_height").and_then(|v| v.as_f64()).filter(|h| *h > 0.).map(|h| px(crate::convert::to_f32(h)));
         Some(Self::with_view(View { collapsed, minimized, max_height }, window, cx))
     }
 
@@ -1008,7 +1009,7 @@ impl Panel for InboxPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Kit's X stays: closing the Inbox asks nothing.
         let title = div().id("tab-inbox").child(self.label(cx));
-        super::tab::chrome(self.key(), title, Default::default(), false, super::tab::no_items, cx)
+        super::tab::chrome(self.key(), title, super::tab::TabFlags::default(), false, super::tab::no_items, cx)
     }
 
     fn inner_padding(&self, _: &App) -> bool {

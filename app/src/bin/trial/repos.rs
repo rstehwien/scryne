@@ -52,7 +52,7 @@ fn drawn(t: &mut Trial, e: &Entity<ProjectsPanel>, path: &Path) -> Option<DrawnR
     t.h.cx.read_entity(e, |e, _| e.drawn_row(path))
 }
 
-fn show_drawn(d: &Option<DrawnRow>) -> serde_json::Value {
+fn show_drawn(d: Option<&DrawnRow>) -> serde_json::Value {
     match d {
         Some(d) => {
             json!({"branch": d.branch.as_ref().map(|(b, short)| json!({"text": b, "shortened": short})), "counts": d.counts,
@@ -72,7 +72,7 @@ fn reveal(t: &mut Trial, e: &Entity<ProjectsPanel>, path: &Path) {
 
 /// Use `settings` (JSON) as `settings.jsonc` and reload it; returns the
 /// file to go back to with [`restore_settings`].
-fn use_settings(t: &mut Trial, name: &str, settings: serde_json::Value) -> anyhow::Result<(PathBuf, bool)> {
+fn use_settings(t: &mut Trial, name: &str, settings: &serde_json::Value) -> anyhow::Result<(PathBuf, bool)> {
     let dir = t.out.join("repos");
     std::fs::create_dir_all(&dir)?;
     let file = dir.join(name);
@@ -140,7 +140,7 @@ pub fn git(repo: &Path, args: &[&str]) -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
-fn show(s: &Option<RepoSummary>) -> serde_json::Value {
+fn show(s: Option<&RepoSummary>) -> serde_json::Value {
     match s {
         Some(s) => json!({
             "branch": s.branch, "upstream": s.upstream, "ahead": s.ahead.map(|a| json!({"commits": a.commits, "local": a.local})),
@@ -157,7 +157,7 @@ pub fn repos(t: &mut Trial) -> anyhow::Result<()> {
     let path = |rel: &str| root.join(rel);
     let (repo1, clean, deep, clone) =
         (path(fixture::GIT_REPO), path(fixture::CLEAN_REPO), path(fixture::DEEP_REPO), path(fixture::CLONE_REPO));
-    found(t, &e, &root, [&repo1, &clean, &deep, &clone])?;
+    found(t, &e, &root, [&repo1, &clean, &deep, &clone]);
     rows(t, &e, &root, &repo1, &clean, &deep)?;
     stage_and_commit(t, &e, &repo1);
     ahead(t, &e, &clone);
@@ -209,8 +209,8 @@ fn rows(
                 && dt.as_ref().is_some_and(|d| d.dot == deep_color && d.counts.is_empty() && d.branch.is_none())
                 && dc == Some(DrawnRow::default()),
         ),
-        json!({"collapsed": collapsed, "repo-001": show_drawn(&d1), "words": b1.words, "work": show_drawn(&dt),
-               "deep_dot": format!("{deep_dot:?}"), "sandbox": show_drawn(&dc)}),
+        json!({"collapsed": collapsed, "repo-001": show_drawn(d1.as_ref()), "words": b1.words, "work": show_drawn(dt.as_ref()),
+               "deep_dot": format!("{deep_dot:?}"), "sandbox": show_drawn(dc.as_ref())}),
         shot,
     );
     Ok(())
@@ -251,7 +251,7 @@ fn conflict(t: &mut Trial, e: &Entity<ProjectsPanel>, repo: &Path) {
                 && restored
                 && restored_in.is_some(),
         ),
-        json!({"made": made, "shown_ms": ms_opt(shown_in), "row": show_drawn(&d), "restored": restored,
+        json!({"made": made, "shown_ms": ms_opt(shown_in), "row": show_drawn(d.as_ref()), "restored": restored,
                "restored_ms": ms_opt(restored_in)}),
         shot,
     );
@@ -260,7 +260,7 @@ fn conflict(t: &mut Trial, e: &Entity<ProjectsPanel>, repo: &Path) {
 /// Spec R1.4: a search that runs out of budget puts a line under its
 /// folder's row naming the direct child that took the most directories.
 fn budget(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path) -> anyhow::Result<()> {
-    let (previous, reloaded) = use_settings(t, "budget.jsonc", json!({"discovery": {"dir_budget": 50}}))?;
+    let (previous, reloaded) = use_settings(t, "budget.jsonc", &json!({"discovery": {"dir_budget": 50}}))?;
     let swept = sweep(t, e);
     let notice = t.h.cx.read_entity(e, |e, _| e.budget_notice(root));
     let child = notice.as_ref().and_then(|text| text.split_once("/ is too big")).map(|(child, _)| child.to_string());
@@ -405,7 +405,7 @@ fn nested(t: &mut Trial, e: &Entity<ProjectsPanel>, parent: &Path) -> anyhow::Re
                 && git_dirs_after == git_dirs_before
                 && untracked,
         ),
-        json!({"tracked_ms": ms_opt(tracked_in), "drawn": show_drawn(&drawn), "git_dirs_before": git_dirs_before,
+        json!({"tracked_ms": ms_opt(tracked_in), "drawn": show_drawn(drawn.as_ref()), "git_dirs_before": git_dirs_before,
                "git_dirs_after": git_dirs_after, "untracked_after_removal": untracked}),
     );
     Ok(())
@@ -413,7 +413,7 @@ fn nested(t: &mut Trial, e: &Entity<ProjectsPanel>, parent: &Path) -> anyhow::Re
 
 /// Every fixture repository is tracked with nothing expanded, the bare
 /// one is not, and each reads as the fixture made it.
-fn found(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, repos: [&PathBuf; 4]) -> anyhow::Result<()> {
+fn found(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, repos: [&PathBuf; 4]) {
     let [repo1, _, deep, _] = repos;
     let e2 = e.clone();
     t.wait_until(Duration::from_secs(10), move |t| !t.h.cx.read_entity(&e2, |e, _| e.is_git_busy()));
@@ -433,9 +433,8 @@ fn found(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, repos: [&PathBuf
         "With nothing expanded, every fixture repository is tracked (not the bare one): repo-001 reads main ~2 ?1, sandbox nothing, the deep repository ?1, the clone even with origin/main",
         Some(ok),
         json!({"tracked": tracked.iter().map(rel).collect::<Vec<_>>(), "expanded": expanded,
-               "repo-001": show(&s1), "sandbox": show(&sc), "deep": show(&sd), "clone": show(&sk)}),
+               "repo-001": show(s1.as_ref()), "sandbox": show(sc.as_ref()), "deep": show(sd.as_ref()), "clone": show(sk.as_ref())}),
     );
-    Ok(())
 }
 
 /// Acceptance 3: `git add` shows within 5 s; a commit in a repository
@@ -463,7 +462,7 @@ fn stage_and_commit(t: &mut Trial, e: &Entity<ProjectsPanel>, repo: &Path) {
                 && after_commit.as_ref().is_some_and(|s| s.ahead.is_none()),
         ),
         json!({"add_ms": ms_opt(staged_in), "commit_ms": ms_opt(committed_in), "reset_ms": ms_opt(restored_in),
-               "after_add": show(&after_add), "after_commit": show(&after_commit)}),
+               "after_add": show(after_add.as_ref()), "after_commit": show(after_commit.as_ref())}),
     );
 }
 
@@ -485,7 +484,7 @@ fn ahead(t: &mut Trial, e: &Entity<ProjectsPanel>, clone: &Path) {
         "A commit in the clone, which only the search found, reads ↑1 with the info dot within 5 s; with its upstream unset, ↑1 local",
         Some(committed && unset && ahead_in.is_some() && local_in.is_some()),
         json!({"commit_ms": ms_opt(ahead_in), "unset_ms": ms_opt(local_in),
-               "after_commit": show(&after_commit), "after_unset": show(&after_unset)}),
+               "after_commit": show(after_commit.as_ref()), "after_unset": show(after_unset.as_ref())}),
     );
 }
 
@@ -515,7 +514,7 @@ fn shell_edit(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path
                 && watched_after == watched_before
                 && watched_after == dirs + git_dirs,
         ),
-        json!({"sweep_ms": ms_opt(swept), "deep": show(&after), "found_new_repo": found_later,
+        json!({"sweep_ms": ms_opt(swept), "deep": show(after.as_ref()), "found_new_repo": found_later,
                "watched_before": watched_before, "watched_after": watched_after, "listed_dirs": dirs, "git_dirs": git_dirs}),
     );
     std::fs::remove_dir_all(&later)?;
@@ -528,7 +527,7 @@ fn exclude(t: &mut Trial, e: &Entity<ProjectsPanel>, root: &Path, deep: &Path, c
     // work/ holds the deep repository; sandbox is a repository the root's
     // listing shows directly.
     let excluded = [root.join("work"), clean.to_path_buf()];
-    let (previous, reloaded) = use_settings(t, "settings.jsonc", json!({"discovery": {"exclude": excluded}}))?;
+    let (previous, reloaded) = use_settings(t, "settings.jsonc", &json!({"discovery": {"exclude": excluded}}))?;
     let tracked_before_sweep = t.h.cx.read_entity(e, |e, _| e.tracked_repos().contains(&deep.to_path_buf()));
     let swept = sweep(t, e);
     let off = |t: &mut Trial, repo: &Path| {

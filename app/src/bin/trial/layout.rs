@@ -42,7 +42,7 @@ pub fn baseline(t: &mut Trial) -> anyhow::Result<()> {
     let path = t.root.join("docs/decisions.md");
     t.focus_key(&t.shared.agent_key.clone());
     let (key, panel) = t.open_file(&path)?;
-    t.shared.doc_key = key.clone();
+    t.shared.doc_key.clone_from(&key);
     t.shared.doc_path = path.canonicalize()?;
     t.app(|window, cx| panel.update(cx, |p, cx| p.set_mode(FileMode::Source, window, cx)));
     t.focus_key(&key);
@@ -51,7 +51,7 @@ pub fn baseline(t: &mut Trial) -> anyhow::Result<()> {
     t.type_text(MARK_DOC)?;
     t.settle(150);
     let (text, dirty, cursor) = doc_state(t)?;
-    t.shared.doc_text = text.clone();
+    t.shared.doc_text.clone_from(&text);
     t.shared.doc_cursor = cursor;
     let shot = t.shot("layout-baseline");
     t.check_shot(
@@ -123,7 +123,7 @@ fn life(
     expect_same_entities: bool,
     shot: Option<&str>,
     act: impl FnOnce(&mut Trial) -> anyhow::Result<Value>,
-) -> anyhow::Result<()> {
+) {
     let before = t.entity_ids();
     let acted = act(t);
     t.settle(250);
@@ -149,12 +149,11 @@ fn life(
         format!("{name}: same session ids+pids, terminal output, dirty doc + cursor intact")
     };
     t.check_shot(&format!("life.{id}"), AREA, &desc, Some(pass), ev, screenshot);
-    Ok(())
 }
 
-fn moved(t: &mut Trial, key: &str, target: MoveTarget) -> Value {
+fn moved(t: &mut Trial, key: &str, target: &MoveTarget) -> Value {
     let from = t.panel(key).map(|p| (p.group.as_u64(), scryne::workspace::area_name(p.placement)));
-    let ok = t.with_ws(|ws, window, cx| ws.move_panel_to(key, target.clone(), window, cx));
+    let ok = t.with_ws(|ws, window, cx| ws.move_panel_to(key, &target.clone(), window, cx));
     let to = t.panel(key).map(|p| (p.group.as_u64(), scryne::workspace::area_name(p.placement)));
     json!({"ok": ok, "from": from, "to": to, "target": format!("{target:?}")})
 }
@@ -171,16 +170,16 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
         "Move the agent terminal tab into another tab group (Utilities' first group)",
         true,
         None,
-        |t| Ok(moved(t, &agent, MoveTarget::Region(DockPlacement::Bottom))),
-    )?;
+        |t| Ok(moved(t, &agent, &MoveTarget::Region(DockPlacement::Bottom))),
+    );
     life(
         t,
         "split",
         "Split: move the agent terminal into a new group right of the document",
         true,
         Some("life-split"),
-        |t| Ok(moved(t, &agent, MoveTarget::SplitRightOf(doc.clone().into()))),
-    )?;
+        |t| Ok(moved(t, &agent, &MoveTarget::SplitRightOf(doc.clone().into()))),
+    );
     let after_split = t.panel(&agent).map(|p| eid(&p.entity));
     t.check(
         "life.terminal-entity",
@@ -212,13 +211,13 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
                 "after_restore": after.map(|n| n.as_u64()), "zoom_screenshot": shot,
             }))
         },
-    )?;
+    );
     life(t, "into-area", "Move the dirty document into the collapsed Utilities area (bottom dock)", true, None, |t| {
         t.set_dock(DockPlacement::Bottom, false);
-        let mut v = moved(t, &doc, MoveTarget::Region(DockPlacement::Bottom));
+        let mut v = moved(t, &doc, &MoveTarget::Region(DockPlacement::Bottom));
         v["utilities_open_after_move"] = json!(t.dock_open(DockPlacement::Bottom));
         Ok(v)
-    })?;
+    });
     let place = t.panel(&doc).map(|p| p.placement);
     t.check(
         "area.cross-layout-move",
@@ -230,12 +229,12 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
     life(t, "area-close", "Collapse Utilities", true, None, |t| {
         t.set_dock(DockPlacement::Bottom, false);
         Ok(json!({"ok": !t.dock_open(DockPlacement::Bottom)}))
-    })?;
+    });
     life(t, "area-open", "Reveal Utilities", true, Some("life-area-open"), |t| {
         t.set_dock(DockPlacement::Bottom, true);
         t.focus_key(&doc);
         Ok(json!({"ok": t.dock_open(DockPlacement::Bottom)}))
-    })?;
+    });
     let (_, _, cursor) = doc_state(t)?;
     t.check(
         "doc.viewstate",
@@ -247,7 +246,7 @@ pub fn lifecycle(t: &mut Trial) -> anyhow::Result<()> {
     life(t, "area-close-again", "Collapse Utilities again", true, None, |t| {
         t.set_dock(DockPlacement::Bottom, false);
         Ok(json!({"ok": !t.dock_open(DockPlacement::Bottom)}))
-    })?;
+    });
 
     Ok(())
 }
@@ -388,7 +387,7 @@ pub fn rebuild(t: &mut Trial) -> anyhow::Result<()> {
             load_err = Some(format!("{e:#}"));
         }
         Ok(json!({"ok": r.is_ok()}))
-    })?;
+    });
     let ids_after = t.entity_ids();
     let recreated: Vec<_> =
         before.iter().filter(|(k, v)| ids_after.get(*k).is_some_and(|a| a != *v)).map(|(k, _)| k.clone()).collect();

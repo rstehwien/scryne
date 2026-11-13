@@ -105,8 +105,8 @@ fn view(s: &Entity<TerminalSession>, cx: &mut AsyncWindowContext) -> (usize, usi
 fn viewport(s: &Entity<TerminalSession>, cx: &mut AsyncWindowContext) -> String {
     cx.update(|_, cx| {
         let term = s.read(cx).term().lock();
-        let top = -(term.grid().display_offset() as i32);
-        let end = GridPoint::new(Line(top + term.screen_lines() as i32 - 1), term.grid().last_column());
+        let top = -scryne::convert::line(term.grid().display_offset());
+        let end = GridPoint::new(Line(top + scryne::convert::line(term.screen_lines()) - 1), term.grid().last_column());
         term.bounds_to_string(GridPoint::new(Line(top), Column(0)), end)
     })
     .unwrap_or_default()

@@ -174,7 +174,7 @@ pub fn new_session(t: &mut Trial) -> anyhow::Result<()> {
     std::fs::write(&notes, "# Notes\n")?;
     let (notes_key, notes_panel) = t.open_file(&notes)?;
     let split = t.with_ws(|ws, window, cx| {
-        ws.move_panel_to(&notes_key, MoveTarget::SplitRightOf(alpha_key.clone().into()), window, cx)
+        ws.move_panel_to(&notes_key, &MoveTarget::SplitRightOf(alpha_key.clone().into()), window, cx)
     });
     t.focus_key(&notes_key);
     t.settle(200);

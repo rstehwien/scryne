@@ -167,10 +167,9 @@ impl LineWatcher {
                     _ => EscState::Ground,
                 },
                 EscState::EscIntermediate => match b {
-                    0x30..=0x7e => EscState::Ground,
                     0x1b => EscState::Esc,
-                    // CAN and SUB abort a sequence.
-                    0x18 | 0x1a => EscState::Ground,
+                    // A final byte ends the sequence; CAN and SUB abort it.
+                    0x30..=0x7e | 0x18 | 0x1a => EscState::Ground,
                     _ => EscState::EscIntermediate,
                 },
                 EscState::Csi => match b {

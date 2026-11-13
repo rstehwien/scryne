@@ -30,6 +30,22 @@ similar_names = "allow"
 # Its replacements are fully qualified paths (`std::string::ToString::to_string`)
 # that read worse than the closure, and some name private modules.
 redundant_closure_for_method_calls = "allow"
+# GPUI's Action derive emits an unsafe registration block, so every action that
+# also derives Deserialize trips this.
+unsafe_derive_deserialize = "allow"
+# GPUI's cx.listener takes methods, so handlers keep &mut self whether or not
+# they use it.
+unused_self = "allow"
+# GPUI keeps a task or subscription alive in a `_`-prefixed field that is only
+# ever assigned.
+used_underscore_binding = "allow"
+# View and parser state holds independent flags; an enum per flag adds nothing.
+struct_excessive_bools = "allow"
+# Wants 0xef4444 written 0x00ef_4444; RGB colours read best as six digits.
+unreadable_literal = "allow"
+# Trial and dev code name the harness, window and panel `t`, `h`, `w` and `e`
+# throughout.
+many_single_char_names = "allow"
 
 [lints]
 workspace = true

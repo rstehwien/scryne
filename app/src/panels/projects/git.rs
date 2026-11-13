@@ -1011,7 +1011,8 @@ mod tests {
             RepoSummary { ahead: Some(Ahead { commits: 1, local: true }), unstaged: 2, ..RepoSummary::default() };
         assert_eq!(shown(&local), ["↑1 local", "~2"]);
         assert_eq!(local.counts_words(), "2 unstaged, 1 on no remote");
-        assert!(RepoSummary::default().counts().is_empty());
+        let found = RepoSummary::default().counts();
+        assert!(found.is_empty(), "{found:?}");
         assert_eq!(RepoSummary::default().counts_words(), "");
     }
 
@@ -1024,7 +1025,8 @@ mod tests {
         assert_eq!(modified.dots(), [Dot::File(Status::Modified), Dot::Operation]);
         let ahead = RepoSummary { ahead: Some(Ahead { commits: 1, local: false }), ..RepoSummary::default() };
         assert_eq!(ahead.dots(), [Dot::Ahead]);
-        assert!(RepoSummary::default().dots().is_empty());
+        let found = RepoSummary::default().dots();
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
@@ -1051,16 +1053,20 @@ mod tests {
         // changed one, a clean one left out.
         assert_eq!(dots("/p/a", true), [(PathBuf::from("/p/a"), vec![Dot::File(Status::Modified)])]);
         assert_eq!(dots("/p/b", true), [(PathBuf::from("/p/b/x"), vec![Dot::File(Status::Added), Dot::Operation])]);
-        assert!(dots("/p/b/y", true).is_empty());
+        let found = dots("/p/b/y", true);
+        assert!(found.is_empty(), "{found:?}");
         // A folder or a file inside a repository: its own status.
         assert_eq!(dots("/p/a/src", true), [(PathBuf::from("/p/a"), vec![Dot::File(Status::Modified)])]);
         assert_eq!(dots("/p/a/src/main.rs", false), [(PathBuf::from("/p/a"), vec![Dot::File(Status::Modified)])]);
-        assert!(dots("/p/a/docs", true).is_empty());
-        assert!(dots("/p/c/README.md", false).is_empty());
+        let found = dots("/p/a/docs", true);
+        assert!(found.is_empty(), "{found:?}");
+        let found = dots("/p/c/README.md", false);
+        assert!(found.is_empty(), "{found:?}");
         // Inside a repository in an operation, the operation counts.
         assert_eq!(dots("/p/b/x/src", true), [(PathBuf::from("/p/b/x"), vec![Dot::Operation])]);
         // Nothing read there.
-        assert!(dots("/q", true).is_empty());
+        let found = dots("/q", true);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
@@ -1145,9 +1151,11 @@ mod tests {
         let both = BTreeSet::from([repo.clone(), wt.clone()]);
         assert_eq!(git.sync(&both, &both), [repo.clone(), wt.clone()]);
         assert_eq!(git.git_dirs().count(), 2);
-        assert!(git.sync(&both, &none).is_empty());
+        let found = git.sync(&both, &none);
+        assert!(found.is_empty(), "{found:?}");
         // One place goes: the other repository keeps its Git directory.
-        assert!(git.sync(&BTreeSet::from([repo.clone()]), &none).is_empty());
+        let found = git.sync(&BTreeSet::from([repo.clone()]), &none);
+        assert!(found.is_empty(), "{found:?}");
         assert_eq!(git.git_dirs().cloned().collect::<Vec<_>>(), [repo.join(".git")]);
         assert_eq!(git.repo_for_change(&repo.join("app/src/main.rs")), Some(repo.clone()));
         assert_eq!(git.repo_containing(&repo.join("app")), Some(repo.as_path()));
@@ -1171,7 +1179,8 @@ mod tests {
         polled.sort();
         assert_eq!(polled, [repo.clone(), wt.clone()]);
         // Listed, the found repository is watched as well.
-        assert!(git.sync(&found, &BTreeSet::new()).is_empty());
+        let missing = git.sync(&found, &BTreeSet::new());
+        assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(git.git_dirs().count(), 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1188,7 +1197,8 @@ mod tests {
             q.request(repo.into());
         }
         assert_eq!(started(&mut q, now), [Path::new("/a"), Path::new("/b")]);
-        assert!(started(&mut q, now).is_empty());
+        let found = started(&mut q, now);
+        assert!(found.is_empty(), "{found:?}");
         // Asked for while it runs, twice: it runs once more, after.
         q.request("/a".into());
         q.request("/a".into());
@@ -1198,7 +1208,8 @@ mod tests {
         assert_eq!(started(&mut q, now), [Path::new("/a")]);
         q.finish(Path::new("/c"), now);
         q.finish(Path::new("/a"), now);
-        assert!(started(&mut q, now).is_empty());
+        let found = started(&mut q, now);
+        assert!(found.is_empty(), "{found:?}");
         assert!(q.is_idle());
         assert!(StatusQueue::default().limit <= 8);
     }
@@ -1214,7 +1225,8 @@ mod tests {
             |n: u64| ["/r/a", "/r/b", "/r/c", "/r/untracked"].map(|repo| (PathBuf::from(repo), stamp(n))).to_vec();
         // A first stamp may follow a change the first status missed.
         assert_eq!(git.take_stamps(all(1)), [PathBuf::from("/r/a"), PathBuf::from("/r/b"), PathBuf::from("/r/c")]);
-        assert!(git.take_stamps(all(1)).is_empty());
+        let found = git.take_stamps(all(1));
+        assert!(found.is_empty(), "{found:?}");
         let mut changed = all(1);
         changed[0].1 = stamp(2);
         changed[2].1 = stamp(2);

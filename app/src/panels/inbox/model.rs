@@ -148,6 +148,7 @@ impl Tree {
     /// keep their places with their new contents; a new row goes to the end
     /// of its group in its project, a new header after the others; rows and
     /// headers that left go.
+    #[must_use]
     pub fn kept(&self, mut computed: Tree) -> Tree {
         let mut headers = Vec::new();
         for shown in &self.headers {
@@ -378,7 +379,8 @@ mod tests {
             entry(6, 20, Status::Exited, 0),
         ]);
         assert_eq!(sessions(&tree), vec![vec![1, 2]], "a project with no rows has no header");
-        assert!(Tree::build([]).headers.is_empty());
+        let found = Tree::build([]).headers;
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
@@ -533,6 +535,7 @@ mod tests {
         let kept = shown.kept(Tree::build([entry(2, 20, Status::Done, 0)]));
         assert_eq!(projects(&kept), vec![20]);
         assert!(!kept.shows_headers());
-        assert!(shown.kept(Tree::default()).headers.is_empty());
+        let found = shown.kept(Tree::default()).headers;
+        assert!(found.is_empty(), "{found:?}");
     }
 }

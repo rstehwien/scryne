@@ -195,7 +195,7 @@ fn viewers_neither_type_nor_resize_and_the_controller_resizes() {
     let id = info.session_id;
     let mut viewer = Raw::connect(&daemon.socket);
     let attached = viewer.request(1, Request::SessionAttach { session_id: id, mode: AttachMode::View }).unwrap();
-    let view_stream = attached["stream"].as_u64().unwrap() as u32;
+    let view_stream = u32::try_from(attached["stream"].as_u64().unwrap()).unwrap();
     viewer.write(&envelope::encode_data(view_stream, b"viewer\r").unwrap());
     let bigger = Size { cols: 100, rows: 30 };
     let refused = viewer.request(2, Request::SessionResize { session_id: id, size: bigger }).unwrap_err();

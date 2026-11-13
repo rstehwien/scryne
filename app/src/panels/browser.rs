@@ -187,9 +187,7 @@ impl BrowserPanel {
     pub fn restore(info: &serde_json::Value, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let path = |key: &str| info.get(key).and_then(|path| path.as_str()).map(PathBuf::from);
         let owner = info.get("owner").and_then(serde_json::Value::as_u64);
-        let (file, root) = if let (Some(file), Some(root)) = (path("file"), path("root")) {
-            (file, root)
-        } else {
+        let (Some(file), Some(root)) = (path("file"), path("root")) else {
             let url = info.get("url").and_then(|url| url.as_str()).and_then(|url| policy::normalize_url(url).ok());
             return Self::new(url, owner, window, cx);
         };
@@ -295,17 +293,17 @@ impl BrowserPanel {
 
     /// Open `url` (an http or https address, or a local page's) for
     /// `owner`, replacing the page (R3.1).
-    pub fn navigate(&mut self, url: String, owner: Option<ProjectId>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn navigate(&mut self, url: &str, owner: Option<ProjectId>, window: &mut Window, cx: &mut Context<Self>) {
         self.owner = owner;
         self.unserved = None;
-        self.url = Some(url.clone());
+        self.url = Some(url.to_string());
         self.state = LoadState::Loading;
         self.failed_url = None;
         self.title = None;
         self.notice = None;
-        self.address.update(cx, |input, cx| input.set_value(shown_address(&url), window, cx));
+        self.address.update(cx, |input, cx| input.set_value(shown_address(url), window, cx));
         match self.engine.as_mut() {
-            Some(engine) => engine.load(&url),
+            Some(engine) => engine.load(url),
             // A failed engine gets another try; else it is built when drawn.
             None => self.engine_error = None,
         }
@@ -464,9 +462,9 @@ impl BrowserPanel {
     /// focus the page, or the address bar while there is none.
     fn focus_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.url.is_some() {
-            self.page_focus.focus(window, cx)
+            self.page_focus.focus(window, cx);
         } else {
-            self.address.read(cx).focus_handle(cx).focus(window, cx)
+            self.address.read(cx).focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -552,18 +550,18 @@ impl BrowserPanel {
                 self.failed_url = None;
                 self.loads += 1;
                 self.state = LoadState::Loading;
-                self.show_url(url, window, cx);
+                self.show_url(&url, window, cx);
             }
             PageEvent::Finished(url) => {
                 if self.state == LoadState::Loading {
                     self.state = LoadState::Loaded;
                 }
-                self.show_url(url, window, cx);
+                self.show_url(&url, window, cx);
             }
             PageEvent::Failed { url, message } => {
                 self.failed_url = Some(url.clone());
                 self.state = LoadState::Failed(message);
-                self.show_url(url, window, cx);
+                self.show_url(&url, window, cx);
             }
             // A player page's media error (R4.2), never shown as playing.
             PageEvent::Title(title) if self.media().is_some() && player::error_message(&title).is_some() => {
@@ -604,13 +602,13 @@ impl BrowserPanel {
 
     /// The page is at `url` now: the address bar follows unless the owner
     /// is typing in it.
-    fn show_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        if url.is_empty() || self.url.as_deref() == Some(url.as_str()) {
+    fn show_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if url.is_empty() || self.url.as_deref() == Some(url) {
             return;
         }
-        self.url = Some(url.clone());
+        self.url = Some(url.to_string());
         if !self.address.read(cx).focus_handle(cx).is_focused(window) {
-            self.address.update(cx, |input, cx| input.set_value(shown_address(&url), window, cx));
+            self.address.update(cx, |input, cx| input.set_value(shown_address(url), window, cx));
         }
         self.sync_document(cx);
         tab::flags_changed(cx);

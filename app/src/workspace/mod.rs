@@ -615,7 +615,7 @@ impl Workspace {
             before_inbox: None,
             message: None,
             inbox_watch: None,
-            inbox_slot: Default::default(),
+            inbox_slot: crate::panels::inbox::size::Slot::default(),
             _subscriptions: subscriptions,
         };
 
@@ -1047,7 +1047,7 @@ impl Workspace {
         }
         let panel = self.file_panel(path, Intent::Open, window, cx);
         let target = self.center_target_group(window, cx);
-        self.place(panel.clone(), DockPlacement::Center, target, window, cx);
+        self.place(&panel.clone(), DockPlacement::Center, target, window, cx);
         Some(panel)
     }
 
@@ -1060,7 +1060,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PanelEntity> {
-        self.open_diff_in(path.as_ref(), None, window, cx)
+        Some(self.open_diff_in(path.as_ref(), None, window, cx))
     }
 
     /// [`Self::open_diff`], a new panel joining `group` when given.
@@ -1070,7 +1070,7 @@ impl Workspace {
         group: Option<(DockPlacement, NodeId)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<PanelEntity> {
+    ) -> PanelEntity {
         let path = self.absolute(path, cx);
         let open = self.panels(cx).into_iter().find(|info| info.entity.file_path(cx).as_ref() == Some(&path));
         let panel = if let Some(info) = open {
@@ -1082,13 +1082,13 @@ impl Workspace {
                 Some((placement, group)) => (placement, Some(group)),
                 None => (DockPlacement::Center, self.center_target_group(window, cx)),
             };
-            self.place(panel.clone(), placement, target, window, cx);
+            self.place(&panel.clone(), placement, target, window, cx);
             panel
         };
         if let PanelEntity::File(file) = &panel {
             file.update(cx, |file, cx| file.set_mode(FileMode::Diff, window, cx));
         }
-        Some(panel)
+        panel
     }
 
     /// Next or Previous file (spec 007 R4.3, spec 008 R1.4): `to` in Diff
@@ -1131,7 +1131,7 @@ impl Workspace {
     /// focus it.
     fn place(
         &mut self,
-        panel: PanelEntity,
+        panel: &PanelEntity,
         placement: DockPlacement,
         group: Option<NodeId>,
         window: &mut Window,
@@ -1151,7 +1151,7 @@ impl Workspace {
             }
             area.select_panel(panel_id, window, cx);
         });
-        self.reveal_placed(&panel, placement, window, cx);
+        self.reveal_placed(panel, placement, window, cx);
     }
 
     /// After a panel joined `placement`: let that dock collapse, open it and
@@ -1182,7 +1182,7 @@ impl Workspace {
     ) -> anyhow::Result<Entity<TerminalPanel>> {
         let session = Sessions::spawn(spec, cx)?;
         let panel = TerminalPanel::new(session, window, cx);
-        self.place(PanelEntity::Terminal(panel.clone()), placement, None, window, cx);
+        self.place(&PanelEntity::Terminal(panel.clone()), placement, None, window, cx);
         Ok(panel)
     }
 
@@ -1209,7 +1209,7 @@ impl Workspace {
             return true;
         }
         let panel = TerminalPanel::new(session, window, cx);
-        self.place(PanelEntity::Terminal(panel), DockPlacement::Bottom, None, window, cx);
+        self.place(&PanelEntity::Terminal(panel), DockPlacement::Bottom, None, window, cx);
         true
     }
 
@@ -1232,7 +1232,7 @@ impl Workspace {
     pub fn move_panel_to(
         &mut self,
         key: &str,
-        target: MoveTarget,
+        target: &MoveTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -1243,7 +1243,7 @@ impl Workspace {
             MoveTarget::Region(placement) => {
                 let area = self.dock_area.read(cx);
                 let Some(tree) = area.layout(*placement) else {
-                    return self.move_into_new_dock(info, *placement, window, cx);
+                    return self.move_into_new_dock(&info, *placement, window, cx);
                 };
                 let insert = match first_tab_group(tree.root()) {
                     Some(node) => InsertTarget::Tabs { node, ix: None, activate: true },
@@ -1273,7 +1273,7 @@ impl Workspace {
         cx.notify();
         let moved = self.panel(key, cx);
         match target {
-            MoveTarget::Region(placement) => moved.is_some_and(|m| m.placement == placement),
+            MoveTarget::Region(placement) => moved.is_some_and(|m| m.placement == *placement),
             _ => moved.is_some_and(|m| m.group != info.group && m.placement == placement),
         }
     }
@@ -1283,7 +1283,7 @@ impl Workspace {
     /// entity (and whatever it borrows) is the same afterwards.
     fn move_into_new_dock(
         &mut self,
-        info: PanelInfo,
+        info: &PanelInfo,
         placement: DockPlacement,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1301,7 +1301,7 @@ impl Workspace {
             }
             area.add_panel_view(handle, placement, Some(px(280.)), window, cx);
         });
-        self.place(info.entity, placement, None, window, cx);
+        self.place(&info.entity, placement, None, window, cx);
         self.panel(&info.key, cx).is_some_and(|m| m.placement == placement)
     }
 
@@ -1468,7 +1468,7 @@ impl Workspace {
         let panels = self.panels(cx);
         let detached = self.detached_sessions(cx);
         let folders = self.folders(cx);
-        self.picker.update(cx, |picker, cx| picker.open(panels, detached, folders, window, cx));
+        self.picker.update(cx, |picker, cx| picker.open(&panels, &detached, folders, window, cx));
     }
 
     fn on_open_file(&mut self, action: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -1529,7 +1529,7 @@ impl Workspace {
         match self.panels(cx).into_iter().find(|info| info.kind == PanelKind::Explorer) {
             None => {
                 let explorer = ProjectsPanel::new(window, cx);
-                self.place(PanelEntity::Explorer(explorer), DockPlacement::Left, None, window, cx);
+                self.place(&PanelEntity::Explorer(explorer), DockPlacement::Left, None, window, cx);
                 self.focus_key(EXPLORER_KEY, window, cx);
             }
             // On screen: selected in an open dock, and no other group zoomed.
@@ -1808,7 +1808,7 @@ impl Workspace {
         }
         let session = Sessions::spawn(spec, cx)?;
         let panel = TerminalPanel::new(session, window, cx);
-        self.place(PanelEntity::Terminal(panel.clone()), placement, group, window, cx);
+        self.place(&PanelEntity::Terminal(panel.clone()), placement, group, window, cx);
         Ok(panel)
     }
 

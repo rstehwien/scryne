@@ -250,8 +250,6 @@ fn new_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     let layout = t.read(|ws, cx| ws.layout_json(cx));
     let keys: Vec<String> = both.iter().map(|(_, _, key)| key.clone()).collect();
     let in_layout = {
-        let value: Value = serde_json::from_str(&layout)?;
-        let mut found = 0;
         fn walk(value: &Value, id: ProjectId, found: &mut usize) {
             match value {
                 Value::Object(map) => {
@@ -264,6 +262,8 @@ fn new_project(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
                 _ => {}
             }
         }
+        let value: Value = serde_json::from_str(&layout)?;
+        let mut found = 0;
         walk(&value, id, &mut found);
         found
     };
@@ -1267,8 +1267,9 @@ fn window_size(t: &mut Trial, base: &Path) -> anyhow::Result<()> {
     drop(app);
     let saved = window_state::read(&layout);
     let opens_with = saved.map(|saved| saved.to_bounds(&[], size(px(760.), px(480.))));
-    let pass = saved.is_some_and(|s| s.width == 1000. && s.height == 700. && s.mode == WindowMode::Windowed)
-        && matches!(opens_with, Some(WindowBounds::Windowed(b)) if b.size == size(px(1000.), px(700.)));
+    let pass = saved.is_some_and(|s| {
+        (s.width - 1000.).abs() < 0.5 && (s.height - 700.).abs() < 0.5 && s.mode == WindowMode::Windowed
+    }) && matches!(opens_with, Some(WindowBounds::Windowed(b)) if b.size == size(px(1000.), px(700.)));
     t.check(
         "projects.window-size",
         AREA,

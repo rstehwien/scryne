@@ -380,7 +380,8 @@ mod tests {
     #[test]
     fn projects_keep_the_order_they_were_made_in() {
         let mut p = Projects::new(None, Vec::new(), None);
-        assert!(p.projects().is_empty());
+        let found = p.projects();
+        assert!(found.is_empty(), "{found:?}");
         let a = p.create("A", paths(&["/a"]));
         let b = p.create("B", paths(&["/b", "/b"]));
         assert_eq!(names(&p), ["A", "B"]);
@@ -428,7 +429,8 @@ mod tests {
         assert!(p.prune([a], no_sessions));
         assert_eq!(names(&p), ["B"]);
         assert!(p.remove_item(b, Path::new("/b"), no_sessions));
-        assert!(p.projects().is_empty());
+        let found = p.projects();
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
@@ -456,7 +458,7 @@ mod tests {
         assert!(ProjectsFile::parse(r#"{ "version": 2, "projects": [] }"#).unwrap().is_current());
         // No folders: no project, and the closed folders are kept.
         let file = ProjectsFile::parse(r#"{ "version": 1, "open": [], "recent": ["/w/old"] }"#).unwrap();
-        assert!(file.projects.is_empty());
+        assert!(file.projects.is_empty(), "{:?}", file.projects);
         assert_eq!(file.recent, paths(&["/w/old"]));
         assert!(ProjectsFile::parse(r#"{ "version": 3 }"#).is_err());
         assert!(ProjectsFile::parse("not json").is_err());
@@ -486,7 +488,8 @@ mod tests {
         assert_eq!(p.projects()[0].items, paths(&["/w/a", "/w/b"]));
         // A saved file wins over the seed.
         let saved = ProjectsFile::parse(r#"{ "version": 2, "projects": [] }"#).ok();
-        assert!(Projects::new(saved, paths(&["/w/a"]), None).projects().is_empty());
+        let projects = Projects::new(saved, paths(&["/w/a"]), None);
+        assert!(projects.projects().is_empty(), "{:?}", projects.projects());
     }
 
     #[test]

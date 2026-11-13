@@ -13,6 +13,7 @@
 //! Replies carry no CORS headers, so a web page cannot read them, and a
 //! page's address (with its token) never goes to another origin as a referrer.
 
+use std::fmt::Write as _;
 use std::{
     io::{self, Read as _, Seek as _, Write as _},
     net::{TcpListener, TcpStream},
@@ -145,9 +146,9 @@ fn reply(mut stream: TcpStream, port: u16) -> io::Result<()> {
     };
     let mut head = format!("HTTP/1.1 {} {}\r\n", reply.status, reason(reply.status));
     for (name, value) in &reply.headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
+        let _ = write!(head, "{name}: {value}\r\n");
     }
-    head.push_str(&format!("Content-Length: {len}\r\nReferrer-Policy: same-origin\r\nConnection: close\r\n\r\n"));
+    let _ = write!(head, "Content-Length: {len}\r\nReferrer-Policy: same-origin\r\nConnection: close\r\n\r\n");
     stream.write_all(head.as_bytes())?;
     if request.method == "GET" {
         match reply.body {
@@ -291,7 +292,7 @@ mod tests {
         for host in ["Host: evil.example\r\n", "Host: localhost\r\n", "Host: 127.0.0.1\r\n"] {
             let (status, _, body) = get(&url, "GET", host);
             assert_eq!(status, 403, "{host}");
-            assert!(body.is_empty());
+            assert!(body.is_empty(), "{body:?}");
         }
         // A web page's request, by its origin or referrer.
         for from in

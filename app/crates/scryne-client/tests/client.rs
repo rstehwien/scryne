@@ -85,7 +85,7 @@ impl Daemon {
     }
 }
 
-fn send(client: &mut Client, conn: ConnId, message: ToClient, now: Duration) {
+fn send(client: &mut Client, conn: ConnId, message: &ToClient, now: Duration) {
     client.receive(conn, &message.frame().unwrap(), now);
 }
 
@@ -100,8 +100,8 @@ fn send_raw(client: &mut Client, conn: ConnId, stream: u32, bytes: &[u8], now: D
     client.receive(conn, &envelope::encode_data(stream, bytes).unwrap(), now);
 }
 
-fn reply(client: &mut Client, conn: ConnId, id: u64, reply: Reply, now: Duration) {
-    send(client, conn, ToClient::Reply { id, result: Ok(reply.to_result()) }, now);
+fn reply(client: &mut Client, conn: ConnId, id: u64, reply: &Reply, now: Duration) {
+    send(client, conn, &ToClient::Reply { id, result: Ok(reply.to_result()) }, now);
 }
 
 fn events(client: &mut Client) -> Vec<Event> {
@@ -115,7 +115,7 @@ fn connected() -> (Client, ConnId, Daemon) {
     let mut daemon = Daemon::new();
     daemon.messages(&mut client, conn);
     client.receive(conn, &PREAMBLE, Duration::ZERO);
-    send(&mut client, conn, ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), Duration::ZERO);
+    send(&mut client, conn, &ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), Duration::ZERO);
     events(&mut client);
     (client, conn, daemon)
 }
@@ -170,8 +170,8 @@ fn attach(
 ) {
     let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode }).unwrap();
     daemon.read(client, conn);
-    reply(client, conn, id, Reply::Attached { stream }, secs(1));
-    send(client, conn, checkpoint(stream, offset, screen.len() as u64), secs(1));
+    reply(client, conn, id, &Reply::Attached { stream }, secs(1));
+    send(client, conn, &checkpoint(stream, offset, screen.len() as u64), secs(1));
     if !screen.is_empty() {
         send_raw(client, conn, stream, screen, secs(1));
     }
@@ -216,7 +216,7 @@ fn a_second_route_to_one_workspace_is_a_duplicate() {
     let (mut client, first, _) = connected();
     let second = client.connect();
     client.receive(second, &PREAMBLE, Duration::ZERO);
-    send(&mut client, second, ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), Duration::ZERO);
+    send(&mut client, second, &ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), Duration::ZERO);
     assert_eq!(events(&mut client), [Event::Duplicate { conn: second, existing: first }]);
     assert_eq!(client.connection(WORKSPACE), Some(first));
     assert_eq!(client.request(second, Request::SessionList {}), Err(SendError::NotConnected));
@@ -238,7 +238,7 @@ fn a_welcome_with_the_wrong_agreed_protocol_is_a_protocol_error() {
     client.receive(conn, &PREAMBLE, Duration::ZERO);
     let mut welcome = welcome_at(ProtocolVersion::new(0, 2), WORKSPACE);
     welcome.protocol = ProtocolVersion::new(0, 1);
-    send(&mut client, conn, ToClient::Welcome(welcome), Duration::ZERO);
+    send(&mut client, conn, &ToClient::Welcome(welcome), Duration::ZERO);
     assert!(matches!(events(&mut client)[..], [Event::Disconnected { .. }]));
     assert!(matches!(daemon.messages(&mut client, conn)[..], [ToDaemon::ProtocolError { .. }]));
 }
@@ -250,7 +250,7 @@ fn public_minors_agree_on_the_lower() {
     client.receive(conn, &PREAMBLE, Duration::ZERO);
     let mut welcome = welcome_at(ProtocolVersion::new(1, 2), WORKSPACE);
     welcome.protocol = ProtocolVersion::new(1, 2);
-    send(&mut client, conn, ToClient::Welcome(welcome), Duration::ZERO);
+    send(&mut client, conn, &ToClient::Welcome(welcome), Duration::ZERO);
     assert!(matches!(events(&mut client)[..], [Event::Connected { .. }]));
     assert_eq!(client.agreed(conn), Some(ProtocolVersion::new(1, 2)));
 }
@@ -269,7 +269,7 @@ fn refused(update: Update) -> (Client, ConnId, Daemon) {
         update,
         sessions: vec![],
     };
-    send(&mut client, conn, ToClient::Refuse(refuse), Duration::ZERO);
+    send(&mut client, conn, &ToClient::Refuse(refuse), Duration::ZERO);
     (client, conn, daemon)
 }
 
@@ -280,7 +280,7 @@ fn a_refusal_allows_only_retire_and_never_reconnects() {
     assert_eq!(client.request(conn, Request::SessionList {}), Err(SendError::Refused));
     let id = client.request(conn, Request::DaemonRetire {}).unwrap();
     assert!(matches!(&daemon.requests(&mut client, conn)[..], [(_, Request::DaemonRetire {})]));
-    reply(&mut client, conn, id, Reply::Retired { sessions: 3 }, secs(1));
+    reply(&mut client, conn, id, &Reply::Retired { sessions: 3 }, secs(1));
     assert_eq!(events(&mut client), [Event::Reply { conn, id, result: Ok(Reply::Retired { sessions: 3 }) }]);
     client.closed(conn, secs(1));
     client.tick(secs(100));
@@ -296,8 +296,8 @@ fn replies_are_typed_by_their_request() {
     assert_ne!(list, end);
     let sent = daemon.requests(&mut client, conn);
     assert_eq!(sent.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [list, end]);
-    reply(&mut client, conn, end, Reply::Done, secs(1));
-    send(&mut client, conn, ToClient::Reply { id: list, result: Err(ErrorBody::new("x", "y")) }, secs(1));
+    reply(&mut client, conn, end, &Reply::Done, secs(1));
+    send(&mut client, conn, &ToClient::Reply { id: list, result: Err(ErrorBody::new("x", "y")) }, secs(1));
     assert_eq!(
         events(&mut client),
         [
@@ -361,7 +361,7 @@ fn a_fresh_checkpoint_restarts_the_screen() {
     attach(&mut client, conn, &mut daemon, AttachMode::View, 5, 0, b"");
     send_output(&mut client, conn, 5, 0, b"one", secs(1));
     // session.clear: a checkpoint at offset 10, in two frames.
-    send(&mut client, conn, checkpoint(5, 10, 2), secs(1));
+    send(&mut client, conn, &checkpoint(5, 10, 2), secs(1));
     send_raw(&mut client, conn, 5, b"C", secs(1));
     send_raw(&mut client, conn, 5, b"P", secs(1));
     send_output(&mut client, conn, 5, 8, b"xxnew", secs(1));
@@ -376,9 +376,9 @@ fn a_checkpoint_before_the_attach_reply_is_kept() {
     let (mut client, conn, mut daemon) = connected();
     let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode: AttachMode::View }).unwrap();
     daemon.read(&mut client, conn);
-    send(&mut client, conn, checkpoint(8, 0, 2), secs(1));
+    send(&mut client, conn, &checkpoint(8, 0, 2), secs(1));
     send_raw(&mut client, conn, 8, b"hi", secs(1));
-    reply(&mut client, conn, id, Reply::Attached { stream: 8 }, secs(1));
+    reply(&mut client, conn, id, &Reply::Attached { stream: 8 }, secs(1));
     assert_eq!(screen_bytes(&events(&mut client)), b"hi");
 }
 
@@ -410,10 +410,10 @@ fn input_goes_on_the_controller_stream_and_viewers_cannot_send() {
 fn control_handed_to_a_newer_attach_makes_this_one_a_viewer() {
     let (mut client, conn, mut daemon) = connected();
     attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
-    send(&mut client, conn, changed(Some(6)), secs(1));
+    send(&mut client, conn, &changed(Some(6)), secs(1));
     events(&mut client);
     assert!(client.is_controller(conn, SESSION));
-    send(&mut client, conn, changed(Some(9)), secs(2));
+    send(&mut client, conn, &changed(Some(9)), secs(2));
     let got = events(&mut client);
     assert!(got.contains(&Event::ControlLost { conn, session_id: SESSION }), "{got:?}");
     assert!(got.iter().any(|event| matches!(event, Event::Session { event: DaemonEvent::SessionChanged(_), .. })));
@@ -449,7 +449,7 @@ fn a_welcome_resets_the_reconnect_schedule() {
         client.reconnect(conn).unwrap();
     }
     client.receive(conn, &PREAMBLE, secs(30));
-    send(&mut client, conn, ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(30));
+    send(&mut client, conn, &ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(30));
     events(&mut client);
     client.closed(conn, secs(40));
     assert!(events(&mut client).contains(&Event::Disconnected {
@@ -483,13 +483,13 @@ fn reconnecting_reattaches_and_continues_with_no_gap_or_duplicate() {
     let mut daemon = Daemon::new();
     daemon.read(&mut client, conn);
     client.receive(conn, &PREAMBLE, secs(3));
-    send(&mut client, conn, ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(3));
+    send(&mut client, conn, &ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(3));
     let sent = daemon.requests(&mut client, conn);
     let [(id, Request::SessionAttach { session_id: SESSION, mode: AttachMode::Control })] = sent[..] else {
         panic!("{sent:?}")
     };
-    reply(&mut client, conn, id, Reply::Attached { stream: 11 }, secs(3));
-    send(&mut client, conn, checkpoint(11, 2, 3), secs(3));
+    reply(&mut client, conn, id, &Reply::Attached { stream: 11 }, secs(3));
+    send(&mut client, conn, &checkpoint(11, 2, 3), secs(3));
     send_raw(&mut client, conn, 11, b"Abc", secs(3));
     send_output(&mut client, conn, 11, 1, b"cde", secs(3));
     let got = events(&mut client);
@@ -504,13 +504,13 @@ fn reconnecting_reattaches_and_continues_with_no_gap_or_duplicate() {
 fn a_demoted_attach_reattaches_as_a_viewer() {
     let (mut client, conn, mut daemon) = connected();
     attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
-    send(&mut client, conn, changed(Some(9)), secs(1));
+    send(&mut client, conn, &changed(Some(9)), secs(1));
     client.closed(conn, secs(2));
     client.reconnect(conn).unwrap();
     let mut daemon = Daemon::new();
     daemon.read(&mut client, conn);
     client.receive(conn, &PREAMBLE, secs(3));
-    send(&mut client, conn, ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(3));
+    send(&mut client, conn, &ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(3));
     assert!(matches!(
         daemon.requests(&mut client, conn)[..],
         [(_, Request::SessionAttach { mode: AttachMode::View, .. })]
@@ -526,11 +526,11 @@ fn a_failed_reattach_reports_the_session_detached() {
     let mut daemon = Daemon::new();
     daemon.read(&mut client, conn);
     client.receive(conn, &PREAMBLE, secs(3));
-    send(&mut client, conn, ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(3));
+    send(&mut client, conn, &ToClient::Welcome(welcome_at(PROTOCOL, WORKSPACE)), secs(3));
     let [(id, _)] = daemon.requests(&mut client, conn)[..] else { panic!() };
     events(&mut client);
     let error = ErrorBody::new("not-found", "no such session");
-    send(&mut client, conn, ToClient::Reply { id, result: Err(error.clone()) }, secs(3));
+    send(&mut client, conn, &ToClient::Reply { id, result: Err(error.clone()) }, secs(3));
     assert_eq!(events(&mut client), [Event::Detached { conn, session_id: SESSION, error }]);
     assert_eq!(client.offset(conn, SESSION), None);
 }
@@ -541,7 +541,7 @@ fn ping_after_15_seconds_idle() {
     assert_eq!(client.next_deadline(), Some(secs(15)));
     client.tick(secs(14));
     assert_eq!(daemon.requests(&mut client, conn), [] as [(u64, scryne_protocol::Request); 0]);
-    send(&mut client, conn, changed(None), secs(10)); // traffic resets idle
+    send(&mut client, conn, &changed(None), secs(10)); // traffic resets idle
     client.tick(secs(24));
     assert_eq!(daemon.requests(&mut client, conn), [] as [(u64, scryne_protocol::Request); 0]);
     client.tick(secs(25));
@@ -549,7 +549,7 @@ fn ping_after_15_seconds_idle() {
     let [(id, Request::Ping {})] = sent[..] else { panic!("{sent:?}") };
     client.tick(secs(26));
     assert!(daemon.requests(&mut client, conn).is_empty(), "one ping per idle period");
-    reply(&mut client, conn, id, Reply::Done, secs(26));
+    reply(&mut client, conn, id, &Reply::Done, secs(26));
     assert!(events(&mut client).iter().all(|event| !matches!(event, Event::Reply { .. })), "pings are internal");
     assert_eq!(client.next_deadline(), Some(secs(41)));
 }
@@ -560,7 +560,7 @@ fn a_request_newer_than_the_agreed_minor_is_not_sent() {
     let mut client = Client::new(Identity { protocol: ProtocolVersion::new(1, 0), ..identity() });
     let conn = client.connect();
     client.receive(conn, &PREAMBLE, Duration::ZERO);
-    send(&mut client, conn, ToClient::Welcome(welcome_at(ProtocolVersion::new(1, 0), WORKSPACE)), Duration::ZERO);
+    send(&mut client, conn, &ToClient::Welcome(welcome_at(ProtocolVersion::new(1, 0), WORKSPACE)), Duration::ZERO);
     assert_eq!(client.request(conn, Request::SessionList {}), Err(SendError::Unsupported { minor: 1 }));
 }
 
@@ -571,7 +571,7 @@ fn capabilities_outside_the_offer_are_a_protocol_error() {
     client.receive(conn, &PREAMBLE, Duration::ZERO);
     let mut welcome = welcome_at(PROTOCOL, WORKSPACE);
     welcome.capabilities = vec!["b".into()];
-    send(&mut client, conn, ToClient::Welcome(welcome), Duration::ZERO);
+    send(&mut client, conn, &ToClient::Welcome(welcome), Duration::ZERO);
     assert!(matches!(events(&mut client)[..], [Event::Disconnected { .. }]));
 }
 
@@ -579,7 +579,7 @@ fn capabilities_outside_the_offer_are_a_protocol_error() {
 fn session_events_pass_through() {
     let (mut client, conn, _) = connected();
     let removed = DaemonEvent::SessionRemoved { session_id: SESSION };
-    send(&mut client, conn, ToClient::Event(removed.clone()), secs(1));
+    send(&mut client, conn, &ToClient::Event(removed.clone()), secs(1));
     assert_eq!(events(&mut client), [Event::Session { conn, event: removed }]);
 }
 
@@ -587,7 +587,7 @@ fn session_events_pass_through() {
 fn a_frame_crossing_the_checkpoint_end_is_a_protocol_error() {
     let (mut client, conn, mut daemon) = connected();
     attach(&mut client, conn, &mut daemon, AttachMode::View, 5, 0, b"");
-    send(&mut client, conn, checkpoint(5, 0, 2), secs(1));
+    send(&mut client, conn, &checkpoint(5, 0, 2), secs(1));
     send_raw(&mut client, conn, 5, b"abc", secs(1));
     assert!(events(&mut client).iter().any(|event| matches!(event, Event::Disconnected { .. })));
 }

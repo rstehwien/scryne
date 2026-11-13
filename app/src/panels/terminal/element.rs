@@ -26,6 +26,7 @@ use gpui_kit::{
 };
 
 use super::{TerminalPanel, boxdraw, palette::Palette};
+use crate::convert;
 
 /// Inner padding between the panel edge and the grid.
 pub const PAD_X: Pixels = px(10.);
@@ -46,8 +47,8 @@ impl GridLayout {
     pub fn cell_at(&self, pos: Point<Pixels>) -> (usize, usize, Side) {
         let x = (pos.x - self.origin.x) / self.cell.width;
         let y = (pos.y - self.origin.y) / self.cell.height;
-        let col = (x.max(0.0) as usize).min(self.cols.saturating_sub(1));
-        let row = (y.max(0.0) as usize).min(self.rows.saturating_sub(1));
+        let col = convert::to_usize(x).min(self.cols.saturating_sub(1));
+        let row = convert::to_usize(y).min(self.rows.saturating_sub(1));
         // Left of the grid (the padding) is the left edge of column 0, so a
         // drag started there includes the line's first character.
         let side = if x < 0.0 || x.fract() < 0.5 { Side::Left } else { Side::Right };
@@ -57,7 +58,7 @@ impl GridLayout {
 
     /// Grid point (scrollback-relative) for a viewport cell.
     pub fn grid_point(row: usize, col: usize, display_offset: usize) -> GridPoint {
-        GridPoint::new(Line(row as i32 - display_offset as i32), Column(col))
+        GridPoint::new(Line(convert::line(row) - convert::line(display_offset)), Column(col))
     }
 }
 
@@ -116,7 +117,7 @@ impl ScrollTrack {
             return 0;
         }
         let below = ((y - self.track_top()) / span).clamp(0., 1.);
-        (history as f32 * (1. - below)).round() as usize
+        convert::to_usize((history as f32 * (1. - below)).round())
     }
 }
 
@@ -277,14 +278,14 @@ impl Element for TerminalElement {
             point(bounds.origin.x + PAD_X, bounds.origin.y + PAD_Y),
             size(bounds.size.width - PAD_X * 2., bounds.size.height - PAD_Y * 2.),
         );
-        let cols = (inner.size.width / cell.width).floor().max(0.0) as usize;
-        let rows = (inner.size.height / cell.height).floor().max(0.0) as usize;
+        let cols = convert::to_usize((inner.size.width / cell.width).floor());
+        let rows = convert::to_usize((inner.size.height / cell.height).floor());
         session.update(cx, |s, _| {
             s.resize(
-                cols.min(u16::MAX as usize) as u16,
-                rows.min(u16::MAX as usize) as u16,
-                f32::from(cell.width).round() as u16,
-                f32::from(cell.height) as u16,
+                u16::try_from(cols).unwrap_or(u16::MAX),
+                u16::try_from(rows).unwrap_or(u16::MAX),
+                convert::to_u16(f32::from(cell.width).round()),
+                convert::to_u16(f32::from(cell.height)),
             );
             if palette_changed {
                 s.set_palette(Arc::new(palette.rgb_table()));
@@ -334,7 +335,9 @@ impl Element for TerminalElement {
             };
 
             for indexed in content.display_iter {
-                let row = (indexed.point.line.0 + offset as i32) as usize;
+                let Ok(row) = usize::try_from(indexed.point.line.0 + convert::line(offset)) else {
+                    continue;
+                };
                 let col = indexed.point.column.0;
                 let c = indexed.cell;
                 if c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
@@ -379,14 +382,17 @@ impl Element for TerminalElement {
                     .is_some_and(|s| !s.wide && s.row == row && s.col + s.cells + s.pending_spaces == col);
                 if !blank && !wide && boxdraw::is_custom(c.c) {
                     boxdraw::quads(c.c, cell_bounds(row, col, 1), fg, &mut glyphs);
-                    if continues {
-                        segments.last_mut().map(|s| s.pending_spaces += 1);
+                    if continues && let Some(s) = segments.last_mut() {
+                        s.pending_spaces += 1;
                     }
                     continue;
                 }
                 if blank {
-                    if continues && !wide {
-                        segments.last_mut().map(|s| s.pending_spaces += 1);
+                    if continues
+                        && !wide
+                        && let Some(s) = segments.last_mut()
+                    {
+                        s.pending_spaces += 1;
                     }
                     continue;
                 }
@@ -424,20 +430,19 @@ impl Element for TerminalElement {
 
             // Selection, as translucent spans over the backgrounds.
             if let Some(sel) = selection {
-                let first = (sel.start.line.0 + offset as i32).max(0) as usize;
-                let last = sel.end.line.0 + offset as i32;
-                if last >= 0 {
-                    let last = (last as usize).min(screen_rows.saturating_sub(1));
+                let first = usize::try_from(sel.start.line.0 + convert::line(offset)).unwrap_or(0);
+                if let Ok(last) = usize::try_from(sel.end.line.0 + convert::line(offset)) {
+                    let last = last.min(screen_rows.saturating_sub(1));
                     for row in first..=last {
                         let (start, end) = if sel.is_block {
                             (sel.start.column.0, sel.end.column.0)
                         } else {
-                            let start = if row == first && sel.start.line.0 + offset as i32 >= 0 {
+                            let start = if row == first && sel.start.line.0 + convert::line(offset) >= 0 {
                                 sel.start.column.0
                             } else {
                                 0
                             };
-                            let end = if row as i32 == sel.end.line.0 + offset as i32 {
+                            let end = if convert::line(row) == sel.end.line.0 + convert::line(offset) {
                                 sel.end.column.0
                             } else {
                                 screen_cols - 1
@@ -452,14 +457,16 @@ impl Element for TerminalElement {
             }
 
             // Cursor.
-            let cursor_row = cursor.point.line.0 + offset as i32;
-            if cursor.shape != CursorShape::Hidden && !exited && cursor_row >= 0 && (cursor_row as usize) < screen_rows
+            if cursor.shape != CursorShape::Hidden
+                && !exited
+                && let Ok(cursor_row) = usize::try_from(cursor.point.line.0 + convert::line(offset))
+                && cursor_row < screen_rows
             {
                 let cell_ref = &term.grid()[cursor.point];
                 let wide = cell_ref.flags.contains(Flags::WIDE_CHAR);
                 let glyph = (cell_ref.c != ' ').then_some(cell_ref.c);
                 let bold = cell_ref.flags.contains(Flags::BOLD);
-                cursor_info = Some((cursor_row as usize, cursor.point.column.0, wide, glyph, bold, cursor.shape));
+                cursor_info = Some((cursor_row, cursor.point.column.0, wide, glyph, bold, cursor.shape));
             }
 
             // The scrollbar, while there is scrollback: fainter at the live
@@ -703,10 +710,11 @@ mod tests {
             for history in [1, 7, 380, 10_000] {
                 for offset in [0, history / 3, history / 2, history] {
                     let top = t.thumb(history, offset).top();
-                    let back = t.offset_at(history, top) as i64;
+                    let back = i64::try_from(t.offset_at(history, top)).unwrap();
                     // One pixel spans many lines in a long history.
-                    let per_px = (history as f32 / f32::from(t.bounds.size.height)).ceil() as i64;
-                    assert!((back - offset as i64).abs() <= per_px, "{height} {history} {offset} -> {back}");
+                    let per_px = crate::convert::to_i64((history as f32 / f32::from(t.bounds.size.height)).ceil());
+                    let offset = i64::try_from(offset).unwrap();
+                    assert!((back - offset).abs() <= per_px, "{height} {history} {offset} -> {back}");
                 }
                 assert_eq!(t.offset_at(history, px(-500.)), history, "above the track: the oldest line");
                 assert_eq!(t.offset_at(history, px(5000.)), 0, "below it: the live bottom");

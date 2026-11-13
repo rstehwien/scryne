@@ -531,14 +531,14 @@ impl Model {
 
     /// The PTY child exited with `code`, or was ended by `signal`.
     pub fn exited(&mut self, code: Option<i32>, signal: Option<i32>, now: Instant) {
+        const SIGHUP: i32 = 1;
+        const SIGINT: i32 = 2;
+        const SIGTERM: i32 = 15;
         if self.exited {
             return;
         }
         self.exited = true;
         self.held = None;
-        const SIGHUP: i32 = 1;
-        const SIGINT: i32 = 2;
-        const SIGTERM: i32 = 15;
         let failed = match (code, signal) {
             (_, Some(signal)) => !(matches!(signal, SIGHUP | SIGINT | SIGTERM) && self.typed_ever),
             (Some(code), None) => code != 0,

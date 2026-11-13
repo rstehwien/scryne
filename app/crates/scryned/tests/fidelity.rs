@@ -106,7 +106,7 @@ fn check_splits(name: &str, size: Size, bytes: &[u8], splits: &[usize]) -> Vec<S
     for &split in splits {
         let mut source = replay(size, &[&bytes[..split]]);
         let checkpoint = source.checkpoint();
-        let offset = checkpoint.offset as usize;
+        let offset = usize::try_from(checkpoint.offset).unwrap();
         assert!(offset <= split, "{name}: offset {offset} is past the split {split}");
 
         // At the split itself...
@@ -206,12 +206,13 @@ fn a_checkpoint_inside_a_sequence_the_emulator_ignores_leaves_it_to_the_output()
         let mut emulator = replay(size, &[&bytes[..split]]);
         let checkpoint = emulator.checkpoint();
         // The client gets the whole sequence, byte for byte, as output.
-        assert_eq!(checkpoint.offset as usize, before.len(), "split at {split}");
-        assert!(bytes[checkpoint.offset as usize..].starts_with(image));
+        let offset = usize::try_from(checkpoint.offset).unwrap();
+        assert_eq!(offset, before.len(), "split at {split}");
+        assert!(bytes[offset..].starts_with(image));
     }
     let mut emulator = replay(size, &[&bytes]);
     let checkpoint = emulator.checkpoint();
-    assert_eq!(checkpoint.offset as usize, bytes.len());
+    assert_eq!(usize::try_from(checkpoint.offset).unwrap(), bytes.len());
     let rebuilt = replay(size, &[&checkpoint.bytes]).snapshot();
     assert_eq!(rebuilt, replay(size, &[&bytes]).snapshot());
 }

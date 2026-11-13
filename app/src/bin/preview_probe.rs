@@ -31,7 +31,9 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Fixtures that must fail to decode here: the corrupt file everywhere, and
 /// Matroska on macOS, whose engine does not play it (spec 009 R1.3).
 fn must_fail(name: &str) -> bool {
-    name == "corrupt.mp4" || (cfg!(target_os = "macos") && name.ends_with(".mkv"))
+    name == "corrupt.mp4"
+        || (cfg!(target_os = "macos")
+            && std::path::Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mkv")))
 }
 
 struct Check {
@@ -54,7 +56,7 @@ struct Probe {
 
 impl Probe {
     fn new(
-        fixtures: PathBuf,
+        fixtures: &std::path::Path,
         auto: bool,
         reports: async_channel::Sender<String>,
         window: &mut Window,
@@ -172,7 +174,7 @@ async fn run_auto(probe: WeakEntity<Probe>, reports: async_channel::Receiver<Str
         }
     }
     let _ = probe.update(cx, |probe, cx| {
-        probe.page_reports = got.clone();
+        probe.page_reports.clone_from(&got);
         cx.notify();
     });
     let find = |prefix: &str| got.iter().find(|r| r.starts_with(prefix)).cloned();
@@ -243,7 +245,7 @@ fn main() {
         };
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("Scryne preview probe");
-            let probe = cx.new(|cx| Probe::new(fixtures, auto, sender, window, cx));
+            let probe = cx.new(|cx| Probe::new(&fixtures, auto, sender, window, cx));
             if auto {
                 let weak = probe.downgrade();
                 window.spawn(cx, async move |cx| run_auto(weak, receiver, cx).await).detach();

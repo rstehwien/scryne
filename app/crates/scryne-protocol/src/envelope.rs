@@ -9,12 +9,13 @@ use serde_json::{Map, Value};
 pub const ENVELOPE_VERSION: u16 = 1;
 /// `SCRYNE`, then the envelope version as a big-endian `u16`.
 pub const PREAMBLE: [u8; 8] = [b'S', b'C', b'R', b'Y', b'N', b'E', 0, 1];
-/// The largest payload a frame carries.
-pub const MAX_PAYLOAD: usize = 1 << 20;
 /// The type byte and the stream ID, which the length field counts.
-const HEADER: usize = 5;
+const HEADER_LENGTH: u32 = 5;
+const HEADER: usize = HEADER_LENGTH as usize;
 /// The largest value of the length field.
-pub const MAX_LENGTH: u32 = (MAX_PAYLOAD + HEADER) as u32;
+pub const MAX_LENGTH: u32 = (1 << 20) + HEADER_LENGTH;
+/// The largest payload a frame carries.
+pub const MAX_PAYLOAD: usize = MAX_LENGTH as usize - HEADER;
 
 pub const TYPE_CONTROL: u8 = 0;
 pub const TYPE_DATA: u8 = 1;
@@ -73,7 +74,8 @@ fn frame(ty: u8, stream: u32, payload: &[u8]) -> Result<Vec<u8>, FrameError> {
         return Err(FrameError::TooLarge(payload.len()));
     }
     let mut out = Vec::with_capacity(4 + HEADER + payload.len());
-    out.extend_from_slice(&((HEADER + payload.len()) as u32).to_be_bytes());
+    let length = u32::try_from(HEADER + payload.len()).expect("checked against MAX_PAYLOAD");
+    out.extend_from_slice(&length.to_be_bytes());
     out.push(ty);
     out.extend_from_slice(&stream.to_be_bytes());
     out.extend_from_slice(payload);
@@ -155,7 +157,7 @@ impl Decoder {
             let length = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]);
             // Checked before the body arrives, so a bad length never makes
             // the decoder wait for or hold gigabytes.
-            if !(HEADER as u32..=MAX_LENGTH).contains(&length) {
+            if !(HEADER_LENGTH..=MAX_LENGTH).contains(&length) {
                 return self.fail(FrameError::Length(length));
             }
             let total = 4 + length as usize;
@@ -182,7 +184,7 @@ impl Decoder {
                     }
                     return Ok(Some(Frame::Data { stream, payload }));
                 }
-                ty if ty >= FIRST_IGNORABLE => continue,
+                ty if ty >= FIRST_IGNORABLE => {}
                 ty => return self.fail(FrameError::UnknownType(ty)),
             }
         }
@@ -324,7 +326,7 @@ mod tests {
     fn control_payload_is_a_utf8_json_object() {
         for payload in [&b"[1]"[..], b"{\"t\":", b"{\"t\":\"\xff\"}", b"\"x\""] {
             let mut decoder = decoder_after_preamble();
-            decoder.push(&raw(5 + payload.len() as u32, TYPE_CONTROL, 0, payload));
+            decoder.push(&raw(5 + u32::try_from(payload.len()).unwrap(), TYPE_CONTROL, 0, payload));
             assert!(matches!(decoder.next_frame(), Err(FrameError::BadControl(_))), "{payload:?}");
         }
     }

@@ -133,7 +133,8 @@ pub fn files(t: &mut Trial) -> anyhow::Result<()> {
     let mode = t.h.cx.read_entity(&panel, |p, _| p.mode());
     let stats = t.h.cx.read_entity(&panel, |p, _| p.diff_stats());
     let numstat = numstat(&t.root.join("repo-001"), "README.md");
-    let agrees = numstat.is_some_and(|(a, d)| a + d > 0 && stats == Some((a as usize, d as usize)));
+    let agrees =
+        numstat.is_some_and(|(a, d)| a + d > 0 && stats == usize::try_from(a).ok().zip(usize::try_from(d).ok()));
     let shot = t.shot("files-diff-repo-001-readme");
     t.check_shot(
         "files.diff",
@@ -213,7 +214,7 @@ fn asset_panel(t: &mut Trial, path: &Path) -> Option<Entity<AssetPanel>> {
 
 fn close_key(t: &mut Trial, key: &str) {
     let key = SharedString::from(key.to_string());
-    t.with_ws(|ws, window, cx| ws.close_tabs(vec![key], window, cx));
+    t.with_ws(|ws, window, cx| ws.close_tabs(&[key], window, cx));
     t.settle(100);
 }
 
