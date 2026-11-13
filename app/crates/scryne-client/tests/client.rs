@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 const SESSION: Uuid = Uuid::from_u128(0x51);
 const WORKSPACE: Uuid = Uuid::from_u128(0x77);
+const SIZE: Size = Size { cols: 80, rows: 24 };
 
 fn secs(n: u64) -> Duration {
     Duration::from_secs(n)
@@ -127,6 +128,7 @@ fn snapshot() -> StatusSnapshot {
         app: None,
         agent: true,
         unread: false,
+        title: None,
         age_ms: 0,
     }
 }
@@ -147,7 +149,7 @@ fn changed(controller: Option<u32>) -> ToClient {
 }
 
 fn checkpoint(stream: u32, offset: u64, length: u64) -> ToClient {
-    ToClient::Event(DaemonEvent::SessionCheckpoint(Checkpoint { session_id: SESSION, stream, offset, length }))
+    ToClient::Event(DaemonEvent::SessionCheckpoint(Checkpoint { session_id: SESSION, stream, offset, length, size: SIZE }))
 }
 
 /// Attaches `SESSION` on `stream` with a checkpoint of `screen` at `offset`.
@@ -326,7 +328,7 @@ fn checkpoint_then_output_reaches_the_screen() {
     attach(&mut client, conn, &mut daemon, AttachMode::View, 5, 100, b"SCREEN");
     send_output(&mut client, conn, 5, 100, b"abc", secs(1));
     let got = events(&mut client);
-    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 100 }));
+    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 100, size: SIZE }));
     assert_eq!(screen_bytes(&got), b"SCREENabc");
     assert_eq!(client.offset(conn, SESSION), Some(103));
 }
@@ -485,7 +487,7 @@ fn reconnecting_reattaches_and_continues_with_no_gap_or_duplicate() {
     send_output(&mut client, conn, 11, 1, b"cde", secs(3));
     let got = events(&mut client);
     assert!(got.iter().all(|event| !matches!(event, Event::Reply { .. })), "reattach replies are internal: {got:?}");
-    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 2 }));
+    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 2, size: SIZE }));
     assert_eq!(screen_bytes(&got), b"Abcde");
     assert_eq!(client.offset(conn, SESSION), Some(4));
     client.input(conn, SESSION, b"x").unwrap();

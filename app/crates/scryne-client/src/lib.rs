@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use scryne_protocol::{
     AttachMode, ClientInfo, DaemonEvent, Decoder, ErrorBody, Frame, Hello, PREAMBLE, PROTOCOL, ProtocolVersion,
-    Received, Refuse, Reply, Request, RequestId, Role, SessionChanged, ToClient, ToDaemon, UNSUPPORTED, Welcome,
+    Received, Refuse, Reply, Request, RequestId, Role, SessionChanged, Size, ToClient, ToDaemon, UNSUPPORTED, Welcome,
     Writer, negotiate,
 };
 use uuid::Uuid;
@@ -70,9 +70,9 @@ pub enum Event {
     Reply { conn: ConnId, id: RequestId, result: Result<Reply, ErrorBody> },
     /// `session.changed`, `session.created` or `session.removed`.
     Session { conn: ConnId, event: DaemonEvent },
-    /// Start a fresh screen of the session's size: the [`Event::Output`]
-    /// that follows rebuilds it as of output offset `offset`.
-    Checkpoint { conn: ConnId, session_id: Uuid, offset: u64 },
+    /// Start a fresh screen of `size`: the [`Event::Output`] that follows
+    /// rebuilds it as of output offset `offset`.
+    Checkpoint { conn: ConnId, session_id: Uuid, offset: u64, size: Size },
     /// Bytes to write to the session's screen.
     Output { conn: ConnId, session_id: Uuid, bytes: Vec<u8> },
     /// A newer `control` attach took the session; this one is a viewer.
@@ -458,6 +458,7 @@ impl Client {
                     conn,
                     session_id: checkpoint.session_id,
                     offset: checkpoint.offset,
+                    size: checkpoint.size,
                 });
                 Ok(())
             }

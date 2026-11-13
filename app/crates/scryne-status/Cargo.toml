@@ -1,0 +1,12 @@
+[package]
+name = "scryne-status"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "A session's status from its output and input: OSC reports, watch patterns and the status model, with no UI"
+
+[dependencies]
+regex = "=1.13.1"
+serde = { version = "1", features = ["derive"] }

@@ -221,6 +221,9 @@ pub struct StatusSnapshot {
     pub app: Option<String>,
     pub agent: bool,
     pub unread: bool,
+    /// The `title` of the agent's latest report that gave one.
+    #[serde(default)]
+    pub title: Option<String>,
     /// Milliseconds since the status was entered.
     pub age_ms: u64,
 }
@@ -275,8 +278,8 @@ pub struct SessionChanged {
 }
 
 /// A checkpoint follows on `stream`: the next `length` bytes of its data
-/// frames, carried raw with no offset, written to a fresh emulator of the
-/// session's size reproduce the screen as of output offset `offset`. Output
+/// frames, carried raw with no offset, written to a fresh emulator of
+/// `size` reproduce the screen as of output offset `offset`. Output
 /// from `offset` follows them. The daemon drops output still queued for the
 /// stream before sending this, so no older output follows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +288,8 @@ pub struct Checkpoint {
     pub stream: u32,
     pub offset: u64,
     pub length: u64,
+    /// The session's size: the emulator to write the checkpoint to.
+    pub size: Size,
 }
 
 /// A request a client makes of a daemon.
@@ -689,6 +694,7 @@ mod tests {
             app: Some("claude".into()),
             agent: true,
             unread: true,
+            title: Some("Fix the parser".into()),
             age_ms: 1500,
         }
     }
@@ -753,7 +759,7 @@ mod tests {
             }),
             DaemonEvent::SessionCreated(info()),
             DaemonEvent::SessionRemoved { session_id: id(1) },
-            DaemonEvent::SessionCheckpoint(Checkpoint { session_id: id(1), stream: 2, offset: 77, length: 900 }),
+            DaemonEvent::SessionCheckpoint(Checkpoint { session_id: id(1), stream: 2, offset: 77, length: 900, size: Size { cols: 80, rows: 24 } }),
         ]
     }
 

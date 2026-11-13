@@ -1,0 +1,13 @@
+[package]
+name = "scryne-transport"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "I/O for scryned's Rust clients: where the daemon lives, and its local socket"
+
+[dependencies]
+scryne-client = { path = "../scryne-client" }
+scryne-protocol = { path = "../scryne-protocol" }
+uuid = { version = "=1.29.0", features = ["serde"] }

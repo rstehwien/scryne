@@ -79,14 +79,14 @@ Goal: `scryne-protocol` and `scryne-client` encode, decode, negotiate and track 
 Goal: `scryned` serves sessions over the local socket, with attach, checkpoint, controller and back-pressure (R5, R6.1, R6.3–R6.5).
 
 ### Tasks
-- [ ] Move `osc.rs` and `status.rs` from `app/src/sessions/` into a GPUI-free crate both sides use; move `LineWatcher` and `WatchRule` with them.
-- [ ] `scryne-transport`: runtime-directory resolution (R6.1) and the local socket client.
-- [ ] Daemon: socket with 0700/0600 modes and the peer-UID check; workspace ID in the state directory; logs to stderr or the log file.
-- [ ] Sessions: PTY and process group, the phase 01 emulator with 10,000 rows, OSC, watch and status; PTY reading on its own thread, never waiting on a client.
-- [ ] Every 0.1 request and event; `session.end` hangs up then kills after 3 s; `session.clear` sends fresh checkpoints; query replies (R5.9).
-- [ ] Attach takes checkpoint and offset in one step; output frames carry the offset; newest `control` attach is controller.
-- [ ] Writer: control first, then 64 KiB chunks in turn per stream; 4 MiB queue per connection, then drop and a fresh checkpoint.
-- [ ] Integration tests driving a daemon in a temporary runtime directory through `scryne-client`.
+- [x] Move `osc.rs` and `status.rs` from `app/src/sessions/` into a GPUI-free crate both sides use; move `LineWatcher` and `WatchRule` with them.
+- [x] `scryne-transport`: runtime-directory resolution (R6.1) and the local socket client.
+- [x] Daemon: socket with 0700/0600 modes and the peer-UID check; workspace ID in the state directory; logs to stderr or the log file.
+- [x] Sessions: PTY and process group, the phase 01 emulator with 10,000 rows, OSC, watch and status; PTY reading on its own thread, never waiting on a client.
+- [x] Every 0.1 request and event; `session.end` hangs up then kills after 3 s; `session.clear` sends fresh checkpoints; query replies (R5.9).
+- [x] Attach takes checkpoint and offset in one step; output frames carry the offset; newest `control` attach is controller.
+- [x] Writer: control first, then 64 KiB chunks in turn per stream; 4 MiB queue per connection, then drop and a fresh checkpoint.
+- [x] Integration tests driving a daemon in a temporary runtime directory through `scryne-client`.
 
 ### Acceptance criteria
 - Tests cover create, list, attach with checkpoint, reattach with no gap or duplicate, controller hand-off, viewer input refused, resize by controller only, end, exit, status events, `unsupported` keeping the connection, peer-UID refusal.
@@ -97,6 +97,20 @@ Goal: `scryned` serves sessions over the local socket, with attach, checkpoint, 
 
 ### Risks / blockers
 - The status model times with `Instant`; ages sent on the wire must be durations.
+
+### Notes
+- `scryned serve` runs the daemon in the foreground; phase 04's `start` runs it detached.
+- An exited session is removed (`session.removed`) right after its exit's `session.changed`.
+- Added to 0.1: `session.checkpoint` carries `size`, and viewers get a fresh one on resize. The status snapshot carries the report's `title`.
+- Phase 04 adds retire after `refuse` and exit after the last session; a refusal now just closes.
+- Phase 05 deletes the app's `clear_term` (`Emulator::clear` replaces it).
+
+### Evidence
+- `crates/scryne-status/`: `osc`, `status` and a channel-free `watch`, re-exported by the app. `crates/scryne-transport/`: `paths` and `local::Link`.
+- `crates/scryned/src/`: `daemon.rs`, `conn.rs` (writer thread, 4 MiB rule, refresh once drained), `session.rs` (read, write, wait threads), `pty.rs`. Also new: `Writer::queued_output`, `drop_stream` and `drop_data`. Phase 01's two notes are done.
+- `tests/daemon.rs`, 16 tests, covers every criterion. `tests/slow_client.rs` runs 5 s in the suite. The 60 s `--ignored` run: worst echo 1.25 ms, RSS 28,384 → 28,392 KiB.
+- Tests were written with the code, not first; these mutations fail them: no output cap, input from any attach, resize by anyone, no checkpoint tail, an unclosed pre-`hello` error.
+- `cargo build` ok. `cargo test --workspace --features trial`: 306 app, 82 status, 30 protocol, 28 client, 5 transport, 25 `scryned`, all pass. Clippy: the 12 baseline warnings, none in `crates/`.
 
 ## Phase 04 - Lifecycle, transports and `scry`
 

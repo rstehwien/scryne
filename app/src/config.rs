@@ -214,50 +214,7 @@ pub enum Area {
     Right,
 }
 
-/// An output pattern that marks the session as needing attention.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WatchRule {
-    /// A regular expression matched against each output line.
-    pub pattern: String,
-    /// The status a match sets; `needs-input` when absent.
-    pub state: Option<WatchState>,
-    /// A regular expression that ends the status when a line matches it,
-    /// as Enter does.
-    pub until: Option<String>,
-}
-
-impl WatchRule {
-    /// A rule with just a pattern.
-    pub fn new(pattern: impl Into<String>) -> Self {
-        Self { pattern: pattern.into(), state: None, until: None }
-    }
-
-    /// The status a match sets.
-    pub fn status(&self) -> crate::sessions::status::Status {
-        self.state.unwrap_or(WatchState::NeedsInput).status()
-    }
-}
-
-/// What a watch rule's match says the session needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WatchState {
-    NeedsPermission,
-    NeedsInput,
-    NeedsAuth,
-}
-
-impl WatchState {
-    pub fn status(self) -> crate::sessions::status::Status {
-        use crate::sessions::status::Status;
-        match self {
-            Self::NeedsPermission => Status::NeedsPermission,
-            Self::NeedsInput => Status::NeedsInput,
-            Self::NeedsAuth => Status::NeedsAuth,
-        }
-    }
-}
+pub use scryne_status::watch::{WatchRule, WatchState};
 
 /// `"fish"` or `["fish", "-l"]`; `null` leaves it unset.
 fn program_and_args<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<String>>, D::Error> {

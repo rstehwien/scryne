@@ -18,3 +18,12 @@ path = "src/main.rs"
 # The same release as the UI's, so a checkpoint the daemon writes is read by
 # the same emulator in the UI.
 alacritty_terminal = "=0.26.0"
+libc = "0.2"
+scryne-protocol = { path = "../scryne-protocol" }
+scryne-status = { path = "../scryne-status" }
+scryne-transport = { path = "../scryne-transport" }
+uuid = { version = "=1.29.0", features = ["v4", "serde"] }
+
+[dev-dependencies]
+scryne-client = { path = "../scryne-client" }
+serde_json = "1"

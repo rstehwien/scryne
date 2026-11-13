@@ -2,10 +2,10 @@
 
 pub mod identity;
 pub mod launch;
-pub mod osc;
 pub mod restore;
-pub mod status;
 pub mod terminal;
+
+pub use scryne_status::{osc, status};
 
 pub use launch::SessionProfile;
 pub use terminal::{Sessions, ShellSpec, TerminalSession};

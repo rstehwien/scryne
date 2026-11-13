@@ -6996,6 +6996,7 @@ dependencies = [
  "percent-encoding",
  "polling",
  "regex",
+ "scryne-status",
  "serde",
  "serde_json",
  "serde_json_lenient",
@@ -7025,10 +7026,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "scryne-status"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "serde",
+]
+
+[[package]]
+name = "scryne-transport"
+version = "0.0.0"
+dependencies = [
+ "scryne-client",
+ "scryne-protocol",
+ "uuid",
+]
+
+[[package]]
 name = "scryned"
 version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
+ "libc",
+ "scryne-client",
+ "scryne-protocol",
+ "scryne-status",
+ "scryne-transport",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

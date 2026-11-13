@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::osc::{Blocked, Report, ReportState};
+use crate::osc::{Blocked, Report, ReportState};
 
 /// How long after a 7501 report a watch pattern only sets unread.
 pub const PATTERN_QUIET: Duration = Duration::from_secs(30 * 60);

@@ -25,6 +25,8 @@ pub struct Writer {
     /// Streams with data waiting, in the order they get their next chunk.
     turn: VecDeque<u32>,
     data: HashMap<u32, VecDeque<Pending>>,
+    /// Bytes of output (data with an offset) not yet cut into frames.
+    output: usize,
 }
 
 impl Writer {
@@ -55,8 +57,32 @@ impl Writer {
         if queue.is_empty() {
             self.turn.push_back(stream);
         }
+        if offset.is_some() {
+            self.output += bytes.len();
+        }
         queue.push_back(Pending { offset, bytes, sent: 0 });
         Ok(())
+    }
+
+    /// Bytes of output, data pushed with an offset, waiting to be sent.
+    pub fn queued_output(&self) -> usize {
+        self.output
+    }
+
+    /// Drops the data waiting on `stream`. Frames already returned by
+    /// [`Writer::next_frame`] are whole, so the stream stays well formed.
+    pub fn drop_stream(&mut self, stream: u32) {
+        if let Some(queue) = self.data.remove(&stream) {
+            self.output -= queue.iter().filter(|p| p.offset.is_some()).map(|p| p.bytes.len() - p.sent).sum::<usize>();
+            self.turn.retain(|waiting| *waiting != stream);
+        }
+    }
+
+    /// Drops the data waiting on every stream; control frames stay.
+    pub fn drop_data(&mut self) {
+        self.data.clear();
+        self.turn.clear();
+        self.output = 0;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -81,6 +107,9 @@ impl Writer {
         };
         let end = (pending.sent + room).min(pending.bytes.len());
         payload.extend_from_slice(&pending.bytes[pending.sent..end]);
+        if pending.offset.is_some() {
+            self.output -= end - pending.sent;
+        }
         pending.sent = end;
         if pending.sent == pending.bytes.len() {
             queue.pop_front();
@@ -162,6 +191,33 @@ mod tests {
         }
         assert_eq!(&joined[..bytes.len()], &bytes[..]);
         assert_eq!(&joined[bytes.len()..], b"tail");
+    }
+
+    #[test]
+    fn queued_output_counts_only_data_with_an_offset() {
+        let mut writer = Writer::new();
+        writer.push_data(1, Some(0), vec![0; CHUNK]).unwrap();
+        writer.push_data(1, None, vec![0; 100]).unwrap();
+        writer.push_data(2, Some(0), vec![0; 10]).unwrap();
+        assert_eq!(writer.queued_output(), CHUNK + 10);
+        writer.next_frame();
+        assert_eq!(writer.queued_output(), 8 + 10, "the first chunk held CHUNK - 8 bytes of output");
+        writer.drop_stream(1);
+        assert_eq!(writer.queued_output(), 10);
+        let frames = frames(&mut writer);
+        assert_eq!(frames, [Frame::Data { stream: 2, payload: [&0u64.to_be_bytes()[..], &[0; 10]].concat() }]);
+    }
+
+    #[test]
+    fn dropping_data_keeps_control() {
+        let mut writer = Writer::new();
+        writer.push_data(1, Some(0), vec![1; 3 * CHUNK]).unwrap();
+        writer.push_data(2, None, vec![2; 5]).unwrap();
+        writer.push_control(encode_control(&ping()).unwrap());
+        writer.drop_data();
+        assert_eq!(writer.queued_output(), 0);
+        assert_eq!(frames(&mut writer), [Frame::Control(ping())]);
+        assert!(writer.is_empty());
     }
 
     #[test]

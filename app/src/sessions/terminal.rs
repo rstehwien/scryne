@@ -32,6 +32,7 @@ use alacritty_terminal::{
 };
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
+use scryne_status::watch::{LineWatcher, WatchHit};
 use uuid::Uuid;
 
 use super::{
@@ -786,13 +787,40 @@ impl Dimensions for GridSize {
     }
 }
 
-/// What a watch rule saw in a line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum WatchHit {
-    /// The rule's pattern matched this line.
-    Match { rule: usize },
-    /// The rule's `until` pattern matched.
-    Until { rule: usize },
+/// Feeds the PTY's output to the session's [`LineWatcher`] on the PTY
+/// thread, and queues its hits for the session.
+struct WatchTee {
+    watcher: LineWatcher,
+    shared: Arc<Shared>,
+    tx: async_channel::Sender<SessionEvent>,
+    hits: Vec<WatchHit>,
+}
+
+impl WatchTee {
+    fn new(rules: &[WatchRule], shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>) -> Result<Self, regex::Error> {
+        let watcher = LineWatcher::new(rules, shared.typed.load(Ordering::Acquire))?;
+        Ok(Self { watcher, shared, tx, hits: Vec::new() })
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        self.watcher.feed(bytes, self.shared.typed.load(Ordering::Acquire), &mut self.hits);
+        self.queue();
+    }
+
+    /// Output paused: a partial line may be a prompt.
+    fn idle(&mut self) {
+        self.watcher.idle(self.shared.typed.load(Ordering::Acquire), &mut self.hits);
+        self.queue();
+    }
+
+    fn queue(&mut self) {
+        for hit in self.hits.drain(..) {
+            let mut queue = self.shared.watch.lock().unwrap_or_else(|e| e.into_inner());
+            if push_hit(&mut queue, hit) {
+                let _ = self.tx.try_send(SessionEvent::Watch);
+            }
+        }
+    }
 }
 
 /// Queue a hit, so that a flood of lines cannot grow the queue: a repeated
@@ -867,7 +895,7 @@ struct WatchedPty(WatchReader);
 struct WatchReader {
     pty: tty::Pty,
     osc: OscTee,
-    watcher: Option<LineWatcher>,
+    watcher: Option<WatchTee>,
     shared: Arc<Shared>,
 }
 
@@ -945,180 +973,6 @@ impl OnResize for WatchedPty {
     }
 }
 
-/// Assembles lines from raw PTY output (escape sequences dropped, `\r`
-/// without `\n` treated as an overwrite) and matches watch patterns.
-///
-/// A line is tested when its `\n` arrives and also, while still partial,
-/// whenever output pauses (the reader drained the PTY), because real prompts
-/// end without a newline: `user@host's password: `, `Proceed? (y/n) `. Each
-/// line raises at most once, until the next newline.
-///
-/// Lines the person typed on are not tested: once [`TerminalSession::write`]
-/// has sent input after a line started, that line is the shell's echo of a
-/// command (or the person answering a prompt that already raised), and the
-/// person is evidently present. This is a heuristic: typing ahead while a
-/// program is still printing also marks the line being printed as typed.
-struct LineWatcher {
-    /// Each rule's pattern, in rule order.
-    patterns: regex::RegexSet,
-    /// The `until` patterns of the rules that have one, and which rule each
-    /// belongs to.
-    untils: regex::RegexSet,
-    until_rules: Vec<usize>,
-    line: Vec<u8>,
-    pending_cr: bool,
-    state: EscState,
-    /// `Shared::typed` when the current line started.
-    typed_at_start: u64,
-    /// The current line already matched a pattern, or an `until`.
-    fired: bool,
-    until_fired: bool,
-    /// Output arrived since the partial line was last tested.
-    dirty: bool,
-    shared: Arc<Shared>,
-    tx: async_channel::Sender<SessionEvent>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EscState {
-    Ground,
-    Esc,
-    /// ESC followed by intermediates (0x20-0x2F), as in `ESC ( B`; ends at
-    /// the final byte (0x30-0x7E).
-    EscIntermediate,
-    Csi,
-    /// OSC/DCS/APC/PM/SOS string, ended by BEL or ST.
-    Str,
-    StrEsc,
-}
-
-const MAX_WATCH_LINE: usize = 4096;
-
-impl LineWatcher {
-    fn new(rules: &[WatchRule], shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>) -> Result<Self, regex::Error> {
-        let typed_at_start = shared.typed.load(Ordering::Acquire);
-        let untils: Vec<(usize, &str)> =
-            rules.iter().enumerate().filter_map(|(rule, r)| Some((rule, r.until.as_deref()?))).collect();
-        Ok(Self {
-            patterns: regex::RegexSet::new(rules.iter().map(|rule| rule.pattern.as_str()))?,
-            untils: regex::RegexSet::new(untils.iter().map(|(_, until)| *until))?,
-            until_rules: untils.iter().map(|(rule, _)| *rule).collect(),
-            line: Vec::new(),
-            pending_cr: false,
-            state: EscState::Ground,
-            typed_at_start,
-            fired: false,
-            until_fired: false,
-            dirty: false,
-            shared,
-            tx,
-        })
-    }
-
-    fn feed(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.state = match self.state {
-                EscState::Ground => match b {
-                    0x1b => EscState::Esc,
-                    b'\n' => {
-                        self.finish_line();
-                        EscState::Ground
-                    }
-                    b'\r' => {
-                        self.pending_cr = true;
-                        EscState::Ground
-                    }
-                    0x08 => {
-                        self.line.pop();
-                        self.dirty = true;
-                        EscState::Ground
-                    }
-                    0x00..=0x1f | 0x7f => EscState::Ground,
-                    _ => {
-                        if self.pending_cr {
-                            self.line.clear();
-                            self.pending_cr = false;
-                        }
-                        if self.line.len() < MAX_WATCH_LINE {
-                            self.line.push(b);
-                            self.dirty = true;
-                        }
-                        EscState::Ground
-                    }
-                },
-                EscState::Esc => match b {
-                    b'[' => EscState::Csi,
-                    b']' | b'P' | b'_' | b'^' | b'X' => EscState::Str,
-                    0x20..=0x2f => EscState::EscIntermediate,
-                    0x1b => EscState::Esc,
-                    _ => EscState::Ground,
-                },
-                EscState::EscIntermediate => match b {
-                    0x30..=0x7e => EscState::Ground,
-                    0x1b => EscState::Esc,
-                    // CAN and SUB abort a sequence.
-                    0x18 | 0x1a => EscState::Ground,
-                    _ => EscState::EscIntermediate,
-                },
-                EscState::Csi => match b {
-                    0x40..=0x7e => EscState::Ground,
-                    0x1b => EscState::Esc,
-                    _ => EscState::Csi,
-                },
-                EscState::Str => match b {
-                    0x07 => EscState::Ground,
-                    0x1b => EscState::StrEsc,
-                    _ => EscState::Str,
-                },
-                EscState::StrEsc => EscState::Ground,
-            };
-        }
-    }
-
-    /// Output paused: test the partial line (a prompt waiting for input).
-    fn idle(&mut self) {
-        if std::mem::take(&mut self.dirty) && !self.pending_cr {
-            self.test_line();
-        }
-    }
-
-    fn finish_line(&mut self) {
-        self.test_line();
-        self.pending_cr = false;
-        self.line.clear();
-        self.fired = false;
-        self.until_fired = false;
-        self.dirty = false;
-        self.typed_at_start = self.shared.typed.load(Ordering::Acquire);
-    }
-
-    fn test_line(&mut self) {
-        if self.line.is_empty() || self.shared.typed.load(Ordering::Acquire) != self.typed_at_start {
-            return;
-        }
-        let text = String::from_utf8_lossy(&self.line);
-        let mut hits = Vec::new();
-        if !self.fired
-            && let Some(rule) = self.patterns.matches(&text).iter().next()
-        {
-            self.fired = true;
-            hits.push(WatchHit::Match { rule });
-        }
-        if !self.until_fired
-            && let Some(ix) = self.untils.matches(&text).iter().next()
-        {
-            self.until_fired = true;
-            hits.push(WatchHit::Until { rule: self.until_rules[ix] });
-        }
-        for hit in hits {
-            let mut queue = self.shared.watch.lock().unwrap_or_else(|e| e.into_inner());
-            if push_hit(&mut queue, hit) {
-                let _ = self.tx.try_send(SessionEvent::Watch);
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct Sessions {
     next_id: u64,
@@ -1160,7 +1014,7 @@ impl Sessions {
         // child is started.
         let watcher = match spec.watch.is_empty() {
             true => None,
-            false => Some(LineWatcher::new(&spec.watch, shared.clone(), tx.clone())?),
+            false => Some(WatchTee::new(&spec.watch, shared.clone(), tx.clone())?),
         };
         let pty_slot = Arc::new(OnceLock::new());
         let listener = Listener { tx: tx.clone(), shared: shared.clone(), pty: pty_slot.clone() };
@@ -1322,10 +1176,10 @@ impl Sessions {
 mod tests {
     use std::sync::{Arc, atomic::Ordering};
 
-    use super::{LineWatcher, MAX_QUEUED_OSC, OscTee, SessionEvent, Shared, ShellSpec, WatchHit, WatchRule, osc};
+    use super::{MAX_QUEUED_OSC, OscTee, SessionEvent, Shared, ShellSpec, WatchHit, WatchRule, WatchTee, osc};
 
     struct Probe {
-        watcher: LineWatcher,
+        watcher: WatchTee,
         shared: Arc<Shared>,
         rx: async_channel::Receiver<SessionEvent>,
     }
@@ -1339,7 +1193,7 @@ mod tests {
         fn with(rules: &[WatchRule]) -> Self {
             let shared = Arc::new(Shared::default());
             let (tx, rx) = async_channel::unbounded();
-            let watcher = LineWatcher::new(rules, shared.clone(), tx).unwrap();
+            let watcher = WatchTee::new(rules, shared.clone(), tx).unwrap();
             Self { watcher, shared, rx }
         }
 
@@ -1370,50 +1224,6 @@ mod tests {
     }
 
     #[test]
-    fn complete_lines_match() {
-        let mut p = Probe::new(&["NEEDS_INPUT"]);
-        p.watcher.feed(b"hello\r\nagent NEEDS_INPUT now\r\nbye\n");
-        assert_eq!(p.take(), vec![0]);
-    }
-
-    #[test]
-    fn partial_prompt_matches_when_output_pauses_once_per_line() {
-        let mut p = Probe::new(&["[Pp]assword:"]);
-        p.watcher.feed(b"user@host's pass");
-        p.watcher.idle();
-        assert!(p.take().is_empty());
-        p.watcher.feed(b"word: ");
-        p.watcher.idle();
-        assert_eq!(p.take(), vec![0]);
-        // Further pauses and the eventual newline do not raise it again.
-        p.watcher.idle();
-        p.watcher.feed(b"\x1b[0m");
-        p.watcher.idle();
-        p.watcher.feed(b"\r\n");
-        assert!(p.take().is_empty());
-        // The next line can raise again.
-        p.watcher.feed(b"Password: ");
-        p.watcher.idle();
-        assert_eq!(p.take(), vec![0]);
-    }
-
-    #[test]
-    fn typed_lines_are_not_tested() {
-        let mut p = Probe::new(&["[Pp]assword:"]);
-        // Prompt, then the person types a command containing the pattern.
-        p.watcher.feed(b"$ ");
-        p.watcher.idle();
-        p.typed();
-        p.watcher.feed(b"echo Password:");
-        p.watcher.idle();
-        p.watcher.feed(b"\r\n");
-        assert!(p.take().is_empty(), "the shell's echo does not raise");
-        // Program output on the next line does.
-        p.watcher.feed(b"Password:\r\n");
-        assert_eq!(p.take(), vec![0]);
-    }
-
-    #[test]
     fn floods_coalesce_into_one_event() {
         let mut p = Probe::new(&["NEEDS_INPUT"]);
         for i in 0..10_000 {
@@ -1424,22 +1234,15 @@ mod tests {
     }
 
     #[test]
-    fn escape_intermediates_are_skipped() {
-        let mut p = Probe::new(&["^ready$"]);
-        // `tput sgr0` emits ESC ( B; a charset designation must not leave a `B`.
-        p.watcher.feed(b"\x1b(Bready\x1b(B\x1b[m\n");
-        assert_eq!(p.take(), vec![0]);
-        p.watcher.feed(b"\x1b)0\x1b#8ready\x1b%G\n");
-        assert_eq!(p.take(), vec![0]);
-    }
-
-    #[test]
-    fn carriage_return_overwrites() {
-        let mut p = Probe::new(&["^done$"]);
-        p.watcher.feed(b"50%\r");
+    fn writes_mark_the_line_as_typed() {
+        let mut p = Probe::new(&["[Pp]assword:"]);
+        p.watcher.feed(b"$ ");
         p.watcher.idle();
-        p.watcher.feed(b"done\n");
-        assert_eq!(p.take(), vec![0]);
+        p.typed();
+        p.watcher.feed(b"echo Password:");
+        p.watcher.idle();
+        p.watcher.feed(b"\r\nPassword:\r\n");
+        assert_eq!(p.take(), vec![0], "only the program's line raises");
     }
 
     #[test]
@@ -1522,47 +1325,6 @@ mod tests {
     }
 
     #[test]
-    fn a_match_names_its_rule_and_an_until_line_is_its_own_hit() {
-        let rules = [
-            WatchRule::new("never"),
-            WatchRule { pattern: "Password:".into(), state: None, until: Some("^Welcome".into()) },
-            WatchRule { pattern: "other".into(), state: None, until: Some("^Bye".into()) },
-        ];
-        let mut p = Probe::with(&rules);
-        p.watcher.feed(b"Password:\r\nWelcome back\r\nBye now\r\nBye again\r\n");
-        assert_eq!(
-            p.hits(),
-            [
-                WatchHit::Match { rule: 1 },
-                WatchHit::Until { rule: 1 },
-                WatchHit::Until { rule: 2 },
-            ],
-            "the second Bye joins the first"
-        );
-        // A rule with `until` and no pattern match still ends on its line.
-        p.watcher.feed(b"Welcome\n");
-        assert_eq!(p.hits(), [WatchHit::Until { rule: 1 }]);
-    }
-
-    #[test]
-    fn an_until_on_a_typed_line_does_not_count_and_one_line_ends_once() {
-        let rules = [WatchRule { pattern: "x".into(), state: None, until: Some("done".into()) }];
-        let mut p = Probe::with(&rules);
-        p.watcher.feed(b"$ ");
-        p.watcher.idle();
-        p.typed();
-        p.watcher.feed(b"echo done");
-        p.watcher.idle();
-        p.watcher.feed(b"\r\n");
-        assert_eq!(p.hits(), [], "the shell's echo does not end it");
-        p.watcher.feed(b"all done");
-        p.watcher.idle();
-        p.watcher.idle();
-        p.watcher.feed(b"\r\n");
-        assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }], "a partial line ends it once");
-    }
-
-    #[test]
     fn a_flood_of_until_lines_queues_one_hit() {
         let rules = [WatchRule { pattern: "x".into(), state: None, until: Some("done".into()) }];
         let mut p = Probe::with(&rules);
@@ -1570,15 +1332,6 @@ mod tests {
             p.watcher.feed(b"done\n");
         }
         assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }]);
-    }
-
-    #[test]
-    fn a_pattern_that_is_not_a_regex_fails_before_anything_starts() {
-        let (tx, _rx) = async_channel::unbounded();
-        let bad = [WatchRule::new("(")];
-        assert!(LineWatcher::new(&bad, Arc::new(Shared::default()), tx.clone()).is_err());
-        let bad = [WatchRule { pattern: "x".into(), state: None, until: Some("(".into()) }];
-        assert!(LineWatcher::new(&bad, Arc::new(Shared::default()), tx).is_err());
     }
 
     #[test]
