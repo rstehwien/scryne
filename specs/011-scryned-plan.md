@@ -117,13 +117,14 @@ Goal: `scryned` serves sessions over the local socket, with attach, checkpoint, 
 Goal: daemons start themselves, are reached locally or over a command, and are run from `scry` (R3.4, R3.5, R6.2, R7, R8).
 
 ### Tasks
-- [ ] Failing tests first: shorthand expansion, `--scryned`, the R3.5 refusal wording, the `daemon.stop` confirm flow.
-- [ ] `scryned start`: detached under `setsid` or, with linger, `systemd-run --user --scope`; the `KillUserProcesses` warning; a start lock so concurrent starts make one daemon; log file rotated at 10 MB.
-- [ ] Idle exit after 10 minutes with no sessions and no connections.
-- [ ] `refuse` with its session list; `daemon.retire`.
-- [ ] `scryned connect --stdio`, `stop`, `version`.
-- [ ] `scryne-transport` command transport; `scry ls`, `new`, `attach` (raw mode, `Ctrl+]` detaches), `stop`, `version`, `retire` with `--via`, `--ssh`, `--docker`, `--podman`, `--scryned`.
-- [ ] Static musl builds of `scryned` and `scry` for x86-64 and arm64, and a script that makes them.
+- [x] Failing tests first: shorthand expansion, `--scryned`, the R3.5 refusal wording, the `daemon.stop` confirm flow.
+- [x] `scryned start`: detached under `setsid` or, with linger, `systemd-run --user --scope`; the `KillUserProcesses` warning; a start lock so concurrent starts make one daemon; log file rotated at 10 MB.
+- [x] Idle exit after 10 minutes with no sessions and no connections.
+- [x] `refuse` with its session list; `daemon.retire`.
+- [x] `scryned connect --stdio`, `stop`, `version`.
+- [x] `scryne-transport` command transport; `scry ls`, `new`, `attach` (raw mode, `Ctrl+]` detaches), `stop`, `version`, `retire` with `--via`, `--ssh`, `--docker`, `--podman`, `--scryned`.
+- [x] Static musl builds of `scryned` and `scry` for x86-64 and arm64, and a script that makes them.
+- [ ] By hand (owner): R10's Remote and Logout rows.
 
 ### Acceptance criteria
 - Tests: two starters give one daemon; version cases from R10 against test daemons built at other levels; retire then end the last session exits the old daemon.
@@ -134,6 +135,20 @@ Goal: daemons start themselves, are reached locally or over a command, and are r
 
 ### Risks / blockers
 - Logout and remote checks need the owner's machines; record them as manual evidence.
+
+### Notes
+- `scry` without a route starts the local daemon as the UI does (`ls`, `new`, `attach`); `stop`, `version` and `retire` never start one.
+- `--via` takes every argument up to a `--` or the end, so it goes after the other options.
+- A refused connection that sends anything but `daemon.retire` is closed; `daemon.retire` from a welcomed connection is `invalid`.
+- Phase 05 uses `launch::ensure_running` (it runs `scryned start`, so the daemon is never the UI's child), `launch::logout_warning` and `refusal_message`.
+
+### Evidence
+- `crates/scryne-transport/src/`: `route.rs` (options and shorthands), `link.rs` (was `local.rs`: local socket or command, `poll`-driven), `launch.rs`, `stop.rs`. `crates/scryne-client`: `refusal_message`.
+- `crates/scryned/src/`: `start.rs` (lock, `systemd-run` then `setsid`, `serve --detached`), `log.rs` (timestamps, rotation), `cli.rs`, `scry/` (the `scry` binary, in this package so its tests run both binaries); `daemon.rs` gains `Config::protocol` and `idle_exit`, the refused state, idle and retired exit. `scripts/static-build.sh` writes `target/static/{x86_64,aarch64}/`.
+- Tests, written first and red: `scryne-client/tests/refusal.rs` (3), `scryne-transport/tests/route.rs` (6), `scryned/tests/lifecycle.rs` (12: every R10 version case, retire, idle exit, stop flow, four concurrent starters, `connect --stdio`), `scryned/tests/scry.rs` (4, `attach` driven through a PTY).
+- `connect --stdio` copies with a read/write loop: `io::copy` splices pipe to socket and stalled the bridge.
+- Static x86-64 binaries run start, `new`, `ls`, `--via`, `stop` by hand; arm64 is built (rust-lld) but not run. The `systemd-run` path is untested here (Linger=no).
+- `cargo fmt --check` and `cargo clippy --workspace --all-targets --features trial -D warnings` clean; `cargo test --workspace --features trial`: 306 app, 82 status, 30 protocol, 31 client, 11 transport, 43 `scryned`, all pass; `cargo audit`: no advisories.
 
 ## Phase 05 - The UI on the daemon
 

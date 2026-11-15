@@ -8,48 +8,56 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use scryne_protocol::{
-    ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, PREAMBLE, PROTOCOL, Received, Refuse,
-    Reply, Request, RequestId, ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef,
+    ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, PREAMBLE, PROTOCOL, ProtocolVersion,
+    Received, Refuse, Reply, Request, RequestId, ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef,
     agree_capabilities, negotiate,
 };
 use uuid::Uuid;
 
 use crate::conn::{Conn, Peer};
+use crate::log;
 use crate::session::{CreateError, Owner, Session, Started};
 
 /// The capabilities this daemon offers.
 const CAPABILITIES: [&str; 0] = [];
 const WORKSPACE_FILE: &str = "workspace-id";
-
-macro_rules! log {
-    ($($arg:tt)*) => { eprintln!("scryned: {}", format_args!($($arg)*)) };
-}
+/// A daemon with no sessions and no connections for this long exits.
+pub const IDLE_EXIT: Duration = Duration::from_mins(10);
 
 pub struct Config {
     pub runtime_dir: PathBuf,
     pub state_dir: PathBuf,
     /// Peers must run as this user.
     pub uid: u32,
+    /// The one protocol version this daemon speaks: [`PROTOCOL`] except in
+    /// tests of other levels.
+    pub protocol: ProtocolVersion,
+    pub idle_exit: Duration,
 }
 
 impl Config {
+    /// A daemon in these directories, for the current user.
+    pub fn new(runtime_dir: PathBuf, state_dir: PathBuf) -> Self {
+        Self { runtime_dir, state_dir, uid: current_uid(), protocol: PROTOCOL, idle_exit: IDLE_EXIT }
+    }
+
     /// The directories the environment names, for the current user.
     pub fn from_env() -> Self {
-        Self {
-            runtime_dir: scryne_transport::runtime_dir(),
-            state_dir: scryne_transport::state_dir(),
-            // SAFETY: getuid cannot fail.
-            uid: unsafe { libc::getuid() },
-        }
+        Self::new(scryne_transport::runtime_dir(), scryne_transport::state_dir())
     }
 
     pub fn socket(&self) -> PathBuf {
-        scryne_transport::socket_path(&self.runtime_dir, PROTOCOL.level())
+        scryne_transport::socket_path(&self.runtime_dir, self.protocol.level())
     }
+}
+
+pub fn current_uid() -> u32 {
+    // SAFETY: getuid cannot fail.
+    unsafe { libc::getuid() }
 }
 
 pub struct Daemon {
@@ -64,6 +72,10 @@ pub struct Daemon {
     /// Takes no new sessions.
     retired: AtomicBool,
     stopping: AtomicBool,
+    /// Connections being served, welcomed or not.
+    open: Mutex<usize>,
+    /// Signalled when connections or sessions come and go, or on stop.
+    life: Condvar,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -91,6 +103,8 @@ impl Daemon {
             next_stream: AtomicU32::new(1),
             retired: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
+            open: Mutex::new(0),
+            life: Condvar::new(),
         }))
     }
 
@@ -102,16 +116,14 @@ impl Daemon {
         DaemonInfo {
             version: env!("CARGO_PKG_VERSION").into(),
             build: option_env!("SCRYNE_BUILD").unwrap_or("dev").into(),
-            protocol: PROTOCOL,
+            protocol: self.config.protocol,
         }
     }
 
     /// Makes the runtime directory (0700) and binds the socket (0600). A
     /// socket file nobody answers on is left from a daemon that is gone.
     pub fn bind(&self) -> io::Result<UnixListener> {
-        let dir = &self.config.runtime_dir;
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        private_dir(&self.config.runtime_dir)?;
         let path = self.config.socket();
         if path.exists() {
             if UnixStream::connect(&path).is_ok() {
@@ -127,9 +139,16 @@ impl Daemon {
         Ok(listener)
     }
 
-    /// Accepts connections until `daemon.stop` ends the daemon.
+    /// Accepts connections until the daemon is stopped, is idle for
+    /// [`Config::idle_exit`], or is retired and its last session and
+    /// connection are gone.
     pub fn serve(self: &Arc<Self>, listener: &UnixListener) -> io::Result<()> {
         log!("listening on {}", self.config.socket().display());
+        let daemon = self.clone();
+        std::thread::Builder::new()
+            .name("lifecycle".into())
+            .spawn(move || daemon.watch_idle())
+            .expect("a thread starts");
         for stream in listener.incoming() {
             if self.stopping.load(Ordering::Acquire) {
                 break;
@@ -162,11 +181,57 @@ impl Daemon {
             Ok(uid) => return log!("refused a connection from uid {uid}"),
             Err(error) => return log!("refused a connection whose user is unknown: {error}"),
         }
-        let mut handler = Handler { daemon: self.clone(), stream, decoder: Decoder::new(), conn: None };
+        *lock(&self.open) += 1;
+        self.life.notify_all();
+        let mut handler = Handler { daemon: self.clone(), stream, decoder: Decoder::new(), conn: None, refused: None };
         handler.run();
         if let Some(conn) = handler.conn.take() {
             self.drop_conn(&conn);
         }
+        *lock(&self.open) -= 1;
+        self.life.notify_all();
+    }
+
+    /// Exits the daemon once it is idle: at once when retired, otherwise
+    /// after [`Config::idle_exit`].
+    fn watch_idle(self: &Arc<Self>) {
+        let mut open = lock(&self.open);
+        let mut idle_since: Option<Instant> = None;
+        loop {
+            if self.stopping.load(Ordering::Acquire) {
+                return;
+            }
+            if *open > 0 || self.session_count() > 0 {
+                idle_since = None;
+                open = self.life.wait(open).unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            let since = *idle_since.get_or_insert_with(Instant::now);
+            if self.is_retired() {
+                log!("retired, with no sessions or connections left: exiting");
+                break;
+            }
+            let Some(left) = self.config.idle_exit.checked_sub(since.elapsed()).filter(|left| !left.is_zero()) else {
+                log!("idle for {} s: exiting", self.config.idle_exit.as_secs());
+                break;
+            };
+            open = self.life.wait_timeout(open, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        drop(open);
+        self.stop();
+    }
+
+    pub fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
+    }
+
+    /// Takes no new sessions from now on; returns how many are running.
+    fn retire(&self) -> u32 {
+        self.retired.store(true, Ordering::Release);
+        let sessions = self.session_count();
+        log!("retired, with {sessions} sessions running");
+        self.life.notify_all();
+        u32::try_from(sessions).unwrap_or(u32::MAX)
     }
 
     fn session(&self, id: Uuid) -> Option<Arc<Session>> {
@@ -195,6 +260,7 @@ impl Daemon {
     /// Ends every session and stops accepting connections.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
+        self.life.notify_all();
         for session in self.sessions() {
             session.end();
         }
@@ -214,6 +280,9 @@ impl Owner for Daemon {
     fn exited(&self, session: &Arc<Session>) {
         lock(&self.sessions).remove(&session.id);
         self.broadcast(&ToClient::Event(DaemonEvent::SessionRemoved { session_id: session.id }));
+        // Under the lock the idle watcher waits with, so it cannot miss this.
+        let _open = lock(&self.open);
+        self.life.notify_all();
     }
 }
 
@@ -224,6 +293,8 @@ struct Handler {
     decoder: Decoder,
     /// Set once the client is welcomed.
     conn: Option<Arc<Conn>>,
+    /// Set once the client is refused: only `daemon.retire` may follow.
+    refused: Option<Arc<Conn>>,
 }
 
 /// Why a connection ends.
@@ -249,14 +320,15 @@ impl Handler {
                 Err(end) => break end,
             }
         };
+        let conn = self.conn.clone().or_else(|| self.refused.clone());
         let conn = match end {
             End::Protocol(message) => {
                 log!("closing a connection: {message}");
-                let conn = self.conn.clone().unwrap_or_else(|| self.writer(None));
+                let conn = conn.unwrap_or_else(|| self.writer(None));
                 conn.send(&ToClient::ProtocolError { message });
                 Some(conn)
             }
-            End::Closed => self.conn.clone(),
+            End::Closed => conn,
         };
         // What is queued is still written, then the socket closes.
         if let Some(conn) = conn {
@@ -297,6 +369,9 @@ impl Handler {
                 Ok(None) => return Ok(()),
                 Err(error) => return Err(End::Protocol(error.to_string())),
             };
+            if let Some(conn) = &self.refused {
+                return Err(self.after_refuse(conn, frame));
+            }
             match (frame, self.conn.clone()) {
                 (Frame::Control(map), conn) => match ToDaemon::decode(map) {
                     Ok(Received::Message(message)) => self.message(message, conn)?,
@@ -324,11 +399,24 @@ impl Handler {
         }
     }
 
+    /// A refused connection may send `daemon.retire`, which is answered;
+    /// either way, it then closes.
+    fn after_refuse(&self, conn: &Conn, frame: Frame) -> End {
+        if let Frame::Control(map) = frame
+            && let Ok(Received::Message(ToDaemon::Request { id, request: Request::DaemonRetire {} })) =
+                ToDaemon::decode(map)
+        {
+            let sessions = self.daemon.retire();
+            conn.send(&ToClient::Reply { id, result: Ok(Reply::Retired { sessions }.to_result()) });
+        }
+        End::Closed
+    }
+
     fn message(&mut self, message: ToDaemon, conn: Option<Arc<Conn>>) -> Result<(), End> {
         match (message, conn) {
             (ToDaemon::Hello(hello), None) => {
                 let peer = Peer { client_id: hello.client_id, client: hello.client.clone() };
-                match negotiate(hello.protocol, PROTOCOL) {
+                match negotiate(hello.protocol, self.daemon.config.protocol) {
                     Ok(protocol) => {
                         let conn = self.writer(Some(peer));
                         let offered: Vec<String> = CAPABILITIES.iter().map(|c| c.to_string()).collect();
@@ -359,8 +447,8 @@ impl Handler {
                             update,
                             sessions: self.daemon.sessions().iter().map(|session| session.summary()).collect(),
                         }));
-                        conn.close();
-                        Err(End::Closed)
+                        self.refused = Some(conn);
+                        Ok(())
                     }
                 }
             }
@@ -457,10 +545,9 @@ impl Handler {
                     daemon.stop();
                 }
             }
+            // Retiring is for a daemon of another level, after `refuse`.
             Request::DaemonRetire {} => {
-                daemon.retired.store(true, Ordering::Release);
-                let sessions = u32::try_from(lock(&daemon.sessions).len()).unwrap_or(u32::MAX);
-                reply(Ok(Reply::Retired { sessions }));
+                reply(Err(ErrorBody::new(INVALID, "daemon.retire follows a refusal; this client speaks this level")));
             }
             Request::Ping {} => reply(Ok(Reply::Done)),
         }
@@ -470,7 +557,7 @@ impl Handler {
     /// the client knows of it.
     fn create(&self, create: scryne_protocol::SessionCreate) -> Result<Started, ErrorBody> {
         let daemon = &self.daemon;
-        if daemon.retired.load(Ordering::Acquire) || daemon.stopping.load(Ordering::Acquire) {
+        if daemon.is_retired() || daemon.stopping.load(Ordering::Acquire) {
             return Err(ErrorBody::new("retired", "this daemon takes no new sessions"));
         }
         if create.argv.is_empty() {
@@ -534,7 +621,10 @@ fn workspace_id(state_dir: &Path) -> io::Result<Uuid> {
     match fs::read_to_string(&path) {
         Ok(text) => match Uuid::parse_str(text.trim()) {
             Ok(id) => return Ok(id),
-            Err(error) => log!("replacing the unreadable {}: {error}", path.display()),
+            Err(error) => {
+                log!("replacing the unreadable {}: {error}", path.display());
+                fs::remove_file(&path)?;
+            }
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
@@ -543,8 +633,23 @@ fn workspace_id(state_dir: &Path) -> io::Result<Uuid> {
     let id = Uuid::new_v4();
     let temp = state_dir.join(format!("{WORKSPACE_FILE}.{}", std::process::id()));
     fs::write(&temp, format!("{id}\n"))?;
-    fs::rename(&temp, &path)?;
-    Ok(id)
+    // A link, unlike a rename, never replaces an ID another daemon kept
+    // first; that one is the workspace's.
+    let linked = match fs::hard_link(&temp, &path) {
+        Ok(()) => Ok(id),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Uuid::parse_str(fs::read_to_string(&path)?.trim()).map_err(io::Error::other)
+        }
+        Err(error) => Err(error),
+    };
+    let _ = fs::remove_file(&temp);
+    linked
+}
+
+/// Makes `dir` and its parents, and makes `dir` private (0700).
+pub fn private_dir(dir: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
 fn hostname() -> String {

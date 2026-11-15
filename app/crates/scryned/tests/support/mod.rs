@@ -42,6 +42,8 @@ pub struct TestDaemon {
     pub dir: PathBuf,
     pub daemon: Arc<Daemon>,
     pub socket: PathBuf,
+    /// The thread `serve` runs on, which ends when the daemon exits.
+    pub serving: std::thread::JoinHandle<std::io::Result<()>>,
 }
 
 impl TestDaemon {
@@ -51,14 +53,32 @@ impl TestDaemon {
 
     /// A daemon that takes only peers running as `uid`.
     pub fn start_as(name: &str, uid: u32) -> Self {
+        Self::start_with(name, |config| config.uid = uid)
+    }
+
+    /// A daemon whose configuration `configure` changes first.
+    pub fn start_with(name: &str, configure: impl FnOnce(&mut Config)) -> Self {
         let dir = temp_dir(name);
-        let config = Config { runtime_dir: dir.join("run"), state_dir: dir.join("state"), uid };
+        let mut config = Config::new(dir.join("run"), dir.join("state"));
+        configure(&mut config);
         let socket = config.socket();
         let daemon = Daemon::new(config).unwrap();
         let listener = daemon.bind().unwrap();
-        let serving = daemon.clone();
-        std::thread::spawn(move || serving.serve(&listener));
-        Self { dir, daemon, socket }
+        let daemon_ = daemon.clone();
+        let serving = std::thread::spawn(move || daemon_.serve(&listener));
+        Self { dir, daemon, socket, serving }
+    }
+
+    /// Waits up to `timeout` for the daemon to exit by itself.
+    pub fn exits_within(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while !self.serving.is_finished() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     pub fn link(&self) -> Link {
@@ -83,6 +103,11 @@ impl Drop for TestDaemon {
 
 pub fn identity(n: u128) -> Identity {
     Identity::new(ClientInfo { name: "test".into(), version: "0.0.0".into() }, Uuid::from_u128(n), Role::Cli)
+}
+
+/// An identity that offers `protocol`.
+pub fn identity_at(n: u128, protocol: scryne_protocol::ProtocolVersion) -> Identity {
+    Identity { protocol, ..identity(n) }
 }
 
 pub fn link(socket: &Path, n: u128) -> Link {

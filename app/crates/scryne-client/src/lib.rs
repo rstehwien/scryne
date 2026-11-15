@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use scryne_protocol::{
     AttachMode, ClientInfo, DaemonEvent, Decoder, ErrorBody, Frame, Hello, PREAMBLE, PROTOCOL, ProtocolVersion,
-    Received, Refuse, Reply, Request, RequestId, Role, SessionChanged, Size, ToClient, ToDaemon, UNSUPPORTED, Welcome,
-    Writer, negotiate,
+    Received, Refuse, Reply, Request, RequestId, Role, SessionChanged, Size, ToClient, ToDaemon, UNSUPPORTED, Update,
+    Welcome, Writer, negotiate,
 };
 use uuid::Uuid;
 
@@ -663,4 +663,27 @@ impl Client {
         connection.state = State::Disconnected { due: now + retry_in, signalled: false };
         self.events.push_back(Event::Disconnected { conn, reason, retry_in: Some(retry_in) });
     }
+}
+
+/// A refusal in the words the person reads (spec 011 R3.5). `client` and
+/// `protocol` are this client's own; `scryned` is the path of the daemon's
+/// binary on its machine, which the person updates when the daemon is the
+/// older side.
+pub fn refusal_message(client: &ClientInfo, protocol: ProtocolVersion, refuse: &Refuse, scryned: &str) -> String {
+    let daemon = &refuse.daemon;
+    let host = &refuse.workspace.host;
+    let versions = format!(
+        "This {} {} speaks scryned protocol {protocol}; {host} runs scryned {} (protocol {}).",
+        client.name, client.version, daemon.version, daemon.protocol
+    );
+    let update = match refuse.update {
+        Update::Daemon => format!(" Update {scryned} on {host}."),
+        Update::Client => format!(" Update {}.", client.name),
+    };
+    let sessions = match refuse.sessions.len() {
+        0 => String::new(),
+        1 => format!(" 1 session is still running on scryned {}.", daemon.version),
+        n => format!(" {n} sessions are still running on scryned {}.", daemon.version),
+    };
+    versions + &update + &sessions
 }

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 publish = false
-description = "scryned: the per-user daemon that owns Scryne's terminal and agent sessions"
+description = "scryned, the per-user daemon that owns Scryne's terminal and agent sessions, and scry, its command-line client"
 
 [lib]
 path = "src/lib.rs"
@@ -14,18 +14,26 @@ path = "src/lib.rs"
 name = "scryned"
 path = "src/main.rs"
 
+# The command-line client (spec 011 R8). It uses the library's CLI helpers,
+# never its daemon.
+[[bin]]
+name = "scry"
+path = "src/scry/main.rs"
+
 [dependencies]
 # The same release as the UI's, so a checkpoint the daemon writes is read by
 # the same emulator in the UI.
 alacritty_terminal = "=0.26.0"
 libc = "0.2"
+scryne-client = { path = "../scryne-client" }
 scryne-protocol = { path = "../scryne-protocol" }
 scryne-status = { path = "../scryne-status" }
 scryne-transport = { path = "../scryne-transport" }
+# SIGWINCH for `scry attach`; the same release as the UI's.
+signal-hook = "=0.4.5"
 uuid = { version = "=1.29.0", features = ["v4", "serde"] }
 
 [dev-dependencies]
-scryne-client = { path = "../scryne-client" }
 serde_json = "1"
 
 [lints]
