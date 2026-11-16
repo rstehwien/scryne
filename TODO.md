@@ -12,17 +12,14 @@ phase plan; write each spec against the code when its turn comes. The
 [Orca gap analysis](docs/comparison.md#current-gap-analysis-low-friction-ide-replacement)
 explains the priorities below. Reorganized and research checked 2026-11-08.
 
-Current cycle: [009-previews](specs/009-previews-spec.md), web/media previews,
-X11/XWayland startup, project-launch fixes and terminal usability improvements. Its
-[clarification answers](specs/009-previews-questions-01.md) are folded and all
-nine phases of its [plan](specs/009-previews-plan.md), including the
-[final review](specs/009-previews-final-review.md) fixes, are implemented and
-checked on Ubuntu; macOS checks and the owner's hands-on checks are pending,
-so cross-platform acceptance is not complete. Next
-architectural work is the
-[UI/daemon separation](docs/daemon-architecture.md), with its implementation
-spec written against the tree when that cycle begins. Daily use still selects
-the remaining work; the spec review process remains in place.
+Current cycle: [011-scryned](specs/011-scryned-spec.md), the workspace daemon,
+its protocol, `scry`, and the UI running every session on the local daemon.
+Phases 01–05 of its [plan](specs/011-scryned-plan.md) are built on Ubuntu; the
+[final review](specs/011-scryned-final-review.md) fixes are Phases 06 and 07,
+then the owner checks. Spec 009's and 010's macOS and owner checks are still
+pending. The ordered next steps are under
+[Toward daily use of scryned](#toward-daily-use-of-scryned). Daily use still
+selects the remaining work; the spec review process remains in place.
 
 ## Projects and getting to work
 
@@ -368,16 +365,80 @@ monitoring and shared file/Git watches. A workspace is that machine's set of
 projects. One UI can connect to several workspaces, including local. The UI
 owns layout/presentation and editing. This is future design work, not built.
 
-- [ ] **Design `scryned` lifecycle before a spec.** The first UI starts the
-  local daemon if needed. Closing/crashing/disconnecting the UI leaves sessions
-  running, like `emacsclient`/`emacs --daemon`; reconnect resumes them. Machine
-  shutdown loses live sessions. Provide deliberate stop commands in both UI
-  and CLI that name the sessions they will end. Settle several UIs per daemon.
-- [ ] **Design one protocol over byte streams.** Local Unix socket (Windows
-  named pipe later); SSH via `ssh host scryne-agent --stdio` or a forwarded
-  socket; existing Docker/devbox via `docker exec -i` and stdin/stdout. Settle
-  the final executable name, authentication, version matching/install/update,
-  terminal I/O streaming, subscriptions, reconnect and responsiveness.
+### Toward daily use of scryned
+
+The goal: move the owner's work and personal projects onto Scryne. The UI runs
+on macOS and Ubuntu; `scryned` runs on macOS, the Ubuntu desktop, Ubuntu in
+Docker or Podman, and Ubuntu in WSL as a stretch. At home most work is on the
+Ubuntu desktop, directly or from the Mac mini; at work the MacBook runs
+natively and the agents are moving into Podman. Driving personal projects from
+the work machine must not need remote desktop. Take these in order; write each
+spec against the tree when its turn comes.
+
+- [ ] **Finish spec 011.** Plan Phases 06 and 07 (the final-review fixes), then
+  the owner checks: R10's `kill -9` with Claude Code, Remote (`ssh` to the
+  Ubuntu desktop, `docker exec` to the devbox) and Logout.
+- [ ] **scryned and the UI on macOS.** Run `scripts/mac-check.sh` on the Mac
+  mini and the work MacBook, extended with the daemon: the bundle installs
+  `scryned` and `scry`, the UI starts the daemon, sessions survive quitting
+  the UI. Spec 011 final review T8 lists what has never run on macOS (PTY
+  `poll` handling, socket paths).
+- [ ] **scryned in Podman at work.** The static Linux binary in the work
+  container, reached with `--podman NAME`; where the binary lives in the
+  container (image, volume or copied in); the container's lifetime ends its
+  sessions.
+- [ ] **Remote sessions in the UI (next spec).** One UI holds several
+  workspaces at once: local, `ssh:` the Ubuntu desktop, `podman:` the work
+  container. Sessions first; remote files and Git follow (the items below).
+  Takes spec 011's T1 (dead-connection detection: ping and handshake
+  deadlines) and T2 (checkpoints over slow links). Every remote workspace is
+  one command transport (one `ssh` or `podman exec` per machine, carrying all
+  its sessions); nothing listens on the network. `ssh` must log in without
+  prompting (keys and an agent; `ControlMaster` speeds reconnects), because
+  the UI has no terminal and stdin carries the protocol.
+- [ ] **Stretch: scryned in Ubuntu on WSL.** The Linux daemon inside WSL. First
+  check that WSL keeps the distro, and so the daemon, running once no
+  Windows-side `wsl.exe` is attached; add a `wsl:` route shorthand.
+
+For co-workers on Windows, WSL and macOS, if they become interested. Not
+scheduled:
+
+- [ ] **The UI on Windows, on a WSL daemon.** Reach the daemon through the
+  command transport (`wsl.exe … scryned connect --stdio`), so Windows needs no
+  local socket. Replace `poll()` with a reader thread per connection, build
+  the Unix-socket code only on Unix, start `wsl.exe` without a console window.
+  The same build reaches `ssh.exe`, `docker.exe` and `podman.exe` targets
+  (Docker and Podman Desktop run Linux containers in a WSL2 VM). A WSL
+  workspace has Linux paths: until remote files exist, the UI can only reach
+  them through the slow `\\wsl.localhost\<distro>\…` share. Spec 011 final
+  review I13.
+- [ ] **`scry` on every platform.** `crossterm` in place of the hand-written
+  raw mode, so `scry attach` runs on Windows too.
+- [ ] **A native Windows daemon.** `interprocess` local sockets (named pipes on
+  Windows) with a same-user check through the pipe client's process token;
+  ConPTY through `alacritty_terminal::tty`; a Job Object per session for
+  `session.end`. First, a fidelity check like spec 011 Phase 01: do OSC 7501,
+  3008 and 133 survive ConPTY, and if not, does a bundled newer
+  `conpty.dll`/OpenConsole fix it. Sessions end at Windows sign-out. Other
+  machines reach it through Windows' OpenSSH Server (`ssh winbox scryned.exe
+  connect --stdio`). Local TCP
+  was rejected (it cannot tell who is connecting), and AF_UNIX cannot cross
+  the WSL2 boundary.
+- [ ] **The UI inside WSL (WSLg).** The Linux build with a local daemon; a
+  test pass, not code. GPUI may fall back to software rendering.
+- [ ] **Spec 011 debt.** T3 (unknown enum values and `Request::minor` before
+  protocol 1.0), T4 (launch blocks the UI thread), T5 (SIGTERM handling,
+  thread exhaustion), T7 (file sizes). See the
+  [final review](specs/011-scryned-final-review.md).
+
+### Remote workspace design
+
+- [x] **Design `scryned` lifecycle before a spec.** Settled and built in spec
+  011 (R7, R9): the first client starts the daemon, sessions outlive the UI,
+  several UIs per daemon, stop commands that name the sessions they end.
+- [x] **Design one protocol over byte streams.** Settled and built in spec 011
+  (R2–R6): local socket, command transports (`ssh`, `docker`, `podman`),
+  versioning, streaming, reconnect.
 - [ ] **Separate UI state from machine state.** Move `Sessions` and shared
   directory listings/watches/Git status into the daemon. Replace the old use of
   “workspace” for the window (`Workspace`) and `workspace.json`. Reconcile

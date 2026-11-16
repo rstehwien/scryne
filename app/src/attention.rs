@@ -7,10 +7,7 @@ use std::time::Instant;
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
 
-use crate::sessions::{
-    TerminalSession,
-    status::{Model, Status},
-};
+use crate::sessions::{TerminalSession, status::Status, status_view::StatusView};
 
 /// A session's status and unread mark, as the indicators and Next attention
 /// read them.
@@ -23,7 +20,7 @@ pub struct AttentionEntry {
 }
 
 impl AttentionEntry {
-    pub fn of(model: &Model) -> Self {
+    pub fn of(model: &StatusView) -> Self {
         Self { status: model.status(), unread: model.unread(), since: model.since() }
     }
 

@@ -2,7 +2,9 @@
 # Builds and runs the Scryne you are changing beside the installed copy, with
 # a state directory of its own, so the two never overwrite each other's
 # layout.json and workspace.json (README.md, "Using Scryne while developing
-# it"). Settings are shared; set $SCRYNE_CONFIG to change that.
+# it"), and a runtime directory of its own, so it runs its own scryned and
+# never attaches to the installed copy's sessions. Settings are shared; set
+# $SCRYNE_CONFIG to change that.
 #
 # Usage: scripts/scryne-dev.sh [--debug] [--fresh | --reseed] [-- ARGS...]   (from app/ or anywhere)
 #   --debug   run a debug build instead of a release one
@@ -90,4 +92,7 @@ esac
 echo "scryne-dev.sh: state in $dev" >&2
 # $SCRYNE_LAYOUT would point both copies at one layout file.
 unset SCRYNE_LAYOUT
-SCRYNE_STATE_DIR="$dev" exec cargo run "${profile[@]}" --features previews --bin scryne -- "$@"
+# The scryned the development copy starts, beside its binary.
+cargo build "${profile[@]}" -p scryned --bin scryned --bin scry
+SCRYNE_STATE_DIR="$dev" SCRYNE_RUNTIME_DIR="$dev/run" \
+    exec cargo run "${profile[@]}" --features previews --bin scryne -- "$@"

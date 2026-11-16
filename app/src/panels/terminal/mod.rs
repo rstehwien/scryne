@@ -48,6 +48,9 @@ pub use palette::Palette as TerminalPalette;
 /// Key context for terminal bindings.
 const CONTEXT: &str = "ScryneTerminal";
 
+/// What a session's tab shows while the connection to its daemon is lost.
+pub const DISCONNECTED: &str = "Disconnected: reconnecting";
+
 gpui_kit::actions!(
     scryne_terminal,
     [
@@ -230,8 +233,14 @@ impl TerminalPanel {
             return Some(Self::new(session, window, cx));
         }
         let mut spec = ShellSpec::from_layout(info);
-        let latest = Sessions::global(cx).read(cx).is_latest(&spec.session_id);
-        let banner = restore::apply(&mut spec, latest, &crate::config::settings(cx).profiles);
+        // A session the daemon still runs reattaches as it is (spec 011
+        // R9.2); the rest relaunch.
+        let banner = if Sessions::is_held(&spec.session_id, cx) {
+            None
+        } else {
+            let latest = Sessions::global(cx).read(cx).is_latest(&spec.session_id);
+            restore::apply(&mut spec, latest, &crate::config::settings(cx).profiles)
+        };
         match Sessions::spawn_as(id, spec, cx) {
             Ok(session) => {
                 session.update(cx, |session, cx| session.set_banner(banner, cx));
@@ -835,13 +844,18 @@ impl Render for TerminalPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let relaunch = self.render_banner(cx);
         let theme = cx.theme();
-        let exit = self.session.read(cx).exit_info();
-        let banner = exit.map(|exit| {
-            let (text, color) = match exit.code {
+        let session = self.session.read(cx);
+        let exit = session.exit_info();
+        // The last screen stays while the connection is lost (spec 011 R9.3).
+        let disconnected = session.is_disconnected().then(|| (DISCONNECTED.to_string(), theme.warning));
+        let banner = disconnected.or_else(|| {
+            exit.map(|exit| match exit.code {
                 Some(0) => ("Process exited".to_string(), theme.muted_foreground),
                 Some(code) => (format!("Process exited with status {code}"), theme.danger),
                 None => ("Process terminated".to_string(), theme.muted_foreground),
-            };
+            })
+        });
+        let banner = banner.map(|(text, color)| {
             h_flex()
                 .flex_none()
                 .h(px(26.))

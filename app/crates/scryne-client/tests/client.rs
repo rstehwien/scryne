@@ -334,6 +334,31 @@ fn an_unknown_must_understand_frame_ends_the_connection() {
 }
 
 #[test]
+fn the_stream_is_known_once_the_daemon_names_it() {
+    let (mut client, conn, mut daemon) = connected();
+    let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode: AttachMode::Control }).unwrap();
+    daemon.read(&mut client, conn);
+    assert_eq!(client.stream(conn, SESSION), None, "not named before the reply");
+    reply(&mut client, conn, id, &Reply::Attached { stream: 9 }, secs(1));
+    assert_eq!(client.stream(conn, SESSION), Some(9));
+}
+
+#[test]
+fn the_screen_is_rebuilding_until_the_checkpoint_has_all_arrived() {
+    let (mut client, conn, mut daemon) = connected();
+    let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode: AttachMode::View }).unwrap();
+    daemon.read(&mut client, conn);
+    reply(&mut client, conn, id, &Reply::Attached { stream: 5 }, secs(1));
+    assert!(!client.is_rebuilding(conn, SESSION));
+    send(&mut client, conn, &checkpoint(5, 100, 6), secs(1));
+    assert!(client.is_rebuilding(conn, SESSION));
+    send_raw(&mut client, conn, 5, b"SCR", secs(1));
+    assert!(client.is_rebuilding(conn, SESSION), "half of it");
+    send_raw(&mut client, conn, 5, b"EEN", secs(1));
+    assert!(!client.is_rebuilding(conn, SESSION));
+}
+
+#[test]
 fn checkpoint_then_output_reaches_the_screen() {
     let (mut client, conn, mut daemon) = connected();
     attach(&mut client, conn, &mut daemon, AttachMode::View, 5, 100, b"SCREEN");

@@ -6,7 +6,7 @@ Spec: [011-scryned-spec.md](011-scryned-spec.md). Clarification:
 
 ## Gaps
 - `setup` (R4.2) comes from `status_setup` (`app/src/sessions/terminal.rs:630`); the UI's colour, clipboard and pixel-size replies (R5.9) are at `terminal.rs:604`.
-- The development script is `app/scripts/scryne-dev.sh`, not `scripts/scryne-dev.sh` (R6.1), and sets no runtime directory yet.
+- The development script is `app/scripts/scryne-dev.sh`, not `scripts/scryne-dev.sh` (R6.1); it sets its own runtime directory from Phase 05.
 
 ## Phase 01 - Workspace and checkpoint fidelity
 
@@ -155,13 +155,14 @@ Goal: daemons start themselves, are reached locally or over a command, and are r
 Goal: every UI session runs on the local daemon, and survives the UI closing or the connection dropping (R1.3, R3.5, R7.3, R9).
 
 ### Tasks
-- [ ] `TerminalSession` keeps its `Term` as a client-side screen fed by checkpoint and output; input, resize, status actions, rename (`meta`), clear and end become requests. Its emulator's own replies are dropped except R5.9's three, sent while controller. Remove the app's PTY code.
-- [ ] Launch: connect or start the local daemon; reattach saved sessions it holds; restore the rest as today with the banner.
-- [ ] Status, unread and Inbox rows from `session.changed`; focus-read sends `mark-read`.
-- [ ] Disconnected tab state and reconnect schedule (R9.3).
-- [ ] Other-level sockets: `hello`, refusal message, **Retire old scryned**, **Stop scryned…** listing sessions; both versions in the tooltip.
-- [ ] `app/scripts/scryne-dev.sh` sets its own `SCRYNE_RUNTIME_DIR`; the trial runs its own daemon the same way.
-- [ ] The Linux install and macOS bundle scripts install `scryned` and `scry` beside `scryne`.
+- [x] `TerminalSession` keeps its `Term` as a client-side screen fed by checkpoint and output; input, resize, status actions, rename (`meta`), clear and end become requests. Its emulator's own replies are dropped except R5.9's three, sent while controller. Remove the app's PTY code.
+- [x] Launch: connect or start the local daemon; reattach saved sessions it holds; restore the rest as today with the banner.
+- [x] Status, unread and Inbox rows from `session.changed`; focus-read sends `mark-read`.
+- [x] Disconnected tab state and reconnect schedule (R9.3).
+- [x] Other-level sockets: `hello`, refusal message, **Retire old scryned**, **Stop scryned…** listing sessions; both versions in the tooltip.
+- [x] `app/scripts/scryne-dev.sh` sets its own `SCRYNE_RUNTIME_DIR`; the trial runs its own daemon the same way.
+- [x] The Linux install and macOS bundle scripts install `scryned` and `scry` beside `scryne`.
+- [ ] By hand (owner): R10's `kill -9` row with Claude Code.
 
 ### Acceptance criteria
 - Trial checks: reattach after a restart, Disconnected state, reconnect, Inbox from daemon status.
@@ -174,3 +175,69 @@ Goal: every UI session runs on the local daemon, and survives the UI closing or 
 ### Risks / blockers
 - The UI keys sessions by `u64` (`terminal.rs:231`); keep it locally and map to the session UUID.
 - Every trial check that spawns a terminal now depends on the daemon; failures there will be broad.
+
+### Notes
+- The quit prompt names only unsaved documents: sessions keep running on scryned.
+- Typing in a session another UI controls takes control back.
+- **Stop scryned…** on another level retires it, then hangs up each listed session's process group (`kill` after 3 s); there is no cross-level `session.end`. On Windows the signal is a no-op.
+- Sessions get scryned's environment plus the spec's and `session_env`, not the UI's.
+- A trial restart is a second in-process UI that reattaches, so sections end only their own sessions.
+- `scryned` is a dev-dependency and an optional `trial` dependency; `regex` and `polling` are gone.
+- The UI starts the `scryned` beside its own executable, else the one on `PATH`.
+
+### Evidence
+- New in `app/src/`: `sessions/daemon.rs` (connection, screens, reconnect, refusals), `sessions/status_view.rs`, `workspace/daemon.rs` (tooltip, dialogs), `bin/trial/scryned.rs`. Rewritten: `sessions/terminal.rs`, `workspace/quit.rs`.
+- Tests written with the code, not first: `daemon.rs` 3 (early input, reattach without resending, a failed start), `status_view.rs` 5, `terminal.rs` 2, `scryne-client` 2.
+- Trial: `scryned.connected`, `.disconnected`, `.reconnect`, `.refusal`, `.stop-other`, `inbox.daemon-status`, `restore.restart-reattach`, `restore.restart-screen`, `sessions.quit-keeps-sessions`. Full trial: 212/215, identical runs; the 3 failures are the expected ones.
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets --features trial -D warnings` (also with `previews`) clean; `cargo test --workspace --features trial`: 308 app, 82 status, 30 protocol, 33 client, 11 transport, 43 `scryned`, all pass; `cargo audit`: no advisories.
+
+## Phase 06 - Final-review fixes: protocol, daemon and `scry`
+
+Goal: close the protocol, daemon and `scry` items of the [final review](011-scryned-final-review.md); each fix has a regression test written first.
+
+### Tasks
+- [ ] I1 (daemon side): `daemon.stop` joins the messages every version keeps and is accepted after `refuse` (amend R3.1).
+- [ ] I2: refuse oversized `meta` at `session.create` and `session.meta`; a reply too large for a frame is an `error`, never a panic.
+- [ ] I3: `session.end` kills the group after 3 s even once the leader has exited.
+- [ ] I4: check on Ubuntu whether logout with linger off removes `$XDG_RUNTIME_DIR`; if it does, the default runtime directory becomes `<state dir>/run` (amend R6.1).
+- [ ] I9: queued `session.changed` coalesces per session, and control bytes count toward the 4 MiB cap.
+- [ ] I10: an output offset that overflows is a protocol error.
+- [ ] I11: `session.removed` follows the session's queued output.
+- [ ] I12: `scry attach` forwards only R5.9's three replies and resets the terminal's modes on exit.
+- [ ] I8 (client): a reconnect reattaches as `view` unless this client is still the controller.
+- [ ] C1: a refused connection is never retried. C2: a message before `welcome` ends the handshake. C3: stale workspace IDs and duplicate connections are removed.
+- [ ] C7: `create` spawns outside the session-map lock. C8: a create racing `daemon.stop` is ended; stop ends only the sessions it listed.
+- [ ] C9: no integer `as` casts in `crates/`. C10: the duplicated writer and frame code is merged.
+
+### Acceptance criteria
+- A test fails before and passes after each item; workspace fmt, clippy, tests and audit pass.
+
+### Out of scope
+- UI changes (Phase 07); debt items T1–T9.
+
+### Risks / blockers
+- I4 needs a real logout on the owner's Ubuntu machine.
+
+## Phase 07 - Final-review fixes: the UI
+
+Goal: close the UI items of the final review.
+
+### Tasks
+- [ ] I1 (UI): **Stop scryned…** on another level re-handshakes and stops through `daemon.stop`; no process signals.
+- [ ] I5: a screen counts as rebuilt only once the whole checkpoint has been fed to it.
+- [ ] I6: closing a tab forgets its attachment in any connection state; an `end` that could not be sent is reported.
+- [ ] I7: a lost connection clears every screen's held input.
+- [ ] I14: the UI shows the logout warning.
+- [ ] I15: **Stop scryned…** for the UI's own daemon from the status bar's `scryned` item; reword R7.4.
+- [ ] C4: retire and stop run off the UI thread. C5: one refusal dialog per launch, none after Retire. C6: `session.removed` drops the client's attachment.
+- [ ] Update the final review's markers and add its Resolution section.
+
+### Acceptance criteria
+- A test fails before and passes after each item; the full trial passes the same in two runs.
+
+### Out of scope
+- Windows (I13, deferred to `TODO.md`); macOS checks (a follow-up per the project's rule).
+
+### Risks / blockers
+- I5 and I6 are races; their tests must drive a checkpoint and a loss through one read.
+- The full trial takes over 15 minutes for its two runs; give it a longer timeout. A trial killed mid-run leaves its `trial-output/run-N` daemon and sessions running: stop it with `SCRYNE_RUNTIME_DIR=trial-output/run-N SCRYNE_STATE_DIR=trial-output/state-N scryned stop --yes`.

@@ -50,6 +50,8 @@ mod repos;
 mod restart;
 #[path = "trial/resume.rs"]
 mod resume;
+#[path = "trial/scryned.rs"]
+mod scryned;
 #[path = "trial/sessions.rs"]
 mod sessions;
 #[path = "trial/settings.rs"]
@@ -100,13 +102,25 @@ fn orchestrate() -> anyhow::Result<()> {
     let out = out_dir();
     std::fs::create_dir_all(&out)?;
     let exe = std::env::current_exe()?;
+    build_scryned()?;
     let mut runs = Vec::new();
     let mut results = Vec::new();
     for n in 1..=2 {
         let file = out.join(format!("results-run{n}.json"));
         let _ = std::fs::remove_file(&file);
         let started = Instant::now();
-        let status = Command::new(&exe).args(["--single", &n.to_string()]).status()?;
+        // Each run has a scryned of its own, which its sessions run on.
+        let (run_dir, state_dir) = (out.join(format!("run-{n}")), out.join(format!("state-{n}")));
+        for dir in [&run_dir, &state_dir] {
+            if dir.exists() {
+                std::fs::remove_dir_all(dir)?;
+            }
+        }
+        let status = Command::new(&exe)
+            .args(["--single", &n.to_string()])
+            .env("SCRYNE_RUNTIME_DIR", &run_dir)
+            .env("SCRYNE_STATE_DIR", &state_dir)
+            .status()?;
         let secs = started.elapsed().as_secs_f64();
         let result: Option<Value> = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok());
         runs.push(json!({
@@ -163,6 +177,39 @@ fn orchestrate() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Builds the `scryned` beside this binary, which the trial's sessions run
+/// on, when cargo runs the trial.
+fn build_scryned() -> anyhow::Result<()> {
+    let Some(cargo) = std::env::var_os("CARGO") else { return Ok(()) };
+    let mut build = Command::new(cargo);
+    build.args(["build", "-q", "-p", "scryned"]).current_dir(env!("CARGO_MANIFEST_DIR"));
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    anyhow::ensure!(build.status()?.success(), "building scryned failed");
+    Ok(())
+}
+
+/// Stops the run's own scryned, ending what its sessions still run.
+fn stop_scryned() {
+    use scryne_protocol::{ClientInfo, Request, Role};
+    let identity = scryne_client::Identity::new(
+        ClientInfo { name: "trial".into(), version: "0".into() },
+        uuid::Uuid::new_v4(),
+        Role::Cli,
+    );
+    let socket = scryne_transport::socket_path(&scryne_transport::runtime_dir(), scryne_protocol::PROTOCOL.level());
+    let wait = std::time::Duration::from_secs(5);
+    match scryne_transport::Link::connect(&socket, identity, wait) {
+        Ok(mut link) => {
+            if let Err(err) = link.request(Request::DaemonStop { confirm: true }, wait) {
+                eprintln!("trial: stopping scryned failed: {err}");
+            }
+        }
+        Err(err) => eprintln!("trial: cannot reach scryned to stop it: {err}"),
+    }
+}
+
 fn summary(checks: &[Value]) -> Value {
     let count = |want: Value| checks.iter().filter(|c| c["pass"] == want).count();
     json!({"passed": count(json!(true)), "failed": count(json!(false)), "blocked": count(Value::Null), "total": checks.len()})
@@ -178,6 +225,16 @@ fn section(t: &mut Trial, name: &str, area: &str, f: impl FnOnce(&mut Trial) -> 
 }
 
 fn run_single(n: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        std::env::var_os("SCRYNE_RUNTIME_DIR").is_some(),
+        "SCRYNE_RUNTIME_DIR is unset: run the trial without --single, which gives each run a scryned of its own"
+    );
+    let result = run_checks(n);
+    stop_scryned();
+    result
+}
+
+fn run_checks(n: usize) -> anyhow::Result<()> {
     let out = out_dir();
     std::fs::create_dir_all(&out)?;
     let run_started = Instant::now();
@@ -249,6 +306,7 @@ fn run_single(n: usize) -> anyhow::Result<()> {
     section(&mut t, "inbox.indicators", "indicators", indicators::indicators);
     section(&mut t, "tabs.close", "tabs", tabs::tabs);
     section(&mut t, "browser", "browser", browser::browser_section);
+    section(&mut t, "scryned", "scryned", scryned::scryned);
 
     let rss_end = rss_kb();
     t.check(

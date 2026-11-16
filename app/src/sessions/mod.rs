@@ -1,8 +1,10 @@
 //! Long-lived sessions owned by the app, not by panels.
 
+pub mod daemon;
 pub mod identity;
 pub mod launch;
 pub mod restore;
+pub mod status_view;
 pub mod terminal;
 
 pub use scryne_status::{osc, status};

@@ -346,6 +346,19 @@ impl Client {
             .is_some_and(|attachment| attachment.controller)
     }
 
+    /// The stream the session is attached on, once the daemon has named it.
+    pub fn stream(&self, conn: ConnId, session_id: Uuid) -> Option<u32> {
+        self.connections.get(&conn)?.attachments.get(&session_id)?.stream
+    }
+
+    /// Checkpoint bytes are still to come: the screen is being rebuilt.
+    pub fn is_rebuilding(&self, conn: ConnId, session_id: Uuid) -> bool {
+        self.connections
+            .get(&conn)
+            .and_then(|connection| connection.attachments.get(&session_id))
+            .is_some_and(|attachment| attachment.checkpoint_left > 0)
+    }
+
     /// The output offset the session's screen holds.
     pub fn offset(&self, conn: ConnId, session_id: Uuid) -> Option<u64> {
         Some(self.connections.get(&conn)?.attachments.get(&session_id)?.held)

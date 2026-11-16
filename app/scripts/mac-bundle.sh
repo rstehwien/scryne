@@ -25,12 +25,17 @@ if [[ -z "$version" ]]; then
     exit 1
 fi
 cargo build --release --features previews --bin scryne
+# The daemon and its command-line client go beside the UI, which starts
+# that scryned (spec 011 R1.2).
+cargo build --release -p scryned --bin scryned --bin scry
 
 release="${CARGO_TARGET_DIR:-target}/release"
 bundle="$release/$NAME.app"
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-cp "$release/scryne" "$bundle/Contents/MacOS/scryne"
+for bin in scryne scryned scry; do
+    cp "$release/$bin" "$bundle/Contents/MacOS/$bin"
+done
 
 # iconutil expects both standard and Retina representations in an iconset.
 iconset="$(mktemp -d)/Scryne.iconset"

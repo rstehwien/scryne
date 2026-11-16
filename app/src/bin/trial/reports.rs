@@ -220,7 +220,7 @@ fn status(t: &mut Trial) -> anyhow::Result<()> {
 }
 
 /// A session whose agent was typed by hand into a plain shell, from its first
-/// report through the quit prompt to its banner after a relaunch.
+/// report to its banner after a relaunch.
 fn hand_typed_agent(t: &mut Trial) -> anyhow::Result<()> {
     let root = t.root.clone();
     let agent = t.shared.agent_key.clone();
@@ -253,27 +253,15 @@ fn hand_typed_agent(t: &mut Trial) -> anyhow::Result<()> {
         json!({"agent_before": was_agent, "agent_after": is_agent, "icon": format!("{icon:?}"), "label": label, "idle_ms": ms_opt(idle)}),
     );
 
-    // The quit prompt lists it with its status.
-    let quitting = t.with_ws(|ws, window, cx| ws.request_quit(window, cx));
-    t.settle(300);
-    let prompt = t.read(|ws, _| ws.quit_prompt().cloned());
-    let listed = prompt.as_ref().and_then(|p| {
-        let at = p.agents.iter().position(|label| label.as_ref() == "Build box")?;
-        p.statuses.get(at).copied()
-    });
-    t.key("escape")?;
-    t.settle(300);
-    t.check(
-        "reports.quit-prompt-status",
-        AREA,
-        "The quit prompt lists a hand-typed agent by its reported title, with its status",
-        Some(!quitting && listed == Some(Status::Idle)),
-        json!({"quitting": quitting, "status_listed": listed.map(Status::label)}),
-    );
-
     // A relaunch from the saved layout: a shell with the banner of the
-    // first agent profile that has Claude's glyph, not an agent.
+    // first agent profile that has Claude's glyph, not an agent. The
+    // session has ended first, as after a reboot: one scryned still holds
+    // is reattached instead.
     let layout = t.read(|ws, cx| ws.layout_json(cx));
+    t.app(|_, cx| s.update(cx, |s, _| s.shutdown()));
+    let ended = t.wait_until(Duration::from_secs(10), |t| t.h.cx.read_entity(&s, |s, _| s.exit_info().is_some()));
+    anyhow::ensure!(ended.is_some(), "the hand-typed agent's session did not end");
+    t.settle(300);
     let saved_agent = layout.contains("\"agent\": true") && layout.contains("\"app\": \"claude\"");
     let dir = t.out.join("reports-relaunch");
     std::fs::create_dir_all(&dir)?;

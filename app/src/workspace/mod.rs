@@ -9,6 +9,7 @@
 pub mod badges;
 mod browser;
 mod chrome;
+pub mod daemon;
 pub mod focus;
 pub mod folders;
 mod inbox;
@@ -503,6 +504,8 @@ pub struct Workspace {
     /// The Inbox's slot as last seen or set, to tell the owner's drag
     /// (spec 010 R5.2).
     inbox_slot: crate::panels::inbox::size::Slot,
+    /// Daemons of other levels that refused this UI (spec 011 R9.5).
+    refusals: Vec<crate::sessions::daemon::Refusal>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -570,6 +573,7 @@ impl Workspace {
                 }
             }),
             cx.observe(&Attention::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::sessions::terminal::daemon_state(cx), |_, _, cx| cx.notify()),
             // A file's project follows the projects' items.
             cx.observe(&projects, |this, _, cx| {
                 this.refresh_filter(cx);
@@ -616,6 +620,7 @@ impl Workspace {
             message: None,
             inbox_watch: None,
             inbox_slot: crate::panels::inbox::size::Slot::default(),
+            refusals: Vec::new(),
             _subscriptions: subscriptions,
         };
 
@@ -638,6 +643,7 @@ impl Workspace {
 
         this.shown_sessions = this.shown_session_ids(cx);
         this.watch_explorer(window, cx);
+        this.probe_refusals(window, cx);
 
         // Quitting cannot be refused from here; the Quit action and closing
         // the window ask about unsaved documents before it gets this far.
@@ -1887,17 +1893,10 @@ impl Workspace {
         !self.ask_before_quitting(window, cx)
     }
 
-    /// When documents are dirty or agents are running, ask before quitting
-    /// (Quit then quits). Returns false when there is nothing to ask about.
+    /// When documents are dirty, ask before quitting (Quit then quits).
+    /// Returns false when there is nothing to ask about.
     fn ask_before_quitting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let dirty = crate::documents::Documents::global(cx).read(cx).dirty_paths(cx);
-        let agents = quit::running_agents(cx);
-        let folders = self.folders(cx);
-        let prompt = quit::QuitPrompt {
-            files: dirty.iter().map(|path| display_path(path, &folders)).collect(),
-            agents: agents.iter().map(|session| quit::shown_label(session, cx)).collect(),
-            statuses: agents.iter().map(|session| session.read(cx).status().status()).collect(),
-        };
+        let prompt = self.quit_prompt_for(cx);
         if prompt.is_empty() {
             return false;
         }
@@ -1907,9 +1906,17 @@ impl Workspace {
         if self.quit_prompt.is_some() {
             window.close_all_dialogs(cx);
         }
-        quit::open(&prompt, &agents, cx.entity().downgrade(), window, cx);
+        quit::open(&prompt, cx.entity().downgrade(), window, cx);
         self.quit_prompt = Some(prompt);
         true
+    }
+
+    /// What quitting now would ask about: the unsaved documents. Sessions
+    /// keep running on scryned (spec 011 R7.2), so none is listed.
+    pub fn quit_prompt_for(&self, cx: &App) -> quit::QuitPrompt {
+        let dirty = crate::documents::Documents::global(cx).read(cx).dirty_paths(cx);
+        let folders = self.folders(cx);
+        quit::QuitPrompt { files: dirty.iter().map(|path| display_path(path, &folders)).collect() }
     }
 
     /// Whether the quit prompt is open.
@@ -1966,12 +1973,6 @@ fn show_settings_error(err: &ConfigError, outcome: &str, window: &mut Window, cx
 /// The directories among `paths`, canonical, in order.
 fn existing_dirs(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     paths.into_iter().filter(|path| path.is_dir()).map(|path| path.canonicalize().unwrap_or(path)).collect()
-}
-
-/// An agent session counts as running if it is an agent (see
-/// [`crate::sessions::status::Model::is_agent`]) and has not exited.
-pub(super) fn is_running_agent(session: &TerminalSession) -> bool {
-    session.is_alive() && session.status().is_agent()
 }
 
 fn first_tab_group(node: &PaneNode) -> Option<NodeId> {

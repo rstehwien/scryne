@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use alacritty_terminal::tty;
 use gpui_kit::App;
 
 /// The user's login shell: `$SHELL`, else `/bin/sh`.
@@ -37,18 +36,26 @@ pub const PROBE_ARGS: [&str; 3] = ["-l", "-i", "-c"];
 /// Scryne meets do; `ConPTY`'s PowerShell does not.)
 pub const LOGIN_FLAG: bool = true;
 
-/// PTY options for `shell` in `cwd` with `env`.
-pub fn pty_options(
-    shell: tty::Shell,
-    working_directory: Option<PathBuf>,
-    env: impl IntoIterator<Item = (String, String)>,
-) -> tty::Options {
-    tty::Options { shell: Some(shell), working_directory, drain_on_exit: true, env: env.into_iter().collect() }
+/// A signal sent to a session's process group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    HangUp,
+    Kill,
 }
 
-/// The child's process id.
-pub fn child_pid(pty: &tty::Pty) -> Option<u32> {
-    Some(pty.child().id())
+/// Sends `signal` to the process group `pid` leads. A PID that is no
+/// process group is left alone.
+pub fn signal_group(pid: u32, signal: Signal) {
+    let number = match signal {
+        Signal::HangUp => libc::SIGHUP,
+        Signal::Kill => libc::SIGKILL,
+    };
+    // A PID too large for pid_t names no process.
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
+    if pid > 0 {
+        // SAFETY: kill takes any pid and signal number; a negative pid names a group.
+        unsafe { libc::kill(-pid, number) };
+    }
 }
 
 /// A path from raw bytes, such as `git status -z` output: Unix paths need

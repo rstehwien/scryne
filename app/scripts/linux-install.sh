@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Installs a stable copy of Scryne on Linux, apart from the build tree, so
 # later builds (and a broken one) leave the copy you work in alone. It builds
-# the release binary with web and media previews (WebKitGTK: see README.md),
-# copies it to <prefix>/bin/scryne, keeps the copy it replaces as
-# scryne.previous, and writes a desktop entry that starts the installed copy.
-# A running Scryne keeps running the copy it started from.
+# the release binary with web and media previews (WebKitGTK: see README.md)
+# and static scryned and scry for this machine (scripts/static-build.sh),
+# copies them to <prefix>/bin/, keeps each copy it replaces as
+# <name>.previous, and writes a desktop entry that starts the installed copy.
+# A running Scryne, or scryned, keeps running the copy it started from; a
+# scryned of another protocol level is offered for retiring when the new
+# Scryne starts.
 #
 # Usage: scripts/linux-install.sh [--prefix DIR] [--rollback]   (from app/ or anywhere)
 #   --prefix DIR  install under DIR instead of ~/.local
@@ -49,15 +52,21 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}"
 applications="$data/applications"
 stamp="$data/$APP_ID/installed.txt"
 
+readonly BINARIES=(scryne scryned scry)
+
 if [[ $rollback == 1 ]]; then
     if [[ ! -x "$dest.previous" ]]; then
         echo "linux-install.sh: no $dest.previous to roll back to" >&2
         exit 1
     fi
-    # Swap the two, so a second rollback undoes the first.
-    mv -f "$dest" "$dest.rollback"
-    mv -f "$dest.previous" "$dest"
-    mv -f "$dest.rollback" "$dest.previous"
+    # Swap each with its previous copy, so a second rollback undoes the first.
+    for name in "${BINARIES[@]}"; do
+        file="$bin_dir/$name"
+        [[ -e "$file.previous" ]] || continue
+        mv -f "$file" "$file.rollback"
+        mv -f "$file.previous" "$file"
+        mv -f "$file.rollback" "$file.previous"
+    done
     echo "rolled back: $dest is the previous copy again (restart Scryne to use it)" >&2
     echo "$dest"
     exit 0
@@ -86,15 +95,25 @@ case "$release" in
     *) release="$app_dir/$release" ;;
 esac
 
+static="$("$app_dir/scripts/static-build.sh" "$(uname -m)" | head -n 1)"
+static="${static%/*}"
+
 # Copy beside the destination, then rename over it: a rename never touches
-# the file a running Scryne was started from.
+# the file a running Scryne or scryned was started from.
 mkdir -p "$bin_dir"
-cp "$release/scryne" "$dest.new"
-chmod 755 "$dest.new"
-if [[ -e "$dest" ]]; then
-    mv -f "$dest" "$dest.previous"
-fi
-mv -f "$dest.new" "$dest"
+for name in "${BINARIES[@]}"; do
+    case "$name" in
+        scryne) source="$release/scryne" ;;
+        *) source="$static/$name" ;;
+    esac
+    file="$bin_dir/$name"
+    cp "$source" "$file.new"
+    chmod 755 "$file.new"
+    if [[ -e "$file" ]]; then
+        mv -f "$file" "$file.previous"
+    fi
+    mv -f "$file.new" "$file"
+done
 
 # Install the icon in the user's fallback theme, including custom XDG homes.
 icons="$data/icons/hicolor"

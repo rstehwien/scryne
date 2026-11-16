@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use alacritty_terminal::tty;
 use gpui_kit::App;
 
 /// Windows has no login shell; ConPTY runs PowerShell, as alacritty does.
@@ -25,20 +24,16 @@ pub const PROBE_ARGS: [&str; 2] = ["-NoProfile", "-Command"];
 /// PowerShell takes no `-l`.
 pub const LOGIN_FLAG: bool = false;
 
-/// PTY options for `shell` in `cwd` with `env`. ConPTY needs the arguments
-/// escaped.
-pub fn pty_options(
-    shell: tty::Shell,
-    working_directory: Option<PathBuf>,
-    env: std::collections::HashMap<String, String>,
-) -> tty::Options {
-    tty::Options { shell: Some(shell), working_directory, drain_on_exit: true, env, escape_args: true }
+/// A signal sent to a session's process group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    HangUp,
+    Kill,
 }
 
-/// The child's process id.
-pub fn child_pid(pty: &tty::Pty) -> Option<u32> {
-    pty.child_watcher().pid().map(|pid| pid.get())
-}
+/// Windows has no process-group signals; sessions run in scryned, which
+/// is Unix only.
+pub fn signal_group(_: u32, _: Signal) {}
 
 /// A path from raw bytes, such as `git status -z` output (UTF-8 on Windows).
 pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {

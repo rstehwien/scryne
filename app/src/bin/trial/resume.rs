@@ -1,11 +1,10 @@
-//! Quit and resume: the quit prompt lists the running agents; a restarted
-//! app types each agent's resume line or shows the "agent not running"
-//! banner. The fake agents are `echo` commands in `bash --norc`.
+//! Quit and resume: quitting leaves the agents running; after they end (as
+//! a reboot ends them), a restarted app types each agent's resume line or
+//! shows the "agent not running" banner. The fake agents are `echo` commands in `bash --norc`.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use anyhow::Context as _;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -29,6 +28,7 @@ struct Started {
     key: String,
     label: String,
     agent_session: Option<String>,
+    session_id: uuid::Uuid,
 }
 
 pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
@@ -67,6 +67,7 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
             key: s.key().to_string(),
             label: String::new(),
             agent_session: s.spec.agent_session.clone(),
+            session_id: s.spec.session_id,
         }));
     }
     // Labels once all have started: the two `latest` get suffixes.
@@ -84,31 +85,40 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     let first = t.terminal_session(&started[0].key)?;
     t.wait_text(&first, Duration::from_secs(8), |text| text.contains("START"));
 
-    // The quit prompt lists the agents; Escape cancels it.
-    let quitting = t.with_ws(|ws, window, cx| ws.request_quit(window, cx));
-    t.settle(300);
-    let prompt = t.read(|ws, _| ws.quit_prompt().cloned());
-    let dialog = t.app(|window, cx| window.has_active_dialog(cx));
-    let shot = t.shot("quit-prompt");
-    t.key("escape")?;
-    t.settle(300);
-    let cancelled = !t.read(|ws, _| ws.is_quit_prompt_open()) && !t.app(|window, cx| window.has_active_dialog(cx));
-    let agents: Vec<String> =
-        prompt.as_ref().map(|p| p.agents.iter().map(|a| a.to_string()).collect()).unwrap_or_default();
-    let listed = started.iter().all(|s| agents.contains(&s.label));
-    t.check_shot(
-        "sessions.quit-prompt",
+    // Quitting asks only about unsaved documents: the agents keep running
+    // on scryned (spec 011 R7.2).
+    let (prompt, dirty) = t.read(|ws, cx| {
+        (ws.quit_prompt_for(cx), scryne::documents::Documents::global(cx).read(cx).dirty_paths(cx).len())
+    });
+    let mut running = Vec::new();
+    for s in &started {
+        let session = t.terminal_session(&s.key)?;
+        running.push(t.h.cx.read_entity(&session, |s, _| s.is_alive() && s.status().is_agent()));
+    }
+    t.check(
+        "sessions.quit-keeps-sessions",
         "sessions",
-        "Quitting with agent sessions running opens a prompt that lists each one by icon and label; Escape cancels it",
-        Some(!quitting && dialog && listed && cancelled),
-        json!({"quitting": quitting, "dialog": dialog, "agents": agents, "expected": started.iter().map(|s| &s.label).collect::<Vec<_>>(),
-               "files": prompt.as_ref().map(|p| p.files.clone()), "cancelled": cancelled}),
-        shot,
+        "With agent sessions running, quitting asks only about unsaved documents: the sessions keep running on scryned",
+        Some(running.iter().all(|alive| *alive) && prompt.files.len() == dirty),
+        json!({"agents_running": running, "prompt_files": prompt.files, "dirty_documents": dirty}),
     );
 
-    // Restart: a second app loads the saved layout.
+    // Restart: a second app loads the saved layout. The sessions are ended
+    // first, as a reboot ends them, so the restart relaunches them: one
+    // scryned still ran would reattach instead (see `restart`).
     let path = dir.join("layout.json");
     std::fs::write(&path, t.read(|ws, cx| ws.layout_json(cx)))?;
+    let mut ending = Vec::new();
+    for s in &started {
+        let session = t.terminal_session(&s.key)?;
+        t.app(|_, cx| session.update(cx, |s, _| s.shutdown()));
+        ending.push(session);
+    }
+    let ended = t.wait_until(Duration::from_secs(10), |t| {
+        ending.iter().all(|s| t.h.cx.read_entity(s, |s, _| s.exit_info().is_some()))
+    });
+    anyhow::ensure!(ended.is_some(), "the resume section's sessions did not end");
+    t.settle(300);
     let mut h = Headless::new();
     let cell: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::default();
     let root = t.root.clone();
@@ -248,9 +258,17 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     );
 
     // Stop the restarted shells before the app is dropped, then close what
-    // this section started.
+    // this section started. The restarted app reattached the other
+    // sessions, which the trial's app still uses: those keep running.
+    let ours: Vec<uuid::Uuid> = started.iter().map(|s| s.session_id).collect();
     h.update(w, |_, cx| {
-        let ids: Vec<u64> = Sessions::global(cx).read(cx).all().iter().map(|s| s.read(cx).id).collect();
+        let ids: Vec<u64> = Sessions::global(cx)
+            .read(cx)
+            .all()
+            .iter()
+            .filter(|s| ours.contains(&s.read(cx).spec.session_id))
+            .map(|s| s.read(cx).id)
+            .collect();
         for id in ids {
             Sessions::close(id, cx);
         }

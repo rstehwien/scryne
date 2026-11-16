@@ -1,52 +1,52 @@
-//! Terminal sessions: a PTY plus an `alacritty_terminal` `Term`, owned by [`Sessions`].
+//! Terminal sessions, owned by [`Sessions`]: each runs on the local
+//! scryned (spec 011 R9), and the UI keeps its screen, a `Term` the
+//! daemon's checkpoint and output are written to (see [`super::daemon`]).
 //!
 //! A session lives as long as the app (or until [`Sessions::close`]), never as
-//! long as a panel. The PTY reader thread (alacritty's `EventLoop`) parses
-//! output into the shared `Term`; events cross to the GPUI side through a
-//! channel and a foreground task coalesces redraw wakeups, so an output flood
-//! costs at most one `cx.notify()` per few milliseconds whether or not any
-//! panel is showing the session. Bells and watch-pattern matches are
-//! coalesced the same way (at most one of each queued), so a flood of BEL
-//! bytes or matching lines cannot grow the queue; exits are never dropped.
+//! long as a panel, and its process outlives the app. Events cross from the
+//! connection's thread to the GPUI side through a channel, and a foreground
+//! task coalesces redraw wakeups, so an output flood costs at most one
+//! `cx.notify()` per few milliseconds whether or not any panel is showing
+//! the session.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    io::{self, Read},
+    collections::{BTreeMap, HashSet},
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
 use alacritty_terminal::{
-    event::{Event as TermEvent, EventListener, OnResize, WindowSize},
-    event_loop::{EventLoop, EventLoopSender, Msg},
+    event::{Event as TermEvent, EventListener, WindowSize},
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point},
     sync::FairMutex,
-    term::{Config, Term, TermMode},
-    tty::{self, EventedPty, EventedReadWrite},
+    term::{Term, TermMode},
     vte::ansi::Rgb,
 };
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{
-    App, AppContext, AsyncApp, ClipboardItem, Context, Entity, Global, Result, SharedString, Subscription, Task,
-    WeakEntity,
+    App, AppContext, AsyncApp, ClipboardItem, Context, Entity, Global, SharedString, Subscription, Task, WeakEntity,
 };
-use scryne_status::watch::{LineWatcher, WatchHit};
+use scryne_client::SendError;
+use scryne_protocol::{self as protocol, Request, SessionCreate, Size, StatusAction};
+use scryne_status::{status::READ_AFTER, watch::LineWatcher};
 use uuid::Uuid;
 
 use super::{
+    daemon::{Daemon, LinkState, Notice, Screen},
     identity,
     launch::{self, SessionProfile},
-    osc, restore, status,
+    restore, status,
+    status_view::StatusView,
 };
 use crate::attention::{Attention, AttentionEntry};
-use crate::config::WatchRule;
+use crate::config::{WatchRule, WatchState};
 use crate::panels::terminal::TerminalPalette;
-use crate::platform::{self, child_pid, login_shell};
+use crate::platform::{self, login_shell};
 
 /// How long the UI waits after the first wakeup before redrawing, so a burst
 /// of output becomes one frame.
@@ -220,22 +220,24 @@ pub struct ExitInfo {
     pub signal: Option<i32>,
 }
 
-#[cfg(unix)]
-fn signal_of(status: std::process::ExitStatus) -> Option<i32> {
-    use std::os::unix::process::ExitStatusExt as _;
-    status.signal()
-}
-
-#[cfg(not(unix))]
-fn signal_of(_: &std::process::ExitStatus) -> Option<i32> {
-    None
+/// Where the session's screen stands with the daemon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attach {
+    /// Waiting for the first checkpoint.
+    Attaching,
+    Attached,
+    /// The connection is lost; the last screen stays and takes no input
+    /// until the session reattaches (R9.3).
+    Disconnected,
+    /// The daemon has no such session, or could not start it.
+    Ended,
 }
 
 pub struct TerminalSession {
     pub id: u64,
     pub spec: ShellSpec,
-    term: Arc<FairMutex<SessionTerm>>,
-    pty_tx: EventLoopSender,
+    screen: Arc<Screen>,
+    daemon: Daemon,
     pid: Option<u32>,
     /// Title set by the program (OSC 0/2), if any.
     osc_title: Option<SharedString>,
@@ -243,14 +245,20 @@ pub struct TerminalSession {
     /// "agent not running", shown until used or typed over (spec R5).
     banner: Option<restore::Banner>,
     exit: Option<ExitInfo>,
-    /// What the session's reports, patterns, typing and exit say it is doing.
-    status: status::Model,
+    /// What the daemon says the session is doing.
+    status: StatusView,
+    attach: Attach,
+    /// The size the panel wants; the screen takes it while this UI controls
+    /// the session.
     size: WindowSize,
     /// Colors answered to OSC 4/10/11 queries: from the theme at spawn and
     /// on theme changes, then from whoever renders.
     palette: Option<Arc<[Rgb; 269]>>,
     shut_down: bool,
-    /// State shared with the PTY thread (coalescing flags, typed input).
+    /// Since when the session has had keyboard focus in the active window,
+    /// while it has.
+    focused_since: Option<Instant>,
+    /// State shared with the connection's thread (coalescing, output time).
     shared: Arc<Shared>,
     _events: Task<()>,
     /// Types the profile's command once the shell is ready.
@@ -291,9 +299,12 @@ impl TerminalSession {
     }
 
     /// Name the session; an empty name brings back the automatic label.
-    /// The registry is notified too, so workspaces save the layout.
+    /// The daemon keeps it in the session's `meta`, and the registry is
+    /// notified, so workspaces save the layout.
     pub fn rename(&mut self, name: &str, cx: &mut Context<Self>) {
         self.spec.title = name.trim().to_string().into();
+        let meta = meta(&self.spec, &self.label());
+        self.request(Request::SessionMeta { session_id: self.spec.session_id, meta });
         cx.notify();
         Sessions::global(cx).update(cx, |_, cx| cx.notify());
     }
@@ -316,65 +327,84 @@ impl TerminalSession {
         self.exit
     }
 
-    /// What the session's reports, patterns, typing and exit say it is doing.
-    pub fn status(&self) -> &status::Model {
+    /// Where the screen stands with the daemon.
+    pub fn attach_state(&self) -> Attach {
+        self.attach
+    }
+
+    /// The connection is lost: the tab shows "Disconnected: reconnecting".
+    pub fn is_disconnected(&self) -> bool {
+        self.attach == Attach::Disconnected
+    }
+
+    /// What the daemon says the session is doing.
+    pub fn status(&self) -> &StatusView {
         &self.status
     }
 
-    /// The owner typed (key, IME or paste input from the panel): send it,
-    /// and tell the status model. Lines Scryne types itself use
-    /// [`Self::write`].
-    pub fn type_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
-        if bytes.is_empty() {
-            return;
-        }
-        let enter = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
-        self.changing_status(cx, |this, _| this.status.typed(enter, Instant::now()));
+    /// The owner typed (key, IME or paste input from the panel): send it.
+    /// The daemon's status model sees it arrive.
+    pub fn type_input(&mut self, bytes: &[u8], _cx: &mut Context<Self>) {
         self.write(bytes);
     }
 
     /// The session has, or has lost, keyboard focus in the active window.
     /// Focus for a second reads it.
     pub fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
-        self.changing_status(cx, |this, cx| {
-            this.status.set_focused(focused, Instant::now());
-            this.schedule_read(cx);
-        });
+        if !focused {
+            self.focused_since = None;
+        } else if self.focused_since.is_none() {
+            self.focused_since = Some(Instant::now());
+        }
+        self.schedule_read(cx);
     }
 
     /// Wait out what is left of the second of focus that reads the session.
     fn schedule_read(&mut self, cx: &mut Context<Self>) {
         self._read_timer = None;
-        let Some(wait) = self.status.read_due(Instant::now()) else { return };
+        let Some(since) = self.focused_since.filter(|_| self.status.unread()) else { return };
+        let wait = (since + READ_AFTER).saturating_duration_since(Instant::now());
         self._read_timer = Some(cx.spawn(async move |this: WeakEntity<TerminalSession>, cx: &mut AsyncApp| {
             cx.background_executor().timer(wait).await;
             _ = this.update(cx, |session, cx| {
-                session.changing_status(cx, |this, cx| {
-                    this.status.tick(Instant::now());
-                    this.schedule_read(cx);
-                });
+                if session.focused_since.is_some() && session.status.unread() {
+                    session.mark_read(cx);
+                }
             });
         }));
     }
 
-    /// The owner looked, from the Inbox (spec 010 R4.2, R4.5).
+    /// The owner looked, from the Inbox or by focus (spec 010 R4.2, R4.5).
     pub fn mark_read(&mut self, cx: &mut Context<Self>) {
-        self.changing_status(cx, |this, _| this.status.mark_read());
+        self.status_action(StatusAction::MarkRead, cx, |status, _| status.mark_read());
     }
 
     /// The owner dismissed a `done` or exit-0 session (spec 010 R4.3).
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.changing_status(cx, |this, _| this.status.dismiss(Instant::now()));
+        self.status_action(StatusAction::Dismiss, cx, StatusView::dismiss);
     }
 
     /// The owner cleared a needs-* or `error` session (spec 010 R4.4).
     pub fn clear_status(&mut self, cx: &mut Context<Self>) {
-        self.changing_status(cx, |this, _| this.status.clear(Instant::now()));
+        self.status_action(StatusAction::Clear, cx, StatusView::clear);
     }
 
     /// The banner's button typed the line that starts the agent again.
     pub fn start_agent(&mut self, cx: &mut Context<Self>) {
-        self.changing_status(cx, |this, _| this.status.start_agent());
+        self.status_action(StatusAction::StartAgent, cx, |status, _| status.start_agent());
+    }
+
+    /// Ask the daemon, and show the owner's action at once.
+    fn status_action(
+        &mut self,
+        action: StatusAction,
+        cx: &mut Context<Self>,
+        local: impl FnOnce(&mut StatusView, Instant),
+    ) {
+        self.changing_status(cx, |this, _| local(&mut this.status, Instant::now()));
+        if let Err(err) = self.daemon.status(self.spec.session_id, action) {
+            eprintln!("scryne: cannot send a status action to scryned: {err}");
+        }
     }
 
     /// The session's status and unread mark, if it needs the owner.
@@ -393,22 +423,39 @@ impl TerminalSession {
         self.status.app().filter(|_| self.status.is_agent())
     }
 
-    /// Send bytes to the PTY as if typed. The watch-pattern scanner treats
-    /// the current output line as the person's own (echo) from here on.
+    /// Send bytes to the session as if typed. Disconnected or ended, it
+    /// takes no input. After a newer attach took the session (`scry
+    /// attach`), typing takes it back.
     pub fn write(&self, bytes: &[u8]) {
-        if bytes.is_empty() {
+        if bytes.is_empty() || !self.takes_input() {
             return;
         }
-        self.shared.typed.fetch_add(1, Ordering::AcqRel);
-        self.reply(bytes);
+        let session_id = self.spec.session_id;
+        let sent = match self.daemon.input(session_id, bytes) {
+            Err(SendError::NotController) => self.daemon.take_control(session_id, bytes),
+            sent => sent,
+        };
+        if let Err(err) = sent {
+            eprintln!("scryne: input for session {session_id} was not sent: {err}");
+        }
     }
 
-    /// Send bytes the terminal itself answers with (color and size reports).
+    fn takes_input(&self) -> bool {
+        matches!(self.attach, Attach::Attaching | Attach::Attached) && self.is_alive()
+    }
+
+    /// Send bytes the terminal itself answers with (color, clipboard and
+    /// size reports), while this UI controls the session (R5.9).
     fn reply(&self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
+        if !bytes.is_empty() && self.daemon.is_controller(self.spec.session_id) {
+            let _ = self.daemon.input(self.spec.session_id, bytes);
         }
-        let _ = self.pty_tx.send(Msg::Input(bytes.to_vec().into()));
+    }
+
+    fn request(&self, request: Request) {
+        if let Err(err) = self.daemon.send(request) {
+            eprintln!("scryne: cannot send a request to scryned: {err}");
+        }
     }
 
     /// Paste text (bracketed when the application enabled bracketed paste).
@@ -428,7 +475,7 @@ impl TerminalSession {
 
     /// Visible screen plus scrollback as plain text, for tests and the trial.
     pub fn text_snapshot(&self) -> String {
-        let term = self.term.lock();
+        let term = self.screen.term().lock();
         let grid = term.grid();
         let start = Point::new(grid.topmost_line(), Column(0));
         let end = Point::new(grid.bottommost_line(), grid.last_column());
@@ -442,16 +489,18 @@ impl TerminalSession {
     /// Just the visible screen (scrolled to the live bottom) as text. Cheaper
     /// than [`Self::text_snapshot`] for polling.
     pub fn screen_text(&self) -> String {
-        let term = self.term.lock();
+        let term = self.screen.term().lock();
         let grid = term.grid();
         let start = Point::new(Line(0), Column(0));
         let end = Point::new(grid.bottommost_line(), grid.last_column());
         term.bounds_to_string(start, end).trim_end_matches(['\n', ' ']).to_string()
     }
 
-    /// Resize the grid and the PTY. Ignores degenerate sizes (hidden or
-    /// collapsing panels) and unchanged grids, so layout churn never makes the
-    /// shell redraw. Returns whether a resize happened.
+    /// Resize the screen and the session. Ignores degenerate sizes (hidden
+    /// or collapsing panels) and unchanged grids, so layout churn never
+    /// makes the shell redraw. Only the controller resizes the session;
+    /// the size is kept for when this UI is. Returns whether the wanted
+    /// size changed.
     pub fn resize(&mut self, cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> bool {
         if cols < MIN_COLS || rows < MIN_ROWS {
             return false;
@@ -459,38 +508,60 @@ impl TerminalSession {
         if self.size.num_cols == cols && self.size.num_lines == rows {
             return false;
         }
-        let size = WindowSize { num_lines: rows, num_cols: cols, cell_width: cell_w, cell_height: cell_h };
-        self.term.lock().resize(GridSize { cols: cols as usize, rows: rows as usize });
-        let _ = self.pty_tx.send(Msg::Resize(size));
-        self.size = size;
+        self.size = WindowSize { num_lines: rows, num_cols: cols, cell_width: cell_w, cell_height: cell_h };
+        self.apply_size();
         true
     }
 
-    /// Current grid size in cells.
+    /// Give the screen and the session the wanted size, while this UI
+    /// controls it and no checkpoint is rebuilding the screen.
+    fn apply_size(&self) {
+        let session_id = self.spec.session_id;
+        if self.attach != Attach::Attached || !self.daemon.is_controller(session_id) {
+            return;
+        }
+        let (cols, rows) = (self.size.num_cols, self.size.num_lines);
+        if self.grid_size() == (cols, rows) {
+            return;
+        }
+        if self.screen.resize(GridSize { cols: usize::from(cols), rows: usize::from(rows) }) {
+            let _ = self.daemon.resize(session_id, Size { cols, rows });
+        }
+    }
+
+    /// The screen's size in cells.
     pub fn grid_size(&self) -> (u16, u16) {
-        (self.size.num_cols, self.size.num_lines)
+        let term = self.screen.term().lock();
+        let cell = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        (cell(term.columns()), cell(term.screen_lines()))
     }
 
     /// Terminal modes (application cursor, bracketed paste, mouse, ...).
     pub fn mode(&self) -> TermMode {
-        *self.term.lock().mode()
+        *self.screen.term().lock().mode()
     }
 
-    /// The shared terminal state. Hold the lock briefly: the PTY thread
-    /// parses output under it.
+    /// The shared terminal state. Hold the lock briefly: the connection's
+    /// thread writes output under it.
     pub fn term(&self) -> &Arc<FairMutex<SessionTerm>> {
-        &self.term
+        self.screen.term()
     }
 
     /// Scroll the viewport through scrollback.
     pub fn scroll(&self, scroll: Scroll) {
-        self.term.lock().scroll_display(scroll);
+        self.screen.term().lock().scroll_display(scroll);
     }
 
-    /// Clear Terminal (spec 009 R5.4): see [`clear_term`]. The PTY thread
-    /// parses under the same lock, so output is never half cleared.
+    /// Clear Terminal (spec 009 R5.4): the daemon clears the session's
+    /// screen and scrollback and sends a fresh checkpoint. The view returns
+    /// to the live bottom at once.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        clear_term(&mut self.term.lock());
+        {
+            let mut term = self.screen.term().lock();
+            term.scroll_display(Scroll::Bottom);
+            term.selection = None;
+        }
+        self.request(Request::SessionClear { session_id: self.spec.session_id });
         cx.notify();
     }
 
@@ -500,24 +571,25 @@ impl TerminalSession {
         self.palette = Some(palette);
     }
 
-    /// Stop the process (SIGHUP via PTY teardown). Output stays readable.
+    /// End the session: the daemon hangs up its process group, then kills
+    /// it after 3 s. Output stays readable.
     pub fn shutdown(&mut self) {
         if !self.shut_down {
             self.shut_down = true;
-            let _ = self.pty_tx.send(Msg::Shutdown);
+            if self.attach != Attach::Ended && self.exit.is_none() {
+                self.request(Request::SessionEnd { session_id: self.spec.session_id });
+            }
         }
     }
 
-    /// What the indicators, the Inbox and the layout show of the status
-    /// model.
+    /// What the indicators, the Inbox and the layout show of the status.
     fn shown(&self) -> (status::Status, status::Source, bool, bool, u64, Option<String>) {
         let m = &self.status;
         (m.status(), m.source(), m.unread(), m.is_agent(), m.identity_revision(), m.msg().map(str::to_owned))
     }
 
-    /// Run `change` on the status model; when what is shown of it changed,
-    /// redraw, tell the registry (which saves the layout) and the observers
-    /// of attention.
+    /// Run `change`; when what is shown of the status changed, redraw, tell
+    /// the registry (which saves the layout) and the observers of attention.
     fn changing_status<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -534,66 +606,69 @@ impl TerminalSession {
     }
 
     fn handle_events(&mut self, events: Vec<SessionEvent>, cx: &mut Context<Self>) {
-        self.changing_status(cx, |this, cx| this.handle_events_inner(events, cx));
-    }
-
-    fn handle_events_inner(&mut self, events: Vec<SessionEvent>, cx: &mut Context<Self>) {
-        // Clear before reading the grid: output parsed after this point sends
-        // a fresh wakeup instead of being lost. Bell and Watch likewise clear
-        // their flag before acting, so a later one queues a new event.
+        // Clear before reading the grid: output written after this point
+        // sends a fresh wakeup instead of being lost.
         self.shared.wakeup.store(false, Ordering::Release);
-        for event in events {
-            match event {
-                SessionEvent::Wakeup => {}
-                SessionEvent::Bell => {
-                    self.shared.bell.store(false, Ordering::Release);
-                    self.status.bell(Instant::now());
+        self.changing_status(cx, |this, cx| {
+            for event in events {
+                match event {
+                    SessionEvent::Wakeup => {}
+                    SessionEvent::Term(event) => this.handle_term_event(event, cx),
+                    SessionEvent::Daemon(notice) => this.handle_notice(notice, cx),
                 }
-                SessionEvent::Watch => {
-                    let hits = std::mem::take(&mut *self.shared.watch.lock().unwrap_or_else(|e| e.into_inner()));
-                    for hit in hits {
-                        self.handle_hit(&hit, cx);
-                    }
-                }
-                SessionEvent::Osc => {
-                    self.shared.osc_queued.store(false, Ordering::Release);
-                    let events = std::mem::take(&mut *self.shared.osc.lock().unwrap_or_else(|e| e.into_inner()));
-                    for event in events {
-                        self.handle_osc(event, cx);
-                    }
-                }
-                SessionEvent::Term(event) => self.handle_term_event(event, cx),
             }
-        }
+        });
         cx.notify();
     }
 
-    fn handle_hit(&mut self, hit: &WatchHit, _cx: &mut Context<Self>) {
-        match hit {
-            WatchHit::Match { rule, .. } => {
-                if let Some(rule_state) = self.spec.watch.get(*rule).map(WatchRule::status) {
-                    self.status.pattern(*rule, rule_state, Instant::now());
-                }
-            }
-            WatchHit::Until { rule } => self.status.until(*rule, Instant::now()),
-        }
-    }
-
-    fn handle_osc(&mut self, event: osc::Event, cx: &mut Context<Self>) {
+    fn handle_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let now = Instant::now();
-        match event {
-            osc::Event::Cwd(dir) => {
-                if self.spec.live_cwd.as_ref() != Some(&dir) {
-                    self.spec.live_cwd = Some(dir);
+        match notice {
+            Notice::Info(info) => {
+                self.pid = Some(info.pid);
+                self.status.apply(&info.status, now);
+            }
+            Notice::Changed(changed) => {
+                let was_unread = self.status.unread();
+                self.status.apply(&changed.status, now);
+                let cwd = changed.cwd.map(PathBuf::from);
+                if cwd.is_some() && self.spec.live_cwd != cwd {
+                    self.spec.live_cwd = cwd;
                     // The registry is notified so that workspaces save the layout.
                     Sessions::global(cx).update(cx, |_, cx| cx.notify());
                 }
+                if let Some(exit) = changed.exit {
+                    self.exit = Some(ExitInfo { code: exit.code, signal: exit.signal });
+                }
+                // A session with keyboard focus is read as it happens, as
+                // the status model did before it moved to the daemon.
+                if self.status.unread() && !was_unread && self.focused_since.is_some() {
+                    self.mark_read(cx);
+                }
+                self.schedule_read(cx);
             }
-            osc::Event::Report(report) => self.status.report(&report, now),
-            osc::Event::CommandStart { id } => self.status.command_start(&id, now),
-            osc::Event::CommandEnd { id, exit } => self.status.command_end(&id, exit.code, now),
-            // The reader answers the query.
-            osc::Event::Query => {}
+            Notice::Attached { size } => {
+                self.attach = Attach::Attached;
+                if !self.daemon.is_controller(self.spec.session_id) {
+                    self.size.num_cols = size.cols;
+                    self.size.num_lines = size.rows;
+                }
+                self.apply_size();
+            }
+            Notice::Disconnected => {
+                if self.attach != Attach::Ended {
+                    self.attach = Attach::Disconnected;
+                }
+            }
+            Notice::ControlLost => {}
+            Notice::Ended(reason) => {
+                self.attach = Attach::Ended;
+                if self.exit.is_none() {
+                    self.exit = Some(ExitInfo { code: None, signal: None });
+                    self.status.ended(now);
+                    self.screen.feed(format!("\r\n[{reason}]\r\n").as_bytes());
+                }
+            }
         }
     }
 
@@ -601,19 +676,6 @@ impl TerminalSession {
         match event {
             TermEvent::Title(title) => self.osc_title = Some(title.into()),
             TermEvent::ResetTitle => self.osc_title = None,
-            // Sent as `SessionEvent::Bell` by the listener; kept for completeness.
-            TermEvent::Bell => self.status.bell(Instant::now()),
-            TermEvent::ChildExit(status) => {
-                let exit = ExitInfo { code: status.code(), signal: signal_of(status) };
-                self.exit = Some(exit);
-                self.status.exited(exit.code, exit.signal, Instant::now());
-            }
-            TermEvent::Exit => {
-                if self.exit.is_none() {
-                    self.exit = Some(ExitInfo { code: None, signal: None });
-                    self.status.exited(None, None, Instant::now());
-                }
-            }
             TermEvent::ClipboardStore(_, text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             TermEvent::ClipboardLoad(_, format) => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
@@ -625,11 +687,9 @@ impl TerminalSession {
                 }
             }
             TermEvent::TextAreaSizeRequest(format) => self.reply(format(self.size).as_bytes()),
-            // Handled on the PTY thread or irrelevant here.
-            TermEvent::PtyWrite(_)
-            | TermEvent::Wakeup
-            | TermEvent::MouseCursorDirty
-            | TermEvent::CursorBlinkingChange => {}
+            // The daemon answers the other queries and keeps the status
+            // (R5.1, R5.9); the rest are irrelevant here.
+            _ => {}
         }
     }
 }
@@ -646,9 +706,54 @@ fn status_setup(spec: &ShellSpec) -> status::Setup {
     }
 }
 
+/// What the daemon keeps of a session for other clients (R4.3): the
+/// layout's fields, and the label `scry ls` shows.
+fn meta(spec: &ShellSpec, label: &str) -> protocol::Meta {
+    let mut meta = match spec.to_layout() {
+        serde_json::Value::Object(map) => map,
+        _ => protocol::Meta::new(),
+    };
+    meta.insert("label".into(), label.into());
+    meta
+}
+
+/// The session `spec` describes, as `session.create` asks for it.
+fn create_request(spec: &ShellSpec, size: Size) -> SessionCreate {
+    let program = spec.resolved_program();
+    let login = spec.program.is_none() && spec.args.is_empty() && platform::LOGIN_FLAG;
+    let args = if login { vec!["-l".to_string()] } else { spec.args.clone() };
+    // The session's identity comes last, so that `spec.env` cannot change it.
+    let env = spec.env.iter().cloned().chain(launch::session_env(spec)).collect();
+    SessionCreate {
+        session_id: spec.session_id,
+        argv: std::iter::once(program).chain(args).collect(),
+        cwd: spec.current_dir().map(|dir| dir.to_string_lossy().into_owned()),
+        env,
+        size,
+        watch: spec.watch.iter().map(watch_rule).collect(),
+        setup: setup(status_setup(spec)),
+        meta: meta(spec, &identity::label(spec, None, None)),
+    }
+}
+
+fn watch_rule(rule: &WatchRule) -> protocol::WatchRule {
+    let state = rule.state.map(|state| match state {
+        WatchState::NeedsPermission => protocol::WatchState::NeedsPermission,
+        WatchState::NeedsInput => protocol::WatchState::NeedsInput,
+        WatchState::NeedsAuth => protocol::WatchState::NeedsAuth,
+    });
+    protocol::WatchRule { pattern: rule.pattern.clone(), state, until: rule.until.clone() }
+}
+
+fn setup(setup: status::Setup) -> protocol::Setup {
+    protocol::Setup { agent: setup.agent, command: setup.command, monitor: setup.monitor }
+}
+
 impl Drop for TerminalSession {
+    /// The UI no longer shows the session; it keeps running in the daemon
+    /// unless it was ended (R7.2).
     fn drop(&mut self) {
-        self.shutdown();
+        self.daemon.forget(self.spec.session_id);
     }
 }
 
@@ -657,41 +762,25 @@ pub fn key_for(id: u64) -> SharedString {
     format!("terminal:{id}").into()
 }
 
-/// Events delivered from the PTY thread to the session's foreground task.
-/// The channel is unbounded, so every event that can repeat at output speed
-/// is coalesced through a flag in [`Shared`]; the rest (exit, title,
-/// clipboard, reports) arrive at most once per escape sequence the program
-/// sends, and `ChildExit` / `Exit` are never dropped.
-enum SessionEvent {
-    /// New output was parsed; redraw. Sent at most once until handled.
+/// Events delivered from the connection's thread to the session's
+/// foreground task. The channel is unbounded, so output wakeups are
+/// coalesced through a flag in [`Shared`]; the rest arrive at most once per
+/// escape sequence the program sends or message the daemon sends.
+pub enum SessionEvent {
+    /// New output was written to the screen; redraw. Sent at most once
+    /// until handled.
     Wakeup,
-    /// The bell rang. Sent at most once until handled.
-    Bell,
-    /// A watch pattern matched; the line is in `Shared::watch`. Sent at most
-    /// once until handled (a newer match replaces the stored line).
-    Watch,
-    /// Escape sequences were read; they are in `Shared::osc`. Sent at most
-    /// once until handled.
-    Osc,
     Term(TermEvent),
+    Daemon(Notice),
 }
 
-/// State the PTY thread and the session's foreground task share.
+/// State the connection's thread and the session's foreground task share.
 #[derive(Default)]
-struct Shared {
+pub struct Shared {
     wakeup: AtomicBool,
-    bell: AtomicBool,
-    /// Watch hits not yet handled, oldest first (see [`push_hit`]).
-    watch: Mutex<Vec<WatchHit>>,
-    /// OSC events read and not yet handled, oldest first.
-    osc: Mutex<Vec<osc::Event>>,
-    osc_queued: AtomicBool,
-    /// Bumped on every [`TerminalSession::write`]: lets the watcher tell a
-    /// line the person typed on (shell echo) from program output.
-    typed: AtomicU64,
-    /// When the PTY last gave output, for typing a profile's command once
-    /// the shell is quiet: nanoseconds after [`clock_base`], plus one, so
-    /// that 0 means never. Atomic, since every read of the PTY stores it.
+    /// When output last arrived, for typing a profile's command once the
+    /// shell is quiet: nanoseconds after [`clock_base`], plus one, so that 0
+    /// means never. Atomic, since every output stores it.
     output_at: AtomicU64,
 }
 
@@ -713,73 +802,56 @@ fn clock_base() -> Instant {
     *BASE.get_or_init(Instant::now)
 }
 
-/// alacritty's event sink. Runs on the PTY thread, so it only forwards.
+/// The screen's event sink, called on the connection's thread, so it only
+/// forwards.
 #[derive(Clone)]
 pub struct Listener {
     tx: async_channel::Sender<SessionEvent>,
     shared: Arc<Shared>,
-    /// Set right after the event loop exists, so terminal replies (cursor
-    /// position, device attributes) go straight back to the PTY without a UI
-    /// round trip.
-    pty: Arc<OnceLock<EventLoopSender>>,
+}
+
+impl Listener {
+    #[cfg(test)]
+    pub(super) fn new(tx: async_channel::Sender<SessionEvent>) -> Self {
+        Self { tx, shared: Arc::default() }
+    }
+
+    pub(super) fn note_output(&self) {
+        self.shared.note_output();
+    }
+
+    /// New output: wake the session, unless a wakeup is already queued.
+    pub(super) fn wake(&self) {
+        if !self.shared.wakeup.swap(true, Ordering::AcqRel) {
+            let _ = self.tx.try_send(SessionEvent::Wakeup);
+        }
+    }
+
+    pub(super) fn send(&self, event: SessionEvent) {
+        let _ = self.tx.try_send(event);
+    }
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: TermEvent) {
         match event {
-            TermEvent::Wakeup => {
-                if !self.shared.wakeup.swap(true, Ordering::AcqRel) {
-                    let _ = self.tx.try_send(SessionEvent::Wakeup);
-                }
-            }
-            TermEvent::Bell => {
-                if !self.shared.bell.swap(true, Ordering::AcqRel) {
-                    let _ = self.tx.try_send(SessionEvent::Bell);
-                }
-            }
-            TermEvent::PtyWrite(text) => {
-                if let Some(pty) = self.pty.get() {
-                    let _ = pty.send(Msg::Input(text.into_bytes().into()));
-                }
-            }
-            TermEvent::MouseCursorDirty | TermEvent::CursorBlinkingChange => {}
-            other => {
-                let _ = self.tx.try_send(SessionEvent::Term(other));
-            }
+            // The daemon's emulator answers the queries it models (R5.9),
+            // and the bell is its status model's.
+            TermEvent::PtyWrite(_)
+            | TermEvent::Bell
+            | TermEvent::Wakeup
+            | TermEvent::MouseCursorDirty
+            | TermEvent::CursorBlinkingChange => {}
+            other => self.send(SessionEvent::Term(other)),
         }
     }
 }
 
-/// Clear Terminal (spec 009 R5.4), with the PTY thread locked out by the
-/// caller holding the terminal lock: the visible screen, the scrollback and
-/// the selection go, and the view returns to the live bottom. Nothing is
-/// sent to the program and no mode changes.
-pub fn clear_term<T: EventListener>(term: &mut Term<T>) {
-    term.scroll_display(Scroll::Bottom);
-    term.selection = None;
-    let alt = term.mode().contains(TermMode::ALT_SCREEN);
-    let grid = term.grid_mut();
-    if alt {
-        // A full-screen program draws by position and redraws its own
-        // screen; its cursor stays. The shell's screen behind it is not
-        // reachable until it exits.
-        grid.reset_region(..);
-        return;
-    }
-    // The cursor's line (a prompt, or where output continues) moves to the
-    // top of an otherwise empty screen.
-    let cursor = grid.cursor.point.line;
-    let kept = grid[cursor].clone();
-    grid.reset_region(..);
-    grid.clear_history();
-    grid[Line(0)] = kept;
-    grid.cursor.point.line = Line(0);
-}
-
 /// Grid size handed to `Term::new` / `Term::resize`.
-struct GridSize {
-    cols: usize,
-    rows: usize,
+#[derive(Clone, Copy)]
+pub struct GridSize {
+    pub cols: usize,
+    pub rows: usize,
 }
 
 impl Dimensions for GridSize {
@@ -791,195 +863,6 @@ impl Dimensions for GridSize {
     }
     fn columns(&self) -> usize {
         self.cols
-    }
-}
-
-/// Feeds the PTY's output to the session's [`LineWatcher`] on the PTY
-/// thread, and queues its hits for the session.
-struct WatchTee {
-    watcher: LineWatcher,
-    shared: Arc<Shared>,
-    tx: async_channel::Sender<SessionEvent>,
-    hits: Vec<WatchHit>,
-}
-
-impl WatchTee {
-    fn new(
-        rules: &[WatchRule],
-        shared: Arc<Shared>,
-        tx: async_channel::Sender<SessionEvent>,
-    ) -> Result<Self, regex::Error> {
-        let watcher = LineWatcher::new(rules, shared.typed.load(Ordering::Acquire))?;
-        Ok(Self { watcher, shared, tx, hits: Vec::new() })
-    }
-
-    fn feed(&mut self, bytes: &[u8]) {
-        self.watcher.feed(bytes, self.shared.typed.load(Ordering::Acquire), &mut self.hits);
-        self.queue();
-    }
-
-    /// Output paused: a partial line may be a prompt.
-    fn idle(&mut self) {
-        self.watcher.idle(self.shared.typed.load(Ordering::Acquire), &mut self.hits);
-        self.queue();
-    }
-
-    fn queue(&mut self) {
-        for hit in self.hits.drain(..) {
-            let mut queue = self.shared.watch.lock().unwrap_or_else(|e| e.into_inner());
-            if push_hit(&mut queue, hit) {
-                let _ = self.tx.try_send(SessionEvent::Watch);
-            }
-        }
-    }
-}
-
-/// Queue a hit, so that a flood of lines cannot grow the queue: a repeated
-/// match or `until` from the same rule adds nothing. Returns whether the queue was empty, when the
-/// session needs waking.
-fn push_hit(queue: &mut Vec<WatchHit>, hit: WatchHit) -> bool {
-    let was_empty = queue.is_empty();
-    let merged = match (queue.last(), &hit) {
-        (Some(WatchHit::Match { rule }), WatchHit::Match { rule: new })
-        | (Some(WatchHit::Until { rule }), WatchHit::Until { rule: new }) => rule == new,
-        _ => false,
-    };
-    if !merged && queue.len() < MAX_QUEUED_OSC {
-        queue.push(hit);
-    }
-    was_empty
-}
-
-/// The most OSC events held for the session at once. A program printing
-/// reports faster than the UI takes them loses the newest ones.
-const MAX_QUEUED_OSC: usize = 1024;
-
-/// Reads every session's raw output for OSC sequences, answers the 7501
-/// query at once, and queues the rest for the session.
-struct OscTee {
-    scanner: osc::Scanner,
-    shared: Arc<Shared>,
-    tx: async_channel::Sender<SessionEvent>,
-    /// The PTY's input channel, set before the event loop starts.
-    pty: Arc<OnceLock<EventLoopSender>>,
-}
-
-impl OscTee {
-    fn new(shared: Arc<Shared>, tx: async_channel::Sender<SessionEvent>, pty: Arc<OnceLock<EventLoopSender>>) -> Self {
-        Self { scanner: osc::Scanner::new(platform::hostname()), shared, tx, pty }
-    }
-
-    /// Called from inside the read, before the bytes reach the terminal
-    /// emulator. The emulator's own replies (device attributes, cursor
-    /// position) go into the same input channel while it parses them, so a
-    /// reply queued here is written ahead of the ones to bytes read with it.
-    fn feed(&mut self, bytes: &[u8]) {
-        let mut events = Vec::new();
-        self.scanner.feed(bytes, &mut events);
-        let mut queue = None;
-        for event in events {
-            if event == osc::Event::Query {
-                if let Some(pty) = self.pty.get() {
-                    let _ = pty.send(Msg::Input(osc::QUERY_REPLY.to_vec().into()));
-                }
-                continue;
-            }
-            let queue = queue.get_or_insert_with(|| self.shared.osc.lock().unwrap_or_else(|e| e.into_inner()));
-            if queue.len() < MAX_QUEUED_OSC {
-                queue.push(event);
-            }
-        }
-        if queue.take().is_some() && !self.shared.osc_queued.swap(true, Ordering::AcqRel) {
-            let _ = self.tx.try_send(SessionEvent::Osc);
-        }
-    }
-}
-
-/// The PTY with a reader that also feeds the watch-pattern line scanner and
-/// notes when output arrived. alacritty's `EventLoop` only exposes parsed
-/// state, so scanning raw output for lines needs this tee at the reader. It
-/// wraps alacritty's own reader (a `File` on unix, a `ConPTY` pipe on
-/// Windows), so it is platform neutral.
-struct WatchedPty(WatchReader);
-
-struct WatchReader {
-    pty: tty::Pty,
-    osc: OscTee,
-    watcher: Option<WatchTee>,
-    shared: Arc<Shared>,
-}
-
-impl Read for WatchReader {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let result = self.pty.reader().read(buf);
-        if let Ok(n) = result
-            && n > 0
-        {
-            self.shared.note_output();
-            self.osc.feed(&buf[..n]);
-        }
-        if let Some(watcher) = &mut self.watcher {
-            match &result {
-                // The reader is non-blocking: WouldBlock (Ok(0) on macOS and
-                // Windows) means the program has paused, which is when a
-                // prompt without a trailing newline is waiting.
-                Ok(0) => watcher.idle(),
-                Ok(n) => watcher.feed(&buf[..*n]),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => watcher.idle(),
-                Err(_) => {}
-            }
-        }
-        result
-    }
-}
-
-type PtyWriter = <tty::Pty as EventedReadWrite>::Writer;
-
-impl EventedReadWrite for WatchedPty {
-    type Reader = WatchReader;
-    type Writer = PtyWriter;
-
-    unsafe fn register(
-        &mut self,
-        poll: &Arc<polling::Poller>,
-        interest: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        // SAFETY: forwarded unchanged; the PTY outlives its registration as in alacritty.
-        unsafe { self.0.pty.register(poll, interest, mode) }
-    }
-
-    fn reregister(
-        &mut self,
-        poll: &Arc<polling::Poller>,
-        interest: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        self.0.pty.reregister(poll, interest, mode)
-    }
-
-    fn deregister(&mut self, poll: &Arc<polling::Poller>) -> io::Result<()> {
-        self.0.pty.deregister(poll)
-    }
-
-    fn reader(&mut self) -> &mut WatchReader {
-        &mut self.0
-    }
-
-    fn writer(&mut self) -> &mut PtyWriter {
-        self.0.pty.writer()
-    }
-}
-
-impl EventedPty for WatchedPty {
-    fn next_child_event(&mut self) -> Option<tty::ChildEvent> {
-        self.0.pty.next_child_event()
-    }
-}
-
-impl OnResize for WatchedPty {
-    fn on_resize(&mut self, size: WindowSize) {
-        self.0.pty.on_resize(size);
     }
 }
 
@@ -997,9 +880,48 @@ pub struct Sessions {
 struct GlobalSessions(Entity<Sessions>);
 impl Global for GlobalSessions {}
 
+/// The app's connection to its daemon.
+struct GlobalDaemon(Daemon);
+impl Global for GlobalDaemon {}
+
+/// The connection's state, kept current for the workspace to show.
+pub struct DaemonState {
+    pub state: LinkState,
+}
+
+struct GlobalDaemonState(Entity<DaemonState>);
+impl Global for GlobalDaemonState {}
+
 pub fn init(cx: &mut App) {
     let sessions = cx.new(|_| Sessions::default());
     cx.set_global(GlobalSessions(sessions));
+    let daemon = Daemon::launch();
+    let watch = daemon.watch();
+    let state = cx.new(|_| DaemonState { state: daemon.state() });
+    cx.set_global(GlobalDaemonState(state.clone()));
+    cx.set_global(GlobalDaemon(daemon.clone()));
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while watch.recv().await.is_ok() {
+            let current = daemon.state();
+            state.update(cx, |s, cx| {
+                if s.state != current {
+                    s.state = current;
+                    cx.notify();
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// The app's connection to the local daemon.
+pub fn daemon(cx: &App) -> Daemon {
+    cx.global::<GlobalDaemon>().0.clone()
+}
+
+/// The connection's state, which notifies when it changes.
+pub fn daemon_state(cx: &App) -> Entity<DaemonState> {
+    cx.global::<GlobalDaemonState>().0.clone()
 }
 
 impl Sessions {
@@ -1007,7 +929,8 @@ impl Sessions {
         cx.global::<GlobalSessions>().0.clone()
     }
 
-    /// Start a session and register it. The session outlives any panel.
+    /// Start a session in the daemon and register it. The session outlives
+    /// any panel, and the app.
     pub fn spawn(spec: ShellSpec, cx: &mut App) -> anyhow::Result<Entity<TerminalSession>> {
         let sessions = Self::global(cx);
         let id = sessions.update(cx, |s, _| {
@@ -1018,42 +941,56 @@ impl Sessions {
     }
 
     fn spawn_with_id(id: u64, spec: ShellSpec, cx: &mut App) -> anyhow::Result<Entity<TerminalSession>> {
+        // Checked first, so that a pattern that is not a regex fails before
+        // the daemon starts a process.
+        LineWatcher::new(&spec.watch, 0)?;
+        Self::register(id, spec, None, cx)
+    }
+
+    /// Start a session under a specific id (restoring a layout): reattach
+    /// to it when the daemon still holds its session, else start it anew.
+    /// Fails if the id is taken.
+    pub fn spawn_as(id: u64, spec: ShellSpec, cx: &mut App) -> anyhow::Result<Entity<TerminalSession>> {
+        let sessions = Self::global(cx);
+        if sessions.read(cx).by_id.contains_key(&id) {
+            anyhow::bail!("terminal session {id} already exists");
+        }
+        sessions.update(cx, |s, _| s.next_id = s.next_id.max(id));
+        match daemon(cx).held(&spec.session_id) {
+            Some(info) => Self::register(id, spec, Some(&info), cx),
+            None => Self::spawn_with_id(id, spec, cx),
+        }
+    }
+
+    /// Whether the daemon held the session `session_id` at launch, so a
+    /// restored panel reattaches to it rather than relaunching it.
+    pub fn is_held(session_id: &Uuid, cx: &App) -> bool {
+        daemon(cx).held(session_id).is_some()
+    }
+
+    /// Make the session's entity and screen, then create the session in
+    /// the daemon, or attach to `held`, the daemon's own.
+    fn register(
+        id: u64,
+        spec: ShellSpec,
+        held: Option<&protocol::SessionInfo>,
+        cx: &mut App,
+    ) -> anyhow::Result<Entity<TerminalSession>> {
+        let daemon = daemon(cx);
         let (tx, rx) = async_channel::unbounded();
         let shared = Arc::new(Shared::default());
-        // Built first, so that a pattern that is not a regex fails before a
-        // child is started.
-        let watcher =
-            if spec.watch.is_empty() { None } else { Some(WatchTee::new(&spec.watch, shared.clone(), tx.clone())?) };
-        let pty_slot = Arc::new(OnceLock::new());
-        let listener = Listener { tx: tx.clone(), shared: shared.clone(), pty: pty_slot.clone() };
-
+        let listener = Listener { tx, shared: shared.clone() };
         // Placeholder size until the first layout; the element resizes on paint.
         let size = WindowSize { num_lines: 24, num_cols: 80, cell_width: 8, cell_height: 16 };
-        let config = Config { scrolling_history: 10_000, ..Config::default() };
-        let term = Term::new(config, &GridSize { cols: 80, rows: 24 }, listener.clone());
-        let term = Arc::new(FairMutex::new(term));
-
-        let program = spec.resolved_program();
-        let login = spec.program.is_none() && spec.args.is_empty() && platform::LOGIN_FLAG;
-        let args = if login { vec!["-l".to_string()] } else { spec.args.clone() };
-        let mut env: HashMap<String, String> = HashMap::new();
-        env.insert("TERM".into(), "xterm-256color".into());
-        env.insert("COLORTERM".into(), "truecolor".into());
-        // The session's identity comes last, so that `spec.env` cannot change it.
-        for (k, v) in spec.env.iter().cloned().chain(launch::session_env(&spec)) {
-            env.insert(k, v);
-        }
-        let options = platform::pty_options(tty::Shell::new(program, args), spec.current_dir(), env);
+        let grid = held.map_or(Size { cols: 80, rows: 24 }, |info| info.size);
+        let screen = Screen::new(listener, GridSize { cols: usize::from(grid.cols), rows: usize::from(grid.rows) });
+        let session_id = spec.session_id;
+        let sent = match held {
+            Some(_) => daemon.attach(session_id, screen.clone()),
+            None => daemon.create(create_request(&spec, Size { cols: 80, rows: 24 }), screen.clone()),
+        };
+        sent.map_err(|err| anyhow::anyhow!("scryned: {err}"))?;
         let launched = Instant::now();
-        let pty = tty::new(&options, size, id)?;
-        let pid = child_pid(&pty);
-        let osc = OscTee::new(shared.clone(), tx.clone(), pty_slot.clone());
-        let pty = WatchedPty(WatchReader { pty, osc, watcher, shared: shared.clone() });
-        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
-        let pty_tx = event_loop.channel();
-        let _ = pty_slot.set(pty_tx.clone());
-        // Detached: the thread ends on Shutdown or child exit and drops the PTY.
-        let _ = event_loop.spawn();
 
         // Answer color queries before any panel paints (a background tab
         // that was never shown), and follow theme changes while hidden.
@@ -1080,7 +1017,9 @@ impl Sessions {
                     }
                 }
             });
-            let typing = spec.command.clone().map(|line| {
+            // A reattached session is past its command.
+            let command = spec.command.clone().filter(|_| held.is_none());
+            let typing = command.map(|line| {
                 let shared = shared.clone();
                 cx.spawn(async move |this: WeakEntity<TerminalSession>, cx: &mut AsyncApp| {
                     loop {
@@ -1097,21 +1036,26 @@ impl Sessions {
                     });
                 })
             });
-            let status = status::Model::new(status_setup(&spec), Instant::now());
+            let mut status = StatusView::new(status_setup(&spec), Instant::now());
+            if let Some(info) = held {
+                status.apply(&info.status, Instant::now());
+            }
             TerminalSession {
                 id,
                 repo: spec.cwd.as_deref().and_then(identity::repo_name),
                 spec,
-                term,
-                pty_tx,
-                pid,
+                screen,
+                daemon,
+                pid: held.map(|info| info.pid),
                 osc_title: None,
                 banner: None,
                 exit: None,
                 status,
+                attach: Attach::Attaching,
                 size,
                 palette: initial_palette,
                 shut_down: false,
+                focused_since: None,
                 shared,
                 _events: events,
                 _typing: typing,
@@ -1124,17 +1068,6 @@ impl Sessions {
             cx.notify();
         });
         Ok(session)
-    }
-
-    /// Start a session under a specific id (restoring a layout whose session
-    /// is gone). Fails if the id is taken.
-    pub fn spawn_as(id: u64, spec: ShellSpec, cx: &mut App) -> anyhow::Result<Entity<TerminalSession>> {
-        let sessions = Self::global(cx);
-        if sessions.read(cx).by_id.contains_key(&id) {
-            anyhow::bail!("terminal session {id} already exists");
-        }
-        sessions.update(cx, |s, _| s.next_id = s.next_id.max(id));
-        Self::spawn_with_id(id, spec, cx)
     }
 
     /// Note a saved layout about to be restored: which of its sessions are
@@ -1168,7 +1101,7 @@ impl Sessions {
         self.by_id.values().cloned().collect()
     }
 
-    /// Stop a session's process and forget it. Panels still holding the
+    /// End a session's process and forget it. Panels still holding the
     /// entity keep showing its final output.
     pub fn close(id: u64, cx: &mut App) {
         let removed = Self::global(cx).update(cx, |s, cx| {
@@ -1184,76 +1117,7 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, atomic::Ordering};
-
-    use super::{MAX_QUEUED_OSC, OscTee, SessionEvent, Shared, ShellSpec, WatchHit, WatchRule, WatchTee, osc};
-
-    struct Probe {
-        watcher: WatchTee,
-        shared: Arc<Shared>,
-        rx: async_channel::Receiver<SessionEvent>,
-    }
-
-    impl Probe {
-        fn new(patterns: &[&str]) -> Self {
-            let rules: Vec<WatchRule> = patterns.iter().map(|pattern| WatchRule::new(*pattern)).collect();
-            Self::with(&rules)
-        }
-
-        fn with(rules: &[WatchRule]) -> Self {
-            let shared = Arc::new(Shared::default());
-            let (tx, rx) = async_channel::unbounded();
-            let watcher = WatchTee::new(rules, shared.clone(), tx).unwrap();
-            Self { watcher, shared, rx }
-        }
-
-        /// Hits raised so far (draining the coalesced queue like the UI does).
-        fn hits(&self) -> Vec<WatchHit> {
-            let mut out = Vec::new();
-            while let Ok(event) = self.rx.try_recv() {
-                assert!(matches!(event, SessionEvent::Watch));
-                out.extend(std::mem::take(&mut *self.shared.watch.lock().unwrap()));
-            }
-            out
-        }
-
-        /// The rules of the matches raised so far.
-        fn take(&self) -> Vec<usize> {
-            self.hits()
-                .into_iter()
-                .filter_map(|hit| match hit {
-                    WatchHit::Match { rule } => Some(rule),
-                    WatchHit::Until { .. } => None,
-                })
-                .collect()
-        }
-
-        fn typed(&self) {
-            self.shared.typed.fetch_add(1, Ordering::AcqRel);
-        }
-    }
-
-    #[test]
-    fn floods_coalesce_into_one_event() {
-        let mut p = Probe::new(&["NEEDS_INPUT"]);
-        for i in 0..10_000 {
-            p.watcher.feed(format!("NEEDS_INPUT {i}\n").as_bytes());
-        }
-        assert_eq!(p.rx.len(), 1, "one queued event however many matches");
-        assert_eq!(p.take(), vec![0], "one hit however many matches");
-    }
-
-    #[test]
-    fn writes_mark_the_line_as_typed() {
-        let mut p = Probe::new(&["[Pp]assword:"]);
-        p.watcher.feed(b"$ ");
-        p.watcher.idle();
-        p.typed();
-        p.watcher.feed(b"echo Password:");
-        p.watcher.idle();
-        p.watcher.feed(b"\r\nPassword:\r\n");
-        assert_eq!(p.take(), vec![0], "only the program's line raises");
-    }
+    use super::{ShellSpec, WatchRule, WatchState, create_request, protocol};
 
     #[test]
     fn a_layout_without_session_ids_still_restores() {
@@ -1272,52 +1136,6 @@ mod tests {
         assert_eq!(spec.session_id.get_version_num(), 4);
     }
 
-    fn tee() -> (OscTee, Arc<Shared>, async_channel::Receiver<SessionEvent>) {
-        let shared = Arc::new(Shared::default());
-        let (tx, rx) = async_channel::unbounded();
-        (OscTee::new(shared.clone(), tx, Arc::default()), shared, rx)
-    }
-
-    #[test]
-    fn reports_queue_in_order_and_wake_the_session_once() {
-        let (mut tee, shared, rx) = tee();
-        tee.feed(b"\x1b]7501;state=working\x1b\\\x1b]7501;state=done\x1b\\");
-        tee.feed(b"\x1b]7501;state=idle\x07");
-        assert_eq!(rx.len(), 1, "one wakeup however many events");
-        assert!(matches!(rx.try_recv(), Ok(SessionEvent::Osc)));
-        let queued = std::mem::take(&mut *shared.osc.lock().unwrap());
-        let states: Vec<_> = queued
-            .iter()
-            .map(|event| match event {
-                osc::Event::Report(report) => report.state,
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(states, [osc::ReportState::Working, osc::ReportState::Done, osc::ReportState::Idle]);
-        // Once the session took them, the next event wakes it again.
-        shared.osc_queued.store(false, Ordering::Release);
-        tee.feed(b"\x1b]3008;start=c;type=command\x1b\\");
-        assert_eq!(rx.len(), 1);
-    }
-
-    #[test]
-    fn the_query_is_answered_not_queued() {
-        let (mut tee, shared, rx) = tee();
-        tee.feed(b"\x1b]7501;?\x1b\\");
-        assert!(shared.osc.lock().unwrap().is_empty());
-        assert_eq!(rx.len(), 0);
-    }
-
-    #[test]
-    fn a_flood_of_reports_stops_growing_the_queue() {
-        let (mut tee, shared, rx) = tee();
-        for _ in 0..MAX_QUEUED_OSC * 3 {
-            tee.feed(b"\x1b]7501;state=working\x07");
-        }
-        assert_eq!(shared.osc.lock().unwrap().len(), MAX_QUEUED_OSC);
-        assert_eq!(rx.len(), 1);
-    }
-
     #[test]
     fn the_live_directory_is_saved_and_restored_and_used_while_it_exists() {
         let dir = std::env::temp_dir().join(format!("scryne-live-cwd-{}", std::process::id()));
@@ -1333,16 +1151,6 @@ mod tests {
         assert_eq!(spec.current_dir(), Some("/start".into()), "a live directory that is gone falls back to the start");
         // A layout from before live directories has none.
         assert_eq!(ShellSpec::from_layout(&serde_json::json!({ "cwd": "/w" })).live_cwd, None);
-    }
-
-    #[test]
-    fn a_flood_of_until_lines_queues_one_hit() {
-        let rules = [WatchRule { pattern: "x".into(), state: None, until: Some("done".into()) }];
-        let mut p = Probe::with(&rules);
-        for _ in 0..10_000 {
-            p.watcher.feed(b"done\n");
-        }
-        assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }]);
     }
 
     #[test]
@@ -1378,83 +1186,33 @@ mod tests {
         assert!(!status_setup(&ShellSpec::default()).agent);
     }
 
-    /// A terminal of `cols` x `rows` with 100 lines of scrollback, fed `bytes`.
-    fn term_with(
-        cols: usize,
-        rows: usize,
-        bytes: &[u8],
-    ) -> (alacritty_terminal::Term<alacritty_terminal::event::VoidListener>, alacritty_terminal::vte::ansi::Processor)
-    {
-        use alacritty_terminal::{event::VoidListener, term::Config, vte::ansi::Processor};
-        let config = Config { scrolling_history: 100, ..Config::default() };
-        let mut term = alacritty_terminal::Term::new(config, &super::GridSize { cols, rows }, VoidListener);
-        let mut parser = Processor::new();
-        parser.advance(&mut term, bytes);
-        (term, parser)
-    }
-
-    fn lines<T: alacritty_terminal::event::EventListener>(term: &alacritty_terminal::Term<T>) -> Vec<String> {
-        use alacritty_terminal::{
-            grid::Dimensions,
-            index::{Column, Line, Point},
+    #[test]
+    fn a_session_is_created_as_its_spec_says() {
+        let spec = ShellSpec {
+            program: Some("/bin/bash".into()),
+            args: vec!["--norc".into()],
+            cwd: Some("/".into()),
+            env: vec![("SCRYNE_SESSION_ID".into(), "spoofed".into()), ("A".into(), "1".into())],
+            watch: vec![WatchRule { pattern: "Password:".into(), state: Some(WatchState::NeedsAuth), until: None }],
+            title: "build".into(),
+            ..Default::default()
         };
-        let grid = term.grid();
-        (grid.topmost_line().0..=grid.bottommost_line().0)
-            .map(|line| {
-                let start = Point::new(Line(line), Column(0));
-                term.bounds_to_string(start, Point::new(Line(line), grid.last_column())).trim_end().to_string()
-            })
-            .collect()
+        let create = create_request(&spec, protocol::Size { cols: 80, rows: 24 });
+        assert_eq!(create.session_id, spec.session_id);
+        assert_eq!(create.argv, ["/bin/bash", "--norc"]);
+        assert_eq!(create.cwd.as_deref(), Some("/"));
+        assert_eq!(create.env.get("A").map(String::as_str), Some("1"));
+        let id = spec.session_id.to_string();
+        assert_eq!(create.env.get("SCRYNE_SESSION_ID"), Some(&id), "the session's identity wins");
+        assert_eq!(create.watch[0].state, Some(protocol::WatchState::NeedsAuth));
+        assert_eq!(create.meta.get("label").and_then(|label| label.as_str()), Some("build"));
+        assert_eq!(create.meta.get("title").and_then(|title| title.as_str()), Some("build"));
     }
 
     #[test]
-    fn clearing_empties_screen_scrollback_and_selection_and_keeps_the_cursor_line() {
-        use alacritty_terminal::{
-            grid::{Dimensions, Scroll},
-            index::{Column, Line, Point, Side},
-            selection::{Selection, SelectionType},
-        };
-        let mut out: String = (0..40).map(|n| format!("old {n}\r\n")).collect::<Vec<_>>().concat();
-        out.push_str("$ ls");
-        let (mut term, mut parser) = term_with(20, 5, out.as_bytes());
-        term.scroll_display(Scroll::Delta(10));
-        term.selection = Some(Selection::new(SelectionType::Simple, Point::new(Line(-3), Column(0)), Side::Left));
-        assert!(term.grid().history_size() > 0 && term.grid().display_offset() == 10);
-
-        super::clear_term(&mut term);
-        assert_eq!(term.grid().history_size(), 0, "no scrollback");
-        assert_eq!(term.grid().display_offset(), 0, "the live bottom");
-        assert!(term.selection.is_none());
-        assert_eq!(lines(&term), ["$ ls", "", "", "", ""], "the cursor's line moves to the top");
-        assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(4)));
-        assert!(!lines(&term).iter().any(|line| line.starts_with("old")));
-
-        // Output parsed afterwards appears normally, from the cursor.
-        parser.advance(&mut term, b"\r\nnew 1\r\nnew 2");
-        assert_eq!(lines(&term), ["$ ls", "new 1", "new 2", "", ""]);
-        let _ = term.screen_lines();
-    }
-
-    #[test]
-    fn clearing_a_full_screen_program_keeps_its_cursor_and_modes() {
-        use alacritty_terminal::{
-            index::{Column, Line, Point},
-            term::TermMode,
-        };
-        // A shell line, then a program on the alternate screen with the
-        // mouse reported and the cursor parked at row 3, column 5.
-        let (mut term, mut parser) =
-            term_with(20, 5, b"shell\r\n\x1b[?1049h\x1b[?1000h\x1b[1;1Hmenu\x1b[2;1Hitem\x1b[3;5H");
-        let mode = *term.mode();
-        assert!(mode.contains(TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK));
-
-        super::clear_term(&mut term);
-        assert_eq!(*term.mode(), mode, "no mode changes");
-        assert_eq!(term.grid().cursor.point, Point::new(Line(2), Column(4)), "the program's cursor stays");
-        assert!(lines(&term).iter().all(String::is_empty), "{:?}", lines(&term));
-
-        // Its next redraw draws where it says.
-        parser.advance(&mut term, b"\x1b[1;1Hmenu");
-        assert_eq!(lines(&term)[0], "menu");
+    fn the_login_shell_starts_as_a_login_shell() {
+        let create = create_request(&ShellSpec::default(), protocol::Size { cols: 80, rows: 24 });
+        assert_eq!(create.argv.len(), if crate::platform::LOGIN_FLAG { 2 } else { 1 });
+        assert_eq!(create.argv[0], crate::platform::login_shell());
     }
 }

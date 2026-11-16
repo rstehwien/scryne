@@ -45,6 +45,8 @@ if ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
     exit 1
 fi
 cargo build --release --features previews --bin scryne
+# The UI starts the scryned beside it (spec 011 R7.1).
+cargo build --release -p scryned --bin scryned --bin scry
 
 release="${CARGO_TARGET_DIR:-target}/release"
 case "$release" in

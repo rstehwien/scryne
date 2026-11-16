@@ -1,5 +1,6 @@
 //! "App restart": a second, independent GPUI app in the same process loads
-//! the saved layout file the way `Workspace::new` does at startup.
+//! the saved layout file the way `Workspace::new` does at startup. Its
+//! sessions are still running on scryned, so it reattaches to them.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
@@ -127,6 +128,10 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
             ids_before.insert(p.key.to_string(), t.h.cx.read_entity(&s, |s, _| s.spec.session_id.to_string()));
         }
     }
+    let agent_text_before = {
+        let s = t.terminal_session(&agent)?;
+        t.text(&s)
+    };
     let doc_key = t.shared.doc_key.clone();
 
     // The second app.
@@ -148,7 +153,7 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
     let after_panels = h.update(w, |_, cx| ws.read(cx).panels(cx))?;
     let after = structure(&after_panels);
     let mut terms = Vec::new();
-    let mut all_new = !pids_before.is_empty();
+    let mut all_same = !pids_before.is_empty();
     let mut ids_after = BTreeMap::new();
     for p in &after_panels {
         if let PanelEntity::Terminal(panel) = &p.entity {
@@ -158,11 +163,14 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
             });
             ids_after.insert(p.key.to_string(), id);
             let old = pids_before.get(p.key.as_ref()).copied().flatten();
-            let new_proc = pid.is_some() && pid != old && alive;
-            all_new &= new_proc;
+            all_same &= pid.is_some() && pid == old && alive;
             terms.push(json!({"key": p.key.to_string(), "label": p.label.to_string(), "pid_before": old, "pid_after": pid, "alive": alive}));
         }
     }
+    let agent_text_after = after_panels.iter().find(|p| p.key.as_ref() == agent).and_then(|p| match &p.entity {
+        PanelEntity::Terminal(panel) => Some(h.cx.read_entity(panel, |p, cx| p.session().read(cx).text_snapshot())),
+        _ => None,
+    });
     let (doc_text, doc_dirty) = after_panels
         .iter()
         .find(|p| p.key.as_ref() == doc_key)
@@ -189,11 +197,19 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         shot,
     );
     t.check(
-        "restore.restart-pty-new",
+        "restore.restart-reattach",
         "restore",
-        "After restart every terminal is a NEW process (persisted tab != persisted process)",
-        Some(all_new),
+        "After restart every terminal reattaches to the same process on scryned (spec 011 R9.2): same PID, still running",
+        Some(all_same),
         json!({"terminals": terms}),
+    );
+    let screen_kept = !agent_text_before.trim().is_empty() && agent_text_after.as_deref() == Some(&agent_text_before);
+    t.check(
+        "restore.restart-screen",
+        "restore",
+        "After restart a reattached terminal shows the same screen and scrollback, rebuilt from the daemon's checkpoint",
+        Some(screen_kept),
+        json!({"before_tail": tail(&agent_text_before), "after_tail": agent_text_after.as_deref().map(tail)}),
     );
     t.check(
         "restore.restart-session-ids",
@@ -270,7 +286,8 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
                "left_width": left_width, "bottom_open": bottom_open}),
     );
 
-    // Stop the restarted shells before the app is dropped.
+    // End the sessions, which the restarted app reattached: this is the
+    // last section.
     h.update(w, |_, cx| {
         let ids: Vec<u64> =
             scryne::sessions::Sessions::global(cx).read(cx).all().iter().map(|s| s.read(cx).id).collect();
@@ -279,4 +296,10 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         }
     })?;
     Ok(())
+}
+
+/// The last few lines of a terminal's text, for evidence.
+fn tail(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(4)..].to_vec()
 }

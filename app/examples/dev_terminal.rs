@@ -389,8 +389,8 @@ fn main() -> anyhow::Result<()> {
     write(&mut h, &other, "printf 'Agent NEEDS_%s now\\n' INPUT\n");
     ensure!(wait_attention(&mut h, w, &other_key, AttentionKind::NeedsInput), "watch pattern raises NeedsInput");
     // Partial-line prompts, typed lines and floods of bells or matching
-    // lines are the unit tests' (`LineWatcher`, `OscTee`); here the session
-    // must stay usable through a flood.
+    // lines are scryned's unit tests'; here the session must stay usable
+    // through a flood.
     write(&mut h, &other, "for i in $(seq 20000); do printf '\\a'; done; echo BELLS_$((1+1))\n");
     ensure!(wait_for(&mut h, w, &other, |t| t.contains("BELLS_2"), 30), "bell flood finished");
     write(&mut h, &other, "yes NEEDS_INPUT | head -n 50000; echo LINES_$((1+1))\n");

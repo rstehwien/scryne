@@ -11,8 +11,9 @@ Stack:
 - [GPUI Kit](https://gpui-kit.com) 0.8.1 (Longbridge's library, formerly
   gpui-component) for the dock, editor, Markdown view, diff view, and controls. It
   pins `gpui-pre` 0.3.10, a weekly crates.io snapshot of Zed's GPUI.
-- `alacritty_terminal` 0.26 for terminal state and the PTY, with a custom GPUI
-  element for rendering and input.
+- `alacritty_terminal` 0.26 for terminal state, with a custom GPUI element for
+  rendering and input. Sessions and their PTYs run in `scryned`, the per-user
+  daemon in `crates/scryned` (spec 011), so they outlive the UI.
 
 The headless trial (below) checks:
 
@@ -293,6 +294,7 @@ its source. A profile's `watch` rules take a `state` (`needs-permission`,
 | --- | --- | --- | --- |
 | `settings.jsonc` | `$XDG_CONFIG_HOME/scryne/`, default `~/.config/scryne/` | same as Linux | `$SCRYNE_CONFIG` (the file) |
 | state (`layout.json`) | `$XDG_STATE_HOME/scryne/`, default `~/.local/state/scryne/` | `~/Library/Application Support/scryne/` | `$SCRYNE_STATE_DIR` |
+| scryned's socket | `$XDG_RUNTIME_DIR/scryne/`, else `<state>/run/` | `<state>/run/` | `$SCRYNE_RUNTIME_DIR` |
 
 `settings.jsonc` holds the launch profiles. It allows comments and trailing
 commas, and rejects unknown keys. When it is missing at startup, Scryne writes
@@ -386,6 +388,11 @@ checks (182 after spec 009) twice, and writes the following to `trial-output/`:
 - `results.json`, plus `results-run1.json` and `results-run2.json`;
 - a screenshot per visual check.
 
+Each run has a scryned of its own: the trial builds `scryned` first, gives
+each run `trial-output/run-N/` as its runtime directory and
+`trial-output/state-N/` as its state directory, and stops the daemon when the
+run ends. `trial --single N` alone needs `SCRYNE_RUNTIME_DIR` set.
+
 It takes about four minutes in a debug build. Timings are coarse, from a debug
 build without a display; they are not frame timings.
 
@@ -395,7 +402,9 @@ Per-module development checks, which also write screenshots to `trial-output/dev
 cargo run --features trial --example dev_terminal
 ```
 
-The other examples are `dev_explorer`, `dev_file`, and `dev_shell`. Unit tests:
+The other examples are `dev_explorer`, `dev_file`, and `dev_shell`. Their
+sessions run on the scryned of `$SCRYNE_RUNTIME_DIR`; set it to a scratch
+directory so they do not land on the daemon your own sessions run on. Unit tests:
 
 ```bash
 cargo test --lib
@@ -458,9 +467,9 @@ are changing beside it with a state directory of its own.
    scripts/linux-install.sh
    ```
 
-   It builds the release binary, copies it to `~/.local/bin/scryne`
-   (`--prefix DIR` for elsewhere), keeps the copy it replaces as
-   `scryne.previous`, and points the `Scryne` desktop entry at it. Later
+   It builds the release binary and static `scryned` and `scry`, copies them
+   to `~/.local/bin/` (`--prefix DIR` for elsewhere), keeps each copy it
+   replaces as `<name>.previous`, and points the `Scryne` desktop entry at it. Later
    builds leave it alone. `--rollback` swaps the previous copy back in;
    `~/.local/share/scryne/installed.txt` names the commit installed, with
    `+uncommitted` when the tree had changes. On a Mac, `scripts/mac-install.sh`
@@ -474,9 +483,10 @@ are changing beside it with a state directory of its own.
    scripts/scryne-dev.sh
    ```
 
-   It runs `cargo run --release --features previews` with
-   `SCRYNE_STATE_DIR` set to `~/.local/state/scryne-dev`
-   (`$SCRYNE_DEV_STATE_DIR` for elsewhere). The first run copies the
+   It builds `scryned`, then runs `cargo run --release --features previews`
+   with `SCRYNE_STATE_DIR` set to `~/.local/state/scryne-dev`
+   (`$SCRYNE_DEV_STATE_DIR` for elsewhere) and `SCRYNE_RUNTIME_DIR` to its
+   `run/`, so the development copy runs its own scryned and sessions. The first run copies the
    installed copy's layout and projects there; later runs keep what the
    development copy saved. `--reseed` copies them again, `--fresh` starts
    empty (both keep the replaced files in a `backup-*` folder), `--debug`
@@ -486,8 +496,8 @@ are changing beside it with a state directory of its own.
    and `workspace.json`: the last to save wins. Settings can be shared; set
    `$SCRYNE_CONFIG` too when changing them.
 
-3. Restart the installed copy only to update it, when no long session is
-   running: its sessions end with it. Test a fix in the development copy.
+3. Restarting the installed copy leaves its sessions running on its scryned;
+   it reattaches to them. Test a fix in the development copy.
 
 4. Fix Scryne in a Git worktree of its own, added to the Scryne project as a
    folder, so an agent's fix and your own edits stay apart. Each worktree
@@ -509,7 +519,8 @@ beyond Markdown, Rust, TOML, Bash and diff added 1.5 s to a clean debug build
 
 | Path | Purpose |
 | --- | --- |
-| `src/sessions/terminal.rs` | Terminal sessions: PTY, `Term`, reader thread, attention watcher. Owned by the `Sessions` global, not by panels. |
+| `src/sessions/terminal.rs` | Terminal sessions: the `Term` each one's screen is, input, status. Owned by the `Sessions` global, not by panels. |
+| `src/sessions/daemon.rs` | The UI's connection to the local `scryned`: launch, attach, the reader and writer threads, reconnect, other levels. |
 | `src/sessions/launch.rs` | Sessions from launch profiles: the spec, placeholders and quoting, the typed command's timing, the environment. |
 | `src/panels/terminal/` | Terminal panel and GPUI element: rendering, keys, mouse, selection, palette, box drawing. |
 | `src/documents.rs` | Document store: one buffer per path, byte-exact save, disk polling and conflicts. |

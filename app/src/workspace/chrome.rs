@@ -217,7 +217,7 @@ pub(super) fn status_bar(
         .when_some(workspace.message().cloned(), |bar, text| {
             bar.left(div().id("status-message").test_support().ml_2().text_color(theme.foreground).child(text))
         })
-        .right(h_flex().min_w_0().children(active_element))
+        .right(h_flex().min_w_0().child(super::daemon::indicator(cx)).children(active_element))
 }
 
 /// A status bar toggle for one dock, with a count of panels inside it that
