@@ -202,7 +202,7 @@ fn stop_scryned() {
     let wait = std::time::Duration::from_secs(5);
     match scryne_transport::Link::connect(&socket, identity, wait) {
         Ok(mut link) => {
-            if let Err(err) = link.request(Request::DaemonStop { confirm: true }, wait) {
+            if let Err(err) = link.request(Request::DaemonStop { confirm: true, sessions: None }, wait) {
                 eprintln!("trial: stopping scryned failed: {err}");
             }
         }

@@ -344,7 +344,7 @@ fn unescape(value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len());
     let mut i = 0;
     while i < value.len() {
-        let hex = |at: usize| value.get(at).and_then(|b| (*b as char).to_digit(16));
+        let hex = |at: usize| value.get(at).and_then(|b| char::from(*b).to_digit(16));
         if value[i] == b'\\'
             && value.get(i + 1) == Some(&b'x')
             && let (Some(hi), Some(lo)) = (hex(i + 2), hex(i + 3))
@@ -363,7 +363,7 @@ fn percent_decode(value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len());
     let mut i = 0;
     while i < value.len() {
-        let hex = |at: usize| value.get(at).and_then(|b| (*b as char).to_digit(16));
+        let hex = |at: usize| value.get(at).and_then(|b| char::from(*b).to_digit(16));
         if value[i] == b'%'
             && let (Some(hi), Some(lo)) = (hex(i + 1), hex(i + 2))
         {
@@ -407,7 +407,7 @@ mod tests {
         for chunk in text.as_bytes().chunks(3) {
             let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
             for i in 0..=chunk.len() {
-                out.push(DIGITS[(n >> (18 - 6 * i) & 63) as usize] as char);
+                out.push(char::from(DIGITS[usize::try_from(n >> (18 - 6 * i) & 63).unwrap()]));
             }
             out.extend(std::iter::repeat_n('=', 3 - chunk.len()));
         }

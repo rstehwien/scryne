@@ -3,7 +3,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use scryne_protocol::{Meta, Reply, Request, SessionSummary};
+use scryne_protocol::{CHANGED, Meta, Reply, Request, SessionSummary};
 use uuid::Uuid;
 
 use crate::link::{Link, LinkError};
@@ -35,7 +35,7 @@ pub fn list_sessions(out: &mut dyn Write, heading: &str, sessions: &[SessionSumm
 /// whether it stopped.
 pub fn stop(link: &mut Link, yes: bool, answer: &mut dyn BufRead, out: &mut dyn Write) -> Result<bool, LinkError> {
     let host = link.welcome().workspace.host.clone();
-    let Reply::Stopping(sessions) = link.request(Request::DaemonStop { confirm: false }, WAIT)? else {
+    let Reply::Stopping(sessions) = link.request(Request::DaemonStop { confirm: false, sessions: None }, WAIT)? else {
         return Err(LinkError::Disconnected("daemon.stop gave another reply".into()));
     };
     match sessions.len() {
@@ -53,7 +53,15 @@ pub fn stop(link: &mut Link, yes: bool, answer: &mut dyn BufRead, out: &mut dyn 
             return Ok(false);
         }
     }
-    link.request(Request::DaemonStop { confirm: true }, WAIT)?;
+    let listed = sessions.iter().map(|session| session.session_id).collect();
+    match link.request(Request::DaemonStop { confirm: true, sessions: Some(listed) }, WAIT) {
+        Ok(_) => {}
+        Err(LinkError::Error(error)) if error.code == CHANGED => {
+            writeln!(out, "Not stopped: sessions started since the list. Run stop again to see them.")?;
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    }
     writeln!(out, "Stopped scryned on {host}.")?;
     Ok(true)
 }

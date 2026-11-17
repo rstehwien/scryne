@@ -75,6 +75,14 @@ pub struct Started {
     inputs: Receiver<Vec<u8>>,
 }
 
+impl Started {
+    /// Kills the process group of a session that will never run.
+    pub fn abandon(mut self) {
+        let _ = pty::signal_group(self.session.pid, libc::SIGKILL);
+        let _ = self.child.wait();
+    }
+}
+
 struct State {
     emulator: Emulator,
     /// Output bytes read so far.
@@ -266,7 +274,7 @@ impl Session {
         }
         self.emulator_events(st, now);
         let start = st.offset;
-        st.offset += bytes.len() as u64;
+        st.offset += u64::try_from(bytes.len()).expect("a read's length fits in u64");
         let keep = usize::try_from(st.offset - st.emulator.settled()).expect("the unsettled tail is in memory");
         st.tail.extend_from_slice(bytes);
         let excess = st.tail.len().saturating_sub(keep);
@@ -313,10 +321,8 @@ impl Session {
         st.exit = Some(exit);
         st.status.exited(exit.code, exit.signal, Instant::now());
         st.announce(self.id, owner);
-        // What is queued for them is still sent.
-        for attach in st.attaches.drain(..) {
-            attach.conn.remove_stream(attach.stream, false);
-        }
+        // The streams end with `session.removed`, after what is queued on them.
+        st.attaches.clear();
         st.controller = None;
     }
 
@@ -369,7 +375,7 @@ impl Session {
     /// Ends the attach on `stream`, dropping what it has queued.
     pub fn detach(&self, owner: &dyn Owner, conn: &Conn, stream: u32) {
         let mut st = self.state();
-        conn.remove_stream(stream, true);
+        conn.remove_stream(stream);
         st.attaches.retain(|attach| attach.stream != stream);
         if st.controller.as_ref().is_some_and(|controller| controller.stream == stream) {
             st.controller = None;
@@ -419,15 +425,17 @@ impl Session {
         Ok(())
     }
 
-    /// Hangs up the process group, then kills it after [`KILL_AFTER`].
+    /// Hangs up the process group, then kills it after [`KILL_AFTER`],
+    /// whether or not its leader has exited: a member that ignores the
+    /// hang-up keeps the group. Once every member is gone the kill finds
+    /// no group (`ESRCH`); the kernel reuses a group's ID only after that,
+    /// and only after cycling through every other free ID.
     pub fn end(self: &Arc<Self>) {
         let _ = pty::signal_group(self.pid, libc::SIGHUP);
-        let session = self.clone();
+        let pid = self.pid;
         std::thread::spawn(move || {
             std::thread::sleep(KILL_AFTER);
-            if !session.removed.load(Ordering::Acquire) {
-                let _ = pty::signal_group(session.pid, libc::SIGKILL);
-            }
+            let _ = pty::signal_group(pid, libc::SIGKILL);
         });
     }
 
@@ -464,7 +472,7 @@ impl Session {
         if st.attaches.iter().any(|attach| attach.stream == stream) {
             st.checkpoint(self.id, conn, stream);
         } else {
-            conn.remove_stream(stream, true);
+            conn.remove_stream(stream);
         }
     }
 
@@ -496,12 +504,13 @@ impl State {
 
     fn checkpoint(&mut self, session_id: Uuid, conn: &Conn, stream: u32) {
         let checkpoint = self.emulator.checkpoint();
-        debug_assert_eq!(checkpoint.offset + self.tail.len() as u64, self.offset);
+        let tail = u64::try_from(self.tail.len()).expect("the tail's length fits in u64");
+        debug_assert_eq!(checkpoint.offset + tail, self.offset);
         let event = ToClient::Event(DaemonEvent::SessionCheckpoint(Checkpoint {
             session_id,
             stream,
             offset: checkpoint.offset,
-            length: checkpoint.bytes.len() as u64,
+            length: u64::try_from(checkpoint.bytes.len()).expect("a checkpoint's length fits in u64"),
             size: self.size,
         }));
         conn.checkpoint(stream, &event, checkpoint.bytes, checkpoint.offset, &self.tail);
@@ -545,7 +554,7 @@ impl State {
 }
 
 fn term_size(size: Size) -> term::Size {
-    term::Size { cols: size.cols as usize, rows: size.rows as usize }
+    term::Size { cols: usize::from(size.cols), rows: usize::from(size.rows) }
 }
 
 fn rule(rule: &WatchRule) -> watch::WatchRule {

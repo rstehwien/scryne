@@ -3,9 +3,11 @@
 //! | Directory | Linux | macOS |
 //! | --- | --- | --- |
 //! | state | `$XDG_STATE_HOME/scryne/`, default `~/.local/state/scryne/` | `~/Library/Application Support/scryne/` |
-//! | runtime | `$XDG_RUNTIME_DIR/scryne`, else `<state>/run` | `<state>/run` |
+//! | runtime | `<state>/run` | `<state>/run` |
 //!
-//! `$SCRYNE_STATE_DIR` and `$SCRYNE_RUNTIME_DIR` override them.
+//! `$SCRYNE_STATE_DIR` and `$SCRYNE_RUNTIME_DIR` override them. The socket
+//! is not under `$XDG_RUNTIME_DIR`: logind removes that at the user's last
+//! logout, which would leave a daemon that outlives it unreachable.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -47,9 +49,7 @@ pub fn state_dir_in(vars: Vars, macos: bool) -> PathBuf {
 }
 
 pub fn runtime_dir_in(vars: Vars, macos: bool) -> PathBuf {
-    override_path(vars, "SCRYNE_RUNTIME_DIR")
-        .or_else(|| xdg_dir(vars, "XDG_RUNTIME_DIR").filter(|_| !macos).map(|dir| dir.join(APP_DIR)))
-        .unwrap_or_else(|| state_dir_in(vars, macos).join("run"))
+    override_path(vars, "SCRYNE_RUNTIME_DIR").unwrap_or_else(|| state_dir_in(vars, macos).join("run"))
 }
 
 /// A Scryne override, when set to something.
@@ -77,16 +77,16 @@ mod tests {
     }
 
     #[test]
-    fn runtime_dir_is_scryne_under_xdg_runtime_dir_on_linux() {
+    fn runtime_dir_is_in_the_state_dir_which_logging_out_keeps() {
         let v = vars(&[("HOME", "/home/u"), ("XDG_RUNTIME_DIR", "/run/user/1000")]);
-        assert_eq!(runtime_dir_in(&v, false), PathBuf::from("/run/user/1000/scryne"));
+        assert_eq!(runtime_dir_in(&v, false), PathBuf::from("/home/u/.local/state/scryne/run"));
         assert_eq!(runtime_dir_in(&v, true), PathBuf::from("/home/u/Library/Application Support/scryne/run"));
     }
 
     #[test]
-    fn runtime_dir_falls_back_to_the_state_dir() {
-        let v = vars(&[("HOME", "/home/u"), ("XDG_RUNTIME_DIR", "relative")]);
-        assert_eq!(runtime_dir_in(&v, false), PathBuf::from("/home/u/.local/state/scryne/run"));
+    fn runtime_dir_follows_the_state_dir() {
+        let v = vars(&[("HOME", "/home/u"), ("XDG_STATE_HOME", "/st")]);
+        assert_eq!(runtime_dir_in(&v, false), PathBuf::from("/st/scryne/run"));
         let v = vars(&[("HOME", "/home/u"), ("SCRYNE_STATE_DIR", "/s")]);
         assert_eq!(runtime_dir_in(&v, false), PathBuf::from("/s/run"));
     }

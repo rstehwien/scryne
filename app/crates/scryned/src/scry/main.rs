@@ -1,6 +1,7 @@
 //! `scry`, the command-line client (spec 011 R8).
 
 mod attach;
+mod replies;
 
 use std::io::{self, Write};
 use std::path::Path;

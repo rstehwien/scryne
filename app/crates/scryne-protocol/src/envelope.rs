@@ -11,11 +11,11 @@ pub const ENVELOPE_VERSION: u16 = 1;
 pub const PREAMBLE: [u8; 8] = [b'S', b'C', b'R', b'Y', b'N', b'E', 0, 1];
 /// The type byte and the stream ID, which the length field counts.
 const HEADER_LENGTH: u32 = 5;
-const HEADER: usize = HEADER_LENGTH as usize;
+const HEADER: usize = 5;
+/// The largest payload a frame carries.
+pub const MAX_PAYLOAD: usize = 1 << 20;
 /// The largest value of the length field.
 pub const MAX_LENGTH: u32 = (1 << 20) + HEADER_LENGTH;
-/// The largest payload a frame carries.
-pub const MAX_PAYLOAD: usize = MAX_LENGTH as usize - HEADER;
 
 pub const TYPE_CONTROL: u8 = 0;
 pub const TYPE_DATA: u8 = 1;
@@ -160,7 +160,7 @@ impl Decoder {
             if !(HEADER_LENGTH..=MAX_LENGTH).contains(&length) {
                 return self.fail(FrameError::Length(length));
             }
-            let total = 4 + length as usize;
+            let total = 4 + usize::try_from(length).expect("checked against MAX_LENGTH above");
             if rest.len() < total {
                 return Ok(None);
             }

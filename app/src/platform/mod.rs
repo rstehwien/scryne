@@ -13,6 +13,13 @@ pub use windows::*;
 
 use gpui_kit::WindowOptions;
 
+/// A signal sent to a session's process group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    HangUp,
+    Kill,
+}
+
 /// Built for macOS: Cmd chords, its own state directory, Option composing text.
 pub const MACOS: bool = cfg!(target_os = "macos");
 

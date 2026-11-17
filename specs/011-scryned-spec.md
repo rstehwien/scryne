@@ -33,7 +33,7 @@
 
 ## R3 Handshake and versions
 
-1. After the preamble the client sends `hello` and the daemon answers `welcome` or `refuse`. Neither side sends anything else first. `hello`, `welcome`, `refuse` and `daemon.retire` keep their fields and meaning in every version.
+1. After the preamble the client sends `hello` and the daemon answers `welcome` or `refuse`. Neither side sends anything else first. `hello`, `welcome`, `refuse`, `daemon.retire` and `daemon.stop` keep their fields and meaning in every version.
 
    | Message | Fields |
    | --- | --- |
@@ -51,14 +51,14 @@
    | A change that only adds | Next minor | Next minor |
    | Level in the socket name | `p0.8` | `p1` |
 
-   Protocol 0.1 is the first version and 1.0 the first public one. When levels differ the daemon refuses, `update` names the side with the lower version, and the connection then accepts only `daemon.retire` before closing. The binary's patch number never affects compatibility.
+   Protocol 0.1 is the first version and 1.0 the first public one. When levels differ the daemon refuses, `update` names the side with the lower version, and the connection then accepts only `daemon.retire` and `daemon.stop`. The binary's patch number never affects compatibility.
 3. A receiver ignores unknown fields. A request it does not know gets `error {code: "unsupported"}`; the connection stays open. Neither side sends a message newer than the agreed minor or a capability outside the agreed set.
 4. Each daemon speaks one level. The local socket's name carries it (R6.1), so daemons of different levels run side by side and neither replaces the other. A retired daemon keeps its sessions running to their end.
 5. A refusal reaches the person in words, built from `refuse` and the client's own version: "This Scryne 0.9.0 speaks scryned protocol 0.9; ubuntu runs scryned 0.8.3 (protocol 0.8). Update ~/.local/bin/scryned on ubuntu." When `sessions` is not empty it adds "3 sessions are still running on scryned 0.8.3." The UI shows both sides' versions in the workspace's tooltip. `scryned version` prints the binary version, protocol major.minor and envelope version.
 
 ## R4 Messages
 
-1. Control messages carry `"t": "<name>"`. Requests carry an `id`, unique per connection; each request gets exactly one reply with that `id`, `ok` with a result or `error {code, message}`. Events carry no `id`.
+1. Control messages carry `"t": "<name>"`. Requests carry an `id`, unique per connection; each request gets exactly one reply with that `id`, `ok` with a result or `error {code, message}`; a result too large for a frame is `error {code: "too-large"}`. Events carry no `id`.
 2. Version 0.1:
 
    | Message | Kind | Content |
@@ -73,11 +73,11 @@
    | `session.clear` | request | Clears the screen and scrollback as Clear Terminal does (spec 009 R5.4); every attached client gets a fresh checkpoint |
    | `session.meta` | request | Replace `meta` |
    | `session.changed` | event | Status, unread, title, cwd, controller, exit |
-   | `session.created`, `session.removed` | event | To every connection |
-   | `daemon.stop` | request | Without `confirm`: the sessions it would end. With `confirm`: ends them and exits |
+   | `session.created`, `session.removed` | event | To every connection; `session.removed` after the session's output already queued for it |
+   | `daemon.stop` | request | Without `confirm`: the sessions it would end. With `confirm`: ends them and exits. With `confirm` and `sessions`, the IDs the person was shown: a daemon holding any other session replies `error {code: "changed"}` and stops nothing |
    | `ping` | request | Keepalive, every 15 s while idle |
 
-3. `meta` is a JSON object the daemon stores and returns without reading it: the UI keeps label, icon, profile and project there.
+3. `meta` is a JSON object of at most 4 KiB the daemon stores and returns without reading it: the UI keeps label, icon, profile and project there. A larger one is `invalid`.
 4. Terminal input is data frames from the controller on its attach stream. Output is data frames from the daemon whose payload starts with the `u64` BE output offset of its first byte.
 
 ## R5 Sessions
@@ -86,15 +86,15 @@
 2. A session's ID is the UUID it receives as `SCRYNE_SESSION_ID`.
 3. Reading a PTY never waits on a client.
 4. On attach, the daemon takes a checkpoint and the current output offset in one step, then sends the checkpoint and every later output byte. The checkpoint is a byte sequence that, written to a fresh emulator of the session's size, reproduces the screen, scrollback, cursor, attributes, alternate screen, mouse, bracketed-paste, keypad and keyboard modes, title and cwd. The client drops output below the offset it already has.
-5. The newest `control` attach is the controller; the previous controller becomes a viewer and gets `session.changed`. Viewers see output and send neither input nor resizes.
+5. The newest `control` attach is the controller; the previous controller becomes a viewer and gets `session.changed`. Viewers see output and send neither input nor resizes. After a reconnect, a client that was controller attaches as controller only when no other client controls the session.
 6. A client never resends input after a reconnect.
-7. Each connection queues at most 4 MiB of output. A client over that has its queued output dropped and, once it drains, receives a fresh checkpoint.
+7. Each connection queues at most 4 MiB, control frames and output together, and holds only the latest unsent `session.changed` of each session. A client over that has its queued output dropped and, once it drains, receives a fresh checkpoint; one over it in control frames alone is disconnected.
 8. Output reaches attached clients byte for byte, including sequences the daemon's emulator does not model, such as kitty graphics. A checkpoint restores only what the emulator models.
 9. The daemon's emulator answers the terminal queries it models, such as device attributes and cursor position. The controller answers only colour (OSC 4, 10, 11), clipboard (OSC 52) and pixel-size queries, from its own theme, clipboard and cell size, as input. With no controller, those three get no reply.
 
 ## R6 Transports and workspaces
 
-1. Local transport: a Unix socket, `scryned-p<level>.sock` (`scryned-p0.8.sock`, `scryned-p1.sock`), in the runtime directory: `$SCRYNE_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/scryne` on Linux, else `<state dir>/run`. The directory is mode 0700 and the socket 0600; the daemon refuses a peer whose UID differs from its own. `scripts/scryne-dev.sh` sets its own runtime directory, so a development copy has its own daemon.
+1. Local transport: a Unix socket, `scryned-p<level>.sock` (`scryned-p0.8.sock`, `scryned-p1.sock`), in the runtime directory: `$SCRYNE_RUNTIME_DIR`, else `<state dir>/run`, which logging out does not remove. The directory is mode 0700 and the socket 0600; the daemon refuses a peer whose UID differs from its own. `scripts/scryne-dev.sh` sets its own runtime directory, so a development copy has its own daemon.
 2. Command transport: an argv whose stdin and stdout carry the protocol, with stderr kept for diagnostics. `scryned connect --stdio` is the far end: it starts the daemon if none answers (R7.1), then copies bytes between stdio and the socket. Shorthands expand to commands:
 
    | Shorthand | Command |

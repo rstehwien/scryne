@@ -13,7 +13,7 @@ fn refuse(daemon_version: &str, protocol: ProtocolVersion, update: Update, sessi
         update,
         sessions: (0..sessions)
             .map(|n| SessionSummary {
-                session_id: Uuid::from_u128(n as u128),
+                session_id: Uuid::from_u128(u128::try_from(n).unwrap()),
                 meta: serde_json::Map::new(),
                 argv: vec!["bash".into()],
                 pid: 100,

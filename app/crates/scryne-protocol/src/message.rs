@@ -17,12 +17,25 @@ use crate::version::{ProtocolVersion, Update};
 
 /// A JSON object the daemon stores and returns without reading it.
 pub type Meta = Map<String, Value>;
+/// The most bytes a session's `meta` takes as JSON, so that the sessions a
+/// listing carries fit in a frame.
+pub const MAX_META: usize = 4096;
+
+/// `meta` is within [`MAX_META`].
+pub fn meta_fits(meta: &Meta) -> bool {
+    serde_json::to_vec(meta).is_ok_and(|json| json.len() <= MAX_META)
+}
 pub type RequestId = u64;
 
 /// The error code for a request the receiver does not know.
 pub const UNSUPPORTED: &str = "unsupported";
 /// The error code for a known request whose fields do not parse.
 pub const INVALID: &str = "invalid";
+/// The error code for a confirmed `daemon.stop` when the daemon holds a
+/// session the confirmation did not list.
+pub const CHANGED: &str = "changed";
+/// The error code for a reply that does not fit in a frame.
+pub const TOO_LARGE: &str = "too-large";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientInfo {
@@ -317,11 +330,15 @@ pub enum Request {
     #[serde(rename = "session.meta")]
     SessionMeta { session_id: Uuid, meta: Meta },
     /// Without `confirm`, the sessions it would end; with it, ends them
-    /// and exits.
+    /// and exits. With `confirm` and `sessions`, the IDs the person was
+    /// shown, a daemon holding any other session replies `changed` and
+    /// stops nothing. Its fields and meaning never change.
     #[serde(rename = "daemon.stop")]
     DaemonStop {
         #[serde(default)]
         confirm: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sessions: Option<Vec<Uuid>>,
     },
     /// After `refuse`: take no new sessions and exit once the last ends.
     /// Its fields and meaning never change.
@@ -622,8 +639,18 @@ enum Common {
     ProtocolError { message: String },
 }
 
-impl ToDaemon {
-    pub fn encode(&self) -> Map<String, Value> {
+/// A control message either side sends.
+pub trait Encode {
+    fn encode(&self) -> Map<String, Value>;
+
+    /// The control frame that carries the message.
+    fn frame(&self) -> Result<Vec<u8>, FrameError> {
+        encode_control(&self.encode())
+    }
+}
+
+impl Encode for ToDaemon {
+    fn encode(&self) -> Map<String, Value> {
         match self {
             Self::Hello(hello) => tagged("hello", hello),
             Self::Request { id, request } => {
@@ -635,11 +662,9 @@ impl ToDaemon {
             Self::ProtocolError { message } => protocol_error(message),
         }
     }
+}
 
-    pub fn frame(&self) -> Result<Vec<u8>, FrameError> {
-        encode_control(&self.encode())
-    }
-
+impl ToDaemon {
     pub fn decode(map: Map<String, Value>) -> Result<Received<Self>, DecodeError> {
         let head = Head::read(&map)?;
         if head.t == "hello" {
@@ -657,8 +682,8 @@ impl ToDaemon {
     }
 }
 
-impl ToClient {
-    pub fn encode(&self) -> Map<String, Value> {
+impl Encode for ToClient {
+    fn encode(&self) -> Map<String, Value> {
         match self {
             Self::Welcome(welcome) => tagged("welcome", welcome),
             Self::Refuse(refuse) => tagged("refuse", refuse),
@@ -667,11 +692,9 @@ impl ToClient {
             Self::ProtocolError { message } => protocol_error(message),
         }
     }
+}
 
-    pub fn frame(&self) -> Result<Vec<u8>, FrameError> {
-        encode_control(&self.encode())
-    }
-
+impl ToClient {
     pub fn decode(map: Map<String, Value>) -> Result<Received<Self>, DecodeError> {
         let head = Head::read(&map)?;
         let message = match head.t.as_str() {
@@ -758,7 +781,7 @@ mod tests {
             Request::SessionStatus { session_id: id(1), action: StatusAction::StartAgent },
             Request::SessionClear { session_id: id(1) },
             Request::SessionMeta { session_id: id(1), meta: map(json!({"label": "x"})) },
-            Request::DaemonStop { confirm: true },
+            Request::DaemonStop { confirm: true, sessions: Some(vec![id(1)]) },
             Request::DaemonRetire {},
             Request::Ping {},
         ]
@@ -840,7 +863,7 @@ mod tests {
     fn every_message_round_trips() {
         round_trip_daemon(ToDaemon::Hello(hello()));
         for (n, request) in every_request().into_iter().enumerate() {
-            round_trip_daemon(ToDaemon::Request { id: n as u64, request });
+            round_trip_daemon(ToDaemon::Request { id: u64::try_from(n).unwrap(), request });
         }
         round_trip_daemon(ToDaemon::Reply { id: 3, result: Err(ErrorBody::new(UNSUPPORTED, "no")) });
         round_trip_daemon(ToDaemon::ProtocolError { message: "bad".into() });
@@ -889,6 +912,28 @@ mod tests {
         let status = serde_json::to_value(snapshot()).unwrap();
         assert_eq!(status["state"], "needs-permission");
         assert_eq!(status["source"], "report");
+    }
+
+    #[test]
+    fn stop_names_the_sessions_it_confirms_only_when_given() {
+        let listing = ToDaemon::Request { id: 1, request: Request::DaemonStop { confirm: false, sessions: None } };
+        assert_eq!(Value::Object(listing.encode()), json!({"t": "daemon.stop", "id": 1, "confirm": false}));
+        let old = json!({"t": "daemon.stop", "id": 2, "confirm": true});
+        assert_eq!(
+            ToDaemon::decode(old.as_object().unwrap().clone()),
+            Ok(Received::Message(ToDaemon::Request {
+                id: 2,
+                request: Request::DaemonStop { confirm: true, sessions: None }
+            }))
+        );
+    }
+
+    #[test]
+    fn meta_is_at_most_4_kib_of_json() {
+        let fits = map(json!({"label": "x".repeat(MAX_META - 20)}));
+        assert!(meta_fits(&fits), "{}", serde_json::to_vec(&fits).unwrap().len());
+        let over = map(json!({"label": "x".repeat(MAX_META)}));
+        assert!(!meta_fits(&over));
     }
 
     #[test]

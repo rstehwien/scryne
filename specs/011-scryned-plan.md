@@ -196,18 +196,18 @@ Goal: every UI session runs on the local daemon, and survives the UI closing or 
 Goal: close the protocol, daemon and `scry` items of the [final review](011-scryned-final-review.md); each fix has a regression test written first.
 
 ### Tasks
-- [ ] I1 (daemon side): `daemon.stop` joins the messages every version keeps and is accepted after `refuse` (amend R3.1).
-- [ ] I2: refuse oversized `meta` at `session.create` and `session.meta`; a reply too large for a frame is an `error`, never a panic.
-- [ ] I3: `session.end` kills the group after 3 s even once the leader has exited.
-- [ ] I4: check on Ubuntu whether logout with linger off removes `$XDG_RUNTIME_DIR`; if it does, the default runtime directory becomes `<state dir>/run` (amend R6.1).
-- [ ] I9: queued `session.changed` coalesces per session, and control bytes count toward the 4 MiB cap.
-- [ ] I10: an output offset that overflows is a protocol error.
-- [ ] I11: `session.removed` follows the session's queued output.
-- [ ] I12: `scry attach` forwards only R5.9's three replies and resets the terminal's modes on exit.
-- [ ] I8 (client): a reconnect reattaches as `view` unless this client is still the controller.
-- [ ] C1: a refused connection is never retried. C2: a message before `welcome` ends the handshake. C3: stale workspace IDs and duplicate connections are removed.
-- [ ] C7: `create` spawns outside the session-map lock. C8: a create racing `daemon.stop` is ended; stop ends only the sessions it listed.
-- [ ] C9: no integer `as` casts in `crates/`. C10: the duplicated writer and frame code is merged.
+- [x] I1 (daemon side): `daemon.stop` joins the messages every version keeps and is accepted after `refuse` (amend R3.1).
+- [x] I2: refuse oversized `meta` at `session.create` and `session.meta`; a reply too large for a frame is an `error`, never a panic.
+- [x] I3: `session.end` kills the group after 3 s even once the leader has exited.
+- [x] I4: check on Ubuntu whether logout with linger off removes `$XDG_RUNTIME_DIR`; if it does, the default runtime directory becomes `<state dir>/run` (amend R6.1).
+- [x] I9: queued `session.changed` coalesces per session, and control bytes count toward the 4 MiB cap.
+- [x] I10: an output offset that overflows is a protocol error.
+- [x] I11: `session.removed` follows the session's queued output.
+- [x] I12: `scry attach` forwards only R5.9's three replies and resets the terminal's modes on exit.
+- [x] I8 (client): a reconnect reattaches as `view` unless this client is still the controller.
+- [x] C1: a refused connection is never retried. C2: a message before `welcome` ends the handshake. C3: stale workspace IDs and duplicate connections are removed.
+- [x] C7: `create` spawns outside the session-map lock. C8: a create racing `daemon.stop` is ended; stop ends only the sessions it listed.
+- [x] C9: no integer `as` casts in `crates/`. C10: the duplicated writer and frame code is merged.
 
 ### Acceptance criteria
 - A test fails before and passes after each item; workspace fmt, clippy, tests and audit pass.
@@ -216,7 +216,20 @@ Goal: close the protocol, daemon and `scry` items of the [final review](011-scry
 - UI changes (Phase 07); debt items T1–T9.
 
 ### Risks / blockers
-- I4 needs a real logout on the owner's Ubuntu machine.
+- R10's Logout row is still the owner's check.
+
+### Notes
+- I4: `/run/user/1000` is a tmpfs that `user-runtime-dir@.service` mounts; pam_systemd(8): "removed on the user's final logout".
+- The UI and `scry` no longer see a daemon started before this phase; stop it once with `SCRYNE_RUNTIME_DIR=$XDG_RUNTIME_DIR/scryne scryned stop`.
+- I8: a client that held control lists sessions before reattaching, and takes control only if no other client holds it.
+- Added to 0.1: `daemon.stop {sessions}`, errors `changed` and `too-large`, `meta` ≤ 4 KiB. Spec amended: R3.1, R3.2, R4.1–R4.3, R5.5, R5.7, R6.1.
+- Phase 07: **Stop scryned…** sends `daemon.stop {confirm, sessions}` on a refused connection; `stop_other` and `platform::signal_group` go.
+- A stopping daemon now replies before it exits, and gives connections 2 s to drain.
+
+### Evidence
+- Red first: writer 4, message 2, client 9, daemon 4, lifecycle 3, `conn.rs` 4, `daemon.rs` 2, `paths.rs` 1, `scry.rs` attach. With their code: `replies.rs` 3. C9, C10 and the drain rest on existing tests; enum casts in `checkpoint.rs` stay.
+- fmt and clippy `-D warnings` clean; tests: 308 app, 82 status, 36 protocol, 42 client, 11 transport, 61 `scryned`, all pass (the `scryned` suite 8 runs in a row). 60 s slow client: worst echo 1.6 ms, RSS flat at 29.8 MB. `cargo audit`: no advisories.
+- Full trial: 212/215 in both runs, identical; the 3 failures are the expected ones. Every `scryned.*` and `restore.restart-*` check passes.
 
 ## Phase 07 - Final-review fixes: the UI
 

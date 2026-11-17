@@ -1,20 +1,20 @@
 //! The daemon (spec 011 R3–R6): its local socket, the handshake, and the
 //! requests each connection makes of its sessions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use scryne_protocol::{
-    ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, PREAMBLE, PROTOCOL, ProtocolVersion,
-    Received, Refuse, Reply, Request, RequestId, ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef,
-    agree_capabilities, negotiate,
+    CHANGED, ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, MAX_META, PREAMBLE, PROTOCOL,
+    ProtocolVersion, Received, Refuse, Reply, Request, RequestId, SessionCreate, SessionSummary, ToClient, ToDaemon,
+    UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef, agree_capabilities, meta_fits, negotiate,
 };
 use uuid::Uuid;
 
@@ -27,6 +27,9 @@ const CAPABILITIES: [&str; 0] = [];
 const WORKSPACE_FILE: &str = "workspace-id";
 /// A daemon with no sessions and no connections for this long exits.
 pub const IDLE_EXIT: Duration = Duration::from_mins(10);
+/// How long an exiting daemon waits for its connections to take what is
+/// queued for them.
+const FLUSH: Duration = Duration::from_secs(2);
 
 pub struct Config {
     pub runtime_dir: PathBuf,
@@ -63,7 +66,7 @@ pub fn current_uid() -> u32 {
 pub struct Daemon {
     config: Config,
     workspace: WorkspaceInfo,
-    sessions: Mutex<BTreeMap<Uuid, Arc<Session>>>,
+    sessions: Mutex<Sessions>,
     /// Welcomed connections, which every event goes to.
     conns: Mutex<BTreeMap<u64, Arc<Conn>>>,
     next_conn: AtomicU64,
@@ -71,15 +74,57 @@ pub struct Daemon {
     next_stream: AtomicU32,
     /// Takes no new sessions.
     retired: AtomicBool,
+    /// Set under the sessions lock, so a session registers before a stop
+    /// ends it or not at all.
     stopping: AtomicBool,
     /// Connections being served, welcomed or not.
     open: Mutex<usize>,
+    /// Connection writer threads still running.
+    writing: AtomicUsize,
     /// Signalled when connections or sessions come and go, or on stop.
     life: Condvar,
 }
 
+#[derive(Default)]
+struct Sessions {
+    live: BTreeMap<Uuid, Arc<Session>>,
+    /// IDs whose processes are starting.
+    starting: BTreeSet<Uuid>,
+}
+
+/// An ID held while its session's process starts, so that one ID makes one
+/// session without holding the sessions lock across the start. Dropped
+/// unregistered, it frees the ID.
+pub struct Reservation<'a> {
+    daemon: &'a Daemon,
+    /// Taken when the session registers.
+    id: Option<Uuid>,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            lock(&self.daemon.sessions).starting.remove(&id);
+        }
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn retired() -> ErrorBody {
+    ErrorBody::new("retired", "this daemon takes no new sessions")
+}
+
+fn summaries(sessions: &[Arc<Session>]) -> Vec<SessionSummary> {
+    sessions.iter().map(|session| session.summary()).collect()
+}
+
+/// At most the first 200 characters of `text`, which may quote what the
+/// client sent, so that a message echoing it always fits in a frame.
+fn brief(text: &str) -> String {
+    text.chars().take(200).collect()
 }
 
 impl Daemon {
@@ -97,13 +142,14 @@ impl Daemon {
         Ok(Arc::new(Self {
             config,
             workspace,
-            sessions: Mutex::new(BTreeMap::new()),
+            sessions: Mutex::new(Sessions::default()),
             conns: Mutex::new(BTreeMap::new()),
             next_conn: AtomicU64::new(1),
             next_stream: AtomicU32::new(1),
             retired: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             open: Mutex::new(0),
+            writing: AtomicUsize::new(0),
             life: Condvar::new(),
         }))
     }
@@ -166,8 +212,17 @@ impl Daemon {
         }
         // The sessions were hung up; wait for them to go.
         let deadline = Instant::now() + crate::session::KILL_AFTER + Duration::from_secs(2);
-        while !lock(&self.sessions).is_empty() && Instant::now() < deadline {
+        while self.session_count() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
+        }
+        // What is queued, such as the reply to `daemon.stop`, is written
+        // before the process exits, unless a client stopped reading.
+        for conn in lock(&self.conns).values() {
+            conn.close();
+        }
+        let deadline = Instant::now() + FLUSH;
+        while self.writing.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
         }
         let _ = fs::remove_file(self.config.socket());
         log!("stopped");
@@ -235,11 +290,38 @@ impl Daemon {
     }
 
     fn session(&self, id: Uuid) -> Option<Arc<Session>> {
-        lock(&self.sessions).get(&id).cloned()
+        lock(&self.sessions).live.get(&id).cloned()
     }
 
     fn sessions(&self) -> Vec<Arc<Session>> {
-        lock(&self.sessions).values().cloned().collect()
+        lock(&self.sessions).live.values().cloned().collect()
+    }
+
+    /// Holds `id` for a session about to start.
+    pub fn reserve(&self, id: Uuid) -> Result<Reservation<'_>, ErrorBody> {
+        let mut sessions = lock(&self.sessions);
+        if self.is_retired() || self.stopping.load(Ordering::Acquire) {
+            return Err(retired());
+        }
+        if sessions.live.contains_key(&id) || !sessions.starting.insert(id) {
+            return Err(ErrorBody::new("exists", format!("session {id} exists")));
+        }
+        Ok(Reservation { daemon: self, id: Some(id) })
+    }
+
+    /// Registers a session whose process started. A daemon retired or
+    /// stopped meanwhile takes no new session: the process is ended.
+    pub fn register(&self, mut reservation: Reservation<'_>, started: Started) -> Result<Started, ErrorBody> {
+        let mut sessions = lock(&self.sessions);
+        let id = reservation.id.take().expect("a reservation holds its ID until it registers");
+        sessions.starting.remove(&id);
+        if self.is_retired() || self.stopping.load(Ordering::Acquire) {
+            drop(sessions);
+            started.abandon();
+            return Err(retired());
+        }
+        sessions.live.insert(id, started.session.clone());
+        Ok(started)
     }
 
     fn drop_conn(&self, conn: &Arc<Conn>) {
@@ -254,17 +336,37 @@ impl Daemon {
     }
 
     pub fn session_count(&self) -> usize {
-        lock(&self.sessions).len()
+        lock(&self.sessions).live.len()
     }
 
     /// Ends every session and stops accepting connections.
     pub fn stop(&self) {
-        self.stopping.store(true, Ordering::Release);
+        self.end_all(None);
+        self.wake();
+    }
+
+    /// Ends every session and takes no new ones; returns the sessions it
+    /// ends. With `listed`, it does so only if every session is listed, and
+    /// otherwise returns `None` and ends nothing. The daemon exits once
+    /// [`Daemon::wake`] wakes its accept loop.
+    fn end_all(&self, listed: Option<&[Uuid]>) -> Option<Vec<Arc<Session>>> {
+        let sessions = {
+            let sessions = lock(&self.sessions);
+            if listed.is_some_and(|listed| sessions.live.keys().any(|id| !listed.contains(id))) {
+                return None;
+            }
+            self.stopping.store(true, Ordering::Release);
+            sessions.live.values().cloned().collect::<Vec<_>>()
+        };
         self.life.notify_all();
-        for session in self.sessions() {
+        for session in &sessions {
             session.end();
         }
-        // Wakes the accept loop.
+        Some(sessions)
+    }
+
+    /// Wakes the accept loop, which exits when the daemon is stopping.
+    fn wake(&self) {
         let _ = UnixStream::connect(self.config.socket());
     }
 }
@@ -273,13 +375,20 @@ impl Owner for Daemon {
     fn broadcast(&self, message: &ToClient) {
         let conns: Vec<Arc<Conn>> = lock(&self.conns).values().cloned().collect();
         for conn in conns {
-            conn.send(message);
+            if let Err(error) = conn.send(message) {
+                log!("dropped an event for every connection: {error}");
+                return;
+            }
         }
     }
 
     fn exited(&self, session: &Arc<Session>) {
-        lock(&self.sessions).remove(&session.id);
-        self.broadcast(&ToClient::Event(DaemonEvent::SessionRemoved { session_id: session.id }));
+        lock(&self.sessions).live.remove(&session.id);
+        let removed = ToClient::Event(DaemonEvent::SessionRemoved { session_id: session.id });
+        let conns: Vec<Arc<Conn>> = lock(&self.conns).values().cloned().collect();
+        for conn in conns {
+            conn.send_removed(session.id, &removed).expect("session.removed is one small field");
+        }
         // Under the lock the idle watcher waits with, so it cannot miss this.
         let _open = lock(&self.open);
         self.life.notify_all();
@@ -325,7 +434,8 @@ impl Handler {
             End::Protocol(message) => {
                 log!("closing a connection: {message}");
                 let conn = conn.unwrap_or_else(|| self.writer(None));
-                conn.send(&ToClient::ProtocolError { message });
+                conn.send(&ToClient::ProtocolError { message: brief(&message) })
+                    .expect("a brief protocol error fits in a frame");
                 Some(conn)
             }
             End::Closed => conn,
@@ -347,16 +457,18 @@ impl Handler {
         let socket = self.stream.try_clone().expect("a socket clones");
         let daemon = self.daemon.clone();
         let writer = conn.clone();
+        daemon.writing.fetch_add(1, Ordering::AcqRel);
         std::thread::Builder::new()
             .name("conn-write".into())
             .spawn(move || {
                 let refresh = |stream: u32, session_id: Uuid| match daemon.session(session_id) {
                     Some(session) => session.refresh(&writer, stream),
                     None => {
-                        writer.remove_stream(stream, true);
+                        writer.remove_stream(stream);
                     }
                 };
                 let _ = writer.write_loop(socket, refresh);
+                daemon.writing.fetch_sub(1, Ordering::AcqRel);
             })
             .expect("a thread starts");
         conn
@@ -369,22 +481,26 @@ impl Handler {
                 Ok(None) => return Ok(()),
                 Err(error) => return Err(End::Protocol(error.to_string())),
             };
-            if let Some(conn) = &self.refused {
-                return Err(self.after_refuse(conn, frame));
+            if let Some(conn) = self.refused.clone() {
+                match self.after_refuse(&conn, frame) {
+                    Some(end) => return Err(end),
+                    None => continue,
+                }
             }
             match (frame, self.conn.clone()) {
                 (Frame::Control(map), conn) => match ToDaemon::decode(map) {
                     Ok(Received::Message(message)) => self.message(message, conn)?,
                     Ok(Received::Unsupported { id, t }) => match conn {
                         Some(conn) => {
-                            conn.send(&error(id, UNSUPPORTED, format!("{t} is not a request this daemon knows")));
+                            let message = format!("{} is not a request this daemon knows", brief(&t));
+                            conn.reply(id, Err(ErrorBody::new(UNSUPPORTED, message)));
                         }
                         None => return Err(End::Protocol(format!("{t} before hello"))),
                     },
                     Ok(Received::Ignored { .. }) => {}
                     Err(decode) => match (decode.id, conn) {
                         (Some(id), Some(conn)) if decode.t.is_some() => {
-                            conn.send(&error(id, INVALID, decode.to_string()));
+                            conn.reply(id, Err(ErrorBody::new(INVALID, brief(&decode.to_string()))));
                         }
                         _ => return Err(End::Protocol(decode.to_string())),
                     },
@@ -399,17 +515,42 @@ impl Handler {
         }
     }
 
-    /// A refused connection may send `daemon.retire`, which is answered;
-    /// either way, it then closes.
-    fn after_refuse(&self, conn: &Conn, frame: Frame) -> End {
-        if let Frame::Control(map) = frame
-            && let Ok(Received::Message(ToDaemon::Request { id, request: Request::DaemonRetire {} })) =
-                ToDaemon::decode(map)
-        {
-            let sessions = self.daemon.retire();
-            conn.send(&ToClient::Reply { id, result: Ok(Reply::Retired { sessions }.to_result()) });
+    /// A refused connection may send `daemon.retire`, after which it
+    /// closes, or `daemon.stop`, after which it closes once the daemon is
+    /// stopping. Anything else closes it. Returns how it ends, if it does.
+    fn after_refuse(&self, conn: &Conn, frame: Frame) -> Option<End> {
+        let Frame::Control(map) = frame else { return Some(End::Closed) };
+        match ToDaemon::decode(map) {
+            Ok(Received::Message(ToDaemon::Request { id, request: Request::DaemonRetire {} })) => {
+                let sessions = self.daemon.retire();
+                conn.reply(id, Ok(Reply::Retired { sessions }));
+                Some(End::Closed)
+            }
+            Ok(Received::Message(ToDaemon::Request { id, request: Request::DaemonStop { confirm, sessions } })) => {
+                self.stop(conn, id, confirm, sessions.as_deref()).then_some(End::Closed)
+            }
+            _ => Some(End::Closed),
         }
-        End::Closed
+    }
+
+    /// `daemon.stop`: lists the sessions, or with `confirm` ends them and
+    /// stops, unless `listed` misses one. Returns whether it is stopping.
+    fn stop(&self, conn: &Conn, id: RequestId, confirm: bool, listed: Option<&[Uuid]>) -> bool {
+        if !confirm {
+            conn.reply(id, Ok(Reply::Stopping(summaries(&self.daemon.sessions()))));
+            return false;
+        }
+        if let Some(ended) = self.daemon.end_all(listed) {
+            log!("stopping, as a client asked");
+            // Queued before the daemon starts to exit, so the reply is sent.
+            conn.reply(id, Ok(Reply::Stopping(summaries(&ended))));
+            self.daemon.wake();
+            true
+        } else {
+            let message = "sessions started since the list; nothing was stopped";
+            conn.reply(id, Err(ErrorBody::new(CHANGED, message)));
+            false
+        }
     }
 
     fn message(&mut self, message: ToDaemon, conn: Option<Arc<Conn>>) -> Result<(), End> {
@@ -420,12 +561,13 @@ impl Handler {
                     Ok(protocol) => {
                         let conn = self.writer(Some(peer));
                         let offered: Vec<String> = CAPABILITIES.iter().map(|c| c.to_string()).collect();
-                        conn.send(&ToClient::Welcome(Welcome {
+                        let welcome = ToClient::Welcome(Welcome {
                             daemon: self.daemon.info(),
                             protocol,
                             workspace: self.daemon.workspace.clone(),
                             capabilities: agree_capabilities(&hello.capabilities, &offered),
-                        }));
+                        });
+                        conn.send(&welcome).expect("welcome agrees only capabilities this daemon offers");
                         lock(&self.daemon.conns).insert(conn.id, conn.clone());
                         self.conn = Some(conn);
                         Ok(())
@@ -433,7 +575,7 @@ impl Handler {
                     Err(update) => {
                         let conn = self.writer(Some(peer));
                         let info = self.daemon.info();
-                        conn.send(&ToClient::Refuse(Refuse {
+                        let mut refuse = Refuse {
                             code: "version".into(),
                             message: format!(
                                 "scryned {} speaks protocol {}; {} {} speaks {}",
@@ -445,8 +587,16 @@ impl Handler {
                                 host: self.daemon.workspace.host.clone(),
                             },
                             update,
-                            sessions: self.daemon.sessions().iter().map(|session| session.summary()).collect(),
-                        }));
+                            sessions: summaries(&self.daemon.sessions()),
+                        };
+                        if conn.send(&ToClient::Refuse(refuse.clone())).is_err() {
+                            log!(
+                                "the refusal's {} sessions do not fit in a frame; refusing without them",
+                                refuse.sessions.len()
+                            );
+                            refuse.sessions.clear();
+                            conn.send(&ToClient::Refuse(refuse)).expect("a refusal without sessions fits in a frame");
+                        }
                         self.refused = Some(conn);
                         Ok(())
                     }
@@ -469,9 +619,7 @@ impl Handler {
 
     fn request(&self, conn: &Arc<Conn>, id: RequestId, request: Request) {
         let daemon = &*self.daemon;
-        let reply = |result: Result<Reply, ErrorBody>| {
-            conn.send(&ToClient::Reply { id, result: result.map(|reply| reply.to_result()) });
-        };
+        let reply = |result: Result<Reply, ErrorBody>| conn.reply(id, result);
         let session = |session_id: Uuid| {
             daemon.session(session_id).ok_or_else(|| ErrorBody::new("not-found", format!("no session {session_id}")))
         };
@@ -507,7 +655,7 @@ impl Handler {
                     session.detach(daemon, conn, stream);
                     reply(Ok(Reply::Done));
                 } else {
-                    conn.remove_stream(stream, true);
+                    conn.remove_stream(stream);
                     reply(Err(ErrorBody::new("not-attached", format!("stream {stream} is not attached"))));
                 }
             }
@@ -533,17 +681,13 @@ impl Handler {
                 session.clear();
                 Reply::Done
             })),
-            Request::SessionMeta { session_id, meta } => reply(session(session_id).map(|session| {
+            Request::SessionMeta { session_id, meta } => reply(session(session_id).and_then(|session| {
+                check_meta(&meta)?;
                 session.set_meta(meta);
-                Reply::Done
+                Ok(Reply::Done)
             })),
-            Request::DaemonStop { confirm } => {
-                let sessions = daemon.sessions().iter().map(|session| session.summary()).collect();
-                reply(Ok(Reply::Stopping(sessions)));
-                if confirm {
-                    log!("stopping, as a client asked");
-                    daemon.stop();
-                }
+            Request::DaemonStop { confirm, sessions } => {
+                self.stop(conn, id, confirm, sessions.as_deref());
             }
             // Retiring is for a daemon of another level, after `refuse`.
             Request::DaemonRetire {} => {
@@ -555,31 +699,23 @@ impl Handler {
 
     /// Starts a session's process and registers it; its threads start once
     /// the client knows of it.
-    fn create(&self, create: scryne_protocol::SessionCreate) -> Result<Started, ErrorBody> {
+    fn create(&self, create: SessionCreate) -> Result<Started, ErrorBody> {
         let daemon = &self.daemon;
-        if daemon.is_retired() || daemon.stopping.load(Ordering::Acquire) {
-            return Err(ErrorBody::new("retired", "this daemon takes no new sessions"));
-        }
         if create.argv.is_empty() {
             return Err(ErrorBody::new(INVALID, "argv is empty"));
         }
-        let session_id = create.session_id;
-        // Held while the process starts, so one ID makes one session.
-        let mut sessions = lock(&daemon.sessions);
-        if sessions.contains_key(&session_id) {
-            return Err(ErrorBody::new("exists", format!("session {session_id} exists")));
-        }
+        check_meta(&create.meta)?;
+        let reservation = daemon.reserve(create.session_id)?;
         let started = Session::create(create, &daemon.workspace.host).map_err(|error| match error {
             CreateError::Invalid(message) => ErrorBody::new(INVALID, message),
             CreateError::Spawn(error) => ErrorBody::new("spawn", error.to_string()),
         })?;
-        sessions.insert(session_id, started.session.clone());
-        Ok(started)
+        daemon.register(reservation, started)
     }
 }
 
-fn error(id: RequestId, code: &str, message: String) -> ToClient {
-    ToClient::Reply { id, result: Err(ErrorBody::new(code, message)) }
+fn check_meta(meta: &scryne_protocol::Meta) -> Result<(), ErrorBody> {
+    if meta_fits(meta) { Ok(()) } else { Err(ErrorBody::new(INVALID, format!("meta is over {MAX_META} bytes"))) }
 }
 
 /// The user on the other end of a local socket.
@@ -661,4 +797,65 @@ fn hostname() -> String {
         _ => String::new(),
     };
     if name.is_empty() { "localhost".into() } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use scryne_protocol::{SessionCreate, Setup, Size};
+
+    use super::*;
+
+    /// A daemon that never binds, and its directory, removed when dropped.
+    fn daemon(name: &str) -> (Arc<Daemon>, TempDir) {
+        let dir = TempDir(std::env::temp_dir().join(format!("scryned-unit-{name}-{}", std::process::id())));
+        let _ = fs::remove_dir_all(&dir.0);
+        (Daemon::new(Config::new(dir.0.join("run"), dir.0.join("state"))).unwrap(), dir)
+    }
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn cat(session_id: Uuid) -> SessionCreate {
+        SessionCreate {
+            session_id,
+            argv: vec!["cat".into()],
+            cwd: None,
+            env: BTreeMap::new(),
+            size: Size { cols: 80, rows: 24 },
+            watch: Vec::new(),
+            setup: Setup::default(),
+            meta: scryne_protocol::Meta::new(),
+        }
+    }
+
+    #[test]
+    fn a_create_holds_no_lock_while_its_process_starts() {
+        let (daemon, _dir) = daemon("reserve");
+        let id = Uuid::from_u128(1);
+        let reservation = daemon.reserve(id).unwrap();
+        assert!(daemon.sessions.try_lock().is_ok(), "other requests go on meanwhile");
+        assert_eq!(daemon.reserve(id).err().map(|error| error.code), Some("exists".to_string()));
+        drop(reservation);
+        assert!(daemon.reserve(id).is_ok(), "an abandoned reservation frees its ID");
+    }
+
+    #[test]
+    fn a_create_that_finishes_after_a_stop_is_ended() {
+        let (daemon, _dir) = daemon("racing-stop");
+        let id = Uuid::from_u128(2);
+        let reservation = daemon.reserve(id).unwrap();
+        let started = Session::create(cat(id), "host").unwrap();
+        let pid = libc::pid_t::try_from(started.session.pid).unwrap();
+        assert_eq!(daemon.end_all(None).map(|ended| ended.len()), Some(0));
+        let Err(refused) = daemon.register(reservation, started) else { panic!("a stopped daemon took a session") };
+        assert_eq!(refused.code, "retired");
+        assert_eq!(daemon.session_count(), 0);
+        // SAFETY: kill with signal 0 only checks that the process exists.
+        assert!(unsafe { libc::kill(pid, 0) } < 0, "the process is gone");
+    }
 }

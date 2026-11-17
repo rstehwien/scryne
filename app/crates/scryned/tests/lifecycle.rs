@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use scryne_client::Event;
-use scryne_protocol::{AttachMode, ProtocolVersion, Reply, Request, Update};
+use scryne_protocol::{AttachMode, Encode, ProtocolVersion, Reply, Request, Update};
 use scryne_transport::{Handshake, Link, LinkError, Route};
 use support::*;
 
@@ -266,4 +266,83 @@ fn version_names_the_binary_protocol_and_envelope() {
     assert!(text.contains(&format!("protocol {}", scryne_protocol::PROTOCOL)), "{text}");
     assert!(text.contains("envelope 1"), "{text}");
     assert!(text.starts_with(&format!("scryned {}", env!("CARGO_PKG_VERSION"))), "{text}");
+}
+
+#[test]
+fn a_refused_connection_can_list_and_stop_the_daemon() {
+    let old = ProtocolVersion::new(0, 2);
+    let daemon = TestDaemon::start_with("stop-refused", |config| config.protocol = old);
+    let mut own = Link::connect(&daemon.socket, identity_at(1, old), WAIT).unwrap();
+    let info = create(&mut own, &["cat"]);
+    let Ok(Handshake::Refused(mut link, _)) = Link::handshake_local(&daemon.socket, identity(2), WAIT) else {
+        panic!("expected a refusal");
+    };
+    let Reply::Stopping(listed) = link.request(Request::DaemonStop { confirm: false, sessions: None }, WAIT).unwrap()
+    else {
+        panic!("stop listed nothing")
+    };
+    assert_eq!(listed.iter().map(|s| s.session_id).collect::<Vec<_>>(), [info.session_id]);
+    assert!(!daemon.exits_within(Duration::from_millis(200)), "listing stops nothing");
+    let sessions = Some(vec![info.session_id]);
+    link.request(Request::DaemonStop { confirm: true, sessions }, WAIT).unwrap();
+    assert!(daemon.exits_within(WAIT));
+}
+
+#[test]
+fn a_confirmed_stop_ends_only_the_sessions_it_listed() {
+    let daemon = TestDaemon::start("stop-listed");
+    let mut link = daemon.link();
+    let first = create(&mut link, &["cat"]);
+    let Reply::Stopping(listed) = link.request(Request::DaemonStop { confirm: false, sessions: None }, WAIT).unwrap()
+    else {
+        panic!("stop listed nothing")
+    };
+    let later = create(&mut link, &["cat"]);
+    let sessions = Some(listed.iter().map(|s| s.session_id).collect());
+    match link.request(Request::DaemonStop { confirm: true, sessions }, WAIT) {
+        Err(LinkError::Error(error)) => assert_eq!(error.code, "changed"),
+        other => panic!("a stop past its listing replied {other:?}"),
+    }
+    assert!(!daemon.exits_within(Duration::from_millis(500)));
+    assert_eq!(daemon.daemon.session_count(), 2);
+    // A session that ended since the listing is no reason to refuse.
+    link.request(Request::SessionEnd { session_id: first.session_id }, WAIT).unwrap();
+    let sessions = Some(vec![first.session_id, later.session_id]);
+    let deadline = Instant::now() + WAIT;
+    while daemon.daemon.session_count() > 1 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    link.request(Request::DaemonStop { confirm: true, sessions }, WAIT).unwrap();
+    assert!(daemon.exits_within(WAIT));
+}
+
+#[test]
+fn stop_says_so_when_sessions_started_after_the_list() {
+    let daemon = TestDaemon::start("stop-changed");
+    let mut link = daemon.link();
+    create(&mut link, &["cat"]);
+    // A session another client starts while the person reads the list.
+    let mut other = daemon.link_as(2);
+    let answer = std::io::BufReader::new(Starter { link: Some(&mut other) });
+    let mut out = Vec::new();
+    let stopped = scryne_transport::stop(&mut link, false, &mut { answer }, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(!stopped, "{text}");
+    assert!(text.contains("started since"), "{text}");
+    assert_eq!(daemon.daemon.session_count(), 2);
+}
+
+/// Answers `yes`, after creating a session on `link`.
+struct Starter<'a> {
+    link: Option<&'a mut Link>,
+}
+
+impl std::io::Read for Starter<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Some(link) = self.link.take() else { return Ok(0) };
+        create(link, &["cat"]);
+        buf[..4].copy_from_slice(b"yes\n");
+        Ok(4)
+    }
 }

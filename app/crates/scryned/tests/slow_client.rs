@@ -48,7 +48,7 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         if let Ok(mut link) = scryne_transport::Link::connect(&self.socket, identity(9), WAIT) {
-            let _ = link.request(Request::DaemonStop { confirm: true }, WAIT);
+            let _ = link.request(Request::DaemonStop { confirm: true, sessions: None }, WAIT);
         }
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.child.try_wait().unwrap().is_none() && Instant::now() < deadline {

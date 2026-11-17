@@ -43,7 +43,7 @@ pub fn spawn(argv: &[String], cwd: Option<&Path>, env: &BTreeMap<String, String>
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
             }
-            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+            if libc::ioctl(0, request(libc::TIOCSCTTY), 0) < 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -118,16 +118,30 @@ fn set_nonblocking(fd: RawFd) -> io::Result<()> {
 pub fn resize(master: &File, size: Size) -> io::Result<()> {
     let winsize = winsize(size);
     // SAFETY: master is an open PTY master; winsize is valid.
-    if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ as _, &winsize) } < 0 {
+    if unsafe { libc::ioctl(master.as_raw_fd(), request(libc::TIOCSWINSZ), &winsize) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
+/// An `ioctl` request number in the type `ioctl` takes: Linux defines them
+/// in it, macOS as `c_uint`.
+#[cfg(target_os = "linux")]
+fn request(request: libc::Ioctl) -> libc::Ioctl {
+    request
+}
+
+#[cfg(not(target_os = "linux"))]
+fn request(request: libc::c_uint) -> libc::c_ulong {
+    libc::c_ulong::from(request)
+}
+
 /// Sends `signal` to the process group `pgid`.
 pub fn signal_group(pgid: u32, signal: i32) -> io::Result<()> {
+    // A PID too large for pid_t names no process.
+    let pgid = libc::pid_t::try_from(pgid).map_err(|_| io::Error::from_raw_os_error(libc::ESRCH))?;
     // SAFETY: killpg takes any values and reports errors.
-    if unsafe { libc::killpg(pgid as libc::pid_t, signal) } < 0 {
+    if unsafe { libc::killpg(pgid, signal) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

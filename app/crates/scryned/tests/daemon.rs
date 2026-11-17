@@ -69,7 +69,7 @@ fn a_created_session_is_listed_and_announced_to_every_connection() {
     }
 
     // `daemon.stop` without `confirm` only lists.
-    match a.request(Request::DaemonStop { confirm: false }, WAIT).unwrap() {
+    match a.request(Request::DaemonStop { confirm: false, sessions: None }, WAIT).unwrap() {
         Reply::Stopping(sessions) => assert_eq!(sessions[0].session_id, info.session_id),
         other => panic!("stop replied {other:?}"),
     }
@@ -377,4 +377,95 @@ fn an_attach_mid_sequence_gets_the_rest_of_the_sequence_as_output() {
     let mut screen = Screen::default();
     screen.until(&mut link, |text| text.contains("red"));
     assert_eq!(screen.text(), "ared");
+}
+
+#[test]
+fn meta_over_4_kib_is_refused() {
+    let daemon = TestDaemon::start("meta-limit");
+    let mut link = daemon.link();
+    let big = json!({"label": "x".repeat(scryne_protocol::MAX_META)}).as_object().unwrap().clone();
+    let mut request = create_request(&["cat"]);
+    request.meta = big.clone();
+    match link.request(Request::SessionCreate(request), WAIT) {
+        Err(LinkError::Error(error)) => assert_eq!(error.code, scryne_protocol::INVALID),
+        other => panic!("an oversized meta replied {other:?}"),
+    }
+    assert_eq!(daemon.daemon.session_count(), 0);
+    let info = create(&mut link, &["cat"]);
+    match link.request(Request::SessionMeta { session_id: info.session_id, meta: big }, WAIT) {
+        Err(LinkError::Error(error)) => assert_eq!(error.code, scryne_protocol::INVALID),
+        other => panic!("an oversized meta replied {other:?}"),
+    }
+}
+
+#[test]
+fn a_reply_too_large_for_a_frame_is_an_error_and_the_connection_stays() {
+    let daemon = TestDaemon::start("too-large");
+    let mut link = daemon.link();
+    // Each argument under Linux's 128 KiB limit; each session's argv about 600 KB.
+    let long = "x".repeat(100_000);
+    let mut argv = vec!["sh", "-c", "exec cat"];
+    argv.extend(std::iter::repeat_n(long.as_str(), 6));
+    create(&mut link, &argv);
+    create(&mut link, &argv);
+    match link.request(Request::SessionList {}, WAIT) {
+        Err(LinkError::Error(error)) => assert_eq!(error.code, "too-large"),
+        other => panic!("an oversized listing replied {other:?}"),
+    }
+    link.request(Request::Ping {}, WAIT).unwrap();
+}
+
+#[test]
+fn end_kills_a_group_member_that_outlives_the_leader() {
+    let daemon = TestDaemon::start("orphan");
+    let mut link = daemon.link();
+    let pid_file = daemon.dir.join("child.pid");
+    let child = format!("trap \"\" HUP; echo $$ > {}; while :; do sleep 0.1; done", pid_file.display());
+    let info = create(&mut link, &["sh", "-c", &format!("sh -c '{child}' & wait")]);
+    let deadline = Instant::now() + WAIT;
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the child never started");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    link.request(Request::SessionEnd { session_id: info.session_id }, WAIT).unwrap();
+    changed(&mut link, info.session_id, |changed| changed.exit.is_some());
+    assert!(alive(pid), "the child ignores the hang-up");
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(!alive(pid), "the child outlived session.end's kill");
+}
+
+/// `pid` is a process that has not exited.
+fn alive(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
+}
+
+#[test]
+fn session_removed_follows_the_sessions_queued_output() {
+    let daemon = TestDaemon::start("removed-last");
+    let mut raw = Raw::connect(&daemon.socket);
+    // About 2 MB, under the 4 MiB cap, printed while this client reads nothing.
+    let script = "sleep 0.5; head -c 2000000 /dev/zero | tr '\\0' x; exit 0";
+    let created = raw.request(1, Request::SessionCreate(create_request(&["sh", "-c", script]))).unwrap();
+    let session_id: Uuid = serde_json::from_value(created["session_id"].clone()).unwrap();
+    let attached = raw.request(2, Request::SessionAttach { session_id, mode: AttachMode::View }).unwrap();
+    let stream = u32::try_from(attached["stream"].as_u64().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    loop {
+        match raw.message() {
+            Some(scryne_protocol::ToClient::Event(DaemonEvent::SessionRemoved { session_id: gone }))
+                if gone == session_id =>
+            {
+                break;
+            }
+            Some(_) => {}
+            None => panic!("closed before session.removed"),
+        }
+    }
+    let output: usize =
+        raw.data.iter().filter(|(s, _)| *s == stream).map(|(_, payload)| payload.len().saturating_sub(8)).sum();
+    assert!(output >= 2_000_000, "only {output} bytes of output came before session.removed");
 }

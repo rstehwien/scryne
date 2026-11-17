@@ -98,6 +98,19 @@ fn retire_finds_daemons_of_other_levels() {
     assert!(dirs.ok(&["retire"]).contains("Retired"), "a retired daemon still refuses, and is retired again");
 }
 
+/// Reads `master` into `seen` until it holds `want`.
+fn read_until(master: &mut std::fs::File, seen: &mut String, want: &str) {
+    let deadline = Instant::now() + WAIT;
+    let mut buf = [0u8; 4096];
+    while !seen.contains(want) {
+        assert!(Instant::now() < deadline, "no {want:?} in {seen:?}");
+        match master.read(&mut buf) {
+            Ok(n) => seen.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
 #[test]
 fn attach_types_into_the_session_and_ctrl_bracket_detaches() {
     let dirs = Dirs::new("scry-attach");
@@ -110,22 +123,17 @@ fn attach_types_into_the_session_and_ctrl_bracket_detaches() {
     let size = scryned::term::Size { cols: 80, rows: 24 };
     let mut spawned = scryned::pty::spawn(&argv, None, &env, size).unwrap();
     let mut seen = String::new();
-    let mut read_until = |master: &mut std::fs::File, want: &str| {
-        let deadline = Instant::now() + WAIT;
-        let mut buf = [0u8; 4096];
-        while !seen.contains(want) {
-            assert!(Instant::now() < deadline, "no {want:?} in {seen:?}");
-            match master.read(&mut buf) {
-                Ok(n) => seen.push_str(&String::from_utf8_lossy(&buf[..n])),
-                Err(_) => std::thread::sleep(Duration::from_millis(20)),
-            }
-        }
-    };
     std::thread::sleep(Duration::from_millis(300));
+    // This terminal's answer to a device-attributes query is not input: the
+    // daemon's emulator answers that query.
+    spawned.master.write_all(b"\x1b[?64;1c").unwrap();
     spawned.master.write_all(b"typed\r").unwrap();
-    read_until(&mut spawned.master, "typed\r\ntyped");
+    read_until(&mut spawned.master, &mut seen, "typed\r\ntyped");
+    assert!(!seen.contains("64;1c"), "the answer reached the session: {seen:?}");
     spawned.master.write_all(&[0x1d]).unwrap();
-    read_until(&mut spawned.master, "detached from");
+    read_until(&mut spawned.master, &mut seen, "detached from");
+    let reset = seen.rfind("\x1b[?1049l").expect("the terminal leaves the alternate screen");
+    assert!(seen[reset..].contains("\x1b[?1000l") && seen[reset..].contains("\x1b[?2004l"), "{seen:?}");
     assert!(spawned.child.wait().unwrap().success());
     assert!(dirs.ok(&["ls"]).contains(id), "detaching leaves the session running");
 }

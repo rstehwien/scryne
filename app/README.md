@@ -294,7 +294,7 @@ its source. A profile's `watch` rules take a `state` (`needs-permission`,
 | --- | --- | --- | --- |
 | `settings.jsonc` | `$XDG_CONFIG_HOME/scryne/`, default `~/.config/scryne/` | same as Linux | `$SCRYNE_CONFIG` (the file) |
 | state (`layout.json`) | `$XDG_STATE_HOME/scryne/`, default `~/.local/state/scryne/` | `~/Library/Application Support/scryne/` | `$SCRYNE_STATE_DIR` |
-| scryned's socket | `$XDG_RUNTIME_DIR/scryne/`, else `<state>/run/` | `<state>/run/` | `$SCRYNE_RUNTIME_DIR` |
+| scryned's socket | `<state>/run/` | `<state>/run/` | `$SCRYNE_RUNTIME_DIR` |
 
 `settings.jsonc` holds the launch profiles. It allows comments and trailing
 commas, and rejects unknown keys. When it is missing at startup, Scryne writes

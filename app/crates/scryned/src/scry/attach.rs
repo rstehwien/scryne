@@ -20,6 +20,11 @@ const DETACH: u8 = 0x1d;
 /// its modes (DECSTR) and clears its screen and scrollback, as a fresh
 /// emulator starts.
 const FRESH_SCREEN: &[u8] = b"\x1b[?1049l\x1b[!p\x1b[H\x1b[2J\x1b[3J";
+/// On the way out, the modes a session's program may have left set are
+/// reset: the alternate screen, cursor and keypad keys, mouse reports,
+/// focus reports, bracketed paste, kitty keyboard flags, a hidden cursor
+/// and colours (DECSTR resets the rest).
+const RESET_MODES: &[u8] = b"\x1b[?1049l\x1b[!p\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[=0;1u\x1b[?25h\x1b[0m";
 
 /// This terminal's size, when stdin is one.
 pub fn terminal_size() -> Option<Size> {
@@ -84,6 +89,7 @@ pub fn attach(link: &mut Link, session_id: Uuid) -> Result<String, LinkError> {
     let raw = RawMode::enter()?;
     resize(link, session_id);
     let ended = run(link, session_id, &mut stdin, &mut stdout, &winch);
+    let _ = stdout.write_all(RESET_MODES);
     drop(raw);
     signal_hook::low_level::unregister(signal);
     let detach = matches!(ended, Ok(Ended::Detached | Ended::ControlLost));
@@ -143,10 +149,10 @@ fn run(
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error.into()),
             };
-            let typed = &buf[..n];
+            let typed = crate::replies::keep_input(&buf[..n]);
             let (before, detach) = match typed.iter().position(|byte| *byte == DETACH) {
                 Some(at) => (&typed[..at], true),
-                None => (typed, false),
+                None => (&typed[..], false),
             };
             if !before.is_empty() {
                 link.input(session_id, before)?;

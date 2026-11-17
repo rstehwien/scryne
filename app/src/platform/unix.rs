@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use gpui_kit::App;
 
+use super::Signal;
+
 /// The user's login shell: `$SHELL`, else `/bin/sh`.
 pub fn login_shell() -> String {
     std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
@@ -35,13 +37,6 @@ pub const PROBE_ARGS: [&str; 3] = ["-l", "-i", "-c"];
 /// Whether the login shell takes `-l` for a login shell. (All Unix shells
 /// Scryne meets do; `ConPTY`'s PowerShell does not.)
 pub const LOGIN_FLAG: bool = true;
-
-/// A signal sent to a session's process group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Signal {
-    HangUp,
-    Kill,
-}
 
 /// Sends `signal` to the process group `pid` leads. A PID that is no
 /// process group is left alone.

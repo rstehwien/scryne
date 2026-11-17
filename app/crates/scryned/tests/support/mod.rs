@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use scryne_client::{Event, Identity};
 use scryne_protocol::{
-    ClientInfo, Decoder, ErrorBody, Frame, Hello, PREAMBLE, PROTOCOL, Received, Reply, Request, RequestId, Role,
-    SessionCreate, SessionInfo, Size, ToClient, ToDaemon,
+    ClientInfo, Decoder, Encode, ErrorBody, Frame, Hello, PREAMBLE, PROTOCOL, Received, Reply, Request, RequestId,
+    Role, SessionCreate, SessionInfo, Size, ToClient, ToDaemon,
 };
 use scryne_transport::Link;
 use scryned::term::{self, Emulator};
@@ -165,7 +165,8 @@ impl Screen {
     pub fn apply(&mut self, event: &Event) {
         match event {
             Event::Checkpoint { size, .. } => {
-                self.emulator = Some(Emulator::new(term::Size { cols: size.cols as usize, rows: size.rows as usize }));
+                self.emulator =
+                    Some(Emulator::new(term::Size { cols: usize::from(size.cols), rows: usize::from(size.rows) }));
                 self.checkpoints += 1;
                 self.size = Some(*size);
             }

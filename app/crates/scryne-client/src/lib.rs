@@ -16,7 +16,7 @@ use std::fmt;
 use std::time::Duration;
 
 use scryne_protocol::{
-    AttachMode, ClientInfo, DaemonEvent, Decoder, ErrorBody, Frame, Hello, PREAMBLE, PROTOCOL, ProtocolVersion,
+    AttachMode, ClientInfo, DaemonEvent, Decoder, Encode, ErrorBody, Frame, Hello, PREAMBLE, PROTOCOL, ProtocolVersion,
     Received, Refuse, Reply, Request, RequestId, Role, SessionChanged, Size, ToClient, ToDaemon, UNSUPPORTED, Update,
     Welcome, Writer, negotiate,
 };
@@ -28,7 +28,8 @@ pub const PING_AFTER: Duration = Duration::from_secs(15);
 /// How long after a loss, or a failed reconnect, the next attempt starts.
 pub fn reconnect_delay(attempt: u32) -> Duration {
     const SCHEDULE: [u64; 5] = [1, 2, 5, 10, 30];
-    Duration::from_secs(SCHEDULE[(attempt as usize).min(SCHEDULE.len() - 1)])
+    let step = usize::try_from(attempt).unwrap_or(usize::MAX).min(SCHEDULE.len() - 1);
+    Duration::from_secs(SCHEDULE[step])
 }
 
 /// Who this client is, as its `hello` says.
@@ -59,8 +60,8 @@ pub enum Event {
         conn: ConnId,
         welcome: Welcome,
     },
-    /// The daemon speaks another level. Only `daemon.retire` may follow, and
-    /// the connection is never retried.
+    /// The daemon speaks another level. Only `daemon.retire` and
+    /// `daemon.stop` may follow, and the connection is never retried.
     Refused {
         conn: ConnId,
         refuse: Refuse,
@@ -124,7 +125,7 @@ pub enum SendError {
     UnknownConnection,
     /// Not welcomed yet, lost, or closed. Nothing is queued for later.
     NotConnected,
-    /// Refused: only `daemon.retire` may be sent.
+    /// Refused: only `daemon.retire` and `daemon.stop` may be sent.
     Refused,
     NotAttached,
     AlreadyAttached,
@@ -133,6 +134,10 @@ pub enum SendError {
     /// The request is newer than the agreed minor.
     Unsupported {
         minor: u16,
+    },
+    /// The request does not fit in a frame.
+    TooLarge {
+        bytes: usize,
     },
 }
 
@@ -146,6 +151,7 @@ impl fmt::Display for SendError {
             Self::AlreadyAttached => write!(f, "already attached to the session"),
             Self::NotController => write!(f, "not the session's controller"),
             Self::Unsupported { minor } => write!(f, "the daemon does not speak minor {minor}"),
+            Self::TooLarge { bytes } => write!(f, "a request of {bytes} bytes does not fit in a frame"),
         }
     }
 }
@@ -185,7 +191,8 @@ struct Attachment {
 #[derive(Debug)]
 struct Pending {
     request: Request,
-    /// A ping or reattach the caller did not make: its reply is not an event.
+    /// A ping, listing or reattach the caller did not make: its reply is
+    /// not an event.
     internal: bool,
 }
 
@@ -212,16 +219,59 @@ impl Connection {
         self.attachments.iter().find(|(_, attachment)| attachment.stream == Some(stream)).map(|(id, _)| *id)
     }
 
+    /// Sends a message this client built, which always fits in a frame.
     fn send(&mut self, message: &ToDaemon) {
-        self.writer.push_control(message.frame().expect("control messages fit in a frame"));
+        self.writer.push_control(message.frame().expect("the client's own messages fit in a frame"));
     }
 
-    fn send_request(&mut self, request: Request, internal: bool) -> RequestId {
+    fn send_request(&mut self, request: Request, internal: bool) -> Result<RequestId, SendError> {
         let id = self.next_id;
+        let frame = ToDaemon::Request { id, request: request.clone() }
+            .frame()
+            .map_err(|_| SendError::TooLarge { bytes: request_size(&request) })?;
         self.next_id += 1;
-        self.send(&ToDaemon::Request { id, request: request.clone() });
+        self.writer.push_control(frame);
         self.pending.insert(id, Pending { request, internal });
-        id
+        Ok(id)
+    }
+
+    /// Reattaches every attachment once welcomed again: each one held as
+    /// controller attaches as controller only if no other client has taken
+    /// the session meanwhile, which a listing tells.
+    fn reattach(&mut self) {
+        if self.attachments.values().any(|attachment| attachment.mode == AttachMode::Control) {
+            self.send_internal(Request::SessionList {});
+        } else {
+            self.reattach_as(None, Uuid::nil());
+        }
+    }
+
+    /// Sends each attach. `holders`, from a listing, maps each session to
+    /// the client controlling it, and `own` is this client's ID: a session
+    /// held as controller attaches as controller only when it is listed and
+    /// free or still this client's. Returns the sessions that reattach as
+    /// viewers though they were held as controller.
+    fn reattach_as(&mut self, holders: Option<&HashMap<Uuid, Option<Uuid>>>, own: Uuid) -> Vec<Uuid> {
+        let mut demoted = Vec::new();
+        let mut attaches = Vec::new();
+        for (session_id, attachment) in &mut self.attachments {
+            let free = holders
+                .and_then(|holders| holders.get(session_id))
+                .is_some_and(|holder| holder.is_none_or(|holder| holder == own));
+            if attachment.mode == AttachMode::Control && !free {
+                attachment.mode = AttachMode::View;
+                demoted.push(*session_id);
+            }
+            attaches.push(Request::SessionAttach { session_id: *session_id, mode: attachment.mode });
+        }
+        for attach in attaches {
+            self.send_internal(attach);
+        }
+        demoted
+    }
+
+    fn send_internal(&mut self, request: Request) {
+        self.send_request(request, true).expect("internal requests fit in a frame");
     }
 }
 
@@ -256,7 +306,7 @@ impl Client {
 
     fn handshake_writer(&self) -> Writer {
         let mut writer = Writer::new();
-        writer.push_raw(PREAMBLE.to_vec());
+        writer.push_control(PREAMBLE.to_vec());
         writer.push_control(ToDaemon::Hello(self.hello()).frame().expect("hello fits in a frame"));
         writer
     }
@@ -375,7 +425,7 @@ impl Client {
                     return Err(SendError::Unsupported { minor: request.minor() });
                 }
             }
-            State::Refused if matches!(request, Request::DaemonRetire {}) => {}
+            State::Refused if matches!(request, Request::DaemonRetire {} | Request::DaemonStop { .. }) => {}
             State::Refused => return Err(SendError::Refused),
             _ => return Err(SendError::NotConnected),
         }
@@ -401,7 +451,7 @@ impl Client {
             }
             _ => {}
         }
-        Ok(connection.send_request(request, false))
+        connection.send_request(request, false)
     }
 
     /// Terminal input for a session this connection controls. Input is
@@ -440,7 +490,7 @@ impl Client {
                 State::Connected { last_rx, last_ping, .. } => {
                     if now >= (*last_rx).max(last_ping.unwrap_or_default()) + PING_AFTER {
                         *last_ping = Some(now);
-                        connection.send_request(Request::Ping {}, true);
+                        connection.send_internal(Request::Ping {});
                     }
                 }
                 State::Disconnected { due, signalled } if !*signalled && now >= *due => {
@@ -475,8 +525,14 @@ impl Client {
             let result = match frame {
                 Frame::Control(map) => match ToClient::decode(map) {
                     Ok(Received::Message(message)) => self.on_message(conn, message, now),
+                    // R3.1: nothing but welcome or refuse comes first.
+                    Ok(Received::Unsupported { t, .. } | Received::Ignored { t })
+                        if matches!(self.conn_mut(conn).state, State::Handshaking) =>
+                    {
+                        Err(format!("{t} before welcome"))
+                    }
                     Ok(Received::Unsupported { id, t }) => {
-                        let error = ErrorBody::new(UNSUPPORTED, t);
+                        let error = ErrorBody::new(UNSUPPORTED, brief(&t));
                         self.conn_mut(conn).send(&ToDaemon::Reply { id, result: Err(error) });
                         Ok(())
                     }
@@ -555,31 +611,43 @@ impl Client {
         }
         let workspace = welcome.workspace.id;
         if let Some(&existing) = self.workspaces.get(&workspace).filter(|owner| **owner != conn) {
-            let connection = self.conn_mut(conn);
-            connection.state = State::Closed;
-            connection.writer = Writer::new();
+            self.close(conn);
             self.events.push_back(Event::Duplicate { conn, existing });
             return Ok(());
         }
+        // The route may now reach another daemon than before.
+        self.workspaces.retain(|_, owner| *owner != conn);
         self.workspaces.insert(workspace, conn);
         let connection = self.conn_mut(conn);
         connection.attempt = 0;
         connection.state = State::Connected { welcome: Box::new(welcome.clone()), last_rx: now, last_ping: None };
-        let reattach: Vec<(Uuid, AttachMode)> =
-            connection.attachments.iter().map(|(session_id, attachment)| (*session_id, attachment.mode)).collect();
-        for (session_id, mode) in reattach {
-            connection.send_request(Request::SessionAttach { session_id, mode }, true);
-        }
+        connection.reattach();
         self.events.push_back(Event::Connected { conn, welcome });
         Ok(())
     }
 
     fn on_reply(&mut self, conn: ConnId, id: RequestId, result: Result<serde_json::Value, ErrorBody>) {
+        let own = self.identity.client_id;
         let connection = self.conn_mut(conn);
         let Some(Pending { request, internal }) = connection.pending.remove(&id) else { return };
         let result = result.and_then(|value| {
             Reply::parse(&request, value).map_err(|error| ErrorBody::new("invalid-reply", error.to_string()))
         });
+        if internal && matches!(request, Request::SessionList {}) {
+            let holders: Option<HashMap<Uuid, Option<Uuid>>> = match &result {
+                Ok(Reply::Sessions(sessions)) => Some(
+                    sessions
+                        .iter()
+                        .map(|session| (session.session_id, session.controller.as_ref().map(|c| c.client_id)))
+                        .collect(),
+                ),
+                _ => None,
+            };
+            for session_id in connection.reattach_as(holders.as_ref(), own) {
+                self.events.push_back(Event::ControlLost { conn, session_id });
+            }
+            return;
+        }
         if let Request::SessionAttach { session_id, mode } = request {
             match &result {
                 Ok(Reply::Attached { stream }) => {
@@ -624,10 +692,11 @@ impl Client {
         let Some(session_id) = connection.session_on(stream) else { return Ok(()) };
         let attachment = connection.attachments.get_mut(&session_id).expect("found by stream");
         if attachment.checkpoint_left > 0 {
-            if payload.len() as u64 > attachment.checkpoint_left {
+            let length = u64::try_from(payload.len()).expect("a frame's length fits in u64");
+            if length > attachment.checkpoint_left {
                 return Err(format!("a data frame on stream {stream} runs past its checkpoint"));
             }
-            attachment.checkpoint_left -= payload.len() as u64;
+            attachment.checkpoint_left -= length;
             self.events.push_back(Event::Output { conn, session_id, bytes: payload });
             return Ok(());
         }
@@ -635,7 +704,10 @@ impl Client {
             return Err(format!("an output frame on stream {stream} has no offset"));
         };
         let offset = u64::from_be_bytes(*offset);
-        let end = offset + bytes.len() as u64;
+        let end = u64::try_from(bytes.len())
+            .ok()
+            .and_then(|length| offset.checked_add(length))
+            .ok_or_else(|| format!("an output frame on stream {stream} has an offset past the largest"))?;
         if end <= attachment.held {
             return Ok(());
         }
@@ -646,9 +718,10 @@ impl Client {
     }
 
     fn protocol_error(&mut self, conn: ConnId, now: Duration, message: String) {
-        self.lose(conn, now, message.clone());
+        let brief = brief(&message);
+        self.lose(conn, now, message);
         // After `lose`, so this is all that is left to write.
-        self.conn_mut(conn).send(&ToDaemon::ProtocolError { message });
+        self.conn_mut(conn).send(&ToDaemon::ProtocolError { message: brief });
     }
 
     fn fail_pending(&mut self, conn: ConnId, reason: &str) {
@@ -666,6 +739,11 @@ impl Client {
         self.fail_pending(conn, &reason);
         let connection = self.conn_mut(conn);
         connection.writer = Writer::new();
+        if matches!(connection.state, State::Refused) {
+            connection.state = State::Closed;
+            self.events.push_back(Event::Disconnected { conn, reason, retry_in: None });
+            return;
+        }
         for attachment in connection.attachments.values_mut() {
             attachment.stream = None;
             attachment.controller = false;
@@ -676,6 +754,17 @@ impl Client {
         connection.state = State::Disconnected { due: now + retry_in, signalled: false };
         self.events.push_back(Event::Disconnected { conn, reason, retry_in: Some(retry_in) });
     }
+}
+
+/// At most the first 200 characters of `text`, which may quote what the
+/// daemon sent, so that a message echoing it always fits in a frame.
+fn brief(text: &str) -> String {
+    text.chars().take(200).collect()
+}
+
+/// Roughly how many bytes `request` takes as JSON, for [`SendError::TooLarge`].
+fn request_size(request: &Request) -> usize {
+    serde_json::to_vec(request).map_or(0, |json| json.len())
 }
 
 /// A refusal in the words the person reads (spec 011 R3.5). `client` and
