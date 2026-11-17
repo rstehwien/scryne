@@ -4,8 +4,6 @@ use std::path::PathBuf;
 
 use gpui_kit::App;
 
-use super::Signal;
-
 /// The user's login shell: `$SHELL`, else `/bin/sh`.
 pub fn login_shell() -> String {
     std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
@@ -37,21 +35,6 @@ pub const PROBE_ARGS: [&str; 3] = ["-l", "-i", "-c"];
 /// Whether the login shell takes `-l` for a login shell. (All Unix shells
 /// Scryne meets do; `ConPTY`'s PowerShell does not.)
 pub const LOGIN_FLAG: bool = true;
-
-/// Sends `signal` to the process group `pid` leads. A PID that is no
-/// process group is left alone.
-pub fn signal_group(pid: u32, signal: Signal) {
-    let number = match signal {
-        Signal::HangUp => libc::SIGHUP,
-        Signal::Kill => libc::SIGKILL,
-    };
-    // A PID too large for pid_t names no process.
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
-    if pid > 0 {
-        // SAFETY: kill takes any pid and signal number; a negative pid names a group.
-        unsafe { libc::kill(-pid, number) };
-    }
-}
 
 /// A path from raw bytes, such as `git status -z` output: Unix paths need
 /// not be UTF-8.

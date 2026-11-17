@@ -506,6 +506,8 @@ pub struct Workspace {
     inbox_slot: crate::panels::inbox::size::Slot,
     /// Daemons of other levels that refused this UI (spec 011 R9.5).
     refusals: Vec<crate::sessions::daemon::Refusal>,
+    /// The open Stop scryned… prompt, with what it lists.
+    stop_prompt: Option<crate::sessions::daemon::StopPlan>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -621,6 +623,7 @@ impl Workspace {
             inbox_watch: None,
             inbox_slot: crate::panels::inbox::size::Slot::default(),
             refusals: Vec::new(),
+            stop_prompt: None,
             _subscriptions: subscriptions,
         };
 
@@ -643,7 +646,7 @@ impl Workspace {
 
         this.shown_sessions = this.shown_session_ids(cx);
         this.watch_explorer(window, cx);
-        this.probe_refusals(window, cx);
+        this.probe_scryned_once(window, cx);
 
         // Quitting cannot be refused from here; the Quit action and closing
         // the window ask about unsaved documents before it gets this far.
@@ -750,7 +753,9 @@ impl Workspace {
             }
         });
         for session in ids {
-            Sessions::close(session, cx);
+            if let Err(err) = Sessions::close(session, cx) {
+                window.push_notification(err, cx);
+            }
         }
         self.projects.update(cx, |projects, cx| {
             projects.remove(id);
@@ -1012,8 +1017,8 @@ impl Workspace {
         self.shown_sessions = shown;
         for id in gone {
             let exited = Sessions::global(cx).read(cx).get(id).is_some_and(|session| !session.read(cx).is_alive());
-            if exited {
-                Sessions::close(id, cx);
+            if exited && let Err(err) = Sessions::close(id, cx) {
+                eprintln!("scryne: {err}");
             }
         }
     }

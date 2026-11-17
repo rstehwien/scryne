@@ -27,6 +27,7 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dock::{BasePanelView, DockLayout, DockPlacement, panel_handle};
 use gpui_kit::{App, Entity, Result, Window};
 
@@ -522,7 +523,9 @@ pub fn layout(workspace: &Entity<Workspace>, root: &Path, window: &mut Window, c
         }
     });
     for id in replaced {
-        Sessions::close(id, cx);
+        if let Err(err) = Sessions::close(id, cx) {
+            window.push_notification(err, cx);
+        }
     }
     workspace.update(cx, |workspace, cx| workspace.focus_key(&agent_key, window, cx));
     Ok(())

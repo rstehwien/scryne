@@ -292,7 +292,7 @@ pub fn restart(t: &mut Trial) -> anyhow::Result<()> {
         let ids: Vec<u64> =
             scryne::sessions::Sessions::global(cx).read(cx).all().iter().map(|s| s.read(cx).id).collect();
         for id in ids {
-            scryne::sessions::Sessions::close(id, cx);
+            let _ = scryne::sessions::Sessions::close(id, cx);
         }
     })?;
     Ok(())

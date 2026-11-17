@@ -111,7 +111,7 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
     let mut ending = Vec::new();
     for s in &started {
         let session = t.terminal_session(&s.key)?;
-        t.app(|_, cx| session.update(cx, |s, _| s.shutdown()));
+        let _ = t.app(|_, cx| session.update(cx, |s, _| s.shutdown()));
         ending.push(session);
     }
     let ended = t.wait_until(Duration::from_secs(10), |t| {
@@ -270,7 +270,7 @@ pub fn resume(t: &mut Trial) -> anyhow::Result<()> {
             .map(|s| s.read(cx).id)
             .collect();
         for id in ids {
-            Sessions::close(id, cx);
+            let _ = Sessions::close(id, cx);
         }
     })?;
     for s in &started {

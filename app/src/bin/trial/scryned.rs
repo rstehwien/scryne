@@ -1,8 +1,9 @@
-//! scryned (spec 011 R9): the connection and both versions in the status
-//! bar's tooltip; a lost connection keeps the last screen and takes no
-//! input, then reconnects and reattaches; the Inbox shows the daemon's
-//! status, which every client sees; and a daemon of another level is
-//! refused, then stopped.
+//! scryned (spec 011 R7, R9): the connection and both versions in the
+//! status bar's tooltip; a lost connection keeps the last screen and takes
+//! no input, then reconnects and reattaches; the Inbox shows the daemon's
+//! status, which every client sees; the logout warning; Stop scryned… for
+//! the UI's own daemon; and a daemon of another level is refused, retired,
+//! then stopped.
 
 use std::time::Duration;
 
@@ -31,6 +32,8 @@ pub fn scryned(t: &mut Trial) -> anyhow::Result<()> {
     connected(t);
     lost_and_back(t)?;
     daemon_status(t)?;
+    logout_warning(t);
+    stop_own_prompt(t)?;
     other_level(t)?;
     Ok(())
 }
@@ -70,6 +73,8 @@ fn lost_and_back(t: &mut Trial) -> anyhow::Result<()> {
     let lost = t.wait_until(Duration::from_millis(900), |t| t.h.cx.read_entity(&s, |s, _| s.is_disconnected()));
     let kept = t.text(&s).contains("BEFORE-42");
     t.write(&s, "echo TYPED-$((1+1))\r");
+    // I6: an end that cannot reach scryned says so, and can be tried again.
+    let end = t.app(|_, cx| s.update(cx, |s, _| s.shutdown()));
     let shot = t.shot("scryned-disconnected");
     t.check_shot(
         "scryned.disconnected",
@@ -86,6 +91,13 @@ fn lost_and_back(t: &mut Trial) -> anyhow::Result<()> {
     t.wait_text(&s, WAIT, |x| x.contains("AFTER-6"));
     let text = t.text(&s);
     let (_, pid_after, alive) = t.sess_info(&s);
+    t.check(
+        "scryned.end-while-disconnected",
+        AREA,
+        "Ending a session while disconnected reports that the end did not reach scryned, and the session keeps running",
+        Some(end.is_err() && alive && pid_after == pid),
+        json!({"end": format!("{end:?}"), "alive_after_reconnect": alive}),
+    );
     t.check(
         "scryned.reconnect",
         AREA,
@@ -162,8 +174,64 @@ fn daemon_status(t: &mut Trial) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// R7.1: the logout warning stays on screen until dismissed. Whether it
+/// applies depends on logind, so the trial shows it directly.
+fn logout_warning(t: &mut Trial) {
+    let before = t.app(|window, cx| window.notifications(cx).len());
+    t.with_ws(|ws, window, cx| ws.show_logout_warning(scryne_transport::launch::LOGOUT_WARNING, window, cx));
+    t.settle(100);
+    let shown = t.app(|window, cx| window.notifications(cx).len());
+    let shot = t.shot("scryned-logout-warning");
+    t.settle(6000);
+    let kept = t.app(|window, cx| window.notifications(cx).len());
+    t.app(|window, cx| window.clear_notifications(cx));
+    t.check_shot(
+        "scryned.logout-warning",
+        AREA,
+        "The UI warns that logging out ends every session, naming loginctl enable-linger, and the warning stays until dismissed",
+        Some(shown == before + 1 && kept == shown),
+        json!({"before": before, "shown": shown, "after_6_s": kept}),
+        shot,
+    );
+}
+
+/// R7.3: Stop scryned… on the status bar's item asks the UI's own daemon
+/// which sessions stopping it ends, and lists them before ending any.
+fn stop_own_prompt(t: &mut Trial) -> anyhow::Result<()> {
+    let socket = t.app(|_, cx| daemon(cx).socket().to_path_buf());
+    let mut link = Link::connect(&socket, identity(PROTOCOL), WAIT)?;
+    let running = match link.request(Request::SessionList {}, WAIT)? {
+        Reply::Sessions(sessions) => sessions.into_iter().filter(|info| info.exit.is_none()).count(),
+        _ => anyhow::bail!("session.list gave another reply"),
+    };
+    drop(link);
+    t.with_ws(|ws, window, cx| ws.ask_stop_scryned(socket.clone(), window, cx));
+    t.wait_until(WAIT, |t| t.read(|ws, _| ws.stop_prompt().is_some()));
+    let listed = t.read(|ws, _| ws.stop_prompt().map(|plan| plan.sessions.len()));
+    let dialog = t.app(|window, cx| window.has_active_dialog(cx));
+    let shot = t.shot("scryned-stop-own");
+    t.app(|window, cx| window.close_all_dialogs(cx));
+    t.settle(100);
+    let state = t.app(|_, cx| daemon_state(cx).read(cx).state.clone());
+    t.check_shot(
+        "scryned.stop-own-prompt",
+        AREA,
+        "Stop scryned… for the UI's own daemon lists the sessions stopping it ends; cancelling leaves it running",
+        Some(
+            dialog
+                && listed == Some(running)
+                && running > 0
+                && matches!(state, scryne::sessions::daemon::LinkState::Connected(_)),
+        ),
+        json!({"listed": listed, "running": running, "dialog": dialog}),
+        shot,
+    );
+    Ok(())
+}
+
 /// R9.5: a daemon of another level refuses the UI, which shows R3.5's
-/// message and its session, then stops it.
+/// message and its session; Retire takes it out of the offer for the rest
+/// of the launch, and Stop scryned… asks it afresh, then stops it.
 fn other_level(t: &mut Trial) -> anyhow::Result<()> {
     let level = ProtocolVersion::new(0, PROTOCOL.minor + 1);
     let mut config = scryned::Config::new(runtime_dir(), t.out.join(format!("state-other-{}", std::process::id())));
@@ -192,6 +260,12 @@ fn other_level(t: &mut Trial) -> anyhow::Result<()> {
     drop(link);
     anyhow::ensure!(created.is_ok(), "the other level's daemon did not start a session: {created:?}");
 
+    // The launch probed once already: a second window, or this one again,
+    // does not.
+    t.with_ws(|ws, window, cx| ws.probe_scryned_once(window, cx));
+    t.settle(500);
+    let probed_again = t.read(|ws, _| !ws.refusals().is_empty()) || t.app(|window, cx| window.has_active_dialog(cx));
+
     t.with_ws(|ws, window, cx| ws.probe_refusals(window, cx));
     t.wait_until(WAIT, |t| t.read(|ws, _| !ws.refusals().is_empty()));
     let refusal = t.read(|ws, _| ws.refusals().first().cloned());
@@ -212,18 +286,36 @@ fn other_level(t: &mut Trial) -> anyhow::Result<()> {
     t.app(|window, cx| window.close_all_dialogs(cx));
     t.settle(100);
 
-    let stopped = match &refusal {
-        Some(refusal) => t.with_ws(|ws, _, cx| ws.stop_refused(&refusal.socket, cx)),
-        None => Err("no refusal".into()),
-    };
+    t.with_ws(|ws, window, cx| ws.retire_refused(socket.clone(), window, cx));
+    let retired = t.wait_until(WAIT, |t| t.read(|ws, _| ws.refusals().is_empty()));
+    t.with_ws(|ws, window, cx| ws.probe_refusals(window, cx));
+    t.settle(1000);
+    let offered_again = t.read(|ws, _| !ws.refusals().is_empty()) || t.app(|window, cx| window.has_active_dialog(cx));
+    t.check(
+        "scryned.retire",
+        AREA,
+        "Retire old scryned retires the daemon off the UI thread; it is not offered again this launch, and the launch's probe runs once",
+        Some(retired.is_some() && !offered_again && !probed_again && !serving.is_finished()),
+        json!({"retired_after_ms": retired.map(|d| d.as_millis()), "offered_again": offered_again,
+               "probed_again": probed_again, "still_running": !serving.is_finished()}),
+    );
+
+    t.with_ws(|ws, window, cx| ws.ask_stop_scryned(socket.clone(), window, cx));
+    t.wait_until(WAIT, |t| t.read(|ws, _| ws.stop_prompt().is_some()));
+    let plan = t.read(|ws, _| ws.stop_prompt().cloned());
+    t.app(|window, cx| window.close_all_dialogs(cx));
+    t.settle(100);
+    let listed = plan.as_ref().map(|plan| plan.sessions.len());
+    if let Some(plan) = plan {
+        t.with_ws(|ws, window, cx| ws.stop_scryned(plan, window, cx));
+    }
     let exited = t.wait_until(Duration::from_secs(10), |_| serving.is_finished());
-    let left = t.read(|ws, _| ws.refusals().len());
     t.check(
         "scryned.stop-other",
         AREA,
-        "Stop scryned… on the refused daemon ends its sessions and retires it, so it exits",
-        Some(stopped.is_ok() && exited.is_some() && left == 0),
-        json!({"stopped": format!("{stopped:?}"), "exited_after_ms": exited.map(|d| d.as_millis()), "refusals_left": left}),
+        "Stop scryned… on a daemon of another level asks it afresh which sessions it ends, then stops it through daemon.stop, so it exits",
+        Some(listed == Some(1) && exited.is_some()),
+        json!({"listed": listed, "exited_after_ms": exited.map(|d| d.as_millis())}),
     );
     if exited.is_none() {
         other.stop();

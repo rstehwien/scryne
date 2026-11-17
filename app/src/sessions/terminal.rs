@@ -572,14 +572,15 @@ impl TerminalSession {
     }
 
     /// End the session: the daemon hangs up its process group, then kills
-    /// it after 3 s. Output stays readable.
-    pub fn shutdown(&mut self) {
-        if !self.shut_down {
-            self.shut_down = true;
-            if self.attach != Attach::Ended && self.exit.is_none() {
-                self.request(Request::SessionEnd { session_id: self.spec.session_id });
-            }
+    /// it after 3 s. Output stays readable. Fails, and may be tried again,
+    /// when the request cannot reach the daemon, so the session still runs.
+    pub fn shutdown(&mut self) -> Result<(), SendError> {
+        if self.shut_down || self.attach == Attach::Ended || self.exit.is_some() {
+            return Ok(());
         }
+        self.daemon.send(Request::SessionEnd { session_id: self.spec.session_id })?;
+        self.shut_down = true;
+        Ok(())
     }
 
     /// What the indicators, the Inbox and the layout show of the status.
@@ -755,6 +756,11 @@ impl Drop for TerminalSession {
     fn drop(&mut self) {
         self.daemon.forget(self.spec.session_id);
     }
+}
+
+/// What the person reads when ending `session` did not reach scryned.
+pub fn end_failed(session: &TerminalSession, err: &SendError) -> String {
+    format!("{} was not ended: {err}; it is still running on scryned", session.label())
 }
 
 /// A session's attention and panel key.
@@ -1102,16 +1108,17 @@ impl Sessions {
     }
 
     /// End a session's process and forget it. Panels still holding the
-    /// entity keep showing its final output.
-    pub fn close(id: u64, cx: &mut App) {
+    /// entity keep showing its final output. Fails when the end cannot
+    /// reach scryned: the session is forgotten here but keeps running there.
+    pub fn close(id: u64, cx: &mut App) -> Result<(), String> {
         let removed = Self::global(cx).update(cx, |s, cx| {
             cx.notify();
             s.by_id.remove(&id)
         });
-        if let Some(session) = removed {
-            session.update(cx, |s, _| s.shutdown());
-            Attention::changed(cx);
-        }
+        let Some(session) = removed else { return Ok(()) };
+        let ended = session.update(cx, |s, _| s.shutdown().map_err(|err| end_failed(s, &err)));
+        Attention::changed(cx);
+        ended
     }
 }
 

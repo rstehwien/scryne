@@ -15,12 +15,16 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, Context, ParentElement, SharedString, Styled, WeakEntity, Window, div};
+use gpui_kit::{App, Context, Entity, ParentElement, SharedString, Styled, WeakEntity, Window, div};
 
 use super::{MoveTarget, PanelEntity, Workspace, folders::display_path};
 use crate::{
     documents::{Documents, SaveConflict},
-    sessions::{Sessions, status::Status},
+    sessions::{
+        Sessions,
+        status::Status,
+        terminal::{TerminalSession, end_failed},
+    },
 };
 
 /// Files listed by name in the prompt; the rest are counted.
@@ -265,8 +269,7 @@ impl Workspace {
         }
         let status = session.read(cx).status().status();
         if !end_asks(status) {
-            session.update(cx, |session, _| session.shutdown());
-            return true;
+            return end(&session, window, cx);
         }
         let label = super::quit::shown_label(&session, cx);
         let workspace = cx.entity().downgrade();
@@ -304,7 +307,7 @@ impl Workspace {
         if self.end_prompt.take().is_some_and(|asked| asked == key) {
             window.close_dialog(cx);
             if let Some(session) = Sessions::global(cx).read(cx).all().into_iter().find(|s| s.read(cx).key() == key) {
-                session.update(cx, |session, _| session.shutdown());
+                end(&session, window, cx);
             }
         }
     }
@@ -429,6 +432,18 @@ fn open_close_prompt(prompt: &ClosePrompt, workspace: WeakEntity<Workspace>, win
                 _ = closed.update(cx, |workspace, _| workspace.close_prompt = None);
             })
     });
+}
+
+/// Ends `session`, or says that the end did not reach scryned. Returns
+/// whether it was sent.
+fn end(session: &Entity<TerminalSession>, window: &mut Window, cx: &mut App) -> bool {
+    match session.update(cx, |session, _| session.shutdown().map_err(|err| end_failed(session, &err))) {
+        Ok(()) => true,
+        Err(err) => {
+            window.push_notification(err, cx);
+            false
+        }
+    }
 }
 
 #[cfg(test)]

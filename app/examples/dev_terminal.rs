@@ -465,7 +465,7 @@ fn main() -> anyhow::Result<()> {
 
     // Close sessions: processes are stopped.
     let pid = h.cx.read_entity(&s99, |s, _| s.pid()).context("pid")?;
-    h.update(w, |_, cx| Sessions::close(99, cx))?;
+    h.update(w, |_, cx| Sessions::close(99, cx))?.map_err(anyhow::Error::msg)?;
     h.settle(w, Duration::from_millis(300));
     let gone = !std::path::Path::new(&format!("/proc/{pid}")).exists()
         || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z"));

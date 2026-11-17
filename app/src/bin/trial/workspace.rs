@@ -224,7 +224,7 @@ pub fn close_terminal(t: &mut Trial, key: &str) -> anyhow::Result<()> {
     t.app(|window, cx| {
         let area = ws.read(cx).dock_area().clone();
         area.update(cx, |a, cx| a.remove_panel(panel, window, cx));
-        Sessions::close(sid, cx);
+        let _ = Sessions::close(sid, cx);
     });
     t.settle(100);
     Ok(())

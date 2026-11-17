@@ -366,7 +366,7 @@ fn checkpoint_then_output_reaches_the_screen() {
     attach(&mut client, conn, &mut daemon, AttachMode::View, 5, 100, b"SCREEN");
     send_output(&mut client, conn, 5, 100, b"abc", secs(1));
     let got = events(&mut client);
-    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 100, size: SIZE }));
+    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 100, length: 6, size: SIZE }));
     assert_eq!(screen_bytes(&got), b"SCREENabc");
     assert_eq!(client.offset(conn, SESSION), Some(103));
 }
@@ -524,7 +524,7 @@ fn reconnecting_reattaches_and_continues_with_no_gap_or_duplicate() {
     send_output(&mut client, conn, 11, 1, b"cde", secs(3));
     let got = events(&mut client);
     assert!(got.iter().all(|event| !matches!(event, Event::Reply { .. })), "reattach replies are internal: {got:?}");
-    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 2, size: SIZE }));
+    assert!(got.contains(&Event::Checkpoint { conn, session_id: SESSION, offset: 2, length: 3, size: SIZE }));
     assert_eq!(screen_bytes(&got), b"Abcde");
     assert_eq!(client.offset(conn, SESSION), Some(4));
     client.input(conn, SESSION, b"x").unwrap();
@@ -765,4 +765,51 @@ fn an_unknown_request_named_at_great_length_is_answered_briefly() {
     client.receive(conn, &envelope::encode_control(unknown.as_object().unwrap()).unwrap(), secs(1));
     let sent = daemon.messages(&mut client, conn);
     assert!(matches!(&sent[..], [ToDaemon::Reply { id: 4, result: Err(error) }] if error.code == UNSUPPORTED));
+}
+
+#[test]
+fn forgetting_an_attached_session_detaches_it() {
+    let (mut client, conn, mut daemon) = connected();
+    attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
+    client.forget(conn, SESSION);
+    assert!(matches!(daemon.requests(&mut client, conn)[..], [(_, Request::SessionDetach { stream: 6 })]));
+    assert_eq!(client.stream(conn, SESSION), None);
+    assert_eq!(client.input(conn, SESSION, b"x"), Err(SendError::NotAttached));
+}
+
+#[test]
+fn a_session_forgotten_while_disconnected_is_not_reattached() {
+    let (mut client, conn, mut daemon) = connected();
+    attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
+    client.closed(conn, secs(2));
+    client.forget(conn, SESSION);
+    let mut daemon = reconnect_to(&mut client, conn, WORKSPACE);
+    assert_eq!(daemon.requests(&mut client, conn), []);
+    assert_eq!(client.offset(conn, SESSION), None);
+}
+
+#[test]
+fn a_session_forgotten_before_its_attach_reply_is_detached_once_the_reply_names_the_stream() {
+    let (mut client, conn, mut daemon) = connected();
+    let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode: AttachMode::Control }).unwrap();
+    daemon.read(&mut client, conn);
+    client.forget(conn, SESSION);
+    assert_eq!(daemon.requests(&mut client, conn), [], "no stream to detach yet");
+    reply(&mut client, conn, id, &Reply::Attached { stream: 9 }, secs(1));
+    send(&mut client, conn, &checkpoint(9, 0, 1), secs(1));
+    send_raw(&mut client, conn, 9, b"A", secs(1));
+    assert!(matches!(daemon.requests(&mut client, conn)[..], [(_, Request::SessionDetach { stream: 9 })]));
+    assert!(screen_bytes(&events(&mut client)).is_empty(), "a forgotten session has no screen");
+    assert!(!client.is_controller(conn, SESSION));
+}
+
+#[test]
+fn a_removed_session_is_no_longer_attached_or_reattached() {
+    let (mut client, conn, mut daemon) = connected();
+    attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
+    let removed = DaemonEvent::SessionRemoved { session_id: SESSION };
+    send(&mut client, conn, &ToClient::Event(removed), secs(1));
+    assert_eq!(client.stream(conn, SESSION), None);
+    let mut daemon = reconnect_to(&mut client, conn, WORKSPACE);
+    assert_eq!(daemon.requests(&mut client, conn), []);
 }

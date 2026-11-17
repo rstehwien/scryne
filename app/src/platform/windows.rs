@@ -5,8 +5,6 @@ use std::path::PathBuf;
 
 use gpui_kit::App;
 
-use super::Signal;
-
 /// Windows has no login shell; ConPTY runs PowerShell, as alacritty does.
 pub fn login_shell() -> String {
     "powershell.exe".into()
@@ -25,10 +23,6 @@ pub const PROBE_ARGS: [&str; 2] = ["-NoProfile", "-Command"];
 
 /// PowerShell takes no `-l`.
 pub const LOGIN_FLAG: bool = false;
-
-/// Windows has no process-group signals; sessions run in scryned, which
-/// is Unix only.
-pub fn signal_group(_: u32, _: Signal) {}
 
 /// A path from raw bytes, such as `git status -z` output (UTF-8 on Windows).
 pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {

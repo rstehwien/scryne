@@ -113,8 +113,8 @@
 
 1. No daemon is started by hand: the UI, `scryned start` and `scryned connect --stdio` start it when none answers, so the first connection to a machine or container after a boot or restart starts it. It starts detached: its own session, no inherited terminal, logging to `<state dir>/scryned.log` (rotated at 10 MB), and on Linux inside `systemd-run --user --scope` when `loginctl show-user` reports `Linger=yes`, otherwise under `setsid`. Without linger, when logind has `KillUserProcesses=yes`, `scryned start` and the UI warn that logging out ends every session and name `loginctl enable-linger`. Concurrent starts produce one daemon.
 2. Closing the UI or losing a connection never ends a session. The daemon exits only when stopped, or after 10 minutes with no sessions and no connections.
-3. `scryned stop` lists the sessions it will end and needs `--yes` or a typed confirmation. The UI's **Stop scryned…** shows the same list before ending them.
-4. Nothing stops, replaces or restarts a daemon unasked, including one of another level.
+3. `scryned stop` lists the sessions it will end and needs `--yes` or a typed confirmation. The UI's **Stop scryned…**, on the status bar's scryned item and in a refusal, asks the daemon for the same list and shows it before ending them.
+4. Nothing stops or replaces a running daemon unasked, including one of another level.
 
 ## R8 CLI
 

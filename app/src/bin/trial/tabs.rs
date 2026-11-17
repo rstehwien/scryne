@@ -205,7 +205,7 @@ fn close_all(t: &mut Trial) -> anyhow::Result<()> {
         shot,
     );
     for id in ids {
-        t.app(|_, cx| Sessions::close(id, cx));
+        let _ = t.app(|_, cx| Sessions::close(id, cx));
     }
     Ok(())
 }
@@ -317,7 +317,7 @@ fn x_and_end_session(t: &mut Trial) -> anyhow::Result<()> {
     let mut rest = group_keys(t, group);
     rest.push(agent);
     t.with_ws(|ws, window, cx| ws.close_tabs(&rest.into_iter().map(Into::into).collect::<Vec<_>>(), window, cx));
-    t.app(|_, cx| Sessions::close(id, cx));
+    let _ = t.app(|_, cx| Sessions::close(id, cx));
     t.settle(100);
     Ok(())
 }
@@ -489,7 +489,7 @@ fn preview_session(t: &mut Trial) -> anyhow::Result<()> {
         json!({"tabless": tabless, "row_clicked": clicked, "in_center": in_center, "previewed": previewed, "kept_after_typing": kept}),
     );
     t.with_ws(|ws, window, cx| ws.close_tabs(&[key.clone().into()], window, cx));
-    t.app(|_, cx| Sessions::close(id, cx));
+    let _ = t.app(|_, cx| Sessions::close(id, cx));
     t.settle(100);
     Ok(())
 }
@@ -780,7 +780,7 @@ fn focus_mode(t: &mut Trial) -> anyhow::Result<()> {
     }
     t.with_ws(|ws, window, cx| ws.close_tabs(&terms.iter().cloned().map(Into::into).collect::<Vec<_>>(), window, cx));
     for id in ids {
-        t.app(|_, cx| Sessions::close(id, cx));
+        let _ = t.app(|_, cx| Sessions::close(id, cx));
     }
     let projects = t.read(|ws, _| ws.projects().clone());
     t.app(|_, cx| {

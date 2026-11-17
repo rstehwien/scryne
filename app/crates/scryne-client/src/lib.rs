@@ -93,12 +93,14 @@ pub enum Event {
         conn: ConnId,
         event: DaemonEvent,
     },
-    /// Start a fresh screen of `size`: the [`Event::Output`] that follows
-    /// rebuilds it as of output offset `offset`.
+    /// Start a fresh screen of `size`: the first `length` bytes of
+    /// [`Event::Output`] that follow rebuild it as of output offset
+    /// `offset`.
     Checkpoint {
         conn: ConnId,
         session_id: Uuid,
         offset: u64,
+        length: u64,
         size: Size,
     },
     /// Bytes to write to the session's screen.
@@ -454,6 +456,18 @@ impl Client {
         connection.send_request(request, false)
     }
 
+    /// The caller no longer shows the session: forget its attachment in
+    /// any state, so it is never reattached, and detach it when connected
+    /// and attached. An attach still on its way is detached once its reply
+    /// names the stream. The session keeps running.
+    pub fn forget(&mut self, conn: ConnId, session_id: Uuid) {
+        let Some(connection) = self.connections.get_mut(&conn) else { return };
+        let Some(attachment) = connection.attachments.remove(&session_id) else { return };
+        if let (State::Connected { .. }, Some(stream)) = (&connection.state, attachment.stream) {
+            connection.send_internal(Request::SessionDetach { stream });
+        }
+    }
+
     /// Terminal input for a session this connection controls. Input is
     /// never queued while disconnected, so it is never resent.
     pub fn input(&mut self, conn: ConnId, session_id: Uuid, bytes: &[u8]) -> Result<(), SendError> {
@@ -582,13 +596,19 @@ impl Client {
                     conn,
                     session_id: checkpoint.session_id,
                     offset: checkpoint.offset,
+                    length: checkpoint.length,
                     size: checkpoint.size,
                 });
                 Ok(())
             }
             ToClient::Event(event) => {
-                if let DaemonEvent::SessionChanged(changed) = &event {
-                    self.on_changed(conn, changed);
+                match &event {
+                    DaemonEvent::SessionChanged(changed) => self.on_changed(conn, changed),
+                    // The daemon has ended the session: nothing reattaches it.
+                    DaemonEvent::SessionRemoved { session_id } => {
+                        self.conn_mut(conn).attachments.remove(session_id);
+                    }
+                    _ => {}
                 }
                 self.events.push_back(Event::Session { conn, event });
                 Ok(())
@@ -650,13 +670,15 @@ impl Client {
         }
         if let Request::SessionAttach { session_id, mode } = request {
             match &result {
-                Ok(Reply::Attached { stream }) => {
-                    if let Some(attachment) = connection.attachments.get_mut(&session_id) {
+                Ok(Reply::Attached { stream }) => match connection.attachments.get_mut(&session_id) {
+                    Some(attachment) => {
                         attachment.stream = Some(*stream);
                         // The newest control attach is the controller.
                         attachment.controller = mode == AttachMode::Control;
                     }
-                }
+                    // Forgotten while the attach was on its way.
+                    None => connection.send_internal(Request::SessionDetach { stream: *stream }),
+                },
                 Ok(_) => {}
                 Err(error) => {
                     connection.attachments.remove(&session_id);

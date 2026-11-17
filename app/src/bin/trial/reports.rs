@@ -258,7 +258,7 @@ fn hand_typed_agent(t: &mut Trial) -> anyhow::Result<()> {
     // session has ended first, as after a reboot: one scryned still holds
     // is reattached instead.
     let layout = t.read(|ws, cx| ws.layout_json(cx));
-    t.app(|_, cx| s.update(cx, |s, _| s.shutdown()));
+    let _ = t.app(|_, cx| s.update(cx, |s, _| s.shutdown()));
     let ended = t.wait_until(Duration::from_secs(10), |t| t.h.cx.read_entity(&s, |s, _| s.exit_info().is_some()));
     anyhow::ensure!(ended.is_some(), "the hand-typed agent's session did not end");
     t.settle(300);

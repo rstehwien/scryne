@@ -236,14 +236,14 @@ Goal: close the protocol, daemon and `scry` items of the [final review](011-scry
 Goal: close the UI items of the final review.
 
 ### Tasks
-- [ ] I1 (UI): **Stop scryned…** on another level re-handshakes and stops through `daemon.stop`; no process signals.
-- [ ] I5: a screen counts as rebuilt only once the whole checkpoint has been fed to it.
-- [ ] I6: closing a tab forgets its attachment in any connection state; an `end` that could not be sent is reported.
-- [ ] I7: a lost connection clears every screen's held input.
-- [ ] I14: the UI shows the logout warning.
-- [ ] I15: **Stop scryned…** for the UI's own daemon from the status bar's `scryned` item; reword R7.4.
-- [ ] C4: retire and stop run off the UI thread. C5: one refusal dialog per launch, none after Retire. C6: `session.removed` drops the client's attachment.
-- [ ] Update the final review's markers and add its Resolution section.
+- [x] I1 (UI): **Stop scryned…** on another level re-handshakes and stops through `daemon.stop`; no process signals.
+- [x] I5: a screen counts as rebuilt only once the whole checkpoint has been fed to it.
+- [x] I6: closing a tab forgets its attachment in any connection state; an `end` that could not be sent is reported.
+- [x] I7: a lost connection clears every screen's held input.
+- [x] I14: the UI shows the logout warning.
+- [x] I15: **Stop scryned…** for the UI's own daemon from the status bar's `scryned` item; reword R7.4.
+- [x] C4: retire and stop run off the UI thread. C5: one refusal dialog per launch, none after Retire. C6: `session.removed` drops the client's attachment.
+- [x] Update the final review's markers and add its Resolution section.
 
 ### Acceptance criteria
 - A test fails before and passes after each item; the full trial passes the same in two runs.
@@ -254,3 +254,17 @@ Goal: close the UI items of the final review.
 ### Risks / blockers
 - I5 and I6 are races; their tests must drive a checkpoint and a loss through one read.
 - The full trial takes over 15 minutes for its two runs; give it a longer timeout. A trial killed mid-run leaves its `trial-output/run-N` daemon and sessions running: stop it with `SCRYNE_RUNTIME_DIR=trial-output/run-N SCRYNE_STATE_DIR=trial-output/state-N scryned stop --yes`.
+
+### Notes
+- Stop scryned… is on the status bar item's right-click menu; for any level it lists the daemon's sessions afresh, then sends `daemon.stop {confirm, sessions}`.
+- `Event::Checkpoint` carries `length`; the screen counts the bytes fed. `Client::forget` drops an attachment in any state; `session.removed` drops it too.
+- `TerminalSession::shutdown` and `Sessions::close` return an error when `session.end` cannot be sent; End session and project removal show it.
+- A retired daemon still refuses at the next launch until its last session ends.
+- `platform::Signal` and `signal_group` are gone.
+
+### Evidence
+- Red first: client 4 (`forgetting_*`, `a_session_forgotten_*` ×2, `a_removed_session_*`); `sessions/daemon.rs` 7 against a scripted daemon that sends the checkpoint or the loss in one read (I5 ×2, I6, I7, C6, stop own and other level). I5, I6, I7 and C6 failed at run time for the expected reason; the two client fixes were reverted one at a time and each failed one test.
+- Trial, new: `scryned.end-while-disconnected`, `.logout-warning`, `.stop-own-prompt`, `.retire`; reworked `.stop-other`. Full trial 216/219 in both runs, identical; the 3 failures are the expected ones.
+- fmt and clippy `-D warnings` clean; tests: 315 app, 82 status, 36 protocol, 46 client, 11 transport, 61 `scryned`, all pass; `cargo audit`: no advisories (one yanked-crate warning, `async-executor`).
+- Not tested here: `logout_warning`'s logind detection (this host has `KillUserProcesses=no`); the trial shows the warning directly.
+

@@ -25,10 +25,10 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::{sync::FairMutex, term::Config, vte::ansi::Processor};
 use scryne_client::{Client, ConnId, Event, Identity, SendError};
 use scryne_protocol::{
-    AttachMode, ClientInfo, DaemonEvent, Level, PROTOCOL, Refuse, Reply, Request, RequestId, Role, SessionChanged,
-    SessionCreate, SessionInfo, SessionSummary, Size, StatusAction, Welcome,
+    AttachMode, CHANGED, ClientInfo, DaemonEvent, Level, PROTOCOL, Refuse, Reply, Request, RequestId, Role,
+    SessionChanged, SessionCreate, SessionInfo, SessionSummary, Size, StatusAction, Welcome,
 };
-use scryne_transport::{Handshake, Link, launch as start, runtime_dir, socket_path};
+use scryne_transport::{Handshake, Link, LinkError, launch as start, runtime_dir, socket_path};
 use uuid::Uuid;
 
 use super::terminal::{GridSize, Listener, SessionEvent, SessionTerm};
@@ -40,8 +40,6 @@ const PROBE_WAIT: Duration = Duration::from_secs(2);
 /// The longest the driver sleeps without checking whether the app is gone.
 const MAX_WAIT: Duration = Duration::from_millis(250);
 const READ_CHUNK: usize = 64 * 1024;
-/// How long Stop scryned… waits after hanging up a session before killing it.
-const KILL_AFTER: Duration = Duration::from_secs(3);
 /// The code `scryne-client` fails a request with when its connection is lost.
 const DISCONNECTED: &str = "disconnected";
 
@@ -87,14 +85,18 @@ pub struct Screen {
     parse: Mutex<Parse>,
     listener: Listener,
     /// Input typed before the first checkpoint, sent once it arrives;
-    /// `None` once attached. Input is never kept across a lost connection.
+    /// `None` once attached. A lost connection clears it, so input is never
+    /// kept across one (R5.6).
     pending: Mutex<Option<Vec<u8>>>,
 }
 
 struct Parse {
     processor: Processor,
-    /// The size of the checkpoint still arriving, while one is.
+    /// The size of the checkpoint rebuilding the screen, until all its
+    /// bytes have been fed.
     rebuilding: Option<Size>,
+    /// The checkpoint's bytes not yet fed.
+    checkpoint_left: u64,
 }
 
 impl Screen {
@@ -102,7 +104,7 @@ impl Screen {
         let term = SessionTerm::new(term_config(), &size, listener.clone());
         Arc::new(Self {
             term: Arc::new(FairMutex::new(term)),
-            parse: Mutex::new(Parse { processor: Processor::new(), rebuilding: None }),
+            parse: Mutex::new(Parse { processor: Processor::new(), rebuilding: None, checkpoint_left: 0 }),
             listener,
             pending: Mutex::new(Some(Vec::new())),
         })
@@ -117,6 +119,8 @@ impl Screen {
         self.listener.note_output();
         let mut parse = lock(&self.parse);
         parse.processor.advance(&mut *self.term.lock(), bytes);
+        let fed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        parse.checkpoint_left = parse.checkpoint_left.saturating_sub(fed);
         drop(parse);
         self.listener.wake();
     }
@@ -133,18 +137,30 @@ impl Screen {
         true
     }
 
-    /// A fresh screen of `size`, for a checkpoint to rebuild.
-    fn reset(&self, size: Size) {
+    /// A fresh screen of `size`, for a checkpoint of `length` bytes to
+    /// rebuild.
+    fn reset(&self, size: Size, length: u64) {
         let grid = GridSize { cols: usize::from(size.cols), rows: usize::from(size.rows) };
         let mut parse = lock(&self.parse);
-        *parse = Parse { processor: Processor::new(), rebuilding: Some(size) };
+        *parse = Parse { processor: Processor::new(), rebuilding: Some(size), checkpoint_left: length };
         *self.term.lock() = SessionTerm::new(term_config(), &grid, self.listener.clone());
     }
 
-    /// The checkpoint has all arrived: its size, the first time this is
-    /// called after it.
+    /// The checkpoint has all been fed to the screen: its size, the first
+    /// time this is called after it.
     fn rebuilt(&self) -> Option<Size> {
-        lock(&self.parse).rebuilding.take()
+        let mut parse = lock(&self.parse);
+        if parse.checkpoint_left > 0 {
+            return None;
+        }
+        parse.rebuilding.take()
+    }
+
+    /// Drops input held for the first checkpoint.
+    fn drop_pending(&self) {
+        if let Some(pending) = lock(&self.pending).as_mut() {
+            pending.clear();
+        }
     }
 
     fn is_rebuilding(&self) -> bool {
@@ -332,6 +348,11 @@ impl Daemon {
         self.inner.core()
     }
 
+    /// The socket of the daemon this UI runs its sessions on.
+    pub fn socket(&self) -> &Path {
+        &self.inner.socket
+    }
+
     /// The connection's state.
     pub fn state(&self) -> LinkState {
         self.core().state.clone()
@@ -426,14 +447,14 @@ impl Daemon {
         self.send(Request::SessionStatus { session_id, action })
     }
 
-    /// The UI no longer shows the session: detach, leaving it running.
+    /// The UI no longer shows the session: detach, leaving it running. In
+    /// any state of the connection, the session is never reattached.
     pub fn forget(&self, session_id: Uuid) {
         let mut core = self.core();
         core.screens.remove(&session_id);
         let conn = core.conn;
-        if let Some(stream) = core.client.stream(conn, session_id) {
-            let _ = core.request(Request::SessionDetach { stream });
-        }
+        core.client.forget(conn, session_id);
+        core.flush();
     }
 
     /// Closes the connection, as a lost one; it reconnects on the client's
@@ -484,23 +505,57 @@ pub fn retire(socket: &Path) -> Result<u32, String> {
     }
 }
 
-/// Stops the daemon of another level on `socket` (R7.3): its connection
-/// takes only `daemon.retire`, so each listed session's process group is
-/// hung up, then killed after 3 s, and the retired daemon exits after the
-/// last one ends.
-pub fn stop_other(socket: &Path, sessions: &[SessionSummary]) -> Result<(), String> {
-    retire(socket)?;
-    let pids: Vec<u32> = sessions.iter().map(|session| session.pid).collect();
-    for pid in &pids {
-        crate::platform::signal_group(*pid, crate::platform::Signal::HangUp);
-    }
-    std::thread::spawn(move || {
-        std::thread::sleep(KILL_AFTER);
-        for pid in pids {
-            crate::platform::signal_group(pid, crate::platform::Signal::Kill);
+/// R7.1's warning, when logging out would end every session: on Linux,
+/// without linger, when logind kills a user's processes at logout.
+pub fn logout_warning() -> Option<&'static str> {
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    start::logout_warning(uid)
+}
+
+/// What **Stop scryned…** ends (R7.3), as the daemon on `socket` lists it
+/// now: this level's own, or one of another level that refuses this UI.
+#[derive(Clone, Debug)]
+pub struct StopPlan {
+    pub socket: PathBuf,
+    pub host: String,
+    pub sessions: Vec<SessionSummary>,
+}
+
+/// A fresh connection to the daemon on `socket`, welcomed or refused (both
+/// take `daemon.stop`), and the daemon's host.
+fn handshake(socket: &Path) -> Result<(Link, String), String> {
+    match Link::handshake_local(socket, identity(), PROBE_WAIT).map_err(|err| err.to_string())? {
+        Handshake::Welcomed(link) => {
+            let host = link.welcome().workspace.host.clone();
+            Ok((link, host))
         }
-    });
-    Ok(())
+        Handshake::Refused(link, refuse) => Ok((link, refuse.workspace.host)),
+    }
+}
+
+/// Asks the daemon on `socket` which sessions stopping it ends.
+pub fn stop_plan(socket: &Path) -> Result<StopPlan, String> {
+    let (mut link, host) = handshake(socket)?;
+    match link.request(Request::DaemonStop { confirm: false, sessions: None }, PROBE_WAIT) {
+        Ok(Reply::Stopping(sessions)) => Ok(StopPlan { socket: socket.to_path_buf(), host, sessions }),
+        Ok(_) => Err("daemon.stop gave another reply".into()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Stops the daemon `plan` names, ending the sessions it lists. A daemon
+/// that has started another session since stops nothing.
+pub fn stop(plan: &StopPlan) -> Result<(), String> {
+    let (mut link, _) = handshake(&plan.socket)?;
+    let listed = plan.sessions.iter().map(|session| session.session_id).collect();
+    match link.request(Request::DaemonStop { confirm: true, sessions: Some(listed) }, PROBE_WAIT) {
+        Ok(_) => Ok(()),
+        Err(LinkError::Error(error)) if error.code == CHANGED => {
+            Err("sessions started since the list; choose Stop scryned… again to see them".into())
+        }
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 impl Inner {
@@ -626,9 +681,9 @@ impl Inner {
                     }
                 }
             }
-            Event::Checkpoint { session_id, size, .. } => {
+            Event::Checkpoint { session_id, size, length, .. } => {
                 if let Some(screen) = self.screen(session_id) {
-                    screen.reset(size);
+                    screen.reset(size, length);
                     self.attached_once_rebuilt(session_id, &screen);
                 }
             }
@@ -643,7 +698,14 @@ impl Inner {
                         screen.notify(Notice::Info(Box::new(info)));
                     }
                 }
-                DaemonEvent::SessionRemoved { .. } | DaemonEvent::SessionCheckpoint(_) => {}
+                // The client has dropped its attachment; the tab keeps the
+                // last screen.
+                DaemonEvent::SessionRemoved { session_id } => {
+                    if let Some(screen) = self.core().screens.remove(&session_id) {
+                        screen.notify(Notice::Ended("scryned ended this session".into()));
+                    }
+                }
+                DaemonEvent::SessionCheckpoint(_) => {}
             },
             Event::ControlLost { session_id, .. } => {
                 if let Some(screen) = self.screen(session_id) {
@@ -679,6 +741,7 @@ impl Inner {
                     core.screens.values().cloned().collect()
                 };
                 for screen in screens {
+                    screen.drop_pending();
                     screen.notify(Notice::Disconnected);
                 }
                 self.state_changed();
@@ -709,14 +772,11 @@ impl Inner {
         }
     }
 
-    /// Once the checkpoint has all arrived: tell the session, and send what
-    /// was typed before the first one.
+    /// Once the checkpoint has all been fed to the screen: tell the
+    /// session, and send what was typed before the first one.
     fn attached_once_rebuilt(&self, session_id: Uuid, screen: &Screen) {
         let mut core = self.core();
         let conn = core.conn;
-        if core.client.is_rebuilding(conn, session_id) {
-            return;
-        }
         let Some(size) = screen.rebuilt() else { return };
         let pending = lock(&screen.pending).take().filter(|pending| !pending.is_empty());
         if let Some(pending) = pending
@@ -762,10 +822,17 @@ fn poll_readable(stream: &UnixStream, wait: Duration) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use scryne_client::Identity;
-    use scryne_protocol::{ClientInfo, Role, SessionCreate, Size};
+    use scryne_protocol::{
+        Checkpoint, ClientInfo, DaemonEvent, DaemonInfo, Decoder, Encode as _, Frame, PREAMBLE, PROTOCOL, Received,
+        Reply, Request, Role, SessionCreate, SessionInfo, Size, StatusSnapshot, ToClient, ToDaemon, Welcome,
+        WorkspaceInfo,
+    };
     use uuid::Uuid;
 
     use super::{Daemon, LinkState, Notice, Screen};
@@ -779,6 +846,7 @@ mod tests {
         socket: std::path::PathBuf,
         daemon: std::sync::Arc<scryned::Daemon>,
         dir: std::path::PathBuf,
+        serving: std::thread::JoinHandle<std::io::Result<()>>,
     }
 
     impl Drop for Served {
@@ -789,15 +857,190 @@ mod tests {
     }
 
     fn serve(name: &str) -> Served {
+        serve_at(name, scryne_protocol::PROTOCOL)
+    }
+
+    /// [`serve`], speaking `protocol`.
+    fn serve_at(name: &str, protocol: scryne_protocol::ProtocolVersion) -> Served {
         let dir = std::env::temp_dir().join(format!("scryne-daemon-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let config = scryned::Config::new(dir.join("run"), dir.join("state"));
+        let mut config = scryned::Config::new(dir.join("run"), dir.join("state"));
+        config.protocol = protocol;
         let socket = config.socket();
         let daemon = scryned::Daemon::new(config).unwrap();
         let listener = daemon.bind().unwrap();
-        let serving = daemon.clone();
-        std::thread::spawn(move || serving.serve(&listener));
-        Served { socket, daemon, dir }
+        let served = daemon.clone();
+        let serving = std::thread::spawn(move || served.serve(&listener));
+        Served { socket, daemon, dir, serving }
+    }
+
+    /// A daemon the test plays by hand, on a socket in its own temporary
+    /// directory, so that what arrives in one read is the test's choice.
+    struct Fake {
+        listener: UnixListener,
+        dir: PathBuf,
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The fake daemon's end of one connection.
+    struct Peer {
+        stream: UnixStream,
+        decoder: Decoder,
+    }
+
+    const STREAM: u32 = 5;
+
+    impl Fake {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("scryne-fake-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let listener = UnixListener::bind(dir.join("scryned.sock")).unwrap();
+            Self { listener, dir }
+        }
+
+        fn socket(&self) -> PathBuf {
+            self.dir.join("scryned.sock")
+        }
+
+        /// The next connection that says `hello`, welcomed; the UI's checks
+        /// that a daemon answers connect and close, and are skipped.
+        fn accept(&self) -> Peer {
+            loop {
+                let (stream, _) = self.listener.accept().unwrap();
+                stream.set_read_timeout(Some(WAIT)).unwrap();
+                let mut peer = Peer { stream, decoder: Decoder::new() };
+                if let Some(Frame::Control(_)) = peer.frame() {
+                    let welcome = Welcome {
+                        daemon: DaemonInfo { version: "0".into(), build: "fake".into(), protocol: PROTOCOL },
+                        protocol: PROTOCOL,
+                        workspace: WorkspaceInfo {
+                            id: Uuid::from_u128(7),
+                            host: "fake".into(),
+                            user: "me".into(),
+                            os: "linux".into(),
+                            arch: "x86_64".into(),
+                        },
+                        capabilities: Vec::new(),
+                    };
+                    let mut bytes = PREAMBLE.to_vec();
+                    bytes.extend(ToClient::Welcome(welcome).frame().unwrap());
+                    peer.write(&bytes);
+                    return peer;
+                }
+            }
+        }
+
+        /// [`Self::accept`], then the launch's `session.list`, answered with
+        /// `sessions`.
+        fn launch(&self, sessions: Vec<SessionInfo>) -> Peer {
+            let mut peer = self.accept();
+            let (id, request) = peer.request();
+            assert_eq!(request, Request::SessionList {});
+            peer.write(&reply(id, &Reply::Sessions(sessions)));
+            peer
+        }
+    }
+
+    impl Peer {
+        /// The next frame; `None` once the UI closes the connection.
+        fn frame(&mut self) -> Option<Frame> {
+            loop {
+                if let Some(frame) = self.decoder.next_frame().unwrap() {
+                    return Some(frame);
+                }
+                let mut buf = vec![0u8; 65536];
+                match self.stream.read(&mut buf) {
+                    Ok(0) | Err(_) => return None,
+                    Ok(n) => self.decoder.push(&buf[..n]),
+                }
+            }
+        }
+
+        /// The next request, skipping data frames.
+        fn request(&mut self) -> (u64, Request) {
+            loop {
+                match self.frame().expect("the UI closed the connection") {
+                    Frame::Control(map) => match ToDaemon::decode(map).unwrap() {
+                        Received::Message(ToDaemon::Request { id, request }) => return (id, request),
+                        other => panic!("the UI sent {other:?}"),
+                    },
+                    Frame::Data { .. } => {}
+                }
+            }
+        }
+
+        /// The next input, skipping control frames.
+        fn input(&mut self) -> Vec<u8> {
+            loop {
+                if let Frame::Data { payload, .. } = self.frame().expect("the UI closed the connection") {
+                    return payload;
+                }
+            }
+        }
+
+        /// One write, so the UI reads it all at once.
+        fn write(&mut self, bytes: &[u8]) {
+            self.stream.write_all(bytes).unwrap();
+        }
+
+        /// Answers the next request, an attach, with [`STREAM`] and a
+        /// checkpoint of `screen`, all in one write.
+        fn attach_with(&mut self, session_id: Uuid, screen: &[u8]) {
+            let (id, request) = self.request();
+            assert!(matches!(request, Request::SessionAttach { session_id: got, .. } if got == session_id));
+            let mut bytes = reply(id, &Reply::Attached { stream: STREAM });
+            let checkpoint = Checkpoint {
+                session_id,
+                stream: STREAM,
+                offset: 0,
+                length: u64::try_from(screen.len()).unwrap(),
+                size: Size { cols: 80, rows: 24 },
+            };
+            bytes.extend(ToClient::Event(DaemonEvent::SessionCheckpoint(checkpoint)).frame().unwrap());
+            if !screen.is_empty() {
+                bytes.extend(scryne_protocol::envelope::encode_data(STREAM, screen).unwrap());
+            }
+            self.write(&bytes);
+        }
+
+        /// Closes the connection, as a lost one.
+        fn close(self) {
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn reply(id: u64, reply: &Reply) -> Vec<u8> {
+        ToClient::Reply { id, result: Ok(reply.to_result()) }.frame().unwrap()
+    }
+
+    /// `session_id` as the fake daemon lists it, controlled by no one.
+    fn info(session_id: Uuid) -> SessionInfo {
+        SessionInfo {
+            session_id,
+            argv: vec!["sh".into()],
+            cwd: None,
+            pid: 1,
+            size: Size { cols: 80, rows: 24 },
+            status: StatusSnapshot {
+                state: scryne_protocol::Status::Idle,
+                source: scryne_protocol::Source::Inferred,
+                msg: None,
+                app: None,
+                agent: false,
+                unread: false,
+                title: None,
+                age_ms: 0,
+            },
+            exit: None,
+            meta: scryne_protocol::Meta::new(),
+            controller: None,
+        }
     }
 
     fn connect(socket: std::path::PathBuf) -> Daemon {
@@ -914,5 +1157,179 @@ mod tests {
         create.argv = vec!["/nonexistent/program".into()];
         daemon.create(create, screen).unwrap();
         assert!(notice(&rx, |notice| matches!(notice, Notice::Ended(_))));
+    }
+
+    /// The notices up to the first `want` accepts, with each output wakeup
+    /// as `None`.
+    fn notices_until(
+        rx: &async_channel::Receiver<SessionEvent>,
+        want: impl Fn(&Notice) -> bool,
+    ) -> Vec<Option<Notice>> {
+        let deadline = Instant::now() + WAIT;
+        let mut seen = Vec::new();
+        while Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(SessionEvent::Daemon(notice)) => {
+                    let done = want(&notice);
+                    seen.push(Some(notice));
+                    if done {
+                        return seen;
+                    }
+                }
+                Ok(SessionEvent::Wakeup) => seen.push(None),
+                Ok(SessionEvent::Term(_)) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        panic!("no such notice");
+    }
+
+    #[test]
+    fn a_screen_is_rebuilt_only_once_its_whole_checkpoint_is_fed() {
+        let fake = Fake::new("rebuilt");
+        let session_id = Uuid::new_v4();
+        let launched = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| fake.launch(vec![info(session_id)]));
+            let daemon = connect(fake.socket());
+            (daemon, peer.join().unwrap())
+        });
+        let (daemon, mut peer) = launched;
+        let (screen, rx) = screen();
+        daemon.attach(session_id, screen.clone()).unwrap();
+        // Reply, checkpoint and its bytes in one read: the client has
+        // decoded the whole checkpoint before the screen is fed any of it.
+        peer.attach_with(session_id, b"CHECKPOINT");
+        let seen = notices_until(&rx, |notice| matches!(notice, Notice::Attached { .. }));
+        assert!(matches!(seen[..], [None, Some(Notice::Attached { .. })]), "fed before attached");
+        assert!(text(&screen).contains("CHECKPOINT"));
+        assert!(screen.resize(GridSize { cols: 100, rows: 30 }), "a rebuilt screen resizes");
+    }
+
+    #[test]
+    fn a_screen_refuses_a_resize_until_its_checkpoint_has_all_been_fed() {
+        let (screen, _rx) = screen();
+        screen.reset(Size { cols: 80, rows: 24 }, 4);
+        screen.feed(b"AB");
+        assert!(!screen.resize(GridSize { cols: 100, rows: 30 }));
+        assert_eq!(screen.rebuilt(), None);
+        screen.feed(b"CD");
+        assert_eq!(screen.rebuilt(), Some(Size { cols: 80, rows: 24 }));
+        assert!(screen.resize(GridSize { cols: 100, rows: 30 }));
+    }
+
+    #[test]
+    fn input_held_for_the_first_checkpoint_is_dropped_when_the_connection_is_lost() {
+        let fake = Fake::new("held");
+        let session_id = Uuid::new_v4();
+        let (daemon, mut peer) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| fake.launch(vec![info(session_id)]));
+            let daemon = connect(fake.socket());
+            (daemon, peer.join().unwrap())
+        });
+        let (screen, rx) = screen();
+        daemon.attach(session_id, screen).unwrap();
+        let (_, attach) = peer.request();
+        assert!(matches!(attach, Request::SessionAttach { .. }));
+        daemon.input(session_id, b"early").unwrap();
+        peer.close();
+        assert!(notice(&rx, |notice| matches!(notice, Notice::Disconnected)));
+
+        let mut peer = fake.accept();
+        let (id, list) = peer.request();
+        assert_eq!(list, Request::SessionList {});
+        peer.write(&reply(id, &Reply::Sessions(vec![info(session_id)])));
+        peer.attach_with(session_id, b"");
+        assert!(notice(&rx, |notice| matches!(notice, Notice::Attached { .. })));
+        daemon.input(session_id, b"after").unwrap();
+        assert_eq!(peer.input(), b"after", "nothing held from before the loss is sent");
+    }
+
+    /// The fake daemon, launched and with `session_id` attached; the
+    /// session's notices.
+    fn attached(fake: &Fake, session_id: Uuid) -> (Daemon, Peer, async_channel::Receiver<SessionEvent>) {
+        let (daemon, mut peer) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| fake.launch(vec![info(session_id)]));
+            let daemon = connect(fake.socket());
+            (daemon, peer.join().unwrap())
+        });
+        let (screen, rx) = screen();
+        daemon.attach(session_id, screen).unwrap();
+        peer.attach_with(session_id, b"A");
+        assert!(notice(&rx, |notice| matches!(notice, Notice::Attached { .. })));
+        (daemon, peer, rx)
+    }
+
+    /// Reconnects to the fake daemon and returns the UI's first request:
+    /// a ping the test sends once the UI is connected again, unless the UI
+    /// reattached something first.
+    fn first_request_after_reconnect(fake: &Fake, daemon: &Daemon) -> Request {
+        let mut peer = fake.accept();
+        assert!(until(|| matches!(daemon.state(), LinkState::Connected(_))));
+        daemon.send(Request::Ping {}).unwrap();
+        peer.request().1
+    }
+
+    #[test]
+    fn a_session_forgotten_while_disconnected_is_not_reattached() {
+        let fake = Fake::new("forgotten");
+        let session_id = Uuid::new_v4();
+        let (daemon, peer, rx) = attached(&fake, session_id);
+        peer.close();
+        assert!(notice(&rx, |notice| matches!(notice, Notice::Disconnected)));
+        daemon.forget(session_id);
+        assert_eq!(first_request_after_reconnect(&fake, &daemon), Request::Ping {});
+    }
+
+    #[test]
+    fn a_removed_session_ends_and_is_not_reattached() {
+        let fake = Fake::new("removed");
+        let session_id = Uuid::new_v4();
+        let (daemon, mut peer, rx) = attached(&fake, session_id);
+        peer.write(&ToClient::Event(DaemonEvent::SessionRemoved { session_id }).frame().unwrap());
+        assert!(notice(&rx, |notice| matches!(notice, Notice::Ended(_))));
+        peer.close();
+        assert_eq!(first_request_after_reconnect(&fake, &daemon), Request::Ping {});
+    }
+
+    #[test]
+    fn stop_lists_afresh_and_ends_only_the_listed_sessions() {
+        let scryned = serve("stop");
+        let daemon = connect(scryned.socket.clone());
+        let (first, _rx) = screen();
+        daemon.create(cat(Uuid::new_v4()), first).unwrap();
+        assert!(until(|| super::stop_plan(&scryned.socket).is_ok_and(|plan| plan.sessions.len() == 1)));
+        let plan = super::stop_plan(&scryned.socket).unwrap();
+
+        let (second, _rx) = screen();
+        daemon.create(cat(Uuid::new_v4()), second).unwrap();
+        assert!(until(|| super::stop_plan(&scryned.socket).is_ok_and(|plan| plan.sessions.len() == 2)));
+        let changed = super::stop(&plan).unwrap_err();
+        assert!(changed.contains("started since"), "{changed}");
+        assert!(!scryned.serving.is_finished());
+
+        let plan = super::stop_plan(&scryned.socket).unwrap();
+        super::stop(&plan).unwrap();
+        assert!(until(|| scryned.serving.is_finished()), "the daemon exits");
+    }
+
+    #[test]
+    fn a_daemon_of_another_level_is_stopped_through_daemon_stop() {
+        let level = scryne_protocol::ProtocolVersion::new(0, PROTOCOL.minor + 1);
+        let scryned = serve_at("stop-other", level);
+        let identity = Identity {
+            protocol: level,
+            ..Identity::new(ClientInfo { name: "t".into(), version: "0".into() }, Uuid::new_v4(), Role::Cli)
+        };
+        let mut link = scryne_transport::Link::connect(&scryned.socket, identity, WAIT).unwrap();
+        let session_id = Uuid::new_v4();
+        let mut create = cat(session_id);
+        create.argv = vec!["sleep".into(), "600".into()];
+        link.request(Request::SessionCreate(create), WAIT).unwrap();
+        drop(link);
+
+        let plan = super::stop_plan(&scryned.socket).unwrap();
+        assert_eq!(plan.sessions.iter().map(|s| s.session_id).collect::<Vec<_>>(), [session_id]);
+        super::stop(&plan).unwrap();
+        assert!(until(|| scryned.serving.is_finished()), "the daemon exits");
     }
 }

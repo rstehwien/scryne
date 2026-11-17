@@ -179,7 +179,7 @@ fn redraw_case(t: &mut Trial, id: &str, label: &str, spec: ShellSpec) -> anyhow:
     t.app(|window, cx| {
         let area = ws.read(cx).dock_area().clone();
         area.update(cx, |a, cx| a.remove_panel(panel.clone(), window, cx));
-        Sessions::close(sid, cx);
+        let _ = Sessions::close(sid, cx);
     });
     t.settle(100);
     Ok(())
