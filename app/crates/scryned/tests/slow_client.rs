@@ -3,13 +3,11 @@
 //! session's keystroke echo stays under 20 ms, and the slow client gets a
 //! fresh checkpoint once it reads again.
 
-mod support;
-
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use scryne_protocol::{AttachMode, DaemonEvent, Reply, Request, ToClient};
-use support::*;
+use scryned_test_support::*;
 
 /// `scryned serve` in its own runtime directory, stopped when dropped.
 struct Process {

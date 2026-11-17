@@ -22,6 +22,9 @@ use scryne_protocol::{
 };
 use uuid::Uuid;
 
+/// The code of the error a request fails with when its connection is lost.
+pub const DISCONNECTED: &str = "disconnected";
+
 /// A connection is pinged after this long with nothing received.
 pub const PING_AFTER: Duration = Duration::from_secs(15);
 
@@ -207,16 +210,13 @@ struct Connection {
     next_id: RequestId,
     pending: HashMap<RequestId, Pending>,
     attachments: BTreeMap<Uuid, Attachment>,
+    /// The attachments held at the last loss, which reattach once a
+    /// listing says who controls them; an attach made meanwhile is not
+    /// among them.
+    reattaching: Vec<Uuid>,
 }
 
 impl Connection {
-    fn agreed(&self) -> Option<ProtocolVersion> {
-        match &self.state {
-            State::Connected { welcome, .. } => Some(welcome.protocol),
-            _ => None,
-        }
-    }
-
     fn session_on(&self, stream: u32) -> Option<Uuid> {
         self.attachments.iter().find(|(_, attachment)| attachment.stream == Some(stream)).map(|(id, _)| *id)
     }
@@ -241,6 +241,7 @@ impl Connection {
     /// controller attaches as controller only if no other client has taken
     /// the session meanwhile, which a listing tells.
     fn reattach(&mut self) {
+        self.reattaching = self.attachments.keys().copied().collect();
         if self.attachments.values().any(|attachment| attachment.mode == AttachMode::Control) {
             self.send_internal(Request::SessionList {});
         } else {
@@ -248,7 +249,7 @@ impl Connection {
         }
     }
 
-    /// Sends each attach. `holders`, from a listing, maps each session to
+    /// Sends the attach of each session held at the loss. `holders`, from a listing, maps each session to
     /// the client controlling it, and `own` is this client's ID: a session
     /// held as controller attaches as controller only when it is listed and
     /// free or still this client's. Returns the sessions that reattach as
@@ -256,15 +257,17 @@ impl Connection {
     fn reattach_as(&mut self, holders: Option<&HashMap<Uuid, Option<Uuid>>>, own: Uuid) -> Vec<Uuid> {
         let mut demoted = Vec::new();
         let mut attaches = Vec::new();
-        for (session_id, attachment) in &mut self.attachments {
+        for session_id in std::mem::take(&mut self.reattaching) {
+            // Forgotten while the listing was on its way.
+            let Some(attachment) = self.attachments.get_mut(&session_id) else { continue };
             let free = holders
-                .and_then(|holders| holders.get(session_id))
+                .and_then(|holders| holders.get(&session_id))
                 .is_some_and(|holder| holder.is_none_or(|holder| holder == own));
             if attachment.mode == AttachMode::Control && !free {
                 attachment.mode = AttachMode::View;
-                demoted.push(*session_id);
+                demoted.push(session_id);
             }
-            attaches.push(Request::SessionAttach { session_id: *session_id, mode: attachment.mode });
+            attaches.push(Request::SessionAttach { session_id, mode: attachment.mode });
         }
         for attach in attaches {
             self.send_internal(attach);
@@ -326,6 +329,7 @@ impl Client {
             next_id: 1,
             pending: HashMap::new(),
             attachments: BTreeMap::new(),
+            reattaching: Vec::new(),
         };
         self.connections.insert(conn, connection);
         conn
@@ -387,10 +391,6 @@ impl Client {
         }
     }
 
-    pub fn agreed(&self, conn: ConnId) -> Option<ProtocolVersion> {
-        self.connections.get(&conn)?.agreed()
-    }
-
     pub fn is_controller(&self, conn: ConnId, session_id: Uuid) -> bool {
         self.connections
             .get(&conn)
@@ -401,14 +401,6 @@ impl Client {
     /// The stream the session is attached on, once the daemon has named it.
     pub fn stream(&self, conn: ConnId, session_id: Uuid) -> Option<u32> {
         self.connections.get(&conn)?.attachments.get(&session_id)?.stream
-    }
-
-    /// Checkpoint bytes are still to come: the screen is being rebuilt.
-    pub fn is_rebuilding(&self, conn: ConnId, session_id: Uuid) -> bool {
-        self.connections
-            .get(&conn)
-            .and_then(|connection| connection.attachments.get(&session_id))
-            .is_some_and(|attachment| attachment.checkpoint_left > 0)
     }
 
     /// The output offset the session's screen holds.
@@ -752,7 +744,7 @@ impl Client {
         pending.sort_by_key(|(id, _)| *id);
         for (id, pending) in pending {
             if !pending.internal {
-                self.events.push_back(Event::Reply { conn, id, result: Err(ErrorBody::new("disconnected", reason)) });
+                self.events.push_back(Event::Reply { conn, id, result: Err(ErrorBody::new(DISCONNECTED, reason)) });
             }
         }
     }

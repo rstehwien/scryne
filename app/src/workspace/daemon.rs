@@ -4,7 +4,6 @@
 //! levels that refuse this UI, which can be retired or stopped. Every call
 //! to a daemon runs off the UI thread.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui_kit::component::{
@@ -30,12 +29,11 @@ use crate::sessions::{
 };
 
 /// What the app has shown of scryned this launch: the probe of other
-/// levels and the logout warning run once, for the first window, and a
+/// levels and the logout warning run once, for the first window, so a
 /// daemon retired from here is not offered again.
 #[derive(Default)]
 struct Launch {
     probed: bool,
-    retired: HashSet<PathBuf>,
 }
 
 impl Global for Launch {}
@@ -108,14 +106,12 @@ impl Workspace {
     }
 
     /// Try the other levels' sockets in the background, and show each
-    /// refusal from a daemon not retired from here (R9.5).
+    /// refusal (R9.5).
     pub fn probe_refusals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let probe = cx.background_spawn(async { Daemon::refusals() });
         cx.spawn_in(window, async move |this, cx| {
-            let mut refusals = probe.await;
+            let refusals = probe.await;
             _ = this.update_in(cx, |this, window, cx| {
-                let retired = &cx.default_global::<Launch>().retired;
-                refusals.retain(|refusal| !retired.contains(&refusal.socket));
                 for refusal in &refusals {
                     show_refusal(refusal, cx.entity().downgrade(), window, cx);
                 }
@@ -144,7 +140,6 @@ impl Workspace {
             _ = this.update_in(cx, |this, window, cx| match retired {
                 Ok(_) => {
                     this.refusals.retain(|refusal| refusal.socket != socket);
-                    cx.default_global::<Launch>().retired.insert(socket);
                     cx.notify();
                 }
                 Err(err) => window.push_notification(format!("Could not retire scryned: {err}"), cx),

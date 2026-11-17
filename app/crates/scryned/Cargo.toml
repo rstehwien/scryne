@@ -34,6 +34,7 @@ signal-hook = "=0.4.5"
 uuid = { version = "=1.29.0", features = ["v4", "serde"] }
 
 [dev-dependencies]
+scryned-test-support = { path = "../scryned-test-support" }
 serde_json = "1"
 
 [lints]

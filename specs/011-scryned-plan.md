@@ -268,3 +268,48 @@ Goal: close the UI items of the final review.
 - fmt and clippy `-D warnings` clean; tests: 315 app, 82 status, 36 protocol, 46 client, 11 transport, 61 `scryned`, all pass; `cargo audit`: no advisories (one yanked-crate warning, `async-executor`).
 - Not tested here: `logout_warning`'s logind detection (this host has `KillUserProcesses=no`); the trial shows the warning directly.
 
+
+## Phase 08 - Second final-review fixes
+
+Goal: close I16–I21 and C11–C22 of the [final review](011-scryned-final-review.md); each fix has a regression test written first where a test can show it.
+
+### Tasks
+- [x] I16: a reconnect reattaches only the attachments held at the loss.
+- [x] I17: while a screen holds input, later input joins the held bytes.
+- [x] I18: a `session.end` lost with the connection is sent again once it is back.
+- [x] I19: a refusal quotes the client's name and version briefly; an unsendable refusal closes the connection.
+- [x] I20: an exiting daemon kills every group hung up in its last 3 s that has a member left.
+- [x] I21: a session size above 2,000 columns or 1,000 rows is `invalid`; the UI clamps to it (amend R4.2).
+- [x] C11: no `#![allow(dead_code)]` in `scryned`'s test support.
+- [x] C12: `Client::is_rebuilding` and `Client::agreed` go.
+- [x] C13: a test keeps the envelope's two copies of each limit equal.
+- [x] C14: `MAX_META`'s comment says what it bounds.
+- [x] C15: `Launch.retired` goes; the trial checks that a launch probes once.
+- [x] C16: the UI uses the client's `disconnected` code.
+- [x] C17: `Notice::ControlLost` goes.
+- [x] C18: one handshake for the UI's one-off daemon calls.
+- [x] C19: the C7 test goes through `create`.
+- [x] C20: a create whose reply is too large ends its session.
+- [x] C21: `scry attach` forwards `CSI 1;m R` only for `m` 2–16.
+- [x] C22: the README's trial count.
+- [x] Phase review artifact; the final review's markers and Resolution.
+
+### Acceptance criteria
+- A test fails before and passes after each item that a test can show; workspace fmt, clippy, tests and audit pass; the full trial passes the same in two runs.
+
+### Out of scope
+- T10, T11 and the other debt items; splitting `sessions/daemon.rs` (T7).
+
+### Risks / blockers
+- I16 and I17 are races; their tests must place the attach or the keys inside the window in one scripted read.
+- R10's owner checks remain open after this phase.
+
+### Notes
+- I18: an end lost with the connection is sent again on reconnect, so the session ends even if its tab has closed.
+- I21: the UI clamps its wanted size to `Size::MAX`; the spec bounds it in R4.2's table.
+- C11: `crates/scryned-test-support` is a dev-dependency of `scryned` only.
+
+### Evidence
+- [Phase 08 review](011-scryned-phase-08-review.md): one row per item with its fix and test.
+- Red first: client 1 (I16), UI 2 (I17, I18), daemon 3 (I19, I21, C20), lifecycle 1 (I20, a real `scryned`), `scry` replies (C21). Mutation-checked: C13, C19.
+- fmt and clippy `-D warnings` clean; tests: 317 app, 82 status, 38 protocol, 47 client, 11 transport, 63 `scryned`, all pass; `cargo audit` exits 0. Full trial: 216/219 in both runs, identical outcomes; the 3 failures are the declared ones; every `scryned.*` check passes, including the reworked `scryned.retire`.

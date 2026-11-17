@@ -1,0 +1,20 @@
+[package]
+name = "scryned-test-support"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "A scryned in a temporary directory, and clients for it, for scryned's integration tests"
+
+[dependencies]
+libc = "0.2"
+scryne-client = { path = "../scryne-client" }
+scryne-protocol = { path = "../scryne-protocol" }
+scryne-transport = { path = "../scryne-transport" }
+scryned = { path = "../scryned" }
+serde_json = "1"
+uuid = { version = "=1.29.0", features = ["v4", "serde"] }
+
+[lints]
+workspace = true

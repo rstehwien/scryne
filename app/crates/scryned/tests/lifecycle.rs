@@ -1,15 +1,13 @@
 //! A daemon's life (spec 011 R3, R7, R10): versions, retiring, idle exit,
 //! stopping, starting itself, and the command transport.
 
-mod support;
-
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use scryne_client::Event;
 use scryne_protocol::{AttachMode, Encode, ProtocolVersion, Reply, Request, Update};
 use scryne_transport::{Handshake, Link, LinkError, Route};
-use support::*;
+use scryned_test_support::*;
 
 const SCRYNED: &str = env!("CARGO_BIN_EXE_scryned");
 
@@ -169,6 +167,29 @@ fn stop_with_yes_asks_nothing() {
     assert!(scryne_transport::stop(&mut link, true, &mut "".as_bytes(), &mut out).unwrap());
     assert!(!String::from_utf8(out).unwrap().contains("Type yes"));
     assert!(daemon.exits_within(WAIT));
+}
+
+#[test]
+fn a_stopped_daemon_kills_a_group_member_that_outlives_its_leader() {
+    let dirs = Dirs::new("stop-kills");
+    assert!(dirs.run(&["start"]).status.success());
+    let mut link = Link::connect(&dirs.socket(), identity(1), WAIT).unwrap();
+    let pid_file = dirs.dir.join("child.pid");
+    let argv = outliving_child(&pid_file);
+    create(&mut link, &argv.iter().map(String::as_str).collect::<Vec<_>>());
+    let pid = read_pid(&pid_file);
+    drop(link);
+    assert!(dirs.run(&["stop", "--yes"]).status.success());
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let survived = alive(pid);
+    if survived {
+        // SAFETY: kill has no memory effects; the PID is the test's own child.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(!survived, "the child outlived the daemon's stop");
 }
 
 /// A runtime and state directory for daemon processes, stopped when dropped.

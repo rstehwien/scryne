@@ -7056,8 +7056,22 @@ dependencies = [
  "scryne-protocol",
  "scryne-status",
  "scryne-transport",
+ "scryned-test-support",
  "serde_json",
  "signal-hook",
+ "uuid",
+]
+
+[[package]]
+name = "scryned-test-support"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "scryne-client",
+ "scryne-protocol",
+ "scryne-transport",
+ "scryned",
+ "serde_json",
  "uuid",
 ]
 

@@ -1,6 +1,5 @@
-//! A daemon in a temporary runtime directory, and clients for it.
-
-#![allow(dead_code)]
+//! A daemon in a temporary runtime directory, and clients for it, shared by
+//! scryned's integration tests.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -283,5 +282,30 @@ impl Raw {
                 None => panic!("closed before reply {id}"),
             }
         }
+    }
+}
+
+/// `pid` is a process that has not exited.
+pub fn alive(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
+}
+
+/// A session's argv whose leader exits on the hang-up, leaving a child that
+/// ignores it and writes its PID to `pid_file`.
+pub fn outliving_child(pid_file: &Path) -> Vec<String> {
+    let child = format!("trap \"\" HUP; echo $$ > {}; while :; do sleep 0.1; done", pid_file.display());
+    vec!["sh".into(), "-c".into(), format!("sh -c '{child}' & wait")]
+}
+
+/// The PID [`outliving_child`]'s child writes, once it has.
+pub fn read_pid(pid_file: &Path) -> i32 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(pid) = std::fs::read_to_string(pid_file).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "the child never started");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }

@@ -63,11 +63,11 @@
 
    | Message | Kind | Content |
    | --- | --- | --- |
-   | `session.create` | request | `session_id` (UUID), argv, cwd, env, size, `watch` (spec 006 watch rules), `setup` (`agent`, `command`, `monitor`), `meta` → the session |
+   | `session.create` | request | `session_id` (UUID), argv, cwd, env, size (1×1 to 2,000×1,000 cells; otherwise `invalid`), `watch` (spec 006 watch rules), `setup` (`agent`, `command`, `monitor`), `meta` → the session |
    | `session.list` | request | → every session: ID, argv, cwd, PID, size, status, exit, `meta`, controller |
    | `session.attach` | request | `session_id`, `mode` (`control` or `view`) → a stream ID; the checkpoint follows on that stream (R5.4) |
    | `session.detach` | request | Stream ID |
-   | `session.resize` | request | Size; controller only |
+   | `session.resize` | request | Size, within `session.create`'s bounds; controller only |
    | `session.end` | request | Hang up the process group, then kill it after 3 s |
    | `session.status` | request | `mark-read`, `dismiss`, `clear` or `start-agent` (spec 006, spec 010 R4) |
    | `session.clear` | request | Clears the screen and scrollback as Clear Terminal does (spec 009 R5.4); every attached client gets a fresh checkpoint |

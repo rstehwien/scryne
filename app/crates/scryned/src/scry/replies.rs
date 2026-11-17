@@ -62,13 +62,19 @@ fn csi(bytes: &[u8], start: usize) -> (Option<usize>, bool) {
         b'n' => true,
         // Kitty keyboard flags.
         b'u' => first == Some(b'?'),
-        // Cursor position; `CSI 1 ; m R` is F3 with a modifier.
-        b'R' => !(numbers.len() == 2 && numbers[0] == b"1"),
+        // Cursor position; `CSI 1 ; m R`, with `m` 2 to 16, is F3 with a
+        // modifier (a report of row 1 at those columns goes on too).
+        b'R' => !(numbers.len() == 2 && numbers[0] == b"1" && is_modifier(numbers[1])),
         // Window reports; 4 and 6 are pixel sizes, the controller's.
         b't' => !matches!(numbers[0], b"4" | b"6"),
         _ => false,
     };
     (Some(at + 1), !answer)
+}
+
+/// A key modifier parameter: 2 to 16.
+fn is_modifier(number: &[u8]) -> bool {
+    std::str::from_utf8(number).ok().and_then(|text| text.parse::<u8>().ok()).is_some_and(|m| (2..=16).contains(&m))
 }
 
 /// An OSC string whose number starts at `start`: where it ends, and whether
@@ -106,6 +112,9 @@ mod tests {
             b"\x1b[0n",
             b"\x1b[?1u",
             b"\x1b[12;40R",
+            // On row 1, as on a fresh screen; F3 has a modifier of 2 to 16.
+            b"\x1b[1;1R",
+            b"\x1b[1;80R",
             b"\x1b[8;24;80t",
             b"\x1bP>|xterm(380)\x1b\\",
             b"\x1bP1$r0m\x1b\\",

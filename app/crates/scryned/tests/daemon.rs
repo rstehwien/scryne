@@ -1,8 +1,6 @@
 //! scryned serving sessions over its local socket (spec 011 R4–R6), driven
 //! through `scryne-client` and, for what a client never sends, by hand.
 
-mod support;
-
 use std::time::{Duration, Instant};
 
 use scryne_client::{Event, SendError};
@@ -11,8 +9,8 @@ use scryne_protocol::{
     WatchRule, envelope,
 };
 use scryne_transport::{Link, LinkError};
+use scryned_test_support::*;
 use serde_json::json;
-use support::*;
 use uuid::Uuid;
 
 fn attach(link: &mut Link, session_id: Uuid, mode: AttachMode) -> u32 {
@@ -399,6 +397,87 @@ fn meta_over_4_kib_is_refused() {
 }
 
 #[test]
+fn a_refusal_quotes_a_huge_client_name_briefly() {
+    let daemon = TestDaemon::start("huge-hello");
+    let mut raw = Raw::open(&daemon.socket);
+    raw.write(&scryne_protocol::PREAMBLE);
+    let hello = |length: usize| {
+        scryne_protocol::ToDaemon::Hello(scryne_protocol::Hello {
+            protocol: scryne_protocol::ProtocolVersion::new(0, scryne_protocol::PROTOCOL.minor + 1),
+            client: scryne_protocol::ClientInfo { name: "n".repeat(length), version: "0".into() },
+            client_id: Uuid::from_u128(98),
+            role: scryne_protocol::Role::Cli,
+            capabilities: Vec::new(),
+        })
+    };
+    // The longest name a `hello` carries: a refusal quoting it whole
+    // would not fit in a frame.
+    let empty = scryne_protocol::Encode::frame(&hello(0)).unwrap().len() - 9;
+    let longest = envelope::MAX_PAYLOAD - empty;
+    assert!(scryne_protocol::Encode::frame(&hello(longest + 1)).is_err());
+    raw.send(&hello(longest));
+    match raw.message() {
+        Some(scryne_protocol::ToClient::Refuse(refuse)) => {
+            assert!(refuse.message.len() < 1000, "{}", refuse.message.len());
+        }
+        other => panic!("a refusal was expected, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_create_whose_reply_is_too_large_leaves_no_session() {
+    use scryne_protocol::{Encode as _, ToDaemon};
+    let daemon = TestDaemon::start("create-too-large");
+    let mut link = daemon.link();
+    // The request just fits in a frame; the reply, which adds the PID and
+    // status, does not. `sh -c` ignores the arguments after its command.
+    let mut request = create_request(&["sh", "-c", "exec cat"]);
+    let payload = |request: &scryne_protocol::SessionCreate| {
+        ToDaemon::Request { id: 1_000_000, request: Request::SessionCreate(request.clone()) }.frame().unwrap().len() - 9
+    };
+    let target = envelope::MAX_PAYLOAD - 64;
+    while payload(&request) + 100_003 < target {
+        request.argv.push("x".repeat(100_000));
+    }
+    request.argv.push("x".repeat(target - payload(&request) - 3));
+    match link.request(Request::SessionCreate(request), WAIT) {
+        Err(LinkError::Error(error)) => assert_eq!(error.code, scryne_protocol::TOO_LARGE),
+        other => panic!("the create replied {other:?}"),
+    }
+    let deadline = Instant::now() + WAIT;
+    while daemon.daemon.session_count() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(daemon.daemon.session_count(), 0, "the session the client never heard of is ended");
+}
+
+#[test]
+fn a_size_without_cells_or_over_the_largest_is_invalid() {
+    let daemon = TestDaemon::start("size-limit");
+    let mut link = daemon.link();
+    let wide = Size { cols: Size::MAX.cols + 1, rows: 24 };
+    let tall = Size { cols: 80, rows: Size::MAX.rows + 1 };
+    for size in [wide, tall, Size { cols: 0, rows: 24 }] {
+        let mut request = create_request(&["cat"]);
+        request.size = size;
+        match link.request(Request::SessionCreate(request), WAIT) {
+            Err(LinkError::Error(error)) => assert_eq!(error.code, scryne_protocol::INVALID, "{size:?}"),
+            other => panic!("{size:?} replied {other:?}"),
+        }
+    }
+    assert_eq!(daemon.daemon.session_count(), 0);
+    let info = create(&mut link, &["cat"]);
+    attach(&mut link, info.session_id, AttachMode::Control);
+    for size in [wide, tall] {
+        match link.request(Request::SessionResize { session_id: info.session_id, size }, WAIT) {
+            Err(LinkError::Error(error)) => assert_eq!(error.code, scryne_protocol::INVALID, "{size:?}"),
+            other => panic!("{size:?} replied {other:?}"),
+        }
+    }
+    link.request(Request::SessionResize { session_id: info.session_id, size: Size::MAX }, WAIT).unwrap();
+}
+
+#[test]
 fn a_reply_too_large_for_a_frame_is_an_error_and_the_connection_stays() {
     let daemon = TestDaemon::start("too-large");
     let mut link = daemon.link();
@@ -420,27 +499,14 @@ fn end_kills_a_group_member_that_outlives_the_leader() {
     let daemon = TestDaemon::start("orphan");
     let mut link = daemon.link();
     let pid_file = daemon.dir.join("child.pid");
-    let child = format!("trap \"\" HUP; echo $$ > {}; while :; do sleep 0.1; done", pid_file.display());
-    let info = create(&mut link, &["sh", "-c", &format!("sh -c '{child}' & wait")]);
-    let deadline = Instant::now() + WAIT;
-    let pid = loop {
-        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
-            break pid;
-        }
-        assert!(Instant::now() < deadline, "the child never started");
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let argv = outliving_child(&pid_file);
+    let info = create(&mut link, &argv.iter().map(String::as_str).collect::<Vec<_>>());
+    let pid = read_pid(&pid_file);
     link.request(Request::SessionEnd { session_id: info.session_id }, WAIT).unwrap();
     changed(&mut link, info.session_id, |changed| changed.exit.is_some());
     assert!(alive(pid), "the child ignores the hang-up");
     std::thread::sleep(Duration::from_millis(3500));
     assert!(!alive(pid), "the child outlived session.end's kill");
-}
-
-/// `pid` is a process that has not exited.
-fn alive(pid: i32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .is_ok_and(|stat| stat.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
 }
 
 #[test]

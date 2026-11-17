@@ -9,12 +9,14 @@ use serde_json::{Map, Value};
 pub const ENVELOPE_VERSION: u16 = 1;
 /// `SCRYNE`, then the envelope version as a big-endian `u16`.
 pub const PREAMBLE: [u8; 8] = [b'S', b'C', b'R', b'Y', b'N', b'E', 0, 1];
-/// The type byte and the stream ID, which the length field counts.
+/// The type byte and the stream ID, which the length field counts; as the
+/// length field's type and as a buffer size, which a test keeps equal.
 const HEADER_LENGTH: u32 = 5;
 const HEADER: usize = 5;
 /// The largest payload a frame carries.
 pub const MAX_PAYLOAD: usize = 1 << 20;
-/// The largest value of the length field.
+/// The largest value of the length field: [`MAX_PAYLOAD`] and the header,
+/// which a test keeps equal.
 pub const MAX_LENGTH: u32 = (1 << 20) + HEADER_LENGTH;
 
 pub const TYPE_CONTROL: u8 = 0;
@@ -225,6 +227,12 @@ mod tests {
         out.extend_from_slice(&stream.to_be_bytes());
         out.extend_from_slice(payload);
         out
+    }
+
+    #[test]
+    fn the_limits_in_both_types_agree() {
+        assert_eq!(usize::try_from(HEADER_LENGTH), Ok(HEADER));
+        assert_eq!(usize::try_from(MAX_LENGTH), Ok(MAX_PAYLOAD + HEADER));
     }
 
     #[test]

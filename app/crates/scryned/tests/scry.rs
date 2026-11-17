@@ -1,15 +1,13 @@
 //! `scry` against daemon processes (spec 011 R8): over the local socket,
 //! which it starts when none answers, and over a command transport.
 
-mod support;
-
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use scryne_protocol::ProtocolVersion;
-use support::*;
+use scryned_test_support::*;
 
 const SCRY: &str = env!("CARGO_BIN_EXE_scry");
 const SCRYNED: &str = env!("CARGO_BIN_EXE_scryned");

@@ -17,8 +17,9 @@ use crate::version::{ProtocolVersion, Update};
 
 /// A JSON object the daemon stores and returns without reading it.
 pub type Meta = Map<String, Value>;
-/// The most bytes a session's `meta` takes as JSON, so that the sessions a
-/// listing carries fit in a frame.
+/// The most bytes a session's `meta` takes as JSON. It bounds `meta` only:
+/// argv, cwd and the number of sessions are not bounded, so a listing can
+/// still be too large for a frame, and its reply is then `too-large`.
 pub const MAX_META: usize = 4096;
 
 /// `meta` is within [`MAX_META`].
@@ -124,6 +125,23 @@ pub struct Refuse {
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+}
+
+impl Size {
+    /// The largest size a session takes (R4.2): its screen and scrollback
+    /// are allocated at this width.
+    pub const MAX: Size = Size { cols: 2000, rows: 1000 };
+
+    /// Has cells, and is within [`Size::MAX`].
+    pub fn is_valid(self) -> bool {
+        (1..=Self::MAX.cols).contains(&self.cols) && (1..=Self::MAX.rows).contains(&self.rows)
+    }
+
+    /// Within [`Size::MAX`], and at least one cell each way.
+    #[must_use]
+    pub fn clamped(self) -> Size {
+        Size { cols: self.cols.clamp(1, Self::MAX.cols), rows: self.rows.clamp(1, Self::MAX.rows) }
+    }
 }
 
 /// What a watch rule's match says the session needs (spec 006).
@@ -724,6 +742,19 @@ mod tests {
 
     fn map(value: Value) -> Map<String, Value> {
         object(value)
+    }
+
+    #[test]
+    fn a_size_is_valid_with_cells_up_to_the_largest_and_clamps_to_it() {
+        let max = Size::MAX;
+        assert!(Size { cols: 1, rows: 1 }.is_valid() && max.is_valid());
+        for size in
+            [Size { cols: 0, rows: 5 }, Size { cols: max.cols + 1, rows: 5 }, Size { cols: 5, rows: max.rows + 1 }]
+        {
+            assert!(!size.is_valid(), "{size:?}");
+            assert!(size.clamped().is_valid(), "{size:?}");
+        }
+        assert_eq!(Size { cols: u16::MAX, rows: 30 }.clamped(), Size { cols: max.cols, rows: 30 });
     }
 
     fn snapshot() -> StatusSnapshot {

@@ -12,15 +12,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use scryne_protocol::{
-    CHANGED, ClientInfo, DaemonEvent, DaemonInfo, Decoder, ErrorBody, Frame, INVALID, MAX_META, PREAMBLE, PROTOCOL,
-    ProtocolVersion, Received, Refuse, Reply, Request, RequestId, SessionCreate, SessionSummary, ToClient, ToDaemon,
-    UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef, agree_capabilities, meta_fits, negotiate,
+    CHANGED, ClientInfo, DaemonEvent, DaemonInfo, Decoder, Encode as _, ErrorBody, Frame, INVALID, MAX_META, PREAMBLE,
+    PROTOCOL, ProtocolVersion, Received, Refuse, Reply, Request, RequestId, SessionCreate, SessionSummary, TOO_LARGE,
+    ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef, agree_capabilities, meta_fits, negotiate,
 };
 use uuid::Uuid;
 
 use crate::conn::{Conn, Peer};
 use crate::log;
-use crate::session::{CreateError, Owner, Session, Started};
+use crate::pty;
+use crate::session::{CreateError, KILL_AFTER, Owner, Session, Started};
 
 /// The capabilities this daemon offers.
 const CAPABILITIES: [&str; 0] = [];
@@ -81,6 +82,9 @@ pub struct Daemon {
     open: Mutex<usize>,
     /// Connection writer threads still running.
     writing: AtomicUsize,
+    /// Process groups hung up less than [`KILL_AFTER`] ago, with when: an
+    /// exit kills them first, since their kill threads end with it.
+    hung_up: Mutex<Vec<(u32, Instant)>>,
     /// Signalled when connections or sessions come and go, or on stop.
     life: Condvar,
 }
@@ -150,6 +154,7 @@ impl Daemon {
             stopping: AtomicBool::new(false),
             open: Mutex::new(0),
             writing: AtomicUsize::new(0),
+            hung_up: Mutex::new(Vec::new()),
             life: Condvar::new(),
         }))
     }
@@ -211,10 +216,11 @@ impl Daemon {
             }
         }
         // The sessions were hung up; wait for them to go.
-        let deadline = Instant::now() + crate::session::KILL_AFTER + Duration::from_secs(2);
+        let deadline = Instant::now() + KILL_AFTER + Duration::from_secs(2);
         while self.session_count() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
+        self.kill_hung_up();
         // What is queued, such as the reply to `daemon.stop`, is written
         // before the process exits, unless a client stopped reading.
         for conn in lock(&self.conns).values() {
@@ -324,6 +330,12 @@ impl Daemon {
         Ok(started)
     }
 
+    /// Forgets a registered session whose process is being abandoned.
+    fn unregister(&self, id: Uuid) {
+        lock(&self.sessions).live.remove(&id);
+        self.life.notify_all();
+    }
+
     fn drop_conn(&self, conn: &Arc<Conn>) {
         lock(&self.conns).remove(&conn.id);
         conn.close();
@@ -360,9 +372,32 @@ impl Daemon {
         };
         self.life.notify_all();
         for session in &sessions {
-            session.end();
+            self.end(session);
         }
         Some(sessions)
+    }
+
+    /// Hangs up the session's group, which is killed after [`KILL_AFTER`]
+    /// (R4.2).
+    fn end(&self, session: &Arc<Session>) {
+        let now = Instant::now();
+        let mut hung_up = lock(&self.hung_up);
+        hung_up.retain(|(_, at)| now.duration_since(*at) < KILL_AFTER);
+        hung_up.push((session.pid, now));
+        drop(hung_up);
+        session.end();
+    }
+
+    /// Before an exit: kills each group hung up less than [`KILL_AFTER`]
+    /// ago that has a member left, once its time is up.
+    fn kill_hung_up(&self) {
+        let hung_up = std::mem::take(&mut *lock(&self.hung_up));
+        for (pgid, at) in hung_up {
+            if pty::signal_group(pgid, 0).is_ok() {
+                std::thread::sleep((at + KILL_AFTER).saturating_duration_since(Instant::now()));
+                let _ = pty::signal_group(pgid, libc::SIGKILL);
+            }
+        }
     }
 
     /// Wakes the accept loop, which exits when the daemon is stopping.
@@ -579,7 +614,11 @@ impl Handler {
                             code: "version".into(),
                             message: format!(
                                 "scryned {} speaks protocol {}; {} {} speaks {}",
-                                info.version, info.protocol, hello.client.name, hello.client.version, hello.protocol
+                                info.version,
+                                info.protocol,
+                                brief(&hello.client.name),
+                                brief(&hello.client.version),
+                                hello.protocol
                             ),
                             daemon: info,
                             workspace: WorkspaceRef {
@@ -595,7 +634,11 @@ impl Handler {
                                 refuse.sessions.len()
                             );
                             refuse.sessions.clear();
-                            conn.send(&ToClient::Refuse(refuse)).expect("a refusal without sessions fits in a frame");
+                            if conn.send(&ToClient::Refuse(refuse)).is_err() {
+                                log!("a refusal does not fit in a frame; closing the connection");
+                                self.refused = Some(conn);
+                                return Err(End::Closed);
+                            }
                         }
                         self.refused = Some(conn);
                         Ok(())
@@ -627,6 +670,14 @@ impl Handler {
             Request::SessionCreate(create) => match self.create(create) {
                 Ok(started) => {
                     let info = started.session.info();
+                    let answer = ToClient::Reply { id, result: Ok(Reply::Session(Box::new(info.clone())).to_result()) };
+                    if answer.frame().is_err() {
+                        // The client would never hear of it.
+                        daemon.unregister(info.session_id);
+                        started.abandon();
+                        reply(Err(ErrorBody::new(TOO_LARGE, "the session's description does not fit in a frame")));
+                        return;
+                    }
                     log!("session {} started: pid {}", info.session_id, info.pid);
                     // The reply goes before `session.created`, which every
                     // connection gets, and both before any output or exit.
@@ -663,14 +714,14 @@ impl Handler {
                 if !session.controlled_by(conn) {
                     return Err(ErrorBody::new("not-controller", "only the controller resizes"));
                 }
-                if size.cols == 0 || size.rows == 0 {
-                    return Err(ErrorBody::new(INVALID, "the size has no cells"));
+                if !size.is_valid() {
+                    return Err(ErrorBody::new(INVALID, crate::session::invalid_size(size)));
                 }
                 session.resize(size).map_err(|error| ErrorBody::new("resize", error.to_string()))?;
                 Ok(Reply::Done)
             })),
             Request::SessionEnd { session_id } => reply(session(session_id).map(|session| {
-                session.end();
+                daemon.end(&session);
                 Reply::Done
             })),
             Request::SessionStatus { session_id, action } => reply(session(session_id).map(|session| {
@@ -700,17 +751,29 @@ impl Handler {
     /// Starts a session's process and registers it; its threads start once
     /// the client knows of it.
     fn create(&self, create: SessionCreate) -> Result<Started, ErrorBody> {
-        let daemon = &self.daemon;
+        let host = self.daemon.workspace.host.clone();
+        self.daemon.create_with(create, |create| Session::create(create, &host))
+    }
+}
+
+impl Daemon {
+    /// Checks a create, reserves its ID, starts its process with `spawn`
+    /// holding no lock, then registers it.
+    fn create_with(
+        &self,
+        create: SessionCreate,
+        spawn: impl FnOnce(SessionCreate) -> Result<Started, CreateError>,
+    ) -> Result<Started, ErrorBody> {
         if create.argv.is_empty() {
             return Err(ErrorBody::new(INVALID, "argv is empty"));
         }
         check_meta(&create.meta)?;
-        let reservation = daemon.reserve(create.session_id)?;
-        let started = Session::create(create, &daemon.workspace.host).map_err(|error| match error {
+        let reservation = self.reserve(create.session_id)?;
+        let started = spawn(create).map_err(|error| match error {
             CreateError::Invalid(message) => ErrorBody::new(INVALID, message),
             CreateError::Spawn(error) => ErrorBody::new("spawn", error.to_string()),
         })?;
-        daemon.register(reservation, started)
+        self.register(reservation, started)
     }
 }
 
@@ -837,10 +900,22 @@ mod tests {
     fn a_create_holds_no_lock_while_its_process_starts() {
         let (daemon, _dir) = daemon("reserve");
         let id = Uuid::from_u128(1);
-        let reservation = daemon.reserve(id).unwrap();
-        assert!(daemon.sessions.try_lock().is_ok(), "other requests go on meanwhile");
-        assert_eq!(daemon.reserve(id).err().map(|error| error.code), Some("exists".to_string()));
-        drop(reservation);
+        // While the process starts: whether the sessions lock is free, and
+        // if so whether the ID is reserved.
+        let mut reserved = None;
+        let started = daemon
+            .create_with(cat(id), |create| {
+                reserved = daemon.sessions.try_lock().ok().map(|sessions| sessions.starting.contains(&id));
+                Session::create(create, "host")
+            })
+            .unwrap();
+        assert_eq!(reserved, Some(true), "other requests go on while the process starts, its ID reserved");
+        assert_eq!(daemon.session_count(), 1);
+        daemon.end_all(None);
+        drop(started);
+
+        let (daemon, _dir) = self::daemon("abandoned");
+        drop(daemon.reserve(id).unwrap());
         assert!(daemon.reserve(id).is_ok(), "an abandoned reservation frees its ID");
     }
 

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::{sync::FairMutex, term::Config, vte::ansi::Processor};
-use scryne_client::{Client, ConnId, Event, Identity, SendError};
+use scryne_client::{Client, ConnId, DISCONNECTED, Event, Identity, SendError};
 use scryne_protocol::{
     AttachMode, CHANGED, ClientInfo, DaemonEvent, Level, PROTOCOL, Refuse, Reply, Request, RequestId, Role,
     SessionChanged, SessionCreate, SessionInfo, SessionSummary, Size, StatusAction, Welcome,
@@ -40,8 +40,6 @@ const PROBE_WAIT: Duration = Duration::from_secs(2);
 /// The longest the driver sleeps without checking whether the app is gone.
 const MAX_WAIT: Duration = Duration::from_millis(250);
 const READ_CHUNK: usize = 64 * 1024;
-/// The code `scryne-client` fails a request with when its connection is lost.
-const DISCONNECTED: &str = "disconnected";
 
 /// What the daemon says about one of the sessions attached here, delivered
 /// to that session's channel.
@@ -55,8 +53,6 @@ pub enum Notice {
     },
     /// The connection is lost; it reattaches once reconnected.
     Disconnected,
-    /// A newer `control` attach took the session.
-    ControlLost,
     /// The session could not start, or the daemon no longer has it.
     Ended(String),
 }
@@ -215,6 +211,11 @@ struct Core {
     screens: HashMap<Uuid, Arc<Screen>>,
     /// Requests whose failure ends a session.
     pending: HashMap<RequestId, Uuid>,
+    /// `session.end` requests awaiting their reply.
+    ends: HashMap<RequestId, Uuid>,
+    /// Sessions whose end was lost with the connection, ended again once
+    /// it is back.
+    ending: Vec<Uuid>,
     /// The sessions the daemon held when the UI connected at launch.
     held: HashMap<Uuid, SessionInfo>,
     state: LinkState,
@@ -268,6 +269,12 @@ impl Core {
         let id = self.client.request(self.conn, request)?;
         self.flush();
         Ok(id)
+    }
+
+    fn end(&mut self, session_id: Uuid) -> Result<(), SendError> {
+        let id = self.request(Request::SessionEnd { session_id })?;
+        self.ends.insert(id, session_id);
+        Ok(())
     }
 }
 
@@ -331,6 +338,8 @@ impl Daemon {
             transport: None,
             screens: HashMap::new(),
             pending: HashMap::new(),
+            ends: HashMap::new(),
+            ending: Vec::new(),
             held: HashMap::new(),
             state: LinkState::Disconnected("connecting".into()),
         };
@@ -395,24 +404,26 @@ impl Daemon {
 
     /// Terminal input. Before the first checkpoint it waits for it; it is
     /// never kept across a lost connection (R5.6).
+    /// While input is held, later input joins it, so that none overtakes it.
     pub fn input(&self, session_id: Uuid, bytes: &[u8]) -> Result<(), SendError> {
         let mut core = self.core();
         let conn = core.conn;
+        if core.client.welcome(conn).is_none() {
+            return Err(SendError::NotConnected);
+        }
+        let screen = core.screens.get(&session_id).cloned();
+        if let Some(screen) = &screen
+            && let Some(pending) = lock(&screen.pending).as_mut()
+        {
+            pending.extend_from_slice(bytes);
+            return Ok(());
+        }
         match core.client.input(conn, session_id, bytes) {
             Ok(()) => {
                 core.flush();
                 Ok(())
             }
-            Err(SendError::NotAttached | SendError::NotController) => {
-                let screen = core.screens.get(&session_id).ok_or(SendError::NotAttached)?;
-                match lock(&screen.pending).as_mut() {
-                    Some(pending) => {
-                        pending.extend_from_slice(bytes);
-                        Ok(())
-                    }
-                    None => Err(SendError::NotController),
-                }
-            }
+            Err(SendError::NotAttached) if screen.is_some() => Err(SendError::NotController),
             Err(error) => Err(error),
         }
     }
@@ -432,6 +443,12 @@ impl Daemon {
         core.request(Request::SessionDetach { stream })?;
         *lock(&screen.pending) = Some(input.to_vec());
         self.attach_locked(&mut core, session_id, screen)
+    }
+
+    /// Ends the session: hang up, then kill (R4.2). An end lost with the
+    /// connection is sent again once it is back.
+    pub fn end(&self, session_id: Uuid) -> Result<(), SendError> {
+        self.core().end(session_id)
     }
 
     /// A request about a session whose reply needs no handling.
@@ -471,20 +488,16 @@ impl Daemon {
             .map(|entries| entries.filter_map(|entry| Some(entry.ok()?.path())).collect())
             .unwrap_or_default();
         sockets.sort();
-        let identity = identity();
+        let client = identity().client;
         let mut refusals = Vec::new();
         for socket in sockets {
             let level = socket.file_name().and_then(|name| Level::from_socket_name(&name.to_string_lossy()));
             if !level.is_some_and(|level| level != PROTOCOL.level()) {
                 continue;
             }
-            if let Ok(Handshake::Refused(_, refuse)) = Link::handshake_local(&socket, identity.clone(), PROBE_WAIT) {
-                let message = scryne_client::refusal_message(
-                    &identity.client,
-                    PROTOCOL,
-                    &refuse,
-                    &scryned_path().display().to_string(),
-                );
+            if let Ok(Handshake::Refused(_, refuse)) = handshake(&socket) {
+                let message =
+                    scryne_client::refusal_message(&client, PROTOCOL, &refuse, &scryned_path().display().to_string());
                 refusals.push(Refusal { socket, refuse: *refuse, message });
             }
         }
@@ -495,7 +508,7 @@ impl Daemon {
 /// Sends `daemon.retire` to the daemon of another level on `socket`.
 /// Returns how many sessions it keeps running.
 pub fn retire(socket: &Path) -> Result<u32, String> {
-    match Link::handshake_local(socket, identity(), PROBE_WAIT).map_err(|err| err.to_string())? {
+    match handshake(socket)? {
         Handshake::Refused(mut link, _) => match link.request(Request::DaemonRetire {}, PROBE_WAIT) {
             Ok(Reply::Retired { sessions }) => Ok(sessions),
             Ok(_) => Err("daemon.retire gave another reply".into()),
@@ -522,10 +535,16 @@ pub struct StopPlan {
     pub sessions: Vec<SessionSummary>,
 }
 
-/// A fresh connection to the daemon on `socket`, welcomed or refused (both
-/// take `daemon.stop`), and the daemon's host.
-fn handshake(socket: &Path) -> Result<(Link, String), String> {
-    match Link::handshake_local(socket, identity(), PROBE_WAIT).map_err(|err| err.to_string())? {
+/// A fresh connection to the daemon on `socket`, as this UI, for one
+/// request: welcomed, or refused by a daemon of another level.
+fn handshake(socket: &Path) -> Result<Handshake, String> {
+    Link::handshake_local(socket, identity(), PROBE_WAIT).map_err(|err| err.to_string())
+}
+
+/// [`handshake`] for `daemon.stop`, which a daemon takes either way, and
+/// the daemon's host.
+fn stop_link(socket: &Path) -> Result<(Link, String), String> {
+    match handshake(socket)? {
         Handshake::Welcomed(link) => {
             let host = link.welcome().workspace.host.clone();
             Ok((link, host))
@@ -536,7 +555,7 @@ fn handshake(socket: &Path) -> Result<(Link, String), String> {
 
 /// Asks the daemon on `socket` which sessions stopping it ends.
 pub fn stop_plan(socket: &Path) -> Result<StopPlan, String> {
-    let (mut link, host) = handshake(socket)?;
+    let (mut link, host) = stop_link(socket)?;
     match link.request(Request::DaemonStop { confirm: false, sessions: None }, PROBE_WAIT) {
         Ok(Reply::Stopping(sessions)) => Ok(StopPlan { socket: socket.to_path_buf(), host, sessions }),
         Ok(_) => Err("daemon.stop gave another reply".into()),
@@ -547,7 +566,7 @@ pub fn stop_plan(socket: &Path) -> Result<StopPlan, String> {
 /// Stops the daemon `plan` names, ending the sessions it lists. A daemon
 /// that has started another session since stops nothing.
 pub fn stop(plan: &StopPlan) -> Result<(), String> {
-    let (mut link, _) = handshake(&plan.socket)?;
+    let (mut link, _) = stop_link(&plan.socket)?;
     let listed = plan.sessions.iter().map(|session| session.session_id).collect();
     match link.request(Request::DaemonStop { confirm: true, sessions: Some(listed) }, PROBE_WAIT) {
         Ok(_) => Ok(()),
@@ -707,18 +726,21 @@ impl Inner {
                 }
                 DaemonEvent::SessionCheckpoint(_) => {}
             },
-            Event::ControlLost { session_id, .. } => {
-                if let Some(screen) = self.screen(session_id) {
-                    screen.notify(Notice::ControlLost);
-                }
-            }
             Event::Detached { session_id, error, .. } => {
                 if let Some(screen) = self.screen(session_id) {
                     screen.notify(Notice::Ended(format!("scryned no longer has this session ({})", error.message)));
                 }
             }
             Event::Reply { id, result, .. } => {
-                let Some(session_id) = self.core().pending.remove(&id) else { return };
+                let mut core = self.core();
+                if let Some(session_id) = core.ends.remove(&id) {
+                    if result.is_err_and(|error| error.code == DISCONNECTED) {
+                        core.ending.push(session_id);
+                    }
+                    return;
+                }
+                let Some(session_id) = core.pending.remove(&id) else { return };
+                drop(core);
                 let Some(screen) = self.screen(session_id) else { return };
                 match result {
                     Ok(Reply::Session(info)) => screen.notify(Notice::Info(info)),
@@ -728,7 +750,14 @@ impl Inner {
                 }
             }
             Event::Connected { welcome, .. } => {
-                self.core().state = LinkState::Connected(Box::new(welcome));
+                let mut core = self.core();
+                core.state = LinkState::Connected(Box::new(welcome));
+                for session_id in std::mem::take(&mut core.ending) {
+                    if core.end(session_id).is_err() {
+                        core.ending.push(session_id);
+                    }
+                }
+                drop(core);
                 self.state_changed();
             }
             Event::Disconnected { reason, .. } => {
@@ -768,7 +797,9 @@ impl Inner {
                 self.core().state = LinkState::Disconnected(refuse.message);
                 self.state_changed();
             }
-            Event::Duplicate { .. } => {}
+            // Typing takes control back (`take_control`); one connection
+            // never meets a duplicate.
+            Event::ControlLost { .. } | Event::Duplicate { .. } => {}
         }
     }
 
@@ -1242,6 +1273,62 @@ mod tests {
         assert!(notice(&rx, |notice| matches!(notice, Notice::Attached { .. })));
         daemon.input(session_id, b"after").unwrap();
         assert_eq!(peer.input(), b"after", "nothing held from before the loss is sent");
+    }
+
+    #[test]
+    fn input_typed_while_held_input_waits_for_the_checkpoint_follows_it() {
+        let fake = Fake::new("order");
+        let session_id = Uuid::new_v4();
+        let (daemon, mut peer) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| fake.launch(vec![info(session_id)]));
+            let daemon = connect(fake.socket());
+            (daemon, peer.join().unwrap())
+        });
+        let (screen, _rx) = screen();
+        daemon.attach(session_id, screen).unwrap();
+        let (id, attach) = peer.request();
+        assert!(matches!(attach, Request::SessionAttach { .. }));
+        daemon.input(session_id, b"ab").unwrap();
+        // The reply and half the checkpoint: the client takes input again
+        // before the screen has been rebuilt.
+        let mut bytes = reply(id, &Reply::Attached { stream: STREAM });
+        let checkpoint =
+            Checkpoint { session_id, stream: STREAM, offset: 0, length: 4, size: Size { cols: 80, rows: 24 } };
+        bytes.extend(ToClient::Event(DaemonEvent::SessionCheckpoint(checkpoint)).frame().unwrap());
+        bytes.extend(scryne_protocol::envelope::encode_data(STREAM, b"XY").unwrap());
+        peer.write(&bytes);
+        assert!(until(|| daemon.is_controller(session_id)));
+        daemon.input(session_id, b"c").unwrap();
+        peer.write(&scryne_protocol::envelope::encode_data(STREAM, b"ZW").unwrap());
+        let mut got = Vec::new();
+        while got.len() < 3 {
+            got.extend(peer.input());
+        }
+        assert_eq!(got, b"abc");
+    }
+
+    #[test]
+    fn an_end_lost_with_the_connection_is_sent_again_once_reconnected() {
+        let fake = Fake::new("end-lost");
+        let session_id = Uuid::new_v4();
+        let (daemon, peer, rx) = attached(&fake, session_id);
+        daemon.end(session_id).unwrap();
+        // Lost before the daemon read it.
+        peer.close();
+        assert!(notice(&rx, |notice| matches!(notice, Notice::Disconnected)));
+        let mut peer = fake.accept();
+        assert!(until(|| matches!(daemon.state(), LinkState::Connected(_))));
+        daemon.send(Request::Ping {}).unwrap();
+        let mut ended = false;
+        loop {
+            match peer.request() {
+                (id, Request::SessionList {}) => peer.write(&reply(id, &Reply::Sessions(vec![info(session_id)]))),
+                (_, Request::SessionEnd { session_id: got }) => ended = got == session_id,
+                (_, Request::Ping {}) => break,
+                _ => {}
+            }
+        }
+        assert!(ended, "the end reaches the daemon after the reconnect");
     }
 
     /// The fake daemon, launched and with `session_id` attached; the

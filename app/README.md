@@ -383,7 +383,7 @@ cargo run --features trial --bin trial
 The trial runs the real views headlessly: GPUI's test platform with a real text
 system and wgpu's headless renderer, so no window appears and the screenshots
 show real fonts and GPU output. It generates `trial-output/fixture`, runs its
-checks (182 after spec 009) twice, and writes the following to `trial-output/`:
+checks (219 after spec 011) twice, and writes the following to `trial-output/`:
 
 - `results.json`, plus `results-run1.json` and `results-run2.json`;
 - a screenshot per visual check.

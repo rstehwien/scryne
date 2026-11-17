@@ -499,12 +499,13 @@ impl TerminalSession {
     /// Resize the screen and the session. Ignores degenerate sizes (hidden
     /// or collapsing panels) and unchanged grids, so layout churn never
     /// makes the shell redraw. Only the controller resizes the session;
-    /// the size is kept for when this UI is. Returns whether the wanted
-    /// size changed.
+    /// the size is kept for when this UI is. A size over [`Size::MAX`]
+    /// is cut to it. Returns whether the wanted size changed.
     pub fn resize(&mut self, cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> bool {
         if cols < MIN_COLS || rows < MIN_ROWS {
             return false;
         }
+        let Size { cols, rows } = Size { cols, rows }.clamped();
         if self.size.num_cols == cols && self.size.num_lines == rows {
             return false;
         }
@@ -573,12 +574,13 @@ impl TerminalSession {
 
     /// End the session: the daemon hangs up its process group, then kills
     /// it after 3 s. Output stays readable. Fails, and may be tried again,
-    /// when the request cannot reach the daemon, so the session still runs.
+    /// when the request cannot reach the daemon, so the session still runs;
+    /// an end lost with the connection is sent again once it is back.
     pub fn shutdown(&mut self) -> Result<(), SendError> {
         if self.shut_down || self.attach == Attach::Ended || self.exit.is_some() {
             return Ok(());
         }
-        self.daemon.send(Request::SessionEnd { session_id: self.spec.session_id })?;
+        self.daemon.end(self.spec.session_id)?;
         self.shut_down = true;
         Ok(())
     }
@@ -661,7 +663,6 @@ impl TerminalSession {
                     self.attach = Attach::Disconnected;
                 }
             }
-            Notice::ControlLost => {}
             Notice::Ended(reason) => {
                 self.attach = Attach::Ended;
                 if self.exit.is_none() {

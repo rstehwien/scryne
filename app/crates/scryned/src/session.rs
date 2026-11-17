@@ -116,8 +116,8 @@ struct Attach {
 impl Session {
     /// Starts the session's process; [`Session::run`] starts its threads.
     pub fn create(request: SessionCreate, host: &str) -> Result<Started, CreateError> {
-        if request.size.cols == 0 || request.size.rows == 0 {
-            return Err(CreateError::Invalid("the size has no cells".into()));
+        if !request.size.is_valid() {
+            return Err(CreateError::Invalid(invalid_size(request.size)));
         }
         let rules: Vec<watch::WatchRule> = request.watch.iter().map(rule).collect();
         let watcher = if rules.is_empty() {
@@ -610,6 +610,12 @@ fn file_url(host: &str, dir: &Path) -> Vec<u8> {
         }
     }
     url
+}
+
+/// Why `size` is not a session's size.
+pub fn invalid_size(size: Size) -> String {
+    let max = Size::MAX;
+    format!("size {}x{} is outside 1x1 to {}x{}", size.cols, size.rows, max.cols, max.rows)
 }
 
 #[cfg(test)]

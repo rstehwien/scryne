@@ -252,7 +252,7 @@ fn public_minors_agree_on_the_lower() {
     welcome.protocol = ProtocolVersion::new(1, 2);
     send(&mut client, conn, &ToClient::Welcome(welcome), Duration::ZERO);
     assert!(matches!(events(&mut client)[..], [Event::Connected { .. }]));
-    assert_eq!(client.agreed(conn), Some(ProtocolVersion::new(1, 2)));
+    assert_eq!(client.welcome(conn).map(|welcome| welcome.protocol), Some(ProtocolVersion::new(1, 2)));
 }
 
 fn refused(update: Update) -> (Client, ConnId, Daemon) {
@@ -346,18 +346,18 @@ fn the_stream_is_known_once_the_daemon_names_it() {
 }
 
 #[test]
-fn the_screen_is_rebuilding_until_the_checkpoint_has_all_arrived() {
+fn a_checkpoint_split_across_frames_reaches_the_screen_in_order_after_its_length() {
     let (mut client, conn, mut daemon) = connected();
     let id = client.request(conn, Request::SessionAttach { session_id: SESSION, mode: AttachMode::View }).unwrap();
     daemon.read(&mut client, conn);
     reply(&mut client, conn, id, &Reply::Attached { stream: 5 }, secs(1));
-    assert!(!client.is_rebuilding(conn, SESSION));
     send(&mut client, conn, &checkpoint(5, 100, 6), secs(1));
-    assert!(client.is_rebuilding(conn, SESSION));
     send_raw(&mut client, conn, 5, b"SCR", secs(1));
-    assert!(client.is_rebuilding(conn, SESSION), "half of it");
     send_raw(&mut client, conn, 5, b"EEN", secs(1));
-    assert!(!client.is_rebuilding(conn, SESSION));
+    send_output(&mut client, conn, 5, 100, b"!", secs(1));
+    let got = events(&mut client);
+    assert!(matches!(got[..], [Event::Reply { .. }, Event::Checkpoint { length: 6, offset: 100, .. }, ..]), "{got:?}");
+    assert_eq!(screen_bytes(&got), b"SCREEN!");
 }
 
 #[test]
@@ -680,6 +680,31 @@ fn a_reconnect_takes_control_back_only_when_no_other_client_holds_it() {
     assert_eq!(mode, AttachMode::View);
     assert_eq!(got, [Event::ControlLost { conn, session_id: SESSION }]);
     assert!(!client.is_controller(conn, SESSION));
+}
+
+#[test]
+fn an_attach_made_while_the_reconnect_lists_is_not_sent_again() {
+    const NEW: Uuid = Uuid::from_u128(0x52);
+    let (mut client, conn, mut daemon) = connected();
+    attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
+    let mut daemon = reconnect_to(&mut client, conn, WORKSPACE);
+    events(&mut client);
+    let sent = daemon.requests(&mut client, conn);
+    let [(list, Request::SessionList {})] = sent[..] else { panic!("{sent:?}") };
+    // A session created after the daemon took the listing, attached
+    // before its reply arrives.
+    let new = client.request(conn, Request::SessionAttach { session_id: NEW, mode: AttachMode::Control }).unwrap();
+    reply(&mut client, conn, list, &Reply::Sessions(vec![listed(None)]), secs(3));
+    let sent = daemon.requests(&mut client, conn);
+    assert!(
+        matches!(
+            sent[..],
+            [(n, Request::SessionAttach { session_id: NEW, mode: AttachMode::Control }),
+             (_, Request::SessionAttach { session_id: SESSION, mode: AttachMode::Control })] if n == new
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(events(&mut client), [], "nothing lost control");
 }
 
 #[test]

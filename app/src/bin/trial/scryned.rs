@@ -288,7 +288,9 @@ fn other_level(t: &mut Trial) -> anyhow::Result<()> {
 
     t.with_ws(|ws, window, cx| ws.retire_refused(socket.clone(), window, cx));
     let retired = t.wait_until(WAIT, |t| t.read(|ws, _| ws.refusals().is_empty()));
-    t.with_ws(|ws, window, cx| ws.probe_refusals(window, cx));
+    // A retired daemon still refuses until its last session ends; a later
+    // window does not probe again.
+    t.with_ws(|ws, window, cx| ws.probe_scryned_once(window, cx));
     t.settle(1000);
     let offered_again = t.read(|ws, _| !ws.refusals().is_empty()) || t.app(|window, cx| window.has_active_dialog(cx));
     t.check(
