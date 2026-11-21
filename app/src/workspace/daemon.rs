@@ -29,8 +29,9 @@ use crate::sessions::{
 };
 
 /// What the app has shown of scryned this launch: the probe of other
-/// levels and the logout warning run once, for the first window, so a
-/// daemon retired from here is not offered again.
+/// levels and the logout warning run once, for the first window. Nothing
+/// probes again, so a daemon retired from here, which refuses until its
+/// last session ends, is not offered again.
 #[derive(Default)]
 struct Launch {
     probed: bool,

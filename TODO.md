@@ -15,7 +15,7 @@ explains the priorities below. Reorganized and research checked 2026-11-08.
 Current cycle: [011-scryned](specs/011-scryned-spec.md), the workspace daemon,
 its protocol, `scry`, and the UI running every session on the local daemon.
 Phases 01–05 of its [plan](specs/011-scryned-plan.md) are built on Ubuntu; the
-[final review](specs/011-scryned-final-review.md) fixes are Phases 06 and 07,
+[final review](specs/011-scryned-final-review.md) fixes are Phases 06–09,
 then the owner checks. Spec 009's and 010's macOS and owner checks are still
 pending. The ordered next steps are under
 [Toward daily use of scryned](#toward-daily-use-of-scryned). Daily use still
@@ -428,8 +428,10 @@ scheduled:
   test pass, not code. GPUI may fall back to software rendering.
 - [ ] **Spec 011 debt.** T3 (unknown enum values and `Request::minor` before
   protocol 1.0), T4 (launch blocks the UI thread), T5 (SIGTERM handling,
-  thread exhaustion), T7 (file sizes). See the
-  [final review](specs/011-scryned-final-review.md).
+  thread exhaustion), T7 (file sizes). T10 (unbounded input channel) and
+  T15 (a handler panic leaks the connection count) are proposed for the next
+  daemon cycle, and T11–T14 for remote sessions in the UI; the developer
+  chooses. See the [final review](specs/011-scryned-final-review.md).
 
 ### Remote workspace design
 

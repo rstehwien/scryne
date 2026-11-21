@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use scryne_protocol::{
     CHANGED, ClientInfo, DaemonEvent, DaemonInfo, Decoder, Encode as _, ErrorBody, Frame, INVALID, MAX_META, PREAMBLE,
-    PROTOCOL, ProtocolVersion, Received, Refuse, Reply, Request, RequestId, SessionCreate, SessionSummary, TOO_LARGE,
-    ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef, agree_capabilities, meta_fits, negotiate,
+    PROTOCOL, ProtocolVersion, Received, Refuse, Reply, Request, RequestId, SessionCreate, SessionInfo, SessionSummary,
+    TOO_LARGE, ToClient, ToDaemon, UNSUPPORTED, Welcome, WorkspaceInfo, WorkspaceRef, agree_capabilities, meta_fits,
+    negotiate,
 };
 use uuid::Uuid;
 
@@ -330,12 +331,6 @@ impl Daemon {
         Ok(started)
     }
 
-    /// Forgets a registered session whose process is being abandoned.
-    fn unregister(&self, id: Uuid) {
-        lock(&self.sessions).live.remove(&id);
-        self.life.notify_all();
-    }
-
     fn drop_conn(&self, conn: &Arc<Conn>) {
         lock(&self.conns).remove(&conn.id);
         conn.close();
@@ -389,11 +384,12 @@ impl Daemon {
     }
 
     /// Before an exit: kills each group hung up less than [`KILL_AFTER`]
-    /// ago that has a member left, once its time is up.
+    /// ago that has a member left, once its time is up. An older entry's
+    /// own kill has run, and its ID may since name another group.
     fn kill_hung_up(&self) {
         let hung_up = std::mem::take(&mut *lock(&self.hung_up));
         for (pgid, at) in hung_up {
-            if pty::signal_group(pgid, 0).is_ok() {
+            if at.elapsed() < KILL_AFTER && pty::signal_group(pgid, 0).is_ok() {
                 std::thread::sleep((at + KILL_AFTER).saturating_duration_since(Instant::now()));
                 let _ = pty::signal_group(pgid, libc::SIGKILL);
             }
@@ -591,7 +587,10 @@ impl Handler {
     fn message(&mut self, message: ToDaemon, conn: Option<Arc<Conn>>) -> Result<(), End> {
         match (message, conn) {
             (ToDaemon::Hello(hello), None) => {
-                let peer = Peer { client_id: hello.client_id, client: hello.client.clone() };
+                // Every listing and change of a session it controls names
+                // the client, so the name and version are kept briefly.
+                let client = ClientInfo { name: brief(&hello.client.name), version: brief(&hello.client.version) };
+                let peer = Peer { client_id: hello.client_id, client };
                 match negotiate(hello.protocol, self.daemon.config.protocol) {
                     Ok(protocol) => {
                         let conn = self.writer(Some(peer));
@@ -667,17 +666,9 @@ impl Handler {
             daemon.session(session_id).ok_or_else(|| ErrorBody::new("not-found", format!("no session {session_id}")))
         };
         match request {
-            Request::SessionCreate(create) => match self.create(create) {
+            Request::SessionCreate(create) => match self.create(id, create) {
                 Ok(started) => {
                     let info = started.session.info();
-                    let answer = ToClient::Reply { id, result: Ok(Reply::Session(Box::new(info.clone())).to_result()) };
-                    if answer.frame().is_err() {
-                        // The client would never hear of it.
-                        daemon.unregister(info.session_id);
-                        started.abandon();
-                        reply(Err(ErrorBody::new(TOO_LARGE, "the session's description does not fit in a frame")));
-                        return;
-                    }
                     log!("session {} started: pid {}", info.session_id, info.pid);
                     // The reply goes before `session.created`, which every
                     // connection gets, and both before any output or exit.
@@ -748,21 +739,30 @@ impl Handler {
         }
     }
 
-    /// Starts a session's process and registers it; its threads start once
-    /// the client knows of it.
-    fn create(&self, create: SessionCreate) -> Result<Started, ErrorBody> {
+    /// Starts a session's process and registers it, unless the reply to
+    /// request `id` would not fit in a frame; its threads start once the
+    /// client knows of it.
+    fn create(&self, id: RequestId, create: SessionCreate) -> Result<Started, ErrorBody> {
         let host = self.daemon.workspace.host.clone();
-        self.daemon.create_with(create, |create| Session::create(create, &host))
+        self.daemon.create_with(
+            create,
+            |create| Session::create(create, &host),
+            |info| {
+                ToClient::Reply { id, result: Ok(Reply::Session(Box::new(info.clone())).to_result()) }.frame().is_ok()
+            },
+        )
     }
 }
 
 impl Daemon {
     /// Checks a create, reserves its ID, starts its process with `spawn`
-    /// holding no lock, then registers it.
+    /// holding no lock, then registers it if the client can be told of it:
+    /// `fits` says whether its description fits in the reply.
     fn create_with(
         &self,
         create: SessionCreate,
         spawn: impl FnOnce(SessionCreate) -> Result<Started, CreateError>,
+        fits: impl FnOnce(&SessionInfo) -> bool,
     ) -> Result<Started, ErrorBody> {
         if create.argv.is_empty() {
             return Err(ErrorBody::new(INVALID, "argv is empty"));
@@ -773,6 +773,11 @@ impl Daemon {
             CreateError::Invalid(message) => ErrorBody::new(INVALID, message),
             CreateError::Spawn(error) => ErrorBody::new("spawn", error.to_string()),
         })?;
+        if !fits(&started.session.info()) {
+            // Dropping the reservation frees the ID.
+            started.abandon();
+            return Err(ErrorBody::new(TOO_LARGE, "the session's description does not fit in a frame"));
+        }
         self.register(reservation, started)
     }
 }
@@ -904,10 +909,14 @@ mod tests {
         // if so whether the ID is reserved.
         let mut reserved = None;
         let started = daemon
-            .create_with(cat(id), |create| {
-                reserved = daemon.sessions.try_lock().ok().map(|sessions| sessions.starting.contains(&id));
-                Session::create(create, "host")
-            })
+            .create_with(
+                cat(id),
+                |create| {
+                    reserved = daemon.sessions.try_lock().ok().map(|sessions| sessions.starting.contains(&id));
+                    Session::create(create, "host")
+                },
+                |_| true,
+            )
             .unwrap();
         assert_eq!(reserved, Some(true), "other requests go on while the process starts, its ID reserved");
         assert_eq!(daemon.session_count(), 1);
@@ -917,6 +926,48 @@ mod tests {
         let (daemon, _dir) = self::daemon("abandoned");
         drop(daemon.reserve(id).unwrap());
         assert!(daemon.reserve(id).is_ok(), "an abandoned reservation frees its ID");
+    }
+
+    #[test]
+    fn a_create_whose_reply_does_not_fit_is_never_registered() {
+        let (daemon, _dir) = daemon("unfit");
+        let id = Uuid::from_u128(3);
+        let mut registered = None;
+        let refused = daemon
+            .create_with(
+                cat(id),
+                |create| Session::create(create, "host"),
+                |_| {
+                    registered = Some(daemon.session(id).is_some());
+                    false
+                },
+            )
+            .err()
+            .map(|error| error.code);
+        assert_eq!(registered, Some(false), "no other request finds a session the client never hears of");
+        assert_eq!(refused.as_deref(), Some(TOO_LARGE));
+        assert_eq!(daemon.session_count(), 0);
+        assert!(daemon.reserve(id).is_ok(), "its ID is free again");
+    }
+
+    #[test]
+    fn an_exit_spares_a_group_hung_up_longer_ago_than_the_kill() {
+        use std::os::unix::process::CommandExt as _;
+        let (daemon, _dir) = daemon("stale-hang-up");
+        // A group whose ID was hung up long ago and has since been reused.
+        let mut group = std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+        let long_ago = Instant::now().checked_sub(KILL_AFTER + Duration::from_secs(1)).unwrap();
+        lock(&daemon.hung_up).push((group.id(), long_ago));
+        daemon.kill_hung_up();
+        // A kill takes a moment to land.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while group.try_wait().unwrap().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let spared = group.try_wait().unwrap().is_none();
+        let _ = group.kill();
+        let _ = group.wait();
+        assert!(spared, "the exit killed a group its own kill had already passed");
     }
 
     #[test]

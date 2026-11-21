@@ -31,7 +31,13 @@ pub fn terminal_size() -> Option<Size> {
     let mut size = libc::winsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: size is valid for TIOCGWINSZ to fill.
     let ok = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCGWINSZ, &raw mut size) } == 0;
-    (ok && size.ws_col > 0 && size.ws_row > 0).then_some(Size { cols: size.ws_col, rows: size.ws_row })
+    if ok { session_size(size.ws_col, size.ws_row) } else { None }
+}
+
+/// The size a session takes in a terminal of `cols` × `rows`, at most
+/// [`Size::MAX`]: none for a terminal without cells.
+fn session_size(cols: u16, rows: u16) -> Option<Size> {
+    (cols > 0 && rows > 0).then_some(Size { cols, rows }.clamped())
 }
 
 /// The terminal in raw mode, restored when dropped.
@@ -166,5 +172,18 @@ fn run(
             while matches!((&*winch).read(&mut drain), Ok(n) if n > 0) {}
             resize(link, session_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_over_the_largest_session_gives_the_largest() {
+        assert_eq!(session_size(80, 24), Some(Size { cols: 80, rows: 24 }));
+        assert_eq!(session_size(0, 24), None);
+        assert_eq!(session_size(u16::MAX, 24), Some(Size { cols: Size::MAX.cols, rows: 24 }));
+        assert_eq!(session_size(80, Size::MAX.rows + 1), Some(Size { cols: 80, rows: Size::MAX.rows }));
     }
 }

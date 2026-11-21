@@ -401,27 +401,51 @@ fn a_refusal_quotes_a_huge_client_name_briefly() {
     let daemon = TestDaemon::start("huge-hello");
     let mut raw = Raw::open(&daemon.socket);
     raw.write(&scryne_protocol::PREAMBLE);
-    let hello = |length: usize| {
-        scryne_protocol::ToDaemon::Hello(scryne_protocol::Hello {
-            protocol: scryne_protocol::ProtocolVersion::new(0, scryne_protocol::PROTOCOL.minor + 1),
-            client: scryne_protocol::ClientInfo { name: "n".repeat(length), version: "0".into() },
-            client_id: Uuid::from_u128(98),
-            role: scryne_protocol::Role::Cli,
-            capabilities: Vec::new(),
-        })
-    };
-    // The longest name a `hello` carries: a refusal quoting it whole
-    // would not fit in a frame.
-    let empty = scryne_protocol::Encode::frame(&hello(0)).unwrap().len() - 9;
-    let longest = envelope::MAX_PAYLOAD - empty;
-    assert!(scryne_protocol::Encode::frame(&hello(longest + 1)).is_err());
-    raw.send(&hello(longest));
+    let other_level = scryne_protocol::ProtocolVersion::new(0, scryne_protocol::PROTOCOL.minor + 1);
+    // A refusal quoting the name whole would not fit in a frame.
+    raw.send(&longest_hello(other_level));
     match raw.message() {
         Some(scryne_protocol::ToClient::Refuse(refuse)) => {
             assert!(refuse.message.len() < 1000, "{}", refuse.message.len());
         }
         other => panic!("a refusal was expected, got {other:?}"),
     }
+}
+
+/// A `hello` at `protocol` whose client name is the longest one that fits
+/// in a frame.
+fn longest_hello(protocol: scryne_protocol::ProtocolVersion) -> scryne_protocol::ToDaemon {
+    let hello = |length: usize| {
+        scryne_protocol::ToDaemon::Hello(scryne_protocol::Hello {
+            protocol,
+            client: scryne_protocol::ClientInfo { name: "n".repeat(length), version: "0".into() },
+            client_id: Uuid::from_u128(98),
+            role: scryne_protocol::Role::Cli,
+            capabilities: Vec::new(),
+        })
+    };
+    let empty = scryne_protocol::Encode::frame(&hello(0)).unwrap().len() - 9;
+    let longest = envelope::MAX_PAYLOAD - empty;
+    assert!(scryne_protocol::Encode::frame(&hello(longest + 1)).is_err());
+    hello(longest)
+}
+
+#[test]
+fn a_welcomed_client_with_a_huge_name_leaves_listings_whole() {
+    let daemon = TestDaemon::start("huge-name");
+    let mut link = daemon.link();
+    let info = create(&mut link, &["cat"]);
+    let mut raw = Raw::open(&daemon.socket);
+    raw.write(&scryne_protocol::PREAMBLE);
+    raw.send(&longest_hello(scryne_protocol::PROTOCOL));
+    assert!(matches!(raw.message(), Some(scryne_protocol::ToClient::Welcome(_))));
+    raw.keep_data = false;
+    raw.request(1, Request::SessionAttach { session_id: info.session_id, mode: AttachMode::Control }).unwrap();
+    // As controller, the client is named in every listing of the session,
+    // which a name quoted whole would make too large for a frame.
+    let listed = list(&mut link);
+    let name = listed[0].controller.as_ref().map(|controller| controller.client.name.len());
+    assert!(name.is_some_and(|name| name < 1000), "{name:?}");
 }
 
 #[test]
@@ -431,6 +455,8 @@ fn a_create_whose_reply_is_too_large_leaves_no_session() {
     let mut link = daemon.link();
     // The request just fits in a frame; the reply, which adds the PID and
     // status, does not. `sh -c` ignores the arguments after its command.
+    // About 1 MiB of argv needs `ARG_MAX` of that much (`ulimit -s` of
+    // 4 MiB or more); under less the create fails `spawn` instead.
     let mut request = create_request(&["sh", "-c", "exec cat"]);
     let payload = |request: &scryne_protocol::SessionCreate| {
         ToDaemon::Request { id: 1_000_000, request: Request::SessionCreate(request.clone()) }.frame().unwrap().len() - 9

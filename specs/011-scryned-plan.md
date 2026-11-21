@@ -313,3 +313,36 @@ Goal: close I16–I21 and C11–C22 of the [final review](011-scryned-final-revi
 - [Phase 08 review](011-scryned-phase-08-review.md): one row per item with its fix and test.
 - Red first: client 1 (I16), UI 2 (I17, I18), daemon 3 (I19, I21, C20), lifecycle 1 (I20, a real `scryned`), `scry` replies (C21). Mutation-checked: C13, C19.
 - fmt and clippy `-D warnings` clean; tests: 317 app, 82 status, 38 protocol, 47 client, 11 transport, 63 `scryned`, all pass; `cargo audit` exits 0. Full trial: 216/219 in both runs, identical outcomes; the 3 failures are the declared ones; every `scryned.*` check passes, including the reworked `scryned.retire`.
+
+## Phase 09 - Third final-review fixes
+
+Goal: close I22, I23 and C23–C28 of the [final review](011-scryned-final-review.md); each fix has a regression test written first where a test can show it.
+
+### Tasks
+- [x] I22: an exit kills only groups hung up less than 3 s ago.
+- [x] I23: a welcomed client's name and version are kept briefly.
+- [x] C23: a create whose reply would not fit is refused before it registers.
+- [x] C24: `scry new` and `scry attach` clamp the terminal's size to `Size::MAX`.
+- [x] C25: a forgotten session leaves the reconnect's reattach list.
+- [x] C26: trial `scryned.retire` drops `offered_again`; `Launch`'s comment names the mechanism.
+- [x] C27: the C20 test states its `ARG_MAX` need; the lifecycle SAFETY comment is accurate.
+- [x] C28: `TODO.md`'s current-cycle line and spec 011 debt entry.
+- [x] Phase review artifact; the final review's markers and Resolution.
+
+### Acceptance criteria
+- A test fails before and passes after each item a test can show; workspace fmt, clippy, tests and audit pass; the full trial passes the same in two runs.
+
+### Out of scope
+- T1–T15, and the owner checks (T9).
+
+### Risks / blockers
+- I22's test needs a live process group the test owns, entered with an old timestamp.
+
+### Notes
+- C23 moves C20's check: `create_with` takes a check of the session's description before `register`.
+
+### Evidence
+- [Phase 09 review](011-scryned-phase-09-review.md): one row per item with its fix and test.
+- Red first: I22, I23 (`session.list` `too-large`), C24, C25 (two attaches); C23's test is new API.
+- fmt and clippy `-D warnings` clean; workspace tests all pass; `cargo audit` exits 0. Full trial: 216/219 in both runs, identical outcomes; the 3 failures are the declared ones.
+- R10's owner checks remain open.

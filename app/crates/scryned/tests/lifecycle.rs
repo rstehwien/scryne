@@ -186,7 +186,8 @@ fn a_stopped_daemon_kills_a_group_member_that_outlives_its_leader() {
     }
     let survived = alive(pid);
     if survived {
-        // SAFETY: kill has no memory effects; the PID is the test's own child.
+        // SAFETY: kill has no memory effects; the PID is the session's child,
+        // which this test started through the daemon.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
     assert!(!survived, "the child outlived the daemon's stop");

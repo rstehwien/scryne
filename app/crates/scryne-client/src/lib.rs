@@ -258,7 +258,8 @@ impl Connection {
         let mut demoted = Vec::new();
         let mut attaches = Vec::new();
         for session_id in std::mem::take(&mut self.reattaching) {
-            // Forgotten while the listing was on its way.
+            // Forgotten, detached or removed while the listing was on its
+            // way.
             let Some(attachment) = self.attachments.get_mut(&session_id) else { continue };
             let free = holders
                 .and_then(|holders| holders.get(&session_id))
@@ -428,6 +429,9 @@ impl Client {
                 if connection.attachments.contains_key(session_id) {
                     return Err(SendError::AlreadyAttached);
                 }
+                // A reattach still waiting on the listing is replaced by
+                // this one: the session was forgotten or detached meanwhile.
+                connection.reattaching.retain(|id| id != session_id);
                 connection.attachments.insert(
                     *session_id,
                     Attachment { mode: *mode, stream: None, controller: false, held: 0, checkpoint_left: 0 },

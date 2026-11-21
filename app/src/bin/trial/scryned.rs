@@ -288,18 +288,13 @@ fn other_level(t: &mut Trial) -> anyhow::Result<()> {
 
     t.with_ws(|ws, window, cx| ws.retire_refused(socket.clone(), window, cx));
     let retired = t.wait_until(WAIT, |t| t.read(|ws, _| ws.refusals().is_empty()));
-    // A retired daemon still refuses until its last session ends; a later
-    // window does not probe again.
-    t.with_ws(|ws, window, cx| ws.probe_scryned_once(window, cx));
-    t.settle(1000);
-    let offered_again = t.read(|ws, _| !ws.refusals().is_empty()) || t.app(|window, cx| window.has_active_dialog(cx));
     t.check(
         "scryned.retire",
         AREA,
-        "Retire old scryned retires the daemon off the UI thread; it is not offered again this launch, and the launch's probe runs once",
-        Some(retired.is_some() && !offered_again && !probed_again && !serving.is_finished()),
-        json!({"retired_after_ms": retired.map(|d| d.as_millis()), "offered_again": offered_again,
-               "probed_again": probed_again, "still_running": !serving.is_finished()}),
+        "Retire old scryned retires the daemon off the UI thread and keeps its session running; the launch's probe runs once, so a retired daemon, which still refuses until its last session ends, is not offered again this launch",
+        Some(retired.is_some() && !probed_again && !serving.is_finished()),
+        json!({"retired_after_ms": retired.map(|d| d.as_millis()), "probed_again": probed_again,
+               "still_running": !serving.is_finished()}),
     );
 
     t.with_ws(|ws, window, cx| ws.ask_stop_scryned(socket.clone(), window, cx));

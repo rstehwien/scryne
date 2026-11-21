@@ -708,6 +708,26 @@ fn an_attach_made_while_the_reconnect_lists_is_not_sent_again() {
 }
 
 #[test]
+fn a_session_forgotten_and_attached_again_while_the_reconnect_lists_attaches_once() {
+    let (mut client, conn, mut daemon) = connected();
+    attach(&mut client, conn, &mut daemon, AttachMode::Control, 6, 0, b"");
+    let mut daemon = reconnect_to(&mut client, conn, WORKSPACE);
+    events(&mut client);
+    let sent = daemon.requests(&mut client, conn);
+    let [(list, Request::SessionList {})] = sent[..] else { panic!("{sent:?}") };
+    // Its tab closed and opened again before the listing's reply.
+    client.forget(conn, SESSION);
+    let again =
+        client.request(conn, Request::SessionAttach { session_id: SESSION, mode: AttachMode::Control }).unwrap();
+    reply(&mut client, conn, list, &Reply::Sessions(vec![listed(None)]), secs(3));
+    let sent = daemon.requests(&mut client, conn);
+    assert!(
+        matches!(sent[..], [(n, Request::SessionAttach { session_id: SESSION, mode: AttachMode::Control })] if n == again),
+        "{sent:?}"
+    );
+}
+
+#[test]
 fn a_viewer_reattaches_without_listing() {
     let (mut client, conn, mut daemon) = connected();
     attach(&mut client, conn, &mut daemon, AttachMode::View, 6, 0, b"");
