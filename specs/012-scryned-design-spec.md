@@ -47,9 +47,10 @@ daemon process and the route used to reach it.
 | Existing project documentation | Consistent terminology and direction in the glossary, requirements, decisions, design, handoff, README and TODO where affected |
 
 The architecture and protocol reference have enough detail to implement without
-access to the design conversation. Historical rationale and alternative choices
-have a distinct home from normative requirements. Design documents are not
-subject to the short spec's word budget.
+access to the design conversation. Project documentation describes the current
+design without superseded proposals, historical commentary or research archives.
+History resides in sequential specs and Git. Design documents are not subject
+to the short spec's word budget.
 
 ## R3 Connections and security
 
@@ -62,8 +63,8 @@ subject to the short spec's word budget.
    Docker/Podman, including browser limitations and any required helpers. Helpers
    carry connections without owning durable sessions or introducing alternative RPC semantics.
 3. The security model grants authenticated clients the daemon user's authority.
-   It defines credential provisioning, storage, revocation and endpoint trust;
-   loopback defaults; protected remote access; and browser origin policy.
+   It defines protected same-user bootstrap on each OS, credential storage,
+   revocation, endpoint trust and browser origin policy.
    Multi-user authorization and defense against arbitrary execution already held
    as that OS user are excluded.
 4. Authentication identity, client installation/instance identity, terminal
@@ -71,25 +72,87 @@ subject to the short spec's word budget.
    clients and malformed requests have bounded resource costs even when
    transport authentication or route access is provided externally.
 
+| Enrollment and access | Contract |
+| --- | --- |
+| Local bootstrap | A small `scry` ships with every daemon installation and can authenticate locally as the daemon's OS user, then issue client tokens; loopback reachability alone grants no authority |
+| Delegation | Authenticated clients can issue tokens for other clients; tokens have labels and individually revocable identities tracked by the daemon |
+| Credential lifecycle | The protocol defines secret issuance, protected delivery/storage, listing without exposing secrets, revocation of active connections and the disposition of tokens issued by a revoked client |
+| Routes | SSH, Tailscale and container access carry the same protocol; clients use available route adapters; phone clients require neither a desktop helper nor a publicly hosted daemon |
+| Endpoints | Loopback-only by default; deliberate private WSS access requires verified TLS and daemon authentication |
+
 ## R4 Persistence and editing
 
 1. The lifecycle design makes UI closure, crashes and disconnection independent
-   of daemon and session lifetime. It separately states behavior for idle,
-   suspend, logout, daemon failure, upgrade, host reboot and container shutdown.
-   Reattachment, process restart and agent-conversation resume are distinct.
+   of daemon and session lifetime. It defines suspend, daemon failure and upgrade
+   behavior. Reattachment, process restart and agent-conversation resume are distinct.
+
+| Lifecycle | Contract |
+| --- | --- |
+| Idle daemon | Runs until explicitly stopped, even without terminals or clients; a retired version can drain and exit |
+| Startup/sign-out | Manual and on-demand startup are supported; automatic service startup is opt-in where supported. Sign-out survival requires configured, platform-tested deployment |
+| Host/container shutdown | Reboot and container shutdown do not preserve live processes |
+| Terminal acquisition | Deliberate input atomically acquires a free terminal; an occupied terminal requires explicit Take control. Passive viewing, resizing and reconnect never steal control; uncertain input is never replayed |
+| Terminal release | Ownership expires after a short interval since last accepted input; the protocol defines its finite default and expiry races. No connected UIs means no UI retains ownership |
+| Exited terminals | Exit status and unresolved attention persist until acknowledged or removed. Final screen/scrollback lasts up to 24 hours within a workspace disk budget; eviction leaves a visible unavailable-history marker |
+
 2. Authoritative saved files remain in the daemon's environment. Clients fetch
    content for responsive editing and save through the daemon. The editing
    contract identifies base, local and remote versions, external agent writes,
    conditional saves, three-way merging and recovery from uncertain save outcomes.
-3. Unsaved edits are periodically persisted to a local recovery cache without
-   silently saving them to the authoritative file. The design specifies recovery
-   identity and base content, autosave loss bounds, write-failure reporting,
-   retention, deletion and restoration after a client crash.
-4. Recovery on the same device is distinguished from switching devices; local
-   drafts do not imply cross-device draft synchronization. The design defines
-   behavior when two clients edit the same file and when files are deleted,
-   renamed or replaced. It states the limits of concurrency guarantees against
-   non-cooperating filesystem writers.
+3. Clients checkpoint dirty buffers and merge bases at least every two seconds,
+   including continuous typing, without saving authoritative files. Recovery-write
+   failures are visible; quotas never silently evict drafts. Edited files restore
+   after UI closure or crash. Browser clients disclose unavailable durable storage
+   and offer export.
+4. Local drafts stay on their originating client; device handoff requires save or
+   export. The design defines concurrent editing by agents and multiple UIs, including clients offline
+   during changes, deletion, rename or replacement. It states the limits of
+   concurrency guarantees against non-cooperating filesystem writers.
+5. Reconnecting clients compare the saved base's content hash with the daemon's
+   current hash before downloading content or computing a diff. The contract
+   defines digest algorithm, exact bytes, revision binding and unstable reads.
+   Equal content avoids unnecessary transfer; it neither establishes file identity
+   nor bypasses conditional-save checks.
+6. Disposable clean-file and preview caches have finite TTLs and byte budgets,
+   including embedded resources. The design defines expiry, eviction, validation,
+   offline display and unavailable-content behavior. Editing protects dirty
+   content and its merge base from disposable-cache eviction.
+7. Markdown previews navigate linked workspace documents and render embedded
+   images through daemon file services. Relative references use the source's
+   workspace location, never its local cache path. The design defines navigation
+   history/back/forward, HTML support boundaries, resource loading, external links,
+   access scope and active-content isolation from daemon credentials and commands.
+8. A retrieved file starts in preview mode; its first local edit promotes it
+   to edited mode. Mode and unsaved-change state are distinct. Connected previews
+   refresh on external UI/agent changes; missed events reconcile on reconnect.
+   Refresh never overwrites local edits made while a fetch is in flight.
+9. A preview's idle TTL starts when its last open view closes or navigates away,
+   including UI shutdown; reopening suspends that TTL. Cached bytes survive within
+   TTL and quota limits. Reopening checks the current hash, reuses matching retained
+   content and downloads changed or evicted content.
+10. Session restoration does not pin preview content while the UI is absent.
+    The cache design defines crash-safe idle timestamps, shared resource references,
+    active-view resource bounds and quota eviction. Navigation history retains
+    locations independently of cached bytes. Offline previews identify content as
+    unvalidated; missing bytes are explicitly unavailable.
+11. Markdown preview renders Mermaid blocks as diagrams in the client. The design
+    defines supported syntax, rendering limits and visible error/source fallback;
+    source text remains editable. Diagram rendering follows the same untrusted-content
+    isolation as other previews and updates when the document changes.
+
+| File interaction | Result |
+| --- | --- |
+| Explicit save | Updates the authoritative workspace file after revision checks; without file closure, the file remains in edited mode |
+| Manual close of dirty edited file | Warns that unsaved changes will be lost; offers Save, Discard and Cancel |
+| Save and close | Only confirmed successful save permits closure, releases recovery data and returns the file to preview caching; conflicts, failures and uncertain outcomes retain the draft |
+| Discard and close | Explicitly discards local edits, releases recovery data and returns the file to preview caching; discarded draft bytes never become saved preview content |
+| Cancel close | Keeps the edited file and its draft open |
+| Manual close of clean edited file | Returns to preview caching without an unsaved-change warning |
+| Last view closed | Starts the preview idle TTL; other open views keep the resource active |
+| Shared views | Closing one view does not discard edits or recovery data still used by another view of the file |
+| UI closure/crash | Preserves edited-file state and local recovery data for restoration; neither discards drafts nor saves workspace files implicitly |
+| External change to clean content | Reloads automatically; reconnect validates freshness |
+| External change to dirty content | Preserves the draft and offers three-way merge preview. Apply merge is explicit and undoable; overlaps require resolution. Saving still requires explicit Save and a fresh revision check |
 
 ## R5 Protocol completeness
 
@@ -104,7 +167,8 @@ failure outcomes, recovery rules and resource bounds.
 | Terminal lifecycle | Create, attach, detach, end, exit retention and discovery; explicit takeover versus conditional reacquisition; input and resize authority |
 | Terminal reconstruction | Checkpoint identity, completion, replacement and interruption; output continuity; unsupported terminal features; uncertain input delivery |
 | Shared state | Project/session metadata, status, attention and acknowledgments; shared versus per-client ownership; concurrent mutations |
-| Files | Identity independent of cache paths; reads, ranges, watches, revisions, saves and conflict outcomes; cross-platform paths and metadata |
+| Files | Identity independent of cache paths; reads, ranges, watches, revisions, content hashes, conditional reads/saves and conflict outcomes; cross-platform paths and metadata; offline reconciliation |
+| Preview resources | Document and asset resolution; navigation; scoped access; cache TTLs and byte limits; revalidation and offline behavior; transition to editing and protected recovery data |
 | Streams and resources | Binary encoding; ordering; flow control; cancellation; fair scheduling; memory accounting including checkpoints and input; per-client and daemon limits |
 | Workspace services | Git, search, listings, monitoring and preview resources; common operation/subscription patterns; future extension boundaries |
 | Availability | Handshake and heartbeat deadlines; transient loss; sleep/wake; helper failure; startup, stop and upgrade behavior on each supported OS |
@@ -139,3 +203,14 @@ is not required.
    major UI migration. Its acceptance matrix includes CLI scenarios and an
    independent second-language client, so the future implementation can be
    validated without relying on the existing Scryne UI.
+7. File acceptance scenarios include offline concurrent edits, hash matches/mismatches,
+   changes during reads/saves, linked previews/assets, expiry, quota pressure and
+   preview-to-edit transitions without draft loss.
+8. Preview scenarios cover external changes, edits during refresh, large-file
+   back/forward reuse, last-view closure, shutdown/crash and restoration before/after
+   expiry, shared assets and quota eviction. Mermaid scenarios cover rendered
+   diagrams, document updates and invalid or oversized input.
+9. Editor scenarios distinguish manual Save/Discard/Cancel closure from UI
+   shutdown and crash recovery. They cover failed/uncertain close-time saves,
+   retained clean edited files, recovery-write failures and discarded drafts never
+   reappearing as authoritative preview content.

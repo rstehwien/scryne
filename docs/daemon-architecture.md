@@ -1,12 +1,175 @@
 # Scryne UI and daemon architecture
 
-Design direction captured from the November 8, 2026 discussion. This document
-preserves the intended experience, proposed architecture, unresolved details
-and reference research. It is not an implementation spec. Web/media previews
-are the current cycle, [009-previews](../specs/009-previews-spec.md); daemon
-extraction is the intended next architectural project, numbered when it begins.
-`scryned` is the working name used here; the final executable spelling is not
-a protocol decision.
+## Current design scope
+
+This is the target architecture for
+[012-scryned-design](../specs/012-scryned-design-spec.md), not a description of
+shipped behavior. Phase 01 has established the boundaries below; lifecycle,
+control interaction, enrollment and recovery policies still need the explicit
+decisions in [questions 01](../specs/012-scryned-design-questions-01.md).
+Their recommendations are not requirements until answered.
+
+The wire reference belongs to Phase 02. Runtime implementation, conformance
+tests and the major UI migration belong to a subsequent cycle. `scry` exercises
+daemon services before that UI migration, and an independent second-language
+client checks that the protocol can be implemented without Rust internals.
+
+## Workspace model and clients
+
+`scryned` is a persistent, rootless headless ADE for one developer. It owns
+operations and authoritative state in its execution environment. Existing agent
+CLIs retain their own authentication and execution policy; they run inside
+daemon-owned terminal sessions rather than a new Scryne agent harness.
+
+| Term | Meaning |
+| --- | --- |
+| Workspace | The environment managed by one per-user daemon on a host or inside a container, containing multiple projects |
+| Workspace identity | Persistent identity distinct from endpoint, connection route and current daemon process |
+| Project | A named grouping of folders, repositories and terminal/agent sessions in a workspace |
+| UI window/layout | Presentation of resources from one or more workspaces |
+| Client instance | One connected UI or CLI instance; several may belong to the same developer |
+
+Several clients may connect to one workspace concurrently. Each client may also
+connect to several workspaces. They need not share an operating system. Linux,
+Windows and macOS are native targets; WSL is an additional environment, not
+Windows support. Browser and phone clients use the same application protocol;
+a phone application is not a delivery requirement for this cycle.
+
+```mermaid
+flowchart LR
+    L["Laptop UI"]
+    D["Desktop UI"]
+    P["Other client, including a phone"]
+    W["Desktop scryned workspace"]
+    E["EC2 scryned workspace"]
+    C["Container scryned workspace"]
+    L <-->|WebSocket / JSON-RPC| W
+    D <-->|WebSocket / JSON-RPC| W
+    P <-->|WebSocket / JSON-RPC| W
+    L <-->|WebSocket / JSON-RPC| E
+    L <-->|WebSocket / JSON-RPC| C
+```
+
+Daemons do not communicate with one another. A client's combined view does not
+imply replicated files, cross-machine transactions or shared daemon storage.
+Paths are interpreted in the owning workspace's OS and namespace. A client
+cache path never replaces a remote file's identity.
+
+## Authority and implementation boundaries
+
+| Component | Owns | Does not own |
+| --- | --- | --- |
+| Daemon | Projects, session processes, launch resolution, terminal state/output retention, Git, search, listings, file I/O, watches, status and attention | UI layout, rendering, editor keystroke processing or unsaved editor buffers |
+| Presentation client | Rendering, input, layout, buffers/undo, local draft recovery, conflict/merge presentation | PTY lifetime, authoritative filesystem writes or independent workspace operations |
+| Shared client core | Connection and synchronization states, request outcomes, attach/reconnect bookkeeping and protocol recovery | OS processes, rendering or independent authority over daemon state |
+| Connection adapter | Establishing and maintaining authenticated access; helper lifetime | Long-lived agent or terminal ownership |
+| Platform adapter | Native terminal/process containment, service lifecycle, filesystem/watch and credential-storage mechanisms | Different application semantics for each OS |
+
+The shared client core remains independent of I/O and the UI framework, as
+accepted in [011 questions 02, Q19](../specs/011-scryned-questions-02.md).
+Independently written clients may implement the same documented state machines.
+Local work uses the same service boundary as remote work, so local UI shortcuts
+cannot bypass save/conflict rules or process ownership.
+
+Status and unread acknowledgments are shared across a developer's clients.
+This is already decided in
+[011 questions 01, Q9](../specs/011-scryned-questions-01.md), not a new
+multi-user authorization problem. Layout and local drafts belong to their
+clients. Revision and event ordering rules for shared changes belong in the
+protocol reference.
+
+## Connection and trust boundary
+
+All clients use WebSocket and JSON-RPC 2.0. Local, SSH, Tailscale and
+Docker/Podman routes provide access to that contract; they do not introduce
+different RPC dialects. The design of route helpers must account for browsers
+that cannot launch local SSH or container commands. A helper's exit must not
+end daemon sessions.
+
+WebSocket supplies message framing; JSON-RPC supplies request, response and
+notification conventions. Scryne still specifies capabilities, operation
+outcomes, subscriptions, binary streams, cancellation, resource bounds and
+recovery. These are application responsibilities, not properties obtained by
+changing the transport. See [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html)
+and the [JSON-RPC 2.0 specification](https://www.jsonrpc.org/specification).
+
+An authenticated client has the daemon user's authority. The listener defaults
+to loopback; remote access is deliberate and protected. Authentication identity
+is separate from client IDs and terminal control ownership. Browser-origin
+validation accompanies authentication; network reachability alone is not a
+credential. Credential enrollment and direct endpoint exposure remain Q5–Q6.
+
+The threat model includes unintended local/network clients, untrusted web
+content, malformed messages and resource exhaustion. Defending against arbitrary
+code already executing as the same OS user, or administering multiple developers
+inside one daemon, is outside this model. Preview content gets scoped resource
+access rather than the authenticated daemon command channel.
+
+## Persistence boundaries
+
+Closing or crashing a UI and losing its connection do not stop the daemon or
+its sessions. Reconnection recovers authoritative state before resuming
+interaction. A reconnect never blindly resends terminal input whose delivery
+is uncertain. Authentication, synchronization and control ownership are
+separate states, so a connected viewer is not automatically ready to type.
+
+Workspace identity persists independently of a daemon incarnation. Persisted
+metadata does not recreate a live process. The separate terminal-holder process
+was deferred in [011 questions 01, Q7](../specs/011-scryned-questions-01.md);
+this phase does not silently add crash-transparent daemon replacement. Daemon
+failure, host reboot and container shutdown can end live sessions. No upgrade
+stops or replaces active work without the developer's explicit action.
+
+Idle lifetime and OS sign-out guarantees remain Q1–Q2; completed-session
+retention remains Q4. Terminal takeover interaction remains Q3. The protocol
+reference will make conditional control acquisition atomic at the daemon,
+separate from an explicit takeover, and define stale-input and resize handling.
+
+## Editing and local recovery boundary
+
+Authoritative saved files reside in the daemon's environment. Clients fetch
+content to edit locally with immediate input and undo. Agents may change those
+files directly; they need not use a Scryne API. The client retains base content
+and revision, its current draft, and the latest remote version for comparison.
+
+```mermaid
+sequenceDiagram
+    participant U as Client editor and recovery cache
+    participant D as scryned file service
+    participant A as Agent in the workspace
+    U->>D: Read file and revision
+    D-->>U: Base content and revision R1
+    Note over U: Edit locally; persist recovery draft
+    A->>D: Filesystem change observed by watcher
+    D-->>U: File invalidation
+    U->>D: Fetch current content
+    D-->>U: Remote content and revision R2
+    Note over U: Compare base, local and remote; resolve merge
+    U->>D: Save resolved content, expected R2, operation ID
+    D-->>U: Saved revision, conflict, or recoverable operation outcome
+```
+
+The watcher arrow represents observation of a direct filesystem write, not an
+agent RPC. Cache autosave preserves a draft locally; it is not a remote save.
+Client crash recovery and moving to a different device are different workflows.
+Q7–Q8 settle the cache guarantees and device handoff. Q9 settles when a clean
+three-way merge updates a dirty buffer. Conflicting edits require presentation
+of the versions and explicit resolution before saving.
+
+Each save checks the expected revision and has a recoverable operation identity.
+A lost reply is not proof of either success or failure. Filesystem notifications
+can be missed, so reconnect and save require reconciliation with current state.
+Serializing daemon-originated writes does not serialize non-cooperating agent
+writes; the final check/replace race requires a stated detection and recovery
+policy rather than a universal atomic-save claim.
+
+## Historical design and research
+
+Everything below this heading is retained historical material from the
+November 8–10 discussions, including proposals and source observations that
+predate spec 011. It is not the current target contract or evidence of current
+implementation. The sections above and spec 012 take precedence; Phase 03 will
+reconcile other project documents. Historical anchors remain for existing links.
 
 ## Product direction and framework choice
 
