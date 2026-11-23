@@ -2,11 +2,11 @@
 
 Spec: [012-scryned-design-spec.md](012-scryned-design-spec.md).
 
-Status: Phase 01 is complete and ready for review; all required verification
-passes. Phases 02–03 are unstarted. This plan
-produces documents; implementation belongs to a subsequent cycle.
+Status: Phases 01–02 are complete; Phase 02 is ready for review and all required
+verification passes. Phase 03 is unstarted. This plan produces documents;
+implementation belongs to a subsequent cycle.
 
-Prose words per phase, excluding tables and fenced code: 244 / 294 / 297.
+Prose words per phase, excluding tables and fenced code: 237 / 291 / 290.
 
 ## Phase 01 - Architecture and design decisions
 
@@ -76,24 +76,24 @@ Goal: define an implementable, language-independent WebSocket/JSON-RPC contract
 from the accepted architecture.
 
 ### Tasks
-- [ ] Create `docs/scryned-protocol.md`, citing primary standards and separating
+- [x] Create `docs/scryned-protocol.md`, citing primary standards and separating
   standard behavior from Scryne-specific rules.
-- [ ] Specify connection establishment, authentication, discovery and route
+- [x] Specify connection establishment, authentication, discovery and route
   adapters for native and browser clients; document deployment and trust boundaries.
-- [ ] Define schemas/field tables, IDs, versions, capabilities, JSON-RPC profile,
+- [x] Define schemas/field tables, IDs, versions, capabilities, JSON-RPC profile,
   binary streams, errors, deadlines, operation outcomes and resource budgets.
-- [ ] Specify terminal control, checkpoints, input, lifecycle and synchronization
+- [x] Specify terminal control, checkpoints, input, lifecycle and synchronization
   as state machines with explicit recovery rules.
-- [ ] Specify file reads/watches/saves, conflict handling and cache recovery;
+- [x] Specify file reads/watches/saves, conflict handling and cache recovery;
   define shared service patterns for projects, Git, search, attention and previews.
-- [ ] Define digest bytes/algorithm, revision binding, conditional fetch and save,
+- [x] Define digest bytes/algorithm, revision binding, conditional fetch and save,
   unstable-read handling and offline reconciliation. Specify preview resolution,
   resource isolation, TTLs, quotas, revalidation and draft/base protection.
   Define last-view/resource references, crash accounting and restoration; keep
   preview/edited UI state and Mermaid rendering outside daemon authority.
-- [ ] Walk through normal, competing-client and interrupted operations using
+- [x] Walk through normal, competing-client and interrupted operations using
   concrete messages; route new product decisions through the next questions file.
-- [ ] Record phase evidence and unresolved items in this plan.
+- [x] Record phase evidence and unresolved items in this plan.
 
 ### Acceptance criteria
 - Every R5 row has a contract; terminal and editing examples cover success,
@@ -112,6 +112,25 @@ from the accepted architecture.
 - Standards do not define Scryne's recovery or stream multiplexing semantics.
 - Direct agent writes limit filesystem concurrency guarantees; examples must not
   imply an atomic compare-and-swap the chosen platform cannot provide.
+
+### Evidence — 2026-11-22
+
+| Item | Evidence / status |
+| --- | --- |
+| Inputs | Working spec, accepted architecture, answered questions 01, 011 review findings, current protocol envelope/version/message types and file panel ownership |
+| Deliverable | [scryned protocol](../docs/scryned-protocol.md): target 0.2, language-independent field tables, binary layout, state machines, limits and R5 contract index; architecture links to the reference |
+| Standards | Primary WebSocket, JSON-RPC, JSON, BCP 14, SHA-256, base encoding, URI and browser standards checked; standard envelopes distinguished from application rules |
+| Identity/security | Protected discovery, route/native/browser boundaries, first-message authentication, versions/capabilities, labeled token issuance, lost-secret recovery and individual/subtree revocation |
+| Requests/sync | Durable operation admission and outcomes, expiring admission epochs preventing replay after dedup expiry, cancellation/deadlines, snapshot pagination and missing-history resync |
+| Terminals | Five-second control lease and generation races; bounded input and uncertain delivery; portable screen/checkpoint schema, binary fixture, ordered updates and repeated interruption recovery |
+| Files | Exact-byte digests, identity/revision binding, conditional ranges/saves, bounded unstable-read retries, explicit no-op saves, competing/offline edits, deletion restoration and direct-writer race limits |
+| Previews | Scoped relative resolution, isolated broker reads, shared-resource TTLs, crash/reference accounting, quota/expiry behavior and protected editing/deletion recovery; Mermaid remains client-owned |
+| Examples | Authentication/refusal, malformed/unknown methods, batches, sync gap, lost create, terminal takeover/checkpoint/input, hash equality, read/save races, unknown save, restore and linked resources |
+| Document validation | 48 JSON-RPC objects and one complete Screen parsed; request/result shapes checked against field tables; three digests, checkpoint length and binary header verified; local links/anchors and whitespace checked; R5 and architecture walkthrough completed |
+| Required verification | fmt and Clippy pass. Full workspace tests pass: 563 passed, 1 existing slow-client test ignored. Audit passes with 23 allowed warnings. Initial sandbox blocked local sockets/process operations and advisory-db locking; authorized reruns passed |
+| Decisions / boundaries | No new product decision or unanswered question; wire defaults and screen representation implement accepted architecture. No executable behavior changed, conformance suite added, 011 finding closed or real-machine acceptance claimed |
+| Follow-up review | Escaped 27 union pipes; all 248 table code spans render intact. Document checks and all four required Cargo checks pass again (563 tests passed, 1 ignored; 23 allowed audit warnings). Client `scryne` and daemon `scryned` settings/state have separate namespaces and overrides; discovery stays in protected daemon state across sign-out. Current runtime still shares `scryne` paths; migration remains subsequent implementation work |
+| Handoff | Review wire contracts and examples; Phase 03 owns package-wide consistency, implementation-gap dispositions and the behavioral acceptance matrix |
 
 ## Phase 03 - Consistency and readiness review
 
@@ -160,10 +179,14 @@ subsequent implementation cycle.
 
 ## Review gate
 
-Review the [architecture](../docs/daemon-architecture.md) and Phase 01 evidence.
-All required verification passes. After accepting Phase 01, run:
+Review the [protocol](../docs/scryned-protocol.md) and Phase 02 evidence.
+All required verification passes. After accepting Phase 02, run:
 
-`Use the human-gated-spec-driven-ai-development skill to implement-next-phase for specs/012-scryned-design-plan.md. Begin Phase 02.`
+`Implement Phase 03 of specs/012-scryned-design-plan.md.`
 
-After accepting the phase, an optional checkpoint commit
-preserves the reviewed design before protocol work.
+An optional formal protocol review can be requested with:
+
+`Review Phase 02 of specs/012-scryned-design-plan.md.`
+
+After accepting the phase, an optional checkpoint commit preserves the reviewed
+protocol before consistency and readiness review.

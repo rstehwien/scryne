@@ -110,8 +110,9 @@ schemas, operation retention, pagination, stream accounting and resynchronizatio
 
 [WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html) supplies message framing;
 [JSON-RPC 2.0](https://www.jsonrpc.org/specification) supplies envelopes and
-correlation. Scryne defines authentication, initialization, versions,
-capabilities, operations, events and binary streams above them. A route never
+correlation. The [application protocol](scryned-protocol.md) defines authentication,
+initialization, versions, capabilities, operations, events and binary streams
+above them. A route never
 substitutes a different RPC dialect. Terminal/file bytes use bounded binary
 streams associated with application operations, rather than JSON text encoding.
 
@@ -158,6 +159,14 @@ exhaustion. Arbitrary execution already held as the daemon's OS user, a hostile
 administrator and compromise of a trusted client application are outside it.
 
 ### Protected same-user bootstrap
+
+Daemon settings and state use a `scryned` namespace, separate from the Scryne
+client's `scryne` settings, layout, caches and recovery. The daemon owns its
+workspace metadata, credential verifiers and bootstrap/TLS secrets; each client
+owns its connection profiles and issued bearer tokens. The
+[protocol's path contract](scryned-protocol.md#routes-and-trust) defines platform
+locations and `SCRYNED_*` overrides. Discovery metadata resides in the daemon's
+protected state runtime directory; client settings overrides do not redirect it.
 
 Every daemon installation includes a small `scry`. The daemon creates a random
 256-bit bootstrap secret in its protected state directory. `scry` reads it as
