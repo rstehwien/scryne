@@ -1,33 +1,30 @@
 # Scryne
 
-A flexible development workspace for working with AI agents, reviewing changes,
-and editing code and documents.
+Scryne is an agent development environment for running existing agent CLIs,
+reviewing Git changes, and editing code and documents across projects.
 
-Scryne is in the design stage. It will be built on GPUI (Rust), chosen after
-two component trials: an Electron [FlexLayout trial](prototypes/flexlayout-trial/README.md)
-and a Rust [GPUI trial](prototypes/gpui-trial/README.md). The GPUI prototype is
-the starting point for the application.
+The Rust application is in [app/](app/README.md). It includes a GPUI desktop
+client, the per-user `scryned` terminal daemon and the `scry` CLI. Local terminal
+sessions outlive the UI. Project/file/Git functionality still lives in the desktop
+application; the broader headless workspace design is not implemented yet.
 
-The starting idea is a cross-platform desktop workspace that brings existing
-agent CLIs, Markdown documents, Git reviews, and host terminals together in a
-flexible layout. Agents keep their own authentication, subscriptions, models,
-and execution environments. Scryne helps the person using them stay oriented
-and know what needs attention.
+The target architecture gives each independent daemon a persistent workspace.
+One client can present several workspaces and several clients can use one daemon.
+Linux, macOS and native Windows have equal standing in that design; current
+platform validation and unresolved owner checks are listed in the handoff.
+Agents keep their own authentication, models and execution environments.
 
-## Design notes
+## Documentation
 
-`docs/` holds what Scryne will be and what has been decided:
-
-- [Session handoff and current status](docs/handoff.md)
+- [Build, run and test the application](app/README.md)
+- [Current implementation and acceptance status](docs/handoff.md)
 - [Workflow and requirements](docs/requirements.md)
 - [Terminology](docs/glossary.md)
-- [Decisions and direction](docs/decisions.md)
-- [Design: attention-first workspace on GPUI](docs/design.md)
-- [UI and persistent daemon architecture](docs/daemon-architecture.md)
-
-Each prototype keeps its own trial results and research:
-[prototypes/flexlayout-trial/docs](prototypes/flexlayout-trial/docs/) and
-[prototypes/gpui-trial/docs](prototypes/gpui-trial/docs/).
+- [Decisions](docs/decisions.md) and [desktop design](docs/design.md)
+- [Headless ADE architecture](docs/daemon-architecture.md)
+- [Target WebSocket/JSON-RPC protocol](docs/scryned-protocol.md)
+- [Design readiness and acceptance matrix](specs/012-scryned-design-final-review.md)
+- [Remaining work](TODO.md)
 
 ## License
 

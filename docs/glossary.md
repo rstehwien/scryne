@@ -1,53 +1,45 @@
 # Terminology
 
-Keep this vocabulary. Avoid using "pane", "panel", and "area" interchangeably.
-In gpui-kit 0.8.1 terms: an **area** is a dock (Left, Right or Bottom) or the
-center (Main); a **group** is a gpui-kit tab group; a **panel** is a
-`ScrynePanel`. See [design](design.md) section 6.
+Use these terms consistently across daemon contracts and client presentation.
+The Rust UI's existing `Workspace` type names a window controller; that code
+name does not define the product's workspace identity.
 
 | Term | Meaning |
 | --- | --- |
-| Workspace | A saved working environment spanning repositories, sessions, documents, and layout; not necessarily one repository or folder. |
-| Area | A named, collapsible region in Scryne containing one or more groups: a dock (Left, Right, Bottom) or the center (Main). |
-| Group | A container for one or more panels, with a tab bar. One panel is selected within a group. A gpui-kit tab group. |
-| Panel | A movable unit of content, such as a document, terminal, repository review list, or attention inbox. A `ScrynePanel`. |
-| Tab | The selector for a panel in its group. |
-| Component | The implementation registered to render a panel or another UI control. Not a synonym for a user-visible area. |
-| View mode | A presentation of a panel's resource, such as Source, Preview, or Diff. Switching modes does not normally create another panel. |
-| Document | The shared editable state of a file or scratch buffer, independent of its visible panels. |
-| Terminal session | A running shell/process interaction and associated state, independent of panel visibility. |
-| Agent session | An interaction with an existing agent harness, usually through a terminal, with optional lifecycle metadata and provider session ID. |
-| Project | A named piece of work: zero or more folders, and the agents and terminals started in it. Several are open at once; a project groups items in a tree and never filters them. See [design](design.md) section 1. |
-| Repository | A Git repository or relevant worktree with its own working tree, index, refs, and review state. Keys and worktree handling are in [design](design.md) section 1. |
-| Attention item | A surfaced event or condition that may need human inspection or action. |
-| Notification | A delivery/presentation of an event: badge, inbox entry, sound, desktop alert, or panel indicator. |
-| Status | The current known condition of a session, document, or repository; independent of whether a notification has been read. |
-| Launch profile | Configuration for starting a shell or agent with a command, environment, working directory, and local/sandbox execution context. |
-| Adapter | A small integration that translates an existing tool's events or capabilities into Scryne's model; not a replacement harness. |
-| ADE | Agent (or agentic) development environment: a workspace for running and supervising several coding agents at once, while the human plans, steers and reviews. Scryne is one. See [comparison](comparison.md). |
-
-Typical containment:
+| Workspace | The persistent environment managed by one per-user `scryned` on a host or in a container, containing multiple projects. Its identity survives daemon restart independently of process survival. |
+| Project | A named grouping of folders, repositories, files, terminal sessions and agent sessions within one workspace. Projects may overlap in their folders. |
+| UI window/layout | A client's presentation of one or more workspaces; not a workspace and not an owner of daemon processes. |
+| Area | A named collapsible UI region: Left, Right, Bottom or Main. |
+| Group | A container of panels with a tab bar and one selected panel; a GPUI Kit tab group. |
+| Panel | A movable content view, such as a document, terminal, repository review list or Inbox. The native Browser Preview has its own placement constraints. |
+| Tab | The selector for a panel within its group. |
+| Preview tab | A replaceable tab until pinned or interacted with; independent of document preview/edit mode. |
+| Component | Implementation registered to render a panel or other UI control. |
+| View mode | Source, Preview or Diff presentation of a resource; switching presentation does not discard edits. |
+| Edit mode | Client document state entered by local changes and retained through undo/equal content until confirmed explicit Save or explicit close/discard. |
+| Document | Client-owned shared buffer, base, undo and recovery state, independent of its views. Authoritative saved bytes live in the daemon environment. |
+| Terminal session | Daemon-owned process interaction, canonical screen and lifecycle, independent of client visibility. |
+| Agent session | An existing agent tool running in its own environment, usually in a terminal, with optional tool conversation identity. |
+| Repository | A Git repository or worktree with its own working tree, index, refs and review observations. |
+| Attention item | A shared daemon observation needing inspection or action; local document recovery/conflict notices remain client-owned. |
+| Notification | Presentation/delivery of an event through a badge, Inbox, sound or desktop alert. |
+| Status | Current known condition, independent of acknowledgment or focus. |
+| Launch profile | User configuration for a shell, agent or program; execution paths/environment are interpreted in the target environment. |
+| Adapter | Integration translating platform I/O or existing tool signals into the common model; not a replacement agent harness. |
+| Route | A connection path to a workspace, such as local, SSH, private WSS or container exec; changing route does not create a new workspace. |
+| Credential | Individually revocable authentication authority; distinct from installation, instance and terminal control identity. |
+| ADE | Agent development environment for planning, steering and reviewing several agents and projects. |
 
 ```text
-Workspace
-  Area: Left
-    Group
-      Panel: Inbox
-    Group
-      Panel: Projects
-  Area: Main
-    Group (agents)
-      Panel: planning session terminal
-      Panel: review session terminal
-    Group (work)
-      Panel: service-spec.md [Source | Preview | Diff]
-      Panel: Service.java [Edit | Diff]
-  Area: Bottom (Utilities)
-    Group
-      Panel: host tunnel terminal
-      Panel: test terminal
+Client window/layout
+  Workspace: desktop daemon
+    Project: service (folders, repositories, sessions)
+    Project: tunnels (sessions)
+  Workspace: container daemon
+    Project: isolated build (folders, sessions)
+  Areas and groups arrange views of these resources
 ```
 
-The arrangement is an example, not a fixed set of areas. Any panel type can go
-in any group. Splits create additional groups; multiple panels in one group
-remain tabbed.
+Several clients may show the same workspace; one client may show several.
+Daemons do not communicate. See the [architecture](daemon-architecture.md) for
+ownership and the [desktop design](design.md) for layout behavior.

@@ -2,11 +2,11 @@
 
 Spec: [012-scryned-design-spec.md](012-scryned-design-spec.md).
 
-Status: Phases 01–02 are complete; Phase 02 is ready for review and all required
-verification passes. Phase 03 is unstarted. This plan produces documents;
-implementation belongs to a subsequent cycle.
+Status: Phases 01–03 are complete; Phase 03 is ready for human review. All
+required verification passes. This plan produces documents; implementation
+belongs to a subsequent cycle.
 
-Prose words per phase, excluding tables and fenced code: 237 / 291 / 290.
+Prose words per phase, excluding tables and fenced code: 237 / 291 / 292.
 
 ## Phase 01 - Architecture and design decisions
 
@@ -138,17 +138,17 @@ Goal: leave a coherent design package and a finite acceptance contract for the
 subsequent implementation cycle.
 
 ### Tasks
-- [ ] Reconcile affected terminology and direction in `docs/glossary.md`,
+- [x] Reconcile affected terminology and direction in `docs/glossary.md`,
   `docs/requirements.md`, `docs/decisions.md`, `docs/design.md`, `docs/handoff.md`,
   `README.md` and `TODO.md`; distinguish target design from shipped behavior.
-- [ ] Remove historical context, superseded alternatives and research archives
+- [x] Remove historical context, superseded alternatives and research archives
   from project docs; keep current requirements and repair links without retaining
   obsolete anchor sections. Sequential specs and Git retain history.
-- [ ] Create `012-scryned-design-final-review.md` with requirements traceability,
+- [x] Create `012-scryned-design-final-review.md` with requirements traceability,
   answered-decision references and evidence-backed implementation differences.
-- [ ] Account for unresolved 011 findings and owner checks without marking them
+- [x] Account for unresolved 011 findings and owner checks without marking them
   fixed or passed; give each remaining gap a severity, status and owner.
-- [ ] Define behavioral acceptance scenarios for native platforms, mixed-OS
+- [x] Define behavioral acceptance scenarios for native platforms, mixed-OS
   routes, multiple clients/daemons, `scry`, a second-language client, failures and
   limits, with daemon validation preceding a major UI migration.
   Include offline editors/agents, hash reconciliation, linked previews/assets,
@@ -158,7 +158,7 @@ subsequent implementation cycle.
   Distinguish manual Save/Discard/Cancel closure from UI exit, failed close-time
   saves, explicit save-to-preview transitions after undo or identical external
   writes, deleted-file close/restore and recovery of unsaved files.
-- [ ] Check document links, schema/example consistency and every R1–R6 criterion;
+- [x] Check document links, schema/example consistency and every R1–R6 criterion;
   record readiness and remaining blockers in the review and this plan.
 
 ### Acceptance criteria
@@ -173,20 +173,31 @@ subsequent implementation cycle.
   opportunistic fixes to 011.
 
 ### Risks / blockers
-- Older documents mix historical proposals with current direction; removal must
-  retain valid requirements and repair links without copying obsolete material
-  into another document.
+- No design or verification blocker remains. Runtime/platform gaps and 011 owner
+  checks remain open in the readiness review; documentation cannot close them.
+
+### Evidence — 2026-11-22
+
+| Item | Evidence / status |
+| --- | --- |
+| Inputs | Working spec/answered questions, architecture/protocol, 011 final and Phase 08/09 reviews, relevant protocol/transport/daemon/UI/file/preview modules, current project docs and app README |
+| Current docs | Reconciled README, glossary, requirements, decisions, desktop design, handoff and TODO. Removed historical design rounds, alternative/research archives and obsolete phase plans; current requirements and unresolved backlog remain. Comparison now defines evaluation criteria; app README distinguishes current runtime from target |
+| Runtime distinctions | Current 0.1 framing/Unix trust, shared paths, automatic missing-session recreation and discard-on-quit remain explicitly identified; no executable/dependency file changed |
+| Deliverable | [Readiness review](012-scryned-design-final-review.md): every R1–R6 requirement and R5 contract mapped, Q1–Q9 dispositions, retained/superseded guarantees, 11 target gaps and all inherited I13/T1–T15 plus Phase 08 optional debt/manual checks with severity, status and owner |
+| Acceptance matrix | 46 behavioral cases plus 9 native-platform/route setups; setup, interruption, observable outcomes and responsible component. Every target case is not run; daemon/CLI and independent second-language validation precede major UI migration |
+| Document verification | Local links and incoming references to changed docs pass; table code spans/whitespace pass. 48 JSON-RPC objects and one complete Screen parse; 24 valid request/event shapes, intentional invalid/unknown examples and nested result shapes checked; three digests, checkpoint length/palette and binary header verified |
+| Required verification | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --features trial -- -D warnings`, `cargo test --workspace --features trial` and `cargo audit` pass. 563 tests passed, 1 existing slow-client test ignored; audit has 23 allowed warnings, no vulnerabilities. Sandbox socket/audit-lock restrictions resolved with authorized reruns |
+| Boundaries | Documentation-only: no red/green runtime tests, real-machine acceptance, new conformance suite, second-language implementation or subsequent implementation spec/plan. No 011 finding or owner check closed |
+| Completion | Phase 03 complete, pending human review; design sufficient to author a bounded next implementation spec. Remaining product options outside 012 stay in TODO |
 
 ## Review gate
 
-Review the [protocol](../docs/scryned-protocol.md) and Phase 02 evidence.
-All required verification passes. After accepting Phase 02, run:
+Review the [readiness review](012-scryned-design-final-review.md), current project
+docs and Phase 03 evidence. All required verification passes. For an optional
+separate review, run:
 
-`Implement Phase 03 of specs/012-scryned-design-plan.md.`
+`Review Phase 03 of specs/012-scryned-design-plan.md.`
 
-An optional formal protocol review can be requested with:
-
-`Review Phase 02 of specs/012-scryned-design-plan.md.`
-
-After accepting the phase, an optional checkpoint commit preserves the reviewed
-protocol before consistency and readiness review.
+After accepting the package, an optional checkpoint commit preserves it. Then
+request a bounded implementation spec from the gap register and acceptance
+matrix. That is a new cycle; 011 owner checks remain open.

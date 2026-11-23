@@ -1,9 +1,9 @@
 # Workflow and requirements
 
-The owner's workflow and requirements, captured from the founding discussion on
-2026-10-30. The plan is the [design](design.md): its Status section and section
-12 hold the owner's decisions, and section 13 lists open questions. The
-[decisions](decisions.md) file summarizes them.
+Current workflow requirements. The [desktop design](design.md) describes interaction;
+the [daemon architecture](daemon-architecture.md) and [protocol](scryned-protocol.md)
+define ownership and service contracts. [Handoff](handoff.md) distinguishes built
+behavior from this target; [TODO](../TODO.md) tracks unfinished work.
 
 ## Why Scryne
 
@@ -27,25 +27,15 @@ useful; automatically importing Java projects or scanning dependencies is not.
 Debugging and completion are low priorities. Most builds and tests use commands
 such as `mvn clean test`.
 
-VS Code's main mismatch is its layout and navigation model. Its footprint is
-acceptable. Emacs provides useful buffer/window flexibility and Magit, but
-terminal behavior and a preference for modern mouse-friendly interaction make
-it an imperfect fit. A terminal multiplexer plus a separate editor still leaves
-clipboard, navigation, and attention split between applications. cmux is an
-important interaction reference, but its macOS focus does not meet the need to
-use the same project on Ubuntu at home.
-
 ## Core ideas
 
-The owner's statement of what makes Scryne worth building, 2026-11-10. No
-existing tool combines them. Several are structural, so a plugin for another
-tool cannot add them. The [daemon architecture](daemon-architecture.md#workspace-model-and-clients)
-defines the headless workspace boundary; the product comparison is in
-[comparison](comparison.md#fork-or-plugin-instead-of-scryne-2026-11-09).
+The [daemon architecture](daemon-architecture.md#workspace-model-and-clients)
+defines the headless workspace boundary; [product fit](comparison.md) lists
+evaluation criteria.
 
 - **An ADE.** A near-IDE experience, focused on many projects and agents across
   several machines.
-- **Every file, every mode.** Where appropriate: view, edit, Git diff, WYSIWYG
+- **Every file, every mode.** Where appropriate: view, edit, Git diff
   and open with an external application. Not every binary needs a viewer; a
   Blender file opens in Blender.
 - **UI and daemon are separate.** Work keeps running while the UI is closed or
@@ -57,8 +47,8 @@ defines the headless workspace boundary; the product comparison is in
   the same time.
 - **Frictionless.** Open the app and start a project quickly; add other things
   as you go.
-- **Light scanning.** Never bring the machine to its knees, as VS Code did when
-  working through WSL.
+- **Light scanning.** Keep filesystem discovery and service work bounded, including
+  when projects span hundreds of repositories.
 - **Attention management.** Show what needs attention, with one inbox for
   everything.
 - **Focus mode.** Switch to a project and see just what it needs, without
@@ -73,9 +63,10 @@ than replacing them.
 ## Work, artifacts, repositories, and sessions
 
 Work may be research, design, implementation, or review. It need not have a
-specification. A **project**, if added, is an optional named group of related sessions,
-repositories and documents, shown as a tree; it never filters what is shown
-(design section 1).
+specification. A project is a named grouping of folders, files, repositories and sessions
+within a daemon workspace. Each completed user-created project contains useful
+work, including a session-only project. Client focus mode filters tabs, while
+the Inbox remains global across projects.
 
 A typical piece of implementation work may contain a spec, questions, a plan,
 and several agent sessions. Sessions often happen in series: draft a spec,
@@ -87,14 +78,9 @@ spec and additional repositories with related changes. Sessions and repositories
 therefore have many-to-many relationships. An agent's current directory alone
 does not describe its entire scope.
 
-Managing several projects and many repositories in one tool is essential
-(owner, 2026-11-01). Today that means several VS Code windows, or one window on
-`~/src` with over 150 repositories and the memory and CPU that costs, although
-most of them are not in active use and a research project can touch several.
-"Just having all my active projects where I can see them will help."
-
-Allow ungrouped sessions and later association with a project. Do not assume
-an agent's internal subagents are independently accessible terminal sessions.
+Managing several projects and many repositories together is essential. Each
+session belongs to a project; moving its cwd does not change that association.
+Do not assume an agent's internal subagents are independently accessible terminals.
 Application metadata can record relationships, but Markdown files remain durable
 artifacts readable without Scryne.
 
@@ -118,10 +104,10 @@ short pastes as well as large/multiline input.
 
 ## One file, multiple view modes
 
-The user explicitly wants one open panel per file by default. Editing and diffing
+Use one open panel per file by default. Editing and diffing
 are modes of that panel, not reasons to open duplicate tabs.
 
-- Code documents have edit and diff modes.
+- Code documents open in preview with edit and diff presentations available.
 - Markdown documents have Source, Preview, and Diff modes.
 - Diff presentation can be inline or side by side, with an explicit comparison
   target such as unstaged, staged, or branch changes.
@@ -141,7 +127,8 @@ Keep the working document, disk version, Git index, and comparison base distinct
 Use the agreed [terminology](glossary.md): panels belong to tabbed groups. Named
 areas are an application-level concept for arranging and hiding related groups.
 
-Any panel type can occupy any group. A terminal has the same placement freedom
+Ordinary panels can occupy any group; the native Browser Preview has a
+dedicated right-dock surface. A terminal has the same placement freedom
 as a document, Git review list, or attention inbox. Preferred destinations from
 configuration are defaults, not permanent placement restrictions.
 
@@ -152,7 +139,7 @@ and potentially a temporary slide-out reveal. Configuration files should be
 able to describe named areas and default panel destinations. A graphical settings
 editor is not required initially.
 
-Defaults come first and choices come later (owner, 2026-11-10). Each panel type
+Defaults come first and choices come later. Each panel type
 has a default area, so nothing has to be chosen before work starts:
 
 | Panel type | Default area |
@@ -202,7 +189,7 @@ external until an integration supplies evidence of who caused it; do not label
 every external edit as an AI edit.
 
 Where status comes from, in what order, and the session states are set in
-[design](design.md) sections 2 and 3. Keep background-work indicators separate
+[design](design.md#attention). Keep background-work indicators separate
 where available. Notifications should reveal the relevant panel on demand, even
 if it is hidden, without stealing focus merely because an event arrived.
 
@@ -222,13 +209,10 @@ agents may commit on branches. Scryne should accommodate both workflows without
 imposing the work policy everywhere. An optional suggested commit message should
 land in an editable draft, with the human retaining control of the commit action.
 
-Agent autonomy comes in levels, apart from isolation (owner, 2026-11-01). At
-home agents now implement whole specs and plans and commit along the way on a
-branch (a worktree would be better); pushing is not ruled out. At work agents
-could do the same, with the human guarding the final merge into a branch (with
-squashed commits) and the push to GitHub, and opening the pull request to the
-default branch by hand, which work requires. Separately, work agents run in
-Docker to keep them away from credentials on the host.
+Agent autonomy and isolation are separate. Profiles may run tools allowed to
+commit on branches; developer policy controls merging, pushing and opening PRs.
+Containers protect host credentials; worktrees separate checkouts. Neither implies
+authority for a tool to cross the developer's delivery gates.
 
 Track review against the content inspected: later changes should become pending
 again. Do not clear review state merely because a repository panel received focus.
@@ -237,28 +221,21 @@ implementing it.
 
 ## Host and sandbox coexistence
 
-Primary personal platforms are Linux and macOS, Ubuntu first; Windows is a
-later test target. Agents can run locally or through an existing Docker/devbox
-launcher while the editor, Git review, and host service/tunnel terminals remain
-on the host.
-The reference sandbox shares the source directory and can use matching host and
-container paths.
+Linux, macOS and native Windows have equal standing for daemon and desktop
+architecture. WSL is another Linux environment. Each host/container daemon owns
+its paths, launch behavior and authoritative files; clients use the same contracts
+through local, SSH, private WSS/Tailscale and Docker/Podman routes. A workspace's
+identity is independent of its route, process incarnation and UI layout.
 
 Existing work-specific security controls and curated command tools remain
 external. Scryne should respect a configured launcher and environment rather
 than recreate that security system or silently fall back to host execution.
 Those work-specific controls are not required at home.
 
-Isolation comes in levels (owner, 2026-11-01). Git worktrees are the minimum
-for agents editing code safely; a human gate on merging that work into another
-branch, especially the default branch, is optional. A container keeps agents
-away from host credentials while sharing the host's source at the same path,
-which separates what the human may do from what the agent may do while both
-work on the same code. Scryne should work seamlessly with the app on the host
-and every agent shell in the container, without managing Docker itself.
-Remote machines over SSH may come later, as an SSH project whose files, agents
-and diffs look local to the machine running Scryne. Scryne does not add or
-block an agent's full-autonomy flags; the launch profile decides.
+A host client can present host projects and container projects together. Path
+spelling need not match between environments; resolve operations on the owning
+daemon. A failed sandbox launch never falls back to host execution. Existing
+container administration and agent autonomy flags remain the user's configuration.
 
 Session identifiers should route events independently of repository paths.
 
@@ -276,14 +253,51 @@ are welcome too.
 
 Built-in Jira, GitHub PR comment management and browser automation are not
 initial requirements. Existing command tools and web interfaces can continue
-doing that work. An embedded browser previews local HTML, web pages and media
-in one right-dock panel (spec 009); it is a preview, not automation. Optional integrations may later produce Markdown
+doing that work. The desktop Browser Preview displays HTML, web pages and media in a dedicated
+right-dock panel; it does not imply automation. Optional integrations may later produce Markdown
 artifacts or attention events.
 
-Tracking what to do next is a possible future need, if it is done at all
-(owner, 2026-11-01). Attention is not the only thing that gets lost: so does
-what needs doing. Jira covers some of it at work, but the owner keeps their own
-to-do lists too. Spec-driven development records what is done and what is in
-progress, but the owner still asks an agent to summarize what comes next. Some
-project management could come later; seeing every active project comes first.
-The [comparison](comparison.md) lists ADEs that pair a task board with agents.
+Optional task tracking can use existing Markdown plans and external systems.
+It must not make a task board or prescribed agent workflow mandatory.
+
+## Persistent services and editing recovery
+
+UI closure and disconnection leave daemon processes running. Empty daemons run
+until explicitly stopped; services are opt-in and sign-out survival requires a
+platform-tested deployment. Reboot/container shutdown loses live processes.
+Reattachment, process restart and agent-conversation resume are distinct.
+
+Several clients can connect simultaneously. Deliberate input acquires free
+terminal control; occupied takeover is explicit. Passive attach/resize/reconnect
+never steals it, input-idle ownership expires after five seconds, and uncertain
+input is never replayed. Exited status/attention persists independently of bounded
+final output retention.
+
+Authoritative files stay in the daemon environment. Client buffers/base versions
+and undo are local; drafts stay on their originating device. Hash-first reconnect
+uses exact-byte SHA-256, then identity/revision checks. External edits offer an
+explicit undoable three-way merge; reads/saves expose limits against direct writers.
+
+Files open in preview; local changes enter edit mode. Confirmed explicit Save
+returns the current draft to preview, with newer edits retained. Undo and matching
+external bytes retain edit mode/recovery until Save or explicit close/discard.
+Manual edit closure offers Save/Discard/Cancel and cannot close on failed/uncertain
+Save. UI shutdown/crash preserves recovery instead of saving or discarding files.
+Checkpoint drafts/bases at least every two seconds under continuous typing;
+show recovery failures and never silently evict drafts. Browser clients disclose
+unavailable durability and offer export.
+
+Deletion keeps preview or edited bytes available for Close or Save and restore.
+Restoration is create-if-absent; competing replacement cannot be overwritten.
+Unresolved deletion recovery survives shutdown, and incomplete bytes disable restore.
+
+Previews and embedded assets have finite TTLs/quotas separate from recovery.
+Last-view closure/navigation/shutdown starts idle expiry; crash accounting cannot
+pin remembered tabs while absent. Reopen/back/forward validates hashes, reuses
+retained equal bytes and fetches missing/changed bytes. Offline content is visibly
+unvalidated or unavailable. Late refresh results never replace edits.
+
+Markdown links/assets resolve relative to workspace source location. Render HTML
+and Mermaid within the protocol's isolated, bounded client rendering contract;
+invalid/oversized diagrams keep editable source and visible fallback. Active
+content has no daemon credentials or command authority.

@@ -1,10 +1,10 @@
 # Scryne app
 
-Scryne's desktop app, in Rust. It started as a copy of the
-[GPUI component trial](../prototypes/gpui-trial/README.md), which stays as the
-trial record; its results are in
-[results.md](../prototypes/gpui-trial/docs/results.md). The design and the
-phased plan are in [docs/design.md](../docs/design.md).
+Scryne's Rust workspace contains the GPUI desktop application, `scryned`,
+`scry`, and shared protocol/client/transport crates. This README describes the
+current runtime and its checks. [Handoff](../docs/handoff.md) records acceptance
+limits; the [architecture](../docs/daemon-architecture.md) and
+[protocol 0.2](../docs/scryned-protocol.md) describe target behavior not yet shipped.
 
 Stack:
 
@@ -31,11 +31,9 @@ The headless trial (below) checks:
 
 ## Docs
 
-The trial's records stay with the prototype:
-
-- [results.md](../prototypes/gpui-trial/docs/results.md): what the trial observed and measured.
-- [design-process.md](../prototypes/gpui-trial/docs/design-process.md): how the GPUI design was reached:
-  alternatives considered, evidence, and review notes.
+- [Desktop design](../docs/design.md)
+- [Current runtime status](../docs/handoff.md)
+- [Target acceptance matrix](../specs/012-scryned-design-final-review.md)
 
 ## Prerequisites
 
@@ -221,24 +219,16 @@ changes, a clean repository in `sandbox`, one with an untracked file three
 levels down in `work/team/deep`, and `upstream/clone`, a clone of the bare
 `upstream/origin.git`. It refuses to write into a non-empty directory that lacks its marker file.
 
-Scryne opens the workspace folders saved in `workspace.json` in the state
-directory; on the first run, the `folders` in `settings.jsonc`. A folder named
-as the one argument is opened first, for that run only. The explorer shows each
-open folder as a top-level node, and shells start in the first folder. Open
-folder… (in the explorer header and the Ctrl+K picker) adds folders with the
-native picker; Close folder (the header, a folder's context menu, the picker)
-closes one, asking first when tabs are open in it; the picker lists recently
-closed folders to open again. The default layout has:
+Scryne restores projects from `workspace.json` in the state directory. The
+Projects panel groups folders/files and sessions, supports New project and
+membership changes, and shows repository status independently of tree expansion.
+The default layout places the Inbox above Projects in a 340 px left dock,
+a session from the default terminal profile in the center, and an initially
+collapsed bottom Utilities area. The Inbox shows attention and hides when empty.
 
-- a 340 px left dock with the Inbox (a placeholder until agents report their
-  status) above the explorer;
-- a session from `default_profile` in the center (else the first Terminal
-  profile, else a plain `$SHELL`);
-- an empty bottom Utilities area, collapsed.
-
-Areas are named by position: Left, Right, Bottom and Main. Toggle Explorer
-follows the explorer: dragged to the right dock, it collapses and reveals that
-dock. Reset layout (in the picker) puts everything back.
+Areas are named Left, Right, Bottom and Main. The Projects toggle follows the
+panel when it moves; Reset layout restores defaults. A saved UI layout is client
+presentation state, not the daemon workspace identity.
 
 Files open in the surface their kind needs. Text and Markdown open in the
 file panel, images in the image panel. Video, audio and binary files such as
@@ -252,14 +242,14 @@ set, with the path as the only argument and no shell. A failure shows as a
 notification. A file with unsaved edits opens as saved, with a notice.
 
 The layout is saved to `layout.json` in the state directory (or to
-`$SCRYNE_LAYOUT`) and restored on the next start, whichever folders are open. Terminals restored after a
-restart are new processes.
+`$SCRYNE_LAYOUT`) and restored on the next start, whichever projects are open.
+Sessions still held by the local daemon are reattached without starting new
+processes. Quitting leaves those sessions running; the current quit prompt
+covers unsaved documents and offers Discard and Quit or Cancel. It does not
+implement the target design's durable draft recovery.
 
-Quitting asks first when files have unsaved changes or agent sessions are
-running, listing both with each agent's status; an agent session is one
-started from an agent profile, or any session that has sent an OSC 7501
-report, until it returns to its shell. On the next start each agent session follows its
-profile's `restore`: `resume` (the default when the profile has a `resume`)
+When the daemon no longer holds a saved session, the current restoration path
+starts a new process. An agent session then follows its profile's `restore`: `resume` (the default when the profile has a `resume`)
 types `<resume> || <resume_fallback>` in bash, zsh and fish and the resume
 alone in other shells, or the fallback when `{agent_session}` is unknown;
 `ask` shows an "agent not running" banner whose Resume button types
@@ -268,7 +258,9 @@ agent profile without `resume` gets the banner with Restart, which types
 `command` with a new `{agent_session}`. Typing in the session removes the
 banner. With `resume_latest`, only the session focused last among those with
 the same profile and directory resumes; the others get the Resume banner.
-Terminal and program sessions start again from their profiles.
+Terminal and program sessions missing from the daemon start again from their
+profiles. Target 0.2 makes process restart explicit; existing automatic restoration
+is an implementation difference tracked in the design review.
 
 ### Agent status
 
@@ -315,8 +307,8 @@ New session (Ctrl+Shift+N; Cmd+Shift+N on macOS) lists the profiles in the
 file's order, then Edit profiles…, which opens `settings.jsonc` (writing the
 starter file first when there is none). Saving it from that panel reloads the
 settings. After a profile, it asks for a directory: the folder selected in the
-Explorer, else the focused session's directory, else the first workspace
-folder, else home; the workspace folders follow, and a typed directory works.
+Projects panel, else the focused session's directory, else the first project
+folder, else home; project folders follow, and a typed directory works.
 An agent profile in a project whose only item is an existing folder starts
 in that folder without asking; its "Choose directory for …" row asks instead.
 New terminal starts `default_profile`, else the first Terminal profile, else
@@ -348,7 +340,8 @@ Every session has a UUID, kept in the layout. Its programs get it as
 
 ### Keys
 
-On Linux and Windows the plain Ctrl shortcuts work outside terminals. Inside a
+The non-macOS binding set uses plain Ctrl shortcuts outside terminals; this
+describes key bindings, not a native Windows build claim. Inside a
 terminal those keys go to the shell, and the Ctrl+Shift alternates work
 everywhere. macOS uses Cmd for the Ctrl-letter shortcuts and needs no
 alternates; Ctrl+\` and Shift+Esc are the same on every OS.
