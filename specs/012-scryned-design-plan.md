@@ -2,10 +2,11 @@
 
 Spec: [012-scryned-design-spec.md](012-scryned-design-spec.md).
 
-Status: Phase 01 partially implemented; questions 01 are folded into the spec.
-Architecture completion and the audit failure below remain. Phases 02–03 are
-unstarted. This plan produces documents.
-The subsequent implementation cycle is authored from the accepted design.
+Status: Phase 01 is complete and ready for review; all required verification
+passes. Phases 02–03 are unstarted. This plan
+produces documents; implementation belongs to a subsequent cycle.
+
+Prose words per phase, excluding tables and fenced code: 244 / 294 / 297.
 
 ## Phase 01 - Architecture and design decisions
 
@@ -13,62 +14,61 @@ Goal: establish the headless ADE boundary and resolve the product decisions
 needed by the protocol.
 
 ### Tasks
-- [x] Reconcile the existing architecture, 011 reviews, and current implementation
-  with the spec's established direction; identify only unresolved decisions.
-- [x] Apply R1's workspace/project/window terminology when reconciling older
-  documents; the spec's explicit direction takes precedence over their conflicting
-  definitions. Use repository artifacts rather than requiring this conversation.
-- [x] Generate `012-scryned-design-questions-01.md` with recommendations and their
-  consequences. Cover lifecycle, terminal takeover, shared attention, security
-  enrollment, client recovery caches and device switching where not settled.
-- [-] Apply the answered decisions to the architecture; all nine answers are
-  folded into the spec. Retain numbered question sets as clarification history.
-- [-] Rewrite `docs/daemon-architecture.md` as current design only, including
-  ownership and topology diagrams, platform responsibilities, service boundaries,
-  the threat model, and file-editing/recovery sequences. Remove historical
-  commentary, research archives and superseded proposals; repair incoming links.
-  History remains in sequential specs and Git, not an appendix in `docs/`.
-- [ ] Define hash-first reconnect, concurrent/offline editing, bounded disposable
-  preview caches, protected drafts/bases, linked documents/assets and navigation.
-  Separate preview/edited mode from dirty state; cover live refresh, last-view
-  idle TTLs, UI shutdown/crash, restored views and client-side Mermaid rendering.
-  Specify manual Save/Discard/Cancel closure, failed-save retention and local
-  recovery across UI shutdown, including clean edited-file state.
-- [x] Record phase evidence and unresolved items in this plan.
+- [x] Reconcile architecture, 011 reviews and implementation with the spec;
+  identify unresolved decisions and apply workspace/project/window terminology.
+- [x] Generate and retain questions 01 with explicit answers and consequences.
+- [x] Apply all nine folded decisions to the architecture.
+- [x] Rewrite `docs/daemon-architecture.md` as current design with ownership and
+  topology diagrams, platform/service boundaries, security and editing/recovery
+  sequences. Remove historical proposals and repair incoming links.
+- [x] Define hash-first reconnect, concurrent/offline editing, protected drafts
+  and bases, bounded preview caches, linked documents/assets and navigation.
+- [x] Define open-to-preview, edit and save-to-preview transitions, deletion
+  close/restore actions, refresh races,
+  last-view TTLs, crash/restoration accounting, Mermaid rendering and manual
+  Save/Discard/Cancel closure versus UI shutdown.
+- [x] Pass required verification: fmt, Clippy, tests and audit pass.
+- [x] Record evidence, remaining risks and the next review gate.
 
 ### Acceptance criteria
-- Established WebSocket/JSON-RPC, single-developer topology and native Windows
-  decisions are preserved; no daemon-to-daemon design is introduced.
-- Each product decision has an explicit answer; persistence guarantees distinguish
-  client failure from daemon and host failure.
-- The architecture assigns each authoritative state to one owner and separates
-  local unsaved-draft recovery from authoritative saves and device handoff.
-- Preview eviction cannot destroy edits or merge bases; equal hashes avoid
-  transfer without substituting for file identity or save concurrency checks.
+- Preserve WebSocket/JSON-RPC, the single-developer topology and native Windows;
+  no daemon-to-daemon design.
+- Every product decision has an explicit answer; distinguish client, daemon
+  and host failure.
+- Assign authoritative state to one owner; separate local draft recovery,
+  authoritative saves and device handoff.
+- Preview eviction cannot destroy drafts/bases; equal hashes avoid transfer
+  without replacing file identity or conditional-save checks.
 
 ### Out of scope
-- Runtime code, prototype execution, UI selection or migration, implementation plans.
+- Runtime/dependency changes, prototype execution, UI selection or migration,
+  implementation plans and Phase 02 protocol schemas.
 
 ### Risks / blockers
-- Product decisions may require multiple question rounds; unanswered items remain
-  open. Pause for answers before dependent documentation is treated as settled.
+- No remaining verification blocker. Separately authorized dependency maintenance
+  resolves RUSTSEC-2026-0592 with `url 2.5.9` and its required
+  `form_urlencoded 1.2.3` dependency in `app/Cargo.lock`; no audit exception added.
 
 ### Evidence — 2026-11-22
 
 | Item | Evidence / status |
 | --- | --- |
-| Reconnaissance | 011 spec, questions 01–03, final and Phase 09 reviews; architecture, glossary and design; daemon/session/client/transport code and `documents.rs` |
-| Settled architecture | [Current sections](../docs/daemon-architecture.md#current-design-scope): topology, authority, security boundary, persistence and editing diagrams; historical material still awaits removal under the revised requirements |
-| Decisions retained | 011 Q7: deferred terminal holder; Q9: shared status/unread; Q16: no silent replacement; Q19: I/O-free client core |
-| Questions | [Questions 01](012-scryned-design-questions-01.md): all nine answered and folded. Q3 adds ownership expiry; Q5 replaces pairing with labeled token issuance. The technical bootstrap question is answered with platform sources; no unanswered question carried forward |
-| Prior document checks | Local file links, whitespace and question numbering passed; questions 887 prose words. History preservation is superseded by the cleanup requirement below |
-| Verification | fmt, strict Clippy and workspace tests pass; the 60-second test remains ignored; audit fails on `url 2.5.8`, RUSTSEC-2026-0592 (patched in 2.5.9), plus 23 allowed warnings |
-| Audit owner | Repository dependency maintenance, outside this documentation-only phase; no dependency or audit exception changed |
-| Completion | Phase not complete: architecture fold/cleanup and passing required verification remain; no runtime behavior changed |
-| Requirement revision | Current-design-only docs; hash-first reconnect; concurrent/offline editors; finite preview TTLs and quotas; linked Markdown/images, navigation and defined HTML scope |
-| Preview lifecycle revision | First edit promotes preview to edited; connected clean previews refresh; idle TTL starts on last-view release including shutdown; restoration revalidates retained bytes. Crash accounting, cache budgets and rendering limits remain design work; Mermaid renders in the client |
-| Fold checks | Local links, whitespace and requirement lengths pass; spec 1,292 → 1,309 prose words, questions 1,450, phases 359/331/315, within hard ceilings. Growth adds explicit manual-close/recovery requirements; policy answers replace open wording |
-| Handoff | Resume Phase 01: remove historical architecture material and obsolete question markers; implement settled lifecycle, terminal expiry, tokens, merge and cache rules in the design. Select bootstrap mechanism and finite protocol limits without reopening accepted product choices |
+| Inputs | Working spec, folded questions 01, prior architecture, 011 final/Phase 09 reviews, incoming documentation links and existing file/transport boundaries |
+| Q1–Q2: lifetime | [Lifecycle](../docs/daemon-architecture.md#lifecycle-and-persistence): persistent idle daemon; manual/on-demand and optional service startup; platform-specific sign-out limits |
+| Q3–Q4: terminals | [Control](../docs/daemon-architecture.md#terminal-control-and-reattachment): five-second input-idle lease, explicit occupied takeover, disconnect release, uncertainty handling; 24-hour exited history with 1 GiB budget and eviction marker |
+| Q5–Q6: access | [Security](../docs/daemon-architecture.md#security-and-credentials) and [routes](../docs/daemon-architecture.md#connections-and-endpoint-discovery): protected same-user bootstrap over pinned loopback WSS; labeled tokens, individual/subtree revocation and private browser/phone access |
+| Q7–Q9: editing | [Recovery](../docs/daemon-architecture.md#editor-mode-and-local-recovery) and [reconciliation](../docs/daemon-architecture.md#hash-first-reconnect-and-concurrent-editing): two-second checkpoints, originating-client drafts and explicit undoable merge |
+| Editor revision | Spec 1,286 → 1,298 prose words; deletion and equality acceptance cases cover explicit restore/Save and retained recovery. User clarification: confirmed explicit save returns to preview; undo and matching external content retain edit mode and recovery until Save or close/discard. [Deleted files](../docs/daemon-architecture.md#deleted-files) offer Close or Save and restore, with protected restoration bytes, create-if-absent and newer-edit/uncertain-outcome handling |
+| File boundaries | Exact-byte SHA-256, distinct identity/revision/hash, conditional I/O, uncertain saves, deletion/rename/replacement, direct-writer race limits and refresh generation checks |
+| Preview boundaries | [Caches](../docs/daemon-architecture.md#preview-caches-and-live-refresh): 30-minute idle TTL, 512 MiB disposable disk, separate 1 GiB recovery budget, active/render bounds, shared references and conservative crash accounting |
+| Rendering | [Resources](../docs/daemon-architecture.md#linked-documents-html-and-mermaid): workspace-relative resolution, navigation, scoped HTML, isolated Mermaid with finite input/layout/render limits and visible fallback |
+| Diagrams | Topology and ownership diagrams; terminal reattachment, concurrent-save and UI recovery sequences |
+| Link repair | Narrow edits in `TODO.md`, `docs/requirements.md` and `docs/comparison.md`; six references to removed anchors repaired. Broad consistency cleanup remains Phase 03 |
+| Document validation | Changed-file local links and all incoming architecture anchors pass; whitespace passes. Manual requirement/decision walkthrough; no runtime tests added for prose |
+| Required verification | Rerun after the dependency update: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --features trial -- -D warnings` and `cargo test --workspace --features trial` pass; 563 tests passed, 1 existing slow-client test ignored. `cargo audit` passes: no vulnerabilities, 23 allowed warnings |
+| Inherited acceptance | No 011 finding or owner/platform check is closed by this documentation; no new runtime or real-machine acceptance claimed |
+| Completion | Phase 01 complete, pending human review; documentation tasks and all required verification pass. No unanswered product question; no Phase 02–03 work started |
+| Handoff | Review the architecture, technical defaults and dependency update; after accepting Phase 01, proceed to Phase 02 |
 
 ## Phase 02 - Normative application protocol
 
@@ -137,7 +137,8 @@ subsequent implementation cycle.
   Cover refresh/edit races, large-file back/forward reuse, shutdown/crash and
   restoration across TTL expiry, shared assets and Mermaid rendering/fallback.
   Distinguish manual Save/Discard/Cancel closure from UI exit, failed close-time
-  saves and recovery of edited files.
+  saves, explicit save-to-preview transitions after undo or identical external
+  writes, deleted-file close/restore and recovery of unsaved files.
 - [ ] Check document links, schema/example consistency and every R1–R6 criterion;
   record readiness and remaining blockers in the review and this plan.
 
@@ -159,10 +160,10 @@ subsequent implementation cycle.
 
 ## Review gate
 
-Review the folded [spec](012-scryned-design-spec.md) and the recorded
-[answers](012-scryned-design-questions-01.md), then run:
+Review the [architecture](../docs/daemon-architecture.md) and Phase 01 evidence.
+All required verification passes. After accepting Phase 01, run:
 
-`Use the human-gated-spec-driven-ai-development skill to implement-next-phase for specs/012-scryned-design-plan.md. Resume Phase 01 from the folded decisions.`
+`Use the human-gated-spec-driven-ai-development skill to implement-next-phase for specs/012-scryned-design-plan.md. Begin Phase 02.`
 
-Do not advance to Phase 02 until Phase 01's acceptance criteria and required
-verification pass.
+After accepting the phase, an optional checkpoint commit
+preserves the reviewed design before protocol work.

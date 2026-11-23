@@ -148,11 +148,10 @@ tunnel Quick Command.
 ### What Scryne can take from Orca
 
 Orca is MIT; reuse needs its notice and a check of each file's dependencies.
-Ideas worth reading before settling the daemon are collected in
-[daemon architecture](daemon-architecture.md#remote-terminals-in-orca-and-zed-2026-11-09):
-remote terminal leases with keep-until-reset, `ssh -G` host import, listening
-port detection for tunnels and forwards, and a launch hook as the model for a
-configured devbox launcher.
+Potential extensions include `ssh -G` host import, listening-port detection
+for tunnels and forwards, and a launch hook for a configured devbox launcher.
+The [daemon architecture](daemon-architecture.md#terminal-control-and-reattachment)
+defines Scryne's terminal ownership and lifetime contract.
 
 ## Historical survey (2026-11-01)
 

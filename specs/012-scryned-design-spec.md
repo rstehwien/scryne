@@ -122,15 +122,15 @@ to the short spec's word budget.
    workspace location, never its local cache path. The design defines navigation
    history/back/forward, HTML support boundaries, resource loading, external links,
    access scope and active-content isolation from daemon credentials and commands.
-8. A retrieved file starts in preview mode; its first local edit promotes it
-   to edited mode. Mode and unsaved-change state are distinct. Connected previews
-   refresh on external UI/agent changes; missed events reconcile on reconnect.
-   Refresh never overwrites local edits made while a fetch is in flight.
+8. Files open in preview mode; local changes enter edit mode. Confirmed saves
+   return to preview unless newer edits remain. Failed/uncertain saves retain drafts.
+   Undo and matching external content/hashes retain edit mode and recovery until
+   explicit Save or close/discard. Previews refresh/reconcile without overwriting edits.
 9. A preview's idle TTL starts when its last open view closes or navigates away,
    including UI shutdown; reopening suspends that TTL. Cached bytes survive within
    TTL and quota limits. Reopening checks the current hash, reuses matching retained
    content and downloads changed or evicted content.
-10. Session restoration does not pin preview content while the UI is absent.
+10. Session restoration alone does not pin ordinary preview content while the UI is absent.
     The cache design defines crash-safe idle timestamps, shared resource references,
     active-view resource bounds and quota eviction. Navigation history retains
     locations independently of cached bytes. Offline previews identify content as
@@ -142,17 +142,20 @@ to the short spec's word budget.
 
 | File interaction | Result |
 | --- | --- |
-| Explicit save | Updates the authoritative workspace file after revision checks; without file closure, the file remains in edited mode |
-| Manual close of dirty edited file | Warns that unsaved changes will be lost; offers Save, Discard and Cancel |
+| Explicit save | Updates the authoritative workspace file after revision checks; confirmed save of the current draft returns to preview without closing and releases ordinary draft/base recovery data; newer edits remain in edit mode |
+| Matching content | Undo or identical external edits never switch modes or discard recovery automatically. Explicit Save writes intended bytes or confirms exact byte equality at a checked revision before completing a no-op; hash equality alone neither completes Save nor resolves an unknown outcome |
+| Manual close of edit-mode file | Offers Save, Discard and Cancel; warns about discarding unsaved changes when present |
 | Save and close | Only confirmed successful save permits closure, releases recovery data and returns the file to preview caching; conflicts, failures and uncertain outcomes retain the draft |
 | Discard and close | Explicitly discards local edits, releases recovery data and returns the file to preview caching; discarded draft bytes never become saved preview content |
 | Cancel close | Keeps the edited file and its draft open |
-| Manual close of clean edited file | Returns to preview caching without an unsaved-change warning |
+| Manual close of preview | Closes without an unsaved-change warning; last view starts the idle TTL or explicitly releases a deletion-restoration copy |
 | Last view closed | Starts the preview idle TTL; other open views keep the resource active |
 | Shared views | Closing one view does not discard edits or recovery data still used by another view of the file |
-| UI closure/crash | Preserves edited-file state and local recovery data for restoration; neither discards drafts nor saves workspace files implicitly |
-| External change to clean content | Reloads automatically; reconnect validates freshness |
-| External change to dirty content | Preserves the draft and offers three-way merge preview. Apply merge is explicit and undoable; overlaps require resolution. Saving still requires explicit Save and a fresh revision check |
+| UI closure/crash | Preserves edit-mode snapshots/bases even with no net differences, pending saves and deletion-recovery records; saved previews follow disposable-cache rules; neither discards drafts nor saves workspace files implicitly |
+| External change to preview | Reloads automatically; reconnect validates freshness |
+| External change to edit-mode content | Preserves the draft and offers three-way merge preview. Apply merge is explicit and undoable; overlaps require resolution. Saving still requires explicit Save and a fresh revision check |
+| Deleted on host | Preview and edit-mode files stay open with available bytes and offer Close or Save and restore. Edit-mode closure retains Save/Discard/Cancel. Restoration uses create-if-absent, never overwrites a replacement, and returns to preview after confirmed save unless newer edits remain |
+| Unresolved deletion | Protect available restoration bytes within the recovery quota across UI shutdown/crash until explicit close/discard or confirmed restoration; show storage failures. Incomplete bytes disable restoration with an explanation; failures/uncertainty preserve content |
 
 ## R5 Protocol completeness
 
@@ -212,5 +215,8 @@ is not required.
    diagrams, document updates and invalid or oversized input.
 9. Editor scenarios distinguish manual Save/Discard/Cancel closure from UI
    shutdown and crash recovery. They cover failed/uncertain close-time saves,
-   retained clean edited files, recovery-write failures and discarded drafts never
+   save-to-preview transitions, recovery-write failures and discarded drafts never
    reappearing as authoritative preview content.
+10. Deletion scenarios cover preview and edited files, close/restore, missing
+    bytes and competing recreation. Undo and identical external writes retain
+    edit mode until confirmed explicit Save or explicit close/discard.

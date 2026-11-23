@@ -39,9 +39,9 @@ use the same project on Ubuntu at home.
 
 The owner's statement of what makes Scryne worth building, 2026-11-10. No
 existing tool combines them. Several are structural, so a plugin for another
-tool cannot add them; the comparison is in
-[daemon architecture](daemon-architecture.md#vscodium-its-remote-extension-host-and-paseo-2026-11-10)
-and [comparison](comparison.md#fork-or-plugin-instead-of-scryne-2026-11-09).
+tool cannot add them. The [daemon architecture](daemon-architecture.md#workspace-model-and-clients)
+defines the headless workspace boundary; the product comparison is in
+[comparison](comparison.md#fork-or-plugin-instead-of-scryne-2026-11-09).
 
 - **An ADE.** A near-IDE experience, focused on many projects and agents across
   several machines.

@@ -150,13 +150,13 @@ evidence that every format or platform already works.
   pool of parked pages because teardown still leaks on Linux. Decide: tabs
   allow no side-by-side comparison, and R4.5 pauses audio in a background tab
   (an exception would allow background listening). See
-  [daemon architecture](docs/daemon-architecture.md#more-than-one-browser-or-media-view).
+  [daemon architecture](docs/daemon-architecture.md#linked-documents-html-and-mermaid).
 - [ ] **Later: design mode.** An explicit toggle injects a picker; a click
   copies the element's outer HTML, computed styles, selector and URL, or pastes
   them into a chosen agent terminal. A narrow exception to spec 009 R3.5's
   no-bridge rule: only while toggled on, one checked message type. Screenshots
   wait on checking engine support. See
-  [daemon architecture](docs/daemon-architecture.md#design-mode).
+  [daemon architecture](docs/daemon-architecture.md#linked-documents-html-and-mermaid).
 - [ ] **Load workspace assets and local web apps.** Built (loopback server,
   spec 009 Phases 04 and 08); the three.js page renders on Ubuntu. Pointer
   interaction and the Mac remain. HTML, relative assets and diagrams come
@@ -353,11 +353,10 @@ evidence that every format or platform already works.
 
 ## Persistent sessions and remote workspaces
 
-The detailed [daemon architecture](docs/daemon-architecture.md) preserves the
-discussion, ownership and sequence diagrams, local-cache/remote-save conflicts,
-transport design, multi-file preview implications, Zed/Orca references and
-licensing direction. It is a design proposal for the next architectural cycle,
-not part of spec 009. The checklist here tracks the remaining decisions.
+The [daemon architecture](docs/daemon-architecture.md) defines the target
+ownership, lifecycle, connections, editing/recovery and preview boundaries.
+Spec 012 documents that design; it does not implement the runtime. The checklist
+here tracks implementation and future extensions.
 
 Consolidated direction from the owner's remote-work and `scryned` notes:
 a rootless, separate daemon per machine/container owns projects, sessions,
@@ -457,11 +456,11 @@ scheduled:
   HTTP server or port forward per daemon; the daemon still enforces the project
   root. Remote dev servers (WebSockets, hot reload) need a TCP tunnel carried
   by the protocol instead. See
-  [daemon architecture](docs/daemon-architecture.md#serving-previews-from-a-daemon-2026-11-09).
+  [daemon architecture](docs/daemon-architecture.md#linked-documents-html-and-mermaid).
 - [ ] **Research remote references and container sequencing.** Compare Zed
   remote/dev containers, VS Code Remote-SSH, Orca SSH and Arbor's daemon.
-  Zed's and Orca's code was read on 2026-11-09 ([notes](docs/daemon-architecture.md#remote-terminals-in-orca-and-zed-2026-11-09));
-  VS Code Remote-SSH and Arbor remain.
+  Apply the current [connection boundaries](docs/daemon-architecture.md#connections-and-endpoint-discovery)
+  when assessing reference implementations.
   Connect to the existing devbox first; Docker/Podman workspace support and
   building/starting from `.devcontainer/devcontainer.json` come later. Zed's
   server upload and devcontainer CLI are reference approaches to verify.
