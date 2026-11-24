@@ -36,15 +36,15 @@ architecture without creating a new product decision.
 | R4.3 | [P editing recovery](../docs/scryned-protocol.md#client-editing-and-deletion-recovery); Q7 and folded editor direction | A31–A36 |
 | R4.4 | P editing recovery, file observations; Q8–Q9 | A24–A30, A34–A36 |
 | R4.5 | [P observations](../docs/scryned-protocol.md#observations-reads-and-watches); exact-byte hash, revision/identity and checked-read limits | A23–A25 |
-| R4.6 | [P preview budgets](../docs/scryned-protocol.md#preview-scopes-resources-and-caches), protected recovery | A36–A41 |
-| R4.7 | P scopes/resources; [A linked content](../docs/daemon-architecture.md#linked-documents-html-and-mermaid) | A37–A38, A42–A44 |
+| R4.6 | [P preview budgets](../docs/scryned-protocol.md#confined-read-scopes), protected recovery | A36–A41 |
+| R4.7 | P scopes/resources; [A linked content](../docs/client-editing.md#linked-documents-html-and-mermaid) | A37–A38, A42–A44 |
 | R4.8 | P client transition table; folded editor direction and spec file interaction table | A27–A33, A39 |
-| R4.9 | [A cache lifecycle](../docs/daemon-architecture.md#preview-caches-and-live-refresh), P cache rules | A38–A41 |
+| R4.9 | [A cache lifecycle](../docs/client-editing.md#preview-caches-and-live-refresh), P cache rules | A38–A41 |
 | R4.10 | P journal/dead-run accounting, shared references and navigation | A38, A40–A41 |
 | R4.11 | P Mermaid families/limits/isolation; A linked content | A44–A45 |
 | R4 file interaction table: Save, matching content, close actions | P client transition and save tables | A27–A33 |
 | R4 file interaction table: shared views, UI exit, external changes | P client recovery/cache rules | A24, A31–A33, A39–A40 |
-| R4 file interaction table: deletion/restore | [A deleted files](../docs/daemon-architecture.md#deleted-files), P create-if-absent | A34–A36 |
+| R4 file interaction table: deletion/restore | [A deleted files](../docs/client-editing.md#deleted-files), P create-if-absent | A34–A36 |
 | R5 identity/versions | P types/evolution | A02, A08 |
 | R5 requests | [P admission/completion](../docs/scryned-protocol.md#admission-completion-and-retention) | A11–A13, A26–A30 |
 | R5 synchronization | [P snapshots](../docs/scryned-protocol.md#snapshots-subscriptions-and-shared-services) | A14, A22 |

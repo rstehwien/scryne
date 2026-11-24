@@ -14,7 +14,7 @@ instructions are in [app/README](../app/README.md).
 | Attention and tabs | Shared daemon session status, tab badges, project focus/pins, Inbox and project indicators; [006](../specs/006-attention-plan.md), [008](../specs/008-tabs-plan.md), [010](../specs/010-inbox-plan.md) | Formal 008 review; 010 owner/Mac checks remain |
 | Native previews | File routing, images, external opener, optional right-dock WebKit preview, local HTML/media and loopback file server; [009](../specs/009-previews-plan.md) | Mac, real opener/media/interaction checks and owner decisions remain in TODO |
 | Terminal daemon | Local UI sessions run in `scryned`; Unix socket and command byte-stream routes, versioned 0.1 wire, terminal checkpoints and `scry`; [011](../specs/011-scryned-plan.md) | Owner R10 checks and inherited debt remain; full 012 services are absent |
-| Headless ADE design | [Architecture](daemon-architecture.md), [target 0.2 protocol](scryned-protocol.md), [readiness/acceptance review](../specs/012-scryned-design-final-review.md) | Documentation only; subsequent runtime implementation required |
+| Headless ADE design | [Architecture](daemon-architecture.md), [target 0.2 protocol](scryned-protocol.md), [client editing](client-editing.md), [readiness/acceptance review](../specs/012-scryned-design-final-review.md) and [second opinion](../specs/012-scryned-design-second-opinion.md) | Documentation only; subsequent runtime implementation required |
 
 The current GUI connects its terminal service locally. Projects, file buffers,
 file I/O, tree/Git services and previews still use desktop-owned code. Native
@@ -33,8 +33,10 @@ clients share a daemon; no daemon federation is required. Linux, macOS and nativ
 Windows have equal architectural standing. WSL remains a Linux deployment.
 
 All routes use the same WSS/JSON-RPC 2.0 contract with explicit authentication,
-trust and resource bounds. Local `scry` can issue tokens; authenticated clients
-can delegate and revoke them. Idle daemons persist, terminals have short control
+trust and resource bounds. `scryned token new` mints the first token; authenticated
+clients issue, delegate and revoke the rest. Terminal input is a binary stream,
+screens are run-encoded, and projects, roots, launch profiles, attention, Git
+reads and search are daemon services. Idle daemons persist, terminals have short control
 leases, exit metadata outlives bounded history, and unknown operations/input
 cannot be blindly replayed. Editing uses conditional daemon saves, hash-first
 reconnect, local two-second recovery and bounded isolated previews. These are
@@ -56,9 +58,12 @@ A passing Cargo suite does not replace those manual/native checks or validate 0.
 
 ## Continue work
 
-Review [012 Phase 03](../specs/012-scryned-design-plan.md#phase-03---consistency-and-readiness-review)
-and its [readiness review](../specs/012-scryned-design-final-review.md). After
-acceptance, author a bounded implementation spec against the current tree.
+Review [012 Phase 03](../specs/012-scryned-design-plan.md#phase-03---consistency-and-readiness-review),
+its [readiness review](../specs/012-scryned-design-final-review.md) and the
+[second opinion](../specs/012-scryned-design-second-opinion.md) whose findings the
+architecture and protocol now reflect. After acceptance, author the implementation
+spec as a vertical slice (transport, tokens, operations, sync, terminals) against
+the current tree, then project/root/attention services, then files and previews.
 Validate daemon services through `scry` and an independent second-language client
 before a major desktop migration. The acceptance matrix defines observations,
 not a phased code-fix plan or completed conformance run.

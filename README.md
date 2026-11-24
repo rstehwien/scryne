@@ -23,6 +23,7 @@ Agents keep their own authentication, models and execution environments.
 - [Decisions](docs/decisions.md) and [desktop design](docs/design.md)
 - [Headless ADE architecture](docs/daemon-architecture.md)
 - [Target WebSocket/JSON-RPC protocol](docs/scryned-protocol.md)
+- [Client editing, recovery and previews](docs/client-editing.md)
 - [Design readiness and acceptance matrix](specs/012-scryned-design-final-review.md)
 - [Remaining work](TODO.md)
 

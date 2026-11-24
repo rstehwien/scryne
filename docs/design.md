@@ -2,7 +2,8 @@
 
 This document describes client interaction and product requirements. The
 [daemon architecture](daemon-architecture.md) assigns authority and the
-[protocol](scryned-protocol.md) defines service semantics. [Handoff](handoff.md)
+[protocol](scryned-protocol.md) defines service semantics; [client editing](client-editing.md)
+holds the editor, recovery and preview policy clients share. [Handoff](handoff.md)
 records current runtime coverage; [TODO](../TODO.md) tracks unfinished features.
 This is not a phased implementation plan.
 
@@ -175,7 +176,7 @@ pauses hidden media. Broader browser tab/layout behavior is separate work.
 
 ## Files, Markdown and previews
 
-A file is identified by workspace/file/location, never its cache path. One panel
+A file is identified by its workspace location, never its cache path or inode. One panel
 per file is reused by default; explicit extra views share buffers. Source,
 Preview and Diff are presentations of that document. Opening starts in preview;
 local changes enter edit mode and protect draft/base recovery. Undo to identical
@@ -191,8 +192,8 @@ typing. Failures are visible; browser clients disclose unavailable durability an
 offer export. There is no implicit authoritative autosave or draft handoff.
 
 Reconnect compares exact-byte SHA-256 with the saved base before download/diff.
-Equal retained bytes avoid transfer but never substitute for identity/revision
-checks. External changes reload previews automatically; edited documents get an
+Equal retained bytes avoid transfer but never substitute for revision checks.
+An agent rewriting an open file in place reloads a preview or offers a merge. External changes reload previews automatically; edited documents get an
 explicit base/local/remote merge preview. Apply merge is undoable; overlaps need
 resolution and Save remains explicit. Late fetch/render results cannot replace a
 newer edit or navigation. Deletion keeps available bytes open, protects restoration

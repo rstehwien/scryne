@@ -3,7 +3,7 @@
 Unchecked items are unfinished work or decisions, not approved implementation
 specs. Candidate items are optional. [Handoff](docs/handoff.md) describes current
 runtime coverage; [desktop design](docs/design.md), [architecture](docs/daemon-architecture.md)
-and [protocol](docs/scryned-protocol.md) describe the target. Numbered specs and Git
+[protocol](docs/scryned-protocol.md) and [client editing](docs/client-editing.md) describe the target. Numbered specs and Git
 retain completed work and research history.
 
 Current cycle: [012 headless ADE design](specs/012-scryned-design-plan.md),
@@ -127,6 +127,12 @@ current desktop split. [009](specs/009-previews-plan.md) owns existing checks;
 - [ ] Decide multi-repository worktree UX: target directories, agent cwd,
   names/branches and partial-failure cleanup. No mandatory worktree setup for
   ordinary work; compare references only when this feature is specified.
+- [ ] Specify `git.write-v1` around the derived-project flow: "Create Git
+  worktree" on Project A adds a worktree on a new branch per repository and
+  creates Project B with mapped roots and recorded lineage; "Finish worktree"
+  merges each branch back, removes worktrees, ends B's sessions and removes B,
+  stopping with B intact on dirty trees or conflicts. See the
+  [protocol Git section](docs/scryned-protocol.md#git).
 - [ ] Define profile/project autonomy independently of sandboxing: branch
   commits, merge, push and human PR gates are separate permissions.
 - [ ] Specify optional setup commands/copied or shared ignored paths, progress,
@@ -157,7 +163,7 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
 - [ ] Author a bounded implementation spec from 012 after review. Validate
   daemon contracts with `scry` and an independent second-language client before
   major UI migration; do not treat the new documents as runtime delivery.
-- [ ] Implement WSS/JSON-RPC, protected bootstrap/token lifecycle, bounded
+- [ ] Implement WSS/JSON-RPC, daemon token command and token lifecycle, bounded
   operations/sync/streams and target lifecycle/control/recovery. Use the same
   semantics for local, SSH, Tailscale/private WSS and Docker/Podman adapters.
 - [ ] Implement native Windows daemon, client and `scry` adapters: ConPTY,

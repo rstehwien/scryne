@@ -3,10 +3,14 @@
 ## Status and normative scope
 
 This is the target contract for [spec 012](../specs/012-scryned-design-spec.md)
-and the [daemon architecture](daemon-architecture.md). It specifies application
-protocol **0.2**, not the currently shipped protocol. It changes no executable
-behavior. All clients, including `scry`, use these semantics. No Rust types,
-serialization layouts or UI framework behavior are part of this contract.
+and the [daemon architecture](daemon-architecture.md), revised for the
+[second opinion](../specs/012-scryned-design-second-opinion.md). It specifies
+application protocol **0.2**, not the currently shipped protocol. It changes no
+executable behavior. All clients, including `scry`, use these semantics. No Rust
+types, serialization layouts or UI framework behavior are part of this contract.
+Client-side editing, recovery and preview policy is in
+[client editing](client-editing.md); this document defines what the daemon
+offers and promises.
 
 MUST, MUST NOT, SHOULD and MAY have the meanings in
 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) and
@@ -16,22 +20,44 @@ those rules; their short opaque IDs are valid identifiers, not security secrets.
 
 | Layer | Standard behavior | Scryne-defined behavior |
 | --- | --- | --- |
-| Transport | [RFC 6455 WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html): upgrade, framing, masking, fragmentation, control frames and close | WSS endpoint, subprotocol, message limits, application heartbeat and stream multiplexing |
+| Transport | [RFC 6455 WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html): upgrade, framing, masking, fragmentation, control frames and close; optional [RFC 7692 permessage-deflate](https://www.rfc-editor.org/rfc/rfc7692.html) | WSS endpoint, subprotocol, message limits, application heartbeat and stream multiplexing |
 | Control | [JSON-RPC 2.0](https://www.jsonrpc.org/specification): request/response/error envelopes, ID correlation, notifications and batch processing | Object parameters, string request IDs, methods, events, operation identities and bounded batches |
-| Encoding | [RFC 8259 JSON](https://www.rfc-editor.org/rfc/rfc8259.html) and [RFC 4648 base encodings](https://www.rfc-editor.org/rfc/rfc4648.html) | Duplicate-key rejection, integer restrictions, opaque revisions and base64url path representation |
-| Content | [FIPS 180-4 SHA-256](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | Exact-byte hashing, identity/revision binding and file race handling |
+| Encoding | [RFC 8259 JSON](https://www.rfc-editor.org/rfc/rfc8259.html) and [RFC 4648 base encodings](https://www.rfc-editor.org/rfc/rfc4648.html) | Duplicate-key rejection, integer restrictions, opaque revisions and base64url for the rare non-Unicode file name |
+| Content | [FIPS 180-4 SHA-256](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | Exact-byte hashing, revision binding and file race handling |
 | Browser | [WebSocket API](https://websockets.spec.whatwg.org/) | First-message authentication; no custom-header or WebSocket ping API requirement |
 
 Everything below the standard envelope/framing layer is a Scryne rule; neither
 JSON-RPC nor WebSocket supplies persistence, exactly-once effects, terminal
-reconstruction or filesystem compare-and-swap.
+reconstruction or filesystem compare-and-swap. Bulk bytes (terminal output,
+terminal input, checkpoints, file content) travel in WebSocket binary frames,
+never as base64 inside JSON; one connection carries both the text control
+channel and the multiplexed binary streams.
+
+## Client profiles
+
+The daemon contract is the same for every client. A client declares which
+profile it implements, and each conformance case names the profile it belongs
+to. A profile is a floor, not a negotiated capability: the daemon neither
+requires nor records it beyond `client.profile` in initialize.
+
+| Profile | Must implement | Suitable for |
+| --- | --- | --- |
+| `viewer` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, read-only `file.stat/read/list`, `git.status/diff` reads, operation lookup | `scry`, phone, first browser UI, the second-language conformance client |
+| `editor` | Viewer plus conditional saves, the client editing state machine and recovery store, merge, deletion restore, project/root/session mutations, `file.locate`, search | Desktop clients |
+| `preview` | Editor plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML and Mermaid rendering | Desktop clients with rendering |
+
+A viewer never holds a draft, so it needs no recovery store and may ignore
+every row and event it does not render. Mutations it does not implement are
+simply not sent; the daemon does not reject a viewer that calls an editor
+method with a full-authority token.
 
 ## Types, identity and evolution
 
 Notation `field: Type` means required; `field?: Type` means optional and absent
 unless stated. `T|null` allows explicit null; optional does not imply nullable.
 Arrays are ordered. Unknown request fields are rejected with `-32602` to catch
-misspelled preconditions. Unknown response/event fields are ignored. Unknown
+misspelled preconditions. Unknown response/event fields are ignored; a client
+gates every field added by a later minor on the negotiated version. Unknown
 required enum values or event kinds invalidate that resource's synchronization;
 they MUST NOT be treated as a default value. Optional extensions use negotiated
 capabilities. All strings are valid Unicode scalar sequences without unpaired
@@ -50,21 +76,30 @@ surrogates. Bounds count UTF-8 bytes unless a different unit is stated.
 | `Meta` | JSON object, at most 4096 encoded bytes, application data without executable meaning |
 | `Location` | `{workspaceId: Id, rootId: Id, segments: [Name]}`; root and segments are daemon filesystem coordinates, never a client cache path |
 | `Name` | `{encoding: "utf8"\|"unix-bytes"\|"windows-utf16le", value: string}`; utf8 is literal, other values are canonical unpadded base64url of raw bytes/code units |
-| `FileRef` | `{workspaceId: Id, fileId: Id, location: Location}` |
-| `FileVersion` | `{file: FileRef, revision: Revision, length: U64, sha256: Digest, modifiedAt: Time\|null, mediaType: string, identity: "proven"\|"uncertain", consistency: "checked"\|"snapshot"}` |
+| `FileRef` | A `Location` that names a regular file; the alias marks fields where a directory is not accepted |
+| `FileVersion` | `{file: FileRef, revision: Revision, length: U64, sha256: Digest, modifiedAt: Time\|null, mediaType: string, kind: "text"\|"binary"\|"image"\|"html"\|"media"\|"other", encodingHint: "utf8"\|"utf8-bom"\|"unknown", lineEndings: "lf"\|"crlf"\|"mixed"\|null, nativeId: string\|null, consistency: "checked"\|"snapshot"}` |
+| `Mutation fields` | `operationId: Id, deadlineMs: Count`, required on every method marked as a mutation |
+| `Page fields` | `cursor?: Id, limit?: Count` on paginated queries |
 
 A Name is a single native component: reject empty, NUL, separators, `.` and `..`.
 Decode before validation; reject wrong-platform raw names and malformed UTF-16
 byte lengths. A Windows component cannot use `:`, drive syntax or alternate data
-streams. FileRef workspace IDs must agree with the authenticated workspace and its
-Location; conflicting identity/location bindings return conflict, never retarget
-a write. FileVersion identity uncertain cannot authorize replace until the user
-explicitly resolves the intended target through file.locate.
-The daemon determines native casing, aliases and normalization, returning
-canonical locations without folding Unicode on the client. Roots are registered
-native absolute directories (including Windows volumes/UNC roots), not a claim
-that the whole host is a single portable tree. Native paths entered by the user
-are resolved at the daemon by `file.locate`; their display spelling is not identity.
+streams. The daemon determines native casing, aliases and normalization,
+returning canonical locations without folding Unicode on the client. Roots are
+registered native absolute directories (including Windows volumes/UNC roots),
+not a claim that the whole host is a single portable tree. Native paths entered
+by the user are resolved at the daemon by `root.add` or `file.locate`; their
+display spelling is not identity.
+
+For editing, a regular file's identity is its workspace location. `nativeId` is
+an opaque inode/file-index token reported with every version; a change between
+two observations of the same location means the file was replaced in place,
+which is how agents, formatters, `git checkout` and most editors publish writes.
+Continuity is advisory: it labels watch events and detects renames, and it never
+blocks a save or demands reconciliation at an unchanged location. Saves are
+protected by `expectedRevision`, which binds length, digest and checked metadata.
+`kind`, `encodingHint` and `lineEndings` come from an 8 KiB sniff and are hints
+for routing and preservation, not authority over content.
 
 | Identity | Authority, scope and lifetime |
 | --- | --- |
@@ -73,8 +108,9 @@ are resolved at the daemon by `file.locate`; their display spelling is not ident
 | Credential | Durable token ID and issuer lineage; authenticates authority, not a client installation |
 | Installation / instance | Client-generated persistent installation / one client run; descriptive, cannot reacquire control |
 | Connection | Daemon-assigned per successful initialize; never survives transport loss |
-| Project / session | Daemon durable IDs; a restarted process gets a new session ID; exit metadata can outlive output |
-| File | Daemon logical identity; internal Save preserves it; external replacement does not; uncertain continuity is explicit |
+| Project / root / profile / repository | Daemon durable IDs; roots and repositories are bound to native directories, profiles to daemon settings entries |
+| Session | Daemon durable ID; a restarted process gets a new session ID; exit metadata can outlive output |
+| File | Workspace location; native continuity is advisory and reported, never required for Save |
 | Request | Client string ID unique for the entire connection; one response, no cross-connection retry meaning |
 | Operation | Client-generated ID scoped to workspace; durable admission/outcome and deduplication rules below |
 | Subscription / stream / attachment / scope | Daemon-assigned connection-local handles, never reused within that connection |
@@ -88,8 +124,10 @@ No overlap returns `incompatible`; neither side silently replaces a daemon.
 Stable-major minors only add opt-in methods/fields/capabilities. Breaking semantics
 require a new level. Capability names are versioned strings; required unsupported
 capabilities refuse initialization, optional ones use their intersection. Core
-0.2 includes operations, synchronization, files, scopes and `terminal.screen-v1`.
-Optional `file.snapshot-v1` promises stronger coherent reads. Vendor methods use
+0.2 includes operations, synchronization, workspace services (projects, roots,
+profiles, attention, Git reads, search), files, scopes and `terminal.screen-v1`.
+Optional `file.snapshot-v1` promises stronger coherent reads; `git.write-v1` and
+`terminal.clipboard-v1` are named extensions below. Vendor methods use
 `x.<vendor>.<method>` and need a negotiated versioned capability; no `rpc.*` use.
 
 ## Discovery, transport and authentication
@@ -121,37 +159,44 @@ relative XDG base-directory values and use the stated fallback. Clients and
 `scry` use these daemon locations for local discovery; client settings overrides
 do not redirect daemon storage.
 
-Daemon settings cover listeners, allowed origins, resource limits and host launch
-configuration. Its state holds workspace identity, projects, credential verifiers,
-bootstrap/TLS secrets, operations and terminal history. Client settings, connection
-profiles, layout, preview caches and protected drafts remain client-owned under
-`scryne` or the client's own application namespace; client bearer tokens use its
-credential store. Neither component rewrites the other's settings. Sharing daemon
-discovery metadata does not merge the stores.
+Daemon settings cover listeners, allowed origins, resource limits, repository
+discovery, launch profiles and host launch environment. Its state holds workspace
+identity, projects, roots, credential verifiers, the TLS key, operations,
+attention and terminal history. Client settings, connection profiles, layout,
+preview caches and protected drafts remain client-owned under `scryne` or the
+client's own application namespace; client bearer tokens use its credential
+store. Neither component rewrites the other's settings. Sharing daemon discovery
+metadata does not merge the stores.
 
-Descriptor/secret reads use
-opened-handle owner and parent protection checks; Unix directories are 0700,
-files 0600; Windows uses the user's SID and a protected DACL, rejecting
-reparse redirection. Unsafe storage fails closed. The bootstrap secret and TLS
-private key are not fields in the descriptor.
+Descriptor, credential-store and key reads use opened-handle owner and parent
+protection checks; Unix directories are 0700, files 0600; Windows uses the user's
+SID and a protected DACL, rejecting reparse redirection. Unsafe storage fails
+closed. The TLS private key is not a field in the descriptor. At first start the
+daemon generates an ECDSA P-256 key and a self-signed certificate for its
+listener names, valid ten years; `scryned tls rotate` replaces both and rewrites
+the descriptor, after which every pinned client needs an explicit trust update.
 
 | Adapter | Discovery and transport | Required trust |
 | --- | --- | --- |
-| Local native / `scry` | Protected descriptor; serialized on-demand or manual launcher; loopback WSS | Verify descriptor pin before sending secret; verify workspace in initialize |
+| Local native / `scry` | Protected descriptor; serialized on-demand or manual launcher; loopback WSS | Verify descriptor pin before sending a token; verify workspace in initialize |
 | SSH | User-selected host and remote daemon user; remote `scry` descriptor over verified SSH; TCP forwarding or binary byte bridge, no PTY | SSH host verification plus endpoint pin/certificate and daemon token |
 | Docker / Podman | Explicit existing container/user; exec byte bridge to its loopback endpoint, no PTY | Container administration channel, endpoint trust and token; container lifecycle is independent of bridge |
-| Private WSS / Tailscale | Explicit profile URL and expected workspace | Trusted TLS or explicitly provisioned native pin; network ACLs do not authenticate RPC |
-| Browser / phone | Direct private WSS with browser-trusted TLS; phone native adapters are optional | Exact allowed application Origin and token; no public hosting or desktop helper required |
+| Private WSS / Tailscale | Explicit profile URL and expected workspace; `tailscale cert` or Tailscale Serve supplies a trusted certificate for the node name | Trusted TLS or explicitly provisioned native pin; network ACLs do not authenticate RPC |
+| Browser / phone | Direct private WSS with browser-trusted TLS; a same-machine browser needs a locally trusted certificate because it cannot use the native pin; phone native adapters are optional | Exact allowed application Origin and token; no public hosting or desktop helper required |
 | Browser route helper | Explicit protected loopback WSS endpoint forwards the same application messages | Helper authenticates client, checks Origin and verifies onward endpoint; no durable session ownership or general command proxy |
 
 Profiles bind route, expected workspace and endpoint trust. Workspace or key
-mismatch requires explicit trust repair before credential forwarding. Bootstrap
-is restricted to the actual local loopback listener with no Origin and no
-forwarded bootstrap mode; remote `scry` issues an ordinary token locally and
-exports it through the protected administration channel. A byte tunnel does not
-make a browser capable of raw SSH or container exec. A terminating helper
-provisions an ordinary onward token and has the same authority as a trusted client.
-No adapter changes application semantics or silently installs/replaces a daemon.
+mismatch requires explicit trust repair before credential forwarding. Every route
+authenticates with the same token kind; there is no separate local bootstrap
+mode. The first token on a host comes from the
+[daemon token command](#daemon-token-command); remote `scry` mints or receives
+an ordinary token on the daemon host and exports it through the protected
+administration channel. A byte tunnel does not make a browser capable of raw SSH
+or container exec. A terminating helper provisions an ordinary onward token and
+has the same authority as a trusted client. No adapter changes application
+semantics or silently installs/replaces a daemon. A Unix socket or named-pipe
+listener with peer credentials is an optional implementation simplification for
+the local route; it carries the same messages and tokens and is not required.
 
 WSS is mandatory, loopback-only by default. The upgrade requests
 `Sec-WebSocket-Protocol: scryne.rpc`; the server must select it. Reject other
@@ -160,6 +205,8 @@ configured scheme/host/port allowlist; wildcard and `null` are rejected. Absent
 Origin is allowed for native clients but confers no authority. Cookies do not
 authenticate commands. TLS, Origin and tokens are independent checks. Secrets
 never appear in URLs, subprotocols, logs, command arguments or preview resources.
+`permessage-deflate` MAY be negotiated; every size limit counts decompressed
+bytes and the daemon bounds inflation before allocation.
 
 ### Connection state machine
 
@@ -180,15 +227,16 @@ never appear in URLs, subprotocols, logs, command arguments or preview resources
 | `versions` | 1..8 Version entries |
 | `requiredCapabilities`, `optionalCapabilities` | Arrays of unique strings, combined ≤ 64, each ≤ 128 bytes |
 | `workspaceId` | Expected workspace Id |
-| `client` | `{installationId: Id, instanceId: Id, name: string, version: string, kind: "native"\|"browser"\|"cli"}`, name/version ≤ 128 bytes |
-| `auth` | `{kind: "token"\|"bootstrap", secret: string}`; 32 random bytes as 43-character unpadded base64url |
+| `client` | `{installationId: Id, instanceId: Id, name: string, version: string, kind: "native"\|"browser"\|"cli", profile: "viewer"\|"editor"\|"preview"}`, name/version ≤ 128 bytes |
+| `auth` | `{kind: "token", secret: string}`; 32 random bytes as 43-character unpadded base64url |
 
 Result: `{version: Version, capabilities: [string], workspaceId: Id,
-incarnation: Id, connectionId: Id, credentialId: Id, daemonVersion: string,
-platform: "linux"|"macos"|"windows", state: "running"|"draining",
-limits: object}`. `limits` has every key in the daemon limit table below.
-Authentication failure reveals no workspace inventory. No request except initialize
-can appear before its successful response. A second initialize is invalid state.
+incarnation: Id, connectionId: Id, credentialId: Id, scope: "full"|"viewer",
+daemonVersion: string, platform: "linux"|"macos"|"windows",
+state: "running"|"draining", limits: object}`. `limits` has every key in the
+daemon limit table below. Authentication failure reveals no workspace inventory.
+No request except initialize can appear before its successful response. A second
+initialize is invalid state.
 
 Both sides implement application heartbeat, including browsers. Client calls
 `connection.ping {nonce: Id}` at most 10 seconds after its last ping; result
@@ -207,15 +255,19 @@ has the heartbeat bound and the independent five-second input lease.
 
 ### Credentials
 
-Each authenticated token grants the daemon user's authority, including issuance.
-Installation IDs, labels and network membership are not authorization roles.
+Each `full` token grants the daemon user's authority, including issuance. A
+`viewer` token may initialize, synchronize, attach, send input, take control,
+act on attention, read files and repositories, search and look up operations; it
+cannot issue or revoke credentials, create/end/remove sessions, mutate projects,
+roots or metadata, save files, run Git writes or stop the daemon. Those calls
+fail `permissionDenied`. Installation IDs, labels and network membership are not
+authorization roles.
 
 | Method | Parameters | Result / effect |
 | --- | --- | --- |
-| `credential.issue` | Mutation fields; `label: string` (1..128 bytes) | Operation value `{credentialId: Id, secret: string, issuerId: Id, createdAt: Time}`; durable issuance before delivery |
-| `credential.list` | Page fields | Rows `{credentialId, label, issuerId, createdAt, revoked: boolean}`; never secret/verifier |
+| `credential.issue` | Mutation fields; `label: string` (1..128 bytes), `scope: "full"\|"viewer"` | Operation value `{credentialId: Id, secret: string, issuerId: Id, scope, createdAt: Time}`; durable issuance before delivery |
+| `credential.list` | Page fields | Rows `{credentialId, label, scope, issuerId: Id\|null, createdAt, revoked: boolean, source: "cli"\|"issued"}`; never secret/verifier |
 | `credential.revoke` | Mutation fields; `credentialId: Id, descendants: boolean` | `{revokedIds: [Id]}`; durable revocation, close associated connections and release control |
-| `credential.reset` | Mutation fields; `rotateBootstrap: true` | Bootstrap-only; revoke all ordinary tokens and rotate protected local bootstrap file; result `{reset: true}`, then close |
 
 The daemon stores a one-way secret verifier and lineage, never recoverable token
 secrets. Issue completes synchronously with a terminal operation response; it never
@@ -235,6 +287,27 @@ have neither tokens nor recovery-store access. Revocation never rolls back
 accepted side effects or deletes local drafts. Arbitrary code already executing
 as this OS user is outside this security boundary.
 
+### Daemon token command
+
+The daemon binary mints the first token; no second authentication path exists.
+
+| Command | Effect |
+| --- | --- |
+| `scryned token new --label <text> [--scope full\|viewer]` | Creates a root credential (`issuerId: null`, `source: "cli"`) in the protected store and prints `credentialId` and the secret once on stdout, nothing else; exit status nonzero and no output on failure |
+| `scryned token list` | Prints the same rows as `credential.list` |
+| `scryned token revoke <credentialId> [--descendants]` / `scryned token revoke --all` | Revokes durably; `--all` is the recovery path when every token is lost |
+
+The command runs as the daemon's OS user, takes the credential-store lock, writes
+atomically and exits; it does not need a running daemon. A running daemon watches
+the store, reloads within five seconds of a change, and also reloads before
+refusing any authentication miss, so a freshly minted token works immediately.
+Connections authenticated by a token revoked at the command line close after the
+reload. The developer copies the printed secret into `scry login <url-or-profile>`
+or a client's connection profile, which stores it in that client's credential
+store; from then on the client issues further tokens over the connection like
+any other. The secret never appears in process arguments, the descriptor, logs
+or settings.
+
 ## JSON-RPC profile, errors and operations
 
 Each WebSocket text message contains one JSON-RPC object or batch array. Text
@@ -252,8 +325,9 @@ Clients MUST NOT batch dependent actions or initialize. Valid notifications have
 no response, including errors. Client notification forms are unsupported and
 have no side effects; only server events omit IDs. Each valid request member
 counts against admission limits. IDs in a batch must be unique. Duplicate request
-IDs, including reuse from an earlier message, close with 1008 before dispatch of that message; earlier
-operations remain subject to outcome lookup. A malformed member does not roll back valid members. Oversized messages are closed before
+IDs, including reuse from an earlier message, close with 1008 before dispatch of
+that message; earlier operations remain subject to outcome lookup. A malformed
+member does not roll back valid members. Oversized messages are closed before
 any member executes. Unknown methods return `-32601`; unknown notifications
 are ignored. Invalid client notifications count toward rate limits.
 
@@ -269,16 +343,16 @@ never parsed for policy. Application errors always supply `data`.
 | -32001 | `unauthenticated` | No authority; reconnect after credential repair |
 | -32002 | `incompatible` | Version/capability refusal; details has supported versions and missing capabilities |
 | -32003 | `invalidState` | Wrong lifecycle/attachment state; reconcile |
-| -32004 | `notFound` | No resource; file deletion is only established by confirmed absent location/identity |
-| -32005 | `conflict` | Revision/identity/control precondition failed; details gives current revision/holder when permitted |
+| -32004 | `notFound` | No resource; file deletion is only established by confirmed absent location |
+| -32005 | `conflict` | Revision/control precondition failed; details gives current revision/holder when permitted |
 | -32006 | `limit` | Admission/budget exceeded; details `{resource, limit, retryAfterMs?}` |
 | -32007 | `deadline` | Deadline elapsed; query accepted operation; never infer rollback |
 | -32008 | `cancelled` | Work stopped; operation disposition still applies |
 | -32009 | `unknownOutcome` | Missing/uncertain durable evidence; reconcile, no blind mutation replay |
 | -32010 | `unstable` | Detected filesystem mutation during observation; bounded fresh retry |
-| -32011 | `historyLost` | Event/output cursor unavailable; new snapshot/checkpoint |
+| -32011 | `historyLost` | Event/output/scrollback cursor unavailable; new snapshot/checkpoint |
 | -32012 | `unsupported` | Known operation unavailable on adapter or capability; explicit fallback |
-| -32013 | `permissionDenied` | Filesystem or scope denial; never interpret as deletion |
+| -32013 | `permissionDenied` | Filesystem, scope or token-scope denial; never interpret as deletion |
 | -32014 | `io` | Native I/O failure; details includes portable reason and optional native diagnostic |
 | -32015 | `draining` | Daemon rejects new work; reconnect after explicit replacement |
 | -32016 | `operationMismatch` | Same operation ID with different semantic arguments; never execute |
@@ -289,30 +363,31 @@ internal errors or a lost connection after a mutation require operation lookup.
 
 ### Admission, completion and retention
 
-Mutation methods have these additional required fields:
-`operationId: Id, operationEpoch: Id, deadlineMs: Count`. Deadline is relative
-to receipt, 1..120000 ms; queries default to 10000 ms and accept optional
-`deadlineMs` in the same range. A deadline bounds starting/continuing work, not
-an uninterruptible OS call or rollback. Clients durably record a mutation's ID,
-arguments and submitted bytes before transmission when recovery matters.
+Mutation methods carry `Mutation fields`: `operationId: Id, deadlineMs: Count`.
+Deadline is relative to receipt. Ordinary mutations accept 1..`deadlineMaxMs`
+(120 s); methods marked as jobs (`git.*` commands, `search.text`, `project.remove`
+with `sessions: "end"`) accept 1..`jobDeadlineMaxMs` (1 h). Queries default to
+10000 ms and accept optional `deadlineMs` up to `deadlineMaxMs`. A deadline
+bounds starting/continuing work, not an uninterruptible OS call or rollback.
+Clients durably record a mutation's ID, arguments and submitted bytes before
+transmission when recovery matters.
 
-`operation.epoch {}` returns `{operationEpoch: Id, validForMs: 600000}`.
-An epoch is a daemon-issued admission window, scoped to incarnation, valid ten
-minutes. Obtain a new epoch for new work; store the original with a pending
-operation. Lookup of a retained operation precedes epoch expiry checks. An
-unknown operation with an expired/wrong-incarnation epoch is refused as
-`unknownOutcome`, never executed. This prevents an old retry becoming fresh work
-after deduplication records expire. Epoch expiry does not abort accepted work.
+There is no admission epoch. An operation ID carries at least 128 random bits
+and is never reused. Records live at least `operationRetentionMs`; a client that
+still holds a pending operation older than that treats it as unknown outcome and
+reconciles actual state instead of resending it, because an expired ID would be
+admitted as new work. `operation.get` returning null therefore means unknown,
+not unexecuted.
 
 For retained operations, outcome lookup/deduplication precedes validation of
 expired connection handles or current preconditions. Authentication still applies.
 Daemon serializes admission by operation ID, comparing decoded semantic arguments
-including method, epoch, preconditions and payload digest/length; object key
-order and request ID are irrelevant, deadline remains part of the stored args.
-It reserves resources and persists the operation before side effects. Admission
-failure with no record guarantees this request caused no effects. Accepted
-mutations return `{operation: Operation}`; immediate completion uses the same
-shape. A response reporting `accepted` or `running` is not completion.
+including method, preconditions and payload digest/length; object key order and
+request ID are irrelevant, deadline remains part of the stored args. It reserves
+resources and persists the operation before side effects. Admission failure with
+no record guarantees this request caused no effects. Accepted mutations return
+`{operation: Operation}`; immediate completion uses the same shape. A response
+reporting `accepted` or `running` is not completion.
 
 | `Operation` field | Type / rule |
 | --- | --- |
@@ -320,6 +395,8 @@ shape. A response reporting `accepted` or `running` is not completion.
 | `state` | `accepted`, `running`, `succeeded`, `failed`, `cancelled`, `unknown` |
 | `disposition` | `none`, `committed`, `partial`, `unknown`; describes externally visible effects |
 | `acceptedAt`, `retainUntil` | Time; retainUntil is at least 24 hours after terminal outcome, or null while active |
+| `progress?` | `{done: Count, total: Count\|null, message: string}` on jobs |
+| `output?` | Stream descriptor for a job's streamed text output, announced in the accepted response |
 | `value?` | Method result on success, optional partial evidence otherwise |
 | `error?` | Error object on failed/cancelled/unknown |
 
@@ -349,13 +426,15 @@ work lacking commit proof is unknown. Clock rollback/uncertain expiry extends
 retention or refuses admission; never expires deduplication early. A client that
 finds no record must reconcile actual state and ask for a new explicit action,
 not silently generate a new ID. Pure reads, detach, stream controls, subscription
-close and cancellation are repeatable and do not create operation records.
+close, cancellation, focus reports, `git.refresh` and terminal input frames are
+repeatable or unrepeatable by nature and do not create operation records.
 
 ## Binary streams and bounded scheduling
 
 All terminal/file content uses WebSocket binary messages. One message is one
-Scryne frame; WebSocket fragmentation does not change this boundary. Compression
-extensions are disabled in 0.2. Control JSON never contains file or input bytes.
+Scryne frame; WebSocket fragmentation does not change this boundary. Control
+JSON never contains file, checkpoint or terminal bytes; the only base64 on the
+wire is a non-Unicode file name.
 
 | Offset | Bytes | Meaning |
 | --- | --- | --- |
@@ -369,70 +448,68 @@ extensions are disabled in 0.2. Control JSON never contains file or input bytes.
 Stream numbers are JSON Counts (unlike general Id handles). Daemon allocates all
 numbers monotonically across both directions; zero is invalid. Exhaustion closes
 cleanly before reuse. Descriptor `Stream` is `{stream: Count, direction:
-"download"|"upload", kind: "file"|"upload"|"checkpoint"|"terminal",
+"download"|"upload", kind: "file"|"upload"|"checkpoint"|"terminal"|"input"|"job",
 length: U64|null, sha256: Digest|null, owner: Id}`. Owner is an upload,
-attachment or read handle. A response introducing it precedes its data. Finite
-download descriptors give exact length and digest; unbounded terminal stream has
-both null. Every byte offset is contiguous, starting zero; wrong stream,
-direction, offset, flags or exceeding granted credit closes with 1002.
+attachment, operation or read handle. A response introducing it precedes its
+data. Finite download descriptors give exact length and digest; unbounded
+terminal, input and job streams have both null. Every byte offset is contiguous,
+starting zero; wrong stream, direction, offset, flags or exceeding granted credit
+closes with 1002.
 
 Receiver calls `stream.credit {stream: Count, through: U64}`; result
 `{through: U64}`. `through` is an absolute exclusive send offset, monotonic and
 no more than the negotiated window beyond the receiver's consumed offset. Each
 credit grant attests that at least max(0, through − window) bytes were consumed;
 the sender uses that lower bound for outstanding-byte accounting. Granting more
-than can be reserved is a receiver protocol violation. Start
-with zero credit. Downloads wait for client credit; upload creation grants
-initial `through: U64` and daemon sends `event.streamCredit {stream, through}`
-as it consumes. Neither side may send beyond credit; duplicate credit is harmless.
-Receivers reserve memory/disk before granting credit. Credit never obliges a
-sender to allocate that much memory at once.
+than can be reserved is a receiver protocol violation. Downloads start with the
+`credit` the opening request supplied (default zero) and then wait for client
+credit; upload and input streams are granted initial `through: U64` by the
+daemon, which sends `event.streamCredit {stream, through}` as it consumes.
+Neither side may send beyond credit; duplicate credit is harmless. Receivers
+reserve memory/disk before granting credit. Credit never obliges a sender to
+allocate that much memory at once.
 
 A finite stream ends with final flag (possibly zero bytes). Receiver verifies
 length/hash before `stream.finish {stream: Count, sha256: Digest}` returning
 `{complete: true}` for downloads; daemon sends `event.streamComplete {stream,
 sha256, length}` for uploads and marks them ready. Partial bytes are provisional.
-An unbounded terminal stream completes only on detach/end; it uses no digest or
-finish. `stream.cancel {stream}` returns `{cancelled: boolean}`; after its reply
-no further data is sent for that stream. Earlier in-flight bytes are discarded.
-`event.streamFailed {stream, error}` invalidates partial data. Cancellation/loss
-never commits a partial file or checkpoint. All transfers are connection-local;
-a reconnect opens a new stream, optionally a conditional file range.
+Unbounded streams complete only on detach/end/operation completion; they use no
+digest or finish. `stream.cancel {stream}` returns `{cancelled: boolean}`; after
+its reply no further data is sent for that stream. Earlier in-flight bytes are
+discarded. `event.streamFailed {stream, error}` invalidates partial data.
+Cancellation/loss never commits a partial file or checkpoint. All transfers are
+connection-local; a reconnect opens a new stream, optionally a conditional file
+range.
 
-Control replies, credits, heartbeat and terminal input have priority over bulk
+Control replies, credits, heartbeat and input frames have priority over bulk
 output; use bounded queues and round-robin among streams within each class.
 After at most four bulk frames, service waiting control/input. Accounting counts
 encoded buffers, decoded objects, staging, checkpoint copies and socket queues;
 sharing a blob may avoid duplicate storage but not per-consumer queue accounting.
-No stream credit progress for 30 seconds cancels that stream. A blocked control
+No stream credit progress for 30 seconds cancels a bulk stream. A blocked control
 queue for 10 seconds closes that client. Terminals keep running; a slow viewer
 gets historyLost and a fresh checkpoint, never unlimited daemon backpressure.
 
-`upload.open {purpose: "file"|"input", length: U64, sha256: Digest}` returns
+`upload.open {purpose: "file", length: U64, sha256: Digest}` returns
 `{uploadId: Id, stream: Stream, through: U64}`. Uploads expire 60 seconds after
 completion if unused; an incomplete upload has a 30-second progress timeout.
 Only the creating connection can consume one, once. Upload identity is a transport
 handle, so mutation deduplication compares its verified digest/length, not its
 number. A reconnect may re-upload bytes before retrying the same operation, but
-MUST query its outcome first. Input is the exception: never replay uncertain input.
+MUST query its outcome first. Terminal input never uses uploads; it has its own
+stream per attachment, defined under [input](#input-control-and-leases).
 
 ## Snapshots, subscriptions and shared services
 
-The daemon owns shared project/session metadata, status and attention. A
-`Row` is `{kind: string, id: Id, revision: Revision, value: object}`.
-Project-configured roots and explicitly located standalone directories populate
-root rows; no client assumes a root ID from its spelling. Row revisions change
-when their values change, including terminal control/exit transitions. Terminal
-output alone uses output sequence, without generating a shared row per cell.
-Core kinds:
-`project`, `session`, `attention`, `root`. Session values are defined below;
-project value is `{name: string, rootIds: [Id], meta: Meta}`; attention value is
-`{sessionId: Id, state: "working"|"needsInput"|"complete"|"error",
-message: string, acknowledged: boolean}`; root value is `{displayPath: string,
-platform: "unix"|"windows", caseSensitive: boolean}`. Names ≤ 256 bytes,
-messages ≤ 4096. Reject mutations whose resulting serialized row exceeds
-pageBytes before side effects; stored rows must remain individually pageable.
-UI focus/layout/undo/drafts never enter these rows.
+The daemon owns shared project, root, profile, session, repository, status and
+attention state. A `Row` is `{kind: string, id: Id, revision: Revision, value:
+object}`. Row revisions change when their values change, including terminal
+control/exit transitions. Terminal output alone uses output sequence, without
+generating a shared row per cell. Core kinds and their values are defined under
+[workspace services](#workspace-services). Names ≤ 256 bytes, messages ≤ 4096.
+Reject mutations whose resulting serialized row exceeds pageBytes before side
+effects; stored rows must remain individually pageable. UI focus/layout/undo/
+drafts never enter these rows.
 
 `state.subscribe {kinds: [string], resume?: {incarnation: Id, sequence: U64}}`
 returns `{subscriptionId: Id, mode: "snapshot"|"resume", sequence: U64,
@@ -440,166 +517,323 @@ snapshotId?: Id}`. Sequence is a workspace-wide event journal counter within
 the incarnation. Resume requires the same kinds/filter as the client's retained
 state; changing filters requires a snapshot. A client cannot reuse a cursor
 from another workspace or resource family. Without retained matching history
-use snapshot mode, never silently drop a gap. The snapshot captures immutable state at sequence S and
-queues events after S. `state.page {snapshotId, cursor?: Id, limit?: Count}`
-returns `{rows: [Row], nextCursor: Id|null, sequence: U64}`. First cursor is
-absent. Limit defaults to 100, maximum 200; pages also obey byte limits, never
-split a row. Stable cursors expire after 60 seconds; expiry requires restarting
-the snapshot. No all-sessions response may grow without bound.
+use snapshot mode, never silently drop a gap. The snapshot captures immutable
+state at sequence S and queues events after S. `state.page {snapshotId,
+cursor?: Id, limit?: Count}` returns `{rows: [Row], nextCursor: Id|null,
+sequence: U64}`. First cursor is absent. Limit defaults to 100, maximum 200;
+pages also obey byte limits, never split a row. Stable cursors expire after 60
+seconds; expiry requires restarting the snapshot. No all-sessions response may
+grow without bound.
 
 After staging all pages, client calls `state.ready {subscriptionId, sequence}`
 with S; result `{ready: true}` precedes queued `event.state {subscriptionId,
 sequence: U64, changes: [{action: "put"|"remove", kind: string, id: Id,
 row?: Row}]}`. Put includes the whole Row, remove omits it. Sequence increments
 by one per journal event; filtered-empty events preserve its cursor. Clients
-apply each event atomically and ignore already applied sequences. Resume starts at the supplied sequence and also waits
-for state.ready. A missing sequence, unknown mandatory kind or buffer overflow
-emits `event.resyncRequired {subscriptionId, reason}` and stops delivery. Client
-retains a stale view until a new complete snapshot can replace it atomically.
-`state.close {subscriptionId}` returns `{closed: boolean}` and releases buffers.
-A connection must finish initial core project/session/attention/root sync before
-shared mutations and terminal input; read-only file discovery may run earlier.
+apply each event atomically and ignore already applied sequences. Resume starts
+at the supplied sequence and also waits for state.ready. A missing sequence,
+unknown mandatory kind or buffer overflow emits `event.resyncRequired
+{subscriptionId, reason}` and stops delivery. Client retains a stale view until
+a new complete snapshot can replace it atomically. `state.close {subscriptionId}`
+returns `{closed: boolean}` and releases buffers. A connection must finish
+initial `project`/`root`/`session`/`attention` sync before shared mutations and
+terminal input; a viewer may omit `repository` and `profile` until it shows them.
+Read-only file discovery may run earlier.
 
-Page fields for `credential.list`, `file.list`, future services are
-`cursor?: Id, limit?: Count`; response `{items: [object], nextCursor: Id|null,
-snapshotId: Id}`. Cursors bind original query/authority/incarnation; additional
-arguments cannot change between pages. Same 60-second/200-item/byte rules apply.
+Page fields for `credential.list`, `file.list`, `git.status`, `git.log`,
+`profile.list` and future services are `cursor?: Id, limit?: Count`; response
+`{items: [object], nextCursor: Id|null, snapshotId: Id}`. Cursors bind original
+query/authority/incarnation; additional arguments cannot change between pages.
+Same 60-second/200-item/byte rules apply.
 
-| Method / family | Authority, precondition and outcome |
+## Workspace services
+
+These are the ADE services: everything the desktop does today outside the
+terminal that belongs to the daemon. `V` marks methods a viewer implements;
+others are editor methods. Every mutation here records an operation unless the
+row says otherwise. Polling rates, walk budgets and concurrency are daemon
+settings reported through `daemon.settings`, not client behavior.
+
+### Rows
+
+| Kind | Value |
 | --- | --- |
-| `project.put` | Mutation fields; `projectId: Id, expectedRevision: Revision\|null, value: project value`; null creates only if absent; success `{row: Row}`; revision conflict preserves other client's changes |
-| `session.metadata` | Mutation fields; `sessionId, expectedRevision, meta: Meta`; success `{row: Row}`; cannot mutate process/control through metadata |
-| `attention.ack` | Mutation fields; `attentionId, expectedRevision`; success `{row: Row}`; newer attention conflicts and remains unread for every client |
-| `file.list` | `location: Location` plus Page fields; immutable observed entries `{name: Name, kind: "file"\|"directory"\|"symlink"\|"other", file?: FileRef}`; later mutations require fresh checks |
-| Git | Daemon repository IDs/locations and explicit argument schemas; reads use pages/streams, commands use operations and expected repository observation; direct Git/external writes can cause conflicts/unknown effects |
-| Search | Daemon query execution under roots; bounded cancellable operations and paginated or streamed results; results bind observed revisions and may become stale |
-| Monitoring | Daemon persists status/attention even with zero UIs; subscriptions deliver observations, acknowledgments require observed revision |
-| Preview resources | Scoped file methods below; no daemon authority over editor mode, HTML or Mermaid rendering |
+| `project` | `{name: string, items: [{kind: "root", rootId: Id} \| {kind: "file", file: FileRef}], meta: Meta, createdAt: Time}`; item order is significant; roots may belong to several projects; the daemon never deletes a project implicitly |
+| `root` | `{displayPath: string, platform: "unix"\|"windows", caseSensitive: boolean, exists: boolean, repositoryId: Id\|null}`; a registered native directory; `exists` false keeps the row with its projects visibly stale |
+| `profile` | `{name: string, kind: "shell"\|"command"\|"program"\|"agent", command: string\|null, program: [string]\|null, shell: string\|null, agent: boolean, resume: string\|null, resumeFallback: string\|null, resumePick: string\|null, resumeLatest: string\|null, restore: "ask"\|"shell"\|"resume"\|"restart", monitor: boolean, watch: [WatchRule], icon: string\|null, label: string\|null, color: string\|null, area: string\|null, shiftEnter: boolean}`; read from daemon settings; revision changes on settings reload; presentation fields ride along and clients may override them locally |
+| `session` | `{projectId: Id, profileId: Id\|null, argv: [string], cwd: Location, liveCwd: Location\|null, label: string\|null, title: string\|null, agentConversationId: string\|null, meta: Meta, state: "starting"\|"running"\|"ending"\|"exited"\|"lost", size: Size, control: Control, exit: object\|null, history: "available"\|"unavailable", startedAt: Time}`; `label` is the pinned user title, `title` the last reported one, `liveCwd` the OSC 7 report |
+| `attention` | `{sessionId: Id, status: "unknown"\|"working"\|"needsPermission"\|"needsInput"\|"needsAuth"\|"done"\|"error"\|"idle"\|"exited", source: "shell"\|"report"\|"inferred"\|"pattern"\|"bell"\|"command"\|"typing"\|"exit"\|"manual", unread: boolean, isAgent: boolean, app: string\|null, message: string\|null, since: Time, exit: object\|null}`; one row per session, persisted with its read/dismissed state across daemon restart |
+| `repository` | `{rootId: Id, location: Location, head: string\|null, detached: boolean, upstream: string\|null, ahead: Count\|null, behind: Count\|null, localOnly: boolean, operation: "none"\|"merge"\|"rebase"\|"cherryPick"\|"revert"\|"bisect"\|"conflict", counts: {staged: Count, unstaged: Count, untracked: Count, conflicts: Count}, truncated: boolean, observedAt: Time, slow: boolean}` |
 
-Git/search command catalogs are extensions, not unspecified methods clients may
-call. Every added method MUST define its capability, argument/result schema,
-authority, mutation preconditions, operation disposition, cancellation boundary,
-page/stream ownership and cost limits. Queries of mutable external state never
-promise a transaction spanning files or repositories. Errors after subprocess
-side effects must report partial/unknown effects. Job output uses the same bounded
-stream machinery; disconnect is not implicit process cancellation unless that
-particular advertised operation explicitly declares it.
+`WatchRule` is `{label: string, pattern: string, status: string, until?: string}`
+as the desktop's `watch` profile entries define today; patterns are bounded
+regular expressions evaluated by the daemon on terminal output.
+
+### Roots and projects
+
+| Method | Params | Result / effect |
+| --- | --- | --- |
+| `root.add` | Mutation fields; exactly one of `nativePath: string` (≤ 32768 bytes, explicit user-selected host path) or `location: Location` | `{row: Row}`; canonicalizes on the daemon, idempotent for the same directory; starts repository discovery under it |
+| `root.remove` | Mutation fields; `rootId, expectedRevision` | `{removed: true}`; conflict while any project item references it; never touches disk |
+| `project.put` | Mutation fields; `projectId: Id, expectedRevision: Revision\|null, value: project value` | `{row: Row}`; null creates only if absent; items are validated against roots and must be inside a root; revision conflict preserves the other client's changes |
+| `project.remove` | Mutation fields (job when ending); `projectId, expectedRevision, sessions: "refuse"\|"orphan"\|"end", sessionIds?: [Id]` | `{removed: true}`; `refuse` conflicts while any session belongs to it; `orphan` moves them to `projectId: null`; `end` requires the confirmed session list and ends only those, as `daemon.stop` does |
+| `session.move` | Mutation fields; `sessionId, expectedRevision, projectId: Id\|null` | `{row: Row}`; the only way a session changes project; `meta` never carries membership |
+| `session.metadata` | Mutation fields; `sessionId, expectedRevision, meta: Meta` | `{row: Row}`; cannot mutate process/control/project through metadata |
+| `file.list` (V) | `location: Location` plus Page fields | Immutable observed entries `{name: Name, kind: "file"\|"directory"\|"symlink"\|"other", hidden: boolean, repositoryId?: Id, symlinkTarget?: Location, version?: FileVersion}`; later mutations require fresh checks |
+
+A session with `projectId: null` is orphaned, remains listed and can be moved;
+"closing" a project in a client is presentation. Project rows reference roots,
+not the paths under them; the daemon never prunes a project because its folders
+vanished or its sessions ended.
+
+### Launch profiles and sessions
+
+Profiles live in daemon settings because they name programs that must exist in
+the daemon's environment. The daemon captures a login-shell environment once per
+start (`$SHELL -l -c env`; the PowerShell or `cmd` equivalent on Windows), applies
+settings `env`, removes the configured scrub list (such as `CLAUDECODE`), and
+uses the result for every launch together with `TERM`, `COLORTERM`,
+`SCRYNE_SESSION_ID`, `SCRYNE_PROTOCOL` and `TERM_PROGRAM*`. A service-started
+daemon therefore still gives agents `PATH`, `SSH_AUTH_SOCK` and locale.
+`~` and `$VAR` in profiles expand in that environment, never the client's.
+
+| Method | Params | Result / effect |
+| --- | --- | --- |
+| `profile.list` (V) | Page fields | `profile` rows |
+| `profile.probe` | `{}` | `{available: [string]}`; runs the daemon-environment login-shell `command -v` probe for each profile's program, as the first-run starter does today |
+| `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `agent: boolean`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
+| `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`; result details say which command line was typed; never reuses the old session ID |
+| `terminal.rename` (V) | Mutation fields; `sessionId, expectedRevision, label: string\|null` | `{row: Row}`; null restores the automatic label |
+| `terminal.startAgent` (V) | Mutation fields; `sessionId, expectedRevision` | `{row: Row}`; marks the session as an agent awaiting its command, so the status model treats the next launch as an agent |
+| `terminal.clear` (V) | Mutation fields; `sessionId, expectedRevision` | `{cleared: true}`; resets the emulator and scrollback and issues a replacement checkpoint to every attachment |
+
+When `profileId` is given the daemon resolves shell, program and command to argv
+in its environment, generates `agentConversationId` when the template uses
+`{agent_session}`, substitutes `{cwd}` and `{session}`, and types `command`
+followed by a carriage return after the first output and one second of quiet
+(five seconds at most). A `command` with `argv` is typed the same way. Process
+arguments/env combined are at most 64 KiB; ≤ 256 args/env entries each, strings
+cannot contain NUL. Unavailable PTY, process, thread or descriptor capacity
+returns limit/io without crashing the daemon. Automatic recreation of sessions a
+client remembers is gone; a client offers `terminal.resume` instead.
+
+### Attention
+
+The status machine the daemon already runs (in-band OSC 7501 reports, shell
+command boundaries, bell, watch rules, `monitor` exit mapping, typing clears)
+produces the `attention` row. Focus is reported, not inferred.
+
+| Method | Params | Result / effect |
+| --- | --- | --- |
+| `attention.markRead` (V) | Mutation fields; `sessionId, expectedRevision` | `{row: Row}`; `unread: false`; status unchanged |
+| `attention.dismiss` (V) | Mutation fields; `sessionId, expectedRevision` | `{row: Row}`; only `done`/`exited` → `idle` with source `manual`; conflict otherwise |
+| `attention.clear` (V) | Mutation fields; `sessionId, expectedRevision` | `{row: Row}`; only `needs*`/`error` → `idle` with source `manual`; conflict otherwise |
+| `attention.dismissAll` (V) | Mutation fields; `projectId?: Id, statuses: [string], expectedSequence: U64` | `{rows: Count}`; conflicts if any attention row changed after the client's journal sequence |
+| `session.report` (V) | Mutation fields; `sessionId, state: "idle"\|"working"\|"blocked"\|"done"\|"error"\|"clear", kind?: "permission"\|"question"\|"auth", app?: string, id?: string, message?: string, title?: string` | `{row: Row}`; the OSC 7501 report as a method for hooks and `scry report`; the same record bounds apply (≤ 256 agent records per session) |
+| `terminal.focus` (V) | `attachmentId: Id, focused: boolean`; no operation record | `{ok: true}`; drives the daemon's focus suppression and `monitor` "while elsewhere" rule; when the attachment holds control and `focusEvents` is on, writes the focus in/out sequence to the PTY |
+
+Expected revisions carry the observed state so a newer attention is never lost to
+a stale click. In-band reports are display data: they never authorize input or
+commands. Rows persist across daemon restart; `exited` rows follow the 24-hour
+exit-history rule and are removed with `terminal.remove`.
+
+### Git
+
+0.2 Git is read-only. Writes (stage, unstage, revert, commit, worktree add and
+remove, fetch and push behind an allowlist) are the `git.write-v1` extension:
+each method defined later follows the operation contract with `expectedRevision`
+of the repository row, streamed command output, explicit `confirm: true` on
+destructive actions, and `partial`/`unknown` on hook or lock failure. Worktree
+creation is the first write the ADE needs; its schema is settled when that
+extension is specified, not here.
+
+The scenario that shapes `git.write-v1` is a project derived into worktrees: from
+Project A the user chooses "Create Git worktree", the daemon adds a worktree on a
+new branch for every repository A's roots belong to, maps each root to its
+subpath inside the new worktree, creates Project B with those roots plus A's
+non-Git roots, and records the lineage (source project, branch, root mapping).
+"Finish worktree" is one job: per repository, merge the branch into its source
+branch, remove the worktree and delete the branch; then `project.remove` with
+`sessions: "end"`. It stops with B intact on a dirty worktree, uncommitted work
+or a conflict, reporting per-repository outcomes. The current rows already
+carry what this needs: `root.repositoryId`, `repository.location`, the project
+item list and `git.worktrees`. The extension adds the write methods, a daemon
+setting for worktree placement and default branch naming, and a lineage field
+the daemon understands.
+
+| Method | Params | Result / effect |
+| --- | --- | --- |
+| `git.discover` | Mutation fields (job); `rootId` | Operation; bounded breadth-first walk with the daemon's discovery settings (depth, directory budget, excludes, deadline), never following symlinks, stopping at a repository; creates/updates `repository` rows; `value: {found: Count, stoppedIn: Location\|null}` |
+| `git.refresh` (V) | `repositoryId?: Id`; no operation record | `{queued: Count}`; re-observes one or all repositories |
+| `git.status` (V) | `repositoryId`, Page fields, `filter?: "all"\|"staged"\|"unstaged"\|"untracked"\|"conflicts"` | Items `{path: Location, status: "modified"\|"added"\|"deleted"\|"renamed"\|"untracked"\|"conflict", staged: boolean, unstaged: boolean, from?: Location}`; pages bind the row revision; `truncated` past `gitStatusEntries` |
+| `git.diff` (V) | `repositoryId, path: Location, target: "head"\|"index"\|"worktree"\|{range: {from: string, to: string}}, context?: Count, credit?: U64` | `{patch: Stream, binary: boolean, ignored: boolean, untracked: boolean}`; unified patch text; whole-file context when `context` is absent; deleted and renamed files supported |
+| `git.log` (V) | `repositoryId, range?: string, path?: Location`, Page fields | Items `{oid: string, parents: [string], author: string, date: Time, subject: string}`; `HEAD --not --remotes` gives the unpushed set |
+| `git.worktrees` (V) | `repositoryId` | `{worktrees: [{location: Location, head: string\|null, branch: string\|null, bare: boolean}]}` |
+
+Status uses `git --no-optional-locks status --porcelain=v2 --branch -z` without
+fsmonitor or index mutation. The daemon polls git-dir stamps every two seconds
+and sweeps every sixty seconds while a subscription includes `repository`, and
+every five minutes otherwise; it invalidates on known file and Git changes. Runs
+are limited to `gitConcurrency`; a run past `gitSlowMs` sets `slow`; a run past
+its deadline is killed and reported. Gitignored files never enter counts.
+
+### Search
+
+| Method | Params | Result / effect |
+| --- | --- | --- |
+| `search.names` (V) | `projectId?: Id, rootIds?: [Id], query: string (≤ 1024 bytes), limit?: Count (≤ 200)` | `{items: [{file: FileRef, score: Count}], truncated: boolean}`; daemon-side name index under roots with ignore rules; the Quick open source for unopened files |
+| `search.text` | Mutation fields (job); `projectId?, rootIds?, query, regex: boolean, caseSensitive: boolean, includeGlobs?: [string], excludeGlobs?: [string], maxResults?: Count` | Operation with an `output` stream of newline-delimited JSON `{file: FileRef, line: Count, column: Count, text: string}`; cancellable; `partial` when `maxResults` is hit |
+
+Results bind the revisions observed during the run and may be stale by the
+time they render; opening a hit uses the ordinary stat/read path.
+
+### Daemon settings and environment
+
+| Method | Params | Result / effect |
+| --- | --- | --- |
+| `daemon.settings` (V) | `{}` | `{settings: object, revision: Revision}`; effective daemon settings (listeners, origins, limits, discovery, profiles, launch environment names) with secrets omitted |
+| `daemon.environment` | `{}` | `{variables: [string]}`; names only, so a client can show what agents inherit without revealing values |
+| `event.settingsChanged` | `{revision: Revision}` | After a reload; `profile` rows update through the journal |
 
 ## Terminals
 
 ### Lifecycle and control
 
-Session value: `{projectId: Id, argv: [string], cwd: Location, meta: Meta,
-state: "starting"|"running"|"ending"|"exited"|"lost", size: Size,
-control: Control, exit: object|null, history: "available"|"unavailable"}`.
 `Control` is `{generation: U64, holder: Id|null, leaseRemainingMs: Count}`;
 holder is a connectionId and remaining time is an observation, never permission
 to bypass a server check. Exit is `{code: integer|null, signal: string|null,
 endedAt: Time, reason: string}`. Lost means process continuity cannot be proved;
-a new process never reuses a session identity.
+a new process never reuses a session identity. Creation, resume, rename, clear
+and start-agent are under [launch profiles](#launch-profiles-and-sessions).
 
 | Method | Parameters beyond common fields | Result / transition |
 | --- | --- | --- |
-| `terminal.create` | Mutation fields; `projectId, argv: [string], cwd: Location, env: object, size: Size, meta: Meta` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; creation deduplicates by operation ID |
-| `terminal.attach` | `sessionId: Id, resume?: {incarnation: Id, checkpointId: Id, sequence: U64}` | Attachment descriptor below; running or retained exited session; viewing never acquires control |
-| `terminal.ready` | `attachmentId: Id, checkpointId: Id, sequence: U64` | `{ready: true}` only after complete reconstruction; enables deliberate input and live output |
-| `terminal.detach` | `attachmentId: Id` | `{detached: boolean}`; cancels its streams; releases that connection's control when its last session attachment closes; no process termination |
-| `terminal.takeControl` | Mutation fields; `attachmentId, expectedGeneration: U64, size?: Size` | `{control: Control}`; explicit user takeover, compare generation then replace holder atomically |
-| `terminal.input` | Mutation fields; `attachmentId, expectedGeneration: U64, acquireIfFree: boolean, uploadId: Id, size?: Size` | `{control: Control, deliveredBytes: U64}`; success means all bytes written to PTY, not command execution |
-| `terminal.resize` | Mutation fields; `attachmentId, expectedGeneration, size` | `{size: Size}`; holder only; no lease extension |
-| `terminal.release` | Mutation fields; `attachmentId, expectedGeneration` | `{control: Control}`; conditional release; stale generation conflicts |
+| `terminal.attach` (V) | `sessionId: Id, resume?: {incarnation: Id, checkpointId: Id, sequence: U64}, credit?: U64` | Attachment descriptor below; running or retained exited session; viewing never acquires control; `credit` is initial checkpoint credit |
+| `terminal.ready` (V) | `attachmentId: Id, checkpointId: Id, sequence: U64` | `{ready: true}` only after complete reconstruction; enables input frames and live output |
+| `terminal.scrollback` (V) | `attachmentId: Id, from: U64, limit: Count` (≤ 1000) | `{from: U64, rows: [RowData], base: U64, total: Count}`; rows older than `base` return historyLost |
+| `terminal.detach` (V) | `attachmentId: Id` | `{detached: boolean}`; cancels its streams; releases that connection's control when its last session attachment closes; no process termination |
+| `terminal.takeControl` (V) | Mutation fields; `attachmentId, expectedGeneration: U64, size?: Size` | `{control: Control}`; explicit user takeover, compare generation then replace holder atomically |
+| `terminal.resize` (V) | Mutation fields; `attachmentId, expectedGeneration, size, pixels?: {width: Count, height: Count}` | `{size: Size}`; holder only; no lease extension; `pixels` answers later pixel-size queries |
+| `terminal.release` (V) | Mutation fields; `attachmentId, expectedGeneration` | `{control: Control}`; conditional release; stale generation conflicts |
 | `terminal.end` | Mutation fields; `sessionId, expectedRevision: Revision, force: boolean` | `{sessionId}` once process termination is confirmed; graceful request waits up to deadline, force is explicit; exit event publishes actual result |
 | `terminal.remove` | Mutation fields; `sessionId, expectedRevision` | `{removed: true}` for exited/lost session only; explicit deletion of metadata/history/attention |
-
-Process arguments/env combined are at most 64 KiB; ≤ 256 args/env entries each,
-strings cannot contain NUL. Native launch adapter interprets shell/target
-environment; it never assumes the client's paths. Unavailable PTY, process,
-thread or descriptor capacity returns limit/io without crashing the daemon.
-
-At daemon monotonic time ≥ lease deadline, expire the holder and increment
-generation before checking any request. Acquiring free control requires
-`acquireIfFree: true`, current free generation and nonempty input; first admitted
-request wins. A stale former holder does not acquire implicitly. Held input
-requires matching generation and connection; someone else's input conflicts even
-with acquireIfFree. Takeover increments generation and grants five seconds even
-without input. Accepted nonempty input extends expiry to five seconds from
-admission. Attach, view, resize and heartbeat neither acquire nor extend it.
-Release/expiry/disconnect increments generation. Duplicate operation lookup never
-extends the lease. No connected controllers means every terminal is free.
-
-Validate entire uploaded input, reserve queue space and recheck generation at
-input admission. Already admitted bytes may be delivered after takeover; never
-claim takeover retracts them. Unaccepted queued requests with old generations
-fail without writing. PTY short writes report `failed/partial` with
-`deliveredBytes`; an uncertain write reports `unknown` and best-known count.
-Never retry a remainder automatically. Lost acknowledgments are visible uncertainty;
-query the operation but do not replay input, even when bytes might not have arrived.
-Client-held definitely-unsent input is bounded and discarded with visible notice
-on connection/checkpoint/control invalidation. New deliberate input may acquire
-free control after synchronization; reconnect alone cannot.
 
 Terminal exit closes live output after final model updates, keeps exit/attention
 rows and retains final reconstruction for 24 hours under a 1 GiB workspace budget.
 Evict oldest exited histories first; leave `history: "unavailable"`. Failed
-persistence has the same visible marker. Acknowledging resolved exit attention
-may release resolved exit metadata; never clear newer attention. Daemon crash,
+persistence has the same visible marker. Dismissing resolved exit attention may
+release resolved exit metadata; never clear newer attention. Daemon crash,
 reboot or container stop does not promise live process survival.
+
+### Input, control and leases
+
+Input is a binary stream, not a request. Every attachment receives an `input`
+upload stream in its descriptor with an initial credit of
+`terminalInputQueueBytes`. The client writes the bytes the user typed or pasted
+into that terminal as data frames on it, in order, in frames of at most
+`terminalInputBytes` payload. There is no base64, no upload handshake and no
+round trip before the PTY sees a key. The daemon grants credit with
+`event.streamCredit` only for bytes written to the PTY, so the credited offset is
+the exact delivered prefix. The daemon MAY coalesce credit for several frames into
+one event, delayed by at most `inputCreditCoalesceMs`; the client treats the
+latest `through` as the delivered prefix, so coalescing never changes meaning.
+
+Admission is per frame, serialized with expiry, acquisition and takeover on the
+daemon monotonic clock:
+
+| Terminal state at frame receipt | Effect |
+| --- | --- |
+| Attachment not ready | Refuse: `event.inputRefused {attachmentId, offset, length, reason: "notReady"}` |
+| Free (no holder, or holder's lease expired) and frame nonempty | Acquire control for this connection: increment generation, holder = this connection, five-second lease; then write |
+| Held by this connection | Write; extend the lease to five seconds after admission |
+| Held by another connection | Refuse with `reason: "held"` and the current `control`; nothing reaches the PTY; the client presents Take control |
+| PTY write error or short write | `event.inputRefused {reason: "io"}` for the remainder, then `event.streamFailed` on the input stream; the session row moves to `exited` or `lost` |
+
+Refused frames are certain non-delivery: the client discards them with a visible
+notice and does not resend automatically. Expiry increments the generation; a
+frame arriving after expiry from the former holder simply acquires again if the
+terminal is still free, so a pause longer than five seconds costs nothing but a
+generation. Takeover increments generation and grants five seconds even without
+input; the previous holder's in-flight frames are refused as `held`. Attach,
+view, resize, scrollback and heartbeat neither acquire nor extend. Release,
+expiry, detach, disconnect and revocation increment generation. Bytes already
+admitted before a takeover may still reach the PTY; takeover does not retract
+them. No connected controllers means every terminal is free. Bracketed paste,
+mouse and key encoding are the client's job using `modes` in the checkpoint.
+
+A connection loss or `event.terminalReset` ends the input stream. Bytes sent but
+not credited are uncertain and are never resent; the client shows that
+uncertainty, since PTY delivery is not proof of command execution anyway.
+Definitely-unsent client-held input is bounded by `clientHeldInputBytes` and
+discarded with a visible notice on connection, checkpoint or control
+invalidation. New input may acquire a free terminal only after synchronization
+and a complete checkpoint; reconnect alone cannot.
 
 ### Reconstruction and output
 
 The daemon parses PTY output and owns canonical terminal state. `screen-v1`
 transmits presentation state rather than replaying arbitrary escape bytes into
-a client-specific parser. Clients encode deliberate keys/paste using the modes
-in that state. Unsupported protocols are reported; the wire has no Rust terminal
-engine snapshot. The [xterm control reference](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+a client-specific parser, which is what lets a viewer client be small. Clients
+encode deliberate keys/paste using the modes in that state. Unsupported
+protocols are reported; the wire has no Rust terminal engine snapshot. The
+[xterm control reference](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
 is background for the mode names, not a serialized-state definition.
 
 Attachment result is `{attachmentId: Id, checkpointId: Id, sequence: U64,
 mode: "checkpoint"|"resume", historyGap: boolean, control: Control,
-checkpoint?: Stream, output: Stream, features: [string], limitations: [string]}`.
-Checkpoint mode captures state after output sequence S; both streams are announced
-but output is withheld until terminal.ready at S. Resume is permitted only when
-the client retains the complete state for checkpointId/sequence and all subsequent
-updates remain in history. Otherwise return checkpoint mode and historyGap true.
-Partial checkpoint bytes never qualify for resume. Attach itself returns invalidState
-when final history is unavailable; the session row remains discoverable.
+checkpoint?: Stream, output: Stream, input: Stream, features: [string],
+limitations: [string]}`. Checkpoint mode captures state after output sequence S;
+output is announced but withheld until terminal.ready at S. Resume is permitted
+only when the client retains the complete state for checkpointId/sequence and all
+subsequent updates remain in history. Otherwise return checkpoint mode and
+historyGap true. Partial checkpoint bytes never qualify for resume. Attach itself
+returns invalidState when final history is unavailable; the session row remains
+discoverable.
 
 Checkpoint stream is UTF-8 JSON `Screen`, with the finite stream digest/length.
-The daemon snapshots atomically relative to output changes. Both screens and
-scrollback are in oldest-to-newest row order; cells have explicit geometry so
-clients need not agree on Unicode width tables.
+The daemon snapshots atomically relative to output changes. Rows are encoded as
+attribute runs so an ordinary row costs tens of bytes, not kilobytes; cells keep
+explicit geometry so clients need not agree on Unicode width tables.
 
 | `Screen` field | Schema and semantics |
 | --- | --- |
 | `format`, `size` | Literal `screen-v1`, Size |
 | `primary`, `alternate` | Arrays of exactly size.rows RowData objects |
-| `scrollback` | Array of RowData, ≤ 10000, primary only; older rows may be dropped with historyGap |
+| `scrollback` | `{base: U64, total: Count, rows: [RowData]}`; `rows` are the newest rows, at most `checkpointScrollbackRows`; absolute index of `rows[0]` is `base + total − rows.length`; older rows are fetched with `terminal.scrollback` |
 | `active` | `primary` or `alternate` |
 | `cursor` | `{row: Count, col: Count, visible: boolean, shape: "block"\|"underline"\|"bar", blink: boolean}`, zero-based in active screen |
 | `title` | string ≤ 4096 bytes, plain text |
 | `modes` | `{applicationCursor: boolean, applicationKeypad: boolean, bracketedPaste: boolean, focusEvents: boolean, mouse: "off"\|"x10"\|"button"\|"drag"\|"any", mouseEncoding: "legacy"\|"utf8"\|"sgr"\|"urxvt"}` |
 | `palette` | Exactly 256 `#rrggbb` strings; `defaultForeground`, `defaultBackground` are separate `#rrggbb` Screen fields |
 
-`RowData` is `{wrapped: boolean, cells: [Cell]}`, exactly size.cols cells.
-`Cell` is `{text: string, width: 0|1|2, foreground: Color, background: Color,
-flags: [string], link: string|null}`. Color is `"default"`, a palette Count
-0..255 or `#rrggbb`. Flags are unique members of `bold`, `dim`, `italic`,
-`underline`, `doubleUnderline`, `blink`, `inverse`, `hidden`, `strike`.
-Width 2 is followed by width 0 with empty text; it cannot start in the last
-column. Ordinary blank is width 1 with a space. Text ≤ 256 UTF-8 bytes per cell;
-a wider combining cluster renders a replacement and reports a limitation. Link
-≤ 2048 bytes; links require explicit safe navigation, never command execution.
-Scrollback rows use current width; resize reformats them daemon-side. Cursor
-position, wrap flags, palette and alternate screen are part of reconstruction.
+`RowData` is `{wrapped?: boolean, runs: [Run]}`; absent `wrapped` is false.
+`Run` is `{n: Count, text?: string, width?: 2, fg?: Color, bg?: Color,
+flags?: Count, link?: string}` and covers `n` consecutive cells sharing every
+attribute. The sum over a row of `n × width` (width defaults to 1) equals
+size.cols. Absent `text` means `n` blank cells (a space each). With `n > 1`,
+`text` holds exactly `n` Unicode scalar values, one per cell. A cell whose text
+is a multi-scalar cluster is its own run with `n: 1`; text ≤ 256 UTF-8 bytes per
+cell, and a wider cluster renders a replacement and reports a limitation.
+`width: 2` cells occupy two columns each; the second column is not encoded and a
+wide cell cannot start in the last column. Color is a palette Count 0..255 or
+`#rrggbb`; absent means default. `flags` is a bit set: bold 1, dim 2, italic 4,
+underline 8, doubleUnderline 16, blink 32, inverse 64, hidden 128, strike 256;
+absent is 0. Link ≤ 2048 bytes; links require explicit safe navigation, never
+command execution. Scrollback rows use current width; resize reformats them
+daemon-side. Cursor position, wrap flags, palette and alternate screen are part
+of reconstruction. A plain 200-column prompt row is about 50 bytes; a fully
+colored 250-column row about 12 KiB; a 1×1 fixture is 3 KiB of which the
+palette is most.
 
 Output stream is repeated `4-byte big-endian length + UTF-8 JSON Update` records,
-records may span binary frames. Update length ≤ 1 MiB, reserved before decode.
-`Update` is `{sequence: U64, changes: [Change]}`. Allowed Change objects:
+records may span binary frames. Update length ≤ `terminalUpdateBytes`, reserved
+before decode. `Update` is `{sequence: U64, changes: [Change]}`. Allowed Change
+objects:
 
 | `type` | Remaining fields and effect |
 | --- | --- |
 | `row` | `screen: "primary"\|"alternate", index: Count, row: RowData`; replace row |
-| `scrollback` | `drop: Count, append: [RowData]`; drop oldest then append, within limits |
+| `scrollback` | `drop: Count, append: [RowData]`; drop oldest then append; `base += drop`, `total += append.length − drop` |
 | `state` | Any subset of cursor/title/modes/active/palette/defaultForeground/defaultBackground; replace supplied whole field |
 | `bell` | No fields; one notification, no persistent state |
 
@@ -611,17 +845,22 @@ and keeps old display visibly stale until the new checkpoint is fully validated.
 The new attachment replaces the old for that connection/session. Repeated loss
 mid-checkpoint never clears or half-replaces the old screen. After stream.finish,
 client atomically publishes checkpoint, calls terminal.ready, then applies output.
-Missing sequence/digest mismatch has the same reset path, with control input disabled.
+Missing sequence/digest mismatch has the same reset path, with input disabled.
 
 Baseline features are `cells`, `scrollback`, `alternate-screen`, `cursor`,
-`palette`, `title`, `links`, `input-modes`. It does not promise images/sixel,
-kitty graphics/keyboard, arbitrary OSC effects, clipboard, or terminal-engine
-internal state. Limitations identifies these plus observed unsupported sequences;
-unsafe OSC commands never execute in the client. Unknown output features require
-an extension, not silently interpreted raw escape data. Bounds include live
-canonical state, pending snapshots and per-client copies; if required state cannot
-fit, show resource-limit/history-gap, trim oldest scrollback first and reject
-new attachments/sizes rather than silently corrupt reconstruction.
+`palette`, `title`, `links`, `input-modes`, `color-queries`, `focus-events`.
+The daemon answers OSC 4/10/11 colour queries from its palette and CSI 14/16/18 t
+size queries from the holder's last `pixels` report (zero when unknown), so TUIs
+pick themes without a client round trip. OSC 52 clipboard is a limitation in
+0.2; `terminal.clipboard-v1` would deliver clipboard writes to the holder as an
+event and never read. Images/sixel, kitty graphics/keyboard, arbitrary OSC
+effects and terminal-engine internal state are not promised. Limitations
+identifies these plus observed unsupported sequences; unsafe OSC commands never
+execute in the client. Unknown output features require an extension, not
+silently interpreted raw escape data. Bounds include live canonical state,
+pending snapshots and per-client copies; if required state cannot fit, show
+resource-limit/history-gap, trim oldest scrollback first and reject new
+attachments/sizes rather than silently corrupt reconstruction.
 
 ## Files and conditional saves
 
@@ -629,35 +868,41 @@ new attachments/sizes rather than silently corrupt reconstruction.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `file.locate` | Exactly one of `location: Location` or `nativePath: string`; optional `previousFileId: Id` | `{file: FileRef, identity: "proven"\|"uncertain"\|"replaced"}`; nativePath ≤ 32768 bytes, explicit user-selected host path only; may register its parent as a standalone root |
-| `file.stat` | `file: FileRef, knownSha256?: Digest` | `{version: FileVersion, hashMatches: boolean\|null}`; null if no known digest; complete fresh observation, not watcher/mtime-only |
-| `file.read` | `file: FileRef, expectedRevision: Revision, offset: U64, length: Count, scopeId?: Id` | `{version: FileVersion, offset: U64, length: Count, stream: Stream}`; length 0..4 MiB within EOF; stream digest describes range bytes, version digest describes whole file |
-| `file.watch` | `files: [FileRef]` (1..200) | `{subscriptionId: Id, sequence: "0"}`; revalidate after registration to close initial read/watch race |
-| `file.unwatch` | `subscriptionId: Id` | `{closed: boolean}` |
+| `file.locate` | Exactly one of `location: Location` or `nativePath: string` (≤ 32768 bytes, explicit user-selected host path) | `{file: FileRef, version: FileVersion\|null, rootAdded: boolean}`; registers the parent as a standalone root when no root contains it |
+| `file.stat` (V) | `file: FileRef, knownSha256?: Digest` | `{version: FileVersion, hashMatches: boolean\|null}`; null if no known digest; complete fresh observation, not watcher/mtime-only |
+| `file.read` (V) | `file: FileRef, expectedRevision: Revision, offset: U64, length: Count, scopeId?: Id, credit?: U64` | `{version: FileVersion, offset: U64, length: Count, stream: Stream}`; length 0..4 MiB within EOF; stream digest describes range bytes, version digest describes whole file; `credit` is initial download credit |
+| `file.watch` (V) | `locations: [Location]` (1..200), files or directories | `{subscriptionId: Id, sequence: "0"}`; revalidate after registration to close initial read/watch race |
+| `file.unwatch` (V) | `subscriptionId: Id` | `{closed: boolean}` |
+| `file.mkdir`, `file.rename`, `file.delete` | Mutation fields; `location`, `to: Location` for rename, `expectedRevision` when a regular file is involved | Later editor methods; `delete` moves to the platform trash where available and reports `unsupported` otherwise; schemas are settled with their slice |
 
 File watches send `event.file {subscriptionId, sequence: U64, changes:
-[{fileId: Id, kind: "changed"|"deleted"|"renamed"|"replaced"|"unknown",
-location?: Location}]}`. Sequences start at 1 and increment per subscription.
-Watcher overflow sends event.resyncRequired and stops the subscription. Watches
-are hints, not complete history or proof of current content; re-stat on reconnect,
-wake, gap and before saving. A deleted event requires confirmed absence; permission
-errors are unknown, never deleted. Rename includes location only with proven
-identity; otherwise report unknown/replaced. Watches do not follow a replacement
-as though it were the original file.
+[{location: Location, kind: "changed"|"replaced"|"deleted"|"renamed"|
+"childAdded"|"childRemoved"|"childRenamed"|"unknown", to?: Location,
+nativeId?: string}]}`. Sequences start at 1 and increment per subscription.
+`changed` is an in-place write; `replaced` is a new native file at the same
+location, which clients treat exactly like `changed` for reload and merge
+purposes. `renamed` carries `to` when the watcher observed the rename pair or
+the native ID reappeared elsewhere; the client follows it. `deleted` requires
+confirmed absence at the location; permission errors are `unknown`, never
+deleted. Directory watches report child kinds with the child's location and
+replace the desktop's per-directory native watches. Watcher overflow sends
+event.resyncRequired and stops the subscription. Watches are hints, not complete
+history or proof of current content; re-stat on reconnect, wake, gap and before
+saving.
 
 SHA-256 covers exact stored bytes including BOM, line endings and final newline,
 without text decoding, Unicode normalization or compression. Hashes are lowercase
-hex. A revision binds file identity, checked native metadata, length and observed
+hex. A revision binds location, checked native metadata, length and observed
 content digest within the incarnation. Stable repeated observations may reuse a
 revision; clients rely only on equality, never timestamps for concurrency.
 
-The daemon opens the intended identity, observes metadata before/after reading,
-hashes exactly the bytes staged, and rechecks before publishing FileVersion.
-Use at most two attempts per request and its deadline. Detected change returns
-unstable with no authoritative version; partial streams are discarded. Revisions
-are minted only after observation. Reads validate expectedRevision against a
-fresh observation and stage the requested range before announcing its descriptor.
-If changed, return conflict without a stream. Large files can be read as ranges,
+The daemon opens the location, observes metadata before/after reading, hashes
+exactly the bytes staged, and rechecks before publishing FileVersion. Use at
+most two attempts per request and its deadline. Detected change returns unstable
+with no authoritative version; partial streams are discarded. Revisions are
+minted only after observation. Reads validate expectedRevision against a fresh
+observation and stage the requested range before announcing its descriptor. If
+changed, return conflict without a stream. Large files can be read as ranges,
 all bound to the same whole-file revision; invalidate the assembled result on
 any conflict. Cached observations alone do not satisfy these checks.
 
@@ -665,9 +910,9 @@ any conflict. Cached observations alone do not satisfy these checks.
 mixed reads; the digest still describes precisely the observed bytes. Only the
 negotiated snapshot capability may report `snapshot`, which promises coherent
 bytes from one filesystem snapshot. No universal atomic filesystem guarantee is
-implied. File symlink/reparse traversal and identity checks use opened handles;
-identity uncertainty after restart/unobserved rename is exposed and requires
-explicit target reconciliation. A matching digest never establishes identity.
+implied. Symlink/reparse traversal is checked on opened handles; a location whose
+final component is a symlink or reparse point reports the target's bytes and the
+link's own `nativeId`, and retargeting shows up as `replaced`.
 
 ### Save state machine
 
@@ -675,30 +920,31 @@ explicit target reconciliation. A matching digest never establishes identity.
 
 | Field | Type / meaning |
 | --- | --- |
-| `target` | FileRef for replace; Location for create |
+| `target` | Location of the file |
 | `mode` | `replace` or `create` |
 | `expectedRevision` | Revision for replace, null for create-if-absent |
 | `uploadId` | Ready file-purpose upload; exact encoded intended bytes |
 | `sha256`, `length` | Digest, U64 matching verified upload |
 
 Success value is `{version: FileVersion, effect: "written"|"unchanged"|"created"}`.
-Create returns a new file identity. Replace preserves logical identity while
-rebinding its native file. A native metadata/permission preservation failure
-returns a visible error, never silently changes mode/owner. Media type is a hint;
-clients preserve encoding and line endings unless the user deliberately changes
-them. Unsupported encodings stay preview/export resources.
+Replace publishes atomically at the location where the platform supports it, so
+the resulting `nativeId` normally changes; the location identity does not. A
+native metadata/permission preservation failure returns a visible error, never
+silently changes mode/owner. Media type, kind and encoding are hints; clients
+preserve encoding and line endings unless the user deliberately changes them.
+Unsupported encodings stay preview/export resources.
 
 | State / boundary | Required behavior |
 | --- | --- |
 | Local preparation | Commit operation identity, target, precondition, base, submitted bytes and local generation to client recovery before sending; visible failure prevents claiming recoverable save |
 | Uploading | Verify complete length/digest before admission; interrupted uploads have no filesystem effects |
 | Admitting | Reserve bounded preimage/submitted/staging/journal capacity; serialize daemon writers to target; persist operation |
-| Checking | Fresh identity/revision/byte observation; mismatch fails with conflict and disposition none; detected instability fails unstable |
+| Checking | Fresh revision/byte observation at the location; mismatch fails with conflict and disposition none; detected instability fails unstable |
 | Staging | Retain checked preimage and submitted bytes; preserve supported metadata; recheck target immediately before publication |
 | Publishing replace | Atomic replacement where supported; fail unsupported if safe publication unavailable; final check/replace race with external writers remains possible |
 | Publishing create | Atomic no-replace publication, including against symlink/reparse targets; existence conflict never overwrites; unsupported filesystem fails unsupported |
-| Verifying | Reopen intended target, verify resulting identity/bytes; detected external interference records unknown or partial evidence, never a false uncomplicated success |
-| Completing | Persist result before reporting succeeded/committed; unchanged is allowed only after exact byte comparison and normal identity/revision checks |
+| Verifying | Reopen the location, verify resulting bytes; detected external interference records unknown or partial evidence, never a false uncomplicated success |
+| Completing | Persist result before reporting succeeded/committed; unchanged is allowed only after exact byte comparison and normal revision checks |
 
 An explicit Save after undo still invokes file.save. Hash equality alone cannot
 complete an unchanged save: daemon compares staged bytes with checked file bytes.
@@ -713,81 +959,49 @@ failure of a confirmed save.
 After lost reply query operation.get, even if file.stat matches submitted hash.
 Succeeded updates the confirmed base; newer local edits remain edited. Failed
 with no effects retains draft and offers resolution; partial/unknown/absent
-record requires comparing actual identity/revision/content and retained recovery.
-A new explicit Save after reconciliation uses a new operation ID and fresh
+record requires comparing actual revision/content and retained recovery. A new
+explicit Save after reconciliation uses a new operation ID and fresh
 precondition. Never infer old success from equal bytes or retry an unknown write
 with a new ID automatically.
 
 ### Client editing and deletion recovery
 
-The shared client core owns the following state machine; there is no daemon
-`editMode`, merge or autosave command. Each document stores mode, local generation,
-base bytes/hash/revision, draft, remote candidate and pending operations. Views
-share that document within an installation. Different devices have independent
-drafts; handoff requires Save/export.
+The daemon has no `editMode`, merge, autosave or draft command. Everything the
+editor profile does between a read and an explicit `file.save`, including the
+two-second recovery checkpoint, hash-first reconnect, merge preview, deletion
+restoration and Save/Discard/Cancel, is the shared client core's state machine in
+[client editing](client-editing.md). The daemon's obligations toward it are
+exactly the ones above: conditional reads and saves, `hashMatches` on stat,
+watch hints, atomic create-if-absent for restoration, and retained operation
+outcomes and recovery blobs.
 
-| Trigger | Local transition |
-| --- | --- |
-| Open | Preview; validated saved bytes or visibly unvalidated offline bytes |
-| First change | Protect base and draft, enter edit mode, increment generation |
-| Undo to base / remote matches draft | Stay edited and retain recovery, even with zero diff |
-| Remote hash equals base, same proven identity | Reuse retained bytes without download/diff; update observed revision; preserve draft and pending outcomes |
-| Hash differs in preview | Conditional fetch and refresh only if identity/revision/local generation/mode still match |
-| Hash differs while edited | Fetch remote conditionally; offer base/local/remote merge preview without changing draft |
-| Explicit Apply merge | Validate preview generation and remote revision; apply undoably and adopt remote as base; overlaps need resolution; later Save still explicit |
-| Confirmed Save for current generation | Move saved bytes to preview, commit recovery transition, release ordinary draft/base/pending copies; file remains open |
-| Save for older generation | Submitted generation becomes base, newer edits remain edited and protected |
-| Failed/unknown Save | Stay edited, keep draft and operation record; do not close |
-| Manual close edited file | Save / Discard / Cancel; Save closes only on confirmed current-generation success; Discard releases recovery explicitly; Cancel stays open |
-| Close one shared view | Remove only that view; do not discard recovery used by other views |
-| UI shutdown/crash | Keep edited records, pending saves and deletion copies; never implicit Save or Discard |
-| Confirmed deletion | Keep open bytes, protect complete available restoration content, label deleted; offer Close or Save and restore |
-| Save and restore | Explicit create-if-absent at original location; new identity on success; concurrent recreation conflicts; missing complete bytes disables restore |
+## Confined read scopes
 
-Deleted previews keep a separate protected deletion record; they do not become
-edited merely by deletion. Their explicit last-view Close releases restoration
-bytes. Deleted edited files retain Save/Discard/Cancel. Shutdown is not explicit
-Close. Restores with newer typing remain edited; failed/unknown restores retain
-bytes. Replacement, even equal-content, requires target reconciliation. Offline
-failure is not evidence of deletion.
-
-Commit local recovery atomically at least every two seconds during continuous
-changes, on mode/identity transitions and with a final orderly-shutdown attempt.
-This is periodic checkpointing, not indefinitely delayed debounce. Store workspace,
-file/location/encoding, base/draft/generation, mode, pending save/merge and deletion
-metadata. Preserve undo base associations needed to interpret undo; unlimited
-persistent undo history is not required. One GiB per installation includes bases,
-drafts, submitted generations, deletion records and temporary atomic-write space.
-No TTL or silent eviction. On quota/write/missed-deadline failure keep the last
-committed record and current in-memory content, show impaired recovery and offer
-Save/export/free-space actions. Do not delete another draft. Restoration reports
-last successful checkpoint; lost time after a failed commit is not covered by
-the two-second bound. Browser clients request and disclose
-[durable storage availability](https://storage.spec.whatwg.org/#persistence);
-suspension and rejected storage cannot promise timer or persistence guarantees.
-
-## Preview scopes, resources and caches
-
-The trusted client broker opens a read scope; renderers never hold credentials or
-issue daemon RPC. Scope constrains content-originated fetches, not the authority
-of the authenticated developer. Scope IDs are connection-local, expire after ten
+The daemon does not render, fetch links or keep navigation state; those are
+client concerns. What it provides for previews is a file server with a document
+root: a scope is the set of roots that content-originated reads may touch, and
+`file.read` with a `scopeId` refuses anything outside it, including symlink and
+reparse escapes that a client checking path strings could not detect. The
+trusted client broker opens a scope; renderers never hold credentials or issue
+daemon RPC. Scope constrains content-originated fetches, not the authority of
+the authenticated developer. Scope IDs are connection-local, expire after ten
 minutes without broker use, and are reacquired after reconnect.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `preview.open` | `source: FileRef`, exactly one of `projectId: Id` or `directory: Location` | `{scopeId: Id, roots: [Location], expiresInMs: 600000}`; project roots or explicitly opened standalone directory |
-| `preview.resolve` | `scopeId, source: FileRef, reference: string` (≤ 8192 bytes), `purpose: "document"\|"asset"` | `{kind: "workspace", file: FileRef, fragment: string\|null}` or `{kind: "external", url: string}` or `{kind: "fragment", fragment: string}` |
-| `preview.close` | `scopeId` | `{closed: boolean}`; invalidate renderer broker handles |
+| `scope.open` | `source: FileRef`, exactly one of `projectId: Id` or `directory: Location` | `{scopeId: Id, roots: [Location], expiresInMs: 600000}`; project roots or explicitly opened standalone directory |
+| `scope.resolve` | `scopeId, source: FileRef, reference: string` (≤ 8192 bytes), `purpose: "document"\|"asset"` | `{kind: "workspace", file: FileRef, fragment: string\|null}` or `{kind: "external", url: string}` or `{kind: "fragment", fragment: string}` |
+| `scope.close` | `scopeId` | `{closed: boolean}`; invalidate renderer broker handles |
 
 Reference parsing follows [URI reference syntax](https://www.rfc-editor.org/rfc/rfc3986.html).
-`preview.open` verifies that source is inside the selected scope, and resolve
-rechecks source identity/location and scope before interpreting a reference.
-Resolve relative to source's daemon location, never cache file, current UI cwd or
-client localhost. Decode percent escapes once before path validation; reject
-encoded separators, NUL, malformed encodings and invalid native components.
-Normalize dot segments then verify every opened target stays under an allowed
-root, including symlink/reparse traversal and replacement races. Root-absolute
-paths are resolved on the daemon only if within scope. Cross-workspace targets,
+`scope.open` verifies that source is inside the selected scope, and resolve
+rechecks source location and scope before interpreting a reference. Resolve
+relative to source's daemon location, never cache file, current UI cwd or client
+localhost. Decode percent escapes once before path validation; reject encoded
+separators, NUL, malformed encodings and invalid native components. Normalize
+dot segments then verify every opened target stays under an allowed root,
+including symlink/reparse traversal and replacement races. Root-absolute paths
+are resolved on the daemon only if within scope. Cross-workspace targets,
 escaping traversal and outside absolute paths return permissionDenied, requiring
 explicit user navigation and a new scope. Query strings on workspace file
 references are unsupported; fragment is separate and does not affect file bytes.
@@ -797,63 +1011,15 @@ External assets are blocked even if reference parsing succeeded.
 
 `file.read` with scopeId revalidates scope at the opened-handle boundary on every
 range; resolution does not grant everlasting access. On rename re-resolve relative
-resources from the proven new location. Resource broker handles are opaque,
+resources from the new location. Resource broker handles are opaque,
 preview-bound and expire on close; they contain no raw privileged filesystem URL.
-No separate HTTP file server is required. Fragments, scroll positions and
-navigation history are client state, never daemon session state.
-
-| Client budget/policy | Default and overflow |
-| --- | --- |
-| Disposable disk | 512 MiB per installation, including shared assets and ranges; evict LRU idle blobs first, bypass disk cache if active content occupies budget |
-| Idle lifetime | 30 minutes from last active reference release; expiry removes bytes, not location/history |
-| Encoded active memory | 128 MiB across views/assets/transfers; pause/cancel background fetch, show load limit |
-| Rendered/decoded memory | 256 MiB total, 64 MiB per image; unload hidden content or show limit fallback |
-| Full text/HTML document | 16 MiB; bounded range/source viewing or export above limit |
-| Fetch concurrency | 8 per client, chunks ≤ 4 MiB within active budget |
-| Navigation | 200 locations per view; drop oldest history entry, never edited recovery |
-| Cache journal | Active-reference heartbeat at most every 2 seconds; dead-run liveness expires after 10 seconds |
-| Protected recovery | Separate 1 GiB; no TTL, no silent eviction; admission failure visible |
-
-These are finite client defaults; lower device quotas are visible and explicit
-finite increases are allowed. Active references suspend idle TTL but do not
-exempt memory/disk from quotas. Shared resource references span views and live
-runs; an idle document's cached dependency list does not pin images. Last view
-close/navigation/shutdown writes idle time. Crash releases dead-run references at
-last durable heartbeat, not at next launch. Suspended runs reacquire/revalidate
-after ten seconds. Corrupt timestamps, clock rollback or uncertain elapsed time
-expire disposable bytes conservatively; they never delete recovery. Restoring a
-tab alone does not pin bytes while the UI is absent.
-
-Reopen/back/forward first applies expiry/quota rules, resolves identity and asks
-file.stat for the current digest. Retained equal bytes are reused; missing bytes
-must be fetched regardless of equal hash. Offline retained content is labeled
-unvalidated with last validation time; expired/evicted bytes are unavailable,
-missing assets have placeholders. Navigation survives independently. Watch gaps
-and wake revalidate. Fetch/render jobs capture identity/revision/document generation;
-late results cannot replace an edited buffer, a navigated document or a newer
-render. Editing protects the base before releasing disposable references.
-Discarded draft bytes never enter the saved-preview cache.
-
-Markdown raw HTML is sanitized to passive content. Standalone HTML/CSS/scripts
-run in a credential-free isolated renderer with scoped broker reads, no host
-bridge, trusted-origin storage, forms, popups, top-level navigation, service
-workers or automatic external network access. External HTTP(S) links open the
-system browser only after user action. Other schemes need a separate explicit
-user command. HTTP caches/service workers must not retain hidden copies beyond
-these budgets. Kill unresponsive HTML execution after five seconds without a
-watchdog response; show retry/source fallback. A platform without execution
-isolation/termination supports passive HTML and discloses scripts disabled.
-
-Mermaid is entirely client rendering. Baseline families: flowchart, sequence,
-class, state, entity-relationship, Gantt and pie. Clients expose bundled version
-and supported families in their own renderer information, not daemon authority.
-Enforce 64 KiB UTF-8 input, 500 nodes/1000 edges before layout, two seconds per
-render, two concurrent workers, 4 MiB sanitized output charged to render memory.
-Use strict security, no callbacks, HTML labels, includes or remote loads; document
-directives cannot weaken it. Invalid/unsupported/oversized/timed-out diagrams
-show source and error; source remains editable. Changes cancel stale renders and
-use the same generation checks. Development-server origins and port tunnels
-require explicit routes; workspace localhost is never client localhost.
+No separate HTTP file server is required. `scope.resolve` exists because the
+daemon knows case sensitivity, symlinks and existence on its filesystem, so one
+round trip answers what a client would otherwise guess; it never fetches. HTTP(S)
+links, fragments, scroll positions, navigation history, disposable caches,
+sanitization, HTML isolation and Mermaid limits are client policy in
+[client editing](client-editing.md#preview-caches-and-live-refresh), never daemon
+session state.
 
 ## Availability and resource limits
 
@@ -864,7 +1030,7 @@ inspect and `sessionIds: [Id]` explicitly confirmed by the user. Any new session
 or accepted operation changes inspect revision and refuses stale confirmation.
 Compare this revision before admitting the stop/retire operation itself; its own
 admission does not invalidate its precondition. Draining also rejects new
-project/session metadata mutations; status updates and acknowledgments continue.
+project/session metadata mutations; status updates and attention actions continue.
 Success means the confirmed scope is terminated and state flushed; final outcome
 is persisted before close, and can be queried on next start. Unknown remains
 possible after a crash. `daemon.retire` with Mutation fields and expectedRevision
@@ -873,11 +1039,15 @@ Retired daemon exits only after sessions/accepted operations drain, then closes
 viewers. Empty ordinary daemon never exits merely because it is idle.
 
 Only one daemon holds the workspace writer lock. Replacement waits for retirement
-or explicit stop; incompatible clients report the running version. No connection
-helper or UI silently upgrades it. UI/network/helper failure leaves sessions
-running. Daemon failure marks unproved processes lost, never claims reattachment.
-Workspace identity and durable metadata survive restart; incarnation handles do
-not. Restarting a tool or resuming its conversation is explicit new launch.
+or explicit stop; incompatible clients report the running version. Because the
+retired process drains until its sessions end, upgrading the daemon ends every
+live agent session; the replacement reattaches nothing. Descriptor handoff
+(`SCM_RIGHTS` on Unix) is a possible future extension and is not available on
+Windows. No connection helper or UI silently upgrades it. UI/network/helper
+failure leaves sessions running. Daemon failure marks unproved processes lost,
+never claims reattachment. Workspace identity and durable metadata survive
+restart; incarnation handles do not. Restarting a tool or resuming its
+conversation is explicit new launch.
 
 | Platform | Required lifecycle boundary |
 | --- | --- |
@@ -892,7 +1062,8 @@ The 24-hour operation retention minimum cannot be lowered.
 Hard wire bounds (message/frame/field encoding, batch count and nesting) cannot
 be increased without a protocol revision. Admission considers both local and
 global limits before allocating or causing effects. MiB/GiB use powers of 1024;
-wire byte values are JSON Counts unless U64 explicitly noted.
+wire byte values are JSON Counts unless U64 explicitly noted. Every byte limit
+on a message counts decompressed bytes.
 
 | Key | Default | Overflow / accounting |
 | --- | --- | --- |
@@ -902,29 +1073,36 @@ wire byte values are JSON Counts unless U64 explicitly noted.
 | `connections`, `unauthenticatedConnections` | 32, 8 | Per daemon; refuse upgrade; not reserved for an IP |
 | `authAttemptsPerMinute` | 60 | Per daemon and peer, burst 10; HTTP 429 then backoff; no secret-bearing diagnostics |
 | `requestsPerConnection`, `requestsGlobal` | 32, 256 | In-flight request members; limit before dispatch |
-| `requestsPerSecond` | 100 | Per connection token bucket, burst 200; repeated abuse closes 1008 |
+| `requestsPerSecond` | 100 | Per connection token bucket, burst 200; `connection.ping`, `stream.credit`, `stream.finish` and `terminal.focus` are exempt (bounded by heartbeat, window and attachment rules); repeated abuse closes 1008 |
+| `deadlineMaxMs`, `jobDeadlineMaxMs` | 120000, 3600000 | Ordinary mutation / job deadline ceiling; larger values are rejected `-32602` |
 | `subscriptionsPerConnection`, `subscriptionsGlobal` | 32, 512 | Includes file watches and state subscriptions |
-| `scopesPerConnection`, `scopesGlobal` | 32, 512 | Preview scope admission; expire idle scopes and refuse excess |
+| `scopesPerConnection`, `scopesGlobal` | 32, 512 | Confined read scope admission; expire idle scopes and refuse excess |
 | `eventHistoryBytes`, `eventHistoryMs` | 8388608, 60000 | Per daemon, earliest threshold drops history; slow subscriptions resync |
 | `snapshotBytes`, `snapshotMs` | 16777216, 60000 | Per snapshot immutable rows; limit or expired cursor, no partial publication |
 | `pageBytes`, `pageItems` | 262144, 200 | Per page; oversized single row fails limit, never silently disappears |
-| `streamsPerConnection`, `streamsGlobal` | 16, 128 | Includes both directions, terminal and checkpoint streams |
-| `streamWindowBytes` | 262144 | Per stream outstanding credit; bounded staging/socket accounting |
+| `streamsPerConnection`, `streamsGlobal` | 24, 192 | Includes both directions, terminal, input, checkpoint and job streams |
+| `streamWindowBytes` | 1048576 | Per bulk stream outstanding credit; bounded staging/socket accounting |
 | `connectionQueueBytes`, `controlReserveBytes` | 8388608, 262144 | Reserve is inside queue; bulk cannot consume it; stalled control closes after 10 s |
 | `daemonMemoryBytes` | 536870912 | All protocol queues, parsed state, terminal models, snapshots, worker buffers; refuse admission, shed slow viewers, never unbounded allocation |
-| `sessions` | 128 | Live processes; refusal leaves current sessions running |
-| `terminalStateBytes`, `checkpointBytes` | 16777216, 33554432 | Per canonical session / encoded complete checkpoint; trim oldest history, report limits, reject unsupported size/attach |
+| `sessions` | 512 | Live processes; refusal leaves current sessions running; sized for the reference workflow of many repositories, agents, tunnels and monitors |
+| `terminalStateBytes`, `checkpointBytes` | 16777216, 16777216 | Per canonical session / encoded complete checkpoint; a run-encoded 250×60 checkpoint with 200 scrollback rows is under 1 MiB even fully colored; trim oldest history, report limits, reject unsupported size/attach |
+| `terminalScrollbackRows`, `checkpointScrollbackRows` | 10000, 200 | Retained per session / included in a checkpoint; older rows page through `terminal.scrollback` |
+| `terminalUpdateBytes` | 1048576 | One `Update` record; a larger redraw becomes a replacement checkpoint |
 | `checkpointsPerSession`, `checkpointBytesGlobal` | 2, 134217728 | In-progress immutable copies; share identical snapshots; cancellation releases partial copies |
 | `terminalHistoryBytes`, `terminalHistoryMs` | 8388608, 30000 | Per live session delta ring; missing output requires checkpoint |
-| `terminalInputBytes`, `terminalInputQueueBytes` | 4096, 65536 | Per input / per session admitted but not fully written input; all uploads also charged, reject before lease/input admission |
+| `terminalInputBytes`, `terminalInputQueueBytes` | 4096, 65536 | Per input frame / per attachment input-stream window (admitted but not yet written); larger frames are refused `limit` |
+| `inputCreditCoalesceMs` | 20 | Longest the daemon holds input credit before sending `event.streamCredit`; the credited offset is a prefix, so merged events are equivalent to one per frame |
 | `clientHeldInputBytes` | 4096 | Shared client core definitely-unsent buffer; visible overflow, never replay uncertain bytes |
 | `fileChunkBytes`, `saveBytes` | 4194304, 16777216 | Range / submitted save bound; explicit error, not truncation |
 | `fileObservationBytes` | 1073741824 | Maximum file size for baseline hash observation; larger file returns limit; explicit finite configuration may increase |
-| `uploadsPerConnection`, `stagingBytes` | 8, 268435456 | Ready and receiving uploads; staging is daemon disk, includes files and input; expiry/cancel frees it |
-| `activeOperations`, `operationRecords` | 128, 100000 | Durable admission reservation; no unexpired record eviction |
+| `uploadsPerConnection`, `stagingBytes` | 8, 268435456 | Ready and receiving file uploads; staging is daemon disk; expiry/cancel frees it |
+| `activeOperations`, `operationRecords` | 128, 100000 | Durable admission reservation; no unexpired record eviction; input frames and focus reports create none |
 | `operationRecoveryBytes` | 1073741824 | Daemon disk preimage/submitted/temp/journal accounting; refuse saves before effects when full |
 | `operationRetentionMs` | 86400000 | Minimum outcome/recovery retention absent explicit blob ack; dedup record retained regardless of ack |
 | `exitHistoryBytes`, `exitHistoryMs` | 1073741824, 86400000 | Disk; oldest exited terminal content evicted first with marker |
+| `gitConcurrency`, `gitStatusEntries`, `gitSlowMs` | 8, 10000, 2000 | Concurrent Git subprocesses / entries per status before `truncated` / threshold for `slow` |
+| `discoveryDepth`, `discoveryDirectories`, `discoveryMs` | 6, 20000, 2000 | Repository walk bounds per root; `stoppedIn` reports where the budget ended |
+| `searchResults`, `searchNamesIndexEntries` | 10000, 1000000 | `search.text` hits before `partial` / name index size before roots are reported unindexed |
 | `credentials`, `sharedRows` | 4096, 100000 | Includes revocation lineage / durable metadata and attention; reject new records until explicit safe cleanup |
 
 Adapters additionally enforce finite process/thread/fd/disk budgets; OS exhaustion
@@ -932,7 +1110,7 @@ returns a portable limit/io result. No worker/thread-per-request growth outside
 the global request/memory budgets. Terminal history and checkpoint allocations
 also count toward daemonMemoryBytes: per-resource limits are ceilings, not
 reservations allowing their sum to exceed the global limit. Slow input consumers
-cannot fill unbounded PTY queues; partial delivery is reported through operations.
+cannot fill unbounded PTY queues; the input-stream window bounds admitted input.
 
 ## Concrete exchanges and interruption walkthroughs
 
@@ -940,25 +1118,44 @@ Each JSON line is one text message, except an array which is one batch. Directio
 is stated in prose. Binary descriptions use the header layout above. Omitted
 exchanges are explicitly described; examples do not introduce optional fields.
 
+### Cold start in one page
+
+1. `scryned token new --label laptop` prints a credential ID and secret;
+   `scry login` stores the secret under a connection profile.
+2. Client reads the protected descriptor, opens WSS to its `url`, verifies the
+   `spkiSha256` pin and requests subprotocol `scryne.rpc`.
+3. `connection.initialize` with the token; the result carries incarnation,
+   `connectionId`, `scope` and `limits`. Start pinging every ten seconds.
+4. `state.subscribe` for `project`, `root`, `session`, `attention` (a desktop
+   adds `profile` and `repository`); page the snapshot; `state.ready`.
+5. `terminal.create` by `profileId`, or `terminal.attach` an existing session.
+   The attach result names the checkpoint, output and input streams.
+6. `stream.credit` on the checkpoint stream (or pass `credit` on attach), verify
+   the bytes, `stream.finish`, publish the screen, `terminal.ready`, then credit
+   the output stream.
+7. The user types: one binary frame per key on the input stream. The first
+   frame acquires the free terminal; `event.streamCredit` confirms delivery.
+8. Page older scrollback with `terminal.scrollback` on demand.
+
 ### Initialize, unsupported and malformed requests
 
 Client over verified WSS sends (example secret is a placeholder, not usable):
 
 ```json
-{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],"optionalCapabilities":["file.snapshot-v1"],"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.2","kind":"cli"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
+{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],"optionalCapabilities":["file.snapshot-v1"],"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.2","kind":"cli","profile":"viewer"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
 ```
 
 Daemon returns the initialize schema, all effective limit keys and selected
-capabilities; client checks workspace/incarnation, syncs core rows and obtains
-an operation epoch `e1`. A version-only 0.1 client receives this response then
-close 1008; an authenticated ready connection can also receive these errors:
+capabilities; client checks workspace/incarnation and syncs core rows. A
+version-only 0.1 client receives this response then close 1008; an authenticated
+ready connection can also receive these errors:
 
 ```json
 {"jsonrpc":"2.0","id":"r1","error":{"code":-32002,"message":"No compatible level","data":{"kind":"incompatible","retry":"never","details":{"versions":[{"major":0,"minor":2}],"missingCapabilities":[]}}}}
 {"jsonrpc":"2.0","id":"r2","method":"terminal.frobnicate","params":{}}
 {"jsonrpc":"2.0","id":"r2","error":{"code":-32601,"message":"Method not found"}}
 {"jsonrpc":"2.0","id":"r3","method":"file.read","params":{"expectedRevision":7}}
-{"jsonrpc":"2.0","id":"r3","error":{"code":-32602,"message":"File reference, revision string and range required"}}
+{"jsonrpc":"2.0","id":"r3","error":{"code":-32602,"message":"File location, revision string and range required"}}
 ```
 
 A raw text message containing only `{` receives:
@@ -987,10 +1184,11 @@ Notifications never elicit replies; batch ordering is not application ordering:
 ```
 
 Client keeps its stale view, opens a new snapshot and stages every page before
-publication. On a workspace with synchronized project `p1` and root `root1`:
+publication. On a workspace with synchronized project `p1`, root `root1` and
+profile `shell`:
 
 ```json
-{"jsonrpc":"2.0","id":"r8","method":"terminal.create","params":{"operationId":"opCreate","operationEpoch":"e1","deadlineMs":10000,"projectId":"p1","argv":["sh"],"cwd":{"workspaceId":"w1","rootId":"root1","segments":[]},"env":{},"size":{"cols":80,"rows":24},"meta":{}}}
+{"jsonrpc":"2.0","id":"r8","method":"terminal.create","params":{"operationId":"opCreate","deadlineMs":10000,"projectId":"p1","profileId":"shell","cwd":{"workspaceId":"w1","rootId":"root1","segments":[]},"size":{"cols":80,"rows":24},"meta":{}}}
 ```
 
 If the reply is lost, reconnect and lookup, not a second launch:
@@ -1000,10 +1198,10 @@ If the reply is lost, reconnect and lookup, not a second launch:
 {"jsonrpc":"2.0","id":"q1","result":{"operation":{"operationId":"opCreate","method":"terminal.create","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:00:00.000Z","retainUntil":"2026-11-23T10:00:00.100Z","value":{"sessionId":"s1"}}}}
 ```
 
-Client attaches s1 after sync. If lookup returns null after retention, old epoch
-e1 cannot re-execute; reconcile session discovery and explicitly choose whether
-to launch new work. Daemon restart with uncertain spawn records unknown, not
-successful reattachment.
+Client attaches s1 after sync. If lookup returns null after retention, the
+client does not resend `opCreate`; it reconciles session rows and explicitly
+chooses whether to launch new work. Daemon restart with uncertain spawn records
+unknown, not successful reattachment.
 
 ### Terminal input, takeover and interrupted reconstruction
 
@@ -1011,10 +1209,9 @@ For a compact reconstruction fixture, sSmall is an existing 1×1 terminal with
 an all-black palette and empty screen. These are complete messages:
 
 ```json
-{"jsonrpc":"2.0","id":"t0","method":"terminal.attach","params":{"sessionId":"sSmall"}}
-{"jsonrpc":"2.0","id":"t0","result":{"attachmentId":"a1","checkpointId":"cp1","sequence":"40","mode":"checkpoint","historyGap":false,"control":{"generation":"8","holder":null,"leaseRemainingMs":0},"checkpoint":{"stream":7,"direction":"download","kind":"checkpoint","length":"3209","sha256":"1cfcfc28794cba04d16d6cf4b58390152e7540698804185fbb557435344360d8","owner":"a1"},"output":{"stream":8,"direction":"download","kind":"terminal","length":null,"sha256":null,"owner":"a1"},"features":["cells","scrollback","alternate-screen","cursor","palette","title","links","input-modes"],"limitations":["images","extended-keyboard","clipboard"]}}
-{"jsonrpc":"2.0","id":"t0credit","method":"stream.credit","params":{"stream":7,"through":"3209"}}
-{"jsonrpc":"2.0","id":"t0credit","result":{"through":"3209"}}
+{"jsonrpc":"2.0","id":"t0","method":"terminal.attach","params":{"sessionId":"sSmall","credit":"4096"}}
+{"jsonrpc":"2.0","id":"t0","result":{"attachmentId":"a1","checkpointId":"cp1","sequence":"40","mode":"checkpoint","historyGap":false,"control":{"generation":"8","holder":null,"leaseRemainingMs":0},"checkpoint":{"stream":7,"direction":"download","kind":"checkpoint","length":"3037","sha256":"833330f23f6382014317e1d46cc7975eaa57dccbfe949449eacb71c0bbb9c4c0","owner":"a1"},"output":{"stream":8,"direction":"download","kind":"terminal","length":null,"sha256":null,"owner":"a1"},"input":{"stream":9,"direction":"upload","kind":"input","length":null,"sha256":null,"owner":"a1"},"features":["cells","scrollback","alternate-screen","cursor","palette","title","links","input-modes","color-queries","focus-events"],"limitations":["images","extended-keyboard","clipboard"]}}
+{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":9,"through":"65536"}}
 ```
 
 The checkpoint's binary payload is exactly the following one-line UTF-8 JSON,
@@ -1022,66 +1219,68 @@ without a trailing newline. Its length and SHA-256 match the descriptor above.
 It is Screen data, not a JSON-RPC message:
 
 ```json
-{"format":"screen-v1","size":{"cols":1,"rows":1},"primary":[{"wrapped":false,"cells":[{"text":" ","width":1,"foreground":"default","background":"default","flags":[],"link":null}]}],"alternate":[{"wrapped":false,"cells":[{"text":" ","width":1,"foreground":"default","background":"default","flags":[],"link":null}]}],"scrollback":[],"active":"primary","cursor":{"row":0,"col":0,"visible":true,"shape":"block","blink":false},"title":"","modes":{"applicationCursor":false,"applicationKeypad":false,"bracketedPaste":false,"focusEvents":false,"mouse":"off","mouseEncoding":"legacy"},"palette":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"defaultForeground":"#ffffff","defaultBackground":"#000000"}
+{"format":"screen-v1","size":{"cols":1,"rows":1},"primary":[{"runs":[{"n":1}]}],"alternate":[{"runs":[{"n":1}]}],"scrollback":{"base":"0","total":0,"rows":[]},"active":"primary","cursor":{"row":0,"col":0,"visible":true,"shape":"block","blink":false},"title":"","modes":{"applicationCursor":false,"applicationKeypad":false,"bracketedPaste":false,"focusEvents":false,"mouse":"off","mouseEncoding":"legacy"},"palette":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"defaultForeground":"#ffffff","defaultBackground":"#000000"}
 ```
 
-Daemon sends those bytes on stream 7 at offset zero with final flag 1. Client
-verifies them, sends stream.finish with the descriptor digest and receives
-`{"complete":true}` as its result. Stream 8 needs separate credit before updates.
-An example output record body at sequence 41 is
-`{"sequence":"41","changes":[{"type":"state","title":"shell"}]}`;
-the binary stream prefixes that body's UTF-8 byte length as four big-endian bytes.
+Daemon sends those bytes on stream 7 at offset zero with final flag 1, within
+the 4096-byte initial credit. Client verifies them, sends stream.finish with the
+descriptor digest and receives `{"complete":true}` as its result. Stream 8 needs
+separate credit before updates. An example output record body at sequence 41 is
+`{"sequence":"41","changes":[{"type":"state","title":"shell"}]}`; the binary
+stream prefixes that body's UTF-8 byte length as four big-endian bytes.
 
-After verifying the checkpoint, client sends terminal.ready:
+After verifying the checkpoint, client sends terminal.ready, then types a
+newline. The input frame is one binary message, hex
+`01 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00 0a`: version 1, data flags,
+stream 9, offset 0, payload `0a`. The free terminal is acquired by that frame;
+the daemon publishes the control change through the session row and confirms
+delivery through credit:
 
 ```json
 {"jsonrpc":"2.0","id":"t1","method":"terminal.ready","params":{"attachmentId":"a1","checkpointId":"cp1","sequence":"40"}}
 {"jsonrpc":"2.0","id":"t1","result":{"ready":true}}
-{"jsonrpc":"2.0","id":"t2","method":"upload.open","params":{"purpose":"input","length":"1","sha256":"01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"}}
-{"jsonrpc":"2.0","id":"t2","result":{"uploadId":"u1","stream":{"stream":9,"direction":"upload","kind":"upload","length":"1","sha256":"01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b","owner":"u1"},"through":"1"}}
+{"jsonrpc":"2.0","method":"event.state","params":{"subscriptionId":"sub1","sequence":"42","changes":[{"action":"put","kind":"session","id":"sSmall","row":{"kind":"session","id":"sSmall","revision":"rv9","value":{"projectId":"p1","profileId":"shell","argv":["/bin/sh","-l"],"cwd":{"workspaceId":"w1","rootId":"root1","segments":[]},"liveCwd":null,"label":null,"title":"shell","agentConversationId":null,"meta":{},"state":"running","size":{"cols":1,"rows":1},"control":{"generation":"9","holder":"connA","leaseRemainingMs":5000},"exit":null,"history":"available","startedAt":"2026-11-22T09:59:00.000Z"}}}]}}
+{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":9,"through":"65537"}}
 ```
 
-Client sends one binary message, hex:
-`01 01 00 00 00 00 00 09 00 00 00 00 00 00 00 00 0a`.
-Daemon verifies the newline byte and sends:
+B's frame while A holds generation 9 is refused without touching the PTY:
 
 ```json
-{"jsonrpc":"2.0","method":"event.streamComplete","params":{"stream":9,"sha256":"01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b","length":"1"}}
-{"jsonrpc":"2.0","id":"t3","method":"terminal.input","params":{"operationId":"opInput","operationEpoch":"e1","deadlineMs":1000,"attachmentId":"a1","expectedGeneration":"8","acquireIfFree":true,"uploadId":"u1"}}
-{"jsonrpc":"2.0","id":"t3","result":{"operation":{"operationId":"opInput","method":"terminal.input","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:01:00.000Z","retainUntil":"2026-11-23T10:01:00.001Z","value":{"control":{"generation":"9","holder":"connA","leaseRemainingMs":4999},"deliveredBytes":"1"}}}}
+{"jsonrpc":"2.0","method":"event.inputRefused","params":{"attachmentId":"bAttach","offset":"0","length":1,"reason":"held","control":{"generation":"9","holder":"connA","leaseRemainingMs":3100}}}
 ```
 
-B's deliberate input while A holds generation 9 conflicts. Explicit takeover
-from a fully ready B attachment replaces A; A's resize is then rejected:
+Explicit takeover from a fully ready B attachment replaces A; A's resize is then
+rejected:
 
 ```json
-{"jsonrpc":"2.0","id":"b1","method":"terminal.takeControl","params":{"operationId":"opTake","operationEpoch":"e1","deadlineMs":1000,"attachmentId":"bAttach","expectedGeneration":"9"}}
+{"jsonrpc":"2.0","id":"b1","method":"terminal.takeControl","params":{"operationId":"opTake","deadlineMs":1000,"attachmentId":"bAttach","expectedGeneration":"9"}}
 {"jsonrpc":"2.0","id":"b1","result":{"operation":{"operationId":"opTake","method":"terminal.takeControl","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:01:01.000Z","retainUntil":"2026-11-23T10:01:01.000Z","value":{"control":{"generation":"10","holder":"connB","leaseRemainingMs":5000}}}}}
-{"jsonrpc":"2.0","id":"t4","method":"terminal.resize","params":{"operationId":"opSize","operationEpoch":"e1","deadlineMs":1000,"attachmentId":"a1","expectedGeneration":"9","size":{"cols":100,"rows":30}}}
+{"jsonrpc":"2.0","id":"t4","method":"terminal.resize","params":{"operationId":"opSize","deadlineMs":1000,"attachmentId":"a1","expectedGeneration":"9","size":{"cols":100,"rows":30}}}
 {"jsonrpc":"2.0","id":"t4","error":{"code":-32005,"message":"Control changed before admission","data":{"kind":"conflict","retry":"resync","details":{"generation":"10","holder":"connB"}}}}
 ```
 
 At B's exact lease deadline, expiry increments generation to 11 before any
-acquisition check. Input expecting 10 fails; a fresh deliberate input at free
-11 can acquire 12. If opInput's reply is lost, query it but never replay its
-newline. PTY delivery does not prove that a command executed.
+frame is checked. B's next frame finds the terminal free and acquires 12; A's
+would do the same. If A's connection drops with frames sent beyond the last
+credited offset, those bytes are uncertain: A shows that and never resends them.
+PTY delivery does not prove that a command executed.
 
 A reconnect sends resume cp1/40 only if it has that complete state. When history
 is gone, attach offers cp2 and historyGap true. Loss halfway through cp2 discards
 its partial staging, keeps cp1 stale and disables input. A second reconnect
 again requests a complete checkpoint; it cannot claim cp2/its sequence. Full
 stream verification and terminal.ready precede replacing display or sending
-new deliberate input. No reconnect restores connA's old control.
+new input. No reconnect restores connA's old control.
 
 ### Equal hashes, offline edits and conditional reads
 
 Example file bytes are exactly UTF-8 `abc`, length 3:
 SHA-256 `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`.
-The location is under registered root1; f1 identity is proven.
+The location is under registered root1.
 
 ```json
-{"jsonrpc":"2.0","id":"f1","method":"file.stat","params":{"file":{"workspaceId":"w1","fileId":"file1","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}},"knownSha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}
-{"jsonrpc":"2.0","id":"f1","result":{"version":{"file":{"workspaceId":"w1","fileId":"file1","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}},"revision":"rev2","length":"3","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","modifiedAt":null,"mediaType":"text/markdown","identity":"proven","consistency":"checked"},"hashMatches":true}}
+{"jsonrpc":"2.0","id":"f1","method":"file.stat","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"knownSha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}
+{"jsonrpc":"2.0","id":"f1","result":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"revision":"rev2","length":"3","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","modifiedAt":null,"mediaType":"text/markdown","kind":"text","encodingHint":"utf8","lineEndings":null,"nativeId":"fd00:21:9f3a1c","consistency":"checked"},"hashMatches":true}}
 ```
 
 A retained complete base avoids download/diff and binds to rev2. Local edits
@@ -1090,7 +1289,7 @@ bytes while A was offline, stat gives hashMatches false; A reads rev2 for a
 merge candidate. A direct writer changing it before the read yields:
 
 ```json
-{"jsonrpc":"2.0","id":"f2","method":"file.read","params":{"file":{"workspaceId":"w1","fileId":"file1","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}},"expectedRevision":"rev2","offset":"0","length":3}}
+{"jsonrpc":"2.0","id":"f2","method":"file.read","params":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"expectedRevision":"rev2","offset":"0","length":3}}
 {"jsonrpc":"2.0","id":"f2","error":{"code":-32005,"message":"File changed","data":{"kind":"conflict","retry":"resync","details":{"revision":"rev3"}}}}
 ```
 
@@ -1101,12 +1300,16 @@ limitations. A fresh stat/read at rev3 supplies remote bytes; A explicitly appli
 an undoable merge, then explicitly saves against a freshly checked revision.
 No merge or upload is triggered just by reconnecting.
 
+An agent rewriting the open file by rename-into-place produces a watch event
+with kind `replaced` and a new `nativeId`. A preview reloads; an edited file
+gets the merge preview. Neither asks the user to reconcile identity.
+
 ### Save, conflict, unknown result and deletion
 
 Assume uFile is a fully verified upload of `abc`, prepared after explicit Save:
 
 ```json
-{"jsonrpc":"2.0","id":"f3","method":"file.save","params":{"operationId":"opSave","operationEpoch":"e1","deadlineMs":10000,"target":{"workspaceId":"w1","fileId":"file1","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}},"mode":"replace","expectedRevision":"rev3","uploadId":"uFile","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","length":"3"}}
+{"jsonrpc":"2.0","id":"f3","method":"file.save","params":{"operationId":"opSave","deadlineMs":10000,"target":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"mode":"replace","expectedRevision":"rev3","uploadId":"uFile","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","length":"3"}}
 {"jsonrpc":"2.0","id":"f3","result":{"operation":{"operationId":"opSave","method":"file.save","state":"accepted","disposition":"none","acceptedAt":"2026-11-22T10:02:00.000Z","retainUntil":null}}}
 ```
 
@@ -1119,7 +1322,7 @@ A competing writer detected before publication produces this final notification:
 For a separately reconciled explicit save opSave2, successful completion is:
 
 ```json
-{"jsonrpc":"2.0","method":"event.operation","params":{"operation":{"operationId":"opSave2","method":"file.save","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:03:00.000Z","retainUntil":"2026-11-23T10:03:00.010Z","value":{"version":{"file":{"workspaceId":"w1","fileId":"file1","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]}},"revision":"rev5","length":"3","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","modifiedAt":null,"mediaType":"text/markdown","identity":"proven","consistency":"checked"},"effect":"written"}}}}
+{"jsonrpc":"2.0","method":"event.operation","params":{"operation":{"operationId":"opSave2","method":"file.save","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:03:00.000Z","retainUntil":"2026-11-23T10:03:00.010Z","value":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"revision":"rev5","length":"3","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","modifiedAt":null,"mediaType":"text/markdown","kind":"text","encodingHint":"utf8","lineEndings":null,"nativeId":"fd00:21:9f3a44","consistency":"checked"},"effect":"written"}}}}
 ```
 
 Only the submitted generation is saved. If typing advanced, keep edit mode and
@@ -1137,7 +1340,7 @@ between publication and journal commit, or the record expired:
 ```
 
 Null plus matching file hash is still unknown outcome. Keep recovery and reconcile;
-expired epoch refuses replay. Direct-writer interference detected after publication
+never resend `opSave2`. Direct-writer interference detected after publication
 records unknown/partial with evidence rather than succeeded. Inspect retained
 preimage/submitted recovery when available; no claim recovers an unobserved
 external version lost in the final replacement race.
@@ -1146,14 +1349,31 @@ Deletion marks a preview or edited file deleted without clearing content. Comple
 bytes become protected deletion recovery. Explicit Save and restore sends:
 
 ```json
-{"jsonrpc":"2.0","id":"f4","method":"file.save","params":{"operationId":"opRestore","operationEpoch":"e2","deadlineMs":10000,"target":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"mode":"create","expectedRevision":null,"uploadId":"uRestore","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","length":"3"}}
+{"jsonrpc":"2.0","id":"f4","method":"file.save","params":{"operationId":"opRestore","deadlineMs":10000,"target":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"mode":"create","expectedRevision":null,"uploadId":"uRestore","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","length":"3"}}
 ```
 
 Atomic no-replace fails conflict if an agent recreates notes.md first, even with
-identical bytes. Keep restoration content. Success returns created and a new
-file identity; only confirmed current-generation restoration returns to preview.
-Unavailable bytes disable restore; Close explicitly releases deletion recovery,
-whereas UI shutdown preserves it.
+identical bytes. Keep restoration content. Success returns created with a fresh
+revision and `nativeId`; only confirmed current-generation restoration returns to
+preview. Unavailable bytes disable restore; Close explicitly releases deletion
+recovery, whereas UI shutdown preserves it.
+
+### Project creation and attention
+
+New project from a picked folder: `root.add` with the native path, then
+`project.put` referencing the root, then `terminal.create` in it. Dismissing a
+finished agent from the Inbox uses the observed revision:
+
+```json
+{"jsonrpc":"2.0","id":"w1","method":"root.add","params":{"operationId":"opRoot","deadlineMs":10000,"nativePath":"/home/dev/src/service"}}
+{"jsonrpc":"2.0","id":"w1","result":{"operation":{"operationId":"opRoot","method":"root.add","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:04:00.000Z","retainUntil":"2026-11-23T10:04:00.000Z","value":{"row":{"kind":"root","id":"root2","revision":"rr1","value":{"displayPath":"/home/dev/src/service","platform":"unix","caseSensitive":true,"exists":true,"repositoryId":null}}}}}}
+{"jsonrpc":"2.0","id":"w2","method":"project.put","params":{"operationId":"opProj","deadlineMs":10000,"projectId":"p2","expectedRevision":null,"value":{"name":"service","items":[{"kind":"root","rootId":"root2"}],"meta":{},"createdAt":"2026-11-22T10:04:01.000Z"}}}
+{"jsonrpc":"2.0","id":"w3","method":"attention.dismiss","params":{"operationId":"opDismiss","deadlineMs":5000,"sessionId":"s1","expectedRevision":"at7"}}
+{"jsonrpc":"2.0","id":"w3","error":{"code":-32005,"message":"Attention changed","data":{"kind":"conflict","retry":"resync","details":{"revision":"at8","status":"needsPermission"}}}}
+```
+
+The agent asked for permission between the user's glance and the click; the
+newer attention stays unread for every client.
 
 ### Linked preview, expiry and refresh/edit race
 
@@ -1161,29 +1381,17 @@ For source `docs/guide.md` under a project scope, reference `images/a.png` resol
 to `docs/images/a.png`, not an image beside a local cache blob:
 
 ```json
-{"jsonrpc":"2.0","id":"p1","method":"preview.resolve","params":{"scopeId":"scope1","source":{"workspaceId":"w1","fileId":"guide","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"docs"},{"encoding":"utf8","value":"guide.md"}]}},"reference":"images/a.png","purpose":"asset"}}
-{"jsonrpc":"2.0","id":"p1","result":{"kind":"workspace","file":{"workspaceId":"w1","fileId":"image1","location":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"docs"},{"encoding":"utf8","value":"images"},{"encoding":"utf8","value":"a.png"}]}},"fragment":null}}
+{"jsonrpc":"2.0","id":"p1","method":"scope.resolve","params":{"scopeId":"scope1","source":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"docs"},{"encoding":"utf8","value":"guide.md"}]},"reference":"images/a.png","purpose":"asset"}}
+{"jsonrpc":"2.0","id":"p1","result":{"kind":"workspace","file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"docs"},{"encoding":"utf8","value":"images"},{"encoding":"utf8","value":"a.png"}]},"fragment":null}}
 ```
 
 Broker stats and reads the asset with scopeId; an escaping symlink/encoded
 traversal returns permissionDenied. `next.md#usage` navigates within scope and
 records location/fragment; an HTTPS link is external, opened only by user action.
-The renderer receives no credential or general filesystem handle.
-
-Two open views reference image1. Closing one starts no asset TTL; closing the
-last starts 30 minutes. Reopen at 20 minutes reuses retained matching bytes after
-hash validation; disk quota may already have evicted them, requiring fetch.
-Restore at 40 minutes expires bytes before opening, even if the remembered tab
-was saved. Offline it shows unavailable, not an empty image. A crash uses the
-last durable two-second heartbeat as release time; another live view can retain
-its own reference. History remains available regardless of cached bytes.
-
-A refresh begun at document generation 10 cannot replace the buffer after a local
-edit advances it to 11, even if undo returns identical bytes. Its result becomes
-a remote candidate; edited base/draft remain protected outside disposable budgets.
-Mermaid rerenders only the current generation, with visible source fallback on
-invalid syntax or resource limits. None of these client transitions mutate daemon
-workspace state until explicit Save.
+The renderer receives no credential or general filesystem handle. Cache
+expiry, reopen validation and the refresh/edit generation race are client
+behavior in [client editing](client-editing.md); none of those transitions
+mutate daemon workspace state until explicit Save.
 
 ## Contract index
 
@@ -1192,13 +1400,15 @@ This index locates the R5 contracts; it is not an implementation acceptance clai
 | R5 contract | Normative sections |
 | --- | --- |
 | Identity and versions | [Types, identity and evolution](#types-identity-and-evolution) |
+| Client profiles | [Client profiles](#client-profiles) |
+| Authentication | [Credentials](#credentials), [daemon token command](#daemon-token-command) |
 | Requests | [JSON-RPC profile, errors and operations](#json-rpc-profile-errors-and-operations) |
 | State synchronization | [Snapshots, subscriptions and shared services](#snapshots-subscriptions-and-shared-services) |
-| Terminal lifecycle | [Lifecycle and control](#lifecycle-and-control) |
+| Workspace services | [Workspace services](#workspace-services) |
+| Terminal lifecycle | [Lifecycle and control](#lifecycle-and-control), [input, control and leases](#input-control-and-leases) |
 | Terminal reconstruction | [Reconstruction and output](#reconstruction-and-output) |
-| Shared state | [Snapshots, subscriptions and shared services](#snapshots-subscriptions-and-shared-services) |
 | Files | [Files and conditional saves](#files-and-conditional-saves) |
-| Preview resources | [Preview scopes, resources and caches](#preview-scopes-resources-and-caches) |
+| Confined read scopes | [Confined read scopes](#confined-read-scopes) |
 | Streams and resources | [Binary streams and bounded scheduling](#binary-streams-and-bounded-scheduling), [limits](#availability-and-resource-limits) |
-| Workspace services | [Shared services](#snapshots-subscriptions-and-shared-services), [file observations](#observations-reads-and-watches) |
 | Availability | [Connection state machine](#connection-state-machine), [availability](#availability-and-resource-limits) |
+| Client editing | [Client editing](client-editing.md) |
