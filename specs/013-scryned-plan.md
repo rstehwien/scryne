@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 has the Mac and Windows smoke runs recorded as passing, after the fixes each found, and the Windows fixes await their CI run. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 has the Mac and Windows smoke runs recorded as passing, after the fixes each found, and CI green on them. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -623,6 +623,8 @@ built on it.
   `every_directory_private_dir_makes_is_this_users` fails without the fix
   even unelevated, on the inherited DACL. The `launch` test now reports
   `scryned`'s stderr and the daemon log when start fails.
+- CI run 45901427955 (ae8693b): green on Ubuntu, macOS and Windows, the
+  Windows fixes from the smoke run included.
 
 ## Phase 09 - Attention
 
