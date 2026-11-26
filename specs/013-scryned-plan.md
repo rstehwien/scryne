@@ -612,6 +612,17 @@ built on it.
   covers; CI's Linux job runs them. The Mac runs above predate these changes:
   the `scry` changes touch only piped input and Windows, and the new
   `smoke.sh` cleanup is unrun on macOS.
+- CI run 45900172457 (778029a): Ubuntu and macOS green. Windows failed the
+  new `launch` test, the first to run a detached daemon there: `scryned
+  start` exited 1. `private_dir` made missing parents with `create_dir_all`
+  and protected only the last directory, and the runner is elevated, so
+  `scryned start` making `state\run` left `state` owned by Administrators and
+  the daemon refused it ("another user owns it"). It would refuse the same
+  from any elevated terminal. Every directory `private_dir` makes is now this
+  user's and private; unit test
+  `every_directory_private_dir_makes_is_this_users` fails without the fix
+  even unelevated, on the inherited DACL. The `launch` test now reports
+  `scryned`'s stderr and the daemon log when start fails.
 
 ## Phase 09 - Attention
 

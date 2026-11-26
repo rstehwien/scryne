@@ -204,16 +204,38 @@ fn not_a_link(path: &Path, file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// `dir` and those of its ancestors that do not exist yet, innermost first.
+fn missing_dirs(dir: &Path) -> io::Result<Vec<&Path>> {
+    let mut missing = Vec::new();
+    for path in dir.ancestors().filter(|path| !path.as_os_str().is_empty()) {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(path),
+            Err(error) => return Err(error),
+            Ok(_) => break,
+        }
+    }
+    Ok(missing)
+}
+
 pub fn private_dir(dir: &Path) -> io::Result<()> {
     let user = User::current()?;
-    let created = match fs::symlink_metadata(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir_all(dir)?;
-            true
+    // Every directory made here is made this user's: an elevated token
+    // makes a new directory the Administrators', and the daemon refuses a
+    // state directory another owner has. One made meanwhile by another
+    // starter is checked below like any existing one.
+    let mut created = false;
+    for path in missing_dirs(dir)?.into_iter().rev() {
+        match fs::create_dir(path) {
+            Ok(()) if path == dir => created = true,
+            Ok(()) => {
+                let handle = open_dir(path)?;
+                not_a_link(path, &handle)?;
+                protect(handle.as_raw_handle(), &user, true)?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
-        Err(error) => return Err(error),
-        Ok(_) => false,
-    };
+    }
     let handle = open_dir(dir)?;
     not_a_link(dir, &handle)?;
     if !created {
@@ -300,6 +322,23 @@ mod tests {
         let path = dir.join("state").join("store.json");
         write_private(&path, b"{}").unwrap();
         assert_eq!(read_private(&path).unwrap(), b"{}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_directory_private_dir_makes_is_this_users() {
+        // As `scryned start` makes the runtime directory, then the daemon
+        // checks the state directory above it. Under an elevated token the
+        // middle one was the Administrators'.
+        let dir = std::env::temp_dir().join(format!("scryned-private-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let user = User::current().unwrap();
+        private_dir(&dir.join("state").join("run")).unwrap();
+        for made in [dir.clone(), dir.join("state"), dir.join("state").join("run")] {
+            let handle = open_dir(&made).unwrap();
+            check_private(&made, handle.as_raw_handle(), &user).unwrap();
+        }
+        private_dir(&dir.join("state")).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

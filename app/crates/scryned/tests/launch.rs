@@ -40,12 +40,20 @@ fn a_piped_start_closes_its_output_when_it_exits() {
         let read = stdout.read_to_string(&mut text);
         let _ = sender.send(read.map(|_| text));
     });
+    let mut stderr = start.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
     let status = start.wait().unwrap();
     let output = receiver.recv_timeout(Duration::from_secs(5));
     stop_children(starter);
+    let log = std::fs::read_to_string(root.join("state").join("scryned.log")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
 
-    assert!(status.success(), "scryned start failed: {status}");
+    let errors = if output.is_ok() { errors.join().unwrap() } else { String::from("(stderr held open)") };
+    assert!(status.success(), "scryned start failed: {status}\nstderr: {errors}\ndaemon log: {log}");
     let output = output.expect("stdout stays open after scryned start exits: the daemon holds it").unwrap();
     assert_eq!(output.trim(), "scryned started");
 }
