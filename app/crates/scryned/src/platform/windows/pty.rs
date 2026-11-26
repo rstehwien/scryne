@@ -3,10 +3,12 @@
 //! reaches every process it started. The daemon reads and writes the
 //! console's pipes with blocking calls on their own threads.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
@@ -172,6 +174,46 @@ impl Drop for Attributes {
     }
 }
 
+/// A verbatim drive path (`\\?\C:\dir`, as roots are canonicalized) as the
+/// plain path it names, when the two name the same directory. cmd.exe
+/// refuses a verbatim working directory and starts in the Windows
+/// directory, and PowerShell shows one as
+/// `Microsoft.PowerShell.Core\FileSystem::\\?\C:\dir`. Anything else stays
+/// verbatim.
+fn plain_dir(path: &Path) -> Cow<'_, Path> {
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(plain) if plain_names_the_same(plain) => Cow::Owned(PathBuf::from(plain)),
+        _ => Cow::Borrowed(path),
+    }
+}
+
+/// Whether Win32 path normalization leaves `path` (`C:\a\b`) as it is: a
+/// drive, short enough for a working directory, and names that are neither
+/// devices nor changed by trimming dots and spaces.
+fn plain_names_the_same(path: &str) -> bool {
+    // The longest directory CreateDirectoryW makes without the long path
+    // prefix: MAX_PATH less room for an 8.3 file name.
+    const LONGEST: usize = 248;
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    let Some(rest) = path.get(3..) else { return false };
+    drive && path.encode_utf16().count() < LONGEST && (rest.is_empty() || rest.split('\\').all(plain_name))
+}
+
+fn plain_name(name: &str) -> bool {
+    const DEVICES: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
+        "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    // `NUL.txt` and `NUL ` are the device too.
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.chars().any(char::is_control)
+        && !DEVICES.iter().any(|device| stem.eq_ignore_ascii_case(device))
+}
+
 fn start(launch: &Launch, console: &Console, job: &OwnedHandle) -> io::Result<WindowsProcess> {
     let mut attributes = Attributes::new(console.handle()?)?;
     // SAFETY: the structure is plain data; zero is its empty value.
@@ -186,7 +228,7 @@ fn start(launch: &Launch, console: &Console, job: &OwnedHandle) -> io::Result<Wi
     startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
     let mut command_line = wide(OsStr::new(&command_line(&launch.argv)));
     let environment = environment(launch);
-    let cwd = launch.cwd.as_ref().map(|cwd| wide(cwd.as_os_str()));
+    let cwd = launch.cwd.as_ref().map(|cwd| wide(plain_dir(cwd).as_os_str()));
     // SAFETY: the structure is plain data; CreateProcessW fills it.
     let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: every pointer is valid for the call; no handles are inherited.
@@ -327,15 +369,29 @@ mod tests {
     }
 
     #[test]
-    fn a_console_program_runs_and_exits() {
-        let system_root = std::env::var("SystemRoot").unwrap();
-        let launch = Launch {
-            argv: vec![format!(r"{system_root}\System32\cmd.exe"), "/c".into(), "echo scryne-%MARK%".into()],
-            cwd: None,
-            env: BTreeMap::from([("MARK".into(), "ok".into()), ("SystemRoot".into(), system_root)]),
-            size: Size { cols: 80, rows: 24 },
-        };
-        let mut spawned = spawn(&launch).unwrap();
+    fn a_verbatim_drive_path_is_started_in_as_its_plain_path() {
+        let plain = |path: &str| plain_dir(Path::new(path)).into_owned();
+        assert_eq!(plain(r"\\?\C:\Users\me\work"), Path::new(r"C:\Users\me\work"));
+        assert_eq!(plain(r"\\?\D:\"), Path::new(r"D:\"));
+        assert_eq!(plain(r"C:\already\plain"), Path::new(r"C:\already\plain"));
+        for kept in [
+            r"\\?\UNC\server\share\dir",
+            r"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\dir",
+            r"\\?\C:\dir\trailing.",
+            r"\\?\C:\dir\trailing ",
+            r"\\?\C:\dir\nul",
+            r"\\?\C:\dir\COM1.txt",
+            r"\\?\C:\a\\b",
+        ] {
+            assert_eq!(plain(kept), Path::new(kept), "Win32 would name another directory");
+        }
+        let long = format!(r"\\?\C:\{}", "d".repeat(250));
+        assert_eq!(plain(&long), Path::new(&long), "too long without the prefix");
+    }
+
+    /// Runs `launch` and reports whether its console showed `wanted`.
+    fn shows(launch: &Launch, wanted: &str) -> (bool, String) {
+        let mut spawned = spawn(launch).unwrap();
         // Read while it runs, as a session does. The output must come
         // through the console even though this test's own standard handles
         // are redirected.
@@ -353,13 +409,41 @@ mod tests {
         });
         let status = spawned.process.wait().unwrap();
         assert_eq!(status.code, Some(0));
-        let shown = || String::from_utf8_lossy(&output.lock().unwrap()).contains("scryne-ok");
+        let text = || String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !shown() && std::time::Instant::now() < deadline {
+        while !text().contains(wanted) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         spawned.ender.end(false).unwrap();
         reading.join().unwrap();
-        assert!(shown(), "{:?}", output.lock().unwrap());
+        (text().contains(wanted), text())
+    }
+
+    fn cmd(command: &str, cwd: Option<PathBuf>, env: &[(&str, &str)]) -> Launch {
+        let system_root = std::env::var("SystemRoot").unwrap();
+        let mut vars = BTreeMap::from([("SystemRoot".to_string(), system_root.clone())]);
+        vars.extend(env.iter().map(|(name, value)| ((*name).to_string(), (*value).to_string())));
+        Launch {
+            argv: vec![format!(r"{system_root}\System32\cmd.exe"), "/c".into(), command.into()],
+            cwd,
+            env: vars,
+            size: Size { cols: 200, rows: 24 },
+        }
+    }
+
+    #[test]
+    fn a_console_program_runs_and_exits() {
+        let (shown, output) = shows(&cmd("echo scryne-%MARK%", None, &[("MARK", "ok")]), "scryne-ok");
+        assert!(shown, "{output:?}");
+    }
+
+    #[test]
+    fn a_program_starts_in_the_plain_form_of_a_canonical_directory() {
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let verbatim = dir.to_str().unwrap();
+        assert!(verbatim.starts_with(r"\\?\"), "canonicalize gives the verbatim form: {verbatim}");
+        let plain = format!("cwd=[{}]", verbatim.trim_start_matches(r"\\?\").trim_end_matches('\\'));
+        let (shown, output) = shows(&cmd("echo cwd=[%CD%]", Some(dir.clone()), &[]), &plain);
+        assert!(shown, "wanted {plain} in {output:?}");
     }
 }
