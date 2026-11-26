@@ -10,7 +10,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -22,7 +22,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
-    STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::{check, wide};
@@ -178,6 +178,12 @@ fn start(launch: &Launch, console: &Console, job: &OwnedHandle) -> io::Result<Wi
     let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
     startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>()).expect("the structure is small");
     startup.lpAttributeList = attributes.as_ptr();
+    // Without this a program whose parent has redirected standard handles
+    // (a detached daemon, a test harness) writes to those, not the console.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+    startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+    startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
     let mut command_line = wide(OsStr::new(&command_line(&launch.argv)));
     let environment = environment(launch);
     let cwd = launch.cwd.as_ref().map(|cwd| wide(cwd.as_os_str()));
@@ -330,9 +336,9 @@ mod tests {
             size: Size { cols: 80, rows: 24 },
         };
         let mut spawned = spawn(&launch).unwrap();
-        // Read while it runs, as a session does: the console renders on a
-        // timer, so output can arrive after the program has exited, and
-        // closing the console at once would drop it.
+        // Read while it runs, as a session does. The output must come
+        // through the console even though this test's own standard handles
+        // are redirected.
         let output = Arc::new(Mutex::new(Vec::new()));
         let mut reader = spawned.reader;
         let kept = Arc::clone(&output);

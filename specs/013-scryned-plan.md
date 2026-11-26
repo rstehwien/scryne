@@ -485,8 +485,13 @@ built on it.
   daemon does. Settings `env` and `scrubEnv` now match names ignoring case
   on Windows (`Path` is `PATH`). One test expected the `\\?\` display form.
   Of the two ConPTY tests, one expected quoting the C runtime does not need,
-  and the other closed the console before its output was rendered. Awaiting
-  the rerun.
+  and the other found no output.
+- CI run 45844583626 (cacac0e): Ubuntu and macOS green; Windows down to 2.
+  The missing ConPTY output had gone to the test runner's stdout: a program
+  inherited `scryned`'s redirected standard handles in place of the
+  console's. It now starts with `STARTF_USESTDHANDLES` and invalid handles.
+  This would have blanked every Windows session of a detached daemon. One
+  more test expected the `\\?\` display form. Awaiting the rerun.
 - Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention

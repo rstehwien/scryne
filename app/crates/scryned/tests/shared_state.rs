@@ -4,7 +4,7 @@
 //! and two daemons whose rows share names.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -197,6 +197,12 @@ impl Client {
 
 const CORE: &[&str] = &["project", "root", "session", "attention"];
 
+/// A path as roots display it: without the `\\?\` prefix Windows
+/// canonical paths carry.
+fn shown(path: &Path) -> String {
+    path.display().to_string().trim_start_matches(r"\\?\").to_string()
+}
+
 fn temp_root(name: &str) -> PathBuf {
     let dir = fresh_dir().join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -214,9 +220,7 @@ async fn shared_mutations_need_sync_and_publish_events_in_order() {
     a.sync(CORE).await;
     let added = a.mutate("root.add", json!({"nativePath": root})).await;
     let root_id = added["row"]["id"].clone();
-    // Shown without the `\\?\` prefix Windows canonical paths carry.
-    let shown = root.display().to_string();
-    assert_eq!(added["row"]["value"]["displayPath"], shown.trim_start_matches(r"\\?\"));
+    assert_eq!(added["row"]["value"]["displayPath"], shown(&root));
     assert_eq!(added["row"]["value"]["exists"], true);
     let event = a.event("event.state").await;
     assert_eq!(event["params"]["changes"][0]["id"], root_id);
@@ -233,7 +237,7 @@ async fn shared_mutations_need_sync_and_publish_events_in_order() {
             "segments": [{"encoding": "utf8", "value": "sub"}]}}),
         )
         .await;
-    assert_eq!(by_location["row"]["value"]["displayPath"], nested.display().to_string());
+    assert_eq!(by_location["row"]["value"]["displayPath"], shown(&nested));
 
     let project = a
         .mutate("project.put", json!({"projectId": "p1", "expectedRevision": null,
