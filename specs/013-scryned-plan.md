@@ -494,6 +494,9 @@ built on it.
 - CI run 45845841820 (a48276c): green on Ubuntu, macOS and Windows, with
   `scryne-macos-latest` and `scryne-windows-latest` artifacts for the smoke
   runs.
+- `scripts/smoke.sh` and `scripts/smoke.ps1` run the smoke test and write a
+  log with a PASS or FAIL per check; `docs/platform-testing.md` now points to
+  them. `smoke.sh` passed all 18 checks on Linux. `smoke.ps1` is unrun.
 - Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention
