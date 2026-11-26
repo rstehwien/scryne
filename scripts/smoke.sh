@@ -26,6 +26,9 @@ if [ -z "$bin" ] || [ ! -x "$bin/scry" ] || [ ! -x "$bin/scryned" ]; then
     exit 2
 fi
 B=$(cd "$bin" && pwd -P)
+# Daemons this binary was already running. The run stops only those it
+# starts, so a daemon of your own from the same directory keeps running.
+before=" $(pgrep -f "$B/scryned serve" | tr '\n' ' ')"
 # Under HOME and with links resolved, so the directory is the path the
 # daemon reports for it.
 W=$(mktemp -d "$HOME/scryne-smoke.XXXXXX") && W=$(cd "$W" && pwd -P)
@@ -35,9 +38,10 @@ exec > >(tee -a "$LOG") 2>&1
 
 export SCRYNED_STATE_DIR="$W/state" SCRYNED_CONFIG="$W/settings.jsonc" SCRYNE_CLIENT_DIR="$W/client"
 unset SCRYNED_RUNTIME_DIR SCRYNE_CREDENTIAL_STORE
-PROFILE=smoke
+# Its own profile, so its credential entry is not another run's.
+PROFILE="smoke-${W##*.}"
 SESSION_SHELL=${SMOKE_SHELL:-${SHELL:-/bin/sh}}
-passed=0 failed=0 S=""
+passed=0 failed=0 S="" attach_pid="" completed=0
 
 pass() { echo "PASS  $1"; passed=$((passed + 1)); }
 fail() { echo "FAIL  $1${2:+: $2}"; failed=$((failed + 1)); }
@@ -100,6 +104,63 @@ attach_stop() {
     return "$code"
 }
 show_screen() { echo "  screen text: $(bare "$attached" | tail -c 300)"; }
+
+# The daemons from this binary that the run started.
+ours() {
+    local pid
+    for pid in $(pgrep -f "$B/scryned serve"); do
+        case "$before" in *" $pid "*) ;; *) echo "$pid" ;; esac
+    done
+}
+
+# Runs however the script ends, Ctrl+C included: stops the daemon, removes
+# the credential entry and the scratch directory, and gives the result.
+cleanup() {
+    trap - EXIT INT TERM
+    [ "$completed" = 1 ] || printf '\n== Interrupted\n'
+    section "8. Stop and clean up"
+    if [ -n "$attach_pid" ] && kill -0 "$attach_pid" 2>/dev/null; then
+        kill "$attach_pid" 2>/dev/null
+        exec 3>&-
+    fi
+    local daemons
+    daemons=$(ours)
+    if [ -n "$daemons" ]; then
+        kill $daemons 2>/dev/null
+        sleep 1
+    fi
+    if [ -n "$daemons" ] && [ -z "$(ours)" ]; then
+        pass "daemon stopped"
+    else
+        fail "daemon stopped" "$(echo $daemons | wc -w | tr -d ' ') found, $(ours | wc -l | tr -d ' ') left"
+    fi
+    # Unquoted, so the PIDs come out single-spaced.
+    [ -n "${before// /}" ] && echo "  left running: scryned" $before ", which was running before the test" | sed 's/ ,/,/'
+    if [ "$(uname)" = Darwin ]; then
+        security delete-generic-password -s scryne -a "$PROFILE" >/dev/null 2>&1 && echo "  removed the Keychain entry scryne/$PROFILE"
+    fi
+    echo
+    echo "-- daemon log ($W/state/scryned.log), last 60 lines"
+    tail -n 60 "$W/state/scryned.log" 2>/dev/null | sed 's/^/  /'
+    if [ "$keep" = 1 ]; then echo "  kept $W"; else rm -rf "$W"; fi
+
+    echo
+    local status
+    if [ "$completed" != 1 ]; then
+        echo "RESULT  INTERRUPTED ($passed passed, $failed failed before it stopped)"
+        status=130
+    elif [ "$failed" -eq 0 ]; then
+        echo "RESULT  PASSED ($passed checks)"
+        status=0
+    else
+        echo "RESULT  FAILED ($failed of $((passed + failed)) checks)"
+        status=1
+    fi
+    echo "Log: $LOG"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 # --- the run ---------------------------------------------------------------
 
@@ -192,31 +253,13 @@ run "$B/scry" ls
 case "$(field "$S" 3)" in exited:*) pass "ls shows it exited" ;; *) fail "ls shows it exited" ;; esac
 revision=$(field "$S" 2)
 if run "$B/scry" remove "$S" --rev "$revision"; then pass "remove"; else fail "remove"; fi
-run "$B/scry" ls
-if [ -z "$(field "$S" 1)" ]; then pass "ls no longer lists it"; else fail "ls no longer lists it"; fi
+# A failed ls lists nothing too.
+if run "$B/scry" ls && [ -z "$(field "$S" 1)" ]; then pass "ls no longer lists it"; else fail "ls no longer lists it"; fi
 run "$B/scry" daemon inspect
 if printf '%s' "$out" | grep -q $'^state\trunning' && printf '%s' "$out" | grep -q $'^sessions\t0'; then
     pass "inspect: running with no sessions"
 else
     fail "inspect: running with no sessions"
 fi
-
-section "8. Stop and clean up"
-pkill -f "$B/scryned serve" && sleep 1
-if pgrep -f "$B/scryned serve" >/dev/null; then fail "daemon stopped"; else pass "daemon stopped"; fi
-if [ "$(uname)" = Darwin ]; then
-    security delete-generic-password -s scryne -a "$PROFILE" >/dev/null 2>&1 && echo "  removed the Keychain entry scryne/$PROFILE"
-fi
-echo
-echo "-- daemon log ($W/state/scryned.log), last 60 lines"
-tail -n 60 "$W/state/scryned.log" 2>/dev/null | sed 's/^/  /'
-if [ "$keep" = 1 ]; then echo "  kept $W"; else rm -rf "$W"; fi
-
-echo
-if [ "$failed" -eq 0 ]; then
-    echo "RESULT  PASSED ($passed checks)"
-else
-    echo "RESULT  FAILED ($failed of $((passed + failed)) checks)"
-fi
-echo "Log: $LOG"
-[ "$failed" -eq 0 ]
+completed=1
+# The EXIT trap stops and cleans up.

@@ -22,9 +22,13 @@ if (-not (Test-Path $Scry) -or -not (Test-Path $Scryned)) {
     Write-Error "usage: smoke.ps1 [-Manual] [-Keep] <directory with scry.exe and scryned.exe>"
     exit 2
 }
+# Daemons this binary was already running. The run stops only those it
+# starts, so a daemon of your own from the same directory keeps running.
+$Before = @(Get-Process scryned -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Scryned } | ForEach-Object Id)
 # Under the profile directory, not %TEMP%, whose path can be an 8.3 short
 # name that differs from the path the daemon reports.
-$W = Join-Path $env:USERPROFILE ('scryne-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$RunId = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$W = Join-Path $env:USERPROFILE "scryne-smoke-$RunId"
 New-Item -ItemType Directory -Force (Join-Path $W 'work') | Out-Null
 $W = (Get-Item $W).FullName
 $Work = Join-Path $W 'work'
@@ -34,11 +38,14 @@ $env:SCRYNED_STATE_DIR = Join-Path $W 'state'
 $env:SCRYNED_CONFIG = Join-Path $W 'settings.jsonc'
 $env:SCRYNE_CLIENT_DIR = Join-Path $W 'client'
 Remove-Item Env:SCRYNED_RUNTIME_DIR, Env:SCRYNE_CREDENTIAL_STORE -ErrorAction SilentlyContinue
-$ProfileName = 'smoke'
+# Its own profile, so its credential entry is not another run's.
+$ProfileName = "smoke-$RunId"
 $Shell = (Get-Command powershell.exe).Source
 $script:passed = 0
 $script:failed = 0
 $S = ''
+$a = $null
+$completed = $false
 
 function Say([string]$Text) {
     Write-Host $Text
@@ -147,124 +154,142 @@ function Show-Screen($Attached) {
     if ($text.Length -gt 300) { $text = $text.Substring($text.Length - 300) }
     Say "  screen text: $text"
 }
+# The daemons from this binary that the run started.
+function Get-Ours {
+    return @(Get-Process scryned -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Scryned -and $Before -notcontains $_.Id })
+}
 
 # --- the run ---------------------------------------------------------------
 
-Section 'Host'
-$os = Get-CimInstance Win32_OperatingSystem
-Say ('date      ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
-Say ("os        {0} {1} (build {2}), {3}" -f $os.Caption, $os.Version, $os.BuildNumber, $env:PROCESSOR_ARCHITECTURE)
-Say ("powershell {0}" -f $PSVersionTable.PSVersion)
-Say "shell     $Shell"
-Say "binaries  $B"
-foreach ($exe in $Scryned, $Scry) {
-    $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.Substring(0, 16).ToLower()
-    Say ("sha256    {0} {1}" -f (Split-Path $exe -Leaf), $hash)
-}
-Say "scratch   $W"
-Say "log       $Log"
-
-Section '1. Start the daemon'
-[void](Run $Scryned @('version'))
-if ((Run $Scryned @('start')) -and $script:out -match 'scryned started') { Pass 'daemon starts' } else { Fail 'daemon starts' }
-
-Section '2. Connect'
-Say "`$ (scryned token new --label smoke)[1] | scry login $ProfileName"
-$secret = (& $Scryned token new --label smoke)[1]
-$text = $secret | & $Scry login $ProfileName 2>&1 | ForEach-Object { "$_" }
-$script:out = ($text -join "`n")
-foreach ($line in $text) { Say "  $line" }
-if ($script:out -match "^$ProfileName`t") { Pass 'login (token stored in Credential Manager)' } else { Fail 'login' }
-[void](Run $Scry @('version'))
-
-Section '3. Register a directory and launch'
-if ((Run $Scry @('root', 'add', $Work)) -and $script:out -match 'present$') { Pass 'root add' } else { Fail 'root add' }
-if (Run $Scry @('new', '--cwd', $Work, '--', $Shell, '-NoLogo', '-NoProfile')) {
-    $S = ($script:out -split "`n")[-1].Trim()
-    Pass "new session $S"
-} else {
-    Fail 'new session'
-}
-[void](Run $Scry @('ls'))
-if ((Field $S 3) -eq 'running' -and (Field $S 4) -eq 'free') { Pass 'ls shows it running and free' } else { Fail 'ls shows it running and free' }
-
-Section '4. Type and leave'
-$a = Start-Attach 'attach-1'
-if (Wait-Ready $a) { Pass 'attach shows the PowerShell prompt' } else { Fail 'attach shows the PowerShell prompt'; Show-Screen $a }
-Send-Keys $a "echo `"smoke-`$(40+2)`"`r" 'echo "smoke-$(40+2)"'
-if (Wait-Shows $a 'smoke-42' 10) { Pass 'typed input runs: smoke-42' } else { Fail 'typed input runs' 'smoke-42 not seen'; Show-Screen $a }
-Send-Keys $a "(Get-Location).Path`r" '(Get-Location).Path'
-if (Wait-Shows $a $Work 10) { Pass 'the shell runs in the chosen directory' } else { Fail 'the shell runs in the chosen directory'; Show-Screen $a }
-if ((Stop-Attach $a) -eq 0) { Pass 'Ctrl+] detaches with exit 0' } else { Fail 'Ctrl+] detaches with exit 0' }
-[void](Run $Scry @('ls'))
-if ((Field $S 3) -eq 'running' -and (Field $S 4) -eq 'free') { Pass 'still running, control released' } else { Fail 'still running, control released' }
-
-Section '5. Leave a command running and come back'
-$a = Start-Attach 'attach-2'
-[void](Wait-Ready $a)
-Send-Keys $a "Start-Sleep 3; echo `"back-`$(1+1)`"`r" 'Start-Sleep 3; echo "back-$(1+1)"'
-Start-Sleep -Milliseconds 500
-[void](Stop-Attach $a)
-[void](Run $Scry @('ls'))
-if ((Field $S 3) -eq 'running') { Pass 'running while nobody is attached' } else { Fail 'running while nobody is attached' }
-Say '  waiting 5 seconds'
-Start-Sleep 5
-$a = Start-Attach 'attach-3'
-if (Wait-Shows $a 'back-2' 15) { Pass 'reattach shows output made while away: back-2' } else { Fail 'reattach shows output made while away'; Show-Screen $a }
-[void](Stop-Attach $a)
-
-if ($Manual) {
-    Section '6. Manual checks'
-    Say '  The session opens in this window. Check, then press Ctrl+] to come back:'
-    Say '    colour       Get-ChildItem C:\ keeps PowerShell''s colours'
-    Say '    full screen  edit (if installed) draws and quits'
-    Say '    resize       resizing the window redraws; $Host.UI.RawUI.WindowSize.Width prints the new width'
-    [void](Read-Host '  Press Enter to attach')
-    & $Scry attach $S
-    Say "  scry attach exited $LASTEXITCODE"
-    foreach ($check in 'colour', 'full screen', 'resize') {
-        $answer = Read-Host "  $check passed? [y/n/s=skipped]"
-        Add-Content -LiteralPath $Log -Value "  ${check}: $answer" -Encoding UTF8
-        if ($answer -like 'y*') { Pass "manual: $check" }
-        elseif ($answer -like 's*') { Say "SKIP  manual: $check" }
-        else { Fail "manual: $check" }
+# The cleanup is in `finally`, so a failure or Ctrl+C still stops the daemon
+# and removes the credential entry and the scratch directory.
+try {
+    Section 'Host'
+    $os = Get-CimInstance Win32_OperatingSystem
+    Say ('date      ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
+    Say ("os        {0} {1} (build {2}), {3}" -f $os.Caption, $os.Version, $os.BuildNumber, $env:PROCESSOR_ARCHITECTURE)
+    Say ("powershell {0}" -f $PSVersionTable.PSVersion)
+    Say "shell     $Shell"
+    Say "binaries  $B"
+    foreach ($exe in $Scryned, $Scry) {
+        $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.Substring(0, 16).ToLower()
+        Say ("sha256    {0} {1}" -f (Split-Path $exe -Leaf), $hash)
     }
-}
+    Say "scratch   $W"
+    Say "log       $Log"
 
-Section '7. End and remove'
-[void](Run $Scry @('ls'))
-if (Run $Scry @('end', $S, '--rev', (Field $S 2))) { Pass 'end returns once the shell is gone' } else { Fail 'end' }
-[void](Run $Scry @('ls'))
-if ((Field $S 3) -like 'exited:*') { Pass 'ls shows it exited' } else { Fail 'ls shows it exited' }
-if (Run $Scry @('remove', $S, '--rev', (Field $S 2))) { Pass 'remove' } else { Fail 'remove' }
-[void](Run $Scry @('ls'))
-if (-not (Field $S 1)) { Pass 'ls no longer lists it' } else { Fail 'ls no longer lists it' }
-[void](Run $Scry @('daemon', 'inspect'))
-if ($script:out -match "(?m)^state`trunning" -and $script:out -match "(?m)^sessions`t0") {
-    Pass 'inspect: running with no sessions'
-} else {
-    Fail 'inspect: running with no sessions'
-}
+    Section '1. Start the daemon'
+    [void](Run $Scryned @('version'))
+    if ((Run $Scryned @('start')) -and $script:out -match 'scryned started') { Pass 'daemon starts' } else { Fail 'daemon starts' }
 
-Section '8. Stop and clean up'
-$daemons = @(Get-Process scryned -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Scryned })
-$daemons | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep 1
-$left = @(Get-Process scryned -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Scryned })
-if ($daemons.Count -gt 0 -and $left.Count -eq 0) { Pass 'daemon stopped' } else { Fail 'daemon stopped' "$($daemons.Count) found, $($left.Count) left" }
-cmdkey "/delete:$ProfileName.scryne" *> $null
-if ($LASTEXITCODE -eq 0) { Say "  removed the Credential Manager entry $ProfileName.scryne" }
-Say ''
-$daemonLog = Join-Path $env:SCRYNED_STATE_DIR 'scryned.log'
-Say "-- daemon log ($daemonLog), last 60 lines"
-if (Test-Path $daemonLog) { foreach ($line in (Get-Content $daemonLog -Tail 60)) { Say "  $line" } }
-if ($Keep) { Say "  kept $W" } else { Remove-Item -Recurse -Force $W -ErrorAction SilentlyContinue }
+    Section '2. Connect'
+    Say "`$ (scryned token new --label smoke)[1] | scry login $ProfileName"
+    $secret = (& $Scryned token new --label smoke)[1]
+    $text = $secret | & $Scry login $ProfileName 2>&1 | ForEach-Object { "$_" }
+    $script:out = ($text -join "`n")
+    foreach ($line in $text) { Say "  $line" }
+    if ($script:out -match "^$ProfileName`t") { Pass 'login (token stored in Credential Manager)' } else { Fail 'login' }
+    [void](Run $Scry @('version'))
 
-Say ''
-if ($script:failed -eq 0) {
-    Say "RESULT  PASSED ($($script:passed) checks)"
-} else {
-    Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks)"
+    Section '3. Register a directory and launch'
+    if ((Run $Scry @('root', 'add', $Work)) -and $script:out -match 'present$') { Pass 'root add' } else { Fail 'root add' }
+    if (Run $Scry @('new', '--cwd', $Work, '--', $Shell, '-NoLogo', '-NoProfile')) {
+        $S = ($script:out -split "`n")[-1].Trim()
+        Pass "new session $S"
+    } else {
+        Fail 'new session'
+    }
+    [void](Run $Scry @('ls'))
+    if ((Field $S 3) -eq 'running' -and (Field $S 4) -eq 'free') { Pass 'ls shows it running and free' } else { Fail 'ls shows it running and free' }
+
+    Section '4. Type and leave'
+    $a = Start-Attach 'attach-1'
+    if (Wait-Ready $a) { Pass 'attach shows the PowerShell prompt' } else { Fail 'attach shows the PowerShell prompt'; Show-Screen $a }
+    Send-Keys $a "echo `"smoke-`$(40+2)`"`r" 'echo "smoke-$(40+2)"'
+    if (Wait-Shows $a 'smoke-42' 10) { Pass 'typed input runs: smoke-42' } else { Fail 'typed input runs' 'smoke-42 not seen'; Show-Screen $a }
+    Send-Keys $a "(Get-Location).Path`r" '(Get-Location).Path'
+    if (Wait-Shows $a $Work 10) { Pass 'the shell runs in the chosen directory' } else { Fail 'the shell runs in the chosen directory'; Show-Screen $a }
+    if ((Stop-Attach $a) -eq 0) { Pass 'Ctrl+] detaches with exit 0' } else { Fail 'Ctrl+] detaches with exit 0' }
+    [void](Run $Scry @('ls'))
+    if ((Field $S 3) -eq 'running' -and (Field $S 4) -eq 'free') { Pass 'still running, control released' } else { Fail 'still running, control released' }
+
+    Section '5. Leave a command running and come back'
+    $a = Start-Attach 'attach-2'
+    [void](Wait-Ready $a)
+    Send-Keys $a "Start-Sleep 3; echo `"back-`$(1+1)`"`r" 'Start-Sleep 3; echo "back-$(1+1)"'
+    Start-Sleep -Milliseconds 500
+    [void](Stop-Attach $a)
+    [void](Run $Scry @('ls'))
+    if ((Field $S 3) -eq 'running') { Pass 'running while nobody is attached' } else { Fail 'running while nobody is attached' }
+    Say '  waiting 5 seconds'
+    Start-Sleep 5
+    $a = Start-Attach 'attach-3'
+    if (Wait-Shows $a 'back-2' 15) { Pass 'reattach shows output made while away: back-2' } else { Fail 'reattach shows output made while away'; Show-Screen $a }
+    [void](Stop-Attach $a)
+
+    if ($Manual) {
+        Section '6. Manual checks'
+        Say '  The session opens in this window. Check, then press Ctrl+] to come back:'
+        # Windows PowerShell does not colour Get-ChildItem's output.
+        Say '    colour       Write-Host red -ForegroundColor Red; Write-Host blue -BackgroundColor Blue'
+        Say '                 shows red text and a blue background, and typed commands are highlighted'
+        Say '    full screen  edit (if installed) draws and quits'
+        Say '    resize       resizing the window redraws; $Host.UI.RawUI.WindowSize.Width prints the new width'
+        [void](Read-Host '  Press Enter to attach')
+        & $Scry attach $S
+        Say "  scry attach exited $LASTEXITCODE"
+        foreach ($check in 'colour', 'full screen', 'resize') {
+            $answer = Read-Host "  $check passed? [y/n/s=skipped]"
+            Add-Content -LiteralPath $Log -Value "  ${check}: $answer" -Encoding UTF8
+            if ($answer -like 'y*') { Pass "manual: $check" }
+            elseif ($answer -like 's*') { Say "SKIP  manual: $check" }
+            else { Fail "manual: $check" }
+        }
+    }
+
+    Section '7. End and remove'
+    [void](Run $Scry @('ls'))
+    if (Run $Scry @('end', $S, '--rev', (Field $S 2))) { Pass 'end returns once the shell is gone' } else { Fail 'end' }
+    [void](Run $Scry @('ls'))
+    if ((Field $S 3) -like 'exited:*') { Pass 'ls shows it exited' } else { Fail 'ls shows it exited' }
+    if (Run $Scry @('remove', $S, '--rev', (Field $S 2))) { Pass 'remove' } else { Fail 'remove' }
+    # A failed ls lists nothing too.
+    if ((Run $Scry @('ls')) -and -not (Field $S 1)) { Pass 'ls no longer lists it' } else { Fail 'ls no longer lists it' }
+    [void](Run $Scry @('daemon', 'inspect'))
+    if ($script:out -match "(?m)^state`trunning" -and $script:out -match "(?m)^sessions`t0") {
+        Pass 'inspect: running with no sessions'
+    } else {
+        Fail 'inspect: running with no sessions'
+    }
+    $completed = $true
+} finally {
+    if (-not $completed) { Say ''; Say '== Interrupted' }
+    Section '8. Stop and clean up'
+    if ($a -and -not $a.Process.HasExited) {
+        try { $a.Process.Kill(); $a.File.Close() } catch { }
+    }
+    $daemons = Get-Ours
+    $daemons | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 1
+    $left = Get-Ours
+    if ($daemons.Count -gt 0 -and $left.Count -eq 0) { Pass 'daemon stopped' } else { Fail 'daemon stopped' "$($daemons.Count) found, $($left.Count) left" }
+    if ($Before.Count -gt 0) { Say "  left running: scryned $($Before -join ', '), which was running before the test" }
+    cmdkey "/delete:$ProfileName.scryne" *> $null
+    if ($LASTEXITCODE -eq 0) { Say "  removed the Credential Manager entry $ProfileName.scryne" }
+    Say ''
+    $daemonLog = Join-Path $env:SCRYNED_STATE_DIR 'scryned.log'
+    Say "-- daemon log ($daemonLog), last 60 lines"
+    if (Test-Path $daemonLog) { foreach ($line in (Get-Content $daemonLog -Tail 60)) { Say "  $line" } }
+    if ($Keep) { Say "  kept $W" } else { Remove-Item -Recurse -Force $W -ErrorAction SilentlyContinue }
+
+    Say ''
+    if (-not $completed) {
+        Say "RESULT  INTERRUPTED ($($script:passed) passed, $($script:failed) failed before it stopped)"
+    } elseif ($script:failed -eq 0) {
+        Say "RESULT  PASSED ($($script:passed) checks)"
+    } else {
+        Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks)"
+    }
+    Say "Log: $Log"
 }
-Say "Log: $Log"
 if ($script:failed -eq 0) { exit 0 } else { exit 1 }

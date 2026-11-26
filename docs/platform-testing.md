@@ -45,8 +45,15 @@ test and write everything to `scryne-smoke-<time>.log` in the current
 directory: host and build details, each command and its output, a `PASS` or
 `FAIL` per check, and the daemon log. They use their own state, settings and
 client directories, so a daemon or profile already on the machine is not
-touched, and they log in under a `smoke` profile whose credential entry they
+touched, and they log in under a `smoke-<id>` profile whose credential entry they
 remove at the end.
+
+Both scripts clean up however they end, Ctrl+C included: they stop the
+daemons they started, not ones already running from the same `scryned`, and
+remove the credential entry and the scratch directory. An interrupted run ends
+with `RESULT  INTERRUPTED`. On Windows a running `scryned.exe` cannot be
+replaced, so stop any daemon started from `app\target\release` before
+rebuilding.
 
 macOS:
 
