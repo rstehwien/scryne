@@ -3,7 +3,7 @@
 //! service-started daemon still gives agents `PATH`, `SSH_AUTH_SOCK` and
 //! locale this way.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -79,6 +79,12 @@ pub fn shell() -> OsString {
     }
 }
 
+/// Whether two variable names are the same variable: Windows ignores case,
+/// so `Path` is `PATH` there.
+fn same_name(name: &OsStr, other: &str) -> bool {
+    if cfg!(windows) { name.eq_ignore_ascii_case(other) } else { name == other }
+}
+
 /// The captured environment, or this process's when the shell fails,
 /// with `env` applied and `scrub` removed.
 pub fn capture(shell: &Path, env: &[(String, String)], scrub: &[String]) -> Variables {
@@ -87,10 +93,10 @@ pub fn capture(shell: &Path, env: &[(String, String)], scrub: &[String]) -> Vari
         std::env::vars_os().collect()
     });
     for (name, value) in env {
-        variables.retain(|(existing, _)| existing != name.as_str());
+        variables.retain(|(existing, _)| !same_name(existing, name));
         variables.push((name.into(), value.into()));
     }
-    variables.retain(|(name, _)| !scrub.iter().any(|scrubbed| name == scrubbed.as_str()));
+    variables.retain(|(name, _)| !scrub.iter().any(|scrubbed| same_name(name, scrubbed)));
     variables.sort();
     variables
 }
@@ -114,6 +120,21 @@ mod tests {
         assert!(!names.contains(&"HOME".to_string()), "scrubbed");
         let added = variables.iter().find(|(name, _)| name == "SCRYNE_TEST_ADDED");
         assert_eq!(added.map(|(_, value)| value.clone()), Some("yes".into()));
+    }
+
+    #[test]
+    fn settings_replace_and_scrub_by_the_platform_s_name_rules() {
+        let env = [("Scryne_Case".to_string(), "a".to_string()), ("SCRYNE_CASE".to_string(), "b".to_string())];
+        let variables = capture(Path::new("/no/such/shell"), &env, &["scryne_scrubbed".to_string()]);
+        let named = |wanted: &str| variables.iter().filter(|(name, _)| name.eq_ignore_ascii_case(wanted)).count();
+        assert_eq!(named("SCRYNE_CASE"), if cfg!(windows) { 1 } else { 2 }, "{variables:?}");
+        let scrubbed = capture(
+            Path::new("/no/such/shell"),
+            &[("SCRYNE_SCRUBBED".into(), "x".into())],
+            &["scryne_scrubbed".to_string()],
+        );
+        let left = scrubbed.iter().any(|(name, _)| name == "SCRYNE_SCRUBBED");
+        assert_eq!(left, !cfg!(windows), "Windows scrubs regardless of case");
     }
 
     #[test]

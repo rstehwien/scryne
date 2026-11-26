@@ -203,6 +203,9 @@ fn fresh_dir() -> PathBuf {
     let n = DIRS.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("scryned-terminals-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    // Created as the daemon creates its state, so this user owns it even
+    // where an elevated process's new directories belong to Administrators.
+    scryned::platform::private_dir(&dir).unwrap();
     std::fs::create_dir_all(dir.join("work")).unwrap();
     dir
 }

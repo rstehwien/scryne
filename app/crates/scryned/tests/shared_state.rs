@@ -214,7 +214,9 @@ async fn shared_mutations_need_sync_and_publish_events_in_order() {
     a.sync(CORE).await;
     let added = a.mutate("root.add", json!({"nativePath": root})).await;
     let root_id = added["row"]["id"].clone();
-    assert_eq!(added["row"]["value"]["displayPath"], root.display().to_string());
+    // Shown without the `\\?\` prefix Windows canonical paths carry.
+    let shown = root.display().to_string();
+    assert_eq!(added["row"]["value"]["displayPath"], shown.trim_start_matches(r"\\?\"));
     assert_eq!(added["row"]["value"]["exists"], true);
     let event = a.event("event.state").await;
     assert_eq!(event["params"]["changes"][0]["id"], root_id);
@@ -404,7 +406,9 @@ async fn profiles_settings_environment_and_inspect() {
     assert_eq!(view["settings"]["limits"]["streamsPerConnection"], 128);
     let names = a.result("daemon.environment", json!({})).await;
     let names: Vec<&str> = names["variables"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    assert!(names.contains(&"PATH") && names.contains(&"SCRYNE_SECRET_SETTING"), "{names:?}");
+    // Windows spells it `Path`.
+    let path = names.iter().any(|name| name.eq_ignore_ascii_case("PATH"));
+    assert!(path && names.contains(&"SCRYNE_SECRET_SETTING"), "{names:?}");
     assert!(!names.contains(&"CLAUDECODE"));
 
     let before = a.result("daemon.inspect", json!({})).await;

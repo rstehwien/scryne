@@ -478,8 +478,15 @@ built on it.
   OSC 11 reply across rows, so `shows` now matches across wraps. Windows:
   `scryne-status` cwd tests use Unix paths, which are not absolute there.
   They are now Unix-only, and OSC 7 file URLs naming a drive (`/C:/...`)
-  now give `C:/...` on Windows. CI tests run `--no-fail-fast`. Awaiting the
-  rerun.
+  now give `C:/...` on Windows. CI tests run `--no-fail-fast`.
+- CI run 45842713337 (c8029fa): Ubuntu and macOS green. Windows ran every
+  test for the first time; 21 failed. Terminal tests pre-created state that
+  an elevated runner gives to Administrators, so they now create it as the
+  daemon does. Settings `env` and `scrubEnv` now match names ignoring case
+  on Windows (`Path` is `PATH`). One test expected the `\\?\` display form.
+  Of the two ConPTY tests, one expected quoting the C runtime does not need,
+  and the other closed the console before its output was rendered. Awaiting
+  the rerun.
 - Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention

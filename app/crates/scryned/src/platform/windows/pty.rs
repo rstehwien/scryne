@@ -314,8 +314,10 @@ mod tests {
 
     #[test]
     fn arguments_are_quoted_as_the_c_runtime_splits_them() {
-        let argv = ["cmd", "a b", "", r#"say "hi""#, r"C:\dir\", r"x\\y"].map(String::from);
-        assert_eq!(command_line(&argv), r#"cmd "a b" "" "say \"hi\"" "C:\dir\\" x\\y"#);
+        // Backslashes are literal unless a quote follows, so `C:\dir\` needs
+        // no quotes, and inside quotes a trailing one is doubled.
+        let argv = ["cmd", "a b", "", r#"say "hi""#, r"C:\dir\", r"C:\my dir\", r"x\\y"].map(String::from);
+        assert_eq!(command_line(&argv), r#"cmd "a b" "" "say \"hi\"" C:\dir\ "C:\my dir\\" x\\y"#);
     }
 
     #[test]
@@ -328,11 +330,30 @@ mod tests {
             size: Size { cols: 80, rows: 24 },
         };
         let mut spawned = spawn(&launch).unwrap();
+        // Read while it runs, as a session does: the console renders on a
+        // timer, so output can arrive after the program has exited, and
+        // closing the console at once would drop it.
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let mut reader = spawned.reader;
+        let kept = Arc::clone(&output);
+        let reading = std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(n) = reader.read(&mut buffer) {
+                if n == 0 {
+                    break;
+                }
+                kept.lock().unwrap().extend_from_slice(&buffer[..n]);
+            }
+        });
         let status = spawned.process.wait().unwrap();
         assert_eq!(status.code, Some(0));
+        let shown = || String::from_utf8_lossy(&output.lock().unwrap()).contains("scryne-ok");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !shown() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         spawned.ender.end(false).unwrap();
-        let mut output = Vec::new();
-        spawned.reader.read_to_end(&mut output).unwrap();
-        assert!(String::from_utf8_lossy(&output).contains("scryne-ok"), "{output:?}");
+        reading.join().unwrap();
+        assert!(shown(), "{:?}", output.lock().unwrap());
     }
 }
