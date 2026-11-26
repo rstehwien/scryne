@@ -460,7 +460,16 @@ built on it.
   non-interactive steps (start, token, login, root add, new, ls, end,
   inspect) were dry-run on Linux with isolated directories; interactive
   attach and resize are the developer's to check on each OS.
-- CI run and both smoke runs: awaiting developer evidence.
+- CI run 45832478087 (commit d29519a): Ubuntu green. macOS failed clippy:
+  `TIOCSWINSZ` is `c_ulong` there, not `c_uint`. Windows failed `cargo test`
+  in `scry`: the `dirs` test used `/c`, which is not absolute on Windows.
+  Checkout and upload-artifact ran on deprecated Node 20. Fixed: `request`
+  takes either width, the test uses a per-OS absolute path, the actions are
+  v7, and the unused `scryne-status` dependency of `scryned` is removed. The
+  macOS fix was checked with a local `aarch64-apple-darwin` clippy, which
+  reproduces the failure without it. Windows tests after `scry` have not
+  run yet. Awaiting the rerun.
+- Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention
 

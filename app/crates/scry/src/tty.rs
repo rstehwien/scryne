@@ -57,15 +57,15 @@ mod imp {
     }
 
     /// An `ioctl` request number in the type `ioctl` takes: Linux defines
-    /// them in it, macOS as `c_uint`.
+    /// them in it, macOS as `c_uint` or `c_ulong` depending on the request.
     #[cfg(target_os = "linux")]
     fn request(request: libc::Ioctl) -> libc::Ioctl {
         request
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn request(request: libc::c_ulong) -> libc::c_ulong {
-        request
+    fn request(request: impl Into<libc::c_ulong>) -> libc::c_ulong {
+        request.into()
     }
 }
 

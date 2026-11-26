@@ -1049,7 +1049,6 @@ dependencies = [
  "rustls-pki-types",
  "scryne-client",
  "scryne-protocol",
- "scryne-status",
  "serde",
  "serde_json",
  "tokio",

@@ -73,10 +73,13 @@ mod tests {
         move |name| pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value))
     }
 
+    /// An absolute path on the OS the test runs on.
+    const ABSOLUTE: &str = if cfg!(windows) { r"C:\c" } else { "/c" };
+
     #[test]
     fn the_override_must_be_absolute() {
-        let dirs = ClientDirs::resolve(&env(&[("SCRYNE_CLIENT_DIR", "/c"), ("HOME", "/h")])).unwrap();
-        assert_eq!(dirs, ClientDirs { config: "/c".into(), state: "/c".into() });
+        let dirs = ClientDirs::resolve(&env(&[("SCRYNE_CLIENT_DIR", ABSOLUTE), ("HOME", "/h")])).unwrap();
+        assert_eq!(dirs, ClientDirs { config: ABSOLUTE.into(), state: ABSOLUTE.into() });
         assert!(ClientDirs::resolve(&env(&[("SCRYNE_CLIENT_DIR", "c")])).is_err());
     }
 
