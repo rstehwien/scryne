@@ -194,11 +194,35 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
   assumptions about client localhost or an unspecified protocol tunnel method.
 - [ ] Later: container lifecycle/devcontainer setup after reliable connections
   to existing environments. Route helpers must not own durable sessions.
-- [ ] Candidate: full-screen `scry tui` using the common contract, with a
-  bounded terminal renderer. Current `scry attach` remains single-session.
+- [ ] Spec 014-scry-tui (after 013): the `scry` full-screen TUI on the shared core:
+  several daemons at once, terminal panes, built-in editor
+  (`ratatui-code-editor`), previews, host-terminal images, Mermaid in
+  Markdown and scratch files. Decisions are in
+  [013 questions 01](specs/013-scryned-questions-01.md) and
+  [02](specs/013-scryned-questions-02.md) (Q4–Q8 and the scratch-file note).
+  Candidate crates: [ratatui-markdown](https://github.com/celestia-island/ratatui-markdown),
+  [ratatui-code-editor](https://github.com/vipmax/ratatui-code-editor), and
+  [awesome-ratatui](https://github.com/ratatui/awesome-ratatui) for more.
+- [ ] Before 014: decide one interaction standard for every scry surface and
+  later desktop UIs: reach every command from a palette with smart completion,
+  plus menus, mouse, and a few common keyboard commands. Check what the GPUI
+  app lacks (common editor commands, menus) and the owner's `~/src/emacs`
+  setup (expanded vanilla Emacs, lighter than Doom, no evil mode).
+- [ ] 014 starts with a working `ratatui` prototype (real widgets against a
+  fake daemon), not an HTML mockup. It answers how much the TUI resembles the
+  GPUI app and how it shows the Inbox, projects, terminals and editors. The
+  HTML playground mocks only the 013 one-shot commands.
 - [ ] Candidate: additional desktop/browser/phone UIs. Reuse shared recovery
   policy where practical and prove wire independence with another language;
   selecting a UI framework/bridge is separate from 012.
+  A phone is a light client: see when an agent is done, read some files and
+  terminals, send the next prompt (possibly by voice), make small Markdown
+  edits. It is not a visual file editor.
+- [ ] Watch OSC 26, the proposed terminal agent protocol
+  (<https://otty.sh/learn/osc-26-terminal-agent-protocol/>). It is
+  informational today; map it to attention if it stabilizes.
+- [ ] When 013 lands, delete the "Removed behavior" and other comparisons with
+  the GPUI app from `docs/` and `docs/scryned-design.html`; Git keeps them.
 
 ## Dependency maintenance
 

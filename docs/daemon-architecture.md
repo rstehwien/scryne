@@ -9,7 +9,7 @@ service boundaries and product behavior, not a claim that the runtime implements
 them. The [protocol](scryned-protocol.md) defines the daemon's methods and
 limits; [client editing](client-editing.md) defines the editor and preview
 policy that clients implement above it. `scry` exercises daemon services before
-a major UI migration; an independent second-language viewer client exercises
+a major UI migration; an independent second-language light client exercises
 the same contract without Rust internals. UI framework selection, container
 provisioning and a replacement agent harness are outside this design.
 
@@ -60,13 +60,13 @@ restoring the same environment retains its identity.
 A client is not required to be thin, but a genuinely thin client must be
 possible. The daemon owns the terminal emulator, the status machine, projects,
 Git observation and file I/O precisely so that a phone, a first browser UI or a
-second-language conformance client can be a viewer. The contract is the same
+second-language conformance client can be a light client. The contract is the same
 for every profile; the profile says how much of it a client implements.
 
 | Profile | Owns locally | Does not need |
 | --- | --- | --- |
-| Viewer | Rendering of rows and screens, key/mouse encoding, attention actions, launching by profile | Drafts, recovery store, merge, caches, HTML sandbox, Mermaid |
-| Editor | Viewer plus editor buffers, undo, two-second recovery, hash-first reconnect, merge, deletion restore, project/root/session mutations | Rendering isolation |
+| Light | Rendering of rows and screens, key/mouse encoding, attention actions, launching by profile, whole-file save of small text with a side-by-side choice on conflict | Drafts kept past Save, recovery store, merge, caches, HTML sandbox, Mermaid |
+| Editor | Light plus editor buffers, undo, two-second recovery, hash-first reconnect, merge, deletion restore, project/root/session mutations | Rendering isolation |
 | Preview | Editor plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML, Mermaid | — |
 
 ## Authority and service boundaries
@@ -159,7 +159,7 @@ the text control channel and all binary streams.
 | --- | --- |
 | Local native | `scry` or the platform adapter reads the protected endpoint descriptor; starts a missing daemon through the configured launcher and connects to loopback WSS |
 | SSH | Verify the SSH host using the user's SSH configuration; tunnel to the target's loopback endpoint or use a byte bridge to that endpoint, without allocating a transport PTY |
-| Docker / Podman | Explicitly select an existing container and daemon OS user; an exec helper bridges to that user's endpoint inside the container, with no transport PTY |
+| Docker / Podman | Explicitly select an existing container and daemon OS user; one `exec` at login reads the endpoint descriptor and mints a token. Traffic then uses the container's published WSS port when the profile names one, otherwise an exec helper bridges to the endpoint inside the container. No transport PTY and no SSH |
 | Private network / Tailscale | Explicit WSS URL with verified TLS and daemon token; `tailscale cert` or Serve supplies a browser-trusted certificate; network access policy is an additional boundary, not enrollment |
 | Browser | Connect directly to an allowed WSS endpoint with browser-trusted TLS; a same-machine browser needs a locally trusted certificate; SSH/container access needs a native route implementation or a deliberately configured local helper |
 | Phone | Any available native route adapter or private WSS, including over Tailscale; no desktop helper or public daemon is required |
@@ -193,8 +193,8 @@ No connection helper or client silently installs or replaces a running daemon.
 ## Security and credentials
 
 Authenticated clients have the daemon user's authority, including issuing
-credentials, running tools and accessing that user's files; a viewer-scoped
-token is the one narrower grant. There is no multi-user role system. The threat
+credentials, running tools and accessing that user's files. No token is
+narrower. There is no multi-user role system. The threat
 model covers other local users, unintended network clients, malicious preview
 content, malformed input and resource exhaustion. Arbitrary execution already
 held as the daemon's OS user, a hostile administrator and compromise of a
@@ -239,8 +239,9 @@ Loopback reachability, a claimed username or a workspace ID grants no authority.
 ### Issuance, storage and revocation
 
 The token command and authenticated clients can issue labeled 256-bit random
-bearer tokens with full or viewer scope. The daemon stores a verifier, token ID,
-label, scope, creation time and issuer ID, not recoverable token secrets. The
+bearer tokens. Every token is independent and has the same authority. The
+daemon stores a verifier, token ID, label and creation time, not recoverable
+token secrets. The
 issuance result reveals the secret once; listing never does. Labels are
 descriptive, not unique security identifiers. Delivery uses the authenticated
 connection and explicit copy/export or a protected file. Tokens never enter
@@ -256,11 +257,9 @@ in that trusted origin. Clearing/revoking credentials does not discard drafts.
 
 Revocation is durable, denies new authentication, closes active connections for
 that token and releases their terminal control. Accepted side effects remain
-subject to operation reconciliation; revocation does not undo them. Individually
-revoking an issuer does not implicitly revoke other tokens: the listing retains
-issuer lineage, and an explicit revoke-with-descendants action closes the whole
-issuance subtree. Issuance and subtree revocation serialize to prevent a child
-escaping that action. Tokens otherwise remain valid until explicitly revoked.
+subject to operation reconciliation; revocation does not undo them. Revoking a
+token never revokes another one; one token per device keeps revocation precise.
+Tokens otherwise remain valid until explicitly revoked.
 
 ### Origin and resource isolation
 

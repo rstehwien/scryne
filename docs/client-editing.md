@@ -6,8 +6,9 @@ daemon contract: editor mode, local recovery, hash-first reconnect, merge,
 deletion restoration, disposable preview caches, linked resources, HTML
 isolation and Mermaid. The [daemon architecture](daemon-architecture.md) assigns
 authority and the [protocol](scryned-protocol.md) defines the daemon's reads,
-saves, watches and operation outcomes that this policy relies on. A viewer
-client implements none of this; it holds no draft. The shared client core
+saves, watches and operation outcomes that this policy relies on. A light
+client implements only a whole-file save with a side-by-side choice on
+conflict; it keeps no draft past Save. The shared client core
 implements all of it once, so each UI does not invent its own retries, draft
 eviction or conflict rules. The [desktop design](design.md) states the product
 requirements these mechanisms satisfy.

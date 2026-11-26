@@ -42,13 +42,16 @@ requires nor records it beyond `client.profile` in initialize.
 
 | Profile | Must implement | Suitable for |
 | --- | --- | --- |
-| `viewer` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, read-only `file.stat/read/list`, `git.status/diff` reads, operation lookup | `scry`, phone, first browser UI, the second-language conformance client |
-| `editor` | Viewer plus conditional saves, the client editing state machine and recovery store, merge, deletion restore, project/root/session mutations, `file.locate`, search | Desktop clients |
+| `light` | Initialize, heartbeat, state sync, terminal attach/ready/scrollback, input stream, take control, attention actions, `profile.list`, `terminal.create` by profile, `file.stat/read/list`, `git.status/diff` reads, operation lookup, and the light save: `file.save` in replace mode of a whole text file with its observed revision | `scry`, phone, first browser UI, the second-language conformance client |
+| `editor` | Light plus the client editing state machine and recovery store, merge, deletion restore, project/root/session mutations, `file.locate`, search | Desktop clients |
 | `preview` | Editor plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML and Mermaid rendering | Desktop clients with rendering |
 
-A viewer never holds a draft, so it needs no recovery store and may ignore
-every row and event it does not render. Mutations it does not implement are
-simply not sent; the daemon does not reject a viewer that calls an editor
+A light client holds no draft between Saves, so it needs no recovery store
+and may ignore every row and event it does not render. On a light save
+conflict it shows the user's text and the daemon's text side by side and the
+user chooses one; it never merges. Text not yet saved is lost if the client
+stops. Mutations it does not implement are
+simply not sent; the daemon does not reject a light client that calls an editor
 method with a full-authority token.
 
 ## Types, identity and evolution
@@ -105,7 +108,7 @@ for routing and preservation, not authority over content.
 | --- | --- |
 | Workspace | Daemon durable store; independent of route, process, hostname and UI window |
 | Incarnation | New random daemon ID at every start; scopes revisions, cursors, streams, subscriptions and attachments |
-| Credential | Durable token ID and issuer lineage; authenticates authority, not a client installation |
+| Credential | Durable, independent token ID; authenticates authority, not a client installation |
 | Installation / instance | Client-generated persistent installation / one client run; descriptive, cannot reacquire control |
 | Connection | Daemon-assigned per successful initialize; never survives transport loss |
 | Project / root / profile / repository | Daemon durable IDs; roots and repositories are bound to native directories, profiles to daemon settings entries |
@@ -180,7 +183,7 @@ the descriptor, after which every pinned client needs an explicit trust update.
 | --- | --- | --- |
 | Local native / `scry` | Protected descriptor; serialized on-demand or manual launcher; loopback WSS | Verify descriptor pin before sending a token; verify workspace in initialize |
 | SSH | User-selected host and remote daemon user; remote `scry` descriptor over verified SSH; TCP forwarding or binary byte bridge, no PTY | SSH host verification plus endpoint pin/certificate and daemon token |
-| Docker / Podman | Explicit existing container/user; exec byte bridge to its loopback endpoint, no PTY | Container administration channel, endpoint trust and token; container lifecycle is independent of bridge |
+| Docker / Podman | Explicit existing container/user; one `exec` at login reads the descriptor and mints a token; traffic then uses the container's published WSS port when the profile names one, otherwise an exec byte bridge to its loopback endpoint; no PTY, no SSH | Container administration channel, endpoint trust and token; container lifecycle is independent of bridge |
 | Private WSS / Tailscale | Explicit profile URL and expected workspace; `tailscale cert` or Tailscale Serve supplies a trusted certificate for the node name | Trusted TLS or explicitly provisioned native pin; network ACLs do not authenticate RPC |
 | Browser / phone | Direct private WSS with browser-trusted TLS; a same-machine browser needs a locally trusted certificate because it cannot use the native pin; phone native adapters are optional | Exact allowed application Origin and token; no public hosting or desktop helper required |
 | Browser route helper | Explicit protected loopback WSS endpoint forwards the same application messages | Helper authenticates client, checks Origin and verifies onward endpoint; no durable session ownership or general command proxy |
@@ -198,7 +201,8 @@ semantics or silently installs/replaces a daemon. A Unix socket or named-pipe
 listener with peer credentials is an optional implementation simplification for
 the local route; it carries the same messages and tokens and is not required.
 
-WSS is mandatory, loopback-only by default. The upgrade requests
+WSS is mandatory, loopback-only by default. A daemon setting adds other listen
+addresses, such as the container interface behind a published port. The upgrade requests
 `Sec-WebSocket-Protocol: scryne.rpc`; the server must select it. Reject other
 paths/subprotocols before upgrading. Browser Origin is matched against an exact
 configured scheme/host/port allowlist; wildcard and `null` are rejected. Absent
@@ -227,11 +231,11 @@ bytes and the daemon bounds inflation before allocation.
 | `versions` | 1..8 Version entries |
 | `requiredCapabilities`, `optionalCapabilities` | Arrays of unique strings, combined ≤ 64, each ≤ 128 bytes |
 | `workspaceId` | Expected workspace Id |
-| `client` | `{installationId: Id, instanceId: Id, name: string, version: string, kind: "native"\|"browser"\|"cli", profile: "viewer"\|"editor"\|"preview"}`, name/version ≤ 128 bytes |
+| `client` | `{installationId: Id, instanceId: Id, name: string, version: string, kind: "native"\|"browser"\|"cli", profile: "light"\|"editor"\|"preview"}`, name/version ≤ 128 bytes |
 | `auth` | `{kind: "token", secret: string}`; 32 random bytes as 43-character unpadded base64url |
 
 Result: `{version: Version, capabilities: [string], workspaceId: Id,
-incarnation: Id, connectionId: Id, credentialId: Id, scope: "full"|"viewer",
+incarnation: Id, connectionId: Id, credentialId: Id,
 daemonVersion: string, platform: "linux"|"macos"|"windows",
 state: "running"|"draining", limits: object}`. `limits` has every key in the
 daemon limit table below. Authentication failure reveals no workspace inventory.
@@ -255,30 +259,25 @@ has the heartbeat bound and the independent five-second input lease.
 
 ### Credentials
 
-Each `full` token grants the daemon user's authority, including issuance. A
-`viewer` token may initialize, synchronize, attach, send input, take control,
-act on attention, read files and repositories, search and look up operations; it
-cannot issue or revoke credentials, create/end/remove sessions, mutate projects,
-roots or metadata, save files, run Git writes or stop the daemon. Those calls
-fail `permissionDenied`. Installation IDs, labels and network membership are not
-authorization roles.
+Every token grants the daemon user's full authority, including issuance. There
+are no scopes or roles. Installation IDs, labels and network membership are not
+authorization. Use one token per device, so revoking one leaves the others
+working.
 
 | Method | Parameters | Result / effect |
 | --- | --- | --- |
-| `credential.issue` | Mutation fields; `label: string` (1..128 bytes), `scope: "full"\|"viewer"` | Operation value `{credentialId: Id, secret: string, issuerId: Id, scope, createdAt: Time}`; durable issuance before delivery |
-| `credential.list` | Page fields | Rows `{credentialId, label, scope, issuerId: Id\|null, createdAt, revoked: boolean, source: "cli"\|"issued"}`; never secret/verifier |
-| `credential.revoke` | Mutation fields; `credentialId: Id, descendants: boolean` | `{revokedIds: [Id]}`; durable revocation, close associated connections and release control |
+| `credential.issue` | Mutation fields; `label: string` (1..128 bytes) | Operation value `{credentialId: Id, secret: string, createdAt: Time}`; durable issuance before delivery |
+| `credential.list` | Page fields | Rows `{credentialId, label, createdAt, revoked: boolean, source: "cli"\|"issued"}`; never secret/verifier |
+| `credential.revoke` | Mutation fields; `credentialId: Id` | `{revoked: Id}`; revokes exactly that token; durable revocation, close associated connections and release control |
 
-The daemon stores a one-way secret verifier and lineage, never recoverable token
+The daemon stores a one-way secret verifier, never recoverable token
 secrets. Issue completes synchronously with a terminal operation response; it never
 returns accepted/running. Its secret is delivered only in that initial successful
-response; durable outcome/event/status substitutes `{credentialId, issuerId,
+response; durable outcome/event/status substitutes `{credentialId,
 createdAt, secretUnavailable: true}`. A lost issue response is resolved by
 operation ID, revoking that credential, then explicit new issuance. Replays MUST
-NOT issue another secret. Token listing retains revoked ancestors while children
-exist. Individual revocation leaves descendants valid; subtree revocation and
-issuance serialize so a new child cannot escape. Revoked/removed lineage is
-retained as compact tombstones within credential admission limits.
+NOT issue another secret. Revoking a token never revokes another one. Revoked
+tokens are retained as compact tombstones within credential admission limits.
 
 Tokens have no automatic expiry. Delivery is authenticated and explicit; native
 storage uses OS credentials or protected same-user files. Browser persistence is
@@ -293,9 +292,9 @@ The daemon binary mints the first token; no second authentication path exists.
 
 | Command | Effect |
 | --- | --- |
-| `scryned token new --label <text> [--scope full\|viewer]` | Creates a root credential (`issuerId: null`, `source: "cli"`) in the protected store and prints `credentialId` and the secret once on stdout, nothing else; exit status nonzero and no output on failure |
+| `scryned token new --label <text>` | Creates a credential (`source: "cli"`) in the protected store and prints `credentialId` and the secret once on stdout, nothing else; exit status nonzero and no output on failure |
 | `scryned token list` | Prints the same rows as `credential.list` |
-| `scryned token revoke <credentialId> [--descendants]` / `scryned token revoke --all` | Revokes durably; `--all` is the recovery path when every token is lost |
+| `scryned token revoke <credentialId>` / `scryned token revoke --all` | Revokes durably; `--all` is the recovery path when every token is lost |
 
 The command runs as the daemon's OS user, takes the credential-store lock, writes
 atomically and exits; it does not need a running daemon. A running daemon watches
@@ -352,7 +351,7 @@ never parsed for policy. Application errors always supply `data`.
 | -32010 | `unstable` | Detected filesystem mutation during observation; bounded fresh retry |
 | -32011 | `historyLost` | Event/output/scrollback cursor unavailable; new snapshot/checkpoint |
 | -32012 | `unsupported` | Known operation unavailable on adapter or capability; explicit fallback |
-| -32013 | `permissionDenied` | Filesystem, scope or token-scope denial; never interpret as deletion |
+| -32013 | `permissionDenied` | Filesystem or read-scope denial; never interpret as deletion |
 | -32014 | `io` | Native I/O failure; details includes portable reason and optional native diagnostic |
 | -32015 | `draining` | Daemon rejects new work; reconnect after explicit replacement |
 | -32016 | `operationMismatch` | Same operation ID with different semantic arguments; never execute |
@@ -537,7 +536,7 @@ unknown mandatory kind or buffer overflow emits `event.resyncRequired
 a new complete snapshot can replace it atomically. `state.close {subscriptionId}`
 returns `{closed: boolean}` and releases buffers. A connection must finish
 initial `project`/`root`/`session`/`attention` sync before shared mutations and
-terminal input; a viewer may omit `repository` and `profile` until it shows them.
+terminal input; a light client may omit `repository` and `profile` until it shows them.
 Read-only file discovery may run earlier.
 
 Page fields for `credential.list`, `file.list`, `git.status`, `git.log`,
@@ -549,7 +548,8 @@ Same 60-second/200-item/byte rules apply.
 ## Workspace services
 
 These are the ADE services: everything the desktop does today outside the
-terminal that belongs to the daemon. `V` marks methods a viewer implements;
+terminal that belongs to the daemon. The daemon implements every method. `V` marks
+methods that even a light client calls and presents;
 others are editor methods. Every mutation here records an operation unless the
 row says otherwise. Polling rates, walk budgets and concurrency are daemon
 settings reported through `daemon.settings`, not client behavior.
@@ -621,7 +621,10 @@ client remembers is gone; a client offers `terminal.resume` instead.
 
 The status machine the daemon already runs (in-band OSC 7501 reports, shell
 command boundaries, bell, watch rules, `monitor` exit mapping, typing clears)
-produces the `attention` row. Focus is reported, not inferred.
+produces the `attention` row. Standard desktop notifications are reports too:
+OSC 9 (iTerm2, Windows Terminal), OSC 777 `notify` (foot, Ghostty, rxvt) and
+OSC 99 (kitty) set `needsInput` with source `report` and their text as the
+message. OSC 9;4 is a progress report and sets `working`. Focus is reported, not inferred.
 
 | Method | Params | Result / effect |
 | --- | --- | --- |
@@ -773,7 +776,7 @@ and a complete checkpoint; reconnect alone cannot.
 
 The daemon parses PTY output and owns canonical terminal state. `screen-v1`
 transmits presentation state rather than replaying arbitrary escape bytes into
-a client-specific parser, which is what lets a viewer client be small. Clients
+a client-specific parser, which is what lets a light client be small. Clients
 encode deliberate keys/paste using the modes in that state. Unsupported
 protocols are reported; the wire has no Rust terminal engine snapshot. The
 [xterm control reference](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
@@ -1103,7 +1106,7 @@ on a message counts decompressed bytes.
 | `gitConcurrency`, `gitStatusEntries`, `gitSlowMs` | 8, 10000, 2000 | Concurrent Git subprocesses / entries per status before `truncated` / threshold for `slow` |
 | `discoveryDepth`, `discoveryDirectories`, `discoveryMs` | 6, 20000, 2000 | Repository walk bounds per root; `stoppedIn` reports where the budget ended |
 | `searchResults`, `searchNamesIndexEntries` | 10000, 1000000 | `search.text` hits before `partial` / name index size before roots are reported unindexed |
-| `credentials`, `sharedRows` | 4096, 100000 | Includes revocation lineage / durable metadata and attention; reject new records until explicit safe cleanup |
+| `credentials`, `sharedRows` | 4096, 100000 | Includes revoked-token tombstones / durable metadata and attention; reject new records until explicit safe cleanup |
 
 Adapters additionally enforce finite process/thread/fd/disk budgets; OS exhaustion
 returns a portable limit/io result. No worker/thread-per-request growth outside
@@ -1142,7 +1145,7 @@ exchanges are explicitly described; examples do not introduce optional fields.
 Client over verified WSS sends (example secret is a placeholder, not usable):
 
 ```json
-{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],"optionalCapabilities":["file.snapshot-v1"],"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.2","kind":"cli","profile":"viewer"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
+{"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],"optionalCapabilities":["file.snapshot-v1"],"workspaceId":"w1","client":{"installationId":"installA","instanceId":"runA","name":"scry","version":"0.2","kind":"cli","profile":"light"},"auth":{"kind":"token","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
 ```
 
 Daemon returns the initialize schema, all effective limit keys and selected

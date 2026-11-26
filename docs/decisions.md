@@ -43,7 +43,7 @@ Every route uses WebSocket/JSON-RPC 2.0 application semantics, including local,
 SSH, Tailscale/private WSS and Docker/Podman. Loopback WSS is the default.
 `scryned token new` on the daemon host mints the first labeled token; there is no
 separate bootstrap secret or loopback exception. Authenticated clients issue
-labeled, individually revocable tokens, optionally viewer-scoped. Loopback reachability or private-network membership grants no authority.
+labeled, independent, individually revocable tokens with the user's full authority. Loopback reachability or private-network membership grants no authority.
 Browser origins, TLS trust and daemon authentication are separate checks.
 Phone access needs neither public hosting nor a desktop helper.
 

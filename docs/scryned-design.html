@@ -1,0 +1,2645 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scryned 0.2 design</title>
+<meta name="description" content="Human design document for the scryned 0.2 application protocol, with an interactive scry mockup that exercises it.">
+<style>
+:root {
+  --bg: #fbfbf9; --panel: #ffffff; --panel2: #f3f3ef; --ink: #1d1f22; --ink2: #50555c; --ink3: #80868e;
+  --line: #dcdcd5; --accent: #2457c5; --accent-bg: #e8eefb; --ok: #1f7a46; --ok-bg: #e5f4ea;
+  --warn: #9a5b00; --warn-bg: #fbf1df; --bad: #b42318; --bad-bg: #fbe9e7; --vio: #6a3fb5; --vio-bg: #f0eafb;
+  --term-bg: #15171a; --term-ink: #e4e6e8; --term-dim: #8b929a; --term-ok: #7ad49b; --term-err: #ff8b80;
+  --term-warn: #ffcb6b; --term-acc: #8ab4ff; --a: #2f7de1; --b: #c2410c; --d: #6a3fb5;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121315; --panel: #1a1c1f; --panel2: #202327; --ink: #e6e7e9; --ink2: #b3b8bf; --ink3: #858b93;
+    --line: #30343a; --accent: #8ab4ff; --accent-bg: #1d2a42; --ok: #7ad49b; --ok-bg: #16301f;
+    --warn: #ffcb6b; --warn-bg: #352812; --bad: #ff8b80; --bad-bg: #3a1916; --vio: #c3a6ff; --vio-bg: #2a2140;
+    --term-bg: #0c0d0f; --a: #6fa8ff; --b: #ff9a62; --d: #c3a6ff; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121315; --panel: #1a1c1f; --panel2: #202327; --ink: #e6e7e9; --ink2: #b3b8bf; --ink3: #858b93;
+  --line: #30343a; --accent: #8ab4ff; --accent-bg: #1d2a42; --ok: #7ad49b; --ok-bg: #16301f;
+  --warn: #ffcb6b; --warn-bg: #352812; --bad: #ff8b80; --bad-bg: #3a1916; --vio: #c3a6ff; --vio-bg: #2a2140;
+  --term-bg: #0c0d0f; --a: #6fa8ff; --b: #ff9a62; --d: #c3a6ff; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, kbd, pre, .mono { font-family: var(--mono); font-size: 0.88em; }
+code { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.45; }
+pre code { background: none; border: 0; padding: 0; white-space: pre; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 0.5em; }
+h1 { font-size: 2rem; margin-top: 0.2em; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; padding-top: 0.6em; border-top: 1px solid var(--line); }
+h3 { font-size: 1.12rem; }
+h4 { font-size: 1rem; color: var(--ink2); }
+p, ul, ol { margin: 0.5em 0 0.9em; }
+li { margin: 0.2em 0; }
+table { border-collapse: collapse; width: 100%; margin: 0.6em 0 1.2em; font-size: 0.92rem; }
+th, td { border-bottom: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel2); font-weight: 600; }
+.tablewrap { overflow-x: auto; }
+.layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 32px; max-width: 1320px; margin: 0 auto; padding: 0 24px; }
+nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 24px 0; font-size: 0.88rem; }
+nav.toc .brand { font-weight: 700; font-size: 1rem; margin-bottom: 10px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+nav.toc li { margin: 0; }
+nav.toc a { display: block; padding: 4px 8px; border-radius: 6px; color: var(--ink2); }
+nav.toc a:hover, nav.toc a.on { background: var(--accent-bg); color: var(--accent); text-decoration: none; }
+nav.toc .play-link { margin-top: 12px; background: var(--ink); color: var(--bg); font-weight: 600; text-align: center; }
+nav.toc .play-link:hover { background: var(--accent); color: #fff; }
+main { padding: 24px 0 80px; min-width: 0; }
+.doc { max-width: 900px; }
+.wide { max-width: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 16px; }
+.chip { font-size: 0.78rem; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--ink2); }
+.chip.k { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
+.chip.w { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.lead { font-size: 1.12rem; color: var(--ink2); }
+.box { border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); border-radius: 8px; padding: 10px 14px; margin: 1em 0; }
+.box > :first-child { margin-top: 0; } .box > :last-child { margin-bottom: 0; }
+.box .t { font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); display: block; margin-bottom: 4px; }
+.box.rule { border-left-color: var(--vio); } .box.rule .t { color: var(--vio); }
+.box.why { border-left-color: var(--ok); } .box.why .t { color: var(--ok); }
+.box.warn { border-left-color: var(--warn); } .box.warn .t { color: var(--warn); }
+.box.no { border-left-color: var(--bad); } .box.no .t { color: var(--bad); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 1em 0; }
+.card { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 12px 14px; }
+.card h4 { margin: 0 0 6px; color: var(--ink); }
+.card p, .card ul { margin: 0.3em 0; font-size: 0.93rem; }
+.card ul { padding-left: 18px; }
+ol.steps { counter-reset: st; list-style: none; padding-left: 0; }
+ol.steps > li { counter-increment: st; position: relative; padding-left: 36px; margin: 6px 0; }
+ol.steps > li::before { content: counter(st); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-weight: 700; font-size: 0.8rem; display: grid; place-items: center; }
+ol.rules { padding-left: 22px; } ol.rules li { margin: 6px 0; }
+figure { margin: 1.2em 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 12px; overflow-x: auto; }
+figure svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+figcaption { font-size: 0.85rem; color: var(--ink3); margin-top: 8px; text-align: center; }
+svg .n rect { fill: var(--panel2); stroke: var(--line); stroke-width: 1.2; }
+svg .n.acc rect { fill: var(--accent-bg); stroke: var(--accent); }
+svg .n.ok rect { fill: var(--ok-bg); stroke: var(--ok); }
+svg .n.bad rect { fill: var(--bad-bg); stroke: var(--bad); }
+svg .n.warn rect { fill: var(--warn-bg); stroke: var(--warn); }
+svg .n.vio rect { fill: var(--vio-bg); stroke: var(--vio); }
+svg .n.ghost rect { fill: none; stroke: var(--line); stroke-dasharray: 5 4; }
+svg text { fill: var(--ink); font: 12.5px var(--sans); }
+svg text.s { fill: var(--ink2); font-size: 11.5px; }
+svg text.lbl { fill: var(--ink2); font-size: 11.5px; }
+svg .e { stroke: var(--ink3); stroke-width: 1.4; fill: none; }
+svg .e.dash { stroke-dasharray: 5 4; }
+svg .e.acc { stroke: var(--accent); } svg .e.bad { stroke: var(--bad); } svg .e.ok { stroke: var(--ok); }
+svg .lblbg { fill: var(--panel); }
+svg .ah { fill: var(--ink3); } svg .ah.acc { fill: var(--accent); } svg .ah.bad { fill: var(--bad); } svg .ah.ok { fill: var(--ok); }
+svg .life { stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 4 4; }
+svg .note rect { fill: var(--warn-bg); stroke: none; }
+svg .note text { fill: var(--warn); font-size: 11.5px; }
+.widget { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 14px; margin: 1em 0; }
+.widget .wt { font-weight: 700; margin-bottom: 6px; }
+.widget label { font-size: 0.88rem; color: var(--ink2); margin-right: 10px; display: inline-flex; gap: 6px; align-items: center; }
+.widget input[type=text], .widget input[type=number], .widget select, .widget textarea { font: 0.9rem var(--mono); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; }
+.widget textarea { width: 100%; min-height: 54px; resize: vertical; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
+.out { font: 0.88rem/1.5 var(--mono); background: var(--panel2); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; word-break: break-all; }
+.verdict { padding: 8px 12px; border-radius: 6px; font-size: 0.95rem; }
+.verdict.ok { background: var(--ok-bg); color: var(--ok); } .verdict.warn { background: var(--warn-bg); color: var(--warn); } .verdict.bad { background: var(--bad-bg); color: var(--bad); }
+.fieldbar { display: flex; flex-wrap: wrap; font: 0.78rem var(--mono); margin: 8px 0; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+.fieldbar div { padding: 6px 8px; border-right: 1px solid var(--line); background: var(--panel2); }
+.fieldbar div:last-child { border-right: 0; flex: 1; background: var(--accent-bg); }
+.fieldbar b { display: block; font-family: var(--sans); font-size: 0.72rem; color: var(--ink3); font-weight: 600; }
+button { font: 600 0.85rem var(--sans); border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 5px 11px; cursor: pointer; }
+button:hover { border-color: var(--accent); color: var(--accent); }
+button.pri { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.pri:hover { filter: brightness(1.08); color: #fff; }
+button.sm { padding: 3px 8px; font-size: 0.78rem; }
+button:disabled { opacity: 0.45; cursor: default; }
+.themebtn { position: fixed; top: 10px; right: 12px; z-index: 5; }
+.tag { display: inline-block; font: 600 0.72rem var(--sans); padding: 1px 6px; border-radius: 4px; background: var(--panel2); color: var(--ink2); border: 1px solid var(--line); vertical-align: 1px; }
+.tag.v { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.tag.m { background: var(--vio-bg); color: var(--vio); border-color: transparent; }
+.tag.j { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.small { font-size: 0.86rem; color: var(--ink2); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 0.92rem; }
+.kv dt { font-family: var(--mono); font-size: 0.85rem; color: var(--accent); }
+.kv dd { margin: 0; }
+
+/* Playground */
+#play { scroll-margin-top: 8px; }
+.pg { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 14px; }
+.pg-top { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 14px; }
+.scen { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--bg); max-height: 760px; overflow-y: auto; }
+.scen select { width: 100%; font: 0.9rem var(--sans); padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.scen .desc { font-size: 0.88rem; color: var(--ink2); margin: 8px 0; }
+.scen ol { padding-left: 0; list-style: none; margin: 8px 0; counter-reset: ss; }
+.scen li { counter-increment: ss; font-size: 0.84rem; padding: 6px 8px 6px 30px; border-radius: 6px; position: relative; margin: 3px 0; border: 1px solid transparent; }
+.scen li::before { content: counter(ss); position: absolute; left: 6px; top: 6px; width: 18px; height: 18px; font-size: 0.7rem; border-radius: 50%; background: var(--panel2); color: var(--ink2); display: grid; place-items: center; font-weight: 700; }
+.scen li.done { color: var(--ink3); } .scen li.done::before { content: "✓"; background: var(--ok-bg); color: var(--ok); }
+.scen li.next { border-color: var(--accent); background: var(--accent-bg); }
+.scen li code { white-space: normal; word-break: break-all; }
+.scen li .why { display: block; color: var(--ink2); margin-top: 3px; }
+.scen .who { font: 700 0.7rem var(--sans); padding: 0 5px; border-radius: 3px; color: #fff; margin-right: 4px; }
+.who.A { background: var(--a); } .who.B { background: var(--b); } .who.W { background: var(--d); }
+.panes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pane { display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--term-bg); color: var(--term-ink); min-width: 0; border: 1px solid #000; }
+.pane-h { display: flex; white-space: nowrap; justify-content: space-between; align-items: center; padding: 6px 10px; font: 600 0.78rem var(--sans); background: #23262b; color: #d5d8dc; gap: 8px; }
+.pane-h .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.pane-h .st { font-weight: 500; color: #9aa1a9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term { height: 360px; overflow-y: auto; padding: 8px 10px; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.term .c { color: var(--term-acc); } .term .o { color: var(--term-ink); } .term .d { color: var(--term-dim); }
+.term .ok { color: var(--term-ok); } .term .er { color: var(--term-err); } .term .wa { color: var(--term-warn); }
+.term .scr { border: 1px solid #3a3f46; border-radius: 4px; padding: 4px 8px; margin: 4px 0; background: #000; color: #e8e8e8; }
+.term-in { display: flex; align-items: center; border-top: 1px solid #2d3136; padding: 6px 10px; font: 12.5px var(--mono); gap: 6px; }
+.term-in .pr { color: var(--term-ok); white-space: nowrap; }
+.term-in input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--term-ink); font: inherit; caret-color: var(--term-ok); }
+.world { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; align-items: center; }
+.world .lbl { font: 700 0.75rem var(--sans); color: var(--ink3); text-transform: uppercase; letter-spacing: 0.05em; margin-right: 4px; }
+.world button.armed { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.clock { font: 0.82rem var(--mono); color: var(--ink2); margin-left: auto; }
+.wire { border: 1px solid var(--line); border-radius: 10px; margin-top: 10px; background: var(--bg); }
+.wire-h { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 0.85rem; }
+.wire-h b { margin-right: auto; }
+.wire-list { height: 340px; overflow-y: auto; font: 12px/1.4 var(--mono); }
+.we { border-bottom: 1px solid var(--line); }
+.we > summary, .we > .hd { list-style: none; display: grid; grid-template-columns: 64px 64px 1fr auto; gap: 8px; padding: 4px 10px; cursor: pointer; align-items: baseline; }
+.we > summary::-webkit-details-marker { display: none; }
+.we .tm { color: var(--ink3); }
+.we .dir { font-weight: 700; }
+.we .dir.A { color: var(--a); } .we .dir.B { color: var(--b); } .we .dir.L { color: var(--ink3); }
+.we .sm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.we .sm .k { display: inline-block; min-width: 46px; font-size: 0.7rem; font-weight: 700; padding: 0 4px; border-radius: 3px; margin-right: 6px; text-align: center; font-family: var(--sans); }
+.k.req { background: var(--accent-bg); color: var(--accent); } .k.res { background: var(--ok-bg); color: var(--ok); }
+.k.err { background: var(--bad-bg); color: var(--bad); } .k.evt { background: var(--vio-bg); color: var(--vio); }
+.k.bin { background: var(--warn-bg); color: var(--warn); } .k.note { background: var(--panel2); color: var(--ink3); }
+.we .ref { font-family: var(--sans); font-size: 0.75rem; }
+.we pre { margin: 0 10px 8px 138px; font-size: 11.5px; max-height: 320px; overflow: auto; }
+.we.grp > summary { background: var(--panel2); }
+.we.grp .we pre { margin-left: 150px; }
+.we.grp .we > summary, .we.grp .we > .hd { padding-left: 22px; }
+.hidden { display: none !important; }
+.cheat { font-size: 0.84rem; }
+.cheat td:first-child { font-family: var(--mono); font-size: 0.8rem; white-space: nowrap; }
+
+@media (max-width: 1100px) { .pg-top { grid-template-columns: 1fr; } .scen { max-height: 340px; } }
+@media (max-width: 980px) {
+  .layout { grid-template-columns: 1fr; padding: 0 16px; }
+  nav.toc { position: static; max-height: none; padding-bottom: 0; }
+  nav.toc ol { display: flex; flex-wrap: wrap; gap: 2px; }
+  .panes { grid-template-columns: 1fr; }
+  .we > summary, .we > .hd { grid-template-columns: 52px 46px 1fr; }
+  .we .ref { display: none; }
+  .we pre { margin-left: 10px; }
+  .we.grp .we pre { margin-left: 10px; }
+}
+</style>
+</head>
+<body>
+<button class="themebtn sm" id="themeBtn" title="Switch light or dark">◐ Theme</button>
+<div class="layout">
+<nav class="toc" id="toc">
+  <div class="brand">scryned 0.2</div>
+  <ol>
+    <li><a href="#summary">1. Summary</a></li>
+    <li><a href="#words">2. Words</a></li>
+    <li><a href="#topology">3. Topology</a></li>
+    <li><a href="#authority">4. Who owns what</a></li>
+    <li><a href="#connect">5. Connections</a></li>
+    <li><a href="#credentials">6. Credentials</a></li>
+    <li><a href="#wire">7. Wire format</a></li>
+    <li><a href="#operations">8. Operations</a></li>
+    <li><a href="#sync">9. Shared state</a></li>
+    <li><a href="#services">10. Workspace services</a></li>
+    <li><a href="#terminals">11. Terminals</a></li>
+    <li><a href="#files">12. Files and saves</a></li>
+    <li><a href="#editing">13. Client editing</a></li>
+    <li><a href="#previews">14. Previews</a></li>
+    <li><a href="#lifecycle">15. Lifecycle</a></li>
+    <li><a href="#limits">16. Limits</a></li>
+    <li><a href="#acceptance">17. Acceptance</a></li>
+    <li><a href="#play" class="play-link">▶ scry playground</a></li>
+  </ol>
+</nav>
+<main>
+<div class="doc">
+<h1>scryned 0.2 design</h1>
+<div class="chips">
+  <span class="chip k">Protocol 0.2</span>
+  <span class="chip w">Design only: no runtime implements 0.2 yet</span>
+  <span class="chip">Spec 012-scryned-design</span>
+  <span class="chip">2026-11-24</span>
+</div>
+<p class="lead">scryned is a persistent, per-user, headless ADE. It keeps your projects, terminals and agents alive on a host or in a container. Thin clients connect to it, show its state and send input. <code>scry</code> is the first client. It tests every daemon service before the desktop UI moves to the new protocol.</p>
+
+<div class="box">
+  <span class="t">How to read this page</span>
+  <p>This page explains the design for people. Three Markdown files hold the normative contract. If this page and a reference disagree, the reference is correct.</p>
+  <ul>
+    <li><a href="scryned-protocol.md">scryned-protocol.md</a>: methods, fields, errors, limits and wire examples.</li>
+    <li><a href="daemon-architecture.md">daemon-architecture.md</a>: ownership, routes, security and lifecycle.</li>
+    <li><a href="client-editing.md">client-editing.md</a>: editor, recovery and preview rules that clients implement.</li>
+    <li><a href="../specs/012-scryned-design-spec.md">012 spec</a> and <a href="../specs/012-scryned-design-final-review.md">final review</a>: requirements, decisions and the acceptance matrix.</li>
+  </ul>
+  <p>The <a href="#play">scry playground</a> at the end is a mockup. Its command names are illustrative. Its wire messages follow the protocol reference.</p>
+</div>
+
+<!-- 1 -->
+<h2 id="summary">1. The design on one page</h2>
+<div class="grid2">
+  <div class="card"><h4>The daemon owns the work</h4>
+    <ul><li>Projects, roots and sessions</li><li>Terminal and agent processes</li><li>Launch profiles and launch environment</li><li>Status and attention</li><li>Git reads, search, file I/O and watches</li></ul></div>
+  <div class="card"><h4>The client owns the view</h4>
+    <ul><li>Rendering, input and layout</li><li>Editor buffers and undo</li><li>Drafts and local recovery</li><li>Preview caches</li><li>Merge and conflict presentation</li></ul></div>
+  <div class="card"><h4>One protocol for every route</h4>
+    <ul><li>WSS with subprotocol <code>scryne.rpc</code></li><li>JSON-RPC 2.0 for control messages</li><li>Binary frames for bulk bytes</li><li>Local, SSH, container, Tailscale, browser and phone use the same messages</li></ul></div>
+  <div class="card"><h4>One way to authenticate</h4>
+    <ul><li>Bearer tokens, 256 random bits</li><li><code>scryned token new</code> mints the first token</li><li>Clients issue more tokens over the connection</li><li>Each token is revocable</li></ul></div>
+</div>
+
+<h3>Ten promises</h3>
+<p>The design keeps these promises. Each one maps to a section and to acceptance scenarios.</p>
+<ol class="rules">
+  <li><b>Closing a UI does not end work.</b> Sessions continue when a client closes, crashes or loses its network. <a href="#lifecycle">§15</a></li>
+  <li><b>A daemon with no clients keeps running.</b> It stops only when you stop it. <a href="#lifecycle">§15</a></li>
+  <li><b>Reconnecting never takes control.</b> Only a new keystroke or an explicit Take control does. <a href="#terminals">§11</a></li>
+  <li><b>Uncertain input is never sent again.</b> The client shows the uncertainty instead. <a href="#terminals">§11</a></li>
+  <li><b>A lost reply never causes a second effect.</b> The client looks up the operation first. <a href="#operations">§8</a></li>
+  <li><b>An equal hash never proves a save.</b> Only an operation record proves it. <a href="#files">§12</a></li>
+  <li><b>A save never overwrites a change it did not see.</b> Every save carries the revision the user saw. <a href="#files">§12</a></li>
+  <li><b>A stale click never clears new attention.</b> Attention actions carry the observed revision. <a href="#services">§10</a></li>
+  <li><b>Drafts stay on the client.</b> Nothing saves a workspace file except an explicit Save. <a href="#editing">§13</a></li>
+  <li><b>Every queue has a limit.</b> A slow or hostile client cannot grow daemon memory without bound. <a href="#limits">§16</a></li>
+</ol>
+
+<!-- 2 -->
+<h2 id="words">2. Words used in this document</h2>
+<p>Each word has one meaning. The word "profile" has three different uses, so this page always qualifies it.</p>
+<div class="tablewrap"><table>
+<tr><th>Word</th><th>Meaning</th></tr>
+<tr><td>Daemon</td><td><code>scryned</code>. One per OS user per host or container.</td></tr>
+<tr><td>Workspace</td><td>The persistent environment that one daemon manages. It holds many projects. Its ID survives daemon restarts.</td></tr>
+<tr><td>Incarnation</td><td>A new random ID for each daemon process start. It scopes connection handles, cursors and streams.</td></tr>
+<tr><td>Project</td><td>A named, ordered list of roots and files, plus sessions that belong to it.</td></tr>
+<tr><td>Root</td><td>A registered native directory. It is the unit of listing, watching and repository discovery. Several projects can share it.</td></tr>
+<tr><td>Session</td><td>One terminal process that the daemon runs, with its screen and attention. A restarted process gets a new session ID.</td></tr>
+<tr><td>Launch profile</td><td>A daemon settings entry that names a shell, command, program or agent.</td></tr>
+<tr><td>Client profile</td><td><code>light</code>, <code>editor</code> or <code>preview</code>: how much of the contract a client implements.</td></tr>
+<tr><td>Connection profile</td><td>Client-side settings that bind a route, an expected workspace and endpoint trust.</td></tr>
+<tr><td>Connection</td><td>One authenticated WebSocket. It never survives transport loss.</td></tr>
+<tr><td>Attachment</td><td>One connection's view of one session: a checkpoint, an output stream and an input stream.</td></tr>
+<tr><td>Control</td><td>The right to send input and resize. One connection holds it at a time.</td></tr>
+<tr><td>Generation</td><td>A counter that increases on every control change. Control requests compare it.</td></tr>
+<tr><td>Lease</td><td>The five seconds of control that each accepted input frame gives.</td></tr>
+<tr><td>Operation</td><td>One mutation with a client-generated ID. The daemon records its outcome for at least 24 hours.</td></tr>
+<tr><td>Revision</td><td>An opaque token for one observed state of a row or file. Compare it only for equality.</td></tr>
+<tr><td>Digest</td><td>SHA-256 of exact bytes, as 64 lowercase hex characters.</td></tr>
+<tr><td>Checkpoint</td><td>A complete terminal screen at one output sequence number.</td></tr>
+<tr><td>Stream</td><td>A numbered flow of binary frames on a connection.</td></tr>
+<tr><td>Credit</td><td>Permission to send bytes on a stream, as an absolute offset.</td></tr>
+<tr><td>Scope</td><td>A set of roots that preview content can read.</td></tr>
+<tr><td>Attention</td><td>A session's status (for example "needs permission") plus an unread flag.</td></tr>
+</table></div>
+
+<!-- 3 -->
+<h2 id="topology">3. Topology</h2>
+<p>One developer uses several clients. Each client can connect to several daemons. Daemons do not talk to one another.</p>
+<p>The clients are a desktop app and <code>scry</code> on Mac, Windows or Linux, a phone app (future) and a browser app (future). A phone is a light client: it shows when an agent is done, shows some files and terminals, and sends the next prompt. A daemon runs on a desktop machine, on a cloud host, or in a container. A container needs no SSH: publish its WSS port, or use the exec bridge. SSH is for a daemon on another machine.</p>
+<figure><svg id="dg-topology" viewBox="0 0 760 300"></svg>
+<figcaption>Clients connect to independent workspaces. No line joins two daemons. Any client can reach any daemon; the lines show typical routes.</figcaption></figure>
+<ul>
+  <li>Native Linux, macOS and Windows have equal standing. WSL is another environment. It does not count as Windows.</li>
+  <li><code>/src/api</code> on a host and <code>/src/api</code> in a container are different locations. The workspace ID always travels with a path.</li>
+  <li>A combined client view does not copy files between workspaces. It does not make cross-workspace transactions.</li>
+  <li>A copied workspace that becomes an independent environment needs a new workspace ID and new credentials.</li>
+</ul>
+
+<!-- 4 -->
+<h2 id="authority">4. Who owns what</h2>
+<figure><svg id="dg-layers" viewBox="0 0 760 330"></svg>
+<figcaption>The client core holds policy and does no I/O. Adapters do the I/O. The daemon holds authoritative state.</figcaption></figure>
+<div class="tablewrap"><table>
+<tr><th>Component</th><th>Owns</th></tr>
+<tr><td>Daemon</td><td>Projects, roots, session membership, launch profiles, processes, the terminal model, status and attention, Git observation, search, listings, watches, file I/O.</td></tr>
+<tr><td>Presentation client</td><td>Rendering, input, layout, editor buffers, undo, conflict presentation, navigation, preview rendering.</td></tr>
+<tr><td>Shared client core</td><td>Connection and sync state machines, request outcomes, reattachment. For editor and preview clients: cache and recovery policy, revision checks, close transitions.</td></tr>
+<tr><td>Client platform adapter</td><td>Network, clocks, credential storage, recovery storage, render isolation.</td></tr>
+<tr><td>Connection adapter</td><td>Opens a verified route and carries bytes. It owns no session.</td></tr>
+<tr><td>Daemon platform adapter</td><td>PTYs, process containment, service lifecycle, filesystem replace and watch behavior, protected state.</td></tr>
+</table></div>
+
+<h3>Client profiles</h3>
+<p>The daemon contract is the same for every client. A client profile is a floor, not a negotiated feature.</p>
+<div class="tablewrap"><table>
+<tr><th>Client profile</th><th>Implements</th><th>Typical client</th></tr>
+<tr><td><span class="tag v">light</span></td><td>Initialize, heartbeat, state sync, terminal attach and input, Take control, attention actions, file and Git reads, operation lookup, and the light save: replace a whole text file with its observed revision. On conflict the user sees both texts side by side and chooses one. No merge, no recovery store.</td><td><code>scry</code>, phone, first browser UI, second-language test client</td></tr>
+<tr><td><span class="tag m">editor</span></td><td>Light, plus the editing state machine, recovery store, merge, deletion restore, project and session mutations, search</td><td>Desktop clients</td></tr>
+<tr><td><span class="tag j">preview</span></td><td>Editor, plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML, Mermaid</td><td>Desktop clients with rendering</td></tr>
+</table></div>
+<div class="box why"><span class="t">Why the daemon owns the terminal emulator</span>
+<p>The daemon parses PTY output and sends finished screens. A client does not need a terminal parser. A phone, a browser or a small script can be a complete light client.</p></div>
+
+<!-- 5 -->
+<h2 id="connect">5. Connections</h2>
+<h3>Routes</h3>
+<p>Every route carries the same TLS WebSocket and the same messages. A route adapter only moves bytes.</p>
+<div class="tablewrap"><table>
+<tr><th>Route</th><th>How the client finds and reaches the daemon</th><th>What the client verifies</th></tr>
+<tr><td>Local</td><td>Read the protected endpoint descriptor. Start the daemon on demand. Connect to loopback WSS.</td><td>TLS key pin from the descriptor, then the workspace ID</td></tr>
+<tr><td>SSH</td><td>Remote <code>scry</code> reads the remote descriptor. Forward TCP or bridge bytes. No PTY.</td><td>SSH host key, endpoint pin, token</td></tr>
+<tr><td>Docker / Podman</td><td>Pick an existing container and user. One <code>exec</code> at login reads the descriptor and mints a token. Traffic then uses the published WSS port, or an exec bridge if no port is published. No PTY, no SSH.</td><td>Container access, endpoint pin, token</td></tr>
+<tr><td>Private WSS / Tailscale</td><td>An explicit URL. <code>tailscale cert</code> or Serve gives a trusted certificate.</td><td>Trusted TLS or a pin, plus token. Network ACLs do not authenticate.</td></tr>
+<tr><td>Browser / phone</td><td>Direct private WSS with browser-trusted TLS. No desktop helper. No public hosting.</td><td>Allowed Origin, trusted TLS, token</td></tr>
+</table></div>
+
+<h3>The endpoint descriptor</h3>
+<p>The daemon writes <code>&lt;daemon-state&gt;/run/endpoint.json</code>. Only the daemon's OS user can read it.</p>
+<pre><code>{
+  "workspaceId": "w-7f3a9c21",
+  "incarnation": "inc-41b2e0",
+  "versions": [{"major": 0, "minor": 2}],
+  "url": "wss://127.0.0.1:7457/rpc",
+  "spkiSha256": "9c1e…(64 hex)…"
+}</code></pre>
+<div class="tablewrap"><table>
+<tr><th>Platform</th><th>Daemon settings</th><th>Daemon state</th></tr>
+<tr><td>Linux</td><td><code>~/.config/scryned/settings.jsonc</code></td><td><code>~/.local/state/scryned</code></td></tr>
+<tr><td>macOS</td><td><code>~/.config/scryned/settings.jsonc</code></td><td><code>~/Library/Application Support/scryned</code></td></tr>
+<tr><td>Windows</td><td><code>%APPDATA%\scryned\settings.jsonc</code></td><td><code>%LOCALAPPDATA%\scryned</code></td></tr>
+</table></div>
+<p class="small"><code>SCRYNED_CONFIG</code>, <code>SCRYNED_STATE_DIR</code> and <code>SCRYNED_RUNTIME_DIR</code> override these. Overrides must be absolute. Unix uses mode 0700 directories and 0600 files. Windows uses a protected DACL for the user's SID. Unsafe storage fails closed.</p>
+<div class="box rule"><span class="t">Rule</span>
+<p>Loopback reachability grants no authority. A claimed user name grants no authority. A workspace ID grants no authority. Only a valid token does.</p></div>
+
+<h3>Connection states</h3>
+<figure><svg id="dg-conn" viewBox="0 0 760 250"></svg>
+<figcaption>Every state can go to Disconnected. Reconnect always starts a new connection.</figcaption></figure>
+<div class="tablewrap"><table>
+<tr><th>State</th><th>Rule</th></tr>
+<tr><td>Connecting</td><td>Route, TLS and upgrade finish within 10 s.</td></tr>
+<tr><td>Unauthenticated</td><td>Send one <code>connection.initialize</code> within 5 s. Send nothing else. No batches.</td></tr>
+<tr><td>Initialized</td><td>The response comes before any event. Sync the required rows.</td></tr>
+<tr><td>Ready</td><td>Normal work. Terminal input also needs a complete attachment.</td></tr>
+<tr><td>Stale</td><td>A history gap, wake or loss stops dependent mutations and input until the client reconciles.</td></tr>
+<tr><td>Draining</td><td>The daemon refuses new processes, jobs, saves and tokens. Reads, attach and input continue.</td></tr>
+<tr><td>Disconnected</td><td>Keep drafts and unknown outcomes. Drop connection handles. Do not take control back.</td></tr>
+</table></div>
+
+<h3>Initialize</h3>
+<pre><code>→ {"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{
+    "versions":[{"major":0,"minor":2}],
+    "requiredCapabilities":[], "optionalCapabilities":["file.snapshot-v1"],
+    "workspaceId":"w-7f3a9c21",
+    "client":{"installationId":"inst-laptop","instanceId":"run-0193","name":"scry",
+              "version":"0.2","kind":"cli","profile":"light"},
+    "auth":{"kind":"token","secret":"«43-character base64url secret»"}}}
+← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":2},"capabilities":[…],
+    "workspaceId":"w-7f3a9c21","incarnation":"inc-41b2e0","connectionId":"conn-A1",
+    "credentialId":"cr-2","daemonVersion":"0.2.0","platform":"linux",
+    "state":"running","limits":{…every limit key…}}}</code></pre>
+<ul>
+  <li>At major version 0, only identical minors are compatible. No overlap returns <code>incompatible</code>.</li>
+  <li>A required capability that the daemon lacks refuses initialization. Optional capabilities use the intersection.</li>
+  <li>A failed authentication reveals nothing about the workspace.</li>
+</ul>
+
+<h3>Heartbeat and reconnect</h3>
+<div class="grid2">
+  <div class="card"><h4>Heartbeat</h4><ul>
+    <li>The client sends <code>connection.ping</code> at most 10 s after its last ping.</li>
+    <li>No reply within 10 s: the client closes and reconciles.</li>
+    <li>No valid ping for 30 s: the daemon closes.</li>
+    <li>Ordinary traffic does not replace pings. Browsers use the same rule.</li></ul></div>
+  <div class="card"><h4>Reconnect</h4><ul>
+    <li>Wait 1, 2, 4, 8, 16, then 30 s at most, with jitter.</li>
+    <li>Reset the delay after 30 s of healthy connection.</li>
+    <li>Trust, auth and version failures need a person. Do not retry them.</li>
+    <li>After wake, close old sockets and resync, even if the OS says they are open.</li></ul></div>
+</div>
+
+<!-- 6 -->
+<h2 id="credentials">6. Credentials</h2>
+<p>Every token has the daemon user's full authority. There are no scopes or roles. Tokens are independent: revoking one never revokes another. Use one token per device, so you can revoke a lost phone and keep the laptop working.</p>
+
+<h3>The first token</h3>
+<p>The daemon binary mints the first token. There is no other bootstrap path.</p>
+<ol class="steps">
+  <li>On the daemon host, run <code>scryned token new --label laptop</code>. It prints a credential ID and the secret once.</li>
+  <li>Copy the secret. Run <code>scry login &lt;profile&gt;</code> on the client. Paste the secret. <code>scry</code> stores it in the OS credential store.</li>
+  <li>From now on, issue more tokens over the connection with <code>credential.issue</code>.</li>
+  <li>If you lose every token, run <code>scryned token revoke --all</code> on the host, then start again at step 1.</li>
+</ol>
+<p class="small">The command does not need a running daemon. A running daemon reloads the store within 5 s, and before it refuses an unknown token. A new token works at once.</p>
+
+<h3>Issue, list, revoke</h3>
+<div class="tablewrap"><table>
+<tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>credential.issue</code></td><td>Records the token durably, then returns the secret once. Later lookups show <code>secretUnavailable: true</code>.</td></tr>
+<tr><td><code>credential.list</code></td><td>Rows with ID, label, creation time, revoked flag and source. Never a secret.</td></tr>
+<tr><td><code>credential.revoke</code></td><td>Revokes durably. Closes that token's connections. Releases their terminal control. Never revokes another token.</td></tr>
+</table></div>
+<div class="box warn"><span class="t">If an issue reply is lost</span>
+<ol class="steps">
+  <li>Look up the operation ID with <code>operation.get</code>.</li>
+  <li>If it succeeded, revoke that credential. Its secret is gone.</li>
+  <li>Issue a new token explicitly. A replay never returns a secret.</li>
+</ol></div>
+<p>Tokens do not expire. Revocation does not undo accepted effects. It does not delete drafts. Secrets never appear in URLs, arguments, logs, descriptors or preview content.</p>
+
+<!-- 7 -->
+<h2 id="wire">7. Wire format</h2>
+<figure><svg id="dg-wire" viewBox="0 0 760 230"></svg>
+<figcaption>One WebSocket connection carries JSON-RPC text messages and binary stream frames.</figcaption></figure>
+<div class="tablewrap"><table>
+<tr><th>Layer</th><th>Standard part</th><th>Scryne part</th></tr>
+<tr><td>Transport</td><td>RFC 6455 WebSocket. Optional permessage-deflate.</td><td>WSS endpoint, <code>scryne.rpc</code> subprotocol, size limits, heartbeat, stream multiplexing</td></tr>
+<tr><td>Control</td><td>JSON-RPC 2.0 envelopes, ID correlation, batches</td><td>Object params, string IDs, method namespaces, operation IDs, batch limit 16</td></tr>
+<tr><td>Encoding</td><td>RFC 8259 JSON</td><td>Duplicate keys rejected. 64-bit numbers as decimal strings (<code>U64</code>).</td></tr>
+<tr><td>Content</td><td>SHA-256</td><td>Exact-byte hashing and revision binding</td></tr>
+</table></div>
+
+<h3>JSON-RPC rules</h3>
+<ol class="rules">
+  <li>One text message holds one request or one batch of 1 to 16 requests.</li>
+  <li>Request IDs are strings. Never reuse one on a connection. A reused ID closes the connection with 1008.</li>
+  <li>Params are always an object. Unknown request fields fail with <code>-32602</code>.</li>
+  <li>Clients ignore unknown response fields. An unknown required enum value forces a resync.</li>
+  <li>The daemon never sends requests. It sends notifications named <code>event.*</code>.</li>
+  <li>A batch has no order and no atomicity. Do not batch dependent actions.</li>
+  <li>Client notifications have no effect and get no reply.</li>
+  <li>File, checkpoint and terminal bytes never travel as base64 in JSON.</li>
+</ol>
+
+<h3>Errors</h3>
+<p>Every application error has <code>data.kind</code> and <code>data.retry</code>. Clients decide policy from these fields, never from <code>message</code>.</p>
+<div class="tablewrap"><table>
+<tr><th>Code</th><th>kind</th><th>What the client does</th></tr>
+<tr><td>-32001</td><td>unauthenticated</td><td>Repair the credential, then reconnect.</td></tr>
+<tr><td>-32002</td><td>incompatible</td><td>Show the versions. Do not retry.</td></tr>
+<tr><td>-32003</td><td>invalidState</td><td>Reconcile the lifecycle state.</td></tr>
+<tr><td>-32004</td><td>notFound</td><td>The resource is absent. Only a confirmed absent location means a file was deleted.</td></tr>
+<tr><td>-32005</td><td>conflict</td><td>A revision or control check failed. <code>details</code> gives the current value.</td></tr>
+<tr><td>-32006</td><td>limit</td><td>A budget is full. <code>retryAfterMs</code> may follow.</td></tr>
+<tr><td>-32007</td><td>deadline</td><td>Look up the operation. Do not assume rollback.</td></tr>
+<tr><td>-32008</td><td>cancelled</td><td>The operation's disposition still applies.</td></tr>
+<tr><td>-32009</td><td>unknownOutcome</td><td>Reconcile. Never replay the mutation blindly.</td></tr>
+<tr><td>-32010</td><td>unstable</td><td>The file changed while the daemon read it. One fresh retry is allowed.</td></tr>
+<tr><td>-32011</td><td>historyLost</td><td>Take a new snapshot or checkpoint.</td></tr>
+<tr><td>-32012</td><td>unsupported</td><td>Use an explicit fallback.</td></tr>
+<tr><td>-32013</td><td>permissionDenied</td><td>Filesystem, scope or token scope denial. It never means deleted.</td></tr>
+<tr><td>-32014</td><td>io</td><td>Native I/O failure with a portable reason.</td></tr>
+<tr><td>-32015</td><td>draining</td><td>The daemon takes no new work.</td></tr>
+<tr><td>-32016</td><td>operationMismatch</td><td>Same operation ID, different arguments. Nothing runs.</td></tr>
+</table></div>
+<p class="small"><code>retry</code> is <code>never</code>, <code>queryOperation</code>, <code>resync</code> or <code>backoff</code>. <code>backoff</code> allows a new read only. It never allows a mutation replay.</p>
+
+<h3>Binary frames</h3>
+<p>One WebSocket binary message is one Scryne frame. The header is 16 bytes. The payload is 0 to 65,536 bytes.</p>
+<div class="fieldbar">
+  <div><b>0</b>version (1)</div><div><b>1</b>flags (0 data, 1 final)</div><div><b>2–3</b>reserved 0</div><div><b>4–7</b>stream, u32 BE</div><div><b>8–15</b>byte offset, u64 BE</div><div><b>16…</b>payload</div>
+</div>
+<div class="widget" id="frameWidget">
+  <div class="wt">Try it: build or decode a frame</div>
+  <div class="row">
+    <label>stream <input type="number" id="fwStream" value="9" min="1" style="width:80px"></label>
+    <label>offset <input type="number" id="fwOffset" value="0" min="0" style="width:110px"></label>
+    <label><input type="checkbox" id="fwFinal"> final</label>
+    <label>payload text <input type="text" id="fwText" value="ls -la\r" style="width:170px"></label>
+  </div>
+  <div class="row"><label style="width:100%">frame hex (edit to decode)</label></div>
+  <textarea id="fwHex" spellcheck="false"></textarea>
+  <div class="out" id="fwOut"></div>
+</div>
+
+<h3>Credit and scheduling</h3>
+<ul>
+  <li>The receiver grants credit with an absolute offset: <code>stream.credit {stream, through}</code>. The sender never sends past it.</li>
+  <li>For uploads and terminal input, the daemon grants credit with <code>event.streamCredit</code>.</li>
+  <li>A finite download ends with the final flag. The client checks length and SHA-256, then sends <code>stream.finish</code>.</li>
+  <li>Control replies, credits, heartbeats and input go first. After at most four bulk frames, the daemon serves waiting control traffic.</li>
+  <li>No credit progress for 30 s cancels a bulk stream. A control queue blocked for 10 s closes the client.</li>
+  <li>A slow terminal viewer gets <code>historyLost</code> and a fresh checkpoint. It never slows the terminal.</li>
+</ul>
+
+<!-- 8 -->
+<h2 id="operations">8. Operations</h2>
+<p>Every mutation carries an <code>operationId</code> that the client generates (128 random bits or more) and a <code>deadlineMs</code>. The daemon records the operation before any side effect. The record answers one question after a lost reply: did it happen?</p>
+<figure><svg id="dg-op" viewBox="0 0 760 220"></svg>
+<figcaption>A terminal state never changes. "Accepted" and "running" are not completion.</figcaption></figure>
+<div class="tablewrap"><table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>state</code></td><td><code>accepted</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>, <code>cancelled</code>, <code>unknown</code></td></tr>
+<tr><td><code>disposition</code></td><td>What the world can see: <code>none</code>, <code>committed</code>, <code>partial</code>, <code>unknown</code></td></tr>
+<tr><td><code>retainUntil</code></td><td>At least 24 hours after the terminal state</td></tr>
+<tr><td><code>value</code> / <code>error</code></td><td>The method result, or the error with optional evidence</td></tr>
+<tr><td><code>progress</code>, <code>output</code></td><td>Jobs only: progress counts and a streamed text output</td></tr>
+</table></div>
+<div class="box warn"><span class="t">Procedure: a reply did not arrive</span>
+<ol class="steps">
+  <li>Reconnect and sync.</li>
+  <li>Call <code>operation.get</code> with the same operation ID.</li>
+  <li>If the record shows a terminal state, use it. Do not send the mutation again.</li>
+  <li>If the record is <code>null</code>, the outcome is unknown. Null does not mean "did not run".</li>
+  <li>For an unknown outcome, inspect the actual state. Ask the user for a new explicit action. That action gets a new operation ID.</li>
+</ol></div>
+<ul>
+  <li>The same ID with the same arguments returns the same record. The same ID with different arguments fails <code>operationMismatch</code>.</li>
+  <li>An OS effect without a durable completion record becomes <code>unknown</code>, also after a daemon restart. It is never labeled "failed".</li>
+  <li><code>operation.cancel</code> asks for a cooperative stop. It never rolls back. A file save past publication completes.</li>
+  <li><code>operation.ack</code> releases retained save recovery bytes. It does not release the deduplication record.</li>
+  <li>Reads, detach, stream controls, focus reports and terminal input frames create no operation records.</li>
+  <li>Ordinary mutations allow deadlines up to 120 s. Jobs (<code>git.*</code>, <code>search.text</code>, project removal that ends sessions) allow up to 1 h.</li>
+</ul>
+
+<!-- 9 -->
+<h2 id="sync">9. Shared state</h2>
+<p>The daemon owns shared rows: <code>project</code>, <code>root</code>, <code>profile</code>, <code>session</code>, <code>repository</code> and <code>attention</code>. A client gets a complete snapshot, then a gap-free event journal.</p>
+<figure><svg id="dg-sync" viewBox="0 0 760 300"></svg>
+<figcaption>The client applies no event until the whole snapshot is staged.</figcaption></figure>
+<ol class="steps">
+  <li>Call <code>state.subscribe {kinds}</code>. The daemon freezes a snapshot at journal sequence S.</li>
+  <li>Call <code>state.page</code> until <code>nextCursor</code> is null. Pages hold at most 200 rows and 256 KiB.</li>
+  <li>Call <code>state.ready {subscriptionId, sequence: S}</code>. Events after S arrive next.</li>
+  <li>Apply each <code>event.state</code> atomically. Ignore sequences already applied.</li>
+  <li>On <code>event.resyncRequired</code>, keep the stale view visible. Build a new snapshot. Swap it in only when complete.</li>
+</ol>
+<p class="small">A connection must sync <code>project</code>, <code>root</code>, <code>session</code> and <code>attention</code> before shared mutations and terminal input. Cursors expire after 60 s. A reconnect within history can resume with <code>{incarnation, sequence}</code>.</p>
+
+<!-- 10 -->
+<h2 id="services">10. Workspace services</h2>
+<p>The daemon is the ADE. Everything the desktop does today outside presentation moves behind these methods. The daemon implements every method. <span class="tag v">V</span> marks the methods that even a light client calls and presents; the other methods are called only by editor clients.</p>
+<h3>Projects and roots</h3>
+<div class="tablewrap"><table>
+<tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>root.add</code></td><td>Registers a native directory from a user-picked path. The daemon canonicalizes it. It starts repository discovery.</td></tr>
+<tr><td><code>root.remove</code></td><td>Unregisters a root. Fails while a project uses it. Never touches disk.</td></tr>
+<tr><td><code>project.put</code></td><td>Creates (<code>expectedRevision: null</code>) or replaces a project. A stale revision fails and keeps the other client's change.</td></tr>
+<tr><td><code>project.remove</code></td><td>Sessions: <code>refuse</code>, <code>orphan</code> or <code>end</code> (with the confirmed session list).</td></tr>
+<tr><td><code>session.move</code></td><td>The only way a session changes project.</td></tr>
+<tr><td><code>file.list</code> <span class="tag v">V</span></td><td>Paginated directory entries with optional file versions.</td></tr>
+</table></div>
+<p>The daemon never prunes a project. A root whose folder vanished stays visible with <code>exists: false</code>.</p>
+
+<h3>Launch profiles and sessions</h3>
+<p>Launch profiles live in daemon settings, because they name programs on the daemon host. At start, the daemon captures one login-shell environment (<code>$SHELL -l -c env</code>). It applies settings <code>env</code> and removes a scrub list such as <code>CLAUDECODE</code>. So a service-started daemon still gives agents <code>PATH</code>, <code>SSH_AUTH_SOCK</code> and locale.</p>
+<div class="tablewrap"><table>
+<tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>terminal.create</code> <span class="tag v">V</span></td><td>Starts a process from a launch profile or argv. Types the profile's command after the prompt settles (1 s quiet, 5 s at most). Returns <code>sessionId</code> after the launch.</td></tr>
+<tr><td><code>terminal.resume</code></td><td>For an exited or lost session: <code>resume</code>, <code>restart</code>, <code>shell</code> or <code>auto</code>. Always a new session ID.</td></tr>
+<tr><td><code>terminal.rename</code>, <code>terminal.clear</code>, <code>terminal.startAgent</code> <span class="tag v">V</span></td><td>Label, reset screen, mark the next launch as an agent.</td></tr>
+<tr><td><code>terminal.end</code>, <code>terminal.remove</code></td><td>End the process (graceful or forced). Remove an exited session and its history.</td></tr>
+</table></div>
+<div class="box no"><span class="t">Removed behavior</span><p>Clients no longer recreate remembered sessions automatically. A client offers <code>terminal.resume</code> for an exited or lost session instead.</p></div>
+
+<h3>Attention</h3>
+<p>The daemon runs the status machine without any UI. Inputs are OSC 7501 reports, the standard notifications OSC 9, OSC 777 <code>notify</code> and OSC 99, shell command boundaries, bells, watch rules, exit mapping and typing. Each session has one <code>attention</code> row that survives daemon restart.</p>
+<div class="tablewrap"><table>
+<tr><th>Action</th><th>Allowed from</th><th>Result</th></tr>
+<tr><td><code>attention.markRead</code></td><td>any status</td><td><code>unread: false</code>; status unchanged</td></tr>
+<tr><td><code>attention.dismiss</code></td><td><code>done</code>, <code>exited</code></td><td><code>idle</code>, source <code>manual</code></td></tr>
+<tr><td><code>attention.clear</code></td><td><code>needs*</code>, <code>error</code></td><td><code>idle</code>, source <code>manual</code></td></tr>
+<tr><td><code>attention.dismissAll</code></td><td>listed statuses</td><td>Fails if any row changed after the client's journal sequence</td></tr>
+<tr><td><code>session.report</code></td><td>hooks, <code>scry report</code></td><td>The OSC 7501 report as a method</td></tr>
+<tr><td><code>terminal.focus</code></td><td>attachment</td><td>Drives focus suppression. Focus is reported, not inferred.</td></tr>
+</table></div>
+<div class="box rule"><span class="t">Rule</span><p>Every attention action carries the revision the user saw. If the agent asked for permission after that glance, the action fails with <code>conflict</code> and the new attention stays unread for every client.</p></div>
+
+<h3>Git and search</h3>
+<ul>
+  <li>Git in 0.2 is read-only: <code>git.discover</code>, <code>git.refresh</code>, <code>git.status</code>, <code>git.diff</code>, <code>git.log</code>, <code>git.worktrees</code>.</li>
+  <li>Status uses <code>git --no-optional-locks status --porcelain=v2</code>. It never changes the index. At most 8 Git processes run at once.</li>
+  <li>Writes (stage, commit, worktree add, merge, push) are the future <code>git.write-v1</code> extension. The first write is worktree creation for a derived project.</li>
+  <li><code>search.names</code> serves Quick open from a daemon-side name index.</li>
+  <li><code>search.text</code> is a cancellable job. It streams newline-delimited JSON hits. It ends <code>partial</code> when it reaches <code>maxResults</code>.</li>
+</ul>
+
+<!-- 11 -->
+<h2 id="terminals">11. Terminals</h2>
+<h3>Session states</h3>
+<figure><svg id="dg-session" viewBox="0 0 760 200"></svg>
+<figcaption>"Lost" means the daemon cannot prove the process still exists. A new process never reuses a session ID.</figcaption></figure>
+
+<h3>Attach and reconstruction</h3>
+<figure><svg id="dg-attach" viewBox="0 0 760 430"></svg>
+<figcaption>The client shows nothing new until it has verified a complete checkpoint.</figcaption></figure>
+<ol class="steps">
+  <li>Call <code>terminal.attach</code>. The result names three streams: checkpoint, output and input.</li>
+  <li>Read the checkpoint. Check its length and SHA-256. Call <code>stream.finish</code>.</li>
+  <li>Publish the screen atomically. Call <code>terminal.ready</code> with the checkpoint's sequence S.</li>
+  <li>Credit the output stream. Apply updates S+1, S+2 and so on.</li>
+  <li>On <code>event.terminalReset</code> or a gap, keep the old screen visibly stale. Attach again. Replace the screen only after full verification.</li>
+</ol>
+<p>The checkpoint is a <code>screen-v1</code> JSON document. Rows are attribute runs, so a plain prompt row is about 50 bytes. A coloured 250 × 60 screen with 200 scrollback rows is under 1 MiB.</p>
+<pre><code>{"wrapped":false,"runs":[
+  {"n":4,"text":"dev@","fg":2,"flags":1},
+  {"n":3,"text":"api","fg":4},
+  {"n":2,"text":"$ "},
+  {"n":71}                      ← 71 blank cells: no text, default colours
+]}</code></pre>
+<p class="small">Output records are a 4-byte big-endian length plus JSON <code>{sequence, changes}</code>. A change is <code>row</code>, <code>scrollback</code>, <code>state</code> or <code>bell</code>. The daemon answers OSC 4/10/11 colour queries and CSI 14/16/18 t size queries itself. Images, sixel, kitty graphics and OSC 52 clipboard are reported limitations in 0.2.</p>
+
+<h3>Input and control</h3>
+<p>Input is a binary stream, not a request. Each attachment has its own input stream. Each key or paste chunk is one frame of at most 4 KiB. There is no round trip before the PTY sees a key.</p>
+<div class="tablewrap"><table>
+<tr><th>Terminal state when a frame arrives</th><th>Result</th></tr>
+<tr><td>Attachment not ready</td><td>Refused: <code>notReady</code></td></tr>
+<tr><td>Free (no holder, or lease expired)</td><td>This connection takes control. Generation +1. Lease 5 s. Bytes go to the PTY.</td></tr>
+<tr><td>Held by this connection</td><td>Bytes go to the PTY. Lease extends to 5 s after this frame.</td></tr>
+<tr><td>Held by another connection</td><td>Refused: <code>held</code>. Nothing reaches the PTY. The client offers Take control.</td></tr>
+<tr><td>PTY write error</td><td>Refused: <code>io</code>. The input stream fails.</td></tr>
+</table></div>
+<ul>
+  <li>Credit on the input stream advances only for bytes written to the PTY. The credited offset is the exact delivered prefix.</li>
+  <li>Bytes sent past the last credit when a connection drops are uncertain. The client shows them as uncertain. It never sends them again.</li>
+  <li>A refused frame is certain non-delivery. The client shows a notice and does not resend.</li>
+  <li><code>terminal.takeControl</code> compares the generation, replaces the holder and grants 5 s. Bytes admitted before the takeover can still reach the PTY.</li>
+  <li>Attach, view, scrollback, resize and heartbeat never take or extend control. Only the holder can resize.</li>
+  <li>When no client is connected, every terminal is free.</li>
+</ul>
+<div class="box why"><span class="t">Why a five-second lease</span><p>Two people at two screens must not type into one prompt by accident. The lease makes the first typist the owner. A pause longer than 5 s costs only a generation number, never a prompt. The second typist sees "held" and must choose Take control.</p></div>
+<p>Exited sessions keep their exit status and attention until you dismiss or remove them. Their final screen stays for 24 hours within a 1 GiB workspace budget. Eviction leaves <code>history: "unavailable"</code>.</p>
+
+<!-- 12 -->
+<h2 id="files">12. Files and saves</h2>
+<h3>Identity and versions</h3>
+<p>A file's identity is its location: workspace ID, root ID and native name segments. It is never a client cache path. A content hash is not identity.</p>
+<div class="tablewrap"><table>
+<tr><th>FileVersion field</th><th>Meaning</th></tr>
+<tr><td><code>revision</code></td><td>Binds location, checked metadata, length and digest. Equality only.</td></tr>
+<tr><td><code>sha256</code>, <code>length</code></td><td>Exact stored bytes: BOM, line endings and final newline included. No decoding.</td></tr>
+<tr><td><code>nativeId</code></td><td>Inode or file index. Advisory. A change means "replaced in place".</td></tr>
+<tr><td><code>kind</code>, <code>encodingHint</code>, <code>lineEndings</code></td><td>From an 8 KiB sniff. Hints for routing, not authority.</td></tr>
+<tr><td><code>consistency</code></td><td><code>checked</code> by default. <code>snapshot</code> only with the <code>file.snapshot-v1</code> capability.</td></tr>
+</table></div>
+<div class="box why"><span class="t">Why "replaced" is treated like "changed"</span><p>Agents, formatters, <code>git checkout</code> and most editors write a temporary file and rename it into place. That changes the inode. The design treats it as an ordinary change: a preview reloads, an edited file gets a merge preview. Nobody gets an identity prompt.</p></div>
+
+<h3>Reads and watches</h3>
+<ul>
+  <li><code>file.stat {file, knownSha256}</code> returns the version and <code>hashMatches</code>. A client uses it to skip a download.</li>
+  <li><code>file.read</code> needs <code>expectedRevision</code>. A changed file fails <code>conflict</code> with no stream.</li>
+  <li>The daemon checks metadata around every read. A detected change returns <code>unstable</code> after at most two attempts.</li>
+  <li>Ranges of up to 4 MiB all bind to one whole-file revision.</li>
+  <li><code>file.watch</code> sends <code>changed</code>, <code>replaced</code>, <code>deleted</code>, <code>renamed</code> and child events. Watches are hints. Re-stat after reconnect, wake, a gap and before a save.</li>
+  <li>A permission error is <code>unknown</code>, never <code>deleted</code>.</li>
+</ul>
+
+<h3>Save</h3>
+<p>A save uploads bytes first, then sends <code>file.save</code> with <code>mode</code> (<code>replace</code> or <code>create</code>), <code>expectedRevision</code>, <code>uploadId</code>, <code>sha256</code> and <code>length</code>.</p>
+<figure><svg id="dg-save" viewBox="0 0 760 300"></svg>
+<figcaption>Failures before publication have no effect. Interference after publication becomes unknown or partial, never a false success.</figcaption></figure>
+<div class="box rule"><span class="t">Rules</span>
+<ol class="rules">
+  <li>The client records the operation ID, target, revision and bytes durably before it sends the save.</li>
+  <li><code>create</code> mode is an atomic no-replace. It never overwrites a file that appeared meanwhile, even with equal bytes.</li>
+  <li><code>effect: "unchanged"</code> needs an exact byte comparison. An equal hash alone cannot complete a no-op save.</li>
+  <li>After a lost reply, call <code>operation.get</code>, even if <code>file.stat</code> shows the submitted hash.</li>
+  <li>Never retry an unknown save with a new operation ID automatically.</li>
+  <li>The daemon keeps the checked preimage and submitted bytes for 24 hours or until <code>operation.ack</code>.</li>
+</ol></div>
+<div class="box warn"><span class="t">Limit of the guarantee</span><p>A direct writer can change the file between the final check and the rename. No portable filesystem API closes that race. The daemon reports detected interference. It cannot recover a version it never observed.</p></div>
+
+<!-- 13 -->
+<h2 id="editing">13. Client editing</h2>
+<p>The daemon has no edit mode, no merge and no autosave. The shared client core implements these once, so each UI does not invent its own rules.</p>
+<figure><svg id="dg-doc" viewBox="0 0 760 260"></svg>
+<figcaption>Only a confirmed Save of the current draft returns a file to Preview.</figcaption></figure>
+<div class="tablewrap"><table>
+<tr><th>Event</th><th>Result</th></tr>
+<tr><td>First local change</td><td>Protect base and draft. Enter Edit.</td></tr>
+<tr><td>Undo back to the base, or an agent writes identical bytes</td><td>Stay in Edit. Keep recovery. Zero diff is still an editing session.</td></tr>
+<tr><td>Confirmed Save of current generation</td><td>Return to Preview. Release draft recovery. The file stays open.</td></tr>
+<tr><td>Save confirmed while newer typing exists</td><td>Submitted bytes become the base. Stay in Edit.</td></tr>
+<tr><td>Failed or unknown Save</td><td>Stay in Edit. Keep draft and operation record.</td></tr>
+<tr><td>Remote change while in Edit</td><td>Fetch remote. Offer a three-way merge preview. Apply merge is explicit and undoable.</td></tr>
+<tr><td>Close an edited file</td><td>Save, Discard or Cancel.</td></tr>
+<tr><td>UI shutdown or crash</td><td>Keep everything. Never an implicit Save or Discard.</td></tr>
+<tr><td>Deleted on host</td><td>Keep the bytes open. Offer Close, or Save and restore (create-if-absent).</td></tr>
+</table></div>
+<ul>
+  <li>The core checkpoints drafts and merge bases at least every 2 s, also during continuous typing.</li>
+  <li>Recovery has its own 1 GiB budget per installation, with no TTL and no silent eviction. A failed write is visible.</li>
+  <li>Drafts stay on the client that made them. A device handoff needs Save or export.</li>
+  <li>Browsers request durable storage, report the result and offer export when it is missing.</li>
+</ul>
+
+<div class="widget" id="hashWidget">
+  <div class="wt">Try it: hash-first reconnect</div>
+  <p class="small">A client reconnects. It calls <code>file.stat</code> with the base digest before it downloads anything. Choose the situation.</p>
+  <div class="row">
+    <label>document <select id="hwMode"><option value="preview">Preview</option><option value="edit">Edit (draft)</option></select></label>
+    <label>daemon says <select id="hwHash"><option value="equal">hashMatches: true</option><option value="diff">hashMatches: false</option><option value="draft">hash equals my draft</option><option value="gone">notFound (confirmed absent)</option><option value="denied">permissionDenied</option><option value="unstable">unstable</option></select></label>
+    <label>base bytes <select id="hwBytes"><option value="kept">kept locally</option><option value="evicted">evicted from cache</option></select></label>
+  </div>
+  <div class="verdict" id="hwOut"></div>
+</div>
+
+<!-- 14 -->
+<h2 id="previews">14. Previews and read scopes</h2>
+<p>The daemon does not render, fetch links or keep navigation. It offers a confined file server. A <em>scope</em> is the set of roots that preview content may read.</p>
+<div class="tablewrap"><table>
+<tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>scope.open</code></td><td>Opens a scope for a source file: the project's roots, or an explicit directory. Expires after 10 min without use.</td></tr>
+<tr><td><code>scope.resolve</code></td><td>Resolves a link relative to the source's daemon location. Returns a workspace file, an external URL or a fragment. Never fetches.</td></tr>
+<tr><td><code>file.read</code> with <code>scopeId</code></td><td>Refuses anything outside the scope, including symlink and encoded traversal escapes.</td></tr>
+</table></div>
+<ul>
+  <li>A trusted client broker holds the scope. Renderers never hold tokens and never call the daemon.</li>
+  <li>Markdown is sanitized to passive HTML. Standalone HTML runs scripts only in a sandbox that the client can terminate (5 s watchdog).</li>
+  <li>External embedded resources are blocked. External links open only on a user action.</li>
+  <li>Mermaid renders on the client: 64 KiB input, 500 nodes, 1,000 edges, 2 s, 4 MiB output. Errors show the source.</li>
+  <li>Preview caches are disposable: 30 min idle TTL, 512 MiB disk. They never evict drafts.</li>
+</ul>
+
+<!-- 15 -->
+<h2 id="lifecycle">15. Lifecycle and availability</h2>
+<div class="tablewrap"><table>
+<tr><th>Event</th><th>Result</th></tr>
+<tr><td>UI close, crash, network loss, helper exit</td><td>Daemon and sessions continue. Local recovery survives.</td></tr>
+<tr><td>Host sleep and wake</td><td>No progress during sleep. Wake invalidates connections and control. Clients reconcile.</td></tr>
+<tr><td>Daemon crash</td><td>Workspace identity and metadata survive. Sessions become <code>lost</code>. Nothing claims reattachment.</td></tr>
+<tr><td>Process restart</td><td>A new session ID. Never shown as reattachment.</td></tr>
+<tr><td>Agent conversation resume</td><td>An explicit new launch with the tool's own resume flag.</td></tr>
+<tr><td>Host reboot, container stop</td><td>Live processes end.</td></tr>
+<tr><td>Upgrade</td><td>The old daemon drains until every session ends. The new one reattaches nothing.</td></tr>
+</table></div>
+<h3>Stop and retire</h3>
+<ol class="steps">
+  <li>Call <code>daemon.inspect</code>. Note its <code>revision</code>.</li>
+  <li>Show the user every session that the stop ends.</li>
+  <li>Call <code>daemon.stop</code> with that revision and the confirmed session IDs.</li>
+  <li>If any new session or operation started meanwhile, the revision differs and the stop fails. Show the new list and ask again.</li>
+</ol>
+<p><code>daemon.retire</code> enters draining. The daemon exits after its sessions and operations end. An idle daemon never exits on its own.</p>
+<div class="tablewrap"><table>
+<tr><th>Platform</th><th>Boundary</th></tr>
+<tr><td>Linux</td><td>PTYs and process groups. Optional systemd user service. Sign-out survival needs tested configuration such as lingering.</td></tr>
+<tr><td>macOS</td><td>PTYs and process groups. Optional launchd user agent. A user agent alone does not survive sign-out.</td></tr>
+<tr><td>Windows</td><td>ConPTY and job objects. The daemon stays out of the UI's kill-on-close job. Optional user service or task.</td></tr>
+<tr><td>Container</td><td>An independent supervisor, not the exec bridge. Container stop ends all processes.</td></tr>
+</table></div>
+
+<!-- 16 -->
+<h2 id="limits">16. Limits</h2>
+<p>These defaults are the <code>limits</code> keys in the initialize result. Administrators can change finite budgets. The 24-hour operation retention cannot go lower. Wire bounds cannot go higher without a protocol revision.</p>
+<div class="widget" style="padding:10px">
+  <div class="row"><label>Filter <input type="text" id="limFilter" placeholder="terminal, stream, file…" style="width:240px"></label><span class="small" id="limCount"></span></div>
+  <div class="tablewrap" style="max-height:420px;overflow-y:auto"><table id="limTable"><thead><tr><th>Key</th><th>Default</th><th>On overflow</th></tr></thead><tbody></tbody></table></div>
+</div>
+
+<!-- 17 -->
+<h2 id="acceptance">17. Acceptance and the role of scry</h2>
+<p><code>scry</code> exercises daemon services before the desktop UI migrates. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. All acceptance rows are <b>not run</b> for 0.2.</p>
+<div class="tablewrap"><table>
+<tr><th>Playground scenario</th><th>Acceptance rows</th><th>What it shows</th></tr>
+<tr><td>First token and login</td><td>A03, A05, A07</td><td>One bootstrap path. Secrets print once.</td></tr>
+<tr><td>Two clients, one terminal</td><td>A15, A16</td><td>Atomic acquisition, <code>held</code> refusal, explicit takeover</td></tr>
+<tr><td>Lease expiry</td><td>A16</td><td>A pause frees the terminal. The next typist acquires without a prompt.</td></tr>
+<tr><td>Lost reply on create</td><td>A11</td><td>Lookup, not a second launch</td></tr>
+<tr><td>Uncertain input</td><td>A17</td><td>Uncredited bytes are shown, never resent</td></tr>
+<tr><td>Attention race</td><td>A22</td><td>A stale dismissal fails. New attention stays unread.</td></tr>
+<tr><td>Save conflict</td><td>A24, A26</td><td>A save against an old revision has no effect</td></tr>
+<tr><td>Unknown save outcome</td><td>A11, A29</td><td>An equal hash does not prove the save. Sessions are lost after a crash.</td></tr>
+<tr><td>Deleted file restore</td><td>A34, A35</td><td>Create-if-absent restoration</td></tr>
+<tr><td>Revoke a client</td><td>A07</td><td>Revocation closes live connections</td></tr>
+<tr><td>Stop the daemon safely</td><td>A21</td><td>A stale confirmation fails</td></tr>
+<tr><td>Git and search</td><td>A46</td><td>Pages, job streams and operation records</td></tr>
+</table></div>
+</div>
+
+<section class="wide" id="play">
+<h2>▶ scry playground (mockup)</h2>
+<p class="doc">This mockup simulates one daemon (<b>desk</b>, Linux) and two <code>scry</code> clients. <b style="color:var(--a)">A</b> is a laptop that reaches the daemon over SSH. <b style="color:var(--b)">B</b> is the desktop itself. Pick a scenario and press <b>Run next step</b>, or type commands yourself. Type <code>help</code> for the command list. The wire log shows every message, as the protocol defines it. Click a log line to open its JSON.</p>
+<div class="box warn doc"><span class="t">Mockup</span><p>The <code>scry</code> command names are illustrative, not decided. The daemon is a simulation in this page. IDs are short for reading; real IDs carry at least 128 random bits. Token secrets are masked in the log, as the protocol requires for logs.</p></div>
+<div class="pg">
+  <div class="pg-top">
+    <div class="scen">
+      <select id="scenSel"></select>
+      <div class="desc" id="scenDesc"></div>
+      <div class="row"><button class="pri sm" id="scenNext">Run next step</button><button class="sm" id="scenAll">Run all</button><button class="sm" id="pgReset" title="Reset the simulated daemon and both clients">Reset</button></div>
+      <ol id="scenSteps"></ol>
+    </div>
+    <div>
+      <div class="panes">
+        <div class="pane" id="paneA">
+          <div class="pane-h"><span><span class="dot" style="background:var(--a)"></span>A · laptop (SSH)</span><span class="st" id="stA">not logged in</span></div>
+          <div class="term" id="termA"></div>
+          <div class="term-in"><span class="pr" id="prA">dev@laptop$</span><input id="inA" autocomplete="off" spellcheck="false" placeholder="type a command"></div>
+        </div>
+        <div class="pane" id="paneB">
+          <div class="pane-h"><span><span class="dot" style="background:var(--b)"></span>B · desktop (daemon host)</span><span class="st" id="stB">not logged in</span></div>
+          <div class="term" id="termB"></div>
+          <div class="term-in"><span class="pr" id="prB">dev@desk$</span><input id="inB" autocomplete="off" spellcheck="false" placeholder="type a command"></div>
+        </div>
+      </div>
+      <div class="world" id="world">
+        <span class="lbl">World</span>
+        <button class="sm" data-w="agentAsks">Agent asks permission</button>
+        <button class="sm" data-w="agentDone">Agent finishes</button>
+        <button class="sm" data-w="agentRewrite">Agent rewrites notes.md</button>
+        <button class="sm" data-w="agentDelete">Agent deletes notes.md</button>
+        <button class="sm" data-w="agentRecreate">Agent recreates notes.md</button>
+        <button class="sm" data-w="advance">Clock +6 s</button>
+        <span class="clock" id="clock"></span>
+      </div>
+      <div class="world">
+        <span class="lbl">Faults</span>
+        <button class="sm" data-w="dropA">Drop A's next reply</button>
+        <button class="sm" data-w="dropB">Drop B's next reply</button>
+        <button class="sm" data-w="cutA">Cut A's link after next keystroke</button>
+        <button class="sm" data-w="crashSave">Crash daemon at next save</button>
+        <button class="sm" data-w="restart">Crash and restart daemon</button>
+      </div>
+    </div>
+  </div>
+  <div class="wire">
+    <div class="wire-h">
+      <b>Wire log</b>
+      <label><input type="checkbox" id="wfA" checked> A</label>
+      <label><input type="checkbox" id="wfB" checked> B</label>
+      <label><input type="checkbox" id="wfBin" checked> binary</label>
+      <label><input type="checkbox" id="wfEvt" checked> events</label>
+      <button class="sm" id="wireClear">Clear</button>
+    </div>
+    <div class="wire-list" id="wireList"></div>
+  </div>
+  <details style="margin-top:10px"><summary class="small" style="cursor:pointer">Command reference</summary>
+  <div class="tablewrap"><table class="cheat" id="cheat"></table></div></details>
+</div>
+</section>
+</main>
+</div>
+<script>
+"use strict";
+/* ===== SHA-256 (exact-byte digest, as the protocol defines) ===== */
+const SHA_K = new Uint32Array([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+function sha256Bytes(msg) {
+  const H = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const l = msg.length, total = ((l + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(total); buf.set(msg); buf[l] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(total - 4, (l * 8) >>> 0); dv.setUint32(total - 8, Math.floor((l * 8) / 4294967296));
+  const W = new Uint32Array(64);
+  const r = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let i = 0; i < total; i += 64) {
+    for (let t = 0; t < 16; t++) W[t] = dv.getUint32(i + t * 4);
+    for (let t = 16; t < 64; t++) {
+      const s0 = r(W[t-15], 7) ^ r(W[t-15], 18) ^ (W[t-15] >>> 3);
+      const s1 = r(W[t-2], 17) ^ r(W[t-2], 19) ^ (W[t-2] >>> 10);
+      W[t] = (W[t-16] + s0 + W[t-7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let t = 0; t < 64; t++) {
+      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[t] + W[t]) >>> 0;
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return Array.from(H, x => x.toString(16).padStart(8, "0")).join("");
+}
+const utf8 = s => new TextEncoder().encode(s);
+const sha256Hex = s => sha256Bytes(utf8(s));
+
+/* ===== Binary frame (16-byte header + payload) ===== */
+function frameBytes(stream, offset, final, payload) {
+  const out = new Uint8Array(16 + payload.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, 1); dv.setUint8(1, final ? 1 : 0); dv.setUint16(2, 0);
+  dv.setUint32(4, stream); dv.setBigUint64(8, BigInt(offset));
+  out.set(payload, 16);
+  return out;
+}
+function hexOf(bytes, max) {
+  const n = max === undefined ? bytes.length : Math.min(bytes.length, max);
+  let s = "";
+  for (let i = 0; i < n; i++) s += (i ? " " : "") + bytes[i].toString(16).padStart(2, "0");
+  return s + (n < bytes.length ? " …" : "");
+}
+function decodeFrame(bytes) {
+  if (bytes.length < 16) return { error: "A frame needs at least 16 header bytes; this has " + bytes.length + "." };
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const v = dv.getUint8(0), flags = dv.getUint8(1), res = dv.getUint16(2), stream = dv.getUint32(4), offset = dv.getBigUint64(8);
+  const payload = bytes.slice(16), problems = [];
+  if (v !== 1) problems.push("version must be 1");
+  if (flags > 1) problems.push("flags other than bit 0 are invalid");
+  if (res !== 0) problems.push("reserved bytes must be zero");
+  if (stream === 0) problems.push("stream 0 is invalid");
+  if (payload.length > 65536) problems.push("payload exceeds 65536 bytes (close 1009)");
+  return { v, flags, res, stream, offset, payload, problems };
+}
+
+/* ===== Limits (defaults; also the initialize result's limits object) ===== */
+const LIMITS = [
+  [["textMessageBytes"], [1048576], "Reassembled text message or batch; close 1009 before dispatch"],
+  [["binaryPayloadBytes"], [65536], "Excludes the 16-byte header; close 1009"],
+  [["jsonDepth", "batchItems"], [32, 16], "Reject before expensive decoding or dispatch"],
+  [["connections", "unauthenticatedConnections"], [32, 8], "Per daemon; refuse the upgrade"],
+  [["authAttemptsPerMinute"], [60], "Per daemon and peer, burst 10; HTTP 429, then backoff"],
+  [["requestsPerConnection", "requestsGlobal"], [32, 256], "In-flight request members; limit before dispatch"],
+  [["requestsPerSecond"], [100], "Token bucket per connection, burst 200; ping, credit, finish and focus are exempt"],
+  [["deadlineMaxMs", "jobDeadlineMaxMs"], [120000, 3600000], "Ordinary mutation / job ceiling; larger values fail -32602"],
+  [["subscriptionsPerConnection", "subscriptionsGlobal"], [32, 512], "Includes file watches and state subscriptions"],
+  [["scopesPerConnection", "scopesGlobal"], [32, 512], "Read scopes; idle scopes expire, excess is refused"],
+  [["eventHistoryBytes", "eventHistoryMs"], [8388608, 60000], "First threshold drops history; slow subscriptions resync"],
+  [["snapshotBytes", "snapshotMs"], [16777216, 60000], "Per snapshot; limit or expired cursor, no partial publication"],
+  [["pageBytes", "pageItems"], [262144, 200], "Per page; an oversized row fails limit, never disappears"],
+  [["streamsPerConnection", "streamsGlobal"], [24, 192], "Both directions: terminal, input, checkpoint, job, file"],
+  [["streamWindowBytes"], [1048576], "Outstanding credit per bulk stream"],
+  [["connectionQueueBytes", "controlReserveBytes"], [8388608, 262144], "Bulk cannot use the control reserve; stalled control closes after 10 s"],
+  [["daemonMemoryBytes"], [536870912], "All queues, parsed state, terminal models, snapshots; refuse admission, shed slow viewers"],
+  [["sessions"], [512], "Live processes; refusal leaves current sessions running"],
+  [["terminalStateBytes", "checkpointBytes"], [16777216, 16777216], "Per session / per encoded checkpoint; trim oldest history first"],
+  [["terminalScrollbackRows", "checkpointScrollbackRows"], [10000, 200], "Kept per session / sent in a checkpoint; older rows page on demand"],
+  [["terminalUpdateBytes"], [1048576], "One Update record; a larger redraw becomes a replacement checkpoint"],
+  [["checkpointsPerSession", "checkpointBytesGlobal"], [2, 134217728], "In-progress checkpoint copies; identical snapshots are shared"],
+  [["terminalHistoryBytes", "terminalHistoryMs"], [8388608, 30000], "Delta ring per live session; a gap needs a checkpoint"],
+  [["terminalInputBytes", "terminalInputQueueBytes"], [4096, 65536], "Per input frame / per attachment input window"],
+  [["inputCreditCoalesceMs"], [20], "Longest delay before input credit is sent"],
+  [["clientHeldInputBytes"], [4096], "Client-held definitely-unsent input; visible overflow, never replay"],
+  [["fileChunkBytes", "saveBytes"], [4194304, 16777216], "Read range / submitted save; explicit error, never truncation"],
+  [["fileObservationBytes"], [1073741824], "Largest file for baseline hash observation"],
+  [["uploadsPerConnection", "stagingBytes"], [8, 268435456], "Ready and receiving uploads; staging is daemon disk"],
+  [["activeOperations", "operationRecords"], [128, 100000], "Durable admission; no early eviction of unexpired records"],
+  [["operationRecoveryBytes"], [1073741824], "Preimage, submitted and journal disk; refuse saves before effects when full"],
+  [["operationRetentionMs"], [86400000], "Minimum outcome retention; cannot be lowered"],
+  [["exitHistoryBytes", "exitHistoryMs"], [1073741824, 86400000], "Exited terminal content; oldest evicted first with a marker"],
+  [["gitConcurrency", "gitStatusEntries", "gitSlowMs"], [8, 10000, 2000], "Git subprocesses / entries before truncated / slow threshold"],
+  [["discoveryDepth", "discoveryDirectories", "discoveryMs"], [6, 20000, 2000], "Repository walk bounds per root"],
+  [["searchResults", "searchNamesIndexEntries"], [10000, 1000000], "Text hits before partial / name index size"],
+  [["credentials", "sharedRows"], [4096, 100000], "Includes revoked-token tombstones / metadata and attention rows"]
+];
+function limitsObject() { const o = {}; for (const [ks, vs] of LIMITS) ks.forEach((k, i) => { o[k] = vs[i]; }); return o; }
+
+/* ===== Simulated daemon and two scry clients ===== */
+function createSim(hooks) {
+  const T0 = Date.parse("2026-11-24T09:00:00.000Z");
+  const CAPS = ["terminal.screen-v1"];
+  const FEATURES = ["cells","scrollback","alternate-screen","cursor","palette","title","links","input-modes","color-queries","focus-events"];
+  const HOST = { A: "laptop", B: "desktop" };
+  let S, seed;
+
+  const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed; };
+  const hex = n => { let s = ""; while (s.length < n) s += (rnd() >>> 4).toString(16).padStart(7, "0"); return s.slice(0, n); };
+  const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const secret = () => { let s = ""; for (let i = 0; i < 43; i++) s += B64[(rnd() >>> 9) & 63]; return s; };
+  const iso = (d = 0) => new Date(T0 + S.clock + d).toISOString();
+  const rev = () => "rv-" + (++S.revN);
+  const loc = path => ({ workspaceId: S.workspaceId, rootId: "root-api", segments: path ? path.split("/").map(v => ({ encoding: "utf8", value: v })) : [] });
+  const u64 = n => String(n);
+  const short = h => h.slice(0, 12) + "…";
+
+  function palette() {
+    const base = ["#000000","#cd3131","#0dbc79","#e5e510","#2472c8","#bc3fbc","#11a8cd","#e5e5e5","#666666","#f14c4c","#23d18b","#f5f543","#3b8eea","#d670d6","#29b8db","#ffffff"];
+    const p = base.slice(), lv = [0, 95, 135, 175, 215, 255], h2 = n => n.toString(16).padStart(2, "0");
+    for (let r = 0; r < 6; r++) for (let g = 0; g < 6; g++) for (let b = 0; b < 6; b++) p.push("#" + h2(lv[r]) + h2(lv[g]) + h2(lv[b]));
+    for (let i = 0; i < 24; i++) { const v = 8 + i * 10; p.push("#" + h2(v) + h2(v) + h2(v)); }
+    return p;
+  }
+  const PALETTE = palette();
+
+  function fileEntry(bytes) { return { bytes, rev: rev(), nativeId: "fd00:21:" + hex(6) }; }
+
+  function reset() {
+    seed = 0x5eed1234;
+    S = {
+      clock: 0, running: true, workspaceId: "w-7f3a9c21", incarnation: "", seq: 41, revN: 10, sessN: 2, credN: 0,
+      connN: 0, attN: 0, streamN: 6, upN: 0, subN: 0, snapN: 0, inspectRev: 7, conns: [], credentials: [], ops: {},
+      clipboard: null, crashSave: false,
+      panes: { A: newPane("A"), B: newPane("B") }
+    };
+    S.incarnation = "inc-" + hex(6);
+    S.roots = { "root-api": { displayPath: "/home/dev/src/api", platform: "unix", caseSensitive: true, exists: true, repositoryId: "repo-api", rev: "rv-1" } };
+    S.projects = { "p-api": { name: "api", items: [{ kind: "root", rootId: "root-api" }], meta: {}, createdAt: iso(-86400000), rev: "rv-2" } };
+    S.profiles = {
+      shell: { name: "Shell", kind: "shell" },
+      claude: { name: "Claude Code", kind: "agent", command: "claude --session-id {agent_session}", resume: "claude --resume {agent_session}" },
+      codex: { name: "Codex", kind: "agent", command: "codex", resume: "codex resume --last" }
+    };
+    S.sessions = {
+      "s-1": newSession("s-1", "claude", "claude · split lexer", "7c1e0f52", -3600000, 1200, [
+        "╭─ Claude Code ───────────────────────────╮",
+        "│ cwd: ~/src/api                          │",
+        "╰─────────────────────────────────────────╯",
+        "> split the lexer out of parser.rs",
+        "● Read src/parser.rs (412 lines)",
+        "● Plan: move Token and lex() to src/lexer.rs",
+        "● Working…"]),
+      "s-2": newSession("s-2", "shell", "zsh · ~/src/api", null, -7200000, 310, [
+        "dev@desk ~/src/api $ cargo test",
+        "test result: ok. 48 passed; 0 failed",
+        "dev@desk ~/src/api $"])
+    };
+    S.attention = {
+      "s-1": { status: "working", source: "report", unread: false, isAgent: true, app: "claude", message: null, since: iso(-60000), exit: null, rev: "rv-5" },
+      "s-2": { status: "idle", source: "shell", unread: false, isAgent: false, app: null, message: null, since: iso(-90000), exit: null, rev: "rv-6" }
+    };
+    S.files = {
+      "notes.md": fileEntry("# Notes\n\n- Split the lexer from the parser.\n"),
+      "src/parser.rs": fileEntry("use crate::lexer::Token;\n\npub fn parse(tokens: &[Token]) -> Ast {\n    // parser body\n}\n"),
+      "README.md": fileEntry("# api\n\nThe parser and lexer for the api service.\n")
+    };
+    S.initialNotes = S.files["notes.md"].bytes;
+  }
+  function newPane(k) { return { key: k, host: HOST[k], inst: "inst-" + HOST[k], tokens: {}, profile: null, att: null, drop: false, cut: false, last: { rev: {}, sha: {}, att: {} } }; }
+  function newSession(id, profileId, title, conv, age, seq, screen) {
+    return { id, projectId: "p-api", profileId, argv: ["/bin/zsh", "-l"], cwd: loc(""), liveCwd: loc(""), label: null, title,
+      agentConversationId: conv, meta: {}, state: "running", size: { cols: 100, rows: 30 },
+      control: { generation: 8, holder: null, leaseUntil: 0 }, exit: null, history: "available", startedAt: iso(age),
+      rev: rev(), outSeq: seq, screen };
+  }
+
+  /* ----- output and wire helpers ----- */
+  const say = (p, text, cls) => hooks.out(p, text, cls || "o");
+  const W = e => hooks.wire(Object.assign({ t: S.clock }, e));
+  const note = (p, title) => W({ pane: p, dir: "note", k: "note", title });
+  const group = (p, title) => hooks.wire({ group: "start", pane: p, title, t: S.clock });
+  const endGroup = () => hooks.wire({ group: "end" });
+  function send(conn, method, params) {
+    const id = "r" + (++conn.reqN);
+    (conn.methods || (conn.methods = {}))[id] = method;
+    W({ pane: conn.pane, dir: "c2d", k: "req", title: method, method, body: { jsonrpc: "2.0", id, method, params } });
+    return id;
+  }
+  function reply(conn, id, result, summary) {
+    const m = conn.methods && conn.methods[id];
+    W({ pane: conn.pane, dir: "d2c", k: "res", method: m, title: (m || "result") + " ✓" + (summary ? " · " + summary : ""), body: { jsonrpc: "2.0", id, result } });
+  }
+  function errObj(code, kind, retry, message, details, operationId) {
+    const data = { kind, retry }; if (operationId) data.operationId = operationId; if (details) data.details = details;
+    return { code, message, data };
+  }
+  function fail(conn, id, e) {
+    const m = conn.methods && conn.methods[id];
+    W({ pane: conn.pane, dir: "d2c", k: "err", method: m, title: (m ? m + " ✗ " : "") + e.code + " " + e.data.kind, body: { jsonrpc: "2.0", id, error: e } });
+  }
+  function event(conn, method, params, summary) {
+    W({ pane: conn.pane, dir: "d2c", k: "evt", title: method + (summary ? " · " + summary : ""), method, body: { jsonrpc: "2.0", method, params } });
+  }
+  function bin(conn, dir, stream, offset, final, payload, what) {
+    const bytes = typeof payload === "string" ? utf8(payload) : payload;
+    const fr = frameBytes(stream, offset, final, bytes);
+    const preview = new TextDecoder().decode(bytes.slice(0, 600));
+    W({ pane: conn.pane, dir, k: "bin", title: `stream ${stream} @${offset}${final ? " final" : ""} · ${bytes.length} B · ${what}`,
+      body: "header  " + hexOf(fr.slice(0, 16)) + "\n        v=1 flags=" + (final ? 1 : 0) + " stream=" + stream + " offset=" + offset +
+        "\npayload " + hexOf(bytes, 48) + "\n\n" + preview + (bytes.length > 600 ? "\n…" : "") });
+    return bytes.length;
+  }
+
+  /* ----- rows and journal ----- */
+  function ctl(s) { return { generation: u64(s.control.generation), holder: s.control.holder, leaseRemainingMs: s.control.holder ? Math.max(0, s.control.leaseUntil - S.clock) : 0 }; }
+  function sessionValue(s) {
+    return { projectId: s.projectId, profileId: s.profileId, argv: s.argv, cwd: s.cwd, liveCwd: s.liveCwd, label: s.label, title: s.title,
+      agentConversationId: s.agentConversationId, meta: s.meta, state: s.state, size: s.size, control: ctl(s), exit: s.exit,
+      history: s.history, startedAt: s.startedAt };
+  }
+  function rowOf(kind, id) {
+    if (kind === "session") { const s = S.sessions[id]; return { kind, id, revision: s.rev, value: sessionValue(s) }; }
+    if (kind === "attention") {
+      const a = S.attention[id];
+      return { kind, id, revision: a.rev, value: { sessionId: id, status: a.status, source: a.source, unread: a.unread, isAgent: a.isAgent, app: a.app, message: a.message, since: a.since, exit: a.exit } };
+    }
+    if (kind === "project") { const p = S.projects[id]; return { kind, id, revision: p.rev, value: { name: p.name, items: p.items, meta: p.meta, createdAt: p.createdAt } }; }
+    const r = S.roots[id];
+    return { kind: "root", id, revision: r.rev, value: { displayPath: r.displayPath, platform: r.platform, caseSensitive: r.caseSensitive, exists: r.exists, repositoryId: r.repositoryId } };
+  }
+  function allRows() {
+    const rows = [];
+    for (const id in S.projects) rows.push(rowOf("project", id));
+    for (const id in S.roots) rows.push(rowOf("root", id));
+    for (const id in S.sessions) rows.push(rowOf("session", id));
+    for (const id in S.attention) rows.push(rowOf("attention", id));
+    return rows;
+  }
+  function publish(kind, id) {
+    S.seq++;
+    for (const c of S.conns) if (c.alive && c.sub) {
+      event(c, "event.state", { subscriptionId: c.sub, sequence: u64(S.seq), changes: [{ action: "put", kind, id, row: rowOf(kind, id) }] }, kind + " " + id);
+    }
+  }
+  function touchSession(s) { s.rev = rev(); publish("session", s.id); }
+  function touchAttention(id) { S.attention[id].rev = rev(); publish("attention", id); }
+  const hostOf = connId => { const c = S.conns.find(x => x.id === connId); return c ? HOST[c.pane] + " (" + connId + ")" : connId; };
+
+  /* ----- clock and leases ----- */
+  function expire() {
+    for (const id in S.sessions) {
+      const s = S.sessions[id];
+      if (s.control.holder && S.clock >= s.control.leaseUntil) {
+        const was = s.control.holder;
+        s.control.generation++; s.control.holder = null;
+        for (const k of ["A", "B"]) { const P = S.panes[k]; if (P.att && P.att.sid === id) say(k, `· ${id}: control lease of ${hostOf(was)} expired → free (generation ${s.control.generation})`, "d"); }
+        touchSession(s);
+      }
+    }
+  }
+  function tick(ms) {
+    S.clock += ms;
+    expire();
+    for (const c of S.conns) if (c.alive && c.longLived && S.clock - c.lastPing >= 10000) {
+      const n = "n" + hex(4), id = send(c, "connection.ping", { nonce: n }); reply(c, id, { nonce: n }, "heartbeat"); c.lastPing = S.clock;
+    }
+    hooks.tick && hooks.tick();
+  }
+
+  /* ----- connections ----- */
+  function startDaemon(p) {
+    S.running = true; S.incarnation = "inc-" + hex(6); S.seq = 0;
+    note(p, `no daemon answered; ${p === "A" ? "remote scry" : "scry"} started scryned on demand (incarnation ${S.incarnation})`);
+    say(p, `scry: started scryned on demand (new incarnation ${S.incarnation})`, "d");
+  }
+  function connect(p, sync, longLived) {
+    const P = S.panes[p];
+    if (!P.profile || !P.tokens[P.profile]) { say(p, "scry: not logged in. Run: scry login desk", "er"); return null; }
+    if (!S.running) startDaemon(p);
+    const conn = { id: "conn-" + p + (++S.connN), pane: p, reqN: 0, alive: true, sub: null, longLived: !!longLived, lastPing: S.clock };
+    group(p, `${conn.id} · WSS upgrade + initialize${sync ? " + sync" : ""}`);
+    note(p, p === "A" ? "ssh desk → remote scry reads descriptor; forward to 127.0.0.1:7457 (no PTY)" : "read ~/.local/state/scryned/run/endpoint.json (0600, owner checked)");
+    note(p, "TLS pin spkiSha256 9c1e…f04a verified · Sec-WebSocket-Protocol: scryne.rpc");
+    const tok = P.tokens[P.profile];
+    const id = send(conn, "connection.initialize", {
+      versions: [{ major: 0, minor: 2 }], requiredCapabilities: [], optionalCapabilities: ["file.snapshot-v1"], workspaceId: S.workspaceId,
+      client: { installationId: P.inst, instanceId: "run-" + hex(4), name: "scry", version: "0.2", kind: "cli", profile: "light" },
+      auth: { kind: "token", secret: "«" + P.profile + " token, 43 chars, masked in logs»" } });
+    const cred = S.credentials.find(c => c.secret === tok);
+    if (!cred || cred.revoked) {
+      fail(conn, id, errObj(-32001, "unauthenticated", "never", "Authentication failed"));
+      note(p, "daemon closes 1008 (policy)"); endGroup();
+      say(p, "scry: unauthenticated: the daemon refused this token. It may be revoked. Get a new token and run scry login.", "er");
+      return null;
+    }
+    conn.credentialId = cred.credentialId;
+    reply(conn, id, { version: { major: 0, minor: 2 }, capabilities: CAPS, workspaceId: S.workspaceId, incarnation: S.incarnation,
+      connectionId: conn.id, credentialId: cred.credentialId, daemonVersion: "0.2.0", platform: "linux",
+      state: "running", limits: limitsObject() }, "token " + cred.credentialId);
+    S.conns.push(conn);
+    if (sync) syncRows(conn);
+    endGroup();
+    return conn;
+  }
+  function syncRows(conn) {
+    const sub = "sub-" + (++S.subN), snap = "snap-" + (++S.snapN);
+    let id = send(conn, "state.subscribe", { kinds: ["project", "root", "session", "attention"] });
+    reply(conn, id, { subscriptionId: sub, mode: "snapshot", sequence: u64(S.seq), snapshotId: snap }, "snapshot at " + S.seq);
+    id = send(conn, "state.page", { snapshotId: snap, limit: 100 });
+    const rows = allRows();
+    reply(conn, id, { rows, nextCursor: null, sequence: u64(S.seq) }, rows.length + " rows");
+    id = send(conn, "state.ready", { subscriptionId: sub, sequence: u64(S.seq) });
+    reply(conn, id, { ready: true });
+    conn.sub = sub;
+  }
+  function closeConn(conn, how) {
+    if (!conn.alive) return;
+    conn.alive = false;
+    S.conns = S.conns.filter(c => c !== conn);
+    note(conn.pane, `${conn.id} closed: ${how}`);
+    const P = S.panes[conn.pane];
+    if (P.att && P.att.conn === conn) P.att = null;
+    if (S.running) for (const id in S.sessions) {
+      const s = S.sessions[id];
+      if (s.control.holder === conn.id) {
+        s.control.generation++; s.control.holder = null;
+        for (const k of ["A", "B"]) { const Q = S.panes[k]; if (Q.att && Q.att.sid === id) say(k, `· ${id}: ${HOST[conn.pane]} disconnected → control free (generation ${s.control.generation})`, "d"); }
+        touchSession(s);
+      }
+    }
+    hooks.status && hooks.status();
+  }
+  function oneShot(p, sync, fn) {
+    const conn = connect(p, sync, false);
+    if (!conn) return;
+    fn(conn);
+    if (conn.alive) closeConn(conn, "1000 normal (command done)");
+  }
+
+  /* ----- operations ----- */
+  function record(opId, method, r) {
+    const op = { operationId: opId, method, state: r.state || "succeeded", disposition: r.disposition || "committed", acceptedAt: iso(), retainUntil: iso(86400000) };
+    if (r.value !== undefined) op.value = r.value;
+    if (r.error) op.error = r.error;
+    S.ops[opId] = op; S.inspectRev++;
+    return op;
+  }
+  function mutate(conn, method, params, apply, o) {
+    o = o || {};
+    const opId = "op-" + hex(8);
+    const P = S.panes[conn.pane];
+    P.last.op = opId;
+    const id = send(conn, method, Object.assign({ operationId: opId, deadlineMs: o.deadlineMs || 10000 }, params));
+    const r = apply(opId);
+    if (r.reject) { fail(conn, id, r.reject); return { error: r.reject }; }
+    if (o.accepted) {
+      const acc = { operationId: opId, method, state: "accepted", disposition: "none", acceptedAt: iso(), retainUntil: null };
+      if (o.output) acc.output = o.output;
+      if (r.crash) {
+        reply(conn, id, { operation: acc }, "accepted");
+        const op = record(opId, method, { state: "unknown", disposition: "unknown",
+          error: errObj(-32009, "unknownOutcome", "never", "Daemon restarted before the outcome was recorded", null, opId) });
+        W({ pane: "D", dir: "note", k: "note", title: "✕ daemon crashed after publishing the file, before the journal recorded completion" });
+        restartDaemon("crash during save");
+        say(conn.pane, "scry: the daemon accepted the save, then the connection closed before completion.", "er");
+        say(conn.pane, `scry: outcome unknown. Do not repeat the save. Check: scry op ${opId}`, "wa");
+        P.last.lostOp = opId;
+        return { lost: true, op };
+      }
+      const op = record(opId, method, r);
+      if (dropReply(conn, opId)) return { lost: true, op };
+      reply(conn, id, { operation: acc }, "accepted");
+      if (o.between) o.between();
+      event(conn, "event.operation", { operation: op }, op.state);
+      return { op };
+    }
+    const op = record(opId, method, r);
+    if (dropReply(conn, opId)) return { lost: true, op };
+    reply(conn, id, { operation: r.replyValue ? Object.assign({}, op, { value: r.replyValue }) : op }, op.state);
+    return { op };
+  }
+  function dropReply(conn, opId) {
+    const P = S.panes[conn.pane];
+    if (!P.drop) return false;
+    P.drop = false; P.last.lostOp = opId;
+    W({ pane: conn.pane, dir: "note", k: "note", title: "✕ fault: transport lost; the reply never arrives (the daemon already recorded the outcome)" });
+    closeConn(conn, "transport lost");
+    say(conn.pane, "scry: connection lost before the reply arrived.", "er");
+    say(conn.pane, `scry: outcome unknown. Do not repeat the command. Check: scry op ${opId}`, "wa");
+    hooks.faults && hooks.faults();
+    return true;
+  }
+  const opFailed = (e) => e && e.data ? `${e.data.kind}: ${e.message}` : "";
+
+  /* ----- daemon lifecycle ----- */
+  function restartDaemon(why) {
+    for (const c of S.conns.slice()) {
+      const P = S.panes[c.pane];
+      if (P.att && P.att.conn === c) say(c.pane, `scry: connection closed (${why}). You are detached. Running processes did not survive.`, "er");
+      closeConn(c, "transport lost (" + why + ")");
+    }
+    let lost = 0;
+    for (const id in S.sessions) {
+      const s = S.sessions[id];
+      if (s.state === "running" || s.state === "starting") { s.state = "lost"; lost++; }
+      s.control = { generation: s.control.generation + 1, holder: null, leaseUntil: 0 };
+      s.rev = rev();
+    }
+    for (const id in S.ops) { const op = S.ops[id]; if (op.state === "accepted" || op.state === "running") op.state = "unknown"; }
+    S.incarnation = "inc-" + hex(6); S.seq = 0; S.running = true;
+    W({ pane: "D", dir: "note", k: "note", title: `⟳ scryned restarted: incarnation ${S.incarnation}; ${lost} running session(s) marked lost; workspace, attention and operation records kept` });
+    hooks.status && hooks.status();
+  }
+
+  /* ----- terminal helpers ----- */
+  function screenJSON(s) {
+    const cols = s.size.cols, rows = s.size.rows;
+    const vis = s.screen.slice(-rows);
+    const rowData = line => {
+      const cells = Array.from(line).slice(0, cols), n = cells.length;
+      const runs = [];
+      if (n) runs.push({ n, text: cells.join("") });
+      if (cols - n) runs.push({ n: cols - n });
+      return { runs };
+    };
+    const primary = [];
+    for (let i = 0; i < rows; i++) primary.push(rowData(vis[i] || ""));
+    const alternate = Array.from({ length: rows }, () => ({ runs: [{ n: cols }] }));
+    const scr = {
+      format: "screen-v1", size: { cols, rows }, primary, alternate,
+      scrollback: { base: "0", total: 0, rows: [] }, active: "primary",
+      cursor: { row: Math.min(vis.length, rows - 1), col: 0, visible: true, shape: "block", blink: false },
+      title: s.title, modes: { applicationCursor: false, applicationKeypad: false, bracketedPaste: true, focusEvents: false, mouse: "off", mouseEncoding: "legacy" },
+      palette: PALETTE, defaultForeground: "#e5e5e5", defaultBackground: "#000000"
+    };
+    return JSON.stringify(scr);
+  }
+  function pushOutput(s, lines) {
+    const start = s.screen.length;
+    s.screen.push(...lines);
+    s.outSeq++;
+    const changes = lines.map((l, i) => ({ type: "row", screen: "primary", index: Math.min(start + i, s.size.rows - 1), row: { runs: [{ n: Array.from(l).length || 1, text: l || " " }, { n: Math.max(0, s.size.cols - (Array.from(l).length || 1)) }].filter(r => r.n) } }));
+    const body = JSON.stringify({ sequence: u64(s.outSeq), changes });
+    const len = utf8(body).length;
+    const lenPrefix = new Uint8Array([(len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255]);
+    const rec = new Uint8Array(4 + len); rec.set(lenPrefix); rec.set(utf8(body), 4);
+    for (const k of ["A", "B"]) {
+      const P = S.panes[k];
+      if (P.att && P.att.sid === s.id && P.att.conn.alive) {
+        bin(P.att.conn, "d2c", P.att.out, P.att.outOff, false, rec, `output update ${s.outSeq}`);
+        P.att.outOff += rec.length;
+        for (const l of lines) say(k, "│ " + l, "o");
+      }
+    }
+  }
+  function react(s, text) {
+    const a = S.attention[s.id];
+    const prof = S.profiles[s.profileId] || {};
+    if (prof.kind === "agent") {
+      const lines = ["> " + text];
+      if (a.status === "needsPermission" && /^(y|yes|1)$/i.test(text)) lines.push("● Edit approved. Writing src/lexer.rs", "● Working…");
+      else lines.push("● Noted: " + text, "● Working…");
+      pushOutput(s, lines);
+      if (a.status !== "working") { a.status = "working"; a.source = "typing"; a.unread = false; a.message = null; a.since = iso(); touchAttention(s.id); }
+      return;
+    }
+    const cmd = text.trim().split(/\s+/)[0];
+    const outs = {
+      pwd: ["/home/dev/src/api"], ls: ["Cargo.toml  README.md  notes.md  src  tests"], date: [iso()],
+      "git": ["On branch lexer-split", " M notes.md", " M src/parser.rs"], make: ["deploying api to staging…", "done: api@staging is live"],
+      echo: [text.replace(/^echo\s*/, "")], whoami: ["dev"]
+    };
+    pushOutput(s, ["dev@desk ~/src/api $ " + text].concat(outs[cmd] || ["zsh: command not found: " + cmd], ["dev@desk ~/src/api $"]));
+  }
+  function deliverInput(p, text) {
+    const P = S.panes[p], att = P.att, conn = att.conn, s = S.sessions[att.sid];
+    const bytes = utf8(text + "\r"), len = bytes.length;
+    const off = att.inOff;
+    bin(conn, "c2d", att.inp, off, false, bytes, "input frame");
+    att.inOff += len;
+    if (s.state !== "running") {
+      event(conn, "event.inputRefused", { attachmentId: att.attId, offset: u64(off), length: len, reason: "io" }, "io");
+      say(p, `! ${s.id} is ${s.state}; it accepts no input. Nothing was delivered.`, "wa");
+      return;
+    }
+    if (s.control.holder && s.control.holder !== conn.id) {
+      event(conn, "event.inputRefused", { attachmentId: att.attId, offset: u64(off), length: len, reason: "held", control: ctl(s) }, "held");
+      say(p, `! input refused: ${s.id} is held by ${hostOf(s.control.holder)}, generation ${s.control.generation}.`, "wa");
+      say(p, "  Nothing reached the terminal. scry does not resend it. Type :take to take control.", "wa");
+      return;
+    }
+    if (!s.control.holder) {
+      s.control.generation++; s.control.holder = conn.id;
+      say(p, `· control acquired by this keystroke (generation ${s.control.generation}, lease 5 s)`, "d");
+    }
+    s.control.leaseUntil = S.clock + 5000;
+    touchSession(s);
+    if (P.cut) {
+      P.cut = false; hooks.faults && hooks.faults();
+      W({ pane: p, dir: "note", k: "note", title: "✕ fault: link cut after the frame left the client; the daemon wrote it to the PTY, but the credit never arrives" });
+      react(s, text);
+      closeConn(conn, "transport lost");
+      say(p, `! link lost. ${len} byte(s) after offset ${off} were sent but never credited.`, "wa");
+      say(p, "  These bytes are UNCERTAIN: they may or may not have reached the terminal.", "wa");
+      say(p, "  scry does not send them again. Reattach to see what happened.", "wa");
+      return;
+    }
+    att.delivered += len;
+    event(conn, "event.streamCredit", { stream: att.inp, through: u64(65536 + att.delivered) }, "delivered through " + (65536 + att.delivered));
+    react(s, text);
+  }
+
+  /* ----- commands ----- */
+  function tokenize(line) {
+    const out = [], re = /"([^"]*)"|'([^']*)'|(\S+)/g; let m;
+    while ((m = re.exec(line))) out.push(m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]);
+    return out;
+  }
+  function opt(args, name) { const i = args.indexOf(name); if (i < 0) return undefined; const v = args[i + 1]; args.splice(i, 2); return v === undefined ? "" : v; }
+  function flag(args, name) { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; }
+  const pad = (s, n) => { s = String(s); return s.length >= n ? s + " " : s + " ".repeat(n - s.length); };
+  const tbl = (p, rows) => { const w = rows[0].map((_, i) => Math.max(...rows.map(r => String(r[i]).length)) + 2); rows.forEach((r, j) => say(p, r.map((c, i) => pad(c, w[i])).join("").trimEnd(), j ? "o" : "d")); };
+  const projId = name => { for (const id in S.projects) if (S.projects[id].name === name || id === name) return id; return null; };
+
+  const HELP = [
+    ["scryned token new --label L", "Daemon host only: mint a root token (prints the secret once)"],
+    ["scry login PROFILE", "Store the pasted token and verify it"],
+    ["scry use PROFILE", "Switch to another stored connection profile"],
+    ["scry ls", "Sessions with state, attention and control"],
+    ["scry inbox", "Attention rows with their revisions"],
+    ["scry read|dismiss|clear SESSION REV", "Attention actions bound to the revision you saw"],
+    ["scry new [--profile shell|claude|codex] [--project api]", "terminal.create"],
+    ["scry attach SESSION", "Attach; then type lines. :take :release :resize 120x40 :detach"],
+    ["scry resume SESSION [--mode auto|restart|shell]", "New session for an exited or lost one"],
+    ["scry end SESSION [--force]", "End the process"],
+    ["scry report SESSION STATE [--kind permission] [--message M]", "Hook report (session.report)"],
+    ["scry stat PATH / scry cat PATH", "file.stat / file.read"],
+    ["scry save PATH --rev REV \"TEXT\"", "Conditional save (replace)"],
+    ["scry save PATH --create \"TEXT\"", "Create-if-absent save (restore)"],
+    ["scry op OPERATION", "operation.get: what happened?"],
+    ["scry token issue --label L", "credential.issue"],
+    ["scry token list / scry token revoke ID", "credential.list / credential.revoke"],
+    ["scry project new NAME PATH", "root.add + project.put"],
+    ["scry git status / scry search TEXT", "git.status / search.text job"],
+    ["scry stop [--yes REV]", "daemon.inspect, then a confirmed daemon.stop"],
+    ["scry version", "Versions of scry and the daemon"],
+    ["clear", "Clear this pane"]
+  ];
+
+  function exec(p, line) {
+    line = line.trim();
+    if (!line) return;
+    const P = S.panes[p];
+    tick(300);
+    if (P.att) return attachLine(p, line);
+    const a = tokenize(line);
+    if (a[0] === "help" || (a[0] === "scry" && (!a[1] || a[1] === "help"))) { HELP.forEach(([c, d]) => say(p, pad(c, 58) + d, "d")); return; }
+    if (a[0] === "clear") { hooks.clear(p); return; }
+    if (a[0] === "scryned") return scryned(p, a.slice(1));
+    if (a[0] !== "scry") { say(p, `${a[0]}: command not found. Commands start with scry. Type help.`, "er"); return; }
+    const cmd = a[1], args = a.slice(2);
+    const f = COMMANDS[cmd];
+    if (!f) { say(p, `scry: unknown command: ${cmd}. Type help.`, "er"); return; }
+    f(p, args);
+    hooks.status && hooks.status();
+  }
+
+  function scryned(p, args) {
+    if (args[0] !== "token") { say(p, "scryned: this mockup supports only: scryned token new|list|revoke", "er"); return; }
+    if (p !== "B") { say(p, "scryned: no daemon state on this machine. Run scryned token commands on the daemon host (pane B).", "er"); return; }
+    const sub = args[1], rest = args.slice(2);
+    note(p, "local command: scryned token " + sub + " → locks and writes the protected credential store; no RPC");
+    if (sub === "new") {
+      const label = opt(rest, "--label");
+      if (!label) { say(p, "scryned: --label is required", "er"); return; }
+      const c = { credentialId: "cr-" + (++S.credN), label, source: "cli", createdAt: iso(), revoked: false, secret: secret() };
+      S.credentials.push(c); S.clipboard = c.secret;
+      say(p, c.credentialId); say(p, c.secret);
+      say(p, "(secret printed once; copied to the playground clipboard for scry login)", "d");
+      return;
+    }
+    if (sub === "list") { listCreds(p, S.credentials); return; }
+    if (sub === "revoke") {
+      if (flag(rest, "--all")) { const ids = S.credentials.filter(c => !c.revoked).map(c => c.credentialId); revokeIds(ids); say(p, "revoked: " + (ids.join(" ") || "(none)")); return; }
+      const ids = collectRevoke(rest[0]);
+      if (!ids) { say(p, "scryned: no such credential", "er"); return; }
+      revokeIds(ids); say(p, "revoked: " + ids.join(" ")); return;
+    }
+    say(p, "scryned: token new|list|revoke", "er");
+  }
+  function listCreds(p, list) {
+    const rows = [["CREDENTIAL", "LABEL", "SOURCE", "CREATED", "REVOKED"]];
+    list.forEach(c => rows.push([c.credentialId, c.label, c.source, c.createdAt.slice(11, 19), c.revoked ? "yes" : "no"]));
+    if (list.length) tbl(p, rows); else say(p, "(no credentials)", "d");
+  }
+  function collectRevoke(id) {
+    return S.credentials.find(c => c.credentialId === id) ? [id] : null;
+  }
+  function revokeIds(ids) {
+    ids.forEach(id => { const c = S.credentials.find(x => x.credentialId === id); if (c) c.revoked = true; });
+    for (const c of S.conns.slice()) if (ids.includes(c.credentialId)) {
+      const P = S.panes[c.pane];
+      if (P.att && P.att.conn === c) say(c.pane, "scry: the daemon closed this connection: credential revoked (1008). Control is released.", "er");
+      if (c.longLived) closeConn(c, "1008 credential revoked");
+    }
+  }
+
+  const COMMANDS = {
+    login(p, args) {
+      const prof = args[0];
+      if (!prof) { say(p, "usage: scry login PROFILE", "er"); return; }
+      if (!S.clipboard) { say(p, "Paste token: (the clipboard is empty) — run scryned token new on the host or scry token issue first.", "er"); return; }
+      say(p, "Paste token for " + prof + ": " + "•".repeat(12) + " (from the playground clipboard)", "d");
+      const P = S.panes[p], prev = P.profile;
+      P.tokens[prof] = S.clipboard; P.profile = prof;
+      const conn = connect(p, false, false);
+      if (!conn) { delete P.tokens[prof]; P.profile = prev; return; }
+      const cred = S.credentials.find(c => c.credentialId === conn.credentialId);
+      say(p, `Logged in to workspace ${S.workspaceId} as "${cred.label}" (${conn.credentialId}).`, "ok");
+      say(p, "The token is stored in the OS credential store under profile " + prof + ".", "d");
+      closeConn(conn, "1000 normal");
+    },
+    use(p, args) {
+      const P = S.panes[p];
+      if (!P.tokens[args[0]]) { say(p, "scry: no stored token for profile " + args[0], "er"); return; }
+      P.profile = args[0]; say(p, "Using profile " + args[0] + ".", "d");
+    },
+    version(p) {
+      oneShot(p, false, () => say(p, `scry 0.2 (protocol 0.2) · scryned 0.2.0 on linux · workspace ${S.workspaceId} · ${S.incarnation}`));
+    },
+    ls(p) {
+      oneShot(p, true, () => {
+        const rows = [["SESSION", "PROJECT", "STATE", "ATTENTION", "CONTROL", "TITLE"]];
+        for (const id in S.sessions) {
+          const s = S.sessions[id], a = S.attention[id];
+          const c = s.control.holder ? `${HOST[(S.conns.find(x => x.id === s.control.holder) || {}).pane] || s.control.holder} g${s.control.generation} ${((s.control.leaseUntil - S.clock) / 1000).toFixed(1)}s` : `free g${s.control.generation}`;
+          rows.push([id, s.projectId ? S.projects[s.projectId].name : "(orphan)", s.state + (s.history === "unavailable" ? " (no history)" : ""), a ? a.status + (a.unread ? " •" : "") : "-", c, s.title || ""]);
+        }
+        tbl(p, rows);
+        say(p, "(rows from the state.page snapshot; • = unread)", "d");
+      });
+    },
+    inbox(p) {
+      oneShot(p, true, () => {
+        const rows = [["SESSION", "STATUS", "UNREAD", "REVISION", "MESSAGE"]];
+        for (const id in S.attention) { const a = S.attention[id]; rows.push([id, a.status, a.unread ? "yes" : "no", a.rev, a.message || ""]); S.panes[p].last.att[id] = a.rev; }
+        tbl(p, rows);
+        say(p, "Act on a row with its revision, e.g. scry dismiss s-1 " + (S.attention["s-1"] ? S.attention["s-1"].rev : "REV"), "d");
+      });
+    },
+    read(p, args) { attentionAct(p, "attention.markRead", args); },
+    dismiss(p, args) { attentionAct(p, "attention.dismiss", args); },
+    clear(p, args) { attentionAct(p, "attention.clear", args); },
+    new(p, args) {
+      const prof = opt(args, "--profile") || "shell", projName = opt(args, "--project") || "api";
+      const pid = projId(projName);
+      if (!S.profiles[prof]) { say(p, "scry: no launch profile " + prof + " (shell, claude, codex)", "er"); return; }
+      if (!pid) { say(p, "scry: no project " + projName, "er"); return; }
+      oneShot(p, true, conn => {
+        const r = mutate(conn, "terminal.create", { projectId: pid, profileId: prof, cwd: loc(""), size: { cols: 100, rows: 30 }, meta: {} }, () => {
+          const id = "s-" + (++S.sessN), agent = S.profiles[prof].kind === "agent", conv = prof === "claude" ? hex(8) : null;
+          const typed = prof === "claude" ? "claude --session-id " + conv : prof === "codex" ? "codex" : null;
+          const s = newSession(id, prof, typed ? prof + " · new" : "zsh · ~/src/api", conv, 0, 1, ["dev@desk ~/src/api $" + (typed ? " " + typed : "")]);
+          S.sessions[id] = s;
+          S.attention[id] = { status: agent ? "working" : "idle", source: agent ? "command" : "shell", unread: false, isAgent: agent, app: agent ? prof : null, message: null, since: iso(), exit: null, rev: rev() };
+          publish("session", id); publish("attention", id);
+          return { value: { sessionId: id } };
+        });
+        if (r.op && !r.lost) { say(p, r.op.value.sessionId, "ok"); S.panes[p].last.session = r.op.value.sessionId; }
+        else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+      });
+    },
+    attach(p, args) {
+      const sid = args[0], P = S.panes[p];
+      if (!sid) { say(p, "usage: scry attach SESSION", "er"); return; }
+      const conn = connect(p, true, true);
+      if (!conn) return;
+      const s = S.sessions[sid];
+      const id = send(conn, "terminal.attach", { sessionId: sid, credit: "65536" });
+      if (!s) { fail(conn, id, errObj(-32004, "notFound", "never", "No such session")); say(p, "scry: notFound: no session " + sid, "er"); closeConn(conn, "1000 normal"); return; }
+      const attId = "att-" + (++S.attN), ck = ++S.streamN, out = ++S.streamN, inp = ++S.streamN, cpId = "cp-" + hex(4);
+      const json = screenJSON(s), len = utf8(json).length, dig = sha256Hex(json);
+      reply(conn, id, { attachmentId: attId, checkpointId: cpId, sequence: u64(s.outSeq), mode: "checkpoint", historyGap: false, control: ctl(s),
+        checkpoint: { stream: ck, direction: "download", kind: "checkpoint", length: u64(len), sha256: dig, owner: attId },
+        output: { stream: out, direction: "download", kind: "terminal", length: null, sha256: null, owner: attId },
+        input: { stream: inp, direction: "upload", kind: "input", length: null, sha256: null, owner: attId },
+        features: FEATURES, limitations: ["images", "extended-keyboard", "clipboard"] }, attId + ", checkpoint " + len + " B");
+      event(conn, "event.streamCredit", { stream: inp, through: "65536" }, "input window");
+      bin(conn, "d2c", ck, 0, true, json, "checkpoint screen-v1");
+      note(p, `client verifies length ${len} and sha256 ${short(dig)} before publishing`);
+      let r = send(conn, "stream.finish", { stream: ck, sha256: dig }); reply(conn, r, { complete: true });
+      r = send(conn, "terminal.ready", { attachmentId: attId, checkpointId: cpId, sequence: u64(s.outSeq) }); reply(conn, r, { ready: true });
+      r = send(conn, "stream.credit", { stream: out, through: "1048576" }); reply(conn, r, { through: "1048576" });
+      P.att = { conn, sid, attId, ck, out, inp, inOff: 0, outOff: 0, delivered: 0 };
+      say(p, `attached ${sid} · checkpoint ${len} B verified (sha256 ${short(dig)}) · ${s.state}`, "d");
+      hooks.screen(p, s.screen.slice(-12), s.title);
+      say(p, s.control.holder ? `· held by ${hostOf(s.control.holder)} (generation ${s.control.generation}). You are watching.` : `· free (generation ${s.control.generation}). You are watching until you type.`, "d");
+      say(p, "  Type a line to send it. :take  :release  :resize 120x40  :detach", "d");
+    },
+    resume(p, args) {
+      const sid = args[0], mode = opt(args, "--mode") || "auto";
+      oneShot(p, true, conn => {
+        const r = mutate(conn, "terminal.resume", { sessionId: sid, mode }, () => {
+          const old = S.sessions[sid];
+          if (!old) return { reject: errObj(-32004, "notFound", "never", "No such session") };
+          if (old.state !== "exited" && old.state !== "lost") return { reject: errObj(-32003, "invalidState", "resync", "Session is " + old.state + "; only exited or lost sessions resume") };
+          const id = "s-" + (++S.sessN), prof = S.profiles[old.profileId] || {};
+          const useResume = (mode === "auto" || mode === "resume") && prof.kind === "agent" && old.agentConversationId;
+          const typed = mode === "shell" ? null : useResume ? prof.resume.replace("{agent_session}", old.agentConversationId) : prof.command ? prof.command.replace("{agent_session}", hex(8)) : null;
+          const s = newSession(id, old.profileId, typed ? old.profileId + " · resumed" : "zsh · ~/src/api", useResume ? old.agentConversationId : null, 0, 1, ["dev@desk ~/src/api $" + (typed ? " " + typed : "")]);
+          s.projectId = old.projectId; S.sessions[id] = s;
+          S.attention[id] = { status: typed && prof.kind === "agent" ? "working" : "idle", source: "command", unread: false, isAgent: prof.kind === "agent", app: prof.kind === "agent" ? old.profileId : null, message: null, since: iso(), exit: null, rev: rev() };
+          publish("session", id); publish("attention", id);
+          s._typed = typed;
+          return { value: { sessionId: id } };
+        });
+        if (r.op && !r.lost) { const s = S.sessions[r.op.value.sessionId]; say(p, `${r.op.value.sessionId} started (new session; ${sid} keeps its ID and history)`, "ok"); if (s._typed) say(p, "typed: " + s._typed, "d"); }
+        else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+      });
+    },
+    end(p, args) {
+      const sid = args[0], force = flag(args, "--force");
+      oneShot(p, true, conn => {
+        const s = S.sessions[sid];
+        const r = mutate(conn, "terminal.end", { sessionId: sid, expectedRevision: s ? s.rev : "rv-0", force }, () => {
+          if (!s) return { reject: errObj(-32004, "notFound", "never", "No such session") };
+          if (s.state !== "running") return { reject: errObj(-32003, "invalidState", "resync", "Session is " + s.state) };
+          s.state = "exited"; s.exit = { code: force ? null : 0, signal: force ? "SIGKILL" : null, endedAt: iso(), reason: force ? "forced" : "hangup" };
+          s.control = { generation: s.control.generation + 1, holder: null, leaseUntil: 0 }; touchSession(s);
+          const a = S.attention[sid]; a.status = "exited"; a.source = "exit"; a.unread = true; a.exit = s.exit; a.since = iso(); touchAttention(sid);
+          return { value: { sessionId: sid } };
+        }, { deadlineMs: 15000 });
+        if (r.op && !r.lost) say(p, `${sid} exited (${force ? "SIGKILL" : "code 0"}). Its final screen stays for 24 h.`, "ok");
+        else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+      });
+    },
+    report(p, args) {
+      const sid = args[0], st = args[1], kind = opt(args, "--kind"), msg = opt(args, "--message");
+      const params = { sessionId: sid, state: st };
+      if (kind) params.kind = kind; if (msg) params.message = msg;
+      oneShot(p, true, conn => {
+        const r = mutate(conn, "session.report", params, () => {
+          const a = S.attention[sid];
+          if (!a) return { reject: errObj(-32004, "notFound", "never", "No such session") };
+          const map = { idle: "idle", working: "working", done: "done", error: "error", clear: "idle", blocked: kind === "question" ? "needsInput" : kind === "auth" ? "needsAuth" : "needsPermission" };
+          if (!map[st]) return { reject: errObj(-32602, "invalidParams", "never", "state must be idle, working, blocked, done, error or clear") };
+          a.status = map[st]; a.source = "report"; a.unread = st !== "idle" && st !== "working" && st !== "clear"; a.message = msg || null; a.since = iso();
+          touchAttention(sid);
+          return { value: { row: rowOf("attention", sid) } };
+        });
+        if (r.op && !r.lost) say(p, `${sid} attention → ${S.attention[sid].status}`, "ok");
+        else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+      });
+    },
+    stat(p, args) {
+      const path = args[0], P = S.panes[p];
+      oneShot(p, false, conn => {
+        const params = { file: loc(path) };
+        if (P.last.sha[path]) params.knownSha256 = P.last.sha[path];
+        const id = send(conn, "file.stat", params);
+        const f = S.files[path];
+        if (!f) { fail(conn, id, errObj(-32004, "notFound", "never", "Confirmed absent at location", { location: loc(path) })); say(p, `scry: notFound: ${path} is confirmed absent on the host (deleted).`, "er"); return; }
+        const v = versionOf(path), hm = params.knownSha256 ? params.knownSha256 === v.sha256 : null;
+        reply(conn, id, { version: v, hashMatches: hm }, v.revision + (hm === null ? "" : " hashMatches " + hm));
+        tbl(p, [["REVISION", "LENGTH", "SHA256", "NATIVE ID", "KIND", "HASH MATCHES"], [v.revision, v.length, short(v.sha256), v.nativeId, v.kind, hm === null ? "(no known digest)" : String(hm)]]);
+        const sub = P.last.submitted;
+        if (sub && sub.path === path && sub.sha === v.sha256 && P.last.lostOp) {
+          say(p, `The digest equals the bytes you submitted. That does NOT prove ${P.last.lostOp} succeeded.`, "wa");
+          say(p, "  Only the operation record proves an outcome. Keep the draft until you decide.", "wa");
+        }
+        P.last.rev[path] = v.revision; P.last.sha[path] = v.sha256;
+        return v;
+      });
+    },
+    cat(p, args) {
+      const path = args[0], P = S.panes[p];
+      oneShot(p, false, conn => {
+        let id = send(conn, "file.stat", { file: loc(path) });
+        const f = S.files[path];
+        if (!f) { fail(conn, id, errObj(-32004, "notFound", "never", "Confirmed absent at location", { location: loc(path) })); say(p, `scry: notFound: ${path} is confirmed absent on the host.`, "er"); return; }
+        const v = versionOf(path);
+        reply(conn, id, { version: v, hashMatches: null }, v.revision);
+        id = send(conn, "file.read", { file: loc(path), expectedRevision: v.revision, offset: "0", length: Number(v.length), credit: "65536" });
+        const st = ++S.streamN;
+        reply(conn, id, { version: v, offset: "0", length: Number(v.length), stream: { stream: st, direction: "download", kind: "file", length: v.length, sha256: v.sha256, owner: "rd-" + st } }, "stream " + st);
+        bin(conn, "d2c", st, 0, true, f.bytes, "file bytes");
+        id = send(conn, "stream.finish", { stream: st, sha256: v.sha256 }); reply(conn, id, { complete: true });
+        f.bytes.replace(/\n$/, "").split("\n").forEach(l => say(p, l));
+        say(p, `(${path} · ${v.revision} · sha256 ${short(v.sha256)})`, "d");
+        P.last.rev[path] = v.revision; P.last.sha[path] = v.sha256;
+      });
+    },
+    save(p, args) {
+      const path = args[0], P = S.panes[p];
+      const rv = opt(args, "--rev"), create = flag(args, "--create");
+      const text = args.slice(1).join(" ");
+      if (!path || (!rv && !create) || !text) {
+        say(p, "usage: scry save PATH --rev REV \"TEXT\"   (REV is the revision you read)", "er");
+        say(p, "       scry save PATH --create \"TEXT\"    (create-if-absent, for restore)", "er");
+        return;
+      }
+      const bytes = text.replace(/\\n/g, "\n") + "\n", len = utf8(bytes).length, dig = sha256Hex(bytes);
+      note(p, "client records operation ID, target, revision and bytes in its recovery store before sending");
+      P.last.submitted = { path, sha: dig };
+      oneShot(p, false, conn => {
+        let id = send(conn, "upload.open", { purpose: "file", length: u64(len), sha256: dig });
+        const upId = "up-" + (++S.upN), st = ++S.streamN;
+        reply(conn, id, { uploadId: upId, stream: { stream: st, direction: "upload", kind: "upload", length: u64(len), sha256: dig, owner: upId }, through: "1048576" }, upId);
+        bin(conn, "c2d", st, 0, true, bytes, "upload bytes");
+        event(conn, "event.streamComplete", { stream: st, sha256: dig, length: u64(len) }, "upload verified");
+        const params = { target: loc(path), mode: create ? "create" : "replace", expectedRevision: create ? null : rv, uploadId: upId, sha256: dig, length: u64(len) };
+        const r = mutate(conn, "file.save", params, opId => {
+          const f = S.files[path];
+          if (create && f) return { state: "failed", disposition: "none", error: errObj(-32005, "conflict", "resync", "Target exists; create never replaces", { revision: f.rev }, opId) };
+          if (!create && !f) return { state: "failed", disposition: "none", error: errObj(-32004, "notFound", "never", "Target is absent", null, opId) };
+          if (!create && f.rev !== rv) return { state: "failed", disposition: "none", error: errObj(-32005, "conflict", "resync", "Target changed before publication", { revision: f.rev }, opId) };
+          if (S.crashSave) { S.crashSave = false; S.files[path] = fileEntry(bytes); hooks.faults && hooks.faults(); return { crash: true }; }
+          if (f && f.bytes === bytes) { const v = versionOf(path); return { value: { version: v, effect: "unchanged" } }; }
+          S.files[path] = fileEntry(bytes);
+          return { value: { version: versionOf(path), effect: create ? "created" : "written" } };
+        }, { accepted: true });
+        if (r.lost || !r.op) { if (r.error) say(p, "scry: " + opFailed(r.error), "er"); return; }
+        const op = r.op;
+        if (op.state === "succeeded") {
+          say(p, `saved ${path} → ${op.value.version.revision} (effect ${op.value.effect}, ${op.operationId})`, "ok");
+          say(p, "The document returns to preview. The recovery copy is released.", "d");
+          P.last.rev[path] = op.value.version.revision; P.last.sha[path] = op.value.version.sha256;
+          id = send(conn, "operation.ack", { operationId: op.operationId }); reply(conn, id, { acknowledged: true }, "recovery blobs released");
+        } else if (op.error.data.kind === "conflict") {
+          say(p, `conflict: ${path} is now ${op.error.data.details.revision}, not ${create ? "absent" : rv}. Nothing was written (disposition none).`, "er");
+          say(p, create ? "  Create never overwrites a file that appeared meanwhile. Your text stays in your draft." : "  Your text stays in your draft. Read the file again, merge, then save with the new revision.", "wa");
+        } else say(p, "scry: " + opFailed(op.error), "er");
+      });
+    },
+    op(p, args) {
+      const opId = args[0];
+      if (!opId) { say(p, "usage: scry op OPERATION", "er"); return; }
+      oneShot(p, false, conn => {
+        const id = send(conn, "operation.get", { operationId: opId });
+        const op = S.ops[opId] || null;
+        reply(conn, id, { operation: op }, op ? op.state : "null");
+        if (!op) { say(p, `${opId}: no record.`, "wa"); say(p, "  Unknown outcome. Null does NOT mean 'did not run'. Inspect the actual state; do not resend.", "wa"); return; }
+        say(p, `${opId}  ${op.method}  state=${op.state}  disposition=${op.disposition}`, op.state === "succeeded" ? "ok" : op.state === "unknown" ? "wa" : "er");
+        if (op.value) say(p, "  value: " + JSON.stringify(op.value).slice(0, 300), "d");
+        if (op.error) say(p, "  error: " + op.error.data.kind + ": " + op.error.message, "d");
+        if (op.state === "unknown") {
+          say(p, "  The daemon cannot prove what happened. scry keeps the draft and will not resend.", "wa");
+          say(p, "  Compare the file (scry stat) and decide on a NEW explicit action.", "wa");
+        } else if (op.state === "succeeded") say(p, "  It happened exactly once. Do not run the command again.", "d");
+      });
+    },
+    token(p, args) {
+      const sub = args[0], rest = args.slice(1);
+      if (sub === "issue") {
+        const label = opt(rest, "--label");
+        if (!label) { say(p, "usage: scry token issue --label L", "er"); return; }
+        oneShot(p, false, conn => {
+          const r = mutate(conn, "credential.issue", { label }, () => {
+            const c = { credentialId: "cr-" + (++S.credN), label, source: "issued", createdAt: iso(), revoked: false, secret: secret() };
+            S.credentials.push(c); S.clipboard = c.secret;
+            return { value: { credentialId: c.credentialId, createdAt: c.createdAt, secretUnavailable: true },
+              replyValue: { credentialId: c.credentialId, secret: "«43-char secret, shown once; masked in logs»", createdAt: c.createdAt }, _c: c };
+          });
+          if (r.op && !r.lost) { const c = S.credentials.find(x => x.credentialId === r.op.value.credentialId); say(p, c.credentialId, "ok"); say(p, c.secret); say(p, "(shown once; copied to the playground clipboard. Later lookups return secretUnavailable.)", "d"); }
+          else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+        });
+        return;
+      }
+      if (sub === "list") {
+        oneShot(p, false, conn => {
+          const id = send(conn, "credential.list", { limit: 100 });
+          const items = S.credentials.map(c => ({ credentialId: c.credentialId, label: c.label, createdAt: c.createdAt, revoked: c.revoked, source: c.source }));
+          reply(conn, id, { items, nextCursor: null, snapshotId: "snap-" + (++S.snapN) }, items.length + " credentials, no secrets");
+          listCreds(p, S.credentials);
+        });
+        return;
+      }
+      if (sub === "revoke") {
+        const cid = rest[0];
+        oneShot(p, false, conn => {
+          let ids = null;
+          const r = mutate(conn, "credential.revoke", { credentialId: cid }, () => {
+            ids = collectRevoke(cid);
+            if (!ids) return { reject: errObj(-32004, "notFound", "never", "No such credential") };
+            return { value: { revoked: cid } };
+          });
+          if (r.op && !r.lost) { say(p, "revoked: " + ids.join(" "), "ok"); revokeIds(ids); }
+          else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+        });
+        return;
+      }
+      say(p, "usage: scry token issue|list|revoke", "er");
+    },
+    project(p, args) {
+      if (args[0] !== "new" || !args[1] || !args[2]) { say(p, "usage: scry project new NAME PATH", "er"); return; }
+      const name = args[1], path = args[2];
+      oneShot(p, true, conn => {
+        let rootId = null;
+        const r1 = mutate(conn, "root.add", { nativePath: path }, () => {
+          for (const id in S.roots) if (S.roots[id].displayPath === path) { rootId = id; return { value: { row: rowOf("root", id) } }; }
+          rootId = "root-" + name; S.roots[rootId] = { displayPath: path, platform: "unix", caseSensitive: true, exists: true, repositoryId: null, rev: rev() };
+          publish("root", rootId);
+          return { value: { row: rowOf("root", rootId) } };
+        });
+        if (!r1.op || r1.lost) { if (r1.error) say(p, "scry: " + opFailed(r1.error), "er"); return; }
+        const pid = "p-" + name;
+        const r2 = mutate(conn, "project.put", { projectId: pid, expectedRevision: null, value: { name, items: [{ kind: "root", rootId }], meta: {}, createdAt: iso() } }, () => {
+          if (S.projects[pid]) return { reject: errObj(-32005, "conflict", "resync", "Project exists", { revision: S.projects[pid].rev }) };
+          S.projects[pid] = { name, items: [{ kind: "root", rootId }], meta: {}, createdAt: iso(), rev: rev() };
+          publish("project", pid);
+          return { value: { row: rowOf("project", pid) } };
+        });
+        if (r2.op && !r2.lost) say(p, `project ${name} (${pid}) with root ${rootId} → ${path}`, "ok");
+        else if (r2.error) say(p, "scry: " + opFailed(r2.error), "er");
+      });
+    },
+    git(p, args) {
+      if (args[0] !== "status") { say(p, "usage: scry git status", "er"); return; }
+      oneShot(p, false, conn => {
+        const id = send(conn, "git.status", { repositoryId: "repo-api", limit: 100 });
+        const items = [];
+        if (!S.files["notes.md"]) items.push({ path: loc("notes.md"), status: "deleted", staged: false, unstaged: true });
+        else if (S.files["notes.md"].bytes !== S.initialNotes) items.push({ path: loc("notes.md"), status: "modified", staged: false, unstaged: true });
+        items.push({ path: loc("src/parser.rs"), status: "modified", staged: false, unstaged: true });
+        items.push({ path: loc("src/lexer.rs"), status: "untracked", staged: false, unstaged: false });
+        reply(conn, id, { items, nextCursor: null, snapshotId: "snap-" + (++S.snapN) }, items.length + " entries");
+        say(p, "## lexer-split...origin/lexer-split [ahead 2]", "d");
+        items.forEach(i => say(p, (i.status === "untracked" ? "?? " : i.status === "deleted" ? " D " : " M ") + i.path.segments.map(s => s.value).join("/")));
+      });
+    },
+    search(p, args) {
+      const q = args.join(" ");
+      if (!q) { say(p, "usage: scry search TEXT", "er"); return; }
+      oneShot(p, false, conn => {
+        const st = ++S.streamN;
+        const hits = [];
+        for (const path in S.files) if (S.files[path]) S.files[path].bytes.split("\n").forEach((l, i) => { const c = l.toLowerCase().indexOf(q.toLowerCase()); if (c >= 0) hits.push({ file: loc(path), line: i + 1, column: c + 1, text: l }); });
+        const r = mutate(conn, "search.text", { projectId: "p-api", query: q, regex: false, caseSensitive: false, maxResults: 100 }, () => ({ value: undefined }), {
+          accepted: true, deadlineMs: 60000, output: { stream: st, direction: "download", kind: "job", length: null, sha256: null, owner: "(this operation)" },
+          between: () => {
+            let id = send(conn, "stream.credit", { stream: st, through: "1048576" }); reply(conn, id, { through: "1048576" });
+            bin(conn, "d2c", st, 0, false, hits.map(h => JSON.stringify(h)).join("\n") + (hits.length ? "\n" : ""), "job output (NDJSON)");
+          } });
+        if (!r.op || r.lost) return;
+        hits.forEach(h => say(p, `${h.file.segments.map(s => s.value).join("/")}:${h.line}:${h.column}: ${h.text}`));
+        say(p, `(${hits.length} hit${hits.length === 1 ? "" : "s"}; ${r.op.operationId} ${r.op.state})`, "d");
+      });
+    },
+    stop(p, args) {
+      const yes = opt(args, "--yes");
+      oneShot(p, true, conn => {
+        let id = send(conn, "daemon.inspect", {});
+        const live = Object.values(S.sessions).filter(s => s.state === "running");
+        const drv = "dr-" + S.inspectRev;
+        reply(conn, id, { state: "running", revision: drv, sessions: live.length, operations: Object.keys(S.ops).length }, drv);
+        if (yes === undefined) {
+          say(p, `Stopping scryned ends ${live.length} session(s):`, "wa");
+          live.forEach(s => say(p, `  ${s.id}  ${s.title}`, "wa"));
+          say(p, `To confirm exactly this list, run: scry stop --yes ${drv}`, "d");
+          S.panes[p].last.stopRev = drv;
+          return;
+        }
+        const r = mutate(conn, "daemon.stop", { expectedRevision: yes, sessionIds: live.map(s => s.id) }, () => {
+          if (yes !== "dr-" + S.inspectRev) return { reject: errObj(-32005, "conflict", "resync", "Workspace changed since inspection", { revision: "dr-" + S.inspectRev }) };
+          return { value: undefined };
+        }, { deadlineMs: 60000 });
+        if (r.error && r.error.data.kind === "conflict") { say(p, `conflict: new work started since you looked (now ${r.error.data.details.revision}). Nothing stopped. Run scry stop again.`, "er"); return; }
+        if (r.error) { say(p, "scry: " + opFailed(r.error), "er"); return; }
+        if (r.lost) return;
+        for (const s of live) { s.state = "exited"; s.exit = { code: null, signal: "SIGHUP", endedAt: iso(), reason: "daemon stop" }; s.control.holder = null; const a = S.attention[s.id]; a.status = "exited"; a.source = "exit"; a.unread = true; a.exit = s.exit; a.rev = rev(); s.rev = rev(); }
+        say(p, `scryned stopped. ${live.length} session(s) ended. The outcome is persisted for the next start.`, "ok");
+        for (const c of S.conns.slice()) if (c !== conn) { const P = S.panes[c.pane]; if (P.att && P.att.conn === c) say(c.pane, "scry: daemon stopped; connection closed.", "er"); closeConn(c, "1000 daemon stopped"); }
+        closeConn(conn, "1000 daemon stopped");
+        S.running = false;
+        W({ pane: "D", dir: "note", k: "note", title: "■ scryned exited after an explicit, confirmed stop" });
+      });
+    }
+  };
+  function attentionAct(p, method, args) {
+    const sid = args[0], rv = args[1];
+    if (!sid || !rv) { say(p, `usage: scry ${method.split(".")[1] === "markRead" ? "read" : method.split(".")[1]} SESSION REV   (REV from scry inbox)`, "er"); return; }
+    oneShot(p, true, conn => {
+      const r = mutate(conn, method, { sessionId: sid, expectedRevision: rv }, () => {
+        const a = S.attention[sid];
+        if (!a) return { reject: errObj(-32004, "notFound", "never", "No such session") };
+        if (a.rev !== rv) return { reject: errObj(-32005, "conflict", "resync", "Attention changed", { revision: a.rev, status: a.status }) };
+        if (method === "attention.dismiss" && !["done", "exited"].includes(a.status)) return { reject: errObj(-32005, "conflict", "resync", "Dismiss applies to done or exited", { revision: a.rev, status: a.status }) };
+        if (method === "attention.clear" && !(a.status.startsWith("needs") || a.status === "error")) return { reject: errObj(-32005, "conflict", "resync", "Clear applies to needs* or error", { revision: a.rev, status: a.status }) };
+        if (method === "attention.markRead") a.unread = false; else { a.status = "idle"; a.source = "manual"; a.unread = false; a.message = null; }
+        touchAttention(sid);
+        return { value: { row: rowOf("attention", sid) } };
+      }, { deadlineMs: 5000 });
+      if (r.op && !r.lost) say(p, `${sid} → ${S.attention[sid].status}${S.attention[sid].unread ? " (unread)" : ""}`, "ok");
+      else if (r.error && r.error.data.kind === "conflict") {
+        say(p, `conflict: ${sid} changed since you looked (now ${r.error.data.details.revision}, ${r.error.data.details.status}). Nothing changed.`, "er");
+        say(p, "  The newer attention stays unread for every client. Run scry inbox.", "wa");
+      } else if (r.error) say(p, "scry: " + opFailed(r.error), "er");
+    });
+  }
+  function versionOf(path) {
+    const f = S.files[path], b = utf8(f.bytes);
+    return { file: loc(path), revision: f.rev, length: u64(b.length), sha256: sha256Bytes(b), modifiedAt: null,
+      mediaType: path.endsWith(".md") ? "text/markdown" : path.endsWith(".rs") ? "text/x-rust" : "text/plain",
+      kind: "text", encodingHint: "utf8", lineEndings: "lf", nativeId: f.nativeId, consistency: "checked" };
+  }
+
+  function attachLine(p, line) {
+    const P = S.panes[p], att = P.att;
+    if (!att.conn.alive) { P.att = null; say(p, "scry: the connection is closed. You are no longer attached.", "er"); hooks.status && hooks.status(); return; }
+    const s = S.sessions[att.sid], conn = att.conn;
+    if (line === ":detach" || line === "^]") {
+      const id = send(conn, "terminal.detach", { attachmentId: att.attId }); reply(conn, id, { detached: true });
+      closeConn(conn, "1000 normal (detached)");
+      say(p, `detached from ${att.sid}.` + (s.state === "running" ? " The session keeps running." : ` The session is ${s.state}.`), "d");
+      hooks.status && hooks.status(); return;
+    }
+    if (line === ":take") {
+      const prev = s.control.holder;
+      const r = mutate(conn, "terminal.takeControl", { attachmentId: att.attId, expectedGeneration: u64(s.control.generation) }, () => {
+        s.control.generation++; s.control.holder = conn.id; s.control.leaseUntil = S.clock + 5000; touchSession(s);
+        return { value: { control: ctl(s) } };
+      }, { deadlineMs: 1000 });
+      if (r.op && !r.lost) {
+        say(p, `control taken (generation ${s.control.generation}, 5 s lease). Bytes admitted before the takeover may still arrive.`, "ok");
+        const pc = S.conns.find(c => c.id === prev);
+        if (pc && prev !== conn.id) say(pc.pane, `! control taken by ${HOST[p]} (generation ${s.control.generation}). Your next keystroke is refused until you take it back.`, "wa");
+      }
+      return;
+    }
+    if (line === ":release") {
+      const r = mutate(conn, "terminal.release", { attachmentId: att.attId, expectedGeneration: u64(s.control.generation) }, () => {
+        if (s.control.holder !== conn.id) return { reject: errObj(-32005, "conflict", "resync", "Not the holder", { generation: u64(s.control.generation), holder: s.control.holder }) };
+        s.control.generation++; s.control.holder = null; touchSession(s);
+        return { value: { control: ctl(s) } };
+      }, { deadlineMs: 1000 });
+      if (r.op && !r.lost) say(p, `control released (generation ${s.control.generation}).`, "ok");
+      else if (r.error) say(p, "scry: conflict: you do not hold control.", "er");
+      return;
+    }
+    const m = /^:resize\s+(\d+)x(\d+)$/.exec(line);
+    if (m) {
+      const size = { cols: +m[1], rows: +m[2] };
+      const r = mutate(conn, "terminal.resize", { attachmentId: att.attId, expectedGeneration: u64(s.control.generation), size }, () => {
+        if (s.control.holder !== conn.id) return { reject: errObj(-32005, "conflict", "resync", "Only the control holder resizes", { generation: u64(s.control.generation), holder: s.control.holder }) };
+        s.size = size; touchSession(s);
+        return { value: { size } };
+      }, { deadlineMs: 1000 });
+      if (r.op && !r.lost) say(p, `resized to ${size.cols}x${size.rows}. Resize does not extend the lease.`, "ok");
+      else if (r.error) say(p, "scry: conflict: only the control holder resizes. A watching client fits the current size locally.", "er");
+      return;
+    }
+    if (line.startsWith(":")) { say(p, ":take  :release  :resize COLSxROWS  :detach", "d"); return; }
+    deliverInput(p, line);
+    hooks.status && hooks.status();
+  }
+
+  /* ----- world events and faults ----- */
+  function firstAgent() { for (const id in S.sessions) { const s = S.sessions[id]; if (s.state === "running" && (S.profiles[s.profileId] || {}).kind === "agent") return s; } return null; }
+  const world = {
+    agentAsks() {
+      const s = firstAgent(); if (!s) { W({ pane: "D", dir: "note", k: "note", title: "no running agent session" }); return; }
+      tick(200);
+      pushOutput(s, ["● Permission needed: Edit src/lexer.rs", "  Allow? (y/n)"]);
+      const a = S.attention[s.id]; a.status = "needsPermission"; a.source = "report"; a.unread = true; a.message = "Allow edit of src/lexer.rs?"; a.since = iso();
+      touchAttention(s.id);
+      W({ pane: "D", dir: "note", k: "note", title: `agent in ${s.id} sent OSC 7501 blocked/permission → attention needsPermission (${a.rev})` });
+    },
+    agentDone() {
+      const s = firstAgent(); if (!s) { W({ pane: "D", dir: "note", k: "note", title: "no running agent session" }); return; }
+      tick(200);
+      pushOutput(s, ["● Done. 3 files changed."]);
+      const a = S.attention[s.id]; a.status = "done"; a.source = "report"; a.unread = true; a.message = "Lexer split: 3 files changed"; a.since = iso();
+      touchAttention(s.id);
+      W({ pane: "D", dir: "note", k: "note", title: `agent in ${s.id} reported done → attention done (${a.rev})` });
+    },
+    agentRewrite() {
+      tick(200);
+      const f = S.files["notes.md"];
+      if (!f) { W({ pane: "D", dir: "note", k: "note", title: "notes.md is absent; nothing to rewrite" }); return; }
+      S.files["notes.md"] = fileEntry(f.bytes + "- Lexer moved to src/lexer.rs.\n");
+      W({ pane: "D", dir: "note", k: "note", title: `agent rewrote notes.md by rename-into-place → ${S.files["notes.md"].rev}, new nativeId ${S.files["notes.md"].nativeId} (a watch would report "replaced")` });
+    },
+    agentDelete() {
+      tick(200);
+      S.files["notes.md"] = null;
+      W({ pane: "D", dir: "note", k: "note", title: "agent deleted notes.md (a watch would report \"deleted\" after confirmed absence)" });
+    },
+    agentRecreate() {
+      tick(200);
+      S.files["notes.md"] = fileEntry("# Notes\n\n(recreated by the agent)\n");
+      W({ pane: "D", dir: "note", k: "note", title: `agent created notes.md → ${S.files["notes.md"].rev}` });
+    },
+    advance() { W({ pane: "D", dir: "note", k: "note", title: "clock +6 s (monotonic)" }); tick(6000); },
+    dropA() { S.panes.A.drop = !S.panes.A.drop; },
+    dropB() { S.panes.B.drop = !S.panes.B.drop; },
+    cutA() { S.panes.A.cut = !S.panes.A.cut; },
+    crashSave() { S.crashSave = !S.crashSave; },
+    restart() { tick(200); restartDaemon("daemon crash"); }
+  };
+
+  reset();
+  return {
+    exec, world, reset, get S() { return S; }, HELP,
+    faults: () => ({ dropA: S.panes.A.drop, dropB: S.panes.B.drop, cutA: S.panes.A.cut, crashSave: S.crashSave }),
+    clockText: () => `t+${(S.clock / 1000).toFixed(1)} s · ${S.incarnation}${S.running ? "" : " (stopped)"}`,
+    paneStatus: k => {
+      const P = S.panes[k];
+      if (!P.profile) return { text: "not logged in", prompt: k === "A" ? "dev@laptop$" : "dev@desk$" };
+      const cred = S.credentials.find(c => c.secret === P.tokens[P.profile]);
+      const base = `profile ${P.profile} · ${cred ? cred.credentialId : "?"}${cred && cred.revoked ? " (revoked)" : ""}`;
+      if (P.att) {
+        const s = S.sessions[P.att.sid], mine = s.control.holder === P.att.conn.id;
+        return { text: `${base} · attached ${P.att.sid} · ${mine ? "CONTROL g" + s.control.generation : "watching"}`, prompt: `[${P.att.sid}${mine ? " ✎" : " 👁"}]` };
+      }
+      return { text: base, prompt: k === "A" ? "dev@laptop$" : "dev@desk$" };
+    }
+  };
+}
+if (typeof module !== "undefined") module.exports = { createSim, sha256Hex, frameBytes, hexOf, decodeFrame, LIMITS, limitsObject };
+
+/* ===== Theme and table of contents ===== */
+(function () {
+  const root = document.documentElement;
+  document.getElementById("themeBtn").addEventListener("click", () => {
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("scryned-theme", root.dataset.theme); } catch (e) { /* storage unavailable */ }
+  });
+  try { const t = localStorage.getItem("scryned-theme"); if (t) root.dataset.theme = t; } catch (e) { /* storage unavailable */ }
+  const links = Array.from(document.querySelectorAll("nav.toc a"));
+  const map = new Map(links.map(a => [a.getAttribute("href").slice(1), a]));
+  const io = new IntersectionObserver(es => {
+    es.forEach(e => { if (e.isIntersecting) { links.forEach(a => a.classList.remove("on")); const a = map.get(e.target.id); if (a) a.classList.add("on"); } });
+  }, { rootMargin: "0px 0px -75% 0px" });
+  map.forEach((_, id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+})();
+
+/* ===== SVG diagram helpers ===== */
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, parent, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function markers(svg) {
+  const defs = sv("defs", {}, svg), id = svg.id;
+  ["", "acc", "bad", "ok"].forEach(c => {
+    const m = sv("marker", { id: id + "-ah" + c, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
+    sv("path", { d: "M0,0 L10,5 L0,10 z", class: "ah " + c }, m);
+  });
+}
+function textLines(g, x, y, label, cls) {
+  const lines = String(label).split("\n"), lh = 14, y0 = y - ((lines.length - 1) * lh) / 2;
+  lines.forEach((l, i) => sv("text", { x, y: y0 + i * lh, "text-anchor": "middle", "dominant-baseline": "middle", class: i && cls !== "lbl" ? "s" : (cls || "") }, g, l));
+}
+function clipRect(n, dx, dy) {
+  const hw = n.w / 2 + 3, hh = n.h / 2 + 3;
+  const t = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
+  return [n.x + dx * t, n.y + dy * t];
+}
+function flow(id, spec) {
+  const svg = document.getElementById(id); if (!svg) return;
+  markers(svg);
+  const N = {};
+  spec.nodes.forEach(n => { N[n.id] = Object.assign({ w: 124, h: 42 }, n); });
+  const eg = sv("g", {}, svg), ng = sv("g", {}, svg), lg = sv("g", {}, svg);
+  (spec.frames || []).forEach(f => {
+    sv("rect", { x: f.x, y: f.y, width: f.w, height: f.h, rx: 12, fill: "none", stroke: "var(--line)", "stroke-dasharray": "6 5" }, eg);
+    sv("text", { x: f.x + 10, y: f.y + 16, class: "s" }, eg, f.label);
+  });
+  spec.edges.forEach(e => {
+    const a = N[e.a], b = N[e.b], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+    const cx = mx + (-dy / len) * (e.bend || 0), cy = my + (dx / len) * (e.bend || 0);
+    const p1 = clipRect(a, cx - a.x, cy - a.y), p2 = clipRect(b, cx - b.x, cy - b.y);
+    const c = e.cls || "";
+    const path = sv("path", { d: `M${p1[0]},${p1[1]} Q${cx},${cy} ${p2[0]},${p2[1]}`, class: "e " + c + (e.dash ? " dash" : "") }, eg);
+    const mk = c.split(" ").find(x => ["acc", "bad", "ok"].includes(x)) || "";
+    path.setAttribute("marker-end", `url(#${id}-ah${mk})`);
+    if (e.both) path.setAttribute("marker-start", `url(#${id}-ah${mk})`);
+    if (e.label) {
+      const t = e.t === undefined ? 0.5 : e.t;
+      const lx = (1 - t) * (1 - t) * p1[0] + 2 * (1 - t) * t * cx + t * t * p2[0] + (e.dx || 0);
+      const ly = (1 - t) * (1 - t) * p1[1] + 2 * (1 - t) * t * cy + t * t * p2[1] + (e.dy || 0);
+      const lines = e.label.split("\n"), w = Math.max(...lines.map(l => l.length)) * 6 + 8, h = lines.length * 14 + 4;
+      sv("rect", { x: lx - w / 2, y: ly - h / 2, width: w, height: h, rx: 4, class: "lblbg" }, lg);
+      textLines(lg, lx, ly, e.label, "lbl");
+    }
+  });
+  Object.values(N).forEach(n => {
+    const g = sv("g", { class: "n " + (n.cls || "") }, ng);
+    sv("rect", { x: n.x - n.w / 2, y: n.y - n.h / 2, width: n.w, height: n.h, rx: 8 }, g);
+    textLines(g, n.x, n.y, n.label);
+  });
+}
+function seq(id, spec) {
+  const svg = document.getElementById(id); if (!svg) return;
+  markers(svg);
+  const W = 760, top = 26, step = spec.step || 30;
+  const xs = {}; spec.actors.forEach(a => { xs[a.id] = a.x; });
+  const H = top + 34 + spec.rows.length * step + 20;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  spec.actors.forEach(a => {
+    sv("line", { x1: a.x, y1: top + 16, x2: a.x, y2: H - 6, class: "life" }, svg);
+    const g = sv("g", { class: "n acc" }, svg);
+    sv("rect", { x: a.x - 70, y: top - 16, width: 140, height: 32, rx: 8 }, g);
+    textLines(g, a.x, top, a.label);
+  });
+  spec.rows.forEach((r, i) => {
+    const y = top + 44 + i * step;
+    if (r.note) {
+      const lo = Math.min(...r.over.map(o => xs[o])), hi = Math.max(...r.over.map(o => xs[o])), half = Math.max((hi - lo) / 2 + 60, r.note.length * 3.3 + 12);
+      const x1 = Math.max(4, (lo + hi) / 2 - half), x2 = Math.min(W - 4, x1 + 2 * half);
+      const g = sv("g", { class: "note" }, svg);
+      sv("rect", { x: x1, y: y - 11, width: x2 - x1, height: 22, rx: 4 }, g);
+      sv("text", { x: (x1 + x2) / 2, y: y + 1, "text-anchor": "middle", "dominant-baseline": "middle" }, g, r.note);
+      return;
+    }
+    const x1 = xs[r.from], x2 = xs[r.to], c = r.cls || "";
+    const p = sv("path", { d: `M${x1},${y + 6} L${x2 + (x2 > x1 ? -3 : 3)},${y + 6}`, class: "e " + c + (r.dash ? " dash" : "") }, svg);
+    p.setAttribute("marker-end", `url(#${id}-ah${c})`);
+    sv("text", { x: (x1 + x2) / 2, y: y - 2, "text-anchor": "middle", class: r.bin ? "lbl" : "" }, svg, r.label);
+  });
+}
+
+/* ===== Diagrams ===== */
+flow("dg-topology", {
+  frames: [{ x: 18, y: 12, w: 200, h: 276, label: "Clients (one developer)" }, { x: 470, y: 12, w: 270, h: 276, label: "Daemon hosts (independent workspaces)" }],
+  nodes: [
+    { id: "ph", x: 118, y: 70, w: 170, label: "Phone app (future)\nwatch, read, prompt" },
+    { id: "dsk", x: 118, y: 155, w: 170, label: "Desktop\nMac · Windows · Linux\nscry · desktop app", h: 58 },
+    { id: "br", x: 118, y: 240, w: 170, label: "Browser app (future)" },
+    { id: "w1", x: 605, y: 70, w: 210, label: "scryned · desktop machine\nMac · Windows · Linux", cls: "vio" },
+    { id: "w2", x: 605, y: 155, w: 210, label: "scryned · container\nDocker / Podman", cls: "vio" },
+    { id: "w3", x: 605, y: 240, w: 210, label: "scryned · cloud host\nsuch as EC2", cls: "vio" }
+  ],
+  edges: [
+    { a: "ph", b: "w1", label: "private WSS (Tailscale)", t: 0.45, cls: "acc", both: true },
+    { a: "dsk", b: "w1", label: "loopback WSS or SSH", t: 0.6, dy: 4, cls: "acc", both: true },
+    { a: "dsk", b: "w2", label: "published WSS port or exec bridge", t: 0.5, cls: "acc", both: true },
+    { a: "dsk", b: "w3", label: "SSH or private WSS", t: 0.6, dy: -4, cls: "acc", both: true },
+    { a: "br", b: "w3", label: "private WSS", t: 0.45, cls: "acc", both: true }
+  ]
+});
+flow("dg-layers", {
+  frames: [{ x: 14, y: 10, w: 300, h: 312, label: "Client device" }, { x: 446, y: 10, w: 300, h: 312, label: "Daemon host or container" }],
+  nodes: [
+    { id: "ui", x: 164, y: 62, w: 250, label: "UI\nviews, editor buffers, undo" },
+    { id: "core", x: 164, y: 132, w: 250, label: "Client core (no I/O)\nsync, outcomes, recovery policy", cls: "acc" },
+    { id: "ad", x: 164, y: 202, w: 250, label: "Client adapters\nroutes, credentials, storage" },
+    { id: "st", x: 164, y: 274, w: 250, label: "Local store\ndrafts, recovery, preview cache", cls: "ghost" },
+    { id: "d", x: 596, y: 100, w: 250, h: 60, label: "scryned\nworkspace services, shared state", cls: "vio" },
+    { id: "pa", x: 596, y: 190, w: 250, label: "Daemon platform adapters\nPTY, processes, fs, protected state" },
+    { id: "f", x: 530, y: 274, w: 118, label: "Saved files" },
+    { id: "p", x: 662, y: 274, w: 118, label: "Terminals,\nagents" }
+  ],
+  edges: [
+    { a: "ui", b: "core", both: true }, { a: "core", b: "ad", both: true }, { a: "ad", b: "st", both: true },
+    { a: "ad", b: "d", label: "WSS: JSON-RPC +\nbinary streams", cls: "acc", both: true },
+    { a: "d", b: "pa", both: true }, { a: "pa", b: "f", both: true }, { a: "pa", b: "p", both: true }
+  ]
+});
+flow("dg-conn", {
+  nodes: [
+    { id: "c", x: 80, y: 60, w: 120, label: "Connecting" },
+    { id: "u", x: 250, y: 60, w: 130, label: "Unauthenticated" },
+    { id: "i", x: 420, y: 60, w: 120, label: "Initialized" },
+    { id: "r", x: 640, y: 60, w: 120, label: "Ready", cls: "ok" },
+    { id: "s", x: 640, y: 200, w: 120, label: "Stale", cls: "warn" },
+    { id: "dr", x: 420, y: 200, w: 120, label: "Draining" },
+    { id: "x", x: 160, y: 200, w: 130, label: "Disconnected", cls: "bad" }
+  ],
+  edges: [
+    { a: "c", b: "u", label: "upgrade ≤ 10 s", dy: -34 },
+    { a: "u", b: "i", label: "initialize ≤ 5 s", dy: -34 },
+    { a: "i", b: "r", label: "sync done", dy: -16 },
+    { a: "r", b: "s", label: "gap, wake", bend: -34, dx: 34 },
+    { a: "s", b: "r", label: "resynced", bend: -34, dx: -34, cls: "ok" },
+    { a: "r", b: "dr", label: "daemon retires", t: 0.62, dx: -20 },
+    { a: "u", b: "x", label: "auth fails · 1008", cls: "bad", t: 0.45, dx: 46 },
+    { a: "dr", b: "x", label: "drained / loss", cls: "bad" },
+    { a: "x", b: "c", label: "backoff 1…30 s", dash: true, bend: 30, t: 0.5, dx: -24 }
+  ]
+});
+flow("dg-wire", {
+  nodes: [
+    { id: "c", x: 75, y: 115, w: 110, h: 60, label: "Client" },
+    { id: "t", x: 380, y: 60, w: 400, h: 56, label: "Text messages: JSON-RPC 2.0\nrequests · responses · event.* notifications", cls: "acc" },
+    { id: "b", x: 380, y: 170, w: 400, h: 56, label: "Binary messages: 16-byte header + payload\nterminal output · input · checkpoints · file bytes · job output", cls: "warn" },
+    { id: "d", x: 685, y: 115, w: 110, h: 60, label: "scryned", cls: "vio" }
+  ],
+  edges: [{ a: "c", b: "t", both: true }, { a: "t", b: "d", both: true }, { a: "c", b: "b", both: true }, { a: "b", b: "d", both: true }]
+});
+flow("dg-op", {
+  nodes: [
+    { id: "q", x: 80, y: 100, w: 110, label: "Request\n(operationId)" },
+    { id: "a", x: 235, y: 100, w: 110, label: "accepted" },
+    { id: "r", x: 385, y: 100, w: 110, label: "running" },
+    { id: "s", x: 640, y: 28, w: 150, label: "succeeded", cls: "ok" },
+    { id: "f", x: 640, y: 82, w: 150, label: "failed", cls: "bad" },
+    { id: "c", x: 640, y: 136, w: 150, label: "cancelled" },
+    { id: "u", x: 640, y: 190, w: 150, label: "unknown\neffect without proof", cls: "warn", h: 40 },
+    { id: "z", x: 235, y: 190, w: 190, label: "refused before admission\nno record, no effect", cls: "ghost" }
+  ],
+  edges: [
+    { a: "q", b: "a", label: "recorded" }, { a: "a", b: "r" },
+    { a: "r", b: "s", cls: "ok" }, { a: "r", b: "f" }, { a: "r", b: "c" }, { a: "r", b: "u", label: "crash or\ninterference", t: 0.42, dx: -18, dy: 18 },
+    { a: "q", b: "z", dash: true }
+  ]
+});
+seq("dg-sync", {
+  actors: [{ id: "c", x: 200, label: "Client" }, { id: "d", x: 560, label: "scryned" }],
+  rows: [
+    { from: "c", to: "d", label: "state.subscribe {kinds}" },
+    { from: "d", to: "c", label: "{subscriptionId, mode: snapshot, sequence S}", dash: true },
+    { from: "c", to: "d", label: "state.page {snapshotId, cursor}" },
+    { from: "d", to: "c", label: "{rows, nextCursor}", dash: true },
+    { note: "Repeat until nextCursor is null. Stage rows; publish nothing yet.", over: ["c", "d"] },
+    { from: "c", to: "d", label: "state.ready {sequence S}" },
+    { from: "d", to: "c", label: "{ready: true}", dash: true },
+    { from: "d", to: "c", label: "event.state S+1, S+2 … (apply each atomically)", cls: "acc" },
+    { from: "d", to: "c", label: "event.resyncRequired", cls: "bad" },
+    { note: "Keep the stale view visible. New snapshot. Swap when complete.", over: ["c", "d"] }
+  ]
+});
+flow("dg-session", {
+  nodes: [
+    { id: "st", x: 70, y: 80, w: 100, label: "starting" },
+    { id: "ru", x: 250, y: 80, w: 100, label: "running", cls: "ok" },
+    { id: "en", x: 430, y: 80, w: 100, label: "ending" },
+    { id: "ex", x: 640, y: 80, w: 170, label: "exited\nstatus kept, 24 h screen" },
+    { id: "lo", x: 430, y: 170, w: 150, label: "lost\ncontinuity unproved", cls: "warn" },
+    { id: "nw", x: 650, y: 170, w: 170, label: "terminal.resume\n→ new session ID", cls: "ghost" }
+  ],
+  edges: [
+    { a: "st", b: "ru", label: "spawn proved", dy: -16 }, { a: "ru", b: "en", label: "terminal.end", dy: -16 }, { a: "en", b: "ex" },
+    { a: "ru", b: "ex", bend: -52, label: "process exits", t: 0.5 },
+    { a: "ru", b: "lo", label: "daemon crash", t: 0.5, dx: -40 },
+    { a: "ex", b: "nw", dash: true }, { a: "lo", b: "nw", dash: true }
+  ]
+});
+seq("dg-attach", {
+  actors: [{ id: "c", x: 120, label: "Client" }, { id: "d", x: 400, label: "scryned" }, { id: "p", x: 660, label: "PTY and agent" }],
+  rows: [
+    { from: "c", to: "d", label: "terminal.attach {sessionId, credit}" },
+    { from: "d", to: "c", label: "{attachmentId, checkpoint S, streams}", dash: true },
+    { from: "d", to: "c", label: "binary: checkpoint screen-v1 (final)", cls: "acc", bin: true },
+    { note: "Verify length and SHA-256. Publish atomically.", over: ["c"] },
+    { from: "c", to: "d", label: "stream.finish · terminal.ready {S}" },
+    { from: "c", to: "d", label: "stream.credit (output)" },
+    { from: "d", to: "c", label: "binary: output S+1, S+2 …", cls: "acc", bin: true },
+    { from: "c", to: "d", label: "binary: input frame", cls: "acc", bin: true },
+    { from: "d", to: "p", label: "write (free → acquire, generation +1)" },
+    { from: "d", to: "c", label: "event.streamCredit {through}", dash: true },
+    { from: "p", to: "d", label: "output", dash: true },
+    { from: "d", to: "c", label: "binary: output update", cls: "acc", bin: true },
+    { note: "Uncredited bytes at disconnect are uncertain. Never resend.", over: ["c", "d"] }
+  ]
+});
+flow("dg-save", {
+  nodes: [
+    { id: "pr", x: 70, y: 56, w: 104, label: "Prepare\nrecord locally", cls: "acc" },
+    { id: "up", x: 190, y: 56, w: 104, label: "Upload\nverify digest" },
+    { id: "ad", x: 310, y: 56, w: 104, label: "Admit\nreserve, record" },
+    { id: "ck", x: 430, y: 56, w: 104, label: "Check\nfresh revision" },
+    { id: "sg", x: 550, y: 56, w: 104, label: "Stage\nkeep preimage" },
+    { id: "pb", x: 680, y: 56, w: 110, label: "Publish\natomic rename" },
+    { id: "vf", x: 680, y: 160, w: 110, label: "Verify\nreopen, compare" },
+    { id: "ok", x: 560, y: 160, w: 140, label: "succeeded\ncommitted", cls: "ok" },
+    { id: "ui", x: 190, y: 160, w: 150, label: "interrupted upload\nno effect", cls: "ghost" },
+    { id: "lm", x: 290, y: 255, w: 130, label: "limit / draining\nrefused, no effect", cls: "ghost" },
+    { id: "cf", x: 435, y: 255, w: 140, label: "failed · none\nconflict, unstable", cls: "bad" },
+    { id: "un", x: 680, y: 255, w: 150, label: "unknown / partial\ninterference", cls: "warn" }
+  ],
+  edges: [
+    { a: "pr", b: "up" }, { a: "up", b: "ad" }, { a: "ad", b: "ck" }, { a: "ck", b: "sg" }, { a: "sg", b: "pb" },
+    { a: "pb", b: "vf" }, { a: "vf", b: "ok", cls: "ok" }, { a: "vf", b: "un" },
+    { a: "up", b: "ui", dash: true }, { a: "ad", b: "lm", dash: true }, { a: "ck", b: "cf", cls: "bad" }
+  ]
+});
+flow("dg-doc", {
+  nodes: [
+    { id: "pv", x: 120, y: 60, w: 150, label: "Preview\nsaved bytes", cls: "ok" },
+    { id: "ed", x: 460, y: 60, w: 150, label: "Edit\ndraft + base protected", cls: "acc" },
+    { id: "sv", x: 460, y: 200, w: 150, label: "Saving\noperation pending" },
+    { id: "dl", x: 120, y: 200, w: 150, label: "Deleted on host\nbytes kept open", cls: "warn" },
+    { id: "cl", x: 670, y: 130, w: 110, label: "Closed", cls: "ghost" }
+  ],
+  edges: [
+    { a: "pv", b: "ed", label: "first local change", dy: -14 },
+    { a: "ed", b: "sv", label: "explicit\nSave", bend: 30, dx: -38 },
+    { a: "sv", b: "ed", label: "failed · unknown ·\nnewer typing", bend: 30, dx: 66 },
+    { a: "sv", b: "pv", label: "confirmed, current generation", cls: "ok", t: 0.5 },
+    { a: "pv", b: "dl", label: "confirmed\ndeletion", bend: 30, dx: -40 },
+    { a: "dl", b: "pv", label: "restore\nconfirmed", bend: 30, dx: 40, cls: "ok" },
+    { a: "ed", b: "cl", label: "Discard", t: 0.6 }
+  ]
+});
+
+/* ===== Frame widget ===== */
+(function () {
+  const $ = id => document.getElementById(id);
+  const out = $("fwOut"), hex = $("fwHex");
+  const unesc = s => s.replace(/\\r/g, "\r").replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  function build() {
+    try {
+      const bytes = frameBytes(Math.max(0, +$("fwStream").value | 0), BigInt($("fwOffset").value || 0), $("fwFinal").checked, utf8(unesc($("fwText").value)));
+      hex.value = hexOf(bytes); decode();
+    } catch (e) { out.textContent = "Cannot build: " + e.message; }
+  }
+  function decode() {
+    const clean = hex.value.replace(/[^0-9a-fA-F]/g, "");
+    if (clean.length % 2) { out.textContent = "Odd number of hex digits."; return; }
+    const b = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < b.length; i++) b[i] = parseInt(clean.substr(i * 2, 2), 16);
+    const f = decodeFrame(b);
+    if (f.error) { out.textContent = f.error; return; }
+    const txt = new TextDecoder("utf-8", { fatal: false }).decode(f.payload);
+    out.textContent =
+      `version  ${f.v}\nflags    ${f.flags} (${f.flags === 1 ? "final data" : f.flags === 0 ? "data" : "invalid"})\nreserved ${f.res}\nstream   ${f.stream}\noffset   ${f.offset}\npayload  ${f.payload.length} byte(s): ${JSON.stringify(txt)}\n` +
+      (f.problems.length ? "\nInvalid frame → the receiver closes with 1002:\n- " + f.problems.join("\n- ") : "\nValid header. The receiver also checks the stream, direction, offset and credit.");
+  }
+  ["fwStream", "fwOffset", "fwFinal", "fwText"].forEach(id => $(id).addEventListener("input", build));
+  hex.addEventListener("input", decode);
+  build();
+})();
+
+/* ===== Hash-first widget ===== */
+(function () {
+  const $ = id => document.getElementById(id);
+  function verdict() {
+    const m = $("hwMode").value, h = $("hwHash").value, b = $("hwBytes").value;
+    let cls = "ok", t;
+    if (h === "denied") { cls = "warn"; t = "Keep the content open and label it unavailable. A permission failure never means deleted."; }
+    else if (h === "unstable") { cls = "warn"; t = "The file changed during observation. Keep the content, label it unvalidated, and retry a fresh stat within the bounded attempts."; }
+    else if (h === "gone") {
+      cls = "warn";
+      t = m === "edit" ? "Mark the file Deleted on host. Keep the draft and base. Close keeps Save / Discard / Cancel. Save restores with create-if-absent."
+        : b === "kept" ? "Mark the file Deleted on host. Keep the bytes open. Offer Close, or Save and restore (create-if-absent)."
+        : "Mark the file Deleted on host. The bytes are missing, so restore is unavailable. Explain why. Offer Close.";
+    } else if (h === "equal") {
+      if (b === "evicted") { cls = "warn"; t = "The hash matches, but the bytes are gone. Download them. A digest cannot rebuild content."; }
+      else t = m === "edit" ? "Reuse the retained base. No download, no diff. Keep the draft in Edit. Save stays conditional on the new revision binding."
+        : "Reuse the retained bytes. No download, no diff. Update the observed revision.";
+    } else if (h === "diff" || (h === "draft" && m === "preview")) {
+      t = m === "edit" ? "Read the remote bytes conditionally. Offer a base / local / remote merge preview. Draft and mode do not change. Apply merge is explicit and undoable."
+        : "Read the new bytes conditionally and reload the preview automatically.";
+    } else { cls = "warn"; t = "Stay in Edit and keep recovery. An equal hash does not complete a save and does not release recovery. Only an explicit, confirmed Save does."; }
+    const v = $("hwOut"); v.className = "verdict " + cls; v.textContent = t;
+  }
+  ["hwMode", "hwHash", "hwBytes"].forEach(id => $(id).addEventListener("change", verdict));
+  verdict();
+})();
+
+/* ===== Limits table ===== */
+(function () {
+  const tb = document.querySelector("#limTable tbody"), f = document.getElementById("limFilter"), cnt = document.getElementById("limCount");
+  const human = (k, v) => {
+    if (/Bytes$/.test(k) && v >= 1024) { const u = v >= 1073741824 ? [v / 1073741824, "GiB"] : v >= 1048576 ? [v / 1048576, "MiB"] : [v / 1024, "KiB"]; return `${+u[0].toFixed(2)} ${u[1]}`; }
+    if (/Ms$/.test(k)) return v >= 3600000 ? v / 3600000 + " h" : v >= 60000 ? v / 60000 + " min" : v >= 1000 ? v / 1000 + " s" : v + " ms";
+    return v.toLocaleString("en-US");
+  };
+  const rows = [];
+  LIMITS.forEach(([ks, vs, txt]) => ks.forEach((k, i) => rows.push([k, vs[i], txt])));
+  function render() {
+    const q = f.value.trim().toLowerCase();
+    tb.innerHTML = "";
+    let n = 0;
+    rows.forEach(([k, v, t]) => {
+      if (q && !(k.toLowerCase().includes(q) || t.toLowerCase().includes(q))) return;
+      n++;
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td><code></code></td><td></td><td></td>`;
+      tr.children[0].firstChild.textContent = k; tr.children[1].textContent = human(k, v); tr.children[2].textContent = t;
+      tb.appendChild(tr);
+    });
+    cnt.textContent = `${n} of ${rows.length} keys`;
+  }
+  f.addEventListener("input", render); render();
+})();
+
+/* ===== Playground ===== */
+(function () {
+  const $ = id => document.getElementById(id);
+  const term = { A: $("termA"), B: $("termB") }, input = { A: $("inA"), B: $("inB") };
+  const wireList = $("wireList");
+  let group = null;
+  const REF = [
+    [/^connection\./, "connect"], [/^credential\./, "credentials"], [/^(state\.|event\.state|event\.resyncRequired)/, "sync"],
+    [/^(terminal\.|event\.inputRefused|event\.terminalReset)/, "terminals"], [/^(stream\.|event\.stream|upload\.)/, "wire"],
+    [/^(operation\.|event\.operation)/, "operations"], [/^file\./, "files"], [/^(attention\.|session\.|root\.|project\.|git\.|search\.)/, "services"],
+    [/^daemon\./, "lifecycle"], [/^scope\./, "previews"]
+  ];
+  const refOf = e => { if (e.k === "bin") return "wire"; if (!e.method) return null; const r = REF.find(([re]) => re.test(e.method)); return r ? r[1] : null; };
+  const fmtT = t => (t / 1000).toFixed(1) + "s";
+  const dirText = e => e.pane === "D" ? "daemon" : e.dir === "c2d" ? e.pane + " → D" : e.dir === "d2c" ? "D → " + e.pane : e.pane + " ·";
+
+  const hooks = {
+    out(p, text, cls) {
+      const d = document.createElement("div"); d.className = cls || "o"; d.textContent = text;
+      term[p].appendChild(d); term[p].scrollTop = term[p].scrollHeight;
+    },
+    screen(p, lines, title) {
+      const d = document.createElement("div"); d.className = "scr";
+      d.textContent = "┤ " + title + " ├\n" + lines.join("\n");
+      term[p].appendChild(d); term[p].scrollTop = term[p].scrollHeight;
+    },
+    clear(p) { term[p].innerHTML = ""; },
+    wire(e) {
+      if (e.group === "start") {
+        const d = document.createElement("details"); d.className = "we grp"; d.dataset.pane = e.pane;
+        d.innerHTML = `<summary><span class="tm"></span><span class="dir ${e.pane}"></span><span class="sm"><span class="k note">group</span></span><span class="ref"></span></summary>`;
+        d.querySelector(".tm").textContent = fmtT(e.t);
+        d.querySelector(".dir").textContent = e.pane + " ⇄ D";
+        d.querySelector(".sm").appendChild(document.createTextNode(e.title + " (click to expand)"));
+        wireList.appendChild(d); group = d; scroll(); return;
+      }
+      if (e.group === "end") { group = null; return; }
+      const has = e.body !== undefined;
+      const d = document.createElement(has ? "details" : "div");
+      d.className = "we"; d.dataset.pane = e.pane; d.dataset.k = e.k;
+      const head = document.createElement(has ? "summary" : "div"); if (!has) head.className = "hd";
+      const tm = document.createElement("span"); tm.className = "tm"; tm.textContent = fmtT(e.t);
+      const dir = document.createElement("span"); dir.className = "dir " + (e.pane === "D" ? "L" : e.pane); dir.textContent = dirText(e);
+      const sm = document.createElement("span"); sm.className = "sm";
+      const k = document.createElement("span"); k.className = "k " + e.k; k.textContent = { req: "request", res: "result", err: "error", evt: "event", bin: "binary", note: "note" }[e.k];
+      sm.appendChild(k); sm.appendChild(document.createTextNode(e.title));
+      const ref = document.createElement("span"); ref.className = "ref";
+      const r = refOf(e); if (r) { const a = document.createElement("a"); a.href = "#" + r; a.textContent = "§ " + r; a.addEventListener("click", ev => ev.stopPropagation()); ref.appendChild(a); }
+      head.append(tm, dir, sm, ref); d.appendChild(head);
+      if (has) { const pre = document.createElement("pre"); pre.textContent = typeof e.body === "string" ? e.body : JSON.stringify(e.body, null, 2); d.appendChild(pre); }
+      (group || wireList).appendChild(d);
+      scroll();
+    },
+    status() { ["A", "B"].forEach(k => { const s = sim.paneStatus(k); $("st" + k).textContent = s.text; $("pr" + k).textContent = s.prompt; }); $("clock").textContent = sim.clockText(); },
+    tick() { $("clock").textContent = sim.clockText(); },
+    faults() {
+      const f = sim.faults();
+      document.querySelectorAll("[data-w]").forEach(b => { b.classList.toggle("armed", !!f[b.dataset.w]); });
+    }
+  };
+  function scroll() { wireList.scrollTop = wireList.scrollHeight; }
+  const sim = createSim(hooks);
+
+  /* filters */
+  const css = document.createElement("style"); document.head.appendChild(css);
+  function filters() {
+    const r = [];
+    if (!$("wfA").checked) r.push('#wireList [data-pane="A"]{display:none}');
+    if (!$("wfB").checked) r.push('#wireList [data-pane="B"]{display:none}');
+    if (!$("wfBin").checked) r.push('#wireList [data-k="bin"]{display:none}');
+    if (!$("wfEvt").checked) r.push('#wireList [data-k="evt"]{display:none}');
+    css.textContent = r.join("\n");
+  }
+  ["wfA", "wfB", "wfBin", "wfEvt"].forEach(id => $(id).addEventListener("change", filters));
+  $("wireClear").addEventListener("click", () => { wireList.innerHTML = ""; group = null; });
+
+  /* typing */
+  const hist = { A: [], B: [] }, hpos = { A: 0, B: 0 };
+  function run(p, line) {
+    hooks.out(p, $("pr" + p).textContent + " " + line, "c");
+    sim.exec(p, line);
+    hooks.status(); hooks.faults();
+  }
+  ["A", "B"].forEach(p => {
+    input[p].addEventListener("keydown", ev => {
+      if (ev.key === "Enter") { const v = input[p].value; input[p].value = ""; if (v.trim()) { hist[p].push(v); hpos[p] = hist[p].length; } run(p, v); }
+      else if (ev.key === "ArrowUp") { if (hpos[p] > 0) { hpos[p]--; input[p].value = hist[p][hpos[p]]; } ev.preventDefault(); }
+      else if (ev.key === "ArrowDown") { if (hpos[p] < hist[p].length) { hpos[p]++; input[p].value = hist[p][hpos[p]] || ""; } ev.preventDefault(); }
+      else if (ev.key === "]" && ev.ctrlKey) { ev.preventDefault(); run(p, ":detach"); }
+    });
+    term[p].addEventListener("click", () => { if (!getSelection().toString()) input[p].focus(); });
+  });
+
+  /* world and faults */
+  document.querySelectorAll("[data-w]").forEach(b => b.addEventListener("click", () => { sim.world[b.dataset.w](); hooks.status(); hooks.faults(); }));
+  const W_LABEL = {};
+  document.querySelectorAll("[data-w]").forEach(b => { W_LABEL[b.dataset.w] = b.textContent; });
+
+  /* cheat sheet */
+  $("cheat").innerHTML = "<tr><th>Command</th><th>What it exercises</th></tr>";
+  sim.HELP.forEach(([c, d]) => { const tr = document.createElement("tr"); tr.innerHTML = "<td></td><td></td>"; tr.children[0].textContent = c; tr.children[1].textContent = d; $("cheat").appendChild(tr); });
+
+  /* scenarios */
+  const SETUP = [
+    { who: "B", cmd: "scryned token new --label desktop", why: "Setup: mint the root token on the daemon host." },
+    { who: "B", cmd: "scry login desk", why: "Setup: B stores the token." },
+    { who: "B", cmd: "scry token issue --label laptop", why: "Setup: B issues a token for the laptop." },
+    { who: "A", cmd: "scry login desk", why: "Setup: A stores the laptop token." }
+  ];
+  const SCEN = [
+    { title: "First token and login", rows: "A03 · A05 · A07", login: false,
+      desc: "The daemon binary mints the first token. A logged-in client issues more. Every secret prints once.",
+      steps: [
+        { who: "B", cmd: "scryned token new --label desktop", why: "Mint the root token on the daemon host. No RPC: the command writes the protected store." },
+        { who: "B", cmd: "scry login desk", why: "Store the token. scry checks the TLS pin and the workspace, then initializes." },
+        { who: "B", cmd: "scry ls", why: "List sessions. Open the wire group: subscribe, page, ready." },
+        { who: "B", cmd: "scry token issue --label laptop", why: "Issue a token for the laptop over the connection." },
+        { who: "A", cmd: "scry login desk", why: "The laptop logs in over SSH. The messages are the same as local." },
+        { who: "B", cmd: "scry token list", why: "Each token is listed with its label and source. No secret appears." }
+      ] },
+    { title: "Two clients, one terminal", rows: "A15 · A16", login: true,
+      desc: "Attaching never takes control. The first keystroke on a free terminal does. A second typist must choose Take control.",
+      steps: [
+        { who: "A", cmd: "scry attach s-1", why: "Attach. The checkpoint arrives and is verified. A is watching." },
+        { who: "W", w: "agentAsks", why: "The agent asks for permission. A sees the new output." },
+        { who: "A", cmd: "y", why: "A types. This frame acquires the free terminal: generation +1, 5 s lease." },
+        { who: "B", cmd: "scry attach s-1", why: "B attaches. The checkpoint shows A as the holder." },
+        { who: "B", cmd: "looks good", why: "B types while A holds control. The daemon refuses the frame. Nothing reaches the PTY." },
+        { who: "B", cmd: ":take", why: "B takes control explicitly. The generation increases. A gets a notice." },
+        { who: "A", cmd: "wait", why: "A's keystroke is now refused as held." },
+        { who: "A", cmd: ":detach", why: "A detaches. The session keeps running." },
+        { who: "B", cmd: ":detach", why: "B detaches. Control becomes free." }
+      ] },
+    { title: "Lease expiry", rows: "A16", login: true,
+      desc: "Control lasts five seconds after the last accepted keystroke. A pause costs only a generation number, never a prompt.",
+      steps: [
+        { who: "A", cmd: "scry attach s-2", why: "A attaches to the shell." },
+        { who: "A", cmd: "pwd", why: "A types and acquires control." },
+        { who: "B", cmd: "scry attach s-2", why: "B attaches and watches." },
+        { who: "W", w: "advance", why: "Six seconds pass with no input. The lease expires. Generation +1." },
+        { who: "B", cmd: "ls", why: "B's keystroke finds the terminal free and acquires it. No Take control needed." },
+        { who: "A", cmd: ":detach", why: "A detaches." },
+        { who: "B", cmd: ":detach", why: "B detaches." }
+      ] },
+    { title: "Lost reply on create", rows: "A11", login: true,
+      desc: "A lost reply never causes a second launch. The client looks up the operation instead.",
+      steps: [
+        { who: "W", w: "dropA", why: "Arm a fault: A's next reply is lost after the daemon records the outcome." },
+        { who: "A", cmd: "scry new --profile claude", why: "The daemon starts the session. The reply never arrives." },
+        { who: "A", show: "scry op ‹lost operation›", why: "Look up the operation. It succeeded once. Do not run new again.", pre: S => "scry op " + S.panes.A.last.lostOp },
+        { who: "A", cmd: "scry ls", why: "The session exists exactly once." }
+      ] },
+    { title: "Uncertain input", rows: "A17", login: true,
+      desc: "Bytes sent but not credited when a link drops are uncertain. scry shows that and never resends them.",
+      steps: [
+        { who: "A", cmd: "scry attach s-2", why: "A attaches to the shell." },
+        { who: "W", w: "cutA", why: "Arm a fault: A's link drops right after its next frame leaves." },
+        { who: "A", cmd: "make deploy", why: "The daemon writes the bytes, but no credit arrives. scry reports them as uncertain." },
+        { who: "B", cmd: "scry attach s-2", why: "Another view shows what really happened: the command ran." },
+        { who: "B", cmd: ":detach", why: "B detaches." }
+      ] },
+    { title: "Attention race", rows: "A22", login: true,
+      desc: "Attention actions carry the revision the user saw. A stale click cannot clear newer attention.",
+      steps: [
+        { who: "W", w: "agentDone", why: "The agent finishes. Attention becomes done and unread." },
+        { who: "B", cmd: "scry inbox", why: "B sees done, with its revision." },
+        { who: "W", w: "agentAsks", why: "Before B acts, the agent asks for permission. The revision changes." },
+        { who: "B", pre: S => "scry dismiss s-1 " + S.panes.B.last.att["s-1"], show: "scry dismiss s-1 ‹revision B saw›", why: "B dismisses with the old revision. The daemon refuses. Nothing changes." },
+        { who: "B", cmd: "scry inbox", why: "The permission request stays unread for every client." }
+      ] },
+    { title: "Save conflict", rows: "A24 · A26", login: true,
+      desc: "Every save carries the revision the user read. A save against an old revision has no effect.",
+      steps: [
+        { who: "A", cmd: "scry cat notes.md", why: "Read the file. scry remembers its revision." },
+        { who: "W", w: "agentRewrite", why: "An agent rewrites notes.md by rename-into-place." },
+        { who: "A", pre: S => `scry save notes.md --rev ${S.panes.A.last.rev["notes.md"]} "# Notes\\n\\n- my edit"`, show: "scry save notes.md --rev ‹old› \"…\"", why: "Save against the old revision. The daemon checks it and refuses. Nothing is written." },
+        { who: "A", cmd: "scry cat notes.md", why: "Read the new revision. A real editor offers a three-way merge here." },
+        { who: "A", pre: S => `scry save notes.md --rev ${S.panes.A.last.rev["notes.md"]} "# Notes\\n\\n- Lexer moved to src/lexer.rs.\\n- my edit"`, show: "scry save notes.md --rev ‹new› \"…\"", why: "Save against the fresh revision. It succeeds. scry acknowledges the recovery copy." }
+      ] },
+    { title: "Unknown save outcome", rows: "A11 · A29", login: true,
+      desc: "The daemon crashes after it publishes the file but before it records completion. An equal hash still proves nothing.",
+      steps: [
+        { who: "A", cmd: "scry cat notes.md", why: "Read the file and its revision." },
+        { who: "W", w: "crashSave", why: "Arm a fault: the daemon crashes during the next save." },
+        { who: "A", pre: S => `scry save notes.md --rev ${S.panes.A.last.rev["notes.md"]} "# Notes\\n\\n- written just before the crash"`, show: "scry save notes.md --rev ‹rev› \"…\"", why: "The save is accepted. Then the connection drops." },
+        { who: "A", pre: S => "scry op " + S.panes.A.last.lostOp, show: "scry op ‹save operation›", why: "The record says unknown. The daemon cannot prove the outcome." },
+        { who: "A", cmd: "scry stat notes.md", why: "The digest equals the submitted bytes. That is still not proof." },
+        { who: "A", cmd: "scry ls", why: "The crash ended live processes. Sessions are lost, not running." },
+        { who: "A", cmd: "scry resume s-1", why: "Resume the agent conversation explicitly. It is a new session." }
+      ] },
+    { title: "Deleted file restore", rows: "A34 · A35", login: true,
+      desc: "Restore uses create-if-absent. It never overwrites a file that appeared meanwhile.",
+      steps: [
+        { who: "A", cmd: "scry cat notes.md", why: "Read the file. A client keeps these bytes." },
+        { who: "W", w: "agentDelete", why: "An agent deletes notes.md." },
+        { who: "A", cmd: "scry stat notes.md", why: "Confirmed absent. A client marks it Deleted on host and keeps the bytes." },
+        { who: "W", w: "agentRecreate", why: "Race: the agent creates notes.md again first." },
+        { who: "A", cmd: "scry save notes.md --create \"# Notes\\n\\n- Split the lexer from the parser.\"", why: "Restore fails with conflict. The new file stays untouched." },
+        { who: "W", w: "agentDelete", why: "The agent deletes it again." },
+        { who: "A", cmd: "scry save notes.md --create \"# Notes\\n\\n- Split the lexer from the parser.\"", why: "Restore succeeds with effect created and a new native ID." }
+      ] },
+    { title: "Revoke a client", rows: "A07", login: true,
+      desc: "Revocation is durable. It closes the token's live connections and releases their control.",
+      steps: [
+        { who: "A", cmd: "scry attach s-2", why: "A attaches." },
+        { who: "A", cmd: "echo hi", why: "A types and holds control." },
+        { who: "B", cmd: "scry token list", why: "B finds the laptop credential, cr-2." },
+        { who: "B", cmd: "scry token revoke cr-2", why: "Revoke it. The daemon closes A's connection (1008) and frees control." },
+        { who: "A", cmd: "scry ls", why: "A's token no longer authenticates." },
+        { who: "B", cmd: "scry ls", why: "s-2 is free again." }
+      ] },
+    { title: "Stop the daemon safely", rows: "A21", login: true,
+      desc: "A stop names the sessions it ends. New work after the user looked makes the confirmation stale.",
+      steps: [
+        { who: "B", cmd: "scry stop", why: "Inspect. scry lists the sessions that a stop ends, with a revision." },
+        { who: "A", cmd: "scry new --profile shell", why: "Meanwhile, A starts new work." },
+        { who: "B", pre: S => "scry stop --yes " + S.panes.B.last.stopRev, show: "scry stop --yes ‹old revision›", why: "The old confirmation fails. Nothing stops." },
+        { who: "B", cmd: "scry stop", why: "Inspect again. The list now includes the new session." },
+        { who: "B", pre: S => "scry stop --yes " + S.panes.B.last.stopRev, show: "scry stop --yes ‹new revision›", why: "The daemon ends exactly the confirmed sessions and exits." },
+        { who: "A", cmd: "scry ls", why: "scry starts the daemon on demand: new incarnation, same workspace. Ended sessions keep their exit status." }
+      ] },
+    { title: "Git and search", rows: "A46", login: true,
+      desc: "Workspace services use the same page, stream and operation rules as terminals and files.",
+      steps: [
+        { who: "A", cmd: "scry git status", why: "git.status returns a page bound to the repository revision." },
+        { who: "A", cmd: "scry search lexer", why: "search.text is a job: accepted, an NDJSON output stream, then the final operation." },
+        { who: "A", pre: S => "scry op " + S.panes.A.last.op, show: "scry op ‹search operation›", why: "The job outcome stays queryable for 24 hours." }
+      ] }
+  ];
+  let steps = [], idx = 0;
+  const sel = $("scenSel");
+  SCEN.forEach((s, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${i + 1}. ${s.title}  (${s.rows})`; sel.appendChild(o); });
+  function cmdText(st) { return st.who === "W" ? W_LABEL[st.w] : st.pre ? st.show : st.cmd; }
+  function renderSteps() {
+    const ol = $("scenSteps"); ol.innerHTML = "";
+    steps.forEach((st, i) => {
+      const li = document.createElement("li"); li.className = i < idx ? "done" : i === idx ? "next" : "";
+      const who = document.createElement("span"); who.className = "who " + st.who; who.textContent = st.who === "W" ? "world" : st.who;
+      const c = document.createElement(st.who === "W" ? "b" : "code"); c.textContent = st.ran || cmdText(st);
+      const why = document.createElement("span"); why.className = "why"; why.textContent = st.why;
+      li.append(who, c, why); ol.appendChild(li);
+    });
+    $("scenNext").disabled = idx >= steps.length; $("scenAll").disabled = idx >= steps.length;
+    const nx = ol.children[idx]; if (nx) nx.scrollIntoView({ block: "nearest" });
+  }
+  function resetAll() {
+    sim.reset(); term.A.innerHTML = ""; term.B.innerHTML = ""; wireList.innerHTML = ""; group = null;
+    hooks.out("A", "Laptop pane. Type help, or run the scenario steps on the left.", "d");
+    hooks.out("B", "Desktop pane (daemon host). Type help, or run the scenario steps.", "d");
+    hooks.status(); hooks.faults();
+  }
+  function choose(i) {
+    const s = SCEN[i]; resetAll();
+    steps = (s.login ? SETUP : []).concat(s.steps).map(x => Object.assign({}, x)); idx = 0;
+    $("scenDesc").textContent = s.desc + " Choosing a scenario resets the playground.";
+    renderSteps();
+  }
+  function next() {
+    const st = steps[idx]; if (!st) return;
+    if (st.who === "W") { sim.world[st.w](); hooks.status(); hooks.faults(); }
+    else { const c = st.pre ? st.pre(sim.S) : st.cmd; st.ran = c; run(st.who, c); }
+    idx++; renderSteps();
+  }
+  sel.addEventListener("change", () => choose(+sel.value));
+  $("scenNext").addEventListener("click", next);
+  $("scenAll").addEventListener("click", () => { const t = setInterval(() => { if (idx >= steps.length) clearInterval(t); else next(); }, 180); });
+  $("pgReset").addEventListener("click", () => choose(+sel.value));
+  choose(0);
+})();
+</script>
+</body>
+</html>
