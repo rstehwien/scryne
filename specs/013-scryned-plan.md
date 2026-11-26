@@ -468,7 +468,12 @@ built on it.
   v7, and the unused `scryne-status` dependency of `scryned` is removed. The
   macOS fix was checked with a local `aarch64-apple-darwin` clippy, which
   reproduces the failure without it. Windows tests after `scry` have not
-  run yet. Awaiting the rerun.
+  run yet.
+- CI run 45840407386 (fff1ec1): Ubuntu green. Both failures were in `scry`
+  CLI tests. macOS: the long temp path wrapped past 80 columns, so the screen
+  match now ignores escapes and line breaks (reproduced on Linux with a long
+  `TMPDIR`). Windows: the root test expected the `\\?\` form that the daemon
+  correctly strips for display. Awaiting the rerun.
 - Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention
@@ -557,11 +562,20 @@ Goal: the daemon stops safely and holds every limit under load.
 
 ### Tasks
 - [ ] `daemon.stop` and `daemon.retire` bound to the inspected revision; drain.
+- [ ] Enforce `daemonMemoryBytes`: one daemon-wide account that terminal
+  state, checkpoints, connection queues, snapshots and worker buffers charge
+  as they allocate. Over the budget, refuse new sessions, attaches and
+  checkpoints with resource `daemonMemoryBytes` and shed slow viewers, never
+  allocate past it. Today each `terminalStateBytes` is capped, the total is
+  not.
 - [ ] Audit that every limit key is enforced and advertised; stress all of
   them together; admission errors, never truncation.
 
 ### Acceptance criteria
 - Phase 13 cells of the acceptance map pass.
+- With `daemonMemoryBytes` set low, sessions with full history fill it, the
+  next create and attach are refused with that resource, running sessions
+  keep working, and freeing a session admits a new one.
 
 ### Out of scope
 - New limits not in the protocol table.

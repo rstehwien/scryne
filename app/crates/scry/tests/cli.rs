@@ -181,7 +181,9 @@ fn roots_projects_and_inspect() {
     let added = world.scry(&["root", "add", dir.to_str().unwrap()], "");
     assert_eq!(code(&added), 0, "{}", err(&added));
     let root = fields(&added);
-    assert_eq!((root[2].as_str(), root[3].as_str()), (dir.to_str().unwrap(), "present"));
+    // Shown without the `\\?\` prefix Windows canonical paths carry.
+    let shown = dir.to_str().unwrap().trim_start_matches(r"\\?\");
+    assert_eq!((root[2].as_str(), root[3].as_str()), (shown, "present"));
     assert_eq!(out(&world.scry(&["root", "list"], "")), out(&added));
 
     let project = world.scry(&["project", "add", "scryne", "--root", &root[0]], "");
@@ -418,14 +420,34 @@ impl Watched {
         Self { seen }
     }
 
+    /// Waits until `needle` is on the screen, even wrapped across rows:
+    /// escape sequences and whitespace are dropped from both before
+    /// comparing.
     fn wait_for(&self, needle: &str) {
+        let needle = Self::bare(needle);
         for _ in 0..200 {
-            if String::from_utf8_lossy(&self.seen.lock().unwrap()).contains(needle) {
+            if Self::bare(&String::from_utf8_lossy(&self.seen.lock().unwrap())).contains(&needle) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("{needle:?} never appeared in {:?}", String::from_utf8_lossy(&self.seen.lock().unwrap()));
+    }
+
+    /// The text without CSI sequences and whitespace.
+    fn bare(text: &str) -> String {
+        let mut bare = String::new();
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                if chars.next() == Some('[') {
+                    chars.by_ref().find(|c| ('@'..='~').contains(c));
+                }
+            } else if !c.is_whitespace() {
+                bare.push(c);
+            }
+        }
+        bare
     }
 }
 
