@@ -473,7 +473,13 @@ built on it.
   CLI tests. macOS: the long temp path wrapped past 80 columns, so the screen
   match now ignores escapes and line breaks (reproduced on Linux with a long
   `TMPDIR`). Windows: the root test expected the `\\?\` form that the daemon
-  correctly strips for display. Awaiting the rerun.
+  correctly strips for display.
+- CI run 45841777820 (1793011): Ubuntu green. macOS: BSD `od` wrapped the
+  OSC 11 reply across rows, so `shows` now matches across wraps. Windows:
+  `scryne-status` cwd tests use Unix paths, which are not absolute there.
+  They are now Unix-only, and OSC 7 file URLs naming a drive (`/C:/...`)
+  now give `C:/...` on Windows. CI tests run `--no-fail-fast`. Awaiting the
+  rerun.
 - Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention

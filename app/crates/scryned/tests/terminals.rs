@@ -490,11 +490,14 @@ impl Client {
         }
     }
 
-    /// Waits until the attachment's screen shows `needle`.
+    /// Waits until the attachment's screen shows `needle`, ignoring
+    /// whitespace so text wrapped across rows still matches.
     async fn shows(&mut self, attached: &mut Attached, needle: &str) {
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        let wanted = bare(needle);
         for _ in 0..5000 {
             self.apply(attached).await;
-            if screen_text(&attached.replica).contains(needle) {
+            if bare(&screen_text(&attached.replica)).contains(&wanted) {
                 return;
             }
             if tokio::time::timeout(SHOW_WAIT, self.pump()).await.is_err() {
@@ -875,7 +878,8 @@ mod native {
         client.shows(&mut attached, "ready").await;
         client.shows(&mut attached, "1   1   ;   r   g   b").await;
         // The default background, #000000 (its reply ends 0000 ESC \\), not
-        // the #e5e5e5 foreground; od's line wraps at 40 columns.
+        // the #e5e5e5 foreground. GNU and BSD od wrap it differently at 40
+        // columns; `shows` matches across the wrap.
         client.shows(&mut attached, "/   0   0   0   0 033   \\").await;
         client.shows(&mut attached, "[   8   ;   6   ;   4   0").await;
         let revision = session_row(&mut client, &session).await["revision"].clone();

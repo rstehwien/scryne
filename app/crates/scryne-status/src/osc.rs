@@ -247,8 +247,18 @@ impl Scanner {
 /// An absolute directory from bytes. One that is not UTF-8 is dropped: the
 /// layout keeps the directory as JSON text, which cannot hold it.
 fn directory(bytes: &[u8]) -> Option<PathBuf> {
-    let path = PathBuf::from(std::str::from_utf8(bytes).ok()?);
+    let text = std::str::from_utf8(bytes).ok()?;
+    let text = if cfg!(windows) { drive_path(text).unwrap_or(text) } else { text };
+    let path = PathBuf::from(text);
     path.is_absolute().then_some(path)
+}
+
+/// A file URL's path names a Windows drive as `/C:/Users`: the path is
+/// `C:/Users`.
+fn drive_path(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix('/')?;
+    let bytes = rest.as_bytes();
+    (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':').then_some(rest)
 }
 
 fn parse_report(text: &str) -> Option<Report> {
@@ -599,6 +609,27 @@ mod tests {
     }
 
     #[test]
+    fn a_file_url_names_a_windows_drive_after_its_slash() {
+        assert_eq!(drive_path("/C:/Users/me"), Some("C:/Users/me"));
+        assert_eq!(drive_path("/d:"), Some("d:"));
+        assert_eq!(drive_path("/home/me"), None);
+        assert_eq!(drive_path("C:/Users"), None);
+        assert_eq!(drive_path("/1:/x"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cwds_from_osc_7_and_3008() {
+        let events = scan(&[b"\x1b]7;file://localhost/C:/Users/me%20x\x07"]);
+        assert_eq!(cwds(events), [PathBuf::from(r"C:\Users\me x")]);
+        let events = scan(&[b"\x1b]3008;start=s;type=shell;cwd=C:\\x5cUsers\\x5cme\x1b\\"]);
+        assert_eq!(cwds(events), [PathBuf::from(r"C:\Users\me")]);
+        assert_eq!(cwds(scan(&[b"\x1b]7;file://localhost/home/me\x07"])), Vec::<PathBuf>::new(), "no drive");
+    }
+
+    // Unix paths: not absolute on Windows.
+    #[cfg(unix)]
+    #[test]
     fn a_3008_cwd_is_read_with_its_escapes() {
         let events = scan(&[b"\x1b]3008;start=c;type=command;hostname=here;cwd=/a b/c\\x3bd\\x5ce\x1b\\"]);
         assert_eq!(cwds(events), [PathBuf::from("/a b/c;d\\e")]);
@@ -607,6 +638,8 @@ mod tests {
         assert_eq!(cwds(events), [PathBuf::from("/home/me")]);
     }
 
+    // Unix paths: not absolute on Windows.
+    #[cfg(unix)]
     #[test]
     fn osc_7_gives_the_cwd_decoded_and_3008_wins_once_seen() {
         let events = scan(&[b"\x1b]7;file://here/home/me/my%20dir\x07"]);
@@ -618,6 +651,8 @@ mod tests {
         assert_eq!(cwds(events), ["/a", "/c"].map(PathBuf::from));
     }
 
+    // Unix paths: not absolute on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_directory_that_is_not_utf8_is_ignored() {
         // The layout is JSON, which cannot hold it.
@@ -633,6 +668,8 @@ mod tests {
         assert_eq!(cwds(events), [PathBuf::from("/tmp/cafe\u{301}")]);
     }
 
+    // Unix paths: not absolute on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_cwd_from_another_host_is_ignored() {
         assert_eq!(cwds(scan(&[b"\x1b]7;file://other.example/home/x\x07"])), Vec::<PathBuf>::new());
