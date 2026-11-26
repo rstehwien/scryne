@@ -9,12 +9,16 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-use windows_sys::Win32::System::Console::{FreeConsole, STD_ERROR_HANDLE, SetStdHandle};
+use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation};
+use windows_sys::Win32::System::Console::{
+    FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+};
 use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
 
 use super::check;
 
 pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Child> {
+    keep_standard_handles();
     let spawn = |flags| {
         Command::new(exe)
             .args(args)
@@ -28,6 +32,26 @@ pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Child> {
     // A job that forbids breakaway refuses the flag; the daemon then stays
     // in it, and the launcher must not kill its job on exit.
     spawn(detached | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(detached))
+}
+
+/// Makes this process's standard handles non-inheritable. `Command` starts
+/// a child with every inheritable handle, so without this the daemon would
+/// hold the launcher's stdout and stderr: when they are pipes, a reader
+/// such as `$x = scryned start` or `scry ls | ...` would wait for the
+/// daemon to exit. Children this process starts later still get them where
+/// asked, because `Command` passes an inheritable copy of each standard
+/// handle it hands on.
+fn keep_standard_handles() {
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle takes one of the standard handle constants.
+        let handle = unsafe { GetStdHandle(which) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            continue;
+        }
+        // SAFETY: the handle is this process's open standard handle. A
+        // handle that refuses the change is passed on as before.
+        let _ = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 pub fn detach_self() -> io::Result<()> {
