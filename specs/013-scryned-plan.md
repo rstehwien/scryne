@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–07 complete; Phase 08 awaits developer evidence (CI run and smoke runs on the Mac and Windows). Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 awaits the developer's smoke runs on the Mac and Windows. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -439,8 +439,7 @@ built on it.
 - [x] Write `docs/platform-testing.md`: install prerequisites per OS (CI
   binaries or a source build), and a smoke script: start the daemon, connect,
   launch, type, resize, exit the client, reattach, end.
-- [!] Developer: push, record the first CI run, fix failures. Awaiting
-  developer evidence.
+- [x] Developer: push, record the first CI run, fix failures.
 - [!] Developer: run the smoke script on the M4 Mac mini and on Windows and
   record host, build and result here. Awaiting developer evidence.
 
@@ -491,7 +490,10 @@ built on it.
   inherited `scryned`'s redirected standard handles in place of the
   console's. It now starts with `STARTF_USESTDHANDLES` and invalid handles.
   This would have blanked every Windows session of a detached daemon. One
-  more test expected the `\\?\` display form. Awaiting the rerun.
+  more test expected the `\\?\` display form.
+- CI run 45845841820 (a48276c): green on Ubuntu, macOS and Windows, with
+  `scryne-macos-latest` and `scryne-windows-latest` artifacts for the smoke
+  runs.
 - Smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention
