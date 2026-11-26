@@ -299,15 +299,38 @@ struct Viewer {
     dirty: bool,
 }
 
+/// The UTF-8 byte-order mark that .NET Framework programs, Windows
+/// PowerShell among them, write first into a redirected standard input
+/// when the console uses UTF-8. It is not a keystroke.
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
+/// Piped input without a byte-order mark at its start. `head` holds the
+/// first bytes until there are enough to tell, and is `None` once told.
+fn without_bom(head: &mut Option<Vec<u8>>, bytes: &[u8]) -> Vec<u8> {
+    let Some(held) = head.as_mut() else { return bytes.to_vec() };
+    held.extend_from_slice(bytes);
+    if held.len() < BOM.len() && BOM.starts_with(held) {
+        return Vec::new();
+    }
+    let held = head.take().unwrap_or_default();
+    held.strip_prefix(BOM).unwrap_or(&held).to_vec()
+}
+
 /// Reads standard input on a thread: a terminal never makes reads
 /// cancellable.
 fn keys() -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (send, receive) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         let mut stdin = io::stdin();
+        let mut head = (!stdin.is_terminal()).then(Vec::new);
         let mut buffer = [0; 4096];
         while let Ok(n) = stdin.read(&mut buffer) {
-            if n == 0 || send.send(buffer[..n].to_vec()).is_err() {
+            // At the end, a held start that was only part of a mark.
+            let bytes = if n == 0 { head.take().unwrap_or_default() } else { without_bom(&mut head, &buffer[..n]) };
+            if !bytes.is_empty() && send.send(bytes).is_err() {
+                break;
+            }
+            if n == 0 {
                 break;
             }
         }
@@ -715,6 +738,24 @@ mod tests {
     fn ctrl_close_bracket_detaches_and_keeps_what_came_before() {
         assert_eq!(split_detach(b"ls\r"), (&b"ls\r"[..], false));
         assert_eq!(split_detach(b"ab\x1dcd"), (&b"ab"[..], true));
+    }
+
+    #[test]
+    fn a_byte_order_mark_starting_piped_input_is_dropped() {
+        let mut head = Some(Vec::new());
+        assert_eq!(without_bom(&mut head, b"\xef\xbbecho"), b"\xef\xbbecho", "not a whole mark");
+        assert_eq!(without_bom(&mut head, b"\xef\xbb\xbf"), b"\xef\xbb\xbf", "only at the start");
+
+        let mut head = Some(Vec::new());
+        assert_eq!(without_bom(&mut head, b"\xef"), b"", "held until it can tell");
+        assert_eq!(without_bom(&mut head, b"\xbb\xbfls\r"), b"ls\r");
+        assert_eq!(without_bom(&mut head, b"pwd\r"), b"pwd\r");
+
+        let mut head = Some(Vec::new());
+        assert_eq!(without_bom(&mut head, b"\xef\xbb"), b"");
+        assert_eq!(head, Some(b"\xef\xbb".to_vec()), "a partial mark at the end is kept for the end");
+
+        assert_eq!(without_bom(&mut None, b"\xef\xbb\xbfx"), b"\xef\xbb\xbfx", "a terminal is not filtered");
     }
 
     #[test]

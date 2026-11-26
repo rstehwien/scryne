@@ -147,7 +147,10 @@ fn login_tokens_and_operations() {
     assert!(list.lines().any(|line| line.starts_with(laptop_id) && line.ends_with("laptop\tissued\tlive")), "{list}");
     assert!(!list.contains(laptop_secret) && !list.contains(&secret));
 
-    assert_eq!(code(&world.scry(&["login", "laptop"], &format!("{laptop_secret}\n"))), 0);
+    // As Windows PowerShell pipes it on a UTF-8 console: a byte-order mark
+    // first and CRLF last.
+    let piped = world.scry(&["login", "laptop"], &format!("\u{feff}{laptop_secret}\r\n"));
+    assert_eq!(code(&piped), 0, "{}", err(&piped));
     assert_eq!(code(&world.scry(&["use", "local"], "")), 0);
     let revoked = world.scry(&["token", "revoke", laptop_id], "");
     assert_eq!((code(&revoked), out(&revoked)), (0, format!("{laptop_id}\n")), "{}", err(&revoked));

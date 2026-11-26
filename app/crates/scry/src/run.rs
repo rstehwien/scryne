@@ -304,7 +304,9 @@ fn read_secret() -> Result<String> {
         io::stdin().lock().read_line(&mut line).map_err(failed)?;
         line
     };
-    let secret = secret.trim().to_string();
+    // Windows PowerShell starts text it pipes to a program with a UTF-8
+    // byte-order mark when the console uses UTF-8; a secret never has one.
+    let secret = secret.trim_start_matches('\u{feff}').trim().to_string();
     if secret.is_empty() {
         return Err(Error::Usage("no secret given".into()));
     }
