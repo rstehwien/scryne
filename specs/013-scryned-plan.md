@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 awaits the developer's smoke runs on the Mac and Windows. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 has the Mac smoke run recorded as passing, after a `scry attach` fix it found, and awaits the Windows run. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -441,7 +441,8 @@ built on it.
   launch, type, resize, exit the client, reattach, end.
 - [x] Developer: push, record the first CI run, fix failures.
 - [!] Developer: run the smoke script on the M4 Mac mini and on Windows and
-  record host, build and result here. Awaiting developer evidence.
+  record host, build and result here. The Mac run is recorded below, passing
+  on its rerun; the Windows run is awaiting developer evidence.
 
 ### Acceptance criteria
 - CI is green on all three runners; both smoke runs recorded as passing, or
@@ -497,7 +498,58 @@ built on it.
 - `scripts/smoke.sh` and `scripts/smoke.ps1` run the smoke test and write a
   log with a PASS or FAIL per check; `docs/platform-testing.md` now points to
   them. `smoke.sh` passed all 18 checks on Linux. `smoke.ps1` is unrun.
-- Smoke runs: awaiting developer evidence.
+- Mac smoke run, first attempt (`scryne-smoke-20261126-092105.log`): macOS
+  27.0.1 (26A434), arm64, Mac16,10, `/bin/zsh`, the CI `scryne-macos-latest`
+  artifact (`scryned a259ebc3d79fd1a4`, `scry 20cb63a9ddadb1d1`). FAILED, 2
+  of 21 checks: the manual full-screen and resize ones. One cause, in `scry
+  attach`: it never told the session the size of the terminal it attached to.
+  It sent `terminal.resize` only when the local window changed while
+  attached, and only while holding control, which is free again five seconds
+  after the last keystroke. `smoke.sh` creates the session with stdout
+  through a pipe, so `local_size` fell back to 80x24 and the session stayed
+  there: vim drew into an 80x24 corner of the window (reproduced on a 120x40
+  PTY: the banner frame was 24 rows of 80 columns), and a window resized
+  after any typing pause was dropped, so `tput cols` kept the old width.
+- Fixed in `crates/scry/src/terminal.rs`: `plan` reads the session row
+  against the local window, and the holder resizes, a free terminal is taken
+  with the size, since `terminal.takeControl` carrying one is the only way to
+  resize a terminal nobody holds, and a terminal another client holds is left
+  alone and clipped, as before. An explicit `attach --take` sends no size and
+  lets the holder's resize follow the checkpoint. Each window size is
+  asked for once per attach, kept across the reattachment a resize causes, so
+  clients of different sizes settle instead of trading the size every five
+  seconds. Measured on one session born 80x24 with three attached clients: A
+  alone at 120x40 gets 120x40; B attaching at 90x30 gets 90x30 and A clips to
+  it; A typing does not win the size back; A resizing to 100x35 gets 100x35
+  and B clips; C attaching at 70x24 while A holds control stays clipped and
+  does not retry, so it adopts its window only by resizing it or by
+  `attach --take`.
+- Also fixed there: a resize drops the resized attachment's streams, so a
+  `stream.finish` or `terminal.ready` that lost that race was refused
+  `NotFound` and `scry attach` exited 1 with "No download stream 1" instead
+  of attaching again. An attachment call refused `NotFound` is now a reset,
+  which the attach loop already answers by attaching again. This was
+  reachable whenever another client resized while this one was taking its
+  checkpoint; reproduced by making the takeover carry a size, which resizes
+  at exactly that moment, and the client now stays attached with no error.
+- Tests: unit
+  `the_window_size_resizes_as_holder_and_takes_a_free_terminal` and
+  `a_dropped_attachment_reattaches_and_other_refusals_fail`, and CLI
+  `attaching_on_a_terminal_resizes_the_session_to_the_window`, which attaches
+  on a PTY of its own at 100x30 and waits for the session's `stty size` to
+  report it; it fails against the unfixed client. 10 scry unit, 6 scry CLI.
+- Mac smoke runs after the fix, on the same host against a local `cargo build
+  --release`: `scryne-smoke-20261126-101803.log` (`scryned 294577ad736bd9f6`,
+  `scry 209cf4bc19de7dfe`) with the window-size fix, and
+  `scryne-smoke-20261126-114637.log` (`scry 4f2109d2e39eb03b`) with every fix
+  here. Both RESULT PASSED (21 checks), the three manual ones (colour, full
+  screen, resize) among them.
+- Verified on the Mac: `cargo fmt --all -- --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo test --workspace` (20
+  suites, no failures) and both WASM builds pass. The two Windows checks and
+  `cargo audit` need MinGW-w64 and `cargo-audit`, which this Mac does not
+  have, and CI covers the first two; no dependency changed.
+- Windows smoke run: awaiting developer evidence.
 
 ## Phase 09 - Attention
 

@@ -405,7 +405,7 @@ struct Watched {
 
 #[cfg(unix)]
 impl Watched {
-    fn new(mut stdout: std::process::ChildStdout) -> Self {
+    fn new(mut stdout: impl std::io::Read + Send + 'static) -> Self {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let kept = std::sync::Arc::clone(&seen);
         std::thread::spawn(move || {
@@ -427,6 +427,17 @@ impl Watched {
         let needle = Self::bare(needle);
         for _ in 0..200 {
             if Self::bare(&String::from_utf8_lossy(&self.seen.lock().unwrap())).contains(&needle) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{needle:?} never appeared in {:?}", String::from_utf8_lossy(&self.seen.lock().unwrap()));
+    }
+
+    /// Waits until the raw bytes hold `needle`, escape sequences and all.
+    fn wait_for_raw(&self, needle: &str) {
+        for _ in 0..200 {
+            if String::from_utf8_lossy(&self.seen.lock().unwrap()).contains(needle) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -526,4 +537,57 @@ fn terminal_sessions_from_new_to_remove() {
     let listed = out(&world.scry(&["ls"], ""));
     assert_eq!(listed.lines().count(), 1, "{listed}");
     assert!(listed.starts_with(&again));
+}
+
+/// A session created without a terminal starts at 80x24; attaching on a
+/// real one must give it the window, or a full-screen program draws into a
+/// corner of it. The same path serves a window resized later: control is
+/// free once input has been idle five seconds, and taking it carries the
+/// size.
+#[cfg(unix)]
+#[test]
+fn attaching_on_a_terminal_resizes_the_session_to_the_window() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize({
+        let dir = world.root.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .unwrap();
+    assert_eq!(code(&world.scry(&["root", "add", dir.to_str().unwrap()], "")), 0);
+    let created = world.scry(&["new", "--cwd", dir.to_str().unwrap(), "--", "/bin/sh"], "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    let session = out(&created).trim().to_string();
+
+    // `scry attach` on a 100x30 terminal of this test's own.
+    let env = [
+        ("HOME", world.root.clone()),
+        ("SCRYNED_STATE_DIR", world.paths.state.clone()),
+        ("SCRYNED_CONFIG", world.paths.settings.clone()),
+        ("SCRYNE_CLIENT_DIR", world.client.clone()),
+        ("SCRYNE_CREDENTIAL_STORE", PathBuf::from("file")),
+        ("SCRYNED_BIN", world.root.join("no-such-scryned")),
+        ("TERM", PathBuf::from("xterm-256color")),
+    ];
+    let launch = platform::Launch {
+        argv: vec![env!("CARGO_BIN_EXE_scry").into(), "attach".into(), session],
+        cwd: Some(world.root.clone()),
+        env: env.into_iter().map(|(name, value)| (name.into(), value.to_string_lossy().into_owned())).collect(),
+        size: scryned::term::Size { cols: 100, rows: 30 },
+    };
+    let mut attached = platform::Terminals::spawn(&platform::NativeTerminals, &launch).unwrap();
+    let screen = Watched::new(attached.reader);
+    // The thirtieth row is only drawn once the session has thirty rows, and
+    // nothing has been typed, so only the attach can have resized it.
+    screen.wait_for("$");
+    screen.wait_for_raw("\x1b[30;1H");
+    std::io::Write::write_all(&mut attached.writer, b"stty size\r").unwrap();
+    screen.wait_for("30 100");
+    std::io::Write::write_all(&mut attached.writer, b"\x1d").unwrap();
+    assert_eq!(attached.process.wait().unwrap().code, Some(0));
+    let listed = fields(&world.scry(&["ls"], ""));
+    assert_eq!(listed[2], "running", "{listed:?}");
 }

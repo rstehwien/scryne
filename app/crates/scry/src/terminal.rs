@@ -13,6 +13,7 @@ use scryne_client::terminal::{Output, Replica};
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::Attachment;
+use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::screen::{Color, RowData, Run, Screen, flags};
 use scryne_protocol::types::{Id, Name, Row, U64};
 use serde_json::{Value, json};
@@ -342,8 +343,11 @@ pub async fn attach(context: &Context, session: &str, take: bool) -> Result<()> 
     let mut keys = keys();
     let mut notices = Vec::new();
     let mut take = take;
+    // The window size the session has been asked for, kept across the
+    // reattachment a resize causes, so it is asked for once.
+    let mut offered = None;
     let ended = loop {
-        match attach_once(&mut connected, &mut view, &session, &mut keys, &mut notices, take).await {
+        match attach_once(&mut connected, &mut view, &session, &mut keys, &mut notices, take, &mut offered).await {
             Ok(Ended::Reset) => take = false,
             other => break other,
         }
@@ -368,6 +372,7 @@ async fn attach_once(
     keys: &mut mpsc::UnboundedReceiver<Vec<u8>>,
     notices: &mut Vec<Notice>,
     take: bool,
+    offered: &mut Option<Cells>,
 ) -> Result<Ended> {
     let limits = connected.session.initialized().limits.clone();
     let connection_id = connected.session.initialized().connection_id.clone();
@@ -390,14 +395,17 @@ async fn attach_once(
         dirty: true,
         attachment,
     };
+    let mut size = local_size();
     if take {
+        // Without a size: resizing before the checkpoint is in replaces it
+        // under this attachment. The window follows once it has arrived,
+        // through the holder's own resize below.
         let generation = viewer.attachment.control.generation;
         let params = json!({"attachmentId": viewer.attachment.attachment_id, "expectedGeneration": generation});
         if let Err(error) = connected.mutate("terminal.takeControl", params).await {
             viewer.status = Some(format!("taking control failed: {}", describe(&error)));
         }
     }
-    let mut size = local_size();
     let ended = loop {
         if let Some(ended) = viewer.frames(connected).await? {
             break ended;
@@ -413,7 +421,12 @@ async fn attach_once(
         if now != size {
             size = now;
             viewer.dirty = true;
-            resize(connected, view, &viewer, session, &connection_id, size).await;
+        }
+        // Once the checkpoint is in, because a resize replaces it, and once
+        // per window size, since each attempt ends this attachment.
+        if *offered != Some(size) && viewer.replica.is_some() {
+            *offered = Some(size);
+            fit(connected, view, &mut viewer, session, &connection_id, size).await;
         }
         if viewer.dirty
             && let Some(replica) = &viewer.replica
@@ -460,23 +473,80 @@ fn describe(error: &Error) -> String {
     }
 }
 
-/// The holder resizes the session to the local window; others only clip.
-async fn resize(
+/// A refusal that says this attachment is gone: the daemon drops an
+/// attachment's streams when it resets it, and a reset is what reattaching
+/// answers.
+fn reset(error: &RpcError) -> bool {
+    error.data.as_ref().is_some_and(|data| data.kind == ErrorKind::NotFound)
+}
+
+/// A call about this attachment or its streams. `Some(Ended::Reset)` says
+/// the daemon has already dropped them, so attaching again is the answer
+/// and not a failure.
+async fn attachment_call(connected: &mut Connected, method: &str, params: Value) -> Result<Option<Ended>> {
+    match connected.session.call(method, params).await {
+        Ok(Ok(_)) => Ok(None),
+        Ok(Err(error)) if reset(&error) => Ok(Some(Ended::Reset)),
+        Ok(Err(error)) => Err(Error::Failed(error.message)),
+        Err(error) => Err(lost(&error)),
+    }
+}
+
+/// What makes the session match the local window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    /// Nothing: the size already matches, or another client holds control
+    /// and its size stands, clipped to this window.
+    Leave,
+    /// This connection holds control and resizes.
+    Resize,
+    /// Control is free: take it with the size, which is how a free
+    /// terminal is resized, as a resize alone needs the holder.
+    Take,
+}
+
+/// Reads a `{"cols": _, "rows": _}` size.
+fn cells(value: &Value) -> Option<Cells> {
+    let read = |key| u16::try_from(value[key].as_u64()?).ok();
+    Some(Cells { cols: read("cols")?, rows: read("rows")? })
+}
+
+/// What a session row says to do to reach `size`.
+fn plan(row: &Row, connection: &Id, size: Cells) -> Fit {
+    if cells(&row.value["size"]) == Some(size) {
+        return Fit::Leave;
+    }
+    match row.value["control"]["holder"].as_str() {
+        Some(holder) if holder == connection.as_str() => Fit::Resize,
+        Some(_) => Fit::Leave,
+        None => Fit::Take,
+    }
+}
+
+/// Asks the session for the local window size, which is what the program
+/// should draw into. Each attempt ends this attachment, so the caller asks
+/// once per size.
+async fn fit(
     connected: &mut Connected,
     view: &scryne_client::sync::View,
-    viewer: &Viewer,
+    viewer: &mut Viewer,
     session: &Id,
     connection: &Id,
     size: Cells,
 ) {
     let Some(row) = view.get("session", session) else { return };
-    let control = &row.value["control"];
-    if control["holder"].as_str() != Some(connection.as_str()) {
-        return;
-    }
-    let params = json!({"attachmentId": viewer.attachment.attachment_id, "expectedGeneration": control["generation"],
+    let method = match plan(row, connection, size) {
+        Fit::Leave => return,
+        Fit::Resize => "terminal.resize",
+        Fit::Take => "terminal.takeControl",
+    };
+    let params = json!({"attachmentId": viewer.attachment.attachment_id,
+        "expectedGeneration": row.value["control"]["generation"],
         "size": {"cols": size.cols, "rows": size.rows}});
-    let _ = connected.mutate("terminal.resize", params).await;
+    if let Err(error) = connected.mutate(method, params).await {
+        viewer.status = Some(format!("resizing to {}x{} failed: {}", size.cols, size.rows, describe(&error)));
+        viewer.dirty = true;
+    }
 }
 
 impl Viewer {
@@ -498,10 +568,14 @@ impl Viewer {
                 if received + window / 2 > self.checkpoint_credit && !frame.last {
                     self.checkpoint_credit = received + window;
                     let credit = json!({"stream": frame.stream, "through": U64(self.checkpoint_credit)});
-                    let _: Value = connected.query("stream.credit", credit).await?;
+                    if let Some(ended) = attachment_call(connected, "stream.credit", credit).await? {
+                        return Ok(Some(ended));
+                    }
                 }
-                if frame.last {
-                    self.ready(connected, window).await?;
+                if frame.last
+                    && let Some(ended) = self.ready(connected, window).await?
+                {
+                    return Ok(Some(ended));
                 }
             } else if frame.stream == self.attachment.output.stream {
                 self.consumed += u64::try_from(frame.payload.len()).expect("usize fits u64");
@@ -518,7 +592,9 @@ impl Viewer {
                 if self.consumed + window / 2 > self.credited {
                     self.credited = self.consumed + window;
                     let credit = json!({"stream": frame.stream, "through": U64(self.credited)});
-                    let _: Value = connected.query("stream.credit", credit).await?;
+                    if let Some(ended) = attachment_call(connected, "stream.credit", credit).await? {
+                        return Ok(Some(ended));
+                    }
                 }
             }
         }
@@ -526,8 +602,10 @@ impl Viewer {
     }
 
     /// The checkpoint is complete: verify it, finish the stream, say ready
-    /// and open output credit.
-    async fn ready(&mut self, connected: &mut Connected, window: u64) -> Result<()> {
+    /// and open output credit. `Some(Ended::Reset)` if the daemon reset this
+    /// attachment while the checkpoint was arriving, which drops its
+    /// streams.
+    async fn ready(&mut self, connected: &mut Connected, window: u64) -> Result<Option<Ended>> {
         let descriptor = self.attachment.checkpoint.clone().expect("a checkpoint stream");
         let (length, digest) = match (descriptor.length, descriptor.sha256) {
             (Some(length), Some(digest)) => (length.0, digest),
@@ -537,16 +615,23 @@ impl Viewer {
             .map_err(|error| Error::Failed(format!("the checkpoint is unusable: {error}")))?;
         self.replica = Some(replica.keeping(0));
         self.checkpoint.clear();
-        let _: Value = connected.query("stream.finish", json!({"stream": descriptor.stream, "sha256": digest})).await?;
+        let finish = json!({"stream": descriptor.stream, "sha256": digest});
+        if let Some(ended) = attachment_call(connected, "stream.finish", finish).await? {
+            return Ok(Some(ended));
+        }
         let ready = json!({"attachmentId": self.attachment.attachment_id, "checkpointId": self.attachment.checkpoint_id,
             "sequence": self.attachment.sequence});
-        let _: Value = connected.query("terminal.ready", ready).await?;
+        if let Some(ended) = attachment_call(connected, "terminal.ready", ready).await? {
+            return Ok(Some(ended));
+        }
         self.input.ready();
         self.credited = window;
         let credit = json!({"stream": self.attachment.output.stream, "through": U64(window)});
-        let _: Value = connected.query("stream.credit", credit).await?;
+        if let Some(ended) = attachment_call(connected, "stream.credit", credit).await? {
+            return Ok(Some(ended));
+        }
         self.dirty = true;
-        Ok(())
+        Ok(None)
     }
 
     /// Applies events that arrived: input outcomes, credit, resets and
@@ -650,6 +735,32 @@ mod tests {
         assert!(narrow.contains("hi\x1b[0;48;2;1;2;3my\x1b[0m"), "{narrow:?}");
         assert!(narrow.contains("\x1b[2;1H\x1b[7mhel\x1b[0m"), "the status takes the last row: {narrow:?}");
         assert!(!narrow.contains("\x1b[?25h"), "the cursor's row is covered");
+    }
+
+    #[test]
+    fn a_dropped_attachment_reattaches_and_other_refusals_fail() {
+        assert!(reset(&RpcError::app(ErrorKind::NotFound, "No download stream 1")));
+        assert!(!reset(&RpcError::app(ErrorKind::InvalidState, "The stream is not complete")));
+        assert!(!reset(&RpcError::invalid_params("The digest is not the stream's")));
+    }
+
+    #[test]
+    fn the_window_size_resizes_as_holder_and_takes_a_free_terminal() {
+        let mine = Id::new("connA").unwrap();
+        let row = |cols: u32, holder: Value| Row {
+            kind: "session".into(),
+            id: Id::new("s").unwrap(),
+            revision: Id::new("r").unwrap(),
+            value: json!({"size": {"cols": cols, "rows": 24}, "control": {"generation": "3", "holder": holder}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let window = Cells { cols: 120, rows: 24 };
+        assert_eq!(plan(&row(120, json!(null)), &mine, window), Fit::Leave, "the size already matches");
+        assert_eq!(plan(&row(80, json!(null)), &mine, window), Fit::Take, "a free terminal is taken with the size");
+        assert_eq!(plan(&row(80, json!("connA")), &mine, window), Fit::Resize);
+        assert_eq!(plan(&row(80, json!("connB")), &mine, window), Fit::Leave, "another holder's size stands");
     }
 
     #[test]
