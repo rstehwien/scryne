@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 has the Mac smoke run recorded as passing, after a `scry attach` fix it found, and awaits the Windows run. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 has the Mac and Windows smoke runs recorded as passing, after the fixes each found, and the Windows fixes await their CI run. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -440,9 +440,9 @@ built on it.
   binaries or a source build), and a smoke script: start the daemon, connect,
   launch, type, resize, exit the client, reattach, end.
 - [x] Developer: push, record the first CI run, fix failures.
-- [!] Developer: run the smoke script on the M4 Mac mini and on Windows and
-  record host, build and result here. The Mac run is recorded below, passing
-  on its rerun; the Windows run is awaiting developer evidence.
+- [x] Developer: run the smoke script on the M4 Mac mini and on Windows and
+  record host, build and result here. Both are recorded below, passing on
+  their reruns.
 
 ### Acceptance criteria
 - CI is green on all three runners; both smoke runs recorded as passing, or
@@ -549,7 +549,69 @@ built on it.
   suites, no failures) and both WASM builds pass. The two Windows checks and
   `cargo audit` need MinGW-w64 and `cargo-audit`, which this Mac does not
   have, and CI covers the first two; no dependency changed.
-- Windows smoke run: awaiting developer evidence.
+- Windows smoke run, first attempt (`scryne-smoke-20261126-123751.log`):
+  Windows 11 Pro 10.0.26200, AMD64, Windows PowerShell 5.1.26100.9444, a
+  local MSVC `cargo build --release` of b12a4cd (`scryned.exe
+  3776c70ab1675d1a`, `scry.exe 71beb895ca3ee0e1`). It hung at `scryned.exe
+  start`, and once that daemon was stopped, at `scry login`. Four problems
+  followed, each reproduced before its fix.
+- The hang: `Command` on Windows hands a child every inheritable handle, so
+  the detached daemon inherited the starter's stdout and stderr, and a reader
+  of those pipes waited for the daemon to exit. `scryned start` exited in
+  54 ms; its stdout stayed open until the daemon was killed. `scry` starting
+  a missing daemon did the same. Fixed in `platform/windows/launch.rs`:
+  `spawn_detached` first makes the process's standard handles
+  non-inheritable. Test `scryned/tests/launch.rs` (Windows only) runs
+  `scryned start` with its output piped and expects it to close within 5 s;
+  it times out without the fix.
+- Login: Windows PowerShell on a UTF-8 console starts text it pipes to a
+  program with a UTF-8 byte-order mark, so `scry login` read
+  `\u{FEFF}<secret>` and was refused `Authentication failed`. .NET Framework
+  writes the same mark first into a redirected stdin, so the first line
+  `smoke.ps1` typed through `scry attach` reached the shell as
+  `\u{FEFF}echo`. `read_secret` and piped `scry attach` input now drop a
+  leading mark, holding a partial one until it can tell. Tests: CLI
+  `login_tokens_and_operations` now logs in with a mark and CRLF, and fails
+  without the fix; unit `a_byte_order_mark_starting_piped_input_is_dropped`.
+- Working directory: roots are canonicalized to `\\?\C:\...`, and sessions
+  started there. cmd.exe refuses that form ("UNC paths are not supported")
+  and starts in `C:\Windows`. PowerShell shows it as
+  `Microsoft.PowerShell.Core\FileSystem::\\?\...`, an 88-column prompt that
+  wrapped in the 80x24 session `smoke.ps1` creates; once attach resized the
+  session, PSReadLine drew the first paste over the prompt. Fixed in
+  `platform/windows/pty.rs`: a program starts in the plain form when Win32
+  names the same directory with it (a drive path under 248 characters, no
+  device names, no names ending in a dot or space), and in the verbatim
+  form otherwise. Tests: unit
+  `a_verbatim_drive_path_is_started_in_as_its_plain_path`, and
+  `a_program_starts_in_the_plain_form_of_a_canonical_directory`, which runs
+  `cmd /c echo %CD%` in a canonicalized directory and fails without the fix.
+- The smoke scripts: cleanup ran only if step 8 was reached, and stopped
+  every daemon running from the binary's path. Hung runs left daemons,
+  scratch directories and credential entries behind, and one run's cleanup
+  could stop another's daemon or delete its `smoke` credential. Both scripts
+  now clean up in `finally` or an `EXIT` trap, Ctrl+C included, ending
+  `RESULT  INTERRUPTED` when stopped early; stop only the daemons they
+  started; and log in under a per-run `smoke-<id>` profile. `ls no longer
+  lists it` now fails when `ls` fails. The Windows colour check uses
+  `Write-Host` colours, since Windows PowerShell never colours
+  `Get-ChildItem`; captured screens show console colours, error red and
+  PSReadLine highlighting reach `scry attach`. `smoke.ps1` was tested with a
+  full and a stopped run beside a daemon already running from the same
+  binary; `smoke.sh` only with stub binaries under Git Bash, not on macOS or
+  Linux.
+- Windows smoke run after the fixes (`scryne-smoke-20261126-143927.log`):
+  the same host, a local `cargo build --release` with every fix here
+  (`scryned.exe 1d2ddfd22e834c23`, `scry.exe 3fa76ab62b694bed`). RESULT
+  PASSED (21 checks), the three manual ones (colour, full screen, resize)
+  among them.
+- Verified on Windows: `cargo fmt --all -- --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo test --workspace`, both
+  WASM builds and `cargo audit` pass. The two `x86_64-pc-windows-gnu` checks
+  need MinGW-w64 and lint the Windows code that native clippy already
+  covers; CI's Linux job runs them. The Mac runs above predate these changes:
+  the `scry` changes touch only piped input and Windows, and the new
+  `smoke.sh` cleanup is unrun on macOS.
 
 ## Phase 09 - Attention
 
