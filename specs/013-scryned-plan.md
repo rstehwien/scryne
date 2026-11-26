@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: not started. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–07 complete; Phase 08 awaits developer evidence (CI run and smoke runs on the Mac and Windows). Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -71,14 +71,14 @@ replaces every row; a row it does not cover is an evidence gap.
 Goal: the workspace holds only code that moves forward to 0.2.
 
 ### Tasks
-- [ ] Make `app/Cargo.toml` a virtual workspace. Remove the GPUI app (`src/`,
+- [x] Make `app/Cargo.toml` a virtual workspace. Remove the GPUI app (`src/`,
   its binaries, assets, scripts and GPUI-only dependencies and lints).
-- [ ] Remove the 0.1 wire: envelope, 0.1 messages, `scryne-client` 0.1 state,
+- [x] Remove the 0.1 wire: envelope, 0.1 messages, `scryne-client` 0.1 state,
   `scryne-transport` links, 0.1 `scry` and their tests.
-- [ ] Keep reusable parts building: `scryne-status`, the terminal model
+- [x] Keep reusable parts building: `scryne-status`, the terminal model
   (`crates/scryned/src/term`), PTY and process code, terminal recordings, and
   the detached launcher moved into `scryned`.
-- [ ] Update `AGENTS.md`: verification commands without `--features trial`,
+- [x] Update `AGENTS.md`: verification commands without `--features trial`,
   and the float-cast rule for the crates that remain.
 
 ### Acceptance criteria
@@ -91,30 +91,41 @@ Goal: the workspace holds only code that moves forward to 0.2.
 ### Risks / blockers
 - Stop if the developer's tag does not exist on the commit before removal.
 
+### Evidence
+- Tag `gpui-protocol-0.1-final` is on 07e90c6, the commit before removal.
+- Workspace: `scryne-status` and `scryned` (terminal model, PTY, launcher in
+  `launch.rs` with a caller-supplied liveness probe, log). `cargo audit`: 59
+  crates, no advisories.
+- Tests: 82 status, 9 scryned unit (2 new launcher tests), 3 fidelity.
+- Lints `cast_precision_loss`, `unsafe_derive_deserialize`, `unused_self`,
+  `used_underscore_binding` and `many_single_char_names` went with GPUI.
+- `prototypes/gpui-trial` is outside the workspace and stays, as an
+  earlier trial kept under the docs layout rule.
+
 ## Phase 02 - Contract corrections
 
 Goal: the protocol reference is consistent before any type or fixture is
 generated from it.
 
 ### Tasks
-- [ ] Input: credit is flow control only and returns when a frame is
+- [x] Input: credit is flow control only and returns when a frame is
   consumed, written or refused; add `event.inputDelivered {attachmentId,
   offset, length}`, coalesced within `inputCreditCoalesceMs`; fix the wire
   example.
-- [ ] Saves: replace follows a final link to a target inside a registered
+- [x] Saves: replace follows a final link to a target inside a registered
   root and refuses otherwise; create never follows a link; writers serialize
   on the resolved native target.
-- [ ] Light save: the pending-save record and refused-storage behavior of
+- [x] Light save: the pending-save record and refused-storage behavior of
   spec R2.1 replace "needs no recovery store".
-- [ ] Ranged reads: one whole-file hash per read; later ranges check length,
+- [x] Ranged reads: one whole-file hash per read; later ranges check length,
   modified time, change time and `nativeId`; the client verifies the digest.
-- [ ] Private WSS: certificate and key files named in daemon settings.
-- [ ] Session row `projectId: Id|null`; one name, `operation.ack`, everywhere.
-- [ ] Make `WatchRule` self-contained: enums, bounds, regex dialect, matching
+- [x] Private WSS: certificate and key files named in daemon settings.
+- [x] Session row `projectId: Id|null`; one name, `operation.ack`, everywhere.
+- [x] Make `WatchRule` self-contained: enums, bounds, regex dialect, matching
   and reset. Define focus aggregation across clients and its cleanup.
-- [ ] Bound request-ID history per connection and total control-message work
+- [x] Bound request-ID history per connection and total control-message work
   (credit, finish, focus, ping).
-- [ ] Rewrite A11 in the 012 matrix around client no-replay and retained-record
+- [x] Rewrite A11 in the 012 matrix around client no-replay and retained-record
   deduplication; scope A46 to core Git and search.
 
 ### Acceptance criteria
@@ -128,21 +139,34 @@ generated from it.
 ### Risks / blockers
 - A correction that would change an accepted product decision stops the run.
 
+### Evidence
+- `docs/scryned-protocol.md`: input outcome events and table, link and lock
+  rules for saves, one-hash ranged reads, light pending-save record, settings
+  file table with listener `certificateFile`/`keyFile`, nullable session
+  `projectId`, self-contained `WatchRule`, focus aggregation,
+  `requestIdHistory` and `controlPerSecond` limits, and a "Conformance
+  fixtures" table naming the fixture for each rule without a wire example.
+- Wire examples added or fixed: delivered input with returned credit, refused
+  input with returned credit, B's delivery at offset 1, save through a link
+  outside every root. `operation.ack` was already the only name.
+- `docs/daemon-architecture.md` and the design page's input text and
+  playground follow the same rules. A11 and A46 rewritten in the 012 matrix.
+
 ## Phase 03 - Protocol crate
 
 Goal: an I/O-free `scryne-protocol` holds every 0.2 type and codec.
 
 ### Tasks
-- [ ] JSON-RPC 2.0 envelopes, batches, error codes and data, with depth and
+- [x] JSON-RPC 2.0 envelopes, batches, error codes and data, with depth and
   size bounds.
-- [ ] Shared types: `Id`, `U64` as decimal strings, `Revision`, `Digest`,
+- [x] Shared types: `Id`, `U64` as decimal strings, `Revision`, `Digest`,
   `Location`, `FileRef`, rows, mutation fields and page fields.
-- [ ] The 16-byte binary frame codec and stream descriptors.
-- [ ] The limit table as one typed structure with defaults.
-- [ ] Golden tests from every wire example in `docs/scryned-protocol.md`,
+- [x] The 16-byte binary frame codec and stream descriptors.
+- [x] The limit table as one typed structure with defaults.
+- [x] Golden tests from every wire example in `docs/scryned-protocol.md`,
   including the 3037-byte checkpoint fixture and its SHA-256, plus the
   fixtures Phase 02 names.
-- [ ] Build check for `wasm32-unknown-unknown`.
+- [x] Build check for `wasm32-unknown-unknown`.
 
 ### Acceptance criteria
 - Every documented example decodes and re-encodes to equal JSON.
@@ -155,20 +179,38 @@ Goal: an I/O-free `scryne-protocol` holds every 0.2 type and codec.
 - Duplicate-key rejection may need a custom deserializer; `serde_json` accepts
   duplicates by default.
 
+### Evidence
+- `crates/scryne-protocol`: strict JSON (`json.rs`), envelopes and request-ID
+  history (`rpc.rs`), types, rows, 68 methods with classes and checks,
+  11 events, `screen-v1`, frames, 65 limit keys. No I/O; `sha2` only.
+- `tests/golden.rs` reads every `json` block of the protocol reference: all
+  requests, results, errors and events round-trip; the checkpoint is 3037
+  bytes, digest `833330f2…`, and re-encodes byte for byte. All 20 named
+  fixtures in `fixtures/` round-trip.
+- A08 parser cases: malformed JSON, duplicate keys, depth, empty and
+  oversized batches, duplicate batch IDs, notifications, unknown method,
+  field and enum. Unsupported version and capability are daemon rules
+  (Phase 05).
+- The wasm32 build is now an `AGENTS.md` verification step. The protocol
+  reference now states three choices the code made: duplicate keys and
+  depth are `-32700`, an oversized batch is one `-32600`, and
+  `operation.recovery` returns `{stream}` and takes `credit`.
+- Tests: 35 unit, 3 golden.
+
 ## Phase 04 - Platform adapters and CI
 
 Goal: platform-specific behavior sits behind interfaces, and every push is
 checked on all three operating systems.
 
 ### Tasks
-- [ ] Interfaces for PTY and process groups, protected storage, filesystem
+- [x] Interfaces for PTY and process groups, protected storage, filesystem
   (handles, atomic publish, no-replace create, link resolution) and launcher.
-- [ ] Move the Unix PTY, process and launcher code behind them with its tests.
-- [ ] Windows implementations: ConPTY on blocking threads, job objects that do
+- [x] Move the Unix PTY, process and launcher code behind them with its tests.
+- [x] Windows implementations: ConPTY on blocking threads, job objects that do
   not tie the daemon to its launcher, DACL-protected storage, detached launch.
-- [ ] Windows compile check on Linux (`x86_64-pc-windows-gnu`, MinGW-w64),
+- [x] Windows compile check on Linux (`x86_64-pc-windows-gnu`, MinGW-w64),
   added to `AGENTS.md` verification.
-- [ ] `.github/workflows/` workflow: the `AGENTS.md` verification on
+- [x] `.github/workflows/` workflow: the `AGENTS.md` verification on
   `ubuntu-latest`, `macos-latest` and `windows-latest` for every push, uploading
   `scryned` and `scry` for each as artifacts.
 
@@ -183,30 +225,48 @@ checked on all three operating systems.
 - CI results exist only after the developer pushes; the first run is recorded
   at Phase 08.
 
+### Evidence
+- `scryned::platform`: `Terminals`/`Terminal`/`Process`/`Ender` traits,
+  protected storage, `stamp`, `resolve`, `publish_replace`,
+  `publish_create`, `case_sensitive`, detached launch. `platform/unix` and
+  `platform/windows` implement them; `launch.rs` and `log.rs` use only them.
+- Windows: ConPTY with blocking pipes, each session in its own job
+  (kill-on-close; started suspended, then assigned); daemon launched
+  `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, breaking away from the
+  launcher's job when allowed; storage owned by the user with a protected
+  DACL for the user's SID, checked on handles, reparse points refused.
+- Gated tests: 4 Unix PTY, 3 Unix storage, 1 Unix publish; 2 ConPTY, 1
+  Windows storage, 1 Windows publish (`cfg(windows)`, run in CI).
+- The Windows clippy and build checks are in `AGENTS.md` and pass on Linux
+  with MinGW-w64. `.github/workflows/ci.yml` runs the verification on three
+  OSes and uploads `scryned` (and `scry` from Phase 05). Not yet run: the
+  developer pushes, and the first run is recorded at Phase 08.
+- Tests: 35+3 protocol, 82 status, 15 scryned unit, 3 fidelity.
+
 ## Phase 05 - Connection, credentials and operations
 
 Goal: `scry` logs in over WSS, and every mutation has a durable outcome.
 
 ### Tasks
-- [ ] Daemon listener on `tokio`, `tokio-tungstenite` and `rustls` with the
+- [x] Daemon listener on `tokio`, `tokio-tungstenite` and `rustls` with the
   `ring` provider; `rcgen` ECDSA certificate, protected endpoint descriptor,
   `scryne.rpc` subprotocol, Origin allowlist, extra listen addresses from
   settings, heartbeat. Record each crate and its reason in `app/Cargo.toml`.
-- [ ] `connection.initialize` with version negotiation and limits.
-- [ ] Operation journal: admission before side effects, deduplication,
+- [x] `connection.initialize` with version negotiation and limits.
+- [x] Operation journal: admission before side effects, deduplication,
   24-hour retention, `operation.get/cancel/ack`, unknown outcomes.
-- [ ] Credential store with verifiers, `scryned token new/list/revoke`,
+- [x] Credential store with verifiers, `scryned token new/list/revoke`,
   `credential.issue/list/revoke` as journaled mutations; revocation closes
   connections.
-- [ ] Client core: connection state machine, backoff, heartbeat, several
+- [x] Client core: connection state machine, backoff, heartbeat, several
   daemons keyed by workspace, pending-operation records through a storage
   trait with lookup before retry. No I/O; `wasm32` build stays green.
-- [ ] Native host adapter: sockets, clock, OS credential store, descriptor pin.
-- [ ] `scry` starts a missing local daemon through the launcher.
-- [ ] `scry login`, `use`, `version`, `token issue/list/revoke`,
+- [x] Native host adapter: sockets, clock, OS credential store, descriptor pin.
+- [x] `scry` starts a missing local daemon through the launcher.
+- [x] `scry login`, `use`, `version`, `token issue/list/revoke`,
   `op get/cancel/ack`; exit status for success, failure with no effect and
   unknown outcome.
-- [ ] Enforce and advertise the connection, request and operation limits.
+- [x] Enforce and advertise the connection, request and operation limits.
 
 ### Acceptance criteria
 - Phase 05 cells of the acceptance map pass.
@@ -218,19 +278,51 @@ Goal: `scry` logs in over WSS, and every mutation has a durable outcome.
 - Largest phase; stop and report if it outgrows this list rather than split it
   silently.
 
+### Evidence
+- Daemon: `server/` (upgrade checks, connection loop, dispatch, token
+  buckets), `daemon.rs` (writer lock, `workspace.json`, TLS identity under
+  `state/tls`, credential store, journal, listeners, descriptor removed at
+  SIGTERM/SIGINT), `credentials.rs`, `journal.rs`, `ops.rs`; `scryned serve
+  [--detached] | start | token new/list/revoke | version`.
+- Client core `scryne-client`: `Connection` state machine, `Backoff`
+  (jittered 1–30 s, reset after 30 s healthy), `Pool` keyed by workspace,
+  `PendingStore` with `reconcile` (lookup before resend; past retention is
+  unknown). Its wasm32 build is in `AGENTS.md` and CI.
+- `scry`: TLS 1.3 verifier accepting only the descriptor's SPKI pin; profiles
+  and pending records under the client's `scryne` directories; Keychain or
+  Credential Manager, protected file on Linux; starts `scryned` through the
+  launcher; exit 0/1/2/3. `scry` is in `scripts/static-build.sh`.
+- Acceptance: A05 (`untrusted_descriptors_fail_before_any_secret_is_sent`:
+  wrong key, wrong workspace, mode 0644; macOS modes at 14, Windows DACL in
+  CI), A06 (`origins_paths_and_subprotocols`), A07
+  (`tokens_issue_once_revoke_one_and_close_only_its_connections`,
+  `a_revocation_at_the_command_line_closes_connections_within_seconds`), A08
+  (`dispatch_and_close_rules`, `unauthenticated_connections_may_only_initialize`,
+  `oversized_text_and_bad_frames_close`), A10
+  (`initialize_and_heartbeat_bounds` on a paused clock; client bounds in
+  `scryne-client`), A11 (issue dedup and mismatch;
+  `a_lost_reply_is_an_unknown_outcome_looked_up_and_never_replayed`), A12
+  (`ops` tests, `a_full_journal_refuses_before_any_effect`); limits:
+  `connection_and_authentication_limits`, `request_and_control_rates`.
+- Protocol doc: an authenticated initialize for another workspace is
+  `notFound` with the daemon's `workspaceId`, then close 1008.
+- Tests: 36+3 protocol, 82 status, 29 scryned unit, 11 connection, 2 daemon,
+  3 fidelity, 8 client core, 6 scry unit, 4 scry CLI. All seven `AGENTS.md`
+  checks pass; `cargo audit` reports no advisories.
+
 ## Phase 06 - Shared state and workspace metadata
 
 Goal: clients see one synchronized state of roots, projects and profiles.
 
 ### Tasks
-- [ ] `state.subscribe/page/ready`, `event.state`, `event.resyncRequired`,
+- [x] `state.subscribe/page/ready`, `event.state`, `event.resyncRequired`,
   snapshot and event-history limits.
-- [ ] Roots, projects and session membership with revisions, including
+- [x] Roots, projects and session membership with revisions, including
   orphaned sessions.
-- [ ] `profile.list` and `daemon.settings` from the settings file, with the
+- [x] `profile.list` and `daemon.settings` from the settings file, with the
   captured login environment.
-- [ ] Client core sync.
-- [ ] `scry daemon inspect`, `project` and `root` commands.
+- [x] Client core sync.
+- [x] `scry daemon inspect`, `project` and `root` commands.
 
 ### Acceptance criteria
 - Phase 06 cells of the acceptance map pass.
@@ -242,26 +334,63 @@ Goal: clients see one synchronized state of roots, projects and profiles.
 - Sync tests may use synthetic session rows; they do not count as Phase 07
   evidence.
 
+### Evidence
+- Daemon: `state.rs` (rows, workspace event journal bounded by
+  `eventHistoryBytes/Ms`, immutable snapshots with 60 s cursors and byte
+  limits, subscriptions staged then released after the `state.ready` reply,
+  resync on a gap or a full connection queue), `workspace.rs` (roots,
+  projects and session membership with revisions, persisted in
+  `state/shared.json` before publication; profiles from settings),
+  `environment.rs` (login-shell capture once per start, `env` applied,
+  `scrubEnv` removed), `names.rs`; `daemon.settings/environment/inspect`,
+  `profile.list`. Shared mutations require synchronized core kinds.
+- Client core `sync::View`: staged snapshot published whole, events in
+  order, gap or resync keeps a stale view, resume cursor per incarnation.
+- `scry daemon inspect`, `root list/add/remove`, `project
+  list/add/set/remove`; mutations take `--rev`; IDs may begin with `-`.
+- Acceptance: A01 (`two_daemons_with_equal_names_stay_separate`), A02
+  (`concurrent_clients_conflict_on_stale_revisions_and_state_survives_restart`;
+  attention acks at 09), A14 (`state` unit tests: paging under updates,
+  stale and foreign cursors, expiry, history overflow, slow connection;
+  `shared_mutations_need_sync_and_publish_events_in_order`). Session
+  membership: `projects_refuse_or_orphan_their_sessions_and_sessions_move`
+  on synthetic rows, as the Phase 06 risk allows.
+- Fixed on the way: `flock` is shared with a child between fork and exec,
+  so the writer lock retries for one second before refusing; `scry` waits
+  on HTTP 429 using `Retry-After` within its 10 s connect bound;
+  `serde_json` keeps object order (profile order); `RpcError` data is boxed.
+- Protocol doc: default `profiles`, and `Retry-After` on 429.
+- Deferred to the phase that owns them: settings reload and
+  `event.settingsChanged` (not in this phase's tasks), repository discovery
+  on `root.add` (11), `project.remove` ending sessions (07, done there),
+  `WatchRule` regex checks (09).
+- Tests: 36+3 protocol, 82 status, 38 scryned unit, 11 connection, 2 daemon,
+  5 shared state, 3 fidelity, 11 client core, 6+5 scry. All seven
+  `AGENTS.md` checks pass.
+
 ## Phase 07 - Terminals
 
 Goal: sessions run, attach and hand off control through 0.2.
 
 ### Tasks
-- [ ] `terminal.create` by launch profile or argv; resume, rename, clear, end,
+- [x] `terminal.create` by launch profile or argv; resume, rename, clear, end,
   remove and exit retention.
-- [ ] `screen-v1` checkpoints and updates from the terminal model; scrollback
+- [x] `screen-v1` checkpoints and updates from the terminal model; scrollback
   paging; colour and size query replies.
-- [ ] Input streams with `event.inputDelivered` and `event.inputRefused`,
+- [x] Input streams with `event.inputDelivered` and `event.inputRefused`,
   five-second leases, generations, `held` refusal, `terminal.takeControl`,
   resize by the holder.
-- [ ] Stream scheduler with credit and slow-client shedding.
-- [ ] Client core: terminal reconstruction and input control; uncertain input
+- [x] Stream scheduler with credit and slow-client shedding.
+- [x] Client core: terminal reconstruction and input control; uncertain input
   reported, never resent.
-- [ ] `scry ls`, `new`, `attach` (with `Ctrl+]`), `resume`, `rename`, `end`,
+- [x] `scry ls`, `new`, `attach` (with `Ctrl+]`), `resume`, `rename`, `end`,
   `remove`.
-- [ ] Enforce terminal, stream and input limits.
+- [x] Enforce terminal, stream and input limits.
 
 ### Acceptance criteria
+- One connection holds 40 live attachments (`streamsPerConnection` default
+  128, raised from 24 by owner decision on 2026-11-25: twelve projects with two
+  reviewer agents and a Git terminal each), all attached after a reconnect.
 - Phase 07 cells of the acceptance map pass, including refusal → takeover →
   new input, more than a window of refused bytes, short PTY writes, and loss
   between delivery and report.
@@ -269,18 +398,51 @@ Goal: sessions run, attach and hand off control through 0.2.
 ### Out of scope
 - Attention from terminal output (Phase 09).
 
+### Evidence
+- Daemon: `term/screen.rs` (screen-v1 model, history counted per scroll and
+  trimmed at the cap), `terminals/` (one task per session owning emulator,
+  PTY threads, attachments and the control lease; launch planning; calls),
+  `server/streams.rs` (per-connection table, credit, round-robin, 30 s
+  stall, overflow resets a slow viewer). Exited screens persist as
+  `state/terminals/<id>.screen` and are evicted oldest first by
+  `exitHistoryBytes/Ms`; restart marks running sessions `lost`.
+  `project.remove` with `end` ends the confirmed sessions.
+- Client core: `terminal::Replica` (verified checkpoint, atomic in-order
+  updates), `input::Input` (held bound, credit, delivered/refused,
+  uncertain on loss). `scry` terminal commands; `attach` uses raw mode
+  (termios, Windows console VT) and redraws the active screen.
+- Acceptance (`tests/terminals.rs`, `tests/screen.rs`, `scry/tests/cli.rs`):
+  40 attachments on one connection and after reconnect; refusal → takeover →
+  input; more than a window of refused bytes; short PTY write; one winner
+  for simultaneous input; lease lapse; holder disconnect frees control;
+  slow viewer reset; double interrupted checkpoint; A11 create dedup; A20
+  exit, eviction, restart; recordings; out-of-order or over-credit input
+  closes 1002; session, stream and state limits; real-shell OSC 11 and
+  CSI 18t replies. Loss between delivery and report: client-core unit test.
+- Fixed on the way: terminal events now count against the event queue;
+  credit for an already-ended stream is harmless; same-millisecond exits
+  evict in exit order; a wrong-stream frame closes 1002 as specified.
+- Limitations: `terminalStateBytes` bounds history by measured cell size
+  (about 5,800 rows at 120 columns by default); CSI 16t is not answered;
+  `liveCwd` stays null; `scry attach` shows the active screen without
+  local scrollback.
+- Tests: 36+3 protocol, 82 status, 49 scryned unit, 11 connection, 2 daemon,
+  5 shared state, 3 fidelity, 3 screen, 19 terminals, 18 client core, 9+6
+  scry. All eight `AGENTS.md` checks pass.
+
 ## Phase 08 - Native smoke gate
 
 Goal: the slice so far runs on a Mac and on Windows before more services are
 built on it.
 
 ### Tasks
-- [ ] Write `docs/platform-testing.md`: install prerequisites per OS (CI
+- [x] Write `docs/platform-testing.md`: install prerequisites per OS (CI
   binaries or a source build), and a smoke script: start the daemon, connect,
   launch, type, resize, exit the client, reattach, end.
-- [ ] Developer: push, record the first CI run, fix failures.
-- [ ] Developer: run the smoke script on the M4 Mac mini and on Windows and
-  record host, build and result here.
+- [!] Developer: push, record the first CI run, fix failures. Awaiting
+  developer evidence.
+- [!] Developer: run the smoke script on the M4 Mac mini and on Windows and
+  record host, build and result here. Awaiting developer evidence.
 
 ### Acceptance criteria
 - CI is green on all three runners; both smoke runs recorded as passing, or
@@ -292,6 +454,13 @@ built on it.
 ### Risks / blockers
 - `implement-spec` stops here until the developer records results. WSL does
   not count as Windows.
+
+### Evidence
+- `docs/platform-testing.md` written and linked from `README.md`. Its
+  non-interactive steps (start, token, login, root add, new, ls, end,
+  inspect) were dry-run on Linux with isolated directories; interactive
+  attach and resize are the developer's to check on each OS.
+- CI run and both smoke runs: awaiting developer evidence.
 
 ## Phase 09 - Attention
 

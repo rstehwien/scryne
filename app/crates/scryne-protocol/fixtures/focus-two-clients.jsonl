@@ -1,0 +1,8 @@
+{"note":"A and B attach s1 as aA and aB. B reports focus; A does not."}
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"f1","method":"terminal.focus","params":{"attachmentId":"aB","focused":true}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","id":"f1","result":{"ok":true}}}
+{"note":"A done report arrives; s1 is focused, so it does not become unread."}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.state","params":{"subscriptionId":"sub1","sequence":"20","changes":[{"action":"put","kind":"attention","id":"s1","row":{"kind":"attention","id":"s1","revision":"at5","value":{"sessionId":"s1","status":"done","source":"report","unread":false,"isAgent":false,"app":null,"message":null,"since":"2026-11-22T10:01:00.000Z","exit":null}}}]}}}
+{"note":"B's connection closes. Its report is cleared, so s1 is no longer focused."}
+{"note":"The next report makes s1 unread for both clients."}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.state","params":{"subscriptionId":"sub1","sequence":"21","changes":[{"action":"put","kind":"attention","id":"s1","row":{"kind":"attention","id":"s1","revision":"at6","value":{"sessionId":"s1","status":"needsInput","source":"report","unread":true,"isAgent":false,"app":null,"message":"Continue?","since":"2026-11-22T10:01:00.000Z","exit":null}}}]}}}

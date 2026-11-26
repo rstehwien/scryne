@@ -1,0 +1,10 @@
+{"note":"A (connA) holds sSmall at generation 9. B's attachment bAttach is ready; its input stream is 12 with initial credit through 65536."}
+{"dir":"c2d","frame":{"stream":12,"offset":"0","hex":"010000000000000c000000000000000078"}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.inputRefused","params":{"attachmentId":"bAttach","offset":"0","length":1,"reason":"held","control":{"generation":"9","holder":"connA","leaseRemainingMs":3100}}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":12,"through":"65537"}}}
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"b1","method":"terminal.takeControl","params":{"operationId":"opTake","deadlineMs":1000,"attachmentId":"bAttach","expectedGeneration":"9"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","id":"b1","result":{"operation":{"operationId":"opTake","method":"terminal.takeControl","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:00:00.000Z","retainUntil":"2026-11-23T10:00:00.000Z","value":{"control":{"generation":"10","holder":"connB","leaseRemainingMs":5000}}}}}}
+{"dir":"c2d","frame":{"stream":12,"offset":"1","hex":"010000000000000c000000000000000179"}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.inputDelivered","params":{"attachmentId":"bAttach","offset":"1","length":1}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":12,"through":"65538"}}}
+{"note":"B's delivered bytes are offset 1 only: delivery is not a prefix of the stream. Offset 0 stays refused and is never resent."}

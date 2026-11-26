@@ -6,6 +6,7 @@
 mod checkpoint;
 mod mirror;
 mod scan;
+pub mod screen;
 mod snapshot;
 
 use std::sync::{Arc, Mutex};
@@ -16,9 +17,17 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
+use scryne_protocol::screen::{Change, Format, RowData, Screen as ScreenV1, Scrollback};
+use scryne_protocol::types::U64;
 
 use mirror::{Mirror, Tracked};
 use scan::Scan;
+use screen::Model;
+
+/// A cell count as a protocol `Count`.
+fn count(n: usize) -> u32 {
+    u32::try_from(n).expect("terminal sizes fit u32")
+}
 
 /// A count of grid lines as alacritty's `Line` index type.
 fn line_count(lines: usize) -> i32 {
@@ -75,6 +84,7 @@ pub struct Emulator {
     listener: Listener,
     processor: Processor,
     mirror: Mirror,
+    model: Model,
     scan: Scan,
     /// The working directory as the session's own scanner reads it, which
     /// knows OSC 3008 too. It wins over the OSC 7 that `scan` tracks.
@@ -82,19 +92,124 @@ pub struct Emulator {
     size: Size,
 }
 
+/// The memory one cell of the canonical state takes.
+pub const CELL_BYTES: usize = std::mem::size_of::<alacritty_terminal::term::cell::Cell>();
+
+/// The history rows a session of `size` keeps within `state_bytes` of
+/// cells, at most `rows_cap`; `None` when the screen alone does not fit.
+pub fn history_for(size: Size, rows_cap: usize, state_bytes: usize) -> Option<usize> {
+    let row = size.cols.max(1) * CELL_BYTES;
+    // The screen, and the one screen of slack the model trims back.
+    let screen = (2 * size.rows + 1) * row;
+    let room = state_bytes.checked_sub(screen)?;
+    Some(rows_cap.min(room / row))
+}
+
 impl Emulator {
     pub fn new(size: Size) -> Self {
-        let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
+        Self::with_history(size, SCROLLBACK)
+    }
+
+    /// An emulator that keeps at most `history` rows of scrollback.
+    pub fn with_history(size: Size, history: usize) -> Self {
+        // The limit leaves room for one whole-screen scroll beyond the cap,
+        // which the model counts and trims (see `screen::Model::moved`).
+        let config = Config { scrolling_history: history + size.rows + 1, ..Config::default() };
         let listener = Listener::default();
-        Self {
-            term: Term::new(config, &size, listener.clone()),
-            listener,
-            processor: Processor::new(),
-            mirror: Mirror::new(size.cols, size.rows),
-            scan: Scan::default(),
-            cwd: None,
-            size,
+        let mut term = Term::new(config, &size, listener.clone());
+        let mirror = Mirror::new(size.cols, size.rows);
+        let model = Model::new(&mut term, &mirror, history);
+        Self { term, listener, processor: Processor::new(), mirror, model, scan: Scan::default(), cwd: None, size }
+    }
+
+    /// The `screen-v1` changes since the last call, or `None` when only a
+    /// replacement checkpoint is correct; the model then starts over from
+    /// the emulator's state.
+    pub fn update(&mut self) -> Option<Vec<Change>> {
+        let changes = self.model.sync(&self.term, &self.mirror);
+        if changes.is_none() {
+            self.recapture();
         }
+        changes
+    }
+
+    /// Starts the model over from the emulator's state, as a replacement
+    /// checkpoint does. History numbering continues after what was kept.
+    fn recapture(&mut self) {
+        let published = &self.model.published;
+        let base = published.base + u64::try_from(published.total).expect("usize fits u64");
+        self.model.recapture(&mut self.term, &self.mirror, base);
+    }
+
+    /// Whether some cell's text or link did not fit `screen-v1`.
+    pub fn limited(&self) -> bool {
+        self.model.limited
+    }
+
+    /// The published state as a `screen-v1` checkpoint with at most
+    /// `scrollback` of the newest history rows. Call after [`Self::update`].
+    pub fn screen(&mut self, scrollback: usize) -> ScreenV1 {
+        let published = &self.model.published;
+        let (base, total) = (published.base, published.total);
+        let rows = self.history(total.saturating_sub(scrollback), total);
+        let published = &self.model.published;
+        ScreenV1 {
+            format: Format::ScreenV1,
+            size: scryne_protocol::types::Size::new(count(self.size.cols), count(self.size.rows))
+                .expect("the emulator's size is a protocol size"),
+            primary: published.primary.clone(),
+            alternate: published.alternate.clone(),
+            scrollback: Scrollback { base: U64(base), total: count(total), rows },
+            active: published.active,
+            cursor: published.cursor.clone(),
+            title: published.title.clone(),
+            modes: published.modes.clone(),
+            palette: published.palette.clone(),
+            default_foreground: published.default_foreground,
+            default_background: published.default_background,
+        }
+    }
+
+    /// Published history rows `from..to`, counted from the oldest kept.
+    fn history(&mut self, from: usize, to: usize) -> Vec<RowData> {
+        let total = self.model.published.total;
+        let mut limited = false;
+        let mut read = |grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>| {
+            (from..to)
+                .map(|row| screen::row_data(grid, Line(line_count(row) - line_count(total)), &mut limited))
+                .collect()
+        };
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            screen::with_primary(&mut self.term, read)
+        } else {
+            read(self.term.grid())
+        }
+    }
+
+    /// History rows by absolute index, `from` on, at most `limit`: the
+    /// rows, the oldest index kept and how many are kept. `None` when
+    /// `from` is older than what is kept.
+    pub fn scrollback(&mut self, from: u64, limit: usize) -> Option<(Vec<RowData>, u64, usize)> {
+        let published = &self.model.published;
+        let (base, total) = (published.base, published.total);
+        let start = usize::try_from(from.checked_sub(base)?).ok()?;
+        let start = start.min(total);
+        let rows = self.history(start, (start + limit).min(total));
+        Some((rows, base, total))
+    }
+
+    /// Answers a palette query (OSC 4, 10, 11) as `index` names it: a
+    /// palette entry, or a named colour numbered after the palette as
+    /// alacritty numbers them (foreground 256, background 257).
+    pub fn color(&self, index: usize) -> screen::PaletteRgb {
+        use alacritty_terminal::vte::ansi::NamedColor;
+        const BACKGROUND: usize = 257;
+        let rgb = match u8::try_from(index) {
+            Ok(entry) => screen::palette_color(&self.term, entry),
+            Err(_) if index == BACKGROUND => screen::default_color(&self.term, NamedColor::Background),
+            Err(_) => screen::default_color(&self.term, NamedColor::Foreground),
+        };
+        alacritty_terminal::vte::ansi::Rgb { r: rgb.0, g: rgb.1, b: rgb.2 }
     }
 
     pub fn size(&self) -> Size {
@@ -104,7 +219,7 @@ impl Emulator {
     /// Parses the session's next output bytes.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.scan.feed(bytes);
-        let mut tracked = Tracked { term: &mut self.term, mirror: &mut self.mirror };
+        let mut tracked = Tracked { term: &mut self.term, mirror: &mut self.mirror, model: &mut self.model };
         self.processor.advance(&mut tracked, bytes);
     }
 
@@ -186,12 +301,19 @@ impl Emulator {
         grid.clear_history();
         grid[Line(0)] = kept;
         grid.cursor.point.line = Line(0);
+        self.recapture();
     }
 
-    pub fn resize(&mut self, size: Size) {
+    /// A new size reflows the screen and keeps at most `history` rows; the
+    /// model starts over, so attachments need a replacement checkpoint.
+    pub fn resize(&mut self, size: Size, history: usize) {
         self.term.resize(size);
         self.mirror.resize(size.cols, size.rows);
         self.size = size;
+        self.model.set_cap(history);
+        let limit = history + size.rows + 1;
+        self.term.grid_mut().update_history(limit);
+        self.recapture();
     }
 
     /// The checkpoint of everything fed so far. A synchronized update in
@@ -212,7 +334,7 @@ impl Emulator {
     }
 
     fn settle(&mut self) {
-        let mut tracked = Tracked { term: &mut self.term, mirror: &mut self.mirror };
+        let mut tracked = Tracked { term: &mut self.term, mirror: &mut self.mirror, model: &mut self.model };
         self.processor.stop_sync(&mut tracked);
     }
 }

@@ -656,8 +656,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td>PTY write error</td><td>Refused: <code>io</code>. The input stream fails.</td></tr>
 </table></div>
 <ul>
-  <li>Credit on the input stream advances only for bytes written to the PTY. The credited offset is the exact delivered prefix.</li>
-  <li>Bytes sent past the last credit when a connection drops are uncertain. The client shows them as uncertain. It never sends them again.</li>
+  <li>Credit on the input stream is flow control only. It returns whether a frame was written or refused.</li>
+  <li><code>event.inputDelivered</code> and <code>event.inputRefused</code> report every byte's outcome exactly once.</li>
+  <li>Bytes neither delivered nor refused when a connection drops are uncertain. The client shows them as uncertain. It never sends them again.</li>
   <li>A refused frame is certain non-delivery. The client shows a notice and does not resend.</li>
   <li><code>terminal.takeControl</code> compares the generation, replaces the holder and grants 5 s. Bytes admitted before the takeover can still reach the PTY.</li>
   <li>Attach, view, scrollback, resize and heartbeat never take or extend control. Only the holder can resize.</li>
@@ -802,7 +803,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td>Two clients, one terminal</td><td>A15, A16</td><td>Atomic acquisition, <code>held</code> refusal, explicit takeover</td></tr>
 <tr><td>Lease expiry</td><td>A16</td><td>A pause frees the terminal. The next typist acquires without a prompt.</td></tr>
 <tr><td>Lost reply on create</td><td>A11</td><td>Lookup, not a second launch</td></tr>
-<tr><td>Uncertain input</td><td>A17</td><td>Uncredited bytes are shown, never resent</td></tr>
+<tr><td>Uncertain input</td><td>A17</td><td>Unreported bytes are shown, never resent</td></tr>
 <tr><td>Attention race</td><td>A22</td><td>A stale dismissal fails. New attention stays unread.</td></tr>
 <tr><td>Save conflict</td><td>A24, A26</td><td>A save against an old revision has no effect</td></tr>
 <tr><td>Unknown save outcome</td><td>A11, A29</td><td>An equal hash does not prove the save. Sessions are lost after a crash.</td></tr>
@@ -959,7 +960,7 @@ const LIMITS = [
   [["eventHistoryBytes", "eventHistoryMs"], [8388608, 60000], "First threshold drops history; slow subscriptions resync"],
   [["snapshotBytes", "snapshotMs"], [16777216, 60000], "Per snapshot; limit or expired cursor, no partial publication"],
   [["pageBytes", "pageItems"], [262144, 200], "Per page; an oversized row fails limit, never disappears"],
-  [["streamsPerConnection", "streamsGlobal"], [24, 192], "Both directions: terminal, input, checkpoint, job, file"],
+  [["streamsPerConnection", "streamsGlobal"], [128, 1024], "Both directions: terminal, input, checkpoint, job, file"],
   [["streamWindowBytes"], [1048576], "Outstanding credit per bulk stream"],
   [["connectionQueueBytes", "controlReserveBytes"], [8388608, 262144], "Bulk cannot use the control reserve; stalled control closes after 10 s"],
   [["daemonMemoryBytes"], [536870912], "All queues, parsed state, terminal models, snapshots; refuse admission, shed slow viewers"],
@@ -1371,12 +1372,14 @@ function createSim(hooks) {
     if (s.state !== "running") {
       event(conn, "event.inputRefused", { attachmentId: att.attId, offset: u64(off), length: len, reason: "io" }, "io");
       say(p, `! ${s.id} is ${s.state}; it accepts no input. Nothing was delivered.`, "wa");
+      event(conn, "event.streamCredit", { stream: att.inp, through: u64(65536 + att.inOff) }, "window returned through " + (65536 + att.inOff));
       return;
     }
     if (s.control.holder && s.control.holder !== conn.id) {
       event(conn, "event.inputRefused", { attachmentId: att.attId, offset: u64(off), length: len, reason: "held", control: ctl(s) }, "held");
       say(p, `! input refused: ${s.id} is held by ${hostOf(s.control.holder)}, generation ${s.control.generation}.`, "wa");
       say(p, "  Nothing reached the terminal. scry does not resend it. Type :take to take control.", "wa");
+      event(conn, "event.streamCredit", { stream: att.inp, through: u64(65536 + att.inOff) }, "window returned through " + (65536 + att.inOff));
       return;
     }
     if (!s.control.holder) {
@@ -1387,16 +1390,17 @@ function createSim(hooks) {
     touchSession(s);
     if (P.cut) {
       P.cut = false; hooks.faults && hooks.faults();
-      W({ pane: p, dir: "note", k: "note", title: "✕ fault: link cut after the frame left the client; the daemon wrote it to the PTY, but the credit never arrives" });
+      W({ pane: p, dir: "note", k: "note", title: "✕ fault: link cut after the frame left the client; the daemon wrote it to the PTY, but its delivery report never arrives" });
       react(s, text);
       closeConn(conn, "transport lost");
-      say(p, `! link lost. ${len} byte(s) after offset ${off} were sent but never credited.`, "wa");
+      say(p, `! link lost. ${len} byte(s) after offset ${off} were sent but never reported delivered or refused.`, "wa");
       say(p, "  These bytes are UNCERTAIN: they may or may not have reached the terminal.", "wa");
       say(p, "  scry does not send them again. Reattach to see what happened.", "wa");
       return;
     }
     att.delivered += len;
-    event(conn, "event.streamCredit", { stream: att.inp, through: u64(65536 + att.delivered) }, "delivered through " + (65536 + att.delivered));
+    event(conn, "event.inputDelivered", { attachmentId: att.attId, offset: u64(off), length: len }, "delivered");
+      event(conn, "event.streamCredit", { stream: att.inp, through: u64(65536 + att.inOff) }, "window returned through " + (65536 + att.inOff));
     react(s, text);
   }
 
@@ -2246,7 +2250,7 @@ seq("dg-attach", {
     { from: "d", to: "c", label: "event.streamCredit {through}", dash: true },
     { from: "p", to: "d", label: "output", dash: true },
     { from: "d", to: "c", label: "binary: output update", cls: "acc", bin: true },
-    { note: "Uncredited bytes at disconnect are uncertain. Never resend.", over: ["c", "d"] }
+    { note: "Bytes not reported delivered or refused at disconnect are uncertain. Never resend.", over: ["c", "d"] }
   ]
 });
 flow("dg-save", {
@@ -2524,7 +2528,7 @@ flow("dg-doc", {
         { who: "A", cmd: "scry ls", why: "The session exists exactly once." }
       ] },
     { title: "Uncertain input", rows: "A17", login: true,
-      desc: "Bytes sent but not credited when a link drops are uncertain. scry shows that and never resends them.",
+      desc: "Bytes sent but reported neither delivered nor refused when a link drops are uncertain. scry shows that and never resends them.",
       steps: [
         { who: "A", cmd: "scry attach s-2", why: "A attaches to the shell." },
         { who: "W", w: "cutA", why: "Arm a fault: A's link drops right after its next frame leaves." },

@@ -1,13 +1,20 @@
-//! scryned: the per-user daemon that owns a machine's terminal and agent
-//! sessions (spec 011).
+//! scryned: the per-user daemon that owns a workspace's terminal and agent
+//! sessions, files and shared state.
 
-pub mod cli;
-pub mod conn;
+pub mod credentials;
 pub mod daemon;
+pub mod environment;
+pub mod journal;
+pub mod launch;
 pub mod log;
-pub mod pty;
-pub mod session;
-pub mod start;
+pub mod names;
+pub mod ops;
+pub mod paths;
+pub mod platform;
+pub mod server;
+pub mod settings;
+pub mod state;
 pub mod term;
-
-pub use daemon::{Config, Daemon};
+pub mod terminals;
+pub mod tls;
+pub mod workspace;

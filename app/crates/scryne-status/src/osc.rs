@@ -114,7 +114,7 @@ impl Scanner {
     pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<Event>) {
         for &b in bytes {
             self.state = match self.state {
-                State::Ground => self.ground(b),
+                State::Ground => Self::ground(b),
                 State::Osc => match b {
                     0x07 => self.finish(out),
                     0x1b => State::OscEsc,
@@ -141,7 +141,7 @@ impl Scanner {
         }
     }
 
-    fn ground(&mut self, b: u8) -> State {
+    fn ground(b: u8) -> State {
         if b == 0x1b { State::Esc } else { State::Ground }
     }
 

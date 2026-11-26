@@ -1,0 +1,369 @@
+//! The WSS listener: TLS, the upgrade checks (path, subprotocol, Origin,
+//! connection and authentication limits), and the state every connection
+//! shares.
+
+pub mod bucket;
+pub mod connection;
+pub mod dispatch;
+pub mod streams;
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use scryne_protocol::limits::Limits;
+use scryne_protocol::rpc::{Close, CloseCode};
+use scryne_protocol::types::{Id, Time};
+use scryne_protocol::{PATH, SUBPROTOCOL};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+use tokio_rustls::TlsAcceptor;
+use tokio_tungstenite::tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+use crate::credentials::Store;
+use crate::ops::Operations;
+use crate::platform::{NativeTerminals, Terminals as Spawner};
+use crate::state::Hub;
+use crate::terminals::Terminals;
+use crate::workspace::Workspace;
+use bucket::Bucket;
+
+/// How long TLS and the upgrade may take.
+pub const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// What a connection task is told from outside.
+#[derive(Debug)]
+pub enum Command {
+    Close(Close),
+    /// An event's text, counted in the connection's queue until written.
+    Event(String),
+    /// Bytes were queued on the connection's streams.
+    Wake,
+}
+
+struct Registered {
+    credential_id: Id,
+    commands: mpsc::UnboundedSender<Command>,
+}
+
+/// The daemon state every connection shares.
+pub struct Shared {
+    pub workspace_id: Id,
+    pub incarnation: Id,
+    pub limits: Limits,
+    pub allowed_origins: Vec<String>,
+    pub credentials: Mutex<Store>,
+    pub ops: Operations,
+    pub state: Hub,
+    pub workspace: Workspace,
+    pub terminals: Terminals,
+    /// Streams open across every connection, for `streamsGlobal`.
+    pub streams: Arc<AtomicUsize>,
+    pub draining: AtomicBool,
+    registry: Mutex<HashMap<Id, Registered>>,
+    connections: AtomicUsize,
+    unauthenticated: AtomicUsize,
+    requests: AtomicUsize,
+    auth: Mutex<HashMap<IpAddr, Bucket>>,
+}
+
+/// Sixteen random bytes from the OS.
+pub fn random16() -> [u8; 16] {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).expect("the OS random source works");
+    bytes
+}
+
+pub fn random32() -> [u8; 32] {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).expect("the OS random source works");
+    bytes
+}
+
+pub fn new_id() -> Id {
+    Id::from_random(random16())
+}
+
+/// A counter slot, released when dropped.
+pub struct Slot<'a>(&'a AtomicUsize);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn take(counter: &AtomicUsize, limit: u32) -> bool {
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut current = counter.load(Ordering::SeqCst);
+    while current < limit {
+        match counter.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(now) => current = now,
+        }
+    }
+    false
+}
+
+impl Shared {
+    pub fn new(
+        workspace_id: Id,
+        limits: Limits,
+        allowed_origins: Vec<String>,
+        credentials: Store,
+        ops: Operations,
+        workspace: Workspace,
+    ) -> Arc<Self> {
+        Self::with_spawner(
+            workspace_id,
+            limits,
+            allowed_origins,
+            credentials,
+            ops,
+            workspace,
+            Arc::new(NativeTerminals),
+        )
+    }
+
+    /// As [`Self::new`], starting terminals with `spawner`: tests use a fake
+    /// terminal. Exited sessions with a kept final screen are attachable
+    /// again; this must run inside the runtime.
+    pub fn with_spawner(
+        workspace_id: Id,
+        limits: Limits,
+        allowed_origins: Vec<String>,
+        credentials: Store,
+        ops: Operations,
+        workspace: Workspace,
+        spawner: Arc<dyn Spawner>,
+    ) -> Arc<Self> {
+        let incarnation = new_id();
+        let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows());
+        let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
+        let shared = Arc::new(Self {
+            workspace_id,
+            incarnation,
+            state,
+            workspace,
+            terminals,
+            streams: Arc::new(AtomicUsize::new(0)),
+            limits,
+            allowed_origins,
+            credentials: Mutex::new(credentials),
+            ops,
+            draining: AtomicBool::new(false),
+            registry: Mutex::new(HashMap::new()),
+            connections: AtomicUsize::new(0),
+            unauthenticated: AtomicUsize::new(0),
+            requests: AtomicUsize::new(0),
+            auth: Mutex::new(HashMap::new()),
+        });
+        crate::terminals::restore(&shared);
+        shared
+    }
+
+    pub fn now(&self) -> Time {
+        Time::from_unix_millis(self.ops.now_ms())
+    }
+
+    /// A request slot under `requestsGlobal`.
+    pub fn request_slot(&self) -> Option<Slot<'_>> {
+        take(&self.requests, self.limits.requests_global).then_some(Slot(&self.requests))
+    }
+
+    /// Takes a connection and an unauthenticated slot, or neither.
+    fn admit_connection(&self) -> bool {
+        if !take(&self.connections, self.limits.connections) {
+            return false;
+        }
+        if !take(&self.unauthenticated, self.limits.unauthenticated_connections) {
+            self.connections.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
+
+    /// Whether `peer` may try to authenticate now; each try uses a token.
+    pub fn auth_attempt(&self, peer: Option<IpAddr>) -> bool {
+        let Some(peer) = peer else { return true };
+        let now = Instant::now();
+        let limit = self.limits.auth_attempts_per_minute;
+        let mut buckets = self.auth.lock().expect("auth lock");
+        buckets.entry(peer).or_insert_with(|| Bucket::new(limit, 60_000, limit.min(10), now)).take(now)
+    }
+
+    fn auth_ready(&self, peer: Option<IpAddr>) -> bool {
+        let Some(peer) = peer else { return true };
+        let now = Instant::now();
+        self.auth.lock().expect("auth lock").get_mut(&peer).is_none_or(|bucket| bucket.ready(now))
+    }
+
+    /// Whole seconds until `peer` may try to authenticate again.
+    fn auth_retry_after(&self, peer: Option<IpAddr>) -> u64 {
+        let wait = peer.and_then(|peer| self.auth.lock().expect("auth lock").get(&peer).map(Bucket::wait_ms));
+        wait.unwrap_or(1000).div_ceil(1000).clamp(1, 60)
+    }
+
+    pub(crate) fn register(&self, connection_id: &Id, credential_id: &Id, commands: mpsc::UnboundedSender<Command>) {
+        let registered = Registered { credential_id: credential_id.clone(), commands };
+        self.registry.lock().expect("registry lock").insert(connection_id.clone(), registered);
+    }
+
+    pub(crate) fn unregister(&self, connection_id: &Id) {
+        self.registry.lock().expect("registry lock").remove(connection_id);
+    }
+
+    /// Closes every connection authenticated by a revoked token.
+    pub fn close_revoked(&self) {
+        let credentials = self.credentials.lock().expect("credentials lock");
+        for registered in self.registry.lock().expect("registry lock").values() {
+            if credentials.is_revoked(&registered.credential_id) {
+                let close = Close::new(CloseCode::Policy, "The token was revoked");
+                let _ = registered.commands.send(Command::Close(close));
+            }
+        }
+    }
+
+    /// Checks the upgrade request: path, subprotocol, Origin and limits.
+    /// On success the connection holds a connection and an unauthenticated
+    /// slot.
+    pub fn check_upgrade(&self, request: &Request, peer: Option<IpAddr>) -> Result<(), (StatusCode, &'static str)> {
+        if request.uri().path() != PATH {
+            return Err((StatusCode::NOT_FOUND, "no such endpoint"));
+        }
+        let offered = request
+            .headers()
+            .get_all("sec-websocket-protocol")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|name| name.trim() == SUBPROTOCOL);
+        if !offered {
+            return Err((StatusCode::BAD_REQUEST, "the scryne.rpc subprotocol is required"));
+        }
+        // An absent Origin is a native client; it gets no authority from
+        // that, only the chance to present a token.
+        if let Some(origin) = request.headers().get("origin") {
+            let allowed = origin.to_str().is_ok_and(|origin| self.allowed_origins.iter().any(|o| o == origin));
+            if !allowed {
+                return Err((StatusCode::FORBIDDEN, "origin not allowed"));
+            }
+        }
+        if !self.admit_connection() {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "too many connections"));
+        }
+        if !self.auth_ready(peer) {
+            self.release_unauthenticated();
+            self.release_connection();
+            return Err((StatusCode::TOO_MANY_REQUESTS, "too many authentication attempts"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn release_unauthenticated(&self) {
+        self.unauthenticated.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn release_connection(&self) {
+        self.connections.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// The WebSocket limits: tungstenite refuses anything larger than the
+    /// largest legal message; the connection checks the exact bounds.
+    pub fn websocket_config(&self) -> WebSocketConfig {
+        let text = usize::try_from(self.limits.text_message_bytes).expect("a u32 fits usize");
+        let binary = usize::try_from(self.limits.binary_payload_bytes).expect("a u32 fits usize") + 16;
+        let most = text.max(binary);
+        WebSocketConfig::default().max_message_size(Some(most + 1)).max_frame_size(Some(most + 1))
+    }
+}
+
+/// Serves one TCP listener until the task is dropped.
+pub async fn accept(shared: Arc<Shared>, listener: TcpListener, tls: TlsAcceptor) {
+    loop {
+        let Ok((tcp, address)) = listener.accept().await else { continue };
+        let _ = tcp.set_nodelay(true);
+        let (shared, tls) = (Arc::clone(&shared), tls.clone());
+        tokio::spawn(async move {
+            let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE, tls.accept(tcp)).await else { return };
+            upgrade(shared, stream, Some(address)).await;
+        });
+    }
+}
+
+/// The upgrade checks, as tungstenite's handshake callback.
+struct Upgrade {
+    shared: Arc<Shared>,
+    peer: Option<IpAddr>,
+    admitted: Arc<AtomicBool>,
+}
+
+impl Callback for Upgrade {
+    fn on_request(self, request: &Request, mut response: Response) -> Result<Response, ErrorResponse> {
+        match self.shared.check_upgrade(request, self.peer) {
+            Ok(()) => {
+                self.admitted.store(true, Ordering::SeqCst);
+                response.headers_mut().insert("sec-websocket-protocol", HeaderValue::from_static(SUBPROTOCOL));
+                Ok(response)
+            }
+            Err((status, reason)) => {
+                let mut refusal = ErrorResponse::new(Some(reason.to_string()));
+                *refusal.status_mut() = status;
+                if status == StatusCode::TOO_MANY_REQUESTS {
+                    let seconds = self.shared.auth_retry_after(self.peer);
+                    refusal.headers_mut().insert("retry-after", HeaderValue::from(seconds));
+                }
+                Err(refusal)
+            }
+        }
+    }
+}
+
+/// Upgrades an accepted stream and runs the connection.
+pub async fn upgrade<S>(shared: Arc<Shared>, stream: S, address: Option<SocketAddr>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let peer = address.map(|address| address.ip());
+    let admitted = Arc::new(AtomicBool::new(false));
+    let callback = Upgrade { shared: Arc::clone(&shared), peer, admitted: Arc::clone(&admitted) };
+    let config = shared.websocket_config();
+    let upgraded = tokio::time::timeout(
+        HANDSHAKE,
+        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
+    )
+    .await;
+    match upgraded {
+        Ok(Ok(ws)) => connection::run(shared, ws, peer).await,
+        _ if admitted.load(Ordering::SeqCst) => {
+            shared.release_unauthenticated();
+            shared.release_connection();
+        }
+        _ => {}
+    }
+}
+
+/// Watches the credential store: a change another writer made is loaded
+/// within a second, and connections of revoked tokens close.
+pub async fn watch_credentials(shared: Arc<Shared>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let changed = shared.credentials.lock().expect("credentials lock").reload();
+        match changed {
+            Ok(true) => shared.close_revoked(),
+            Ok(false) => {}
+            Err(error) => crate::log!("reloading credentials: {error}"),
+        }
+    }
+}
+
+/// Binds a listener address such as `127.0.0.1:0`.
+pub async fn bind(address: &str) -> io::Result<TcpListener> {
+    TcpListener::bind(address).await
+}

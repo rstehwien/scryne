@@ -1,0 +1,123 @@
+//! `screen-v1` reconstruction (A19): for each recording, a checkpoint taken
+//! anywhere, then the updates after it, equals a checkpoint taken at the
+//! end — screens, scrollback, cursor, modes, palette and title — with and
+//! without history at its limit.
+
+use std::fs;
+use std::path::PathBuf;
+
+use scryne_client::terminal::Replica;
+use scryne_protocol::screen::{Screen, Update, encode_record};
+use scryne_protocol::types::U64;
+use scryned::term::{Emulator, Size};
+
+struct Recording {
+    name: String,
+    size: Size,
+    bytes: Vec<u8>,
+}
+
+fn recordings() -> Vec<Recording> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/recordings");
+    let mut found: Vec<Recording> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            (path.extension()? == "pty").then_some(path)
+        })
+        .map(|path| {
+            let size = fs::read_to_string(path.with_extension("size")).unwrap();
+            let (cols, rows) = size.trim().split_once('x').unwrap();
+            Recording {
+                name: path.file_stem().unwrap().to_string_lossy().into_owned(),
+                size: Size { cols: cols.parse().unwrap(), rows: rows.parse().unwrap() },
+                bytes: fs::read(&path).unwrap(),
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    assert!(found.len() >= 5, "shell, vim, less and two agent CLIs");
+    found
+}
+
+/// What a daemon publishes for a recording read in `chunk`-byte pieces:
+/// the checkpoint after each piece and the update each piece made.
+fn publish(recording: &Recording, chunk: usize, history: usize) -> (Vec<Screen>, Vec<Update>, Emulator) {
+    let mut emulator = Emulator::with_history(recording.size, history);
+    let mut checkpoints = vec![emulator.screen(200)];
+    let mut updates = Vec::new();
+    for (i, piece) in recording.bytes.chunks(chunk).enumerate() {
+        emulator.feed(piece);
+        let changes =
+            emulator.update().unwrap_or_else(|| panic!("{}: replacement checkpoint at piece {i}", recording.name));
+        let sequence = U64(u64::try_from(i).unwrap() + 1);
+        let update = Update { sequence, changes };
+        assert!(encode_record(&update).len() < 1 << 20, "{}: an update within terminalUpdateBytes", recording.name);
+        updates.push(update);
+        checkpoints.push(emulator.screen(200));
+    }
+    (checkpoints, updates, emulator)
+}
+
+fn first_difference(expected: &Screen, actual: &Screen) -> String {
+    let fields = [
+        ("primary", expected.primary == actual.primary),
+        ("alternate", expected.alternate == actual.alternate),
+        ("scrollback", expected.scrollback == actual.scrollback),
+        ("active", expected.active == actual.active),
+        ("cursor", expected.cursor == actual.cursor),
+        ("title", expected.title == actual.title),
+        ("modes", expected.modes == actual.modes),
+        ("palette", expected.palette == actual.palette),
+    ];
+    let differs: Vec<&str> = fields.iter().filter(|(_, same)| !same).map(|(name, _)| *name).collect();
+    format!("{differs:?}")
+}
+
+fn check(recording: &Recording, chunk: usize, history: usize) {
+    let (checkpoints, updates, mut emulator) = publish(recording, chunk, history);
+    let last = updates.len();
+    for start in (0..=last).step_by((last / 12).max(1)).chain([last]) {
+        let mut replica = Replica::new(checkpoints[start].clone(), u64::try_from(start).unwrap()).unwrap();
+        for update in &updates[start..] {
+            replica.apply(update).unwrap_or_else(|e| panic!("{}: from {start}: {e}", recording.name));
+        }
+        let kept = replica.screen.scrollback.rows.len();
+        let expected = emulator.screen(kept);
+        assert_eq!(
+            replica.screen,
+            expected,
+            "{} (chunk {chunk}, history {history}) from checkpoint {start}: {}",
+            recording.name,
+            first_difference(&expected, &replica.screen)
+        );
+    }
+}
+
+#[test]
+fn checkpoints_plus_updates_rebuild_every_recording() {
+    for recording in recordings() {
+        check(&recording, 4096, 10_000);
+        check(&recording, 61, 10_000);
+    }
+}
+
+#[test]
+fn history_at_its_limit_drops_the_oldest_rows_in_step() {
+    for recording in recordings() {
+        check(&recording, 509, 30);
+    }
+}
+
+#[test]
+fn scrollback_pages_by_absolute_index() {
+    let recording = recordings().into_iter().find(|r| r.name == "shell").unwrap();
+    let (_, _, mut emulator) = publish(&recording, 4096, 30);
+    let screen = emulator.screen(0);
+    let (base, total) = (screen.scrollback.base.0, u64::from(screen.scrollback.total));
+    assert!(base > 0, "the shell recording scrolls more than 30 rows");
+    let (rows, got_base, got_total) = emulator.scrollback(base, 10).unwrap();
+    assert_eq!((rows.len(), got_base, u64::try_from(got_total).unwrap()), (10, base, total));
+    assert_eq!(emulator.screen(30).scrollback.rows[..10], rows[..]);
+    assert!(emulator.scrollback(base - 1, 10).is_none(), "older rows are gone");
+}

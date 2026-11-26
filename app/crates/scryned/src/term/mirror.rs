@@ -5,7 +5,10 @@
 //! `set_mouse_cursor_icon` at the trait's default, which is not passed on.
 
 use alacritty_terminal::event::EventListener;
-use alacritty_terminal::term::Term;
+use alacritty_terminal::grid::Dimensions;
+
+use super::screen::Model;
+use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
     KeyboardModesApplyBehavior, LineClearMode, Mode, ModifyOtherKeys, NamedPrivateMode, PrivateMode, Rgb, ScpCharPath,
@@ -62,15 +65,31 @@ fn default_tabs(cols: usize) -> Vec<bool> {
     (0..cols).map(|col| col % TAB_INTERVAL == 0).collect()
 }
 
-/// A `Term` and its mirror, borrowed for one parse.
+/// A `Term`, its mirror and its `screen-v1` model, borrowed for one parse.
 pub struct Tracked<'a, T> {
     pub term: &'a mut Term<T>,
     pub mirror: &'a mut Mirror,
+    pub model: &'a mut Model,
 }
 
 impl<T: EventListener> Tracked<'_, T> {
     fn cursor_col(&self) -> usize {
         self.term.grid().cursor.point.column.0
+    }
+
+    fn alt(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Runs a call that may move primary lines into history, and counts
+    /// them. The alternate screen keeps no history.
+    fn scrolling(&mut self, call: impl FnOnce(&mut Term<T>)) {
+        let alt = self.alt();
+        let before = self.term.grid().history_size();
+        call(self.term);
+        if !alt && !self.alt() {
+            self.model.moved(self.term, before);
+        }
     }
 }
 
@@ -89,7 +108,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     }
 
     fn input(&mut self, c: char) {
-        self.term.input(c);
+        self.scrolling(|term| term.input(c));
     }
 
     fn goto(&mut self, line: i32, col: usize) {
@@ -153,7 +172,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     }
 
     fn linefeed(&mut self) {
-        self.term.linefeed();
+        self.scrolling(Term::linefeed);
     }
 
     fn bell(&mut self) {
@@ -165,7 +184,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     }
 
     fn newline(&mut self) {
-        self.term.newline();
+        self.scrolling(Term::newline);
     }
 
     fn set_horizontal_tabstop(&mut self) {
@@ -175,7 +194,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     }
 
     fn scroll_up(&mut self, lines: usize) {
-        self.term.scroll_up(lines);
+        self.scrolling(|term| term.scroll_up(lines));
     }
 
     fn scroll_down(&mut self, lines: usize) {
@@ -187,7 +206,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     }
 
     fn delete_lines(&mut self, lines: usize) {
-        self.term.delete_lines(lines);
+        self.scrolling(|term| term.delete_lines(lines));
     }
 
     fn erase_chars(&mut self, count: usize) {
@@ -219,7 +238,15 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     }
 
     fn clear_screen(&mut self, mode: ClearMode) {
-        self.term.clear_screen(mode);
+        if matches!(mode, ClearMode::Saved) {
+            let primary = !self.alt();
+            self.term.clear_screen(mode);
+            if primary {
+                self.model.cleared();
+            }
+        } else {
+            self.scrolling(|term| term.clear_screen(mode));
+        }
     }
 
     fn clear_tabs(&mut self, mode: TabulationClearMode) {
@@ -241,6 +268,7 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
         let rows = self.mirror.rows;
         *self.mirror = Mirror::new(self.mirror.tabs.len(), rows);
         self.term.reset_state();
+        self.model.cleared();
     }
 
     fn reverse_index(&mut self) {
@@ -266,6 +294,10 @@ impl<T: EventListener> Handler for Tracked<'_, T> {
     fn set_private_mode(&mut self, mode: PrivateMode) {
         if mode == PrivateMode::Named(NamedPrivateMode::ColumnMode) {
             self.mirror.region = (0, self.mirror.rows);
+        }
+        if mode == PrivateMode::Named(NamedPrivateMode::SwapScreenAndSetRestoreCursor) && !self.alt() {
+            // The primary screen is about to be hidden: publish it as it is.
+            self.model.sync_primary(self.term);
         }
         self.term.set_private_mode(mode);
     }

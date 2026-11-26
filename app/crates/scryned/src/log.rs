@@ -5,8 +5,6 @@
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -33,12 +31,11 @@ pub fn to_file(path: &Path) -> io::Result<()> {
 }
 
 fn redirect(path: &Path) -> io::Result<()> {
-    let file = OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
-    // SAFETY: both descriptors are open; dup2 replaces stderr atomically.
-    if unsafe { libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    crate::platform::redirect_stderr(&options.open(path)?)
 }
 
 /// Moves `path` to `path.1` once it holds `max` bytes. Says whether it did.

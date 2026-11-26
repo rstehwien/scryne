@@ -65,7 +65,7 @@ for every profile; the profile says how much of it a client implements.
 
 | Profile | Owns locally | Does not need |
 | --- | --- | --- |
-| Light | Rendering of rows and screens, key/mouse encoding, attention actions, launching by profile, whole-file save of small text with a side-by-side choice on conflict | Drafts kept past Save, recovery store, merge, caches, HTML sandbox, Mermaid |
+| Light | Rendering of rows and screens, key/mouse encoding, attention actions, launching by profile, whole-file save of small text with a side-by-side choice on conflict, and a pending-save record of each submitted save until its outcome is known | Drafts kept past Save, recovery store, merge, caches, HTML sandbox, Mermaid |
 | Editor | Light plus editor buffers, undo, two-second recovery, hash-first reconnect, merge, deletion restore, project/root/session mutations | Rendering isolation |
 | Preview | Editor plus confined read scopes, disposable caches, sanitized Markdown, isolated HTML, Mermaid | — |
 
@@ -160,7 +160,7 @@ the text control channel and all binary streams.
 | Local native | `scry` or the platform adapter reads the protected endpoint descriptor; starts a missing daemon through the configured launcher and connects to loopback WSS |
 | SSH | Verify the SSH host using the user's SSH configuration; tunnel to the target's loopback endpoint or use a byte bridge to that endpoint, without allocating a transport PTY |
 | Docker / Podman | Explicitly select an existing container and daemon OS user; one `exec` at login reads the endpoint descriptor and mints a token. Traffic then uses the container's published WSS port when the profile names one, otherwise an exec helper bridges to the endpoint inside the container. No transport PTY and no SSH |
-| Private network / Tailscale | Explicit WSS URL with verified TLS and daemon token; `tailscale cert` or Serve supplies a browser-trusted certificate; network access policy is an additional boundary, not enrollment |
+| Private network / Tailscale | Explicit WSS URL with verified TLS and daemon token; a listener's daemon settings name a browser-trusted certificate and key, such as `tailscale cert` issues; network access policy is an additional boundary, not enrollment |
 | Browser | Connect directly to an allowed WSS endpoint with browser-trusted TLS; a same-machine browser needs a locally trusted certificate; SSH/container access needs a native route implementation or a deliberately configured local helper |
 | Phone | Any available native route adapter or private WSS, including over Tailscale; no desktop helper or public daemon is required |
 
@@ -343,9 +343,10 @@ silently promised fidelity. The daemon answers colour and size queries itself,
 since it owns the palette.
 
 Input is a per-attachment binary stream: one frame per key or paste chunk,
-no encoding and no request round trip. Delivery is confirmed through the
-stream's credit, which advances only for bytes written to the PTY. Control is
-decided per frame on the daemon's clock:
+no encoding and no request round trip. The stream's credit is flow control only
+and returns whether a frame was written or refused. Separate delivered and
+refused events report every byte's outcome exactly once. Control is decided per
+frame on the daemon's clock:
 
 | Action | Control result |
 | --- | --- |
@@ -371,8 +372,8 @@ The client sends input only after authentication, synchronization and a
 complete terminal checkpoint. It bounds any locally held, definitely-unsent
 input and reports when it cannot be delivered. Reconnect never restores control
 by installation ID, silently takes over, or replays uncertain input: bytes sent
-beyond the last credited offset when a connection dropped are shown as
-uncertain, since PTY delivery is not proof of command execution anyway. The next
+but reported neither delivered nor refused when a connection dropped are shown
+as uncertain, since PTY delivery is not proof of command execution anyway. The next
 input can acquire a free lease.
 
 ```mermaid
@@ -384,13 +385,13 @@ sequenceDiagram
     D-->>C: Complete checkpoint at output N, then N+1 onward
     C->>D: Input frame on the attachment's input stream
     D->>P: Free terminal acquired; bytes written under generation G
-    D-->>C: Credit advances: bytes delivered
+    D-->>C: Bytes reported delivered; credit returned
     P-->>D: Output
     Note over C,D: Client disconnects; control released when detected
     P-->>D: Output continues into bounded terminal state
     C->>D: Reconnect, synchronize and attach same session
     D-->>C: Retained continuation or replacement checkpoint
-    Note over C: Viewer until the next input frame; uncredited bytes not replayed
+    Note over C: Viewer until the next input frame; unreported bytes not replayed
 ```
 
 Exit status and unresolved attention remain discoverable until dismissed or
@@ -429,7 +430,9 @@ Hash/read results bind to a revision and length. The daemon opens the location,
 checks metadata around the read, hashes the returned bytes and rechecks before
 publishing the result. Detected mutation aborts the result as unstable; a
 bounded retry is allowed, never an endless read loop. Ranges are conditional on
-the same revision and cannot be assembled across changed revisions. Watchers
+the same revision and cannot be assembled across changed revisions. A file read
+as ranges is hashed once; later ranges check its recorded metadata, and the
+client verifies the assembled digest. Watchers
 invalidate cached observations; a watcher or remembered mtime is not sufficient
 evidence at save or reconnect.
 
@@ -454,10 +457,12 @@ into a save.
 
 ### Saves and uncertain outcomes
 
-Daemon-originated writes serialize per target location. Before a save, the
-daemon checks the expected revision against a fresh read, stages the new
-content, preserves supported permissions/metadata and replaces only the intended
-target. Platform failures (including sharing violations) are explicit. A
+Daemon-originated writes serialize on the resolved native target, so nested
+roots and case aliases of one file share a lock. Before a save, the daemon
+checks the expected revision against a fresh read, stages the new content,
+preserves supported permissions/metadata and replaces only the intended target.
+Replace through a final link updates the link's target when that target is inside
+a registered root and refuses otherwise; create never follows a link. Platform failures (including sharing violations) are explicit. A
 detected change returns conflict without intentionally overwriting it.
 Temporary-file replacement makes the write atomic for readers, but cannot close
 the final check/replace race against direct external writers. Preserve the
@@ -469,7 +474,8 @@ Deletion restoration is an atomic create-if-absent at the original location; a
 competing recreation conflicts and never overwrites.
 
 The client durably records save operation identity, target, expected revision and
-submitted content before transmission. A lost response retains the draft and
+submitted content before transmission; a light client keeps only that record,
+and says so when storage refuses it. A lost response retains the draft and
 queries the operation after reconnect. A known successful save updates the base;
 subsequent remote changes are reconciled separately. A known conflict or failure
 retains recovery. If the outcome record expired or was lost, compare revision and

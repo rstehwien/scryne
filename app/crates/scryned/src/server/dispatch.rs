@@ -1,0 +1,398 @@
+//! What each request does. Methods later phases implement answer
+//! `unsupported` until then.
+
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use scryne_protocol::methods::{
+    Accepted, Acknowledged, Call, CancelResult, Class, Closed, CredentialIssue, CredentialRevoke, CredentialSource,
+    DaemonState, InitializeParams, InitializeResult, Inspect, IssuedCredential, Nonce, OperationResult, PageParams,
+    Ready, Revoked, Settings, Subscribe, Variables, class,
+};
+use scryne_protocol::rpc::{ErrorKind, Request, Response, RpcError};
+use scryne_protocol::types::{Digest, Id, Operation, OperationState, Page, Platform, VERSION};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+use super::{Shared, new_id, random32};
+use crate::ops::{Begun, Failure};
+use crate::state::Outlet;
+use crate::terminals::{Conn, calls};
+
+/// The capabilities this daemon supports beyond core 0.2.
+pub const CAPABILITIES: &[&str] = &[];
+
+/// Who a ready connection is, and where its events go.
+#[derive(Clone)]
+pub struct Context {
+    pub connection_id: Id,
+    pub credential_id: Id,
+    pub outlet: Outlet,
+    /// Where sessions send this connection's stream bytes and events.
+    pub conn: Conn,
+}
+
+fn platform() -> Platform {
+    if cfg!(windows) {
+        Platform::Windows
+    } else if cfg!(target_os = "macos") {
+        Platform::Macos
+    } else {
+        Platform::Linux
+    }
+}
+
+fn to_value<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("results serialize")
+}
+
+/// Authenticates and negotiates. A refusal says nothing about the
+/// workspace before the token is accepted; the connection then closes.
+pub fn initialize(
+    shared: &Shared,
+    peer: Option<IpAddr>,
+    connection_id: &Id,
+    request: Request,
+) -> Result<(Value, Id), RpcError> {
+    let Call::Initialize(params) = Call::decode(&request.method, request.params)? else {
+        unreachable!("only initialize reaches here");
+    };
+    let InitializeParams { versions, required_capabilities, workspace_id, auth, .. } = params;
+    if !shared.auth_attempt(peer) {
+        let error = RpcError::app(ErrorKind::Limit, "Too many authentication attempts").with_details(
+            json!({"resource": "authAttemptsPerMinute", "limit": shared.limits.auth_attempts_per_minute}),
+        );
+        return Err(error);
+    }
+    let credential = shared.credentials.lock().expect("credentials lock").authenticate(&auth.secret);
+    let credential_id = match credential {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(RpcError::app(ErrorKind::Unauthenticated, "Authentication failed")),
+        Err(error) => {
+            crate::log!("credential store: {error}");
+            return Err(RpcError::app(ErrorKind::Unauthenticated, "Authentication is unavailable"));
+        }
+    };
+    let missing: Vec<&String> =
+        required_capabilities.iter().filter(|capability| !CAPABILITIES.contains(&capability.as_str())).collect();
+    if !versions.iter().any(|version| version.compatible(VERSION)) || !missing.is_empty() {
+        let error = RpcError::app(ErrorKind::Incompatible, "No compatible level")
+            .with_details(json!({"versions": [VERSION], "missingCapabilities": missing}));
+        return Err(error);
+    }
+    if workspace_id != shared.workspace_id {
+        let error = RpcError::app(ErrorKind::NotFound, "This daemon serves another workspace")
+            .with_details(json!({"workspaceId": shared.workspace_id}));
+        return Err(error);
+    }
+    let result = InitializeResult {
+        version: VERSION,
+        capabilities: Vec::new(),
+        workspace_id: shared.workspace_id.clone(),
+        incarnation: shared.incarnation.clone(),
+        connection_id: connection_id.clone(),
+        credential_id: credential_id.clone(),
+        daemon_version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: platform(),
+        state: if shared.draining.load(Ordering::SeqCst) { DaemonState::Draining } else { DaemonState::Running },
+        limits: shared.limits.clone(),
+    };
+    Ok((to_value(&result), credential_id))
+}
+
+/// Answers one request of a ready connection.
+pub async fn request(shared: &Arc<Shared>, context: &Context, request: Request, received: Instant) -> Response {
+    let id = request.id.clone();
+    match answer(shared, context, request, received).await {
+        Ok(result) => Response::ok(id, result),
+        Err(error) => Response::error(Some(id), error),
+    }
+}
+
+async fn answer(
+    shared: &Arc<Shared>,
+    context: &Context,
+    request: Request,
+    received: Instant,
+) -> Result<Value, RpcError> {
+    let mut params = request.params;
+    // Queries take an optional deadline; mutations must carry one.
+    let mut deadline_ms = 10_000;
+    if matches!(class(&request.method), Some(Class::Query | Class::Control))
+        && let Some(value) = params.remove("deadlineMs")
+    {
+        deadline_ms = value
+            .as_u64()
+            .and_then(|ms| u32::try_from(ms).ok())
+            .filter(|ms| (1..=shared.limits.deadline_max_ms).contains(ms))
+            .ok_or_else(|| RpcError::invalid_params("deadlineMs must be 1..deadlineMaxMs"))?;
+    }
+    let call = Call::decode(&request.method, params)?;
+    if let Call::DaemonEnvironment(_) = call {
+        // A login shell may still be starting: wait for it off the async threads.
+        let shared = Arc::clone(shared);
+        let names = tokio::task::spawn_blocking(move || crate::environment::names(shared.workspace.environment()))
+            .await
+            .map_err(|_| RpcError::app(ErrorKind::Io, "Capturing the environment failed"))?;
+        return Ok(to_value(&Variables { variables: names }));
+    }
+    if let Some(mutation) = call.mutation() {
+        let max =
+            if call.class() == Class::Job { shared.limits.job_deadline_max_ms } else { shared.limits.deadline_max_ms };
+        if !(1..=max).contains(&mutation.deadline_ms) {
+            return Err(RpcError::invalid_params(format!("deadlineMs must be 1..{max}")));
+        }
+        return mutate(shared, context, call, received).await;
+    }
+    let work = async {
+        match call {
+            Call::TerminalAttach(params) => calls::attach(shared, context, params).await,
+            Call::TerminalReady(params) => calls::ready(shared, context, params).await,
+            Call::TerminalScrollback(params) => calls::scrollback(shared, context, params).await,
+            Call::TerminalDetach(params) => calls::detach(shared, context, params).await,
+            call => query(shared, context, call, &request.id),
+        }
+    };
+    match tokio::time::timeout_at(received + Duration::from_millis(u64::from(deadline_ms)), work).await {
+        Ok(result) => result,
+        Err(_) => Err(RpcError::app(ErrorKind::Deadline, "The deadline passed")),
+    }
+}
+
+fn unsupported(method: &str) -> RpcError {
+    RpcError::app(ErrorKind::Unsupported, format!("{method} is not available in this build"))
+}
+
+fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> Result<Value, RpcError> {
+    let now = shared.ops.now_ms();
+    let me = &context.connection_id;
+    match call {
+        Call::Ping(Nonce { nonce }) => Ok(json!({"nonce": nonce})),
+        Call::CredentialList(page) => {
+            let rows = shared.credentials.lock().expect("credentials lock").rows();
+            page_of(shared, &rows, &page)
+        }
+        Call::StateSubscribe(Subscribe { kinds, resume }) => {
+            Ok(to_value(&shared.state.subscribe(me, context.outlet.clone(), kinds, resume, now)?))
+        }
+        Call::StatePage(page) => {
+            Ok(to_value(&shared.state.page(me, &page.snapshot_id, page.cursor.as_ref(), page.limit, now)?))
+        }
+        Call::StateReady(ready) => {
+            shared.state.ready(me, &ready.subscription_id, ready.sequence.0, request)?;
+            Ok(to_value(&Ready { ready: true }))
+        }
+        Call::StateClose(reference) => {
+            Ok(to_value(&Closed { closed: shared.state.close(me, &reference.subscription_id) }))
+        }
+        Call::ProfileList(page) => page_of(shared, &shared.workspace.profiles(), &page),
+        Call::DaemonSettings(_) => Ok(to_value(&Settings {
+            settings: shared.workspace.settings.clone(),
+            revision: shared.workspace.settings_revision.clone(),
+        })),
+        Call::DaemonInspect(_) => Ok(to_value(&inspect(shared))),
+        Call::OperationGet(reference) => {
+            Ok(to_value(&OperationResult { operation: shared.ops.get(&reference.operation_id) }))
+        }
+        Call::OperationCancel(reference) => {
+            let (requested, operation) = shared.ops.cancel(&reference.operation_id);
+            Ok(to_value(&CancelResult { requested, operation }))
+        }
+        Call::OperationAck(reference) => {
+            Ok(to_value(&Acknowledged { acknowledged: shared.ops.ack(&reference.operation_id)? }))
+        }
+        Call::OperationRecovery(_) => Err(RpcError::app(ErrorKind::NotFound, "No retained recovery data")),
+        other => Err(unsupported(other.method())),
+    }
+}
+
+/// `daemon.inspect`. The revision changes with every new session and every
+/// admitted operation, so a stop confirmed against it is current.
+fn inspect(shared: &Shared) -> Inspect {
+    let mut sessions: Vec<Id> = shared.state.rows("session").into_iter().map(|row| row.id).collect();
+    sessions.sort();
+    let basis = json!({"incarnation": shared.incarnation, "admitted": shared.ops.admitted(), "sessions": sessions});
+    let digest = Digest::of(basis.to_string().as_bytes()).hex();
+    Inspect {
+        state: if shared.draining.load(Ordering::SeqCst) { DaemonState::Draining } else { DaemonState::Running },
+        revision: Id::new(format!("rv{}", &digest[..16])).expect("hex is an Id"),
+        sessions: u32::try_from(sessions.len()).unwrap_or(u32::MAX),
+        operations: u32::try_from(shared.ops.active()).unwrap_or(u32::MAX),
+    }
+}
+
+/// One page of `rows`. The cursor names the next offset and the list it
+/// pages, so a list that changed refuses rather than skipping.
+fn page_of<T: Serialize + Clone>(shared: &Shared, rows: &[T], page: &PageParams) -> Result<Value, RpcError> {
+    let snapshot = Digest::of(serde_json::to_string(&rows).expect("rows serialize").as_bytes()).hex();
+    let snapshot_id = Id::new(format!("c{}", &snapshot[..16])).expect("hex is an Id");
+    let start = match &page.cursor {
+        None => 0,
+        Some(cursor) => cursor
+            .as_str()
+            .strip_prefix(&format!("{}-", snapshot_id.as_str()))
+            .and_then(|offset| offset.parse::<usize>().ok())
+            .filter(|&offset| offset <= rows.len())
+            .ok_or_else(|| RpcError::app(ErrorKind::HistoryLost, "The list changed; page it again"))?,
+    };
+    let max = usize::try_from(shared.limits.page_items).unwrap_or(usize::MAX);
+    let limit = page.limit.map_or(max, |limit| usize::try_from(limit).unwrap_or(max)).clamp(1, max);
+    let end = (start + limit).min(rows.len());
+    let next_cursor =
+        (end < rows.len()).then(|| Id::new(format!("{}-{end}", snapshot_id.as_str())).expect("a cursor is an Id"));
+    let items = rows[start..end].to_vec();
+    Ok(to_value(&Page { items, next_cursor, snapshot_id }))
+}
+
+fn accepted(operation: Operation) -> Value {
+    to_value(&Accepted { operation })
+}
+
+/// Methods that change shared rows: they need a synchronized connection and
+/// a daemon that is not draining.
+const SHARED: &[&str] = &[
+    "root.add",
+    "root.remove",
+    "project.put",
+    "project.remove",
+    "session.move",
+    "session.metadata",
+    "terminal.create",
+    "terminal.resume",
+    "terminal.rename",
+    "terminal.end",
+    "terminal.remove",
+];
+
+async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: Instant) -> Result<Value, RpcError> {
+    let mutation = call.mutation().expect("mutations carry operation fields");
+    if SHARED.contains(&call.method()) {
+        if !shared.state.synced(&context.connection_id) {
+            return Err(RpcError::app(
+                ErrorKind::InvalidState,
+                "Synchronize project, root, session and attention state first",
+            ));
+        }
+        if shared.draining.load(Ordering::SeqCst) {
+            return Err(RpcError::app(ErrorKind::Draining, "The daemon is draining"));
+        }
+    }
+    let begun =
+        shared.ops.begin(&mutation.operation_id, call.method(), &call.params(), received, mutation.deadline_ms)?;
+    let operation = match begun {
+        Begun::Existing(operation) => return Ok(accepted(operation)),
+        Begun::Run(operation) => operation,
+    };
+    match call {
+        Call::CredentialIssue(params) => Ok(accepted(issue(shared, operation, &params))),
+        Call::CredentialRevoke(params) => Ok(accepted(revoke(shared, context, operation, &params))),
+        Call::RootAdd(params) => {
+            Ok(accepted(apply(shared, operation, |now| shared.workspace.root_add(&shared.state, &params, now))))
+        }
+        Call::RootRemove(params) => {
+            Ok(accepted(apply(shared, operation, |now| shared.workspace.root_remove(&shared.state, &params, now))))
+        }
+        Call::ProjectPut(params) => {
+            Ok(accepted(apply(shared, operation, |now| shared.workspace.project_put(&shared.state, &params, now))))
+        }
+        Call::ProjectRemove(params) => Ok(accepted(calls::project_remove(shared, operation, params).await)),
+        Call::SessionMove(params) => {
+            Ok(accepted(apply(shared, operation, |now| shared.workspace.session_move(&shared.state, &params, now))))
+        }
+        Call::SessionMetadata(params) => {
+            Ok(accepted(apply(shared, operation, |now| shared.workspace.session_metadata(&shared.state, &params, now))))
+        }
+        Call::TerminalCreate(params) => Ok(accepted(calls::create(shared, operation, params).await)),
+        Call::TerminalResume(params) => Ok(accepted(calls::resume(shared, operation, params).await)),
+        Call::TerminalRename(params) => Ok(accepted(calls::rename(shared, operation, &params))),
+        Call::TerminalClear(params) => Ok(accepted(calls::clear(shared, operation, params).await)),
+        Call::TerminalEnd(params) => Ok(accepted(calls::end(shared, operation, params).await)),
+        Call::TerminalRemove(params) => Ok(accepted(calls::remove(shared, operation, &params))),
+        Call::TerminalTakeControl(params) => {
+            Ok(accepted(calls::take_control(shared, context, operation, params).await))
+        }
+        Call::TerminalResize(params) => Ok(accepted(calls::resize(shared, context, operation, params).await)),
+        Call::TerminalRelease(params) => Ok(accepted(calls::release(shared, context, operation, params).await)),
+        other => {
+            let error = unsupported(other.method());
+            Ok(accepted(shared.ops.run_now(operation, |_| Err(Failure::Error(error)))))
+        }
+    }
+}
+
+/// Runs a workspace change as an admitted operation.
+fn apply(shared: &Shared, operation: Operation, work: impl FnOnce(u64) -> Result<Value, RpcError>) -> Operation {
+    shared.ops.run_now(operation, |_| work(shared.ops.now_ms()).map_err(Failure::Error))
+}
+
+/// Issues a token. The credential ID is recorded before the store write, so
+/// an interrupted issue still names the credential to revoke. The secret is
+/// in this response only; the record keeps `secretUnavailable`.
+fn issue(shared: &Shared, operation: Operation, params: &CredentialIssue) -> Operation {
+    if shared.draining.load(Ordering::SeqCst) {
+        let error = RpcError::app(ErrorKind::Draining, "The daemon is draining");
+        return shared.ops.run_now(operation, |_| Err(Failure::Error(error)));
+    }
+    let credential_id = new_id();
+    let created_at = shared.now();
+    let recorded = IssuedCredential {
+        credential_id: credential_id.clone(),
+        secret: None,
+        created_at: created_at.clone(),
+        secret_unavailable: Some(true),
+    };
+    let operation = shared.ops.evidence(&operation, to_value(&recorded));
+    let mut secret = None;
+    let mut done = shared.ops.run_now(operation, |_| {
+        let mut store = shared.credentials.lock().expect("credentials lock");
+        match store.issue(
+            credential_id.clone(),
+            &params.label,
+            CredentialSource::Issued,
+            created_at.clone(),
+            random32(),
+        ) {
+            Ok(issued) => {
+                secret = Some(issued);
+                Ok(to_value(&recorded))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::QuotaExceeded => Err(Failure::Error(
+                RpcError::app(ErrorKind::Limit, "The credential store is full")
+                    .with_details(json!({"resource": "credentials", "limit": shared.limits.credentials})),
+            )),
+            Err(error) => Err(Failure::Error(RpcError::app(ErrorKind::Io, error.to_string()))),
+        }
+    });
+    if done.state == OperationState::Succeeded
+        && let Some(secret) = secret
+    {
+        let delivered = IssuedCredential { secret: Some(secret), secret_unavailable: None, ..recorded };
+        done.value = Some(to_value(&delivered));
+    }
+    done
+}
+
+/// Revokes exactly one token and closes its connections, this one included
+/// when it revoked its own token.
+fn revoke(shared: &Shared, context: &Context, operation: Operation, params: &CredentialRevoke) -> Operation {
+    let done = shared.ops.run_now(operation, |_| {
+        let mut store = shared.credentials.lock().expect("credentials lock");
+        match store.revoke(&params.credential_id) {
+            Ok(Some(())) => Ok(to_value(&Revoked { revoked: params.credential_id.clone() })),
+            Ok(None) => Err(Failure::Error(RpcError::app(ErrorKind::NotFound, "No such credential"))),
+            Err(error) => Err(Failure::Error(RpcError::app(ErrorKind::Io, error.to_string()))),
+        }
+    });
+    if done.state == OperationState::Succeeded {
+        crate::log!(
+            "connection {} revoked credential {}",
+            context.connection_id.as_str(),
+            params.credential_id.as_str()
+        );
+        shared.close_revoked();
+    }
+    done
+}

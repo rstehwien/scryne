@@ -1,0 +1,338 @@
+//! A session's pseudoconsole. The program starts suspended, joins a job
+//! object of its own, then runs; ending the session ends the job, which
+//! reaches every process it started. The daemon reads and writes the
+//! console's pipes with blocking calls on their own threads.
+
+use std::ffi::{OsStr, c_void};
+use std::fs::File;
+use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex};
+
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    TerminateJobObject,
+};
+use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::System::Threading::{
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
+    STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+};
+
+use super::{check, wide};
+use crate::platform::{Ender, ExitStatus, Launch, Process, Spawned, Terminal};
+use crate::term::Size;
+
+pub fn spawn(launch: &Launch) -> io::Result<Spawned> {
+    let (input_read, input_write) = pipe()?;
+    let (output_read, output_write) = pipe()?;
+    let console = Arc::new(Console::new(launch.size, &input_read, &output_write)?);
+    // The console holds its own copies; closing ours lets a read of the
+    // output end once the console closes.
+    drop((input_read, output_write));
+    let job = job()?;
+    let process = start(launch, &console, &job)?;
+    Ok(Spawned {
+        reader: Box::new(File::from(output_read)),
+        writer: Box::new(File::from(input_write)),
+        terminal: Box::new(Arc::clone(&console)),
+        process: Box::new(process),
+        ender: Arc::new(Job { job, console }),
+    })
+}
+
+fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+    let (mut read, mut write): (HANDLE, HANDLE) = (null_mut(), null_mut());
+    // SAFETY: both out pointers are valid; the handles are owned below.
+    check(unsafe { CreatePipe(&raw mut read, &raw mut write, null(), 0) })?;
+    // SAFETY: CreatePipe returned two open handles this function now owns.
+    Ok(unsafe { (OwnedHandle::from_raw_handle(read), OwnedHandle::from_raw_handle(write)) })
+}
+
+fn coord(size: Size) -> COORD {
+    // A console past 32767 rows or columns gets the largest it holds.
+    let fit = |n: usize| i16::try_from(n).unwrap_or(i16::MAX);
+    COORD { X: fit(size.cols), Y: fit(size.rows) }
+}
+
+/// The pseudoconsole, until the session closes it.
+struct Console(Mutex<Option<HPCON>>);
+
+impl Console {
+    fn new(size: Size, input: &OwnedHandle, output: &OwnedHandle) -> io::Result<Self> {
+        let mut console: HPCON = 0;
+        // SAFETY: both handles are open; the out pointer is valid.
+        let result = unsafe {
+            CreatePseudoConsole(coord(size), input.as_raw_handle(), output.as_raw_handle(), 0, &raw mut console)
+        };
+        if result < 0 {
+            return Err(io::Error::from_raw_os_error(result));
+        }
+        Ok(Self(Mutex::new(Some(console))))
+    }
+
+    fn handle(&self) -> io::Result<HPCON> {
+        self.0.lock().expect("the console lock is not poisoned").ok_or_else(closed)
+    }
+
+    /// Closes the console: its programs get `CTRL_CLOSE_EVENT`.
+    fn close(&self) {
+        if let Some(console) = self.0.lock().expect("the console lock is not poisoned").take() {
+            // SAFETY: the console is open and is closed exactly once.
+            unsafe { ClosePseudoConsole(console) };
+        }
+    }
+}
+
+fn closed() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "the console is closed")
+}
+
+impl Drop for Console {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Terminal for Arc<Console> {
+    fn resize(&self, size: Size) -> io::Result<()> {
+        // SAFETY: the console is open while the lock's value is Some.
+        let result = unsafe { ResizePseudoConsole(self.handle()?, coord(size)) };
+        if result < 0 { Err(io::Error::from_raw_os_error(result)) } else { Ok(()) }
+    }
+}
+
+/// A job that ends its processes when its last handle closes, so a daemon
+/// that dies takes its sessions with it.
+fn job() -> io::Result<OwnedHandle> {
+    // SAFETY: null attributes and name are allowed.
+    let job = unsafe { CreateJobObjectW(null(), null()) };
+    if job.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: CreateJobObjectW returned an open handle this function owns.
+    let job = unsafe { OwnedHandle::from_raw_handle(job) };
+    // SAFETY: the structure is plain data; zero is its empty value.
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).expect("the structure is small");
+    // SAFETY: the pointer and size describe `limits`.
+    check(unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast::<c_void>(),
+            size,
+        )
+    })?;
+    Ok(job)
+}
+
+/// A process attribute list naming the console.
+struct Attributes(Vec<usize>);
+
+impl Attributes {
+    fn new(console: HPCON) -> io::Result<Self> {
+        let mut bytes = 0;
+        // SAFETY: a null list asks for the size; this call fails by design.
+        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &raw mut bytes) };
+        let mut list = Self(vec![0; bytes.div_ceil(size_of::<usize>())]);
+        // SAFETY: the buffer holds `bytes` bytes, aligned for the list.
+        check(unsafe { InitializeProcThreadAttributeList(list.as_ptr(), 1, 0, &raw mut bytes) })?;
+        // SAFETY: the pseudoconsole attribute's value is the HPCON itself.
+        check(unsafe {
+            UpdateProcThreadAttribute(
+                list.as_ptr(),
+                0,
+                usize::try_from(PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE).expect("the attribute fits usize"),
+                std::ptr::without_provenance::<c_void>(console.cast_unsigned()),
+                size_of::<HPCON>(),
+                null_mut(),
+                null(),
+            )
+        })?;
+        Ok(list)
+    }
+
+    fn as_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        self.0.as_mut_ptr().cast()
+    }
+}
+
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: the list was initialized.
+        unsafe { DeleteProcThreadAttributeList(self.as_ptr()) };
+    }
+}
+
+fn start(launch: &Launch, console: &Console, job: &OwnedHandle) -> io::Result<WindowsProcess> {
+    let mut attributes = Attributes::new(console.handle()?)?;
+    // SAFETY: the structure is plain data; zero is its empty value.
+    let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+    startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>()).expect("the structure is small");
+    startup.lpAttributeList = attributes.as_ptr();
+    let mut command_line = wide(OsStr::new(&command_line(&launch.argv)));
+    let environment = environment(launch);
+    let cwd = launch.cwd.as_ref().map(|cwd| wide(cwd.as_os_str()));
+    // SAFETY: the structure is plain data; CreateProcessW fills it.
+    let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: every pointer is valid for the call; no handles are inherited.
+    check(unsafe {
+        CreateProcessW(
+            null(),
+            command_line.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+            environment.as_ptr().cast(),
+            cwd.as_ref().map_or(null(), |cwd| cwd.as_ptr()),
+            &raw const startup.StartupInfo,
+            &raw mut info,
+        )
+    })?;
+    // SAFETY: CreateProcessW returned two open handles this function owns.
+    let (process, thread) =
+        unsafe { (OwnedHandle::from_raw_handle(info.hProcess), OwnedHandle::from_raw_handle(info.hThread)) };
+    // SAFETY: both handles are open.
+    if let Err(error) = check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) }) {
+        // SAFETY: the job is open; ending it ends the suspended process.
+        unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+        return Err(error);
+    }
+    // SAFETY: the thread is open and suspended once.
+    if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(WindowsProcess { process, id: info.dwProcessId })
+}
+
+/// `argv` as one command line, quoted the way the C runtime splits it.
+pub fn command_line(argv: &[String]) -> String {
+    let mut line = String::new();
+    for (i, arg) in argv.iter().enumerate() {
+        if i > 0 {
+            line.push(' ');
+        }
+        if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\u{b}', '"']) {
+            line.push_str(arg);
+            continue;
+        }
+        line.push('"');
+        let mut backslashes = 0;
+        for c in arg.chars() {
+            match c {
+                '\\' => backslashes += 1,
+                '"' => {
+                    line.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                    line.push('"');
+                    backslashes = 0;
+                }
+                other => {
+                    line.extend(std::iter::repeat_n('\\', backslashes));
+                    line.push(other);
+                    backslashes = 0;
+                }
+            }
+        }
+        line.extend(std::iter::repeat_n('\\', backslashes * 2));
+        line.push('"');
+    }
+    line
+}
+
+/// The environment block: `name=value` strings, each NUL-terminated, then
+/// one more NUL.
+fn environment(launch: &Launch) -> Vec<u16> {
+    let mut block: Vec<u16> = launch
+        .env
+        .iter()
+        .flat_map(|(name, value)| format!("{name}={value}").encode_utf16().chain([0]).collect::<Vec<_>>())
+        .collect();
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+struct WindowsProcess {
+    process: OwnedHandle,
+    id: u32,
+}
+
+impl Process for WindowsProcess {
+    fn id(&self) -> u32 {
+        self.id
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        // SAFETY: the process handle is open.
+        if unsafe { WaitForSingleObject(self.process.as_raw_handle(), INFINITE) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut code = 0u32;
+        // SAFETY: the handle is open and the out pointer valid.
+        check(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &raw mut code) })?;
+        // Exit codes are DWORDs; i32 carries their bits, as NTSTATUS values
+        // such as 0xC000013A are reported.
+        Ok(ExitStatus { code: Some(i32::from_ne_bytes(code.to_ne_bytes())), signal: None })
+    }
+}
+
+/// A session's job and console.
+struct Job {
+    job: OwnedHandle,
+    console: Arc<Console>,
+}
+
+impl Ender for Job {
+    fn end(&self, force: bool) -> io::Result<()> {
+        if force {
+            // SAFETY: the job is open.
+            check(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
+        } else {
+            self.console.close();
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::io::Read;
+
+    use super::*;
+
+    #[test]
+    fn arguments_are_quoted_as_the_c_runtime_splits_them() {
+        let argv = ["cmd", "a b", "", r#"say "hi""#, r"C:\dir\", r"x\\y"].map(String::from);
+        assert_eq!(command_line(&argv), r#"cmd "a b" "" "say \"hi\"" "C:\dir\\" x\\y"#);
+    }
+
+    #[test]
+    fn a_console_program_runs_and_exits() {
+        let system_root = std::env::var("SystemRoot").unwrap();
+        let launch = Launch {
+            argv: vec![format!(r"{system_root}\System32\cmd.exe"), "/c".into(), "echo scryne-%MARK%".into()],
+            cwd: None,
+            env: BTreeMap::from([("MARK".into(), "ok".into()), ("SystemRoot".into(), system_root)]),
+            size: Size { cols: 80, rows: 24 },
+        };
+        let mut spawned = spawn(&launch).unwrap();
+        let status = spawned.process.wait().unwrap();
+        assert_eq!(status.code, Some(0));
+        spawned.ender.end(false).unwrap();
+        let mut output = Vec::new();
+        spawned.reader.read_to_end(&mut output).unwrap();
+        assert!(String::from_utf8_lossy(&output).contains("scryne-ok"), "{output:?}");
+    }
+}

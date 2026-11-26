@@ -1,0 +1,4 @@
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"r1","method":"connection.ping","params":{"nonce":"n1"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","id":"r1","result":{"nonce":"n1"}}}
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"r1","method":"connection.ping","params":{"nonce":"n2"}}}
+{"dir":"d2c","close":1008,"note":"r1 is in this connection's requestIdHistory"}

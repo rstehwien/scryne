@@ -1,0 +1,476 @@
+//! The commands. Output is line-oriented; the exit status says success (0),
+//! failure with no effect (1), usage (2) or unknown outcome (3), and an
+//! unknown outcome prints its operation ID.
+
+use std::io::{self, BufRead, IsTerminal};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use scryne_client::connection::Config;
+use scryne_client::pending::{Pending, PendingStore, Verdict, reconcile};
+use scryne_protocol::descriptor::Descriptor;
+use scryne_protocol::methods::{
+    Accepted, Acknowledged, CancelResult, ClientInfo, ClientKind, ClientProfile, CredentialRow, OperationResult,
+};
+use scryne_protocol::types::{Disposition, Id, Operation, OperationState, Page};
+use scryned::paths::Paths;
+use scryned::{daemon, launch};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::dirs::ClientDirs;
+use crate::native::{Session, describe};
+use crate::profiles::{PendingFile, Profile, Profiles, Route, valid_name};
+use crate::secrets;
+
+/// How a command ended.
+#[derive(Debug)]
+pub enum Error {
+    /// Nothing changed.
+    Failed(String),
+    Usage(String),
+    /// A mutation may or may not have run.
+    Unknown {
+        operation_id: Id,
+        message: String,
+    },
+}
+
+impl Error {
+    pub fn exit(&self) -> ExitCode {
+        match self {
+            Self::Failed(message) => {
+                eprintln!("scry: {message}");
+                ExitCode::from(1)
+            }
+            Self::Usage(message) => {
+                eprintln!("scry: {message}");
+                ExitCode::from(2)
+            }
+            Self::Unknown { operation_id, message } => {
+                eprintln!("scry: {message}; outcome unknown, look it up with `scry op get {}`", operation_id.as_str());
+                println!("{}", operation_id.as_str());
+                ExitCode::from(3)
+            }
+        }
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> Error {
+    Error::Failed(error.to_string())
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// What every command works with.
+pub struct Context {
+    pub client: ClientDirs,
+    pub daemon: Paths,
+    /// `--profile`, or the current profile.
+    pub profile: Option<String>,
+}
+
+impl Context {
+    pub fn from_env(profile: Option<String>) -> Result<Self> {
+        Ok(Self {
+            client: ClientDirs::from_env().map_err(failed)?,
+            daemon: Paths::from_env().map_err(failed)?,
+            profile,
+        })
+    }
+
+    fn profiles(&self) -> Result<Profiles> {
+        Profiles::load(&self.client.config).map_err(|error| failed(format!("profiles: {error}")))
+    }
+
+    fn profile_name(&self, profiles: &Profiles) -> Result<String> {
+        self.profile
+            .clone()
+            .or_else(|| profiles.current.clone())
+            .ok_or_else(|| Error::Failed("no profile; run `scry login` first".into()))
+    }
+}
+
+fn wall_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|error| failed(format!("an unreadable reply: {error}")))
+}
+
+/// The daemon binary: `SCRYNED_BIN`, or `scryned` beside this program.
+fn scryned_exe() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("SCRYNED_BIN").filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    let exe = std::env::current_exe().map_err(failed)?;
+    Ok(exe.with_file_name(format!("scryned{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// The local daemon's descriptor, starting the daemon when none answers.
+/// A descriptor that exists but fails the protection checks fails closed: it
+/// neither connects nor starts a daemon.
+fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
+    match daemon::read_descriptor(paths) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(failed(format!("the daemon's descriptor is not trusted: {error}")));
+        }
+        _ => {}
+    }
+    if let Some(descriptor) = daemon::answering(paths) {
+        return Ok(descriptor);
+    }
+    if !start {
+        return Err(Error::Failed("no local daemon is running".into()));
+    }
+    let exe = scryned_exe()?;
+    launch::start(&paths.dirs(), &exe, &|| daemon::answering(paths).is_some())
+        .map_err(|error| failed(format!("cannot start {}: {error}", exe.display())))?;
+    daemon::read_descriptor(paths).map_err(|error| failed(format!("the daemon's descriptor: {error}")))
+}
+
+fn config(profiles: &mut Profiles, workspace_id: Id, secret: String) -> Config {
+    let installation_id = profiles.installation_id.get_or_insert_with(scryned::server::new_id).clone();
+    Config {
+        workspace_id,
+        client: ClientInfo {
+            installation_id,
+            instance_id: scryned::server::new_id(),
+            name: "scry".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            kind: ClientKind::Cli,
+            profile: ClientProfile::Light,
+        },
+        secret,
+        required_capabilities: Vec::new(),
+        optional_capabilities: Vec::new(),
+    }
+}
+
+/// A ready session on a profile, with earlier pending operations settled.
+pub struct Connected {
+    pub session: Session,
+    pub workspace_id: Id,
+    pending: PendingFile,
+}
+
+/// A session on the context's profile, starting a local daemon if needed.
+pub async fn connect_to(context: &Context) -> Result<Connected> {
+    connect(context, true).await
+}
+
+async fn connect(context: &Context, start: bool) -> Result<Connected> {
+    let mut profiles = context.profiles()?;
+    let name = context.profile_name(&profiles)?;
+    let profile = profiles.profiles.get(&name).cloned().ok_or_else(|| failed(format!("no profile named {name}")))?;
+    let Route::Local = profile.route;
+    let descriptor = local(&context.daemon, start)?;
+    if descriptor.workspace_id != profile.workspace_id {
+        return Err(failed(format!(
+            "the local daemon serves workspace {}, not {} of profile {name}; nothing was sent",
+            descriptor.workspace_id.as_str(),
+            profile.workspace_id.as_str()
+        )));
+    }
+    let secret = secrets::open(&context.client.state)
+        .get(&name)
+        .map_err(|error| failed(format!("the credential store: {error}")))?
+        .ok_or_else(|| failed(format!("no token stored for {name}; run `scry login {name}`")))?;
+    let installation = profiles.installation_id.is_none();
+    let config = config(&mut profiles, profile.workspace_id.clone(), secret);
+    if installation {
+        profiles.save(&context.client.config).map_err(failed)?;
+    }
+    let session = Session::open(&descriptor.url, descriptor.spki_sha256, config).await.map_err(failed)?;
+    let mut connected =
+        Connected { session, workspace_id: profile.workspace_id, pending: PendingFile::new(&context.client.state) };
+    settle(&mut connected).await;
+    Ok(connected)
+}
+
+/// Looks up each earlier pending operation before anything else; never
+/// replays one.
+async fn settle(connected: &mut Connected) {
+    let Ok(records) = connected.pending.list(&connected.workspace_id) else { return };
+    let retention = u64::from(connected.session.initialized().limits.operation_retention_ms);
+    for record in records {
+        let reply = connected.session.call("operation.get", json!({"operationId": record.operation_id})).await;
+        let Ok(Ok(value)) = reply else { return };
+        let Ok(OperationResult { operation }) = serde_json::from_value(value) else { return };
+        let id = record.operation_id.as_str();
+        let note = match reconcile(&record, operation, wall_ms(), retention) {
+            Verdict::Running(_) => continue,
+            Verdict::Done(operation) => {
+                format!("{} {id} ({}) ended {}", "earlier operation", record.method, summary(&operation))
+            }
+            Verdict::Resend => {
+                format!("earlier operation {id} ({}) never reached the daemon; it did not run", record.method)
+            }
+            Verdict::Unknown => format!("earlier operation {id} ({}): outcome unknown", record.method),
+        };
+        eprintln!("scry: {note}");
+        let _ = connected.pending.remove(&connected.workspace_id, &record.operation_id);
+    }
+}
+
+fn state_name(state: OperationState) -> &'static str {
+    match state {
+        OperationState::Accepted => "accepted",
+        OperationState::Running => "running",
+        OperationState::Succeeded => "succeeded",
+        OperationState::Failed => "failed",
+        OperationState::Cancelled => "cancelled",
+        OperationState::Unknown => "unknown",
+    }
+}
+
+fn disposition_name(disposition: Disposition) -> &'static str {
+    match disposition {
+        Disposition::None => "none",
+        Disposition::Committed => "committed",
+        Disposition::Partial => "partial",
+        Disposition::Unknown => "unknown",
+    }
+}
+
+fn summary(operation: &Operation) -> String {
+    let line = format!("{} (effect: {})", state_name(operation.state), disposition_name(operation.disposition));
+    match &operation.error {
+        Some(error) => format!("{line}: {}", error.message),
+        None => line,
+    }
+}
+
+impl Connected {
+    /// A query; any failure means nothing changed.
+    pub async fn query<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
+        match self.session.call(method, params).await {
+            Ok(Ok(value)) => decode(value),
+            Ok(Err(error)) => Err(Error::Failed(error.message)),
+            Err(lost) => Err(Error::Failed(describe(&lost))),
+        }
+    }
+
+    /// A mutation, recorded as pending until its outcome is known.
+    pub async fn mutate(&mut self, method: &str, mut params: Value) -> Result<Operation> {
+        let operation_id = scryned::server::new_id();
+        params["operationId"] = json!(operation_id);
+        params["deadlineMs"] = json!(10_000);
+        let Value::Object(object) = params.clone() else { unreachable!("params are an object") };
+        let record = Pending {
+            workspace_id: self.workspace_id.clone(),
+            operation_id: operation_id.clone(),
+            method: method.to_string(),
+            params: object,
+            sent_ms: wall_ms(),
+        };
+        if let Err(error) = self.pending.put(&record) {
+            eprintln!("scry: cannot record the pending operation ({error}); its outcome will not survive a restart");
+        }
+        let reply = self.session.call(method, params).await;
+        let forget = |pending: &mut PendingFile| {
+            let _ = pending.remove(&record.workspace_id, &record.operation_id);
+        };
+        let operation = match reply {
+            Err(lost) => return Err(Error::Unknown { operation_id, message: describe(&lost) }),
+            Ok(Err(error)) => {
+                forget(&mut self.pending);
+                return Err(Error::Failed(error.message));
+            }
+            Ok(Ok(value)) => decode::<Accepted>(value)?.operation,
+        };
+        if !operation.state.is_terminal() {
+            return Err(Error::Unknown { operation_id, message: format!("{method} is still running") });
+        }
+        forget(&mut self.pending);
+        match (operation.state, operation.disposition) {
+            (OperationState::Succeeded, _) => Ok(operation),
+            (OperationState::Unknown, _) | (_, Disposition::Unknown) => {
+                Err(Error::Unknown { operation_id, message: summary(&operation) })
+            }
+            _ => Err(Error::Failed(summary(&operation))),
+        }
+    }
+}
+
+fn read_secret() -> Result<String> {
+    let secret = if io::stdin().is_terminal() {
+        rpassword::prompt_password("token secret: ").map_err(failed)?
+    } else {
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line).map_err(failed)?;
+        line
+    };
+    let secret = secret.trim().to_string();
+    if secret.is_empty() {
+        return Err(Error::Usage("no secret given".into()));
+    }
+    Ok(secret)
+}
+
+/// `scry login [profile]`: the local daemon, started when missing, with a
+/// secret read from the terminal or standard input.
+pub async fn login(context: &Context, name: &str) -> Result<()> {
+    if !valid_name(name) {
+        return Err(Error::Usage(format!("{name} is not a profile name (letters, digits, `.`, `_`, `-`)")));
+    }
+    let descriptor = local(&context.daemon, true)?;
+    let secret = read_secret()?;
+    let mut profiles = context.profiles()?;
+    let config = config(&mut profiles, descriptor.workspace_id.clone(), secret.clone());
+    let session = Session::open(&descriptor.url, descriptor.spki_sha256, config).await.map_err(failed)?;
+    session.close().await;
+    secrets::open(&context.client.state)
+        .set(name, &secret)
+        .map_err(|error| failed(format!("cannot store the token: {error}")))?;
+    let profile = Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone() };
+    profiles.profiles.insert(name.to_string(), profile);
+    profiles.current = Some(name.to_string());
+    profiles.save(&context.client.config).map_err(failed)?;
+    println!("{name}\t{}", descriptor.workspace_id.as_str());
+    Ok(())
+}
+
+/// `scry use <profile>`.
+pub fn use_profile(context: &Context, name: &str) -> Result<()> {
+    let mut profiles = context.profiles()?;
+    if !profiles.profiles.contains_key(name) {
+        return Err(failed(format!("no profile named {name}")));
+    }
+    profiles.current = Some(name.to_string());
+    profiles.save(&context.client.config).map_err(failed)?;
+    println!("{name}");
+    Ok(())
+}
+
+/// `scry version`: this program, then the daemon when one answers. It never
+/// starts a daemon.
+pub async fn version(context: &Context) -> Result<()> {
+    println!("scry\t{}", env!("CARGO_PKG_VERSION"));
+    match connect(context, false).await {
+        Ok(connected) => {
+            let result = connected.session.initialized();
+            println!(
+                "scryned\t{}\tprotocol {}.{}\tworkspace {}",
+                result.daemon_version,
+                result.version.major,
+                result.version.minor,
+                result.workspace_id.as_str()
+            );
+            connected.session.close().await;
+        }
+        Err(Error::Failed(why) | Error::Usage(why)) => println!("scryned\tunreachable: {why}"),
+        Err(other) => return Err(other),
+    }
+    Ok(())
+}
+
+pub async fn token_issue(context: &Context, label: &str) -> Result<()> {
+    if !(1..=128).contains(&label.chars().count()) {
+        return Err(Error::Usage("a label is 1 to 128 characters".into()));
+    }
+    let mut connected = connect(context, true).await?;
+    let operation = connected.mutate("credential.issue", json!({"label": label})).await?;
+    let value = operation.value.unwrap_or_default();
+    println!("{}", value["credentialId"].as_str().unwrap_or_default());
+    println!("{}", value["secret"].as_str().unwrap_or_default());
+    connected.session.close().await;
+    Ok(())
+}
+
+pub async fn token_list(context: &Context) -> Result<()> {
+    let mut connected = connect(context, true).await?;
+    let mut cursor: Option<Id> = None;
+    loop {
+        let params = match &cursor {
+            None => json!({}),
+            Some(cursor) => json!({"cursor": cursor}),
+        };
+        let page: Page<CredentialRow> = connected.query("credential.list", params).await?;
+        for row in page.items {
+            let source = serde_json::to_value(row.source).unwrap_or_default();
+            println!(
+                "{}\t{}\t{}\t{}\t{}",
+                row.credential_id.as_str(),
+                row.created_at.as_str(),
+                row.label,
+                source.as_str().unwrap_or_default(),
+                if row.revoked { "revoked" } else { "live" }
+            );
+        }
+        match page.next_cursor {
+            None => break,
+            next => cursor = next,
+        }
+    }
+    connected.session.close().await;
+    Ok(())
+}
+
+fn id(text: &str) -> Result<Id> {
+    Id::new(text).map_err(|_| Error::Usage(format!("{text} is not an ID")))
+}
+
+pub async fn token_revoke(context: &Context, credential: &str) -> Result<()> {
+    let credential = id(credential)?;
+    let mut connected = connect(context, true).await?;
+    connected.mutate("credential.revoke", json!({"credentialId": credential})).await?;
+    println!("{}", credential.as_str());
+    // Revoking this profile's own token closes the connection.
+    connected.session.close().await;
+    Ok(())
+}
+
+fn print_operation(operation: &Operation) {
+    let mut line = format!("{}\t{}\t{}", operation.operation_id.as_str(), operation.method, summary(operation));
+    if let Some(value) = &operation.value {
+        line.push('\t');
+        line.push_str(&value.to_string());
+    }
+    println!("{line}");
+}
+
+pub async fn op_get(context: &Context, operation: &str) -> Result<()> {
+    let operation_id = id(operation)?;
+    let mut connected = connect(context, true).await?;
+    let result: OperationResult = connected.query("operation.get", json!({"operationId": operation_id})).await?;
+    connected.session.close().await;
+    match result.operation {
+        Some(operation) => {
+            print_operation(&operation);
+            Ok(())
+        }
+        None => Err(Error::Unknown {
+            operation_id,
+            message: "the daemon holds no record: it never arrived, or its record expired".into(),
+        }),
+    }
+}
+
+pub async fn op_cancel(context: &Context, operation: &str) -> Result<()> {
+    let operation_id = id(operation)?;
+    let mut connected = connect(context, true).await?;
+    let result: CancelResult = connected.query("operation.cancel", json!({"operationId": operation_id})).await?;
+    connected.session.close().await;
+    println!("{}\t{}", operation_id.as_str(), if result.requested { "cancel requested" } else { "not cancellable" });
+    if let Some(operation) = &result.operation {
+        print_operation(operation);
+    }
+    Ok(())
+}
+
+pub async fn op_ack(context: &Context, operation: &str) -> Result<()> {
+    let operation_id = id(operation)?;
+    let mut connected = connect(context, true).await?;
+    let result: Acknowledged = connected.query("operation.ack", json!({"operationId": operation_id})).await?;
+    connected.session.close().await;
+    println!(
+        "{}\t{}",
+        operation_id.as_str(),
+        if result.acknowledged { "acknowledged" } else { "nothing to acknowledge" }
+    );
+    Ok(())
+}

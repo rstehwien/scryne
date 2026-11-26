@@ -1,0 +1,41 @@
+[package]
+name = "scry"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+description = "The scryned command-line client"
+
+[dependencies]
+clap.workspace = true
+futures-util.workspace = true
+rpassword.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+scryne-client = { path = "../scryne-client" }
+scryne-protocol = { path = "../scryne-protocol" }
+# The launcher, daemon paths, descriptor reading and protected files.
+scryned = { path = "../scryned" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+
+# Raw mode and the window size for `scry attach`.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }

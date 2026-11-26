@@ -1,0 +1,10 @@
+{"note":"A holds sSmall. Three keystrokes arrive within inputCreditCoalesceMs; then B takes control and A's fourth is refused."}
+{"dir":"c2d","frame":{"stream":9,"offset":"0","hex":"0100000000000009000000000000000061"}}
+{"dir":"c2d","frame":{"stream":9,"offset":"1","hex":"0100000000000009000000000000000162"}}
+{"dir":"c2d","frame":{"stream":9,"offset":"2","hex":"0100000000000009000000000000000263"}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.inputDelivered","params":{"attachmentId":"a1","offset":"0","length":3}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":9,"through":"65539"}}}
+{"dir":"c2d","frame":{"stream":9,"offset":"3","hex":"0100000000000009000000000000000364"}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.inputRefused","params":{"attachmentId":"a1","offset":"3","length":1,"reason":"held","control":{"generation":"10","holder":"connB","leaseRemainingMs":5000}}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":9,"through":"65540"}}}
+{"note":"Delivered and refused bytes are never merged into one event."}

@@ -1,12 +1,23 @@
-//! The scryned protocol (spec 011 R2–R4): the envelope, control messages
-//! and version rules. No I/O, so it builds for `wasm32-unknown-unknown`.
+//! scryned application protocol 0.2 (`docs/scryned-protocol.md`): the
+//! JSON-RPC profile, every method's parameters and results, events,
+//! `screen-v1`, binary frames and the limit table. No I/O: it builds for
+//! native targets and `wasm32-unknown-unknown`.
 
-pub mod envelope;
-pub mod message;
-pub mod version;
-pub mod writer;
+pub mod descriptor;
+pub mod events;
+pub mod frame;
+pub mod json;
+pub mod limits;
+pub mod methods;
+pub mod rows;
+pub mod rpc;
+pub mod screen;
+pub mod types;
 
-pub use envelope::{Decoder, Frame, FrameError, PREAMBLE};
-pub use message::*;
-pub use version::{Level, PROTOCOL, ProtocolVersion, Update, agree_capabilities, negotiate};
-pub use writer::Writer;
+pub use limits::Limits;
+pub use types::{Count, Digest, Id, Location, Object, Revision, Time, U64, VERSION, Version};
+
+/// The WebSocket subprotocol.
+pub const SUBPROTOCOL: &str = "scryne.rpc";
+/// The upgrade path.
+pub const PATH: &str = "/rpc";

@@ -1,0 +1,98 @@
+//! Filesystem publication and identity on Windows.
+
+use std::ffi::c_void;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::Path;
+
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS, FileBasicInfo,
+    FileCaseSensitiveInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW,
+};
+use windows_sys::Win32::System::SystemServices::FILE_CS_FLAG_CASE_SENSITIVE_DIR;
+
+use super::{check, wide};
+use crate::platform::Stamp;
+
+/// 100-nanosecond intervals from 1601 to 1970.
+const EPOCH_TICKS: i128 = 116_444_736_000_000_000;
+
+fn nanos(ticks: i64) -> i128 {
+    (i128::from(ticks) - EPOCH_TICKS) * 100
+}
+
+fn info_ex<T>(file: &File, class: i32) -> io::Result<T> {
+    // SAFETY: T is plain data the call fills.
+    let mut info: T = unsafe { std::mem::zeroed() };
+    let size = u32::try_from(size_of::<T>()).expect("the structure is small");
+    // SAFETY: the pointer and size describe `info`.
+    check(unsafe {
+        GetFileInformationByHandleEx(file.as_raw_handle(), class, (&raw mut info).cast::<c_void>(), size)
+    })?;
+    Ok(info)
+}
+
+pub fn stamp(file: &File) -> io::Result<Stamp> {
+    // SAFETY: the structure is plain data the call fills.
+    let mut identity: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open and the out pointer valid.
+    check(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut identity) })?;
+    let basic: FILE_BASIC_INFO = info_ex(file, FileBasicInfo)?;
+    Ok(Stamp {
+        length: u64::from(identity.nFileSizeHigh) << 32 | u64::from(identity.nFileSizeLow),
+        modified: nanos(basic.LastWriteTime),
+        changed: nanos(basic.ChangeTime),
+        native_id: format!(
+            "{:x}:{:x}",
+            identity.dwVolumeSerialNumber,
+            u64::from(identity.nFileIndexHigh) << 32 | u64::from(identity.nFileIndexLow)
+        ),
+    })
+}
+
+/// A move without `MOVEFILE_REPLACE_EXISTING` fails when any entry, even a
+/// dangling link, has the target's name.
+pub fn publish_create(staged: &Path, target: &Path) -> io::Result<()> {
+    // SAFETY: both strings are NUL-terminated.
+    check(unsafe {
+        MoveFileExW(wide(staged.as_os_str()).as_ptr(), wide(target.as_os_str()).as_ptr(), MOVEFILE_WRITE_THROUGH)
+    })
+}
+
+/// NTFS directories are case-insensitive unless marked otherwise; a volume
+/// that cannot say is treated as case-insensitive.
+pub fn case_sensitive(dir: &Path) -> io::Result<bool> {
+    let handle = OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?;
+    Ok(info_ex::<FILE_CASE_SENSITIVE_INFO>(&handle, FileCaseSensitiveInfo)
+        .is_ok_and(|info| info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::platform::{publish_create, publish_replace};
+
+    #[test]
+    fn create_never_replaces_and_replace_does() {
+        let dir = std::env::temp_dir().join(format!("scryned-fs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (staged, target) = (dir.join("staged"), dir.join("target"));
+        fs::write(&staged, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        assert_eq!(publish_create(&staged, &target).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        fs::remove_file(&target).unwrap();
+        publish_create(&staged, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        fs::write(&staged, b"newer").unwrap();
+        publish_replace(&staged, &target).unwrap();
+        assert_eq!(stamp(&File::open(&target).unwrap()).unwrap().length, 5);
+        assert!(!case_sensitive(&dir).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

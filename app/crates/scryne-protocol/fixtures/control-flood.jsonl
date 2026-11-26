@@ -1,0 +1,9 @@
+{"note":"A client sends stream.credit that grants nothing new, over and over."}
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"c0","method":"stream.credit","params":{"stream":8,"through":"1048576"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","id":"c0","result":{"through":"1048576"}}}
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"c1","method":"stream.credit","params":{"stream":8,"through":"1048576"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","id":"c1","result":{"through":"1048576"}}}
+{"dir":"c2d","message":{"jsonrpc":"2.0","id":"c2","method":"stream.credit","params":{"stream":8,"through":"1048576"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","id":"c2","result":{"through":"1048576"}}}
+{"note":"Past controlPerSecond (burst 800) within a second the daemon closes."}
+{"dir":"d2c","close":1008,"note":"controlPerSecond exhausted"}

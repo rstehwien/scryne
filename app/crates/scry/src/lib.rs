@@ -1,0 +1,10 @@
+//! `scry`: the native host adapter for the client core, and the commands.
+
+pub mod dirs;
+pub mod native;
+pub mod profiles;
+pub mod run;
+pub mod secrets;
+pub mod terminal;
+pub mod tty;
+pub mod workspace;

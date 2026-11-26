@@ -5,14 +5,13 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 publish = false
-description = "The scryned protocol: envelope, messages and version rules, with no I/O"
+description = "scryned application protocol 0.2: JSON-RPC envelopes, types, binary frames and limits, with no I/O"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-# No `v4`: IDs are made by the caller, so the crate builds for wasm32 with no
-# random source.
-uuid = { version = "=1.29.0", features = ["serde"] }
+serde_json.workspace = true
+# SHA-256 of file, checkpoint and stream bytes; pure Rust, so it builds for wasm32.
+sha2 = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

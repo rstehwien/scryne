@@ -1,0 +1,7 @@
+{"note":"A holds sSmall; its input stream is 9. The PTY accepts two of five bytes and then fails."}
+{"dir":"c2d","frame":{"stream":9,"offset":"0","hex":"0100000000000009000000000000000068656c6c6f"}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.inputDelivered","params":{"attachmentId":"a1","offset":"0","length":2}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.inputRefused","params":{"attachmentId":"a1","offset":"2","length":3,"reason":"io"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":9,"through":"65541"}}}
+{"dir":"d2c","message":{"jsonrpc":"2.0","method":"event.streamFailed","params":{"stream":9,"error":{"code":-32014,"message":"PTY write failed","data":{"kind":"io","retry":"never"}}}}}
+{"note":"The session row then moves to exited or lost through the journal."}
