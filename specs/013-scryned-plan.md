@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–13 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf; Phases 09–13 have not had a native developer run. Phase 14 (developer runs) is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–13 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf. Phase 14's agent part is done (row scripts, Windows manual test and results record in `docs/platform-testing.md`); its developer runs on the Macs, Linux arm64 and Windows are awaited. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -1047,20 +1047,57 @@ Goal: macOS and Linux arm64 pass their rows, and Windows passes its manual
 test.
 
 ### Tasks
-- [ ] Extend `docs/platform-testing.md` with the macOS row script and the
+- [x] Extend `docs/platform-testing.md` with the macOS row script and the
   Windows manual test of spec R5.2, including installing an agent CLI.
-- [ ] Developer: on the Mac mini and MacBook Air, run the macOS rows and the
+- [!] Developer: on the Mac mini and MacBook Air, run the macOS rows and the
   "Developer" cells for macOS, including Mac → Ubuntu SSH and Mac → Podman.
-- [ ] Developer: run the Linux arm64 rows against `scryned` in Podman on the
-  Mac mini.
-- [ ] Developer: run the Windows manual test, plus `scry` on Windows against
-  the Ubuntu and Mac daemons over SSH and private WSS.
+  Awaiting developer evidence.
+- [!] Developer: run the Linux arm64 rows against `scryned` in Podman on the
+  Mac mini. Awaiting developer evidence.
+- [!] Developer: run the Windows manual test, plus `scry` on Windows against
+  the Ubuntu and Mac daemons over SSH and private WSS. Awaiting developer
+  evidence.
 
 ### Acceptance criteria
 - Results recorded per host; each row not run is listed as an evidence gap.
 
 ### Risks / blockers
 - Developer runs all native checks; WSL does not count.
+
+### Evidence
+- `docs/platform-testing.md`, "Phase 14: platform acceptance": macOS steps
+  M1–M13 (tests, smoke, rows, reboot, sign-out, launchd agent,
+  case-sensitive APFS), Linux arm64 L1–L7, Ubuntu A21 U1–U3, and the
+  Windows manual test W01–W22 (Git, Microsoft Edit, OpenSSH and Claude Code
+  installed; SSH and private WSS to Ubuntu and the Mac).
+- `scripts/macos-rows.sh` (bash, as `smoke.sh`): local, `--ssh` and
+  `--podman` routes, 13 sections, `--manual` for live programs and sleep.
+  Isolated client and file token store; removes only what it made.
+  `scripts/linux-in-container.sh` builds and tests Linux binaries in a
+  `rust:1` container as a non-root user; on the Mac mini they are arm64.
+- Dry-checked on Linux: `sh -n`, `bash -n` and `shellcheck` clean; every
+  `scry` and `scryned` command and flag in the doc and scripts matches
+  `--help`. `macos-rows.sh` passed local (79 checks), `--podman` exec (52)
+  and published (49) against an x86-64 container, and `--ssh` through a
+  stand-in `ssh` (59). `linux-in-container.sh --test`: 352 tests passed;
+  its binaries ran in `debian:stable-slim`. The W21 certificate, `--ca`,
+  `--pin` and refusals ran here. Unrun: macOS-only branches, `--manual`,
+  every PowerShell step.
+- The developer records results in
+  [Phase 14 results](../docs/platform-testing.md#phase-14-results), with a
+  one-line summary per host here.
+- Open:
+  - `scry new --profile <launch profile>` fails with `no profile named
+    shell`: the global `--profile` takes the value, so no session can be
+    created by launch profile (R3). The rows use argv.
+  - CI builds no Linux arm64 binaries (L1 builds them).
+  - Revoking the token in use can return an unknown outcome (exit 3, close
+    1008): the revocation closes the connection before the reply. The
+    script checks the host's list.
+  - `$EDITOR` is split on whitespace, so a path with spaces fails.
+  - No Phase 14 task names Ubuntu A21 (U1–U3). Gaps unless run: arm64
+    A21 (L7); on Windows, links, save failures, sleep, daemon kill and
+    retire, and a Linux client (W22).
 
 ## Phase 15 - Conformance and close-out
 
