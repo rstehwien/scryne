@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–07 complete; CI is green on all three runners; Phase 08 has the Mac and Windows smoke runs recorded as passing, after the fixes each found, and CI green on them. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–08 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included. Phase 09 is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -442,7 +442,7 @@ built on it.
 - [x] Developer: push, record the first CI run, fix failures.
 - [x] Developer: run the smoke script on the M4 Mac mini and on Windows and
   record host, build and result here. Both are recorded below, passing on
-  their reruns.
+  their reruns, the Mac again at a6478cf with the Windows fixes.
 
 ### Acceptance criteria
 - CI is green on all three runners; both smoke runs recorded as passing, or
@@ -625,6 +625,21 @@ built on it.
   `scryned`'s stderr and the daemon log when start fails.
 - CI run 45901427955 (ae8693b): green on Ubuntu, macOS and Windows, the
   Windows fixes from the smoke run included.
+- Mac smoke run at a6478cf, every fix here included
+  (`scryne-smoke-20261126-165626.log`): the same Mac host, a local `cargo
+  build --release` (`scryned a1d096eaa6d3ca88`, `scry 6b9221963f163386`).
+  RESULT PASSED (21 checks), the three manual ones (colour, full screen,
+  resize) among them.
+- The new `smoke.sh` cleanup on macOS, same build: an automated run passed 18
+  checks and left no daemon, scratch directory or `smoke-*` Keychain entry; a
+  run interrupted with SIGINT after `new` exited 130 with `RESULT
+  INTERRUPTED (5 passed, 0 failed)`, stopped its daemon, and removed its
+  scratch directory and Keychain entry; a run beside a daemon already serving
+  from the same binary passed 18 checks and left that daemon running.
+- Verified on the Mac at a6478cf: `cargo fmt --all -- --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo test --workspace` and both
+  WASM builds pass. The Windows-target checks and `cargo audit` ran on Windows
+  and in CI.
 
 ## Phase 09 - Attention
 
