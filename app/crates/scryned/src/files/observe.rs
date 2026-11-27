@@ -166,7 +166,14 @@ pub struct Range {
 impl Files {
     fn opened(&self, place: &Place, confine: Option<&Confine>) -> Result<(PathBuf, File), RpcError> {
         let target = self.disk.resolve(&place.entry).map_err(|error| fs_error(&error, "The file"))?;
-        let file = self.disk.open(&target).map_err(|error| fs_error(&error, "The file"))?;
+        let file = self.disk.open(&target).map_err(|error| {
+            // Windows refuses to open a directory as a file at all.
+            if std::fs::metadata(&target).is_ok_and(|metadata| !metadata.is_file()) {
+                not_regular()
+            } else {
+                fs_error(&error, "The file")
+            }
+        })?;
         if !file.metadata().map_err(|error| fs_error(&error, "The file"))?.is_file() {
             return Err(not_regular());
         }

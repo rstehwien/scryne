@@ -528,8 +528,9 @@ async fn a23_stat_hashes_the_exact_bytes_and_lists_names() {
         .collect();
     assert_eq!(kinds, [("crlf.txt", "file"), ("sub", "directory")]);
 
-    // A raw name that is not UTF-8 round-trips as unix-bytes.
-    #[cfg(unix)]
+    // A raw name that is not UTF-8 round-trips as unix-bytes. APFS refuses
+    // such a name (EILSEQ), so macOS has none to list.
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::ffi::OsStrExt;
         std::fs::write(daemon.work.join("sub").join(std::ffi::OsStr::from_bytes(b"caf\xe9")), b"x").unwrap();
