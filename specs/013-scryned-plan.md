@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–13 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phases 10–13 are verified locally, Windows by cross-build only. Phase 14 (developer runs) is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–13 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf; Phases 09–13 have not had a native developer run. Phase 14 (developer runs) is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
