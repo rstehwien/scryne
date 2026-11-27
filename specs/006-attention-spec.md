@@ -48,7 +48,7 @@ Every session shows, from its agent's reports, whether it needs the owner, is wo
 
 ### R4 Unread
 
-1. A session becomes unread when its status enters `done`, `error` or `exited`, a monitored command's end included, on BEL and on a pattern match, unless it has keyboard focus. This happens at most once in 30 s per `state` and `kind`.
+1. A session becomes unread when its status enters a needs-* state, `done`, `error` or `exited`, a monitored command's end included, on BEL and on a pattern match, unless it has keyboard focus. This happens at most once in 30 s per `state` and `kind`.
 2. Unread clears after 1 s of keyboard focus, and on typing. Focus in R4 means keyboard focus in the active window. Focus never changes a status.
 3. **Next attention** (Ctrl+Shift+A) focuses the next session after the focused one, wrapping, in this order: needs-*, `error`, `done` (unread first) or unread exit 0, each oldest first by when it entered its state. It reveals the area and changes no status.
 

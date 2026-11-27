@@ -686,10 +686,10 @@ Goal: attention lives in the daemon and every client sees it.
   attention across reconnect and restart, removal; `watch-rule` and
   `focus-two-clients` fixtures (two clients, detach, disconnect); dismissAll
   sequence and project; report bounds.
-- Open: the `focus-two-clients` fixture shows a `needsInput` report marking
-  unread; spec 006's model marks unread only for notifications, done, error
-  and exit. Attention of a session lost at restart keeps its last status;
-  7501 `title` does not set the session row's title.
+- Entering a needs-* status marks unread, as `focus-two-clients` shows and
+  spec 006 R4.1 now states (developer decision after Phase 09).
+- Open: attention of a session lost at restart keeps its last status; 7501
+  `title` does not set the session row's title.
 - Tests: 38+3 protocol, 91 status, 18 client core, 54 scryned unit, 8
   attention, 11 connection, 2 daemon, 3 fidelity, 3 screen, 5 shared state, 19
   terminals, 12+8 scry. All eight `AGENTS.md` checks pass.

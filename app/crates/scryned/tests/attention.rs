@@ -533,8 +533,13 @@ async fn focus_from_either_of_two_clients_suppresses_unread_until_detach_or_disc
     // B detaches: its report goes with the attachment.
     b.result("terminal.detach", json!({"attachmentId": at_b.id})).await;
     a.report(&session, "working").await;
-    let row = a.report(&session, "error").await;
-    assert_eq!(row["value"]["unread"], true, "no attachment is focused");
+    let params = json!({"sessionId": session, "state": "blocked", "kind": "question", "message": "Continue?"});
+    let row = a.mutate("session.report", params).await["row"].clone();
+    assert_eq!(
+        (&row["value"]["status"], &row["value"]["message"], &row["value"]["unread"]),
+        (&json!("needsInput"), &json!("Continue?"), &json!(true)),
+        "no attachment is focused"
+    );
 
     // A's continuous focus reads the session after one second.
     a.focus(&at_a, true).await;

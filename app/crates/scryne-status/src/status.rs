@@ -109,7 +109,7 @@ pub enum Source {
 /// What made a session unread besides entering a status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Trigger {
-    /// The status entered `done`, `error` or `exited`.
+    /// The status entered a needs-* status, `done`, `error` or `exited`.
     Entered,
     Bell,
     Pattern,
@@ -273,7 +273,7 @@ impl Model {
         }
         self.status = status;
         self.source = source;
-        if entered && matches!(status, Status::Done | Status::Error | Status::Exited) {
+        if entered && (status.is_needs() || matches!(status, Status::Done | Status::Error | Status::Exited)) {
             self.mark_unread(Trigger::Entered, now);
         }
     }
@@ -1202,7 +1202,13 @@ mod tests {
     }
 
     #[test]
-    fn entering_done_error_or_exited_makes_a_session_unread() {
+    fn entering_a_needs_status_done_error_or_exited_makes_a_session_unread() {
+        for kind in [Blocked::Permission, Blocked::Input, Blocked::Auth] {
+            let unread = unread_after(|t| {
+                t.report(ReportState::Blocked(kind));
+            });
+            assert!(unread, "{kind:?}");
+        }
         assert!(unread_after(|t| {
             t.report(DONE);
         }));
@@ -1217,13 +1223,34 @@ mod tests {
             }),
             "an inferred done"
         );
-        for state in [WORKING, ASK, IDLE] {
+        for state in [WORKING, IDLE] {
             let read = unread_after(|t| {
                 t.report(state);
             });
             assert!(!read, "{state:?}");
         }
         assert!(!unread_after(|_| {}));
+        assert!(
+            !unread_after(|t| {
+                t.report_id(ASK, "a").type_text().report_id(ASK, "b");
+            }),
+            "staying in needs input enters nothing"
+        );
+    }
+
+    #[test]
+    fn a_needs_status_is_unread_once_in_30_seconds_and_never_while_focused() {
+        let mut t = T::new();
+        t.m.set_focused(true, t.now);
+        t.report(ASK);
+        assert!(!t.m.unread(), "focused");
+        t.m.set_focused(false, t.now);
+        t.report(WORKING).report(ASK);
+        assert!(t.m.unread(), "focus gone");
+        t.type_text().report(WORKING).wait(10).report(ASK);
+        assert!(!t.m.unread(), "needs input again within 30 s");
+        t.type_text().report(WORKING).wait(31).report(ASK);
+        assert!(t.m.unread(), "30 s later it counts again");
     }
 
     #[test]
