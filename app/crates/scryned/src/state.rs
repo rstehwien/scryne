@@ -478,6 +478,15 @@ impl Hub {
         inner.snapshots.retain(|_, snapshot| !gone.contains(&snapshot.subscription));
     }
 
+    /// Whether any subscription still delivering includes `kind`: services
+    /// observe more often while someone watches.
+    pub fn watching(&self, kind: &str) -> bool {
+        let inner = self.lock();
+        inner.subscriptions.values().any(|subscription| {
+            !matches!(subscription.phase, Phase::Stopped) && subscription.kinds.iter().any(|mine| mine == kind)
+        })
+    }
+
     /// Whether a connection finished initial sync of the core kinds, which
     /// shared mutations and terminal input require.
     pub fn synced(&self, connection: &Id) -> bool {

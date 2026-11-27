@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use super::{Shared, new_id, random32};
 use crate::attention::Action;
 use crate::files::calls as files;
+use crate::git::calls as git;
 use crate::ops::{Begun, Failure};
 use crate::state::Outlet;
 use crate::terminals::{Conn, calls};
@@ -149,6 +150,7 @@ async fn answer(
         }
         return mutate(shared, context, call, received).await;
     }
+    let deadline = received + Duration::from_millis(u64::from(deadline_ms));
     let work = async {
         match call {
             Call::TerminalAttach(params) => calls::attach(shared, context, params).await,
@@ -157,7 +159,15 @@ async fn answer(
             Call::TerminalDetach(params) => calls::detach(shared, context, params).await,
             Call::TerminalFocus(params) => calls::focus(shared, context, params).await,
             Call::FileStat(params) => files::stat(shared, params).await,
-            Call::FileLocate(params) => files::locate(shared, params).await,
+            Call::FileLocate(params) => {
+                let located = files::locate(shared, params).await?;
+                if located.get("rootAdded") == Some(&Value::Bool(true))
+                    && let Some(root) = located["file"]["rootId"].as_str().and_then(|root| Id::new(root).ok())
+                {
+                    crate::git::discover_soon(shared, root);
+                }
+                Ok(located)
+            }
             Call::FileRead(params) => files::read(shared, context, params).await,
             Call::FileList(params) => {
                 let entries = files::list(shared, &params).await?;
@@ -167,10 +177,21 @@ async fn answer(
             Call::ScopeOpen(params) => files::scope_open(shared, context, params).await,
             Call::ScopeResolve(params) => files::scope_resolve(shared, context, params).await,
             Call::OperationRecovery(params) => files::recovery(shared, context, params).await,
+            Call::GitStatus(params) => git::status(shared, params, deadline).await,
+            Call::GitDiff(params) => git::diff(shared, context, params, deadline).await,
+            Call::GitLog(params) => git::log(shared, params, deadline).await,
+            Call::GitWorktrees(params) => git::worktrees(shared, &params, deadline).await,
+            Call::SearchNames(params) => {
+                let shared = Arc::clone(shared);
+                let hits = tokio::task::spawn_blocking(move || crate::search::names(&shared, &params))
+                    .await
+                    .map_err(|_| RpcError::app(ErrorKind::Io, "The name search stopped"))??;
+                Ok(to_value(&hits))
+            }
             call => query(shared, context, call, &request.id),
         }
     };
-    match tokio::time::timeout_at(received + Duration::from_millis(u64::from(deadline_ms)), work).await {
+    match tokio::time::timeout_at(deadline, work).await {
         Ok(result) => result,
         Err(_) => Err(RpcError::app(ErrorKind::Deadline, "The deadline passed")),
     }
@@ -225,6 +246,7 @@ fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> R
         Call::FileUnwatch(reference) => Ok(files::unwatch(shared, context, &reference)),
         Call::ScopeClose(reference) => Ok(files::scope_close(shared, context, &reference)),
         Call::UploadOpen(params) => files::upload_open(shared, context, &params),
+        Call::GitRefresh(params) => git::refresh(shared, params.repository_id.as_ref()),
         other => Err(unsupported(other.method())),
     }
 }
@@ -311,6 +333,9 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
     if let Call::FileSave(params) = call {
         return Ok(accepted(files::save(shared, context, params, received).await?));
     }
+    if let Call::SearchText(params) = call {
+        return Ok(accepted(crate::search::text(shared, context, params, received).await?));
+    }
     let begun =
         shared.ops.begin(&mutation.operation_id, call.method(), &call.params(), received, mutation.deadline_ms)?;
     let operation = match begun {
@@ -321,11 +346,24 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
         Call::CredentialIssue(params) => Ok(accepted(issue(shared, operation, &params))),
         Call::CredentialRevoke(params) => Ok(accepted(revoke(shared, context, operation, &params))),
         Call::RootAdd(params) => {
-            Ok(accepted(apply(shared, operation, |now| shared.workspace.root_add(&shared.state, &params, now))))
+            let done = apply(shared, operation, |now| shared.workspace.root_add(&shared.state, &params, now));
+            // Discovery under the root starts; the reply does not wait for it.
+            if let Some(root) = done.value.as_ref().and_then(|value| value["row"]["id"].as_str())
+                && let Ok(root) = Id::new(root)
+                && done.state == OperationState::Succeeded
+            {
+                crate::git::discover_soon(shared, root);
+            }
+            Ok(accepted(done))
         }
         Call::RootRemove(params) => {
-            Ok(accepted(apply(shared, operation, |now| shared.workspace.root_remove(&shared.state, &params, now))))
+            let done = apply(shared, operation, |now| shared.workspace.root_remove(&shared.state, &params, now));
+            if done.state == OperationState::Succeeded {
+                shared.git.forget_root(&params.root_id);
+            }
+            Ok(accepted(done))
         }
+        Call::GitDiscover(params) => Ok(accepted(git::discover_job(shared, operation, params).await)),
         Call::ProjectPut(params) => {
             Ok(accepted(apply(shared, operation, |now| shared.workspace.project_put(&shared.state, &params, now))))
         }

@@ -64,6 +64,7 @@ struct Connection {
     /// Bytes of events sent to this connection and not yet written.
     queued: Arc<AtomicUsize>,
     streams: Arc<Mutex<Streams>>,
+    drained: Arc<tokio::sync::Notify>,
     done: mpsc::UnboundedSender<Done>,
     commands: mpsc::UnboundedSender<Command>,
 }
@@ -96,6 +97,7 @@ where
             limits.stream_window_bytes,
             limits.binary_payload_bytes,
         ))),
+        drained: Arc::new(tokio::sync::Notify::new()),
         done,
         commands,
         shared: Arc::clone(&shared),
@@ -136,6 +138,9 @@ where
         };
         // Control first, then at most four bulk frames, in turn.
         let frames = connection.streams.lock().expect("streams lock").frames(4);
+        if !frames.is_empty() {
+            connection.drained.notify_waiters();
+        }
         connection.outbox.extend(frames.into_iter().map(|frame| Message::Binary(frame.into())));
         let mut stalled = false;
         for message in connection.outbox.drain(..) {
@@ -162,6 +167,7 @@ where
             shared.unregister(&connection.id);
             shared.state.disconnect(&connection.id);
             connection.streams.lock().expect("streams lock").close_all();
+            connection.drained.notify_waiters();
             shared.terminals.disconnect(&connection.id);
             shared.files.disconnect(&connection.id);
         }
@@ -266,6 +272,7 @@ impl Connection {
         let stalled = self.streams.lock().expect("streams lock").stalled(Instant::now());
         for (stream, attachment, session) in stalled {
             self.streams.lock().expect("streams lock").close(stream);
+            self.drained.notify_waiters();
             match self.shared.terminals.get(&session) {
                 Ok(handle) => {
                     handle.send(Msg::Slow { attachment, reason: "stalled" });
@@ -309,6 +316,7 @@ impl Connection {
             }
             _ => return None,
         };
+        self.drained.notify_waiters();
         Some(match result {
             Ok(value) => Response::ok(request.id.clone(), value),
             Err(error) => Response::error(Some(request.id.clone()), error),
@@ -493,6 +501,7 @@ impl Connection {
                     commands: self.commands.clone(),
                     outlet: outlet.clone(),
                     streams: Arc::clone(&self.streams),
+                    drained: Arc::clone(&self.drained),
                 };
                 self.auth = Auth::Ready(Context { connection_id: self.id.clone(), credential_id, outlet, conn });
                 self.deadline = Instant::now() + HEARTBEAT;

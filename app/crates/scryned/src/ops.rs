@@ -53,6 +53,11 @@ pub struct Control {
     cancelled: AtomicBool,
     deadline: Instant,
     effects: Mutex<Disposition>,
+    /// Success that stopped at a bound: the outcome is `partial`.
+    partial: AtomicBool,
+    /// What a job had done when it stopped, for an outcome that is not a
+    /// success.
+    evidence: Mutex<Option<Value>>,
 }
 
 impl Control {
@@ -70,6 +75,17 @@ impl Control {
     /// Records externally visible effects so far.
     pub fn effects(&self, disposition: Disposition) {
         *self.effects.lock().expect("effects lock") = disposition;
+    }
+
+    /// Marks a success as partial: the job stopped at a bound it reports.
+    pub fn partial(&self) {
+        self.partial.store(true, Ordering::SeqCst);
+    }
+
+    /// Records what the work has done so far; an outcome other than
+    /// success carries it as its value.
+    pub fn evidence(&self, value: Value) {
+        *self.evidence.lock().expect("evidence lock") = Some(value);
     }
 
     fn disposition(&self) -> Disposition {
@@ -144,6 +160,8 @@ impl Operations {
                     cancelled: AtomicBool::new(false),
                     deadline,
                     effects: Mutex::new(Disposition::None),
+                    partial: AtomicBool::new(false),
+                    evidence: Mutex::new(None),
                 });
                 self.running.lock().expect("running lock").insert(operation_id.clone(), control);
                 Ok(Begun::Run(operation))
@@ -228,7 +246,8 @@ impl Operations {
         match result {
             Ok(value) => {
                 operation.state = OperationState::Succeeded;
-                operation.disposition = Disposition::Committed;
+                operation.disposition =
+                    if control.partial.load(Ordering::SeqCst) { Disposition::Partial } else { Disposition::Committed };
                 operation.value = Some(value);
             }
             Err(failure) => {
@@ -244,6 +263,9 @@ impl Operations {
                 };
                 operation.state = state;
                 operation.disposition = control.disposition();
+                if let Some(value) = control.evidence.lock().expect("evidence lock").take() {
+                    operation.value = Some(value);
+                }
                 operation.error = Some(error.with_operation(&id));
             }
         }
@@ -367,6 +389,24 @@ mod tests {
         let done = task.await.unwrap();
         assert_eq!((done.state, done.disposition), (OperationState::Succeeded, Disposition::Committed));
         assert_eq!(ops.cancel(&id("after")), (false, Some(done)), "a finished operation is returned as it ended");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_bounded_success_is_partial_and_a_stop_keeps_its_evidence() {
+        let (ops, dir) = operations("partial");
+        let done = ops.run_now(begin(&ops, "capped", 60_000), |control| {
+            control.partial();
+            Ok(Value::from(10))
+        });
+        assert_eq!((done.state, done.disposition), (OperationState::Succeeded, Disposition::Partial));
+        let done = ops.run_now(begin(&ops, "stopped", 60_000), |control| {
+            control.effects(Disposition::Partial);
+            control.evidence(serde_json::json!({"results": 3}));
+            Err(Failure::Stopped(Stop::Cancelled))
+        });
+        assert_eq!((done.state, done.disposition), (OperationState::Cancelled, Disposition::Partial));
+        assert_eq!(done.value, Some(serde_json::json!({"results": 3})));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

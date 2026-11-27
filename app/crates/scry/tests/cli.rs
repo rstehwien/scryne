@@ -825,3 +825,85 @@ fn files_stat_list_read_put_watch_and_edit() {
 fn digest(bytes: &[u8]) -> String {
     scryne_protocol::types::Digest::of(bytes).hex()
 }
+
+/// `git` in `dir` with a fixed identity and no user configuration.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
+        .env("GIT_AUTHOR_NAME", "Ada")
+        .env("GIT_AUTHOR_EMAIL", "ada@example.com")
+        .env("GIT_COMMITTER_NAME", "Ada")
+        .env("GIT_COMMITTER_EMAIL", "ada@example.com")
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[test]
+fn git_repos_status_diff_log_worktrees_and_search() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize({
+        let dir = world.root.join("work").join("repo");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .unwrap();
+    let shown = PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    git(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("notes.md"), "one\nneedle here\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "first"]);
+    std::fs::write(dir.join("notes.md"), "two\nneedle here\n").unwrap();
+    std::fs::write(dir.join("loose.txt"), "a needle\n").unwrap();
+    let work = shown.parent().unwrap().to_str().unwrap().to_string();
+    let added = world.scry(&["root", "add", &work], "");
+    assert_eq!(code(&added), 0, "{}", err(&added));
+    let root_id = fields(&world.scry(&["root", "list"], ""))[0].clone();
+
+    let discovered = world.scry(&["git", "discover", &root_id], "");
+    assert_eq!(out(&discovered), "found\t1\n", "{}", err(&discovered));
+    let repos = world.scry(&["git", "repos"], "");
+    let line = out(&repos);
+    let columns: Vec<&str> = line.trim_end().split('\t').collect();
+    assert_eq!(&columns[2..], [shown.to_str().unwrap(), "main", "+- --", "0 1 1 0", "none", "local"], "{line}");
+    let repository = columns[0];
+
+    let status = world.scry(&["git", "status", repository], "");
+    let mut lines: Vec<String> = out(&status).lines().map(str::to_string).collect();
+    lines.sort();
+    let at = |name: &str| shown.join(name).to_str().unwrap().to_string();
+    assert_eq!(lines, [format!("modified\t.U\t{}", at("notes.md")), format!("untracked\t..\t{}", at("loose.txt"))]);
+    let diff = world.scry(&["git", "diff", repository, &at("notes.md")], "");
+    assert_eq!(code(&diff), 0, "{}", err(&diff));
+    assert!(out(&diff).contains("-one\n+two\n needle here\n"), "{}", out(&diff));
+    let log = world.scry(&["git", "log", repository, "--range", "HEAD --not --remotes"], "");
+    let commit: Vec<String> = fields(&log);
+    assert_eq!((commit[2].as_str(), commit[3].as_str()), ("Ada <ada@example.com>", "first"), "{}", err(&log));
+    let worktrees = world.scry(&["git", "worktrees", repository], "");
+    assert_eq!(fields(&worktrees)[..2], [shown.to_str().unwrap().to_string(), "main".to_string()]);
+    let refused = world.scry(&["git", "log", repository, "--range", "--output=x"], "");
+    assert_eq!(code(&refused), 1);
+
+    let names = world.scry(&["search", "names", "notes"], "");
+    assert_eq!(fields(&names)[1], at("notes.md"), "{}", err(&names));
+    let text = world.scry(&["search", "text", "needle"], "");
+    assert_eq!(code(&text), 0, "{}", err(&text));
+    let mut hits: Vec<String> = out(&text).lines().map(str::to_string).collect();
+    hits.sort();
+    assert_eq!(hits, [format!("{}:1:3:a needle", at("loose.txt")), format!("{}:2:1:needle here", at("notes.md"))]);
+    assert!(err(&text).starts_with("operation\t"), "{}", err(&text));
+    let capped = world.scry(&["search", "text", "needle", "--max", "1"], "");
+    assert_eq!((code(&capped), out(&capped).lines().count()), (0, 1), "{}", err(&capped));
+    assert!(err(&capped).contains("stopped at 1 results"), "{}", err(&capped));
+    let bad = world.scry(&["search", "text", "(", "--regex"], "");
+    assert_eq!(code(&bad), 1, "{}", err(&bad));
+}

@@ -68,7 +68,7 @@ fn locate(roots: &[Row], workspace_id: &Id, path: &Path) -> Option<Location> {
 
 impl Connected {
     /// The location of a native path under a registered root.
-    async fn location(&mut self, path: &str) -> Result<Location> {
+    pub(crate) async fn location(&mut self, path: &str) -> Result<Location> {
         let view = self.sync().await?;
         let roots: Vec<Row> = view.rows().filter(|row| row.kind == "root").cloned().collect();
         locate(&roots, &self.workspace_id, Path::new(path))
@@ -81,7 +81,7 @@ impl Connected {
     }
 
     /// Waits for a frame or an event.
-    async fn pump(&mut self) -> Result<()> {
+    pub(crate) async fn pump(&mut self) -> Result<()> {
         let (_keep, mut never) = mpsc::unbounded_channel::<()>();
         self.session.wait(&mut never, Duration::from_secs(30)).await.map_err(|lost| Error::Failed(describe(&lost)))?;
         Ok(())

@@ -63,6 +63,9 @@ pub struct Conn {
     pub commands: mpsc::UnboundedSender<Command>,
     pub outlet: Outlet,
     pub streams: Arc<Mutex<Streams>>,
+    /// Notified when queued stream bytes went out, credit arrived, or
+    /// streams closed: producers waiting for room look again.
+    pub drained: Arc<tokio::sync::Notify>,
 }
 
 impl Conn {

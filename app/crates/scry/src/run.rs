@@ -275,10 +275,15 @@ impl Connected {
     }
 
     /// A mutation, recorded as pending until its outcome is known.
-    pub async fn mutate(&mut self, method: &str, mut params: Value) -> Result<Operation> {
+    pub async fn mutate(&mut self, method: &str, params: Value) -> Result<Operation> {
+        self.mutate_within(method, params, 10_000).await
+    }
+
+    /// A mutation or job with its own deadline.
+    pub async fn mutate_within(&mut self, method: &str, mut params: Value, deadline_ms: u32) -> Result<Operation> {
         let operation_id = scryned::server::new_id();
         params["operationId"] = json!(operation_id);
-        params["deadlineMs"] = json!(10_000);
+        params["deadlineMs"] = json!(deadline_ms);
         let Value::Object(object) = params.clone() else { unreachable!("params are an object") };
         let record = Pending {
             workspace_id: self.workspace_id.clone(),

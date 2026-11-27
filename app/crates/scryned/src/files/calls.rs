@@ -302,6 +302,7 @@ pub async fn save(
 ) -> Result<Operation, RpcError> {
     let args = save_args(&params);
     let operation_id = params.operation_id.clone();
+    let target = params.target.clone();
     if let Some(existing) = shared.ops.retained(&operation_id, "file.save", &args)? {
         return Ok(existing);
     }
@@ -358,5 +359,10 @@ pub async fn save(
             .map(|meta| meta.len())
             .sum();
     reservation.stored(kept);
+    if done.state == scryne_protocol::types::OperationState::Succeeded
+        && let Ok(place) = shared.files.place(shared, &target)
+    {
+        shared.git.touched(&place.entry);
+    }
     Ok(done)
 }

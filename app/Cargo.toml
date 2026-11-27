@@ -27,8 +27,9 @@ too_many_lines = "allow"
 # Shared dependency versions, each with the reason it is here.
 [workspace.dependencies]
 # The daemon's and scry's async runtime: sockets, timers and tasks for every
-# connection; pty and file work runs on its blocking threads.
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
+# connection; pty and file work runs on its blocking threads; `process`
+# runs the daemon's read-only `git` commands.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal", "process"] }
 # WebSocket framing over the TLS stream, server and client side, without its
 # own TLS so the daemon and scry choose the verifier.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

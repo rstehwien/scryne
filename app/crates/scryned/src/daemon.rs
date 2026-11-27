@@ -173,6 +173,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         platform::write_private(&paths.descriptor(), &serde_json::to_vec(descriptor).expect("descriptors serialize"))?;
     }
     tasks.push(crate::terminals::sweep(&shared));
+    tasks.push(crate::git::start(&shared));
     Ok(Running { shared, descriptor, addresses, tasks, _lock: lock })
 }
 

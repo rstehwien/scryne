@@ -236,6 +236,18 @@ impl Streams {
         Ok(())
     }
 
+    /// Bytes a producer may queue on a download now: the window less what
+    /// already waits. `None` once the stream is gone: cancelled, stalled,
+    /// or its connection closed.
+    pub fn room(&self, stream: u32) -> Option<usize> {
+        match self.entries.get(&stream) {
+            Some(Entry::Out(out)) if !out.last => {
+                Some(usize::try_from(self.window).unwrap_or(usize::MAX).saturating_sub(out.queue.len()))
+            }
+            _ => None,
+        }
+    }
+
     /// `stream.credit`: the client's new absolute credit for a download.
     pub fn credit(&mut self, stream: u32, through: u64) -> Result<u64, RpcError> {
         let out = match self.entries.get_mut(&stream) {
@@ -316,7 +328,8 @@ impl Streams {
             frames.push(frame.encode());
             out.sent += u64::try_from(take).expect("usize fits u64");
             out.done = last;
-            if last && out.kind == StreamKind::Terminal {
+            // An unbounded stream has no finish: its final frame ends it.
+            if last && matches!(out.kind, StreamKind::Terminal | StreamKind::Job) {
                 self.close(stream);
             }
         }
@@ -505,6 +518,25 @@ mod tests {
         assert_eq!(table.stalled(now), []);
         let later = now + STALLED + Duration::from_secs(1);
         assert_eq!(table.stalled(later), [(1, id("a"), id("s"))], "an idle stream with nothing queued is not stalled");
+    }
+
+    #[test]
+    fn a_producer_fills_only_the_window_and_a_job_stream_ends_with_its_final_frame() {
+        let mut table = streams();
+        table.reserve(1, 4, 6).unwrap();
+        table.open_out(1, StreamKind::Job, (&id("op"), &id("op")), 0, None);
+        assert_eq!(table.room(1), Some(8));
+        table.push(1, b"abcde", false).unwrap();
+        assert_eq!(table.room(1), Some(3), "waiting bytes use the window");
+        table.credit(1, 5).unwrap();
+        assert_eq!(table.frames(4).len(), 2);
+        assert_eq!(table.room(1), Some(8), "sent bytes free it");
+        table.push(1, b"", true).unwrap();
+        assert_eq!(table.room(1), None, "nothing more after the end");
+        let frames = table.frames(4);
+        assert!(Frame::decode(&frames[0], 3).unwrap().last);
+        assert!(table.is_empty(), "the final frame closes an unbounded stream");
+        assert_eq!(table.room(1), None);
     }
 
     #[test]

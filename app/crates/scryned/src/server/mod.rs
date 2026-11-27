@@ -5,6 +5,7 @@
 pub mod bucket;
 pub mod connection;
 pub mod dispatch;
+pub mod pump;
 pub mod streams;
 
 use std::collections::HashMap;
@@ -71,6 +72,8 @@ pub struct Shared {
     pub workspace: Workspace,
     pub terminals: Terminals,
     pub files: Files,
+    pub git: crate::git::Git,
+    pub search: crate::search::Search,
     /// Streams open across every connection, for `streamsGlobal`.
     pub streams: Arc<AtomicUsize>,
     pub draining: AtomicBool,
@@ -171,6 +174,7 @@ impl Shared {
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows());
         let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
+        let git = crate::git::Git::new(&limits, &workspace.settings);
         let shared = Arc::new(Self {
             workspace_id,
             incarnation,
@@ -178,6 +182,8 @@ impl Shared {
             workspace,
             terminals,
             files,
+            git,
+            search: crate::search::Search::default(),
             streams: Arc::new(AtomicUsize::new(0)),
             limits,
             allowed_origins,

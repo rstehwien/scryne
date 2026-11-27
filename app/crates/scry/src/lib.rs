@@ -3,6 +3,7 @@
 pub mod attention;
 pub mod dirs;
 pub mod files;
+pub mod git;
 pub mod native;
 pub mod profiles;
 pub mod run;

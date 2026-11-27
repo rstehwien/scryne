@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–10 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phase 10 is verified locally, Windows by cross-build only. Phase 11 is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–11 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phases 10 and 11 are verified locally, Windows by cross-build only. Phase 12 is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -771,15 +771,75 @@ Goal: files are read, watched and saved with conditional revisions.
 Goal: repository reads and search run as daemon services.
 
 ### Tasks
-- [ ] Repository discovery and rows; `git.status/diff/log/worktrees`.
-- [ ] Name search and text search jobs with output streams and cancellation.
-- [ ] `scry git` and `scry search` commands.
+- [x] Repository discovery and rows; `git.status/diff/log/worktrees`.
+- [x] Name search and text search jobs with output streams and cancellation.
+- [x] `scry git` and `scry search` commands.
 
 ### Acceptance criteria
 - Phase 11 cells of the acceptance map pass.
 
 ### Out of scope
 - `git.write-v1` and other extensions.
+
+### Evidence
+- Git access: the daemon runs the `git` the protocol names
+  (`git/command.rs`, `tokio` `process`). Commands are read-only with
+  `--no-optional-locks`, fsmonitor off and no pager, prompt or colour. Repo
+  variables are scrubbed. Runs are capped at `gitConcurrency` and killed at
+  their deadline. A missing `git` is `unsupported`. Windows uses
+  `CREATE_NO_WINDOW`.
+- New dependencies: `ignore` 0.4 and `globset` 0.4 (walks that follow
+  ignore rules), and `regex` at the `scryne-status` pin. `cargo audit` is
+  clean.
+- Daemon:
+  - `git/mod.rs`: a bounded discovery walk (`discovery` settings: depth,
+    directories, ms, excludes), repository rows, and stamp polling every
+    2 s with a 60 s or 5 min sweep.
+  - `git/parse.rs`: the porcelain v2, log and worktree formats.
+  - `git/calls.rs`: status pages bound to an observation; diffs spooled to
+    disk with length and digest, then fed under credit; log pages bound to
+    a snapshot of the newest commit.
+  - `search/`: a name index per root and the `search.text` job.
+    `server/pump.rs` queues only what the window allows. `Control` gained
+    `partial` and stop evidence.
+- `scry`: `git repos|discover|refresh|status|diff|log|worktrees` and
+  `search names|text`. Text search prints its operation ID first, streams
+  hits, and cancels on `Ctrl+C`.
+- Acceptance, A46 (`scryned/tests/git.rs`, `scry/tests/cli.rs`):
+  - discovery bounds, excludes, symlinks, a root inside a repository,
+    `stoppedIn`
+  - status pages, filters, `historyLost`, truncation, polling, a merge
+    conflict
+  - diffs: head, index, worktree, range, deleted, renamed, binary,
+    untracked, ignored; a patch larger than the window
+  - log pages, `HEAD --not --remotes`, path, a refused option, a stale
+    cursor; worktrees
+  - name ranking, ignore rules, `truncated`, an unindexed root
+  - text: globs, case, regex, the cap (`partial`), admission errors with
+    no record, waiting for credit, `operation.cancel`, `stream.cancel`,
+    disconnect
+- Open:
+  - Repository rows are not durable. IDs derive from root and segments and
+    are rediscovered at start.
+  - A repository above every root, and worktrees outside every root, are
+    left out: a Location cannot name them.
+  - `localOnly` means no remotes. `head` is the branch, or the oid when
+    detached.
+  - `stoppedIn` reports only the directory and time budgets, not depth.
+  - Diffs are capped at `fileObservationBytes`. No diff limit key exists.
+  - An unindexed root's refusal carries `rootIds` in its details. The
+    protocol has no field for it.
+  - Text search gives one hit per line with a byte column. Binary files,
+    unreadable files and lines over 1 MiB are skipped and counted.
+    `maxResults` above `searchResults` is refused, as is any search while
+    draining.
+  - Git runs in the daemon's environment, not the captured login one.
+  - `Ctrl+C` in `scry search text` is not tested end to end. Cancellation
+    is tested at the daemon.
+- Tests: 38+3 protocol, 91 status, 23 client core, 67 scryned unit, 8
+  attention, 11 connection, 2 daemon, 3 fidelity, 19 files, 8 git, 3
+  screen, 5 shared state, 19 terminals, 12+10 scry. All eight `AGENTS.md`
+  checks pass.
 
 ## Phase 12 - Routes
 

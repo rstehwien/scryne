@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use scry::attention::{self, Report, Target};
 use scry::files;
+use scry::git::{self as repos, Scope, Text};
 use scry::run::{self, Context, Error};
 use scry::terminal::{self, New};
 use scry::workspace::{self, ProjectChange, Sessions};
@@ -95,6 +96,12 @@ enum Command {
         #[arg(long)]
         count: Option<u64>,
     },
+    /// Git repositories under roots: read-only.
+    #[command(subcommand)]
+    Git(Git),
+    /// Find files by name, or lines by text.
+    #[command(subcommand)]
+    Search(Search),
     /// Edit a file with $VISUAL or $EDITOR and save it at the revision it
     /// was read at; on conflict the edited copy is kept.
     Edit { path: String },
@@ -230,6 +237,116 @@ impl Act {
             self.project.as_deref(),
         )
     }
+}
+
+#[derive(Subcommand)]
+enum Git {
+    /// Repositories: ID, revision, path, head, ahead/behind, staged,
+    /// unstaged, untracked and conflicted counts, operation, flags.
+    Repos,
+    /// Walk a root for repositories: how many, and where a budget stopped.
+    Discover {
+        #[arg(allow_hyphen_values = true)]
+        root_id: String,
+    },
+    /// Observe one repository again soon, or every one.
+    Refresh {
+        #[arg(allow_hyphen_values = true)]
+        repository_id: Option<String>,
+    },
+    /// Changed paths: status, staged/unstaged, path, original path.
+    Status {
+        #[arg(allow_hyphen_values = true)]
+        repository_id: String,
+        /// staged, unstaged, untracked or conflicts.
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    /// A file's patch on standard output.
+    Diff {
+        #[arg(allow_hyphen_values = true)]
+        repository_id: String,
+        path: String,
+        /// head (HEAD to work tree), index (HEAD to index) or worktree
+        /// (index to work tree).
+        #[arg(long, default_value = "head")]
+        target: String,
+        /// Between two revisions instead: FROM..TO.
+        #[arg(long, conflicts_with = "target")]
+        range: Option<String>,
+        /// Lines of context; the whole file by default.
+        #[arg(long)]
+        context: Option<u32>,
+    },
+    /// Commits, newest first: oid, date, author, subject.
+    Log {
+        #[arg(allow_hyphen_values = true)]
+        repository_id: String,
+        /// Revisions, e.g. `HEAD --not --remotes` for unpushed commits.
+        #[arg(long, allow_hyphen_values = true)]
+        range: Option<String>,
+        /// Only commits that touch this path.
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Worktrees under roots: path, branch, head.
+    Worktrees {
+        #[arg(allow_hyphen_values = true)]
+        repository_id: String,
+    },
+}
+
+/// Which roots a search covers: every root by default.
+#[derive(clap::Args)]
+struct Within {
+    /// A root to search; repeat for several.
+    #[arg(long = "root", allow_hyphen_values = true)]
+    roots: Vec<String>,
+    /// A project's roots.
+    #[arg(long, allow_hyphen_values = true)]
+    project: Option<String>,
+}
+
+impl Within {
+    fn scope(&self) -> Scope<'_> {
+        Scope { roots: &self.roots, project: self.project.as_deref() }
+    }
+}
+
+#[derive(Subcommand)]
+enum Search {
+    /// Files whose path holds the query's characters in order: score, path.
+    Names {
+        query: String,
+        #[command(flatten)]
+        within: Within,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Lines that match, as path:line:column:text. The operation ID goes to
+    /// standard error first; `Ctrl+C` cancels.
+    Text {
+        query: String,
+        #[command(flatten)]
+        within: Within,
+        /// The query is a regular expression.
+        #[arg(long)]
+        regex: bool,
+        /// Match case exactly.
+        #[arg(long)]
+        case_sensitive: bool,
+        /// Only files matching this glob; repeat for several.
+        #[arg(long = "include")]
+        include: Vec<String>,
+        /// Not files matching this glob; repeat for several.
+        #[arg(long = "exclude")]
+        exclude: Vec<String>,
+        /// Stop after this many results.
+        #[arg(long)]
+        max: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -370,6 +487,26 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
         }
         Command::Watch { paths, count } => files::watch(&context, &paths, count).await,
         Command::Edit { path } => files::edit(&context, &path).await,
+        Command::Git(Git::Repos) => repos::repos(&context).await,
+        Command::Git(Git::Discover { root_id }) => repos::discover(&context, &root_id).await,
+        Command::Git(Git::Refresh { repository_id }) => repos::refresh(&context, repository_id.as_deref()).await,
+        Command::Git(Git::Status { repository_id, filter }) => {
+            repos::status(&context, &repository_id, filter.as_deref()).await
+        }
+        Command::Git(Git::Diff { repository_id, path, target, range, context: lines }) => {
+            repos::diff(&context, &repository_id, &path, &target, range.as_deref(), lines).await
+        }
+        Command::Git(Git::Log { repository_id, range, path, limit }) => {
+            repos::log(&context, &repository_id, range.as_deref(), path.as_deref(), limit).await
+        }
+        Command::Git(Git::Worktrees { repository_id }) => repos::worktrees(&context, &repository_id).await,
+        Command::Search(Search::Names { query, within, limit }) => {
+            repos::names(&context, &query, &within.scope(), limit).await
+        }
+        Command::Search(Search::Text { query, within, regex, case_sensitive, include, exclude, max }) => {
+            let search = Text { query: &query, regex, case_sensitive, include: &include, exclude: &exclude, max };
+            repos::text(&context, &search, &within.scope()).await
+        }
         Command::Ls => terminal::ls(&context).await,
         Command::New { project, profile, cwd, label, argv } => {
             let new = New {

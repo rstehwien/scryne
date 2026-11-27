@@ -72,6 +72,7 @@ impl Settings {
             Some(Value::Object(overrides)) => Limits::with_overrides(overrides)?,
             Some(_) => return Err("limits must be an object".into()),
         };
+        crate::git::Discovery::parse(raw.get("discovery"), &limits)?;
         let profiles = match raw.get("profiles") {
             None => vec![(Id::new("shell").expect("an Id"), profile(&json!({"name": "Shell", "kind": "shell"}))?)],
             Some(Value::Object(entries)) => entries

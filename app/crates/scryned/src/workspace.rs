@@ -318,6 +318,17 @@ impl Workspace {
         })
     }
 
+    /// Commits rows a service owns, such as repositories and the roots
+    /// they belong to, as one event; durable rows persist first.
+    pub fn commit_rows(
+        &self,
+        hub: &Hub,
+        now_ms: u64,
+        decide: impl FnOnce(&Rows) -> Result<Vec<RowChange>, RpcError>,
+    ) -> Result<(), RpcError> {
+        self.change(hub, now_ms, |rows, _| Ok((decide(rows)?, Value::Null))).map(|_| ())
+    }
+
     fn native_path(&self, params: &RootAdd) -> Result<PathBuf, RpcError> {
         match (&params.native_path, &params.location) {
             (Some(path), None) => {
@@ -384,7 +395,14 @@ impl Workspace {
                     .with_details(json!({"projectIds": users})));
             }
             paths.remove(&params.root_id);
-            Ok((vec![remove("root", &params.root_id)], json!({"removed": true})))
+            // Its repositories go with it.
+            let mut changes: Vec<RowChange> = rows
+                .values()
+                .filter(|row| row.kind == "repository" && row.value.get("rootId") == Some(&json!(params.root_id)))
+                .map(|row| remove("repository", &row.id))
+                .collect();
+            changes.push(remove("root", &params.root_id));
+            Ok((changes, json!({"removed": true})))
         })
     }
 

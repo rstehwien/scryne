@@ -18,7 +18,14 @@ path = "src/main.rs"
 alacritty_terminal = "=0.26.0"
 futures-util.workspace = true
 getrandom.workspace = true
+# The name index and text search walk roots as Git does: .gitignore and
+# .ignore rules, no symlinks followed; its globset matches the include and
+# exclude globs.
+ignore = "0.4"
+globset = "0.4"
 rcgen.workspace = true
+# Text search patterns, the same syntax and pin as watch rules.
+regex = "=1.13.1"
 rustls.workspace = true
 rustls-pki-types.workspace = true
 scryne-protocol = { path = "../scryne-protocol" }
