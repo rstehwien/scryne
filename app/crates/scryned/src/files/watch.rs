@@ -1,0 +1,284 @@
+//! File watches. Each subscription polls its locations: a file's identity
+//! and stamp, a directory's children. Watches are hints: a permission
+//! failure is `unknown`, never `deleted`, and a directory too large to
+//! follow, or a client too slow to take events, ends the subscription
+//! with `event.resyncRequired`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use scryne_protocol::events::{FileChange, FileChangeKind, FileEvent, ResyncRequired};
+use scryne_protocol::types::{Id, Location, U64};
+
+use crate::names;
+use crate::server::Shared;
+use crate::state::{Outlet, event};
+
+/// How often watched locations are looked at.
+pub const POLL: Duration = Duration::from_millis(250);
+/// A watched directory with more children than this overflows.
+pub const CHILDREN: usize = 10_000;
+
+/// What a location looked like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Seen {
+    File { id: String, length: u64, modified: Option<std::time::SystemTime>, changed: String },
+    Directory { id: String, children: BTreeMap<OsString, String> },
+    Absent,
+    Unreadable,
+    Overflow,
+}
+
+fn child_id(entry: &std::fs::DirEntry) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirEntryExt;
+        format!("{:x}", entry.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let meta = entry.metadata().ok();
+        let created = meta.as_ref().and_then(|meta| meta.created().ok());
+        format!("{created:?}:{:?}", meta.map(|meta| meta.is_dir()))
+    }
+}
+
+fn look(shared: &Shared, location: &Location) -> Seen {
+    let Ok(place) = shared.files.place(shared, location) else { return Seen::Unreadable };
+    let entry = place.entry;
+    match std::fs::symlink_metadata(&entry) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Seen::Absent,
+        Err(_) => return Seen::Unreadable,
+        Ok(_) => {}
+    }
+    let Ok(id) = crate::platform::entry_id(&entry) else { return Seen::Unreadable };
+    let meta = match std::fs::metadata(&entry) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Seen::Absent,
+        Err(_) => return Seen::Unreadable,
+    };
+    if meta.is_dir() {
+        let Ok(entries) = std::fs::read_dir(&entry) else { return Seen::Unreadable };
+        let mut children = BTreeMap::new();
+        for child in entries {
+            let Ok(child) = child else { return Seen::Unreadable };
+            if children.len() == CHILDREN {
+                return Seen::Overflow;
+            }
+            children.insert(child.file_name(), child_id(&child));
+        }
+        return Seen::Directory { id, children };
+    }
+    // Opening the target gives its change time and file identity.
+    let stamp = std::fs::File::open(&entry).and_then(|file| crate::platform::stamp(&file));
+    match stamp {
+        Ok(stamp) => Seen::File {
+            id,
+            length: stamp.length,
+            modified: meta.modified().ok(),
+            changed: format!("{}:{}:{}", stamp.modified, stamp.changed, stamp.native_id),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Seen::Absent,
+        Err(_) => Seen::Unreadable,
+    }
+}
+
+fn change(location: &Location, kind: FileChangeKind, native_id: Option<String>) -> FileChange {
+    FileChange { location: location.clone(), kind, to: None, native_id }
+}
+
+fn child(location: &Location, name: &OsString) -> Location {
+    let mut child = location.clone();
+    child.segments.push(names::name(name));
+    child
+}
+
+/// The changes from `before` to `now` at `location`.
+fn diff(location: &Location, before: &Seen, now: &Seen) -> Vec<FileChange> {
+    use FileChangeKind as K;
+    match (before, now) {
+        _ if before == now => Vec::new(),
+        (Seen::File { id: a, .. }, Seen::File { id: b, .. }) if a == b => {
+            vec![change(location, K::Changed, Some(b.clone()))]
+        }
+        (Seen::Directory { id: a, children: old }, Seen::Directory { id: b, children: new }) if a == b => {
+            let mut changes = Vec::new();
+            let removed: Vec<(&OsString, &String)> = old.iter().filter(|(name, _)| !new.contains_key(*name)).collect();
+            let added: Vec<(&OsString, &String)> = new.iter().filter(|(name, _)| !old.contains_key(*name)).collect();
+            let mut renamed_to = Vec::new();
+            for (name, id) in &removed {
+                match added.iter().find(|(_, other)| other == id) {
+                    Some((to, _)) => {
+                        renamed_to.push(*to);
+                        let mut renamed = change(&child(location, name), K::ChildRenamed, Some((*id).clone()));
+                        renamed.to = Some(child(location, to));
+                        changes.push(renamed);
+                    }
+                    None => changes.push(change(&child(location, name), K::ChildRemoved, Some((*id).clone()))),
+                }
+            }
+            for (name, id) in added {
+                if !renamed_to.contains(&name) {
+                    changes.push(change(&child(location, name), K::ChildAdded, Some(id.clone())));
+                }
+            }
+            changes
+        }
+        (_, Seen::File { id, .. } | Seen::Directory { id, .. }) => {
+            vec![change(location, K::Replaced, Some(id.clone()))]
+        }
+        (_, Seen::Absent) => vec![change(location, K::Deleted, None)],
+        (_, Seen::Unreadable) => vec![change(location, K::Unknown, None)],
+        (_, Seen::Overflow) => Vec::new(),
+    }
+}
+
+struct Watch {
+    connection: Id,
+    task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Default)]
+pub struct Watches {
+    table: Mutex<HashMap<Id, Watch>>,
+}
+
+impl Watches {
+    pub fn close(&self, connection: &Id, id: &Id) -> bool {
+        let mut table = self.table.lock().expect("watches lock");
+        if table.get(id).is_some_and(|watch| &watch.connection == connection) {
+            table.remove(id).expect("found").task.abort();
+            return true;
+        }
+        false
+    }
+
+    pub fn disconnect(&self, connection: &Id) {
+        self.table.lock().expect("watches lock").retain(|_, watch| {
+            let mine = &watch.connection == connection;
+            if mine {
+                watch.task.abort();
+            }
+            !mine
+        });
+    }
+}
+
+/// `file.watch`: looks at every location now, then polls them.
+pub async fn watch(
+    shared: &Arc<Shared>,
+    connection: &Id,
+    outlet: Outlet,
+    locations: Vec<Location>,
+) -> Result<Id, scryne_protocol::rpc::RpcError> {
+    for location in &locations {
+        shared.files.place(shared, location)?;
+    }
+    let subscription = shared.state.hold(connection)?;
+    let first = {
+        let (shared, locations) = (Arc::clone(shared), locations.clone());
+        tokio::task::spawn_blocking(move || {
+            locations.iter().map(|location| look(&shared, location)).collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default()
+    };
+    let task = {
+        let (shared, subscription, connection) = (Arc::clone(shared), subscription.clone(), connection.clone());
+        tokio::spawn(async move { poll(shared, subscription, connection, outlet, locations, first).await })
+    };
+    let watch = Watch { connection: connection.clone(), task };
+    shared.files.watches.table.lock().expect("watches lock").insert(subscription.clone(), watch);
+    Ok(subscription)
+}
+
+async fn poll(
+    shared: Arc<Shared>,
+    subscription: Id,
+    connection: Id,
+    outlet: Outlet,
+    locations: Vec<Location>,
+    mut seen: Vec<Seen>,
+) {
+    let mut sequence = 0u64;
+    let stop = |reason: &str| {
+        let resync = ResyncRequired { subscription_id: subscription.clone(), reason: reason.into() };
+        outlet.force(event("event.resyncRequired", &resync));
+        shared.state.release_held(&connection, &subscription);
+        shared.files.watches.table.lock().expect("watches lock").remove(&subscription);
+    };
+    loop {
+        tokio::time::sleep(POLL).await;
+        let now = {
+            let (shared, locations) = (Arc::clone(&shared), locations.clone());
+            match tokio::task::spawn_blocking(move || {
+                locations.iter().map(|location| look(&shared, location)).collect::<Vec<_>>()
+            })
+            .await
+            {
+                Ok(now) => now,
+                Err(_) => return,
+            }
+        };
+        if now.contains(&Seen::Overflow) {
+            return stop("overflow");
+        }
+        let changes: Vec<FileChange> = locations
+            .iter()
+            .zip(seen.iter().zip(&now))
+            .flat_map(|(location, (before, now))| diff(location, before, now))
+            .collect();
+        seen = now;
+        if changes.is_empty() {
+            continue;
+        }
+        sequence += 1;
+        let file = FileEvent { subscription_id: subscription.clone(), sequence: U64(sequence), changes };
+        if !outlet.offer(event("event.file", &file)) {
+            return stop("overflow");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use scryne_protocol::types::Name;
+
+    use super::*;
+
+    fn location() -> Location {
+        Location {
+            workspace_id: Id::new("w").unwrap(),
+            root_id: Id::new("r").unwrap(),
+            segments: vec![Name::utf8("d")],
+        }
+    }
+
+    fn file(id: &str, length: u64) -> Seen {
+        Seen::File { id: id.into(), length, modified: None, changed: length.to_string() }
+    }
+
+    fn kinds(changes: &[FileChange]) -> Vec<FileChangeKind> {
+        changes.iter().map(|change| change.kind).collect()
+    }
+
+    #[test]
+    fn changes_between_looks() {
+        use FileChangeKind as K;
+        let at = location();
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &file("1", 2))), [K::Changed]);
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &file("2", 1))), [K::Replaced], "equal bytes, a new file");
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &Seen::Absent)), [K::Deleted]);
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &Seen::Unreadable)), [K::Unknown], "never deleted");
+        let dir = |children: &[(&str, &str)]| Seen::Directory {
+            id: "d".into(),
+            children: children.iter().map(|(name, id)| (OsString::from(name), (*id).to_string())).collect(),
+        };
+        let changes = diff(&at, &dir(&[("a", "1"), ("b", "2")]), &dir(&[("c", "1"), ("d", "3")]));
+        assert_eq!(kinds(&changes), [K::ChildRenamed, K::ChildRemoved, K::ChildAdded]);
+        assert_eq!(changes[0].to.as_ref().unwrap().segments.last().unwrap(), &Name::utf8("c"));
+    }
+}

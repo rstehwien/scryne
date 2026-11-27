@@ -8,9 +8,9 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS, FileBasicInfo,
-    FileCaseSensitiveInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, MOVEFILE_WRITE_THROUGH,
-    MoveFileExW,
+    BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FileBasicInfo, FileCaseSensitiveInfo, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 use windows_sys::Win32::System::SystemServices::FILE_CS_FLAG_CASE_SENSITIVE_DIR;
 
@@ -60,6 +60,35 @@ pub fn publish_create(staged: &Path, target: &Path) -> io::Result<()> {
     check(unsafe {
         MoveFileExW(wide(staged.as_os_str()).as_ptr(), wide(target.as_os_str()).as_ptr(), MOVEFILE_WRITE_THROUGH)
     })
+}
+
+pub fn handle_path(file: &File) -> io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut buffer = vec![0u16; 32_768];
+    let size = u32::try_from(buffer.len()).expect("the buffer is small");
+    // SAFETY: the handle is open and the buffer holds `size` code units.
+    let written = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), size, 0) };
+    let written = usize::try_from(written).expect("a u32 fits usize");
+    if written == 0 || written >= buffer.len() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(std::ffi::OsString::from_wide(&buffer[..written]).into())
+}
+
+/// The identity of the entry itself: a reparse point is opened, not
+/// followed.
+pub fn entry_id(path: &Path) -> io::Result<String> {
+    let handle = OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    Ok(stamp(&handle)?.native_id)
+}
+
+/// Keeps the read-only attribute; the replacement inherits the directory's
+/// access control.
+pub fn preserve(file: &File, like: &std::fs::Metadata) -> io::Result<()> {
+    file.set_permissions(like.permissions())
 }
 
 /// NTFS directories are case-insensitive unless marked otherwise; a volume

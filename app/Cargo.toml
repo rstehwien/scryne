@@ -52,3 +52,8 @@ serde = { version = "1", features = ["derive"] }
 # JSON throughout. Objects keep their source order, which settings depend on
 # (launch profiles are listed in the file's order).
 serde_json = { version = "1", features = ["preserve_order"] }
+
+# SHA-256 at full speed in test and debug builds: file observations hash
+# whole files, and the size-limit tests hash 1 GiB.
+[profile.dev.package.sha2]
+opt-level = 3

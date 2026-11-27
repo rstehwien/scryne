@@ -5,6 +5,7 @@ pub mod attention;
 pub mod credentials;
 pub mod daemon;
 pub mod environment;
+pub mod files;
 pub mod journal;
 pub mod launch;
 pub mod log;

@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–09 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included. Phase 10 is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–10 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phase 10 is verified locally, Windows by cross-build only. Phase 11 is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -699,13 +699,13 @@ Goal: attention lives in the daemon and every client sees it.
 Goal: files are read, watched and saved with conditional revisions.
 
 ### Tasks
-- [ ] `file.locate/stat/list`, ranged conditional reads, watches.
-- [ ] Uploads and `file.save` in replace and create mode with link and alias
+- [x] `file.locate/stat/list`, ranged conditional reads, watches.
+- [x] Uploads and `file.save` in replace and create mode with link and alias
   handling, retained recovery and admission limits.
-- [ ] `scope.open/resolve/close` and scoped reads.
-- [ ] Client core: the `light` whole-file save with its pending-save record
+- [x] `scope.open/resolve/close` and scoped reads.
+- [x] Client core: the `light` whole-file save with its pending-save record
   and side-by-side conflict.
-- [ ] `scry stat`, `ls-files`, `cat`, `get`, `put --rev`, `put --create`,
+- [x] `scry stat`, `ls-files`, `cat`, `get`, `put --rev`, `put --create`,
   `watch` and `edit` (`$VISUAL`/`$EDITOR`, keeps the copy on conflict).
 
 ### Acceptance criteria
@@ -715,6 +715,56 @@ Goal: files are read, watched and saved with conditional revisions.
 
 ### Out of scope
 - `file.mkdir/rename/delete` and `file.snapshot-v1`.
+
+### Evidence
+- Daemon: `files/` behind the `Disk` adapter (`platform/mod.rs`; tests
+  override single boundaries). `observe.rs` makes at most two attempts and
+  hashes exact bytes. Revisions are minted per incarnation, keyed on the
+  target's parent identity and its name folded by the volume's case rule, and
+  bounded at 4096. A minted revision's ranges check length, times, `nativeId`
+  and entry without rehashing. `save.rs` runs check, stage, recheck,
+  publish and verify under the writer lock. `recovery.rs` keeps the preimage
+  and submitted bytes until ack or record expiry, reserved before admission.
+  `uploads.rs` verifies the declaration and expires uploads at 30 s and 60 s.
+  `watch.rs` polls every 250 ms. `scopes.rs` checks reads on the opened
+  handle (`handle_path`). Save dedup excludes `uploadId`
+  (`Operations::retained`).
+- Client core: `files.rs` has `LightSave` (its pending record holds the
+  submitted bytes; a storage refusal gives `NOT_DURABLE`), `side_by_side`,
+  `Choice` and `Download`, which checks the whole digest.
+- `scry`: `locate`, `stat`, `ls-files`, `cat`, `get`, `put --rev|--create`,
+  `watch` and `edit`. A pending save found on connect is reported, and its
+  bytes are kept under `saves/`.
+- Acceptance (`scryned/tests/files.rs`, `scry/tests/cli.rs`):
+  - A23: BOM, CRLF, equal bytes in another file, raw names.
+  - A25: `read-ranges-one-hash`, unstable, watch hints, overflow.
+  - A24, A28, A34 and A35: two roots, case alias, both links,
+    `create-over-dangling-link`, `save-link-retargeted`, restore racing a
+    recreation.
+  - A26 and A30: injected failures at stage and publish, cancellation, and
+    the recovery limit.
+  - A29: outcomes and recovery across a restart.
+  - A09: upload mismatch.
+  - A11: dedup on a new connection, mismatch.
+  - A37: escapes, dot segments, links on the handle, retargeting, project
+    scope, bounds.
+  - Light-save fixtures: client core.
+- Measured: a 1 GiB file (`fileObservationBytes`), read as 256 ranges of
+  4 MiB on one revision, hashed 1,073,741,824 bytes, once, in about 0.5 s.
+  The `sha2` dev profile is at `opt-level = 3`.
+- Open:
+  - Save fixtures reply `accepted` and send `event.operation`. The daemon
+    replies with the final operation, as earlier phases do.
+  - Locations of one file share its revision.
+  - Root-absolute references resolve from the source's root.
+  - Link tests are Unix-only.
+  - On Windows, preservation keeps only the readonly attribute.
+  - `operation.recovery` buffers a whole part.
+  - Case folding is simulated on Linux. Real APFS and NTFS are tested in
+    Phase 14.
+- Tests: 38+3 protocol, 91 status, 23 client core, 58 scryned unit, 8
+  attention, 11 connection, 2 daemon, 3 fidelity, 19 files, 3 screen, 5
+  shared state, 19 terminals, 12+9 scry. All eight `AGENTS.md` checks pass.
 
 ## Phase 11 - Git and search
 

@@ -19,6 +19,7 @@ use tokio::time::Instant;
 
 use super::{Shared, new_id, random32};
 use crate::attention::Action;
+use crate::files::calls as files;
 use crate::ops::{Begun, Failure};
 use crate::state::Outlet;
 use crate::terminals::{Conn, calls};
@@ -155,6 +156,17 @@ async fn answer(
             Call::TerminalScrollback(params) => calls::scrollback(shared, context, params).await,
             Call::TerminalDetach(params) => calls::detach(shared, context, params).await,
             Call::TerminalFocus(params) => calls::focus(shared, context, params).await,
+            Call::FileStat(params) => files::stat(shared, params).await,
+            Call::FileLocate(params) => files::locate(shared, params).await,
+            Call::FileRead(params) => files::read(shared, context, params).await,
+            Call::FileList(params) => {
+                let entries = files::list(shared, &params).await?;
+                page_of(shared, &entries, &PageParams { cursor: params.cursor, limit: params.limit })
+            }
+            Call::FileWatch(params) => files::watch(shared, context, params).await,
+            Call::ScopeOpen(params) => files::scope_open(shared, context, params).await,
+            Call::ScopeResolve(params) => files::scope_resolve(shared, context, params).await,
+            Call::OperationRecovery(params) => files::recovery(shared, context, params).await,
             call => query(shared, context, call, &request.id),
         }
     };
@@ -204,9 +216,15 @@ fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> R
             Ok(to_value(&CancelResult { requested, operation }))
         }
         Call::OperationAck(reference) => {
-            Ok(to_value(&Acknowledged { acknowledged: shared.ops.ack(&reference.operation_id)? }))
+            let acknowledged = shared.ops.ack(&reference.operation_id)?;
+            if acknowledged {
+                shared.files.recovery.release(&reference.operation_id);
+            }
+            Ok(to_value(&Acknowledged { acknowledged }))
         }
-        Call::OperationRecovery(_) => Err(RpcError::app(ErrorKind::NotFound, "No retained recovery data")),
+        Call::FileUnwatch(reference) => Ok(files::unwatch(shared, context, &reference)),
+        Call::ScopeClose(reference) => Ok(files::scope_close(shared, context, &reference)),
+        Call::UploadOpen(params) => files::upload_open(shared, context, &params),
         other => Err(unsupported(other.method())),
     }
 }
@@ -228,7 +246,7 @@ fn inspect(shared: &Shared) -> Inspect {
 
 /// One page of `rows`. The cursor names the next offset and the list it
 /// pages, so a list that changed refuses rather than skipping.
-fn page_of<T: Serialize + Clone>(shared: &Shared, rows: &[T], page: &PageParams) -> Result<Value, RpcError> {
+pub(crate) fn page_of<T: Serialize + Clone>(shared: &Shared, rows: &[T], page: &PageParams) -> Result<Value, RpcError> {
     let snapshot = Digest::of(serde_json::to_string(&rows).expect("rows serialize").as_bytes()).hex();
     let snapshot_id = Id::new(format!("c{}", &snapshot[..16])).expect("hex is an Id");
     let start = match &page.cursor {
@@ -289,6 +307,9 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
     // A rule that does not compile refuses the request itself.
     if let Call::TerminalCreate(params) = &call {
         crate::attention::compile(params.watch.as_deref().unwrap_or_default()).map_err(RpcError::invalid_params)?;
+    }
+    if let Call::FileSave(params) = call {
+        return Ok(accepted(files::save(shared, context, params, received).await?));
     }
     let begun =
         shared.ops.begin(&mutation.operation_id, call.method(), &call.params(), received, mutation.deadline_ms)?;

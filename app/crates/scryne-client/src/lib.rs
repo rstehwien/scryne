@@ -5,6 +5,7 @@
 
 pub mod backoff;
 pub mod connection;
+pub mod files;
 pub mod input;
 pub mod pending;
 pub mod pool;

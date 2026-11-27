@@ -27,8 +27,9 @@ use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::credentials::Store;
+use crate::files::Files;
 use crate::ops::Operations;
-use crate::platform::{NativeTerminals, Terminals as Spawner};
+use crate::platform::{Disk, NativeDisk, NativeTerminals, Terminals as Spawner};
 use crate::state::Hub;
 use crate::terminals::Terminals;
 use crate::workspace::Workspace;
@@ -36,6 +37,12 @@ use bucket::Bucket;
 
 /// How long TLS and the upgrade may take.
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// The platform adapters a daemon runs with.
+pub struct Adapters {
+    pub spawner: Arc<dyn Spawner>,
+    pub disk: Arc<dyn Disk>,
+}
 
 /// What a connection task is told from outside.
 #[derive(Debug)]
@@ -63,6 +70,7 @@ pub struct Shared {
     pub state: Hub,
     pub workspace: Workspace,
     pub terminals: Terminals,
+    pub files: Files,
     /// Streams open across every connection, for `streamsGlobal`.
     pub streams: Arc<AtomicUsize>,
     pub draining: AtomicBool,
@@ -143,7 +151,24 @@ impl Shared {
         workspace: Workspace,
         spawner: Arc<dyn Spawner>,
     ) -> Arc<Self> {
+        let adapters = Adapters { spawner, disk: Arc::new(NativeDisk) };
+        Self::with_adapters(workspace_id, limits, allowed_origins, credentials, ops, workspace, adapters)
+    }
+
+    /// As [`Self::with_spawner`], with files through `adapters.disk`: tests
+    /// inject failures and races at its boundaries.
+    pub fn with_adapters(
+        workspace_id: Id,
+        limits: Limits,
+        allowed_origins: Vec<String>,
+        credentials: Store,
+        ops: Operations,
+        workspace: Workspace,
+        adapters: Adapters,
+    ) -> Arc<Self> {
+        let Adapters { spawner, disk } = adapters;
         let incarnation = new_id();
+        let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows());
         let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
         let shared = Arc::new(Self {
@@ -152,6 +177,7 @@ impl Shared {
             state,
             workspace,
             terminals,
+            files,
             streams: Arc::new(AtomicUsize::new(0)),
             limits,
             allowed_origins,

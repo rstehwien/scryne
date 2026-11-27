@@ -48,7 +48,13 @@ impl World {
     }
 
     fn scry(&self, args: &[&str], stdin: &str) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_scry"))
+        self.scry_with(args, stdin, &[])
+    }
+
+    /// `scry` with this world's directories, and `env` on top.
+    fn command(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scry"));
+        command
             .args(args)
             .env("HOME", &self.root)
             .env("SCRYNED_STATE_DIR", &self.paths.state)
@@ -58,11 +64,17 @@ impl World {
             .env("SCRYNE_CREDENTIAL_STORE", "file")
             .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
             .env_remove("SCRYNE_SESSION_ID")
+            .env_remove("VISUAL")
+            .env_remove("EDITOR")
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn scry_with(&self, args: &[&str], stdin: &str, env: &[(&str, &std::ffi::OsStr)]) -> Output {
+        let mut child = self.command(args, env).spawn().unwrap();
         std::io::Write::write_all(child.stdin.as_mut().unwrap(), stdin.as_bytes()).unwrap();
         child.wait_with_output().unwrap()
     }
@@ -668,4 +680,148 @@ fn attaching_on_a_terminal_resizes_the_session_to_the_window() {
     assert_eq!(attached.process.wait().unwrap().code, Some(0));
     let listed = fields(&world.scry(&["ls"], ""));
     assert_eq!(listed[2], "running", "{listed:?}");
+}
+
+/// A scripted editor: it runs `body` with the copy as its one argument
+/// (`$1` on Unix, `%1` on Windows), never anything interactive.
+fn editor(world: &World, name: &str, unix: &str, windows: &str) -> PathBuf {
+    if cfg!(windows) {
+        let path = world.root.join(format!("{name}.cmd"));
+        std::fs::write(&path, format!("@echo off\r\n{windows}\r\n")).unwrap();
+        path
+    } else {
+        let path = world.root.join(format!("{name}.sh"));
+        std::fs::write(&path, format!("#!/bin/sh\n{unix}\n")).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+#[test]
+fn files_stat_list_read_put_watch_and_edit() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize({
+        let dir = world.root.join("work");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        dir
+    })
+    .unwrap();
+    let shown = PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    assert_eq!(code(&world.scry(&["root", "add", shown.to_str().unwrap()], "")), 0);
+    let notes = shown.join("notes.md");
+    let path = notes.to_str().unwrap();
+    std::fs::write(&notes, "one\r\ntwo\r\n").unwrap();
+
+    let stat = world.scry(&["stat", path, "--sha256", &digest(b"one\r\ntwo\r\n")], "");
+    assert_eq!(code(&stat), 0, "{}", err(&stat));
+    let stat = out(&stat);
+    let lines: Vec<&str> = stat.lines().collect();
+    let version: Vec<&str> = lines[0].split('\t').collect();
+    assert_eq!(&version[1..], ["10", &digest(b"one\r\ntwo\r\n"), "text", "text/markdown", "utf8", "crlf"]);
+    assert_eq!(lines[1], "matches");
+    let revision = version[0].to_string();
+
+    let listed = world.scry(&["ls-files", shown.to_str().unwrap()], "");
+    assert_eq!(out(&listed), "file\tnotes.md\ndirectory\tsub\n", "{}", err(&listed));
+    let cat = world.scry(&["cat", path], "");
+    assert_eq!((code(&cat), out(&cat)), (0, "one\r\ntwo\r\n".to_string()), "{}", err(&cat));
+    let copy = world.root.join("copy.md");
+    let got = world.scry(&["get", path, copy.to_str().unwrap()], "");
+    assert_eq!(out(&got).trim(), revision);
+    assert_eq!(std::fs::read(&copy).unwrap(), b"one\r\ntwo\r\n");
+    let stale = world.scry(&["cat", path, "--rev", "rOther"], "");
+    assert_eq!(code(&stale), 1);
+
+    // put: conditional on the observed revision, or create-if-absent.
+    let saved = world.scry(&["put", path, "--rev", &revision], "three\n");
+    assert_eq!(code(&saved), 0, "{}", err(&saved));
+    let saved = fields(&saved);
+    assert_eq!(saved[1], "written");
+    assert_eq!(std::fs::read(&notes).unwrap(), b"three\n");
+    let conflict = world.scry(&["put", path, "--rev", &revision], "four\n");
+    assert_eq!(code(&conflict), 1);
+    assert!(err(&conflict).contains(&format!("it is now at {}", saved[0])), "{}", err(&conflict));
+    assert_eq!(std::fs::read(&notes).unwrap(), b"three\n");
+    let created = world.scry(&["put", shown.join("sub").join("new.md").to_str().unwrap(), "--create"], "new\n");
+    assert_eq!((code(&created), fields(&created)[1].as_str()), (0, "created"), "{}", err(&created));
+    let exists = world.scry(&["put", path, "--create"], "x");
+    assert_eq!(code(&exists), 1, "{}", err(&exists));
+    let usage = world.scry(&["put", path], "x");
+    assert_eq!(code(&usage), 2, "--rev or --create");
+    assert_eq!(pending(&world), Vec::<Value>::new(), "settled saves leave no record");
+
+    // watch: the subscription, then a change.
+    let mut watch = world.command(&["watch", path, "--count", "1"], &[]).spawn().unwrap();
+    let mut stdout = std::io::BufReader::new(watch.stdout.take().unwrap());
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut stdout, &mut first).unwrap();
+    assert!(first.starts_with("watching\t"), "{first}");
+    std::fs::write(&notes, "changed by an agent\n").unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut stdout, &mut rest).unwrap();
+    assert!(watch.wait().unwrap().success());
+    assert!(rest.starts_with("changed\t") || rest.starts_with("replaced\t"), "{rest}");
+
+    // edit: the copy is saved at the revision it was read at.
+    let append = editor(&world, "append", r#"printf 'edited\n' >> "$1""#, "echo edited>> %1");
+    let env = [("VISUAL", append.as_os_str())];
+    let edited = world.scry_with(&["edit", path], "", &env);
+    assert_eq!(code(&edited), 0, "{}", err(&edited));
+    let expected = if cfg!(windows) { "changed by an agent\nedited\r\n" } else { "changed by an agent\nedited\n" };
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), expected);
+    assert_eq!(fields(&edited)[1], "written");
+
+    // An agent writes while the editor is open: the save conflicts, both
+    // revisions are printed, and the edited copy is kept.
+    let race = editor(
+        &world,
+        "race",
+        &format!(r#"printf 'mine\n' >> "$1"; printf 'agent\n' > '{}'"#, notes.display()),
+        &format!("echo mine>> %1\r\necho agent> \"{}\"", notes.display()),
+    );
+    let before = world.scry(&["stat", path], "");
+    assert_eq!(code(&before), 0, "{}", err(&before));
+    let before = fields(&before)[0].clone();
+    let raced = world.scry_with(&["edit", path], "", &[("EDITOR", race.as_os_str())]);
+    assert_eq!(code(&raced), 1, "{}", err(&raced));
+    let revisions = fields(&raced);
+    let now = fields(&world.scry(&["stat", path], ""))[0].clone();
+    assert_eq!(revisions, [before, now]);
+    let kept = err(&raced);
+    let kept = kept.lines().last().unwrap();
+    let copy = kept.rsplit_once("kept at ").unwrap().1;
+    assert!(std::fs::read_to_string(copy).unwrap().ends_with(if cfg!(windows) { "mine\r\n" } else { "mine\n" }));
+    assert!(err(&raced).contains("mine"), "the two texts side by side: {}", err(&raced));
+    assert!(std::fs::read_to_string(&notes).unwrap().starts_with("agent"), "never overwritten");
+    let no_editor = world.scry(&["edit", path], "");
+    assert_eq!(code(&no_editor), 2, "{}", err(&no_editor));
+
+    // A pending save left by a client killed before sending it: the next
+    // command looks it up first, reports it, and keeps its bytes for the
+    // user without saving them.
+    let workspace = world.descriptor().workspace_id;
+    let location: Value = serde_json::from_str(r#"{"workspaceId":"w","rootId":"r","segments":[]}"#).unwrap();
+    let save = scryne_client::files::LightSave::new(
+        Id::new("opKilled").unwrap(),
+        serde_json::from_value(location).unwrap(),
+        Some(Id::new("rOld").unwrap()),
+        b"unsent".to_vec(),
+    );
+    let record = serde_json::to_vec(&[save.record(&workspace, ops::system_clock()())]).unwrap();
+    platform::write_private(&world.client.join("pending.json"), &record).unwrap();
+    let next = world.scry(&["stat", path], "");
+    assert_eq!(code(&next), 0, "{}", err(&next));
+    assert!(err(&next).contains("opKilled (file.save) never reached the daemon"), "{}", err(&next));
+    let kept = world.client.join("saves").join("opKilled.submitted");
+    assert_eq!(platform::read_private(&kept).unwrap(), b"unsent");
+    assert_eq!(pending(&world), Vec::<Value>::new());
+    assert!(std::fs::read_to_string(&notes).unwrap().starts_with("agent"), "never saved by itself");
+}
+
+fn digest(bytes: &[u8]) -> String {
+    scryne_protocol::types::Digest::of(bytes).hex()
 }

@@ -37,6 +37,9 @@ pub enum Stop {
 pub enum Failure {
     Stopped(Stop),
     Error(RpcError),
+    /// An effect may have happened without proof of what it was: the
+    /// outcome is unknown, and the disposition says what was done.
+    Unknown(RpcError),
 }
 
 impl From<RpcError> for Failure {
@@ -149,6 +152,19 @@ impl Operations {
         }
     }
 
+    /// The retained record of the same request, a mismatch, or nothing:
+    /// deduplication that must come before checking connection handles.
+    pub fn retained(&self, operation_id: &Id, method: &str, params: &Object) -> Result<Option<Operation>, RpcError> {
+        let mut journal = self.journal();
+        if journal.get(operation_id).is_none() {
+            return Ok(None);
+        }
+        match journal.admit(operation_id, method, args_digest(method, params), self.now_ms())? {
+            Admitted::Existing(operation) => Ok(Some(operation)),
+            Admitted::New(_) => unreachable!("a retained record is never admitted again"),
+        }
+    }
+
     fn control(&self, id: &Id) -> Arc<Control> {
         Arc::clone(self.running.lock().expect("running lock").get(id).expect("a begun operation has controls"))
     }
@@ -224,6 +240,7 @@ impl Operations {
                         (OperationState::Failed, RpcError::app(ErrorKind::Deadline, "The deadline passed"))
                     }
                     Failure::Error(error) => (OperationState::Failed, error),
+                    Failure::Unknown(error) => (OperationState::Unknown, error),
                 };
                 operation.state = state;
                 operation.disposition = control.disposition();

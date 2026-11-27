@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use futures_util::future::{Either, join_all, ready};
 use futures_util::{SinkExt, StreamExt};
+use scryne_protocol::events::{StreamComplete, StreamCredit, StreamFailed};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{Call, Cancelled, Class, Complete, Through, class};
 use scryne_protocol::rpc::{
     Close, CloseCode, ErrorKind, Inbound, Item, Request, RequestIds, Response, RpcError, decode_inbound,
 };
-use scryne_protocol::types::Id;
+use scryne_protocol::types::{Id, U64};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -24,9 +25,10 @@ use tokio_tungstenite::tungstenite::{self, Message};
 
 use super::bucket::Bucket;
 use super::dispatch::{self, Context};
-use super::streams::{Entry, Streams};
+use super::streams::{Entry, Incoming, Streams};
 use super::{Command, Shared, new_id};
-use crate::state::Outlet;
+use crate::files::uploads::Fed;
+use crate::state::{Outlet, event};
 use crate::terminals::{Conn, Msg};
 
 /// Time from upgrade to a successful initialize.
@@ -161,6 +163,7 @@ where
             shared.state.disconnect(&connection.id);
             connection.streams.lock().expect("streams lock").close_all();
             shared.terminals.disconnect(&connection.id);
+            shared.files.disconnect(&connection.id);
         }
     }
     shared.release_connection();
@@ -209,8 +212,13 @@ impl Connection {
             Err(error) => return Some(Close::new(error.close_code(), error.to_string())),
             Ok(frame) => frame,
         };
-        let input = match self.streams.lock().expect("streams lock").input(&frame) {
-            Ok(input) => input,
+        let incoming = self.streams.lock().expect("streams lock").input(&frame);
+        let input = match incoming {
+            Ok(Incoming::Terminal(input)) => input,
+            Ok(Incoming::Upload { upload, last }) => {
+                self.upload(frame.stream, &upload, frame.payload, last);
+                return None;
+            }
             Err(error) => return Some(Close::new(CloseCode::Protocol, error)),
         };
         input.session.send(Msg::Input {
@@ -223,15 +231,51 @@ impl Connection {
         None
     }
 
-    /// Cancels bulk streams that waited for credit too long; their sessions
-    /// reset the attachment.
+    /// Takes in a file upload's bytes: staged, credited as they are taken,
+    /// verified at the final frame.
+    fn upload(&self, stream: u32, upload: &Id, bytes: &[u8], last: bool) {
+        let Auth::Ready(context) = &self.auth else { return };
+        match self.shared.files.uploads.feed(upload, bytes, last) {
+            Fed::More => {
+                let credit = self.streams.lock().expect("streams lock").upload_credit(stream);
+                if let Some(through) = credit {
+                    context.outlet.force(event("event.streamCredit", &StreamCredit { stream, through: U64(through) }));
+                }
+            }
+            Fed::Complete { sha256, length } => {
+                let complete = StreamComplete { stream, sha256, length: U64(length) };
+                context.outlet.force(event("event.streamComplete", &complete));
+            }
+            Fed::Failed(error) => {
+                self.streams.lock().expect("streams lock").close(stream);
+                context.outlet.force(event("event.streamFailed", &StreamFailed { stream, error }));
+            }
+        }
+    }
+
+    /// Fails a stream whose bytes will not complete.
+    fn fail_stream(&self, stream: u32, error: RpcError) {
+        if let Auth::Ready(context) = &self.auth {
+            context.outlet.force(event("event.streamFailed", &StreamFailed { stream, error }));
+        }
+    }
+
+    /// Cancels bulk streams that waited for credit too long, whose sessions
+    /// reset the attachment, and uploads that stopped or went unused.
     fn stalled(&self) {
         let stalled = self.streams.lock().expect("streams lock").stalled(Instant::now());
         for (stream, attachment, session) in stalled {
             self.streams.lock().expect("streams lock").close(stream);
-            if let Ok(handle) = self.shared.terminals.get(&session) {
-                handle.send(Msg::Slow { attachment, reason: "stalled" });
+            match self.shared.terminals.get(&session) {
+                Ok(handle) => {
+                    handle.send(Msg::Slow { attachment, reason: "stalled" });
+                }
+                Err(_) => self.fail_stream(stream, RpcError::app(ErrorKind::Cancelled, "No credit for 30 seconds")),
             }
+        }
+        for stream in self.shared.files.uploads.expire(&self.id, std::time::Instant::now()) {
+            self.streams.lock().expect("streams lock").close(stream);
+            self.fail_stream(stream, RpcError::app(ErrorKind::Cancelled, "No upload progress for 30 seconds"));
         }
     }
 
@@ -253,6 +297,9 @@ impl Connection {
             Call::StreamCancel(cancel) => {
                 let entry = streams.cancel(cancel.stream);
                 drop(streams);
+                if let Some(Entry::Up(_)) = &entry {
+                    self.shared.files.uploads.cancel(&self.id, cancel.stream);
+                }
                 if let Some(Entry::Out(out)) = &entry
                     && let Ok(handle) = self.shared.terminals.get(&out.session)
                 {

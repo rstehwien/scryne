@@ -41,9 +41,19 @@ pub struct In {
     through: u64,
 }
 
+/// A file upload: bytes the client sends within the daemon's credit, up
+/// to the declared length, the last with the final flag.
+pub struct Up {
+    pub upload: Id,
+    received: u64,
+    through: u64,
+    length: u64,
+}
+
 pub enum Entry {
     Out(Out),
     In(In),
+    Up(Up),
 }
 
 /// Why a stream's bytes went away.
@@ -57,6 +67,16 @@ pub enum Overflow {
 pub struct Input {
     pub attachment: Id,
     pub session: Handle,
+}
+
+/// Where an incoming frame goes.
+pub enum Incoming {
+    Terminal(Input),
+    /// Upload bytes; `last` when the final flag was set.
+    Upload {
+        upload: Id,
+        last: bool,
+    },
 }
 
 pub struct Streams {
@@ -148,6 +168,18 @@ impl Streams {
         self.entries.insert(stream, Entry::In(input));
     }
 
+    /// Opens a reserved upload of `length` bytes with initial credit.
+    pub fn open_upload(&mut self, stream: u32, upload: &Id, through: u64, length: u64) {
+        let up = Up { upload: upload.clone(), received: 0, through: through.min(length), length };
+        self.entries.insert(stream, Entry::Up(up));
+    }
+
+    /// Opens a reserved finite file download owned by `owner`: a read
+    /// handle or an operation.
+    pub fn open_file(&mut self, stream: u32, owner: &Id, through: u64, sha256: Digest) {
+        self.open_out(stream, StreamKind::File, (owner, owner), through, Some(sha256));
+    }
+
     /// Releases a reserved number that was never opened.
     pub fn unreserve(&mut self, count: usize) {
         self.global.fetch_sub(count, Ordering::SeqCst);
@@ -170,6 +202,7 @@ impl Streams {
             .filter(|(_, entry)| match entry {
                 Entry::Out(out) => &out.attachment == attachment,
                 Entry::In(input) => &input.attachment == attachment,
+                Entry::Up(_) => false,
             })
             .map(|(stream, _)| *stream)
             .collect();
@@ -246,7 +279,7 @@ impl Streams {
     /// client verified.
     pub fn finish(&mut self, stream: u32, sha256: &Digest) -> Result<(), RpcError> {
         match self.entries.get(&stream) {
-            Some(Entry::Out(out)) if out.done && out.kind == StreamKind::Checkpoint => {
+            Some(Entry::Out(out)) if out.done && matches!(out.kind, StreamKind::Checkpoint | StreamKind::File) => {
                 if out.sha256.as_ref() != Some(sha256) {
                     return Err(RpcError::invalid_params("The digest is not the stream's"));
                 }
@@ -314,9 +347,25 @@ impl Streams {
 
     /// Checks an incoming frame: an open upload, the next offset, within
     /// credit. A failure is a protocol error that closes the connection.
-    pub fn input(&mut self, frame: &Frame) -> Result<Input, String> {
-        let Some(Entry::In(input)) = self.entries.get_mut(&frame.stream) else {
-            return Err(format!("No upload stream {}", frame.stream));
+    pub fn input(&mut self, frame: &Frame) -> Result<Incoming, String> {
+        let input = match self.entries.get_mut(&frame.stream) {
+            Some(Entry::In(input)) => input,
+            Some(Entry::Up(up)) => {
+                if frame.offset != up.received {
+                    return Err(format!("Offset {} where {} was next", frame.offset, up.received));
+                }
+                let end = up.received + u64::try_from(frame.payload.len()).expect("usize fits u64");
+                if end > up.through {
+                    return Err(format!("Frame ends at {end}, beyond credit {}", up.through));
+                }
+                up.received = end;
+                let upload = up.upload.clone();
+                if frame.last {
+                    self.close(frame.stream);
+                }
+                return Ok(Incoming::Upload { upload, last: frame.last });
+            }
+            _ => return Err(format!("No upload stream {}", frame.stream)),
         };
         if frame.last {
             return Err("Input streams have no final frame".into());
@@ -329,7 +378,22 @@ impl Streams {
             return Err(format!("Frame ends at {end}, beyond credit {}", input.through));
         }
         input.received = end;
-        Ok(Input { attachment: input.attachment.clone(), session: input.session.clone() })
+        Ok(Incoming::Terminal(Input { attachment: input.attachment.clone(), session: input.session.clone() }))
+    }
+
+    /// Raises a file upload's credit toward its length; the new credit, or
+    /// `None` when nothing changed or the stream is gone.
+    pub fn upload_credit(&mut self, stream: u32) -> Option<u64> {
+        let window = self.window;
+        let Some(Entry::Up(up)) = self.entries.get_mut(&stream) else { return None };
+        let wanted = (up.received + window).min(up.length);
+        if up.through >= up.length || up.received + window / 2 < up.through {
+            return None;
+        }
+        (wanted > up.through).then(|| {
+            up.through = wanted;
+            wanted
+        })
     }
 
     /// Raises an upload's credit; false when the stream is gone.

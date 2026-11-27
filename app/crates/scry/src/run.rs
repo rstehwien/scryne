@@ -92,7 +92,7 @@ impl Context {
     }
 }
 
-fn wall_ms() -> u64 {
+pub(crate) fn wall_ms() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
@@ -154,7 +154,9 @@ fn config(profiles: &mut Profiles, workspace_id: Id, secret: String) -> Config {
 pub struct Connected {
     pub session: Session,
     pub workspace_id: Id,
-    pending: PendingFile,
+    pub(crate) pending: PendingFile,
+    /// Where an unresolved save's submitted bytes are kept for the user.
+    saves: PathBuf,
 }
 
 /// A session on the context's profile, starting a local daemon if needed.
@@ -185,8 +187,12 @@ async fn connect(context: &Context, start: bool) -> Result<Connected> {
         profiles.save(&context.client.config).map_err(failed)?;
     }
     let session = Session::open(&descriptor.url, descriptor.spki_sha256, config).await.map_err(failed)?;
-    let mut connected =
-        Connected { session, workspace_id: profile.workspace_id, pending: PendingFile::new(&context.client.state) };
+    let mut connected = Connected {
+        session,
+        workspace_id: profile.workspace_id,
+        pending: PendingFile::new(&context.client.state),
+        saves: context.client.state.join("saves"),
+    };
     settle(&mut connected).await;
     Ok(connected)
 }
@@ -212,7 +218,21 @@ async fn settle(connected: &mut Connected) {
             Verdict::Unknown => format!("earlier operation {id} ({}): outcome unknown", record.method),
         };
         eprintln!("scry: {note}");
+        keep_submitted(connected, &record);
         let _ = connected.pending.remove(&connected.workspace_id, &record.operation_id);
+    }
+}
+
+/// An earlier save whose bytes may not be on disk: they are kept in a
+/// file for the user, never saved again by themselves.
+fn keep_submitted(connected: &Connected, record: &Pending) {
+    let Some(bytes) = scryne_client::files::submitted(record) else { return };
+    let path = connected.saves.join(format!("{}.submitted", record.operation_id.as_str()));
+    let kept =
+        scryned::platform::private_dir(&connected.saves).and_then(|()| scryned::platform::write_private(&path, &bytes));
+    match kept {
+        Ok(()) => eprintln!("scry: its submitted bytes are kept at {}", path.display()),
+        Err(error) => eprintln!("scry: its submitted bytes could not be kept: {error}"),
     }
 }
 

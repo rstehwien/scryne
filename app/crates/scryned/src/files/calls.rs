@@ -1,0 +1,362 @@
+//! The file and scope methods: observations, reads, listings and scopes as
+//! queries on blocking threads; uploads; and `file.save`, whose admission
+//! deduplicates before it looks at the upload handle and reserves recovery
+//! capacity before any record or effect.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use scryne_protocol::methods::{
+    Call, Closed, EntryKind, FileEntry, FileList, FileLocate, FileRead, FileSave, FileStat, FileWatch, Located,
+    OperationRecovery, ReadResult, RootAdd, SaveMode, ScopeOpen, ScopeRef, ScopeResolve, Stat, StreamResult,
+    SubscriptionRef, UploadOpen, UploadOpened, Watching,
+};
+use scryne_protocol::rpc::{ErrorKind, RpcError};
+use scryne_protocol::types::{Digest, Direction, Id, Location, Operation, StreamDescriptor, StreamKind, U64};
+use serde::Serialize;
+use serde_json::Value;
+use tokio::time::Instant;
+
+use super::observe::{Range, version};
+use super::{Files, fs_error, limit};
+use crate::names;
+use crate::ops::{Begun, Failure};
+use crate::server::dispatch::Context;
+use crate::server::{Command, Shared, new_id};
+
+fn to_value<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("results serialize")
+}
+
+/// Runs file work on a blocking thread.
+async fn blocking<T: Send + 'static>(
+    shared: &Arc<Shared>,
+    work: impl FnOnce(&Shared) -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    let shared = Arc::clone(shared);
+    tokio::task::spawn_blocking(move || work(&shared))
+        .await
+        .map_err(|_| RpcError::app(ErrorKind::Io, "The file work stopped"))?
+}
+
+/// `file.stat`: a complete fresh observation.
+pub async fn stat(shared: &Arc<Shared>, params: FileStat) -> Result<Value, RpcError> {
+    blocking(shared, move |shared| {
+        let files = &shared.files;
+        let place = files.place(shared, &params.file)?;
+        let observed = files.observe(&place, None, None, None)?;
+        let revision = files.mint(&observed);
+        let hash_matches = params.known_sha256.map(|known| known == observed.digest);
+        let version =
+            version(&place.location, &revision, &observed.stamp, &observed.entry, observed.digest, &observed.sniff);
+        Ok(to_value(&Stat { version, hash_matches }))
+    })
+    .await
+}
+
+/// `file.locate`: a location, or a native path under the closest root;
+/// a path no root contains registers its directory as a root.
+pub async fn locate(shared: &Arc<Shared>, params: FileLocate) -> Result<Value, RpcError> {
+    blocking(shared, move |shared| {
+        let files = &shared.files;
+        let mut root_added = false;
+        let location = match (params.location, params.native_path) {
+            (Some(location), None) => location,
+            (None, Some(path)) => {
+                let path = PathBuf::from(path);
+                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                    return Err(RpcError::invalid_params("nativePath must name a file"));
+                };
+                if !path.is_absolute() {
+                    return Err(RpcError::invalid_params("nativePath must be absolute"));
+                }
+                let dir = files.disk.resolve(parent).map_err(|error| fs_error(&error, "The directory"))?;
+                let mut location = if let Some(location) = Files::location_of(shared, &dir) {
+                    location
+                } else {
+                    let add = RootAdd {
+                        operation_id: new_id(),
+                        deadline_ms: 1,
+                        native_path: Some(dir.to_string_lossy().into_owned()),
+                        location: None,
+                    };
+                    shared.workspace.root_add(&shared.state, &add, shared.ops.now_ms())?;
+                    root_added = true;
+                    Files::location_of(shared, &dir).ok_or_else(|| RpcError::app(ErrorKind::Io, "No root"))?
+                };
+                location.segments.push(names::name(name));
+                location
+            }
+            _ => return Err(RpcError::invalid_params("exactly one of location or nativePath is required")),
+        };
+        let place = files.place(shared, &location)?;
+        let version = match files.observe(&place, None, None, None) {
+            Ok(observed) => {
+                let revision = files.mint(&observed);
+                Some(version(
+                    &place.location,
+                    &revision,
+                    &observed.stamp,
+                    &observed.entry,
+                    observed.digest,
+                    &observed.sniff,
+                ))
+            }
+            Err(error) if error.kind() == Some(ErrorKind::NotFound) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(to_value(&Located { file: place.location, version, root_added }))
+    })
+    .await
+}
+
+/// Queues a finished download on the connection.
+fn download(
+    context: &Context,
+    shared: &Shared,
+    owner: &Id,
+    bytes: &[u8],
+    credit: u64,
+) -> Result<StreamDescriptor, RpcError> {
+    if credit > u64::from(shared.limits.stream_window_bytes) {
+        return Err(RpcError::invalid_params("credit is beyond the stream window"));
+    }
+    let digest = Digest::of(bytes);
+    let mut streams = context.conn.streams.lock().expect("streams lock");
+    let stream = streams.reserve(1, shared.limits.streams_per_connection, shared.limits.streams_global)?[0];
+    streams.open_file(stream, owner, credit, digest);
+    let _ = streams.push(stream, bytes, true);
+    drop(streams);
+    let _ = context.conn.commands.send(Command::Wake);
+    Ok(StreamDescriptor {
+        stream,
+        direction: Direction::Download,
+        kind: StreamKind::File,
+        length: Some(U64(u64::try_from(bytes.len()).expect("usize fits u64"))),
+        sha256: Some(digest),
+        owner: owner.clone(),
+    })
+}
+
+/// `file.read`: one range bound to a revision, staged before its stream
+/// is announced; through a scope, checked on the opened handle.
+pub async fn read(shared: &Arc<Shared>, context: &Context, params: FileRead) -> Result<Value, RpcError> {
+    if params.length > shared.limits.file_chunk_bytes {
+        return Err(limit("fileChunkBytes", shared.limits.file_chunk_bytes));
+    }
+    let confine = match &params.scope_id {
+        Some(scope) => Some(shared.files.scopes.confine(&context.connection_id, scope)?),
+        None => None,
+    };
+    let (file, expected, offset) = (params.file.clone(), params.expected_revision.clone(), params.offset.0);
+    let length = usize::try_from(params.length).expect("a u32 fits usize");
+    let (version, bytes) = blocking(shared, move |shared| {
+        let place = shared.files.place(shared, &file)?;
+        shared.files.read_range(&place, &expected, &Range { offset, length }, confine.as_ref())
+    })
+    .await?;
+    let owner = Id::new(format!("rd{}", new_id().as_str())).expect("an Id");
+    let credit = params.credit.map_or(0, |credit| credit.0);
+    let stream = download(context, shared, &owner, &bytes, credit)?;
+    Ok(to_value(&ReadResult { version, offset: params.offset, length: params.length, stream }))
+}
+
+fn entry(shared: &Shared, dir: &Path, child: &std::fs::DirEntry) -> FileEntry {
+    let name = child.file_name();
+    let kind = match child.file_type() {
+        Ok(kind) if kind.is_symlink() => EntryKind::Symlink,
+        Ok(kind) if kind.is_dir() => EntryKind::Directory,
+        Ok(kind) if kind.is_file() => EntryKind::File,
+        _ => EntryKind::Other,
+    };
+    let hidden = name.to_string_lossy().starts_with('.') || hidden_attribute(child);
+    let symlink_target = (kind == EntryKind::Symlink)
+        .then(|| shared.files.disk.resolve(&dir.join(&name)).ok())
+        .flatten()
+        .and_then(|target| Files::location_of(shared, &target));
+    FileEntry { name: names::name(&name), kind, hidden, repository_id: None, symlink_target, version: None }
+}
+
+#[cfg(windows)]
+fn hidden_attribute(child: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    child.metadata().is_ok_and(|meta| meta.file_attributes() & 0x2 != 0)
+}
+
+#[cfg(not(windows))]
+fn hidden_attribute(_: &std::fs::DirEntry) -> bool {
+    false
+}
+
+/// `file.list`: a directory's entries in name order.
+pub async fn list(shared: &Arc<Shared>, params: &FileList) -> Result<Vec<FileEntry>, RpcError> {
+    let location = params.location.clone();
+    blocking(shared, move |shared| {
+        let place = shared.files.place(shared, &location)?;
+        let dir = shared.files.disk.resolve(&place.entry).map_err(|error| fs_error(&error, "The directory"))?;
+        let children = std::fs::read_dir(&dir).map_err(|error| fs_error(&error, "The directory"))?;
+        let mut entries = Vec::new();
+        for child in children {
+            let child = child.map_err(|error| fs_error(&error, "The directory"))?;
+            entries.push((child.file_name(), entry(shared, &place.entry, &child)));
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(entries.into_iter().map(|(_, entry)| entry).collect())
+    })
+    .await
+}
+
+pub async fn watch(shared: &Arc<Shared>, context: &Context, params: FileWatch) -> Result<Value, RpcError> {
+    let subscription =
+        super::watch::watch(shared, &context.connection_id, context.outlet.clone(), params.locations).await?;
+    Ok(to_value(&Watching { subscription_id: subscription, sequence: U64(0) }))
+}
+
+pub fn unwatch(shared: &Shared, context: &Context, params: &SubscriptionRef) -> Value {
+    let closed = shared.files.watches.close(&context.connection_id, &params.subscription_id)
+        && shared.state.release_held(&context.connection_id, &params.subscription_id);
+    to_value(&Closed { closed })
+}
+
+pub async fn scope_open(shared: &Arc<Shared>, context: &Context, params: ScopeOpen) -> Result<Value, RpcError> {
+    let connection = context.connection_id.clone();
+    blocking(shared, move |shared| Ok(to_value(&shared.files.scope_open(shared, &connection, &params)?))).await
+}
+
+pub async fn scope_resolve(shared: &Arc<Shared>, context: &Context, params: ScopeResolve) -> Result<Value, RpcError> {
+    let connection = context.connection_id.clone();
+    blocking(shared, move |shared| Ok(to_value(&shared.files.scope_resolve(shared, &connection, &params)?))).await
+}
+
+pub fn scope_close(shared: &Shared, context: &Context, params: &ScopeRef) -> Value {
+    to_value(&Closed { closed: shared.files.scopes.close(&context.connection_id, &params.scope_id) })
+}
+
+/// `upload.open`: a stream for bytes a later save submits.
+pub fn upload_open(shared: &Shared, context: &Context, params: &UploadOpen) -> Result<Value, RpcError> {
+    let upload_id = Id::new(format!("u{}", new_id().as_str())).expect("an Id");
+    let mut streams = context.conn.streams.lock().expect("streams lock");
+    let stream = streams.reserve(1, shared.limits.streams_per_connection, shared.limits.streams_global)?[0];
+    let length = params.length.0;
+    if let Err(error) = shared.files.uploads.open(&context.connection_id, &upload_id, stream, length, params.sha256) {
+        streams.unreserve(1);
+        return Err(error);
+    }
+    let through = length.min(u64::from(shared.limits.stream_window_bytes));
+    streams.open_upload(stream, &upload_id, through, length);
+    let descriptor = StreamDescriptor {
+        stream,
+        direction: Direction::Upload,
+        kind: StreamKind::Upload,
+        length: Some(params.length),
+        sha256: Some(params.sha256),
+        owner: upload_id.clone(),
+    };
+    Ok(to_value(&UploadOpened { upload_id, stream: descriptor, through: U64(through) }))
+}
+
+/// `operation.recovery`: a retained part of a save, as a download.
+pub async fn recovery(shared: &Arc<Shared>, context: &Context, params: OperationRecovery) -> Result<Value, RpcError> {
+    if shared.ops.get(&params.operation_id).is_none() {
+        return Err(RpcError::app(ErrorKind::NotFound, "No retained recovery data"));
+    }
+    let (operation, part) = (params.operation_id.clone(), params.part);
+    let bytes = blocking(shared, move |shared| {
+        shared
+            .files
+            .recovery
+            .read(&operation, part)
+            .map_err(|_| RpcError::app(ErrorKind::NotFound, "No retained recovery data"))
+    })
+    .await?;
+    let credit = params.credit.map_or(0, |credit| credit.0);
+    let stream = download(context, shared, &params.operation_id, &bytes, credit)?;
+    Ok(to_value(&StreamResult { stream }))
+}
+
+/// The arguments a save is deduplicated on: its upload is a connection
+/// handle, compared by the digest and length it carries.
+fn save_args(params: &FileSave) -> scryne_protocol::types::Object {
+    let mut args = Call::FileSave(params.clone()).params();
+    args.remove("uploadId");
+    args
+}
+
+/// The current length of a replace target, the preimage to reserve for.
+fn preimage_length(shared: &Shared, target: &Location) -> u64 {
+    shared
+        .files
+        .place(shared, target)
+        .ok()
+        .and_then(|place| std::fs::metadata(place.entry).ok())
+        .map_or(0, |meta| meta.len())
+}
+
+/// `file.save`: retained-record lookup, the upload, recovery capacity,
+/// admission, then the save on a blocking thread.
+pub async fn save(
+    shared: &Arc<Shared>,
+    context: &Context,
+    params: FileSave,
+    received: Instant,
+) -> Result<Operation, RpcError> {
+    let args = save_args(&params);
+    let operation_id = params.operation_id.clone();
+    if let Some(existing) = shared.ops.retained(&operation_id, "file.save", &args)? {
+        return Ok(existing);
+    }
+    let connection = &context.connection_id;
+    let upload = shared.files.uploads.take(connection, &params.upload_id, &params.sha256, params.length.0)?;
+    let preimage = match params.mode {
+        SaveMode::Replace => {
+            let target = params.target.clone();
+            blocking(shared, move |shared| Ok(preimage_length(shared, &target))).await.unwrap_or(0)
+        }
+        SaveMode::Create => 0,
+    };
+    shared.files.recovery.sweep(&shared.ops);
+    let mut reservation = match shared.files.recovery.reserve(preimage + upload.length) {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            shared.files.uploads.untake(connection, &params.upload_id, &upload);
+            return Err(error);
+        }
+    };
+    let begun = shared.ops.begin(&operation_id, "file.save", &args, received, params.deadline_ms);
+    let operation = match begun {
+        Ok(Begun::Run(operation)) => operation,
+        Ok(Begun::Existing(operation)) => {
+            shared.files.uploads.untake(connection, &params.upload_id, &upload);
+            return Ok(operation);
+        }
+        Err(error) => {
+            shared.files.uploads.untake(connection, &params.upload_id, &upload);
+            return Err(error);
+        }
+    };
+    if let Err(error) = shared.files.retain_submitted(&operation_id, &upload) {
+        return Ok(shared.ops.run_now(operation, |_| Err(Failure::Error(error))));
+    }
+    let done = shared
+        .ops
+        .run(operation, |control| {
+            let shared = Arc::clone(shared);
+            async move {
+                let work = tokio::task::spawn_blocking(move || {
+                    shared.files.save(&shared, &control, &operation_id, &params, &upload)
+                });
+                work.await.unwrap_or_else(|_| {
+                    Err(Failure::Unknown(RpcError::app(ErrorKind::UnknownOutcome, "The save stopped unexpectedly")))
+                })
+            }
+        })
+        .await;
+    let kept: u64 =
+        [scryne_protocol::methods::RecoveryPart::Preimage, scryne_protocol::methods::RecoveryPart::Submitted]
+            .into_iter()
+            .filter_map(|part| std::fs::metadata(shared.files.recovery.path(&done.operation_id, part)).ok())
+            .map(|meta| meta.len())
+            .sum();
+    reservation.stored(kept);
+    Ok(done)
+}

@@ -31,6 +31,55 @@ pub fn publish_create(staged: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn handle_path(file: &File) -> io::Result<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(target_os = "macos")]
+pub fn handle_path(file: &File) -> io::Result<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0u8; usize::try_from(libc::PATH_MAX).expect("PATH_MAX is positive")];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes, NUL-terminated.
+    let answer = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
+    if answer < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    Ok(std::ffi::OsStr::from_bytes(&buffer[..end]).into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn handle_path(_: &File) -> io::Result<std::path::PathBuf> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "this system cannot name an open file"))
+}
+
+pub fn entry_id(path: &Path) -> io::Result<String> {
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok(format!("{:x}:{:x}", meta.dev(), meta.ino()))
+}
+
+/// Gives a staged file the mode and owner of the file it replaces.
+pub fn preserve(file: &File, like: &std::fs::Metadata) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+    let mine = file.metadata()?;
+    if (mine.uid(), mine.gid()) != (like.uid(), like.gid()) {
+        // SAFETY: the descriptor is open; ownership changes need privilege
+        // or a group this user is in, and refusal is reported.
+        if unsafe { libc::fchown(file.as_raw_fd(), like.uid(), like.gid()) } != 0 {
+            let error = io::Error::last_os_error();
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("the file's owner {}:{} cannot be kept: {error}", like.uid(), like.gid()),
+            ));
+        }
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(like.mode() & 0o7777))
+}
+
 #[cfg(target_os = "macos")]
 pub fn case_sensitive(dir: &Path) -> io::Result<bool> {
     use std::os::unix::ffi::OsStrExt;

@@ -42,6 +42,11 @@ impl Outlet {
         self.commands.send(Command::Event(text)).is_ok()
     }
 
+    /// Queues an event within the queue limit; false when it is full.
+    pub(crate) fn offer(&self, text: String) -> bool {
+        self.send(text, false)
+    }
+
     /// Queues an event that flow control depends on, even over the limit.
     pub(crate) fn force(&self, text: String) {
         self.send(text, true);
@@ -94,6 +99,9 @@ struct Inner {
     history_bytes: usize,
     snapshots: HashMap<Id, Snapshot>,
     subscriptions: HashMap<Id, Subscription>,
+    /// Subscriptions other services hold, such as file watches, by owning
+    /// connection: they count toward the same limits.
+    held: HashMap<Id, Id>,
 }
 
 pub struct Hub {
@@ -125,6 +133,7 @@ impl Hub {
             history_bytes: 0,
             snapshots: HashMap::new(),
             subscriptions: HashMap::new(),
+            held: HashMap::new(),
         };
         Self { incarnation, limits, inner: Mutex::new(inner) }
     }
@@ -265,13 +274,7 @@ impl Hub {
             return Err(RpcError::app(ErrorKind::Unsupported, format!("Unknown row kind {kind}")));
         }
         let mut inner = self.lock();
-        let mine = inner.subscriptions.values().filter(|subscription| &subscription.connection == connection).count();
-        if mine >= size(self.limits.subscriptions_per_connection) {
-            return Err(limit("subscriptionsPerConnection", self.limits.subscriptions_per_connection));
-        }
-        if inner.subscriptions.len() >= size(self.limits.subscriptions_global) {
-            return Err(limit("subscriptionsGlobal", self.limits.subscriptions_global));
-        }
+        self.admit_subscription(&inner, connection)?;
         self.expire(&mut inner, now_ms);
         let subscription_id = new_id();
         let resumable = resume.filter(|resume| {
@@ -417,6 +420,37 @@ impl Hub {
         }
     }
 
+    fn admit_subscription(&self, inner: &Inner, connection: &Id) -> Result<(), RpcError> {
+        let mine = inner.subscriptions.values().filter(|subscription| &subscription.connection == connection).count()
+            + inner.held.values().filter(|owner| *owner == connection).count();
+        if mine >= size(self.limits.subscriptions_per_connection) {
+            return Err(limit("subscriptionsPerConnection", self.limits.subscriptions_per_connection));
+        }
+        if inner.subscriptions.len() + inner.held.len() >= size(self.limits.subscriptions_global) {
+            return Err(limit("subscriptionsGlobal", self.limits.subscriptions_global));
+        }
+        Ok(())
+    }
+
+    /// A subscription ID for another service, within the subscription limits.
+    pub fn hold(&self, connection: &Id) -> Result<Id, RpcError> {
+        let mut inner = self.lock();
+        self.admit_subscription(&inner, connection)?;
+        let id = new_id();
+        inner.held.insert(id.clone(), connection.clone());
+        Ok(id)
+    }
+
+    /// Releases a held subscription; false if the connection does not hold it.
+    pub fn release_held(&self, connection: &Id, id: &Id) -> bool {
+        let mut inner = self.lock();
+        if inner.held.get(id) == Some(connection) {
+            inner.held.remove(id);
+            return true;
+        }
+        false
+    }
+
     pub fn close(&self, connection: &Id, subscription_id: &Id) -> bool {
         let mut inner = self.lock();
         let mine =
@@ -440,6 +474,7 @@ impl Hub {
         for id in &gone {
             inner.subscriptions.remove(id);
         }
+        inner.held.retain(|_, owner| owner != connection);
         inner.snapshots.retain(|_, snapshot| !gone.contains(&snapshot.subscription));
     }
 

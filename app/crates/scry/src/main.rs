@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use scry::attention::{self, Report, Target};
+use scry::files;
 use scry::run::{self, Context, Error};
 use scry::terminal::{self, New};
 use scry::workspace::{self, ProjectChange, Sessions};
@@ -47,6 +48,56 @@ enum Command {
     /// Projects: named lists of roots and files.
     #[command(subcommand)]
     Project(Project),
+    /// A file's location on the daemon, registering its directory as a root
+    /// when none contains it: location and revision, or `absent`.
+    Locate { path: String },
+    /// A file: revision, length, SHA-256, kind, media type, encoding, line
+    /// endings; with --sha256, `matches` or `differs`.
+    Stat {
+        path: String,
+        /// The SHA-256 of bytes you hold.
+        #[arg(long)]
+        sha256: Option<String>,
+    },
+    /// A directory's entries: kind and name.
+    LsFiles { path: String },
+    /// A file's bytes, checked whole, on standard output.
+    Cat {
+        path: String,
+        /// Only if the file is still at this revision.
+        #[arg(long, allow_hyphen_values = true)]
+        rev: Option<String>,
+    },
+    /// Download a file; prints the revision it was read at.
+    Get {
+        path: String,
+        out: String,
+        #[arg(long, allow_hyphen_values = true)]
+        rev: Option<String>,
+    },
+    /// Save standard input (or --from) as a file: over the revision you
+    /// observed with --rev, or only if absent with --create.
+    Put {
+        path: String,
+        #[arg(long, allow_hyphen_values = true, required_unless_present = "create", conflicts_with = "create")]
+        rev: Option<String>,
+        #[arg(long)]
+        create: bool,
+        #[arg(long)]
+        from: Option<String>,
+    },
+    /// Watch files and directories: `watching` and its ID, then one line
+    /// per change. Changes are hints, not history.
+    Watch {
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Stop after this many events.
+        #[arg(long)]
+        count: Option<u64>,
+    },
+    /// Edit a file with $VISUAL or $EDITOR and save it at the revision it
+    /// was read at; on conflict the edited copy is kept.
+    Edit { path: String },
     /// Terminal sessions: ID, revision, state, control, name, project.
     Ls,
     /// Start a terminal session in a registered root and print its ID.
@@ -309,6 +360,16 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
             };
             workspace::project_remove(&context, &project_id, &rev, sessions).await
         }
+        Command::Locate { path } => files::locate_path(&context, &path).await,
+        Command::Stat { path, sha256 } => files::stat(&context, &path, sha256.as_deref()).await,
+        Command::LsFiles { path } => files::ls_files(&context, &path).await,
+        Command::Cat { path, rev } => files::cat(&context, &path, rev.as_deref()).await,
+        Command::Get { path, out, rev } => files::get(&context, &path, &out, rev.as_deref()).await,
+        Command::Put { path, rev, create: _, from } => {
+            files::put(&context, &path, rev.as_deref(), from.as_deref()).await
+        }
+        Command::Watch { paths, count } => files::watch(&context, &paths, count).await,
+        Command::Edit { path } => files::edit(&context, &path).await,
         Command::Ls => terminal::ls(&context).await,
         Command::New { project, profile, cwd, label, argv } => {
             let new = New {

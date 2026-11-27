@@ -148,6 +148,91 @@ pub fn case_sensitive(dir: &Path) -> io::Result<bool> {
     native::fs::case_sensitive(dir)
 }
 
+/// Where an open file is now: the path the operating system gives for the
+/// handle, every link resolved. Scope and root checks use it, so a link
+/// swapped after a path check cannot redirect what was opened.
+pub fn handle_path(file: &File) -> io::Result<PathBuf> {
+    native::fs::handle_path(file)
+}
+
+/// The native identity of the entry at `path` itself, not following a
+/// final link: the link's own identity when it is one.
+pub fn entry_id(path: &Path) -> io::Result<String> {
+    native::fs::entry_id(path)
+}
+
+/// Writes `source` to a new file in `dir` and makes it durable, with the
+/// permissions and owner of `like` when given. A permission or owner that
+/// cannot be kept fails rather than changing silently.
+pub fn stage(dir: &Path, source: &mut dyn Read, like: Option<&std::fs::Metadata>) -> io::Result<PathBuf> {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
+    let staged = dir.join(format!(".scryne-{:016x}.tmp", u64::from_le_bytes(random)));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
+        io::copy(source, &mut file)?;
+        if let Some(like) = like {
+            native::fs::preserve(&file, like)?;
+        }
+        file.sync_all()
+    })();
+    match result {
+        Ok(()) => Ok(staged),
+        Err(error) => {
+            let _ = std::fs::remove_file(&staged);
+            Err(error)
+        }
+    }
+}
+
+/// The filesystem as the file services use it. Each method has the native
+/// behavior; a test overrides one to inject a failure or a race at that
+/// boundary.
+pub trait Disk: Send + Sync {
+    /// The final target of `path`, every link followed.
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        resolve(path)
+    }
+
+    fn case_sensitive(&self, dir: &Path) -> io::Result<bool> {
+        case_sensitive(dir)
+    }
+
+    /// Opens a file to read, following links.
+    fn open(&self, path: &Path) -> io::Result<File> {
+        File::open(path)
+    }
+
+    /// Called during an observation, between its first stamp and its read.
+    fn reading(&self, _path: &Path) {}
+
+    fn stage(&self, dir: &Path, source: &mut dyn Read, like: Option<&std::fs::Metadata>) -> io::Result<PathBuf> {
+        stage(dir, source, like)
+    }
+
+    fn publish_replace(&self, staged: &Path, target: &Path) -> io::Result<()> {
+        publish_replace(staged, target)
+    }
+
+    fn publish_create(&self, staged: &Path, target: &Path) -> io::Result<()> {
+        publish_create(staged, target)
+    }
+
+    /// Keeps recovery bytes in the daemon's protected storage.
+    fn keep(&self, path: &Path, source: &mut dyn Read) -> io::Result<u64> {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+        let copied = io::copy(source, &mut file)?;
+        file.sync_all()?;
+        Ok(copied)
+    }
+}
+
+/// The operating system's filesystem.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NativeDisk;
+
+impl Disk for NativeDisk {}
+
 /// Starts `exe` with `args` detached from this process: no terminal, its
 /// own session or process group, outside this process's job on Windows.
 pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<std::process::Child> {
