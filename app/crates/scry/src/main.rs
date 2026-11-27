@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use scry::attention::{self, Report, Target};
 use scry::run::{self, Context, Error};
 use scry::terminal::{self, New};
 use scry::workspace::{self, ProjectChange, Sessions};
@@ -107,6 +108,77 @@ enum Command {
         #[arg(long, allow_hyphen_values = true)]
         rev: String,
     },
+    /// Sessions that need you: a `sequence` line for `--all` actions, then
+    /// ID, revision, status, read or unread, source, app, message.
+    Inbox {
+        /// Every session, not only those that need you.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Mark a session's attention read; its status stays.
+    Read {
+        #[arg(allow_hyphen_values = true)]
+        session_id: String,
+        /// The revision you observed.
+        #[arg(long, allow_hyphen_values = true)]
+        rev: String,
+    },
+    /// Set a done or exited session idle, or with --all every one.
+    Dismiss(Act),
+    /// Set a session that needs you or failed idle, or with --all every one.
+    Clear(Act),
+    /// Report a session's state for a hook, as OSC 7501 does.
+    Report {
+        /// idle, working, blocked, done, error or clear.
+        state: String,
+        /// The session; `SCRYNE_SESSION_ID` inside one.
+        #[arg(long, allow_hyphen_values = true)]
+        session: Option<String>,
+        /// What a blocked session waits for: permission, question or auth.
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        app: Option<String>,
+        /// Tells apart the parts of one agent that report separately.
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+    },
+}
+
+/// One session at the revision observed, or every one at the sequence
+/// `scry inbox` printed.
+#[derive(clap::Args)]
+struct Act {
+    #[arg(allow_hyphen_values = true)]
+    session_id: Option<String>,
+    /// The revision you observed.
+    #[arg(long, allow_hyphen_values = true)]
+    rev: Option<String>,
+    /// Every session with such a status.
+    #[arg(long)]
+    all: bool,
+    /// With --all: the sequence `scry inbox` printed.
+    #[arg(long)]
+    seq: Option<String>,
+    /// With --all: only this project's sessions.
+    #[arg(long, allow_hyphen_values = true)]
+    project: Option<String>,
+}
+
+impl Act {
+    fn target(&self) -> run::Result<Target<'_>> {
+        Target::of(
+            self.session_id.as_deref(),
+            self.rev.as_deref(),
+            self.all,
+            self.seq.as_deref(),
+            self.project.as_deref(),
+        )
+    }
 }
 
 #[derive(Subcommand)]
@@ -255,6 +327,22 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
         }
         Command::End { session_id, rev, force } => terminal::end(&context, &session_id, &rev, force).await,
         Command::Remove { session_id, rev } => terminal::remove(&context, &session_id, &rev).await,
+        Command::Inbox { all } => attention::inbox(&context, all).await,
+        Command::Read { session_id, rev } => attention::read(&context, &session_id, &rev).await,
+        Command::Dismiss(act) => attention::dismiss(&context, act.target()?).await,
+        Command::Clear(act) => attention::clear(&context, act.target()?).await,
+        Command::Report { state, session, kind, app, id, message, title } => {
+            let report = Report {
+                session: session.as_deref(),
+                state: &state,
+                kind: kind.as_deref(),
+                app: app.as_deref(),
+                id: id.as_deref(),
+                message: message.as_deref(),
+                title: title.as_deref(),
+            };
+            attention::report(&context, report).await
+        }
     }
 }
 

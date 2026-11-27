@@ -113,6 +113,7 @@ enum Trigger {
     Entered,
     Bell,
     Pattern,
+    Notification,
 }
 
 /// What the session was started as.
@@ -405,6 +406,30 @@ impl Model {
         {
             self.show(self.records[&shown].0, now);
         }
+    }
+
+    /// A desktop notification (OSC 9, 777 or 99): a report that the session
+    /// needs input, with the notification's text, which also makes the
+    /// session unread as a bell does.
+    pub fn notify(&mut self, text: Option<&str>, now: Instant) {
+        if self.exited {
+            return;
+        }
+        let report = Report {
+            state: ReportState::Blocked(Blocked::Input),
+            app: None,
+            id: String::new(),
+            msg: text.map(str::to_string),
+            title: None,
+        };
+        self.report(&report, now);
+        self.mark_unread(Trigger::Notification, now);
+    }
+
+    /// OSC 9;4 progress: a report that the session is working.
+    pub fn progress(&mut self, now: Instant) {
+        let report = Report { state: ReportState::Working, app: None, id: String::new(), msg: None, title: None };
+        self.report(&report, now);
     }
 
     /// The shown record's state becomes the session's status, as R2.1 allows.
@@ -1199,6 +1224,37 @@ mod tests {
             assert!(!read, "{state:?}");
         }
         assert!(!unread_after(|_| {}));
+    }
+
+    #[test]
+    fn a_notification_needs_input_with_its_text_and_makes_the_session_unread() {
+        let mut t = T::new();
+        t.m.notify(Some("Build finished"), t.now);
+        assert_eq!(
+            (t.status(), t.m.source(), t.m.msg(), t.m.unread()),
+            (Status::NeedsInput, Source::Report, Some("Build finished"), true)
+        );
+        // Like a report, the next one replaces it.
+        t.report(WORKING);
+        assert_eq!((t.status(), t.m.msg()), (Status::Working, None));
+        // A focused session does not become unread, and an exit is final.
+        let mut t = T::new();
+        t.m.set_focused(true, t.now);
+        t.m.notify(None, t.now);
+        assert_eq!((t.status(), t.m.unread()), (Status::NeedsInput, false));
+        t.m.exited(Some(0), None, t.now);
+        t.m.notify(Some("late"), t.now);
+        assert_eq!(t.status(), Status::Exited);
+    }
+
+    #[test]
+    fn progress_is_working_from_a_report() {
+        let mut t = T::new();
+        t.m.progress(t.now);
+        assert_eq!((t.status(), t.m.source(), t.m.unread()), (Status::Working, Source::Report, false));
+        t.m.notify(Some("Done?"), t.now);
+        t.m.progress(t.now);
+        assert_eq!(t.status(), Status::Working, "progress leaves a notification's status");
     }
 
     #[test]

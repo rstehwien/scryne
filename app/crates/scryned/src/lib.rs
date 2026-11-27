@@ -1,6 +1,7 @@
 //! scryned: the per-user daemon that owns a workspace's terminal and agent
 //! sessions, files and shared state.
 
+pub mod attention;
 pub mod credentials;
 pub mod daemon;
 pub mod environment;

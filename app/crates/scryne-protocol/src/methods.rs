@@ -777,6 +777,55 @@ pub struct SessionReport {
     pub title: Option<String>,
 }
 
+impl Params for DismissAll {
+    fn mutation(&self) -> Option<Mutation> {
+        Some(Mutation { operation_id: self.operation_id.clone(), deadline_ms: self.deadline_ms })
+    }
+
+    /// Dismiss acts on finished statuses and clear on blocked ones; nothing
+    /// else can be dismissed.
+    fn check(&self) -> Result<(), String> {
+        use AttentionStatus::{Done, Error, Exited, NeedsAuth, NeedsInput, NeedsPermission};
+        if self.statuses.is_empty() {
+            return Err("statuses is empty".into());
+        }
+        if self
+            .statuses
+            .iter()
+            .all(|status| matches!(status, Done | Exited | NeedsPermission | NeedsInput | NeedsAuth | Error))
+        {
+            Ok(())
+        } else {
+            Err("statuses are done, exited, needs* or error".into())
+        }
+    }
+}
+
+/// The most bytes of a report's `app`, as OSC 7501 has it.
+pub const REPORT_APP_BYTES: usize = 32;
+
+impl Params for SessionReport {
+    fn mutation(&self) -> Option<Mutation> {
+        Some(Mutation { operation_id: self.operation_id.clone(), deadline_ms: self.deadline_ms })
+    }
+
+    /// The OSC 7501 bounds: `app` at most 32 bytes, and no control
+    /// characters anywhere; a message is at most a row message.
+    fn check(&self) -> Result<(), String> {
+        if self.app.as_ref().is_some_and(|app| app.len() > REPORT_APP_BYTES) {
+            return Err(format!("app is at most {REPORT_APP_BYTES} bytes"));
+        }
+        if self.message.as_ref().is_some_and(|message| message.len() > crate::rows::MESSAGE_BYTES) {
+            return Err(format!("message is at most {} bytes", crate::rows::MESSAGE_BYTES));
+        }
+        let texts = [&self.app, &self.id, &self.message, &self.title];
+        if texts.into_iter().flatten().any(|text| text.chars().any(char::is_control)) {
+            return Err("a report cannot contain control characters".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Focus {
@@ -1445,8 +1494,6 @@ mutation!(
     TerminalResume,
     TerminalRename,
     SessionAt,
-    DismissAll,
-    SessionReport,
     GitDiscover,
     SearchText,
     DaemonStop,
@@ -1673,6 +1720,36 @@ mod tests {
     fn unknown_enum_values_are_refused() {
         let params = json!({"operationId":"o","deadlineMs":5,"sessionId":"s","state":"sleepy"});
         assert_eq!(Call::decode("session.report", object(params)).unwrap_err().code, -32602);
+    }
+
+    #[test]
+    fn reports_take_the_osc_7501_bounds() {
+        let report = |extra: Value| {
+            let mut params = json!({"operationId":"o","deadlineMs":5,"sessionId":"s","state":"blocked"});
+            for (key, value) in extra.as_object().unwrap() {
+                params[key] = value.clone();
+            }
+            Call::decode("session.report", object(params)).map(|_| ()).map_err(|error| error.code)
+        };
+        assert_eq!(report(json!({"kind":"auth","app":"a".repeat(32),"id":"x","message":"m","title":"t"})), Ok(()));
+        assert_eq!(report(json!({"app":"a".repeat(33)})), Err(-32602));
+        assert_eq!(report(json!({"app":"tab\there"})), Err(-32602));
+        assert_eq!(report(json!({"id":"a\u{7}"})), Err(-32602));
+        assert_eq!(report(json!({"message":"two\nlines"})), Err(-32602));
+        assert_eq!(report(json!({"title":"\u{1b}[31m"})), Err(-32602));
+        assert_eq!(report(json!({"message":"x".repeat(4097)})), Err(-32602));
+    }
+
+    #[test]
+    fn dismiss_all_names_finished_or_blocked_statuses() {
+        let all = |statuses: Value| {
+            let params = json!({"operationId":"o","deadlineMs":5,"statuses":statuses,"expectedSequence":"3"});
+            Call::decode("attention.dismissAll", object(params)).map(|_| ()).map_err(|error| error.code)
+        };
+        assert_eq!(all(json!(["done", "exited", "needsPermission", "needsInput", "needsAuth", "error"])), Ok(()));
+        assert_eq!(all(json!([])), Err(-32602));
+        assert_eq!(all(json!(["working"])), Err(-32602));
+        assert_eq!(all(json!(["done", "idle"])), Err(-32602));
     }
 
     #[test]

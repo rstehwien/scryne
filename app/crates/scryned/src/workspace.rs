@@ -13,19 +13,20 @@ use scryne_protocol::methods::{
     ProjectPut, ProjectRemove, ProjectSessions, RootAdd, RootRemove, SessionAt, SessionMetadata, SessionMove,
     TerminalRename,
 };
-use scryne_protocol::rows::{NAME_BYTES, ProjectItem, RootPlatform, RootValue};
+use scryne_protocol::rows::{AttentionValue, NAME_BYTES, ProjectItem, RootPlatform, RootValue};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Id, META_BYTES, Object, Revision, Row, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::attention::{self, Action};
 use crate::environment::{self, Variables};
 use crate::server::new_id;
 use crate::settings::Settings;
 use crate::state::{Hub, put, remove};
 use crate::{names, platform};
 
-type Rows = BTreeMap<(String, Id), Row>;
+pub type Rows = BTreeMap<(String, Id), Row>;
 
 #[derive(Serialize, Deserialize)]
 struct StoredRoot {
@@ -39,11 +40,29 @@ struct Stored {
     projects: Vec<Row>,
     #[serde(default)]
     sessions: Vec<Row>,
+    #[serde(default)]
+    attention: Vec<Row>,
 }
 
 /// Kinds kept in `shared.json`.
 fn durable(kind: &str) -> bool {
-    matches!(kind, "root" | "project" | "session")
+    matches!(kind, "root" | "project" | "session" | "attention")
+}
+
+/// The conflict of an attention action, with what the client missed.
+pub fn attention_changed(row: &Row) -> RpcError {
+    let status = row.value.get("status").cloned().unwrap_or(Value::Null);
+    RpcError::app(ErrorKind::Conflict, "Attention changed")
+        .with_details(json!({"revision": row.revision, "status": status}))
+}
+
+/// The attention row of `session` at `expected`, or the conflict.
+pub fn attention_at<'a>(rows: &'a Rows, session: &Id, expected: &Revision) -> Result<&'a Row, RpcError> {
+    let row = rows.get(&("attention".to_string(), session.clone())).ok_or_else(|| not_found("session"))?;
+    if &row.revision != expected {
+        return Err(attention_changed(row));
+    }
+    Ok(row)
 }
 
 pub struct Workspace {
@@ -135,6 +154,8 @@ impl Workspace {
         for row in stored.sessions {
             initial.push(Self::restarted(row, &histories));
         }
+        // Attention keeps its read and dismissed state across a restart.
+        initial.extend(stored.attention);
         for (id, value) in &settings.profiles {
             initial.push(Row {
                 kind: "profile".into(),
@@ -254,6 +275,7 @@ impl Workspace {
                 }
                 "project" => stored.projects.push(row.clone()),
                 "session" => stored.sessions.push(row.clone()),
+                "attention" => stored.attention.push(row.clone()),
                 _ => {}
             }
         }
@@ -471,9 +493,66 @@ impl Workspace {
         })
     }
 
-    /// Adds a new session's row.
-    pub fn session_create(&self, hub: &Hub, row: Row, now_ms: u64) -> Result<(), RpcError> {
-        self.change(hub, now_ms, |_, _| Ok((vec![put(row)], Value::Null))).map(|_| ())
+    /// Adds a new session's row and its attention row, in one event.
+    pub fn session_create(&self, hub: &Hub, row: Row, attention: &AttentionValue, now_ms: u64) -> Result<(), RpcError> {
+        let attention =
+            Row { kind: "attention".into(), id: row.id.clone(), revision: new_id(), value: object(attention) };
+        self.change(hub, now_ms, |_, _| Ok((vec![put(row), put(attention)], Value::Null))).map(|_| ())
+    }
+
+    /// Publishes a session's attention as its task computed it, while the
+    /// session's row exists; nothing happens when the value is unchanged.
+    pub fn attention_put(
+        &self,
+        hub: &Hub,
+        session: &Id,
+        value: &AttentionValue,
+        now_ms: u64,
+    ) -> Result<Option<Row>, RpcError> {
+        let value = object(value);
+        let changed = self.change(hub, now_ms, |rows, _| {
+            if !rows.contains_key(&("session".to_string(), session.clone())) {
+                return Ok((Vec::new(), Value::Null));
+            }
+            let key = ("attention".to_string(), session.clone());
+            if let Some(row) = rows.get(&key)
+                && row.value == value
+            {
+                return Ok((Vec::new(), serde_json::to_value(row).expect("rows serialize")));
+            }
+            let row = Row { kind: "attention".into(), id: session.clone(), revision: new_id(), value };
+            Ok((vec![put(row.clone())], serde_json::to_value(row).expect("rows serialize")))
+        })?;
+        Ok(serde_json::from_value(changed).ok())
+    }
+
+    /// An attention action on the stored row of a session no task models:
+    /// one the last daemon ran.
+    pub fn attention_act(
+        &self,
+        hub: &Hub,
+        session: &Id,
+        expected: &Revision,
+        action: Action,
+        now_ms: u64,
+    ) -> Result<Row, RpcError> {
+        let done = self.change(hub, now_ms, |rows, _| {
+            let row = attention_at(rows, session, expected)?;
+            let mut value: AttentionValue =
+                serde_json::from_value(Value::Object(row.value.clone())).map_err(|error| {
+                    RpcError::app(ErrorKind::Io, format!("A stored attention row is malformed: {error}"))
+                })?;
+            if !attention::act_on(&mut value, action, now_ms) {
+                return Err(attention_changed(row));
+            }
+            let value = object(&value);
+            if value == row.value {
+                return Ok((Vec::new(), serde_json::to_value(row).expect("rows serialize")));
+            }
+            let changed = Row { kind: row.kind.clone(), id: row.id.clone(), revision: new_id(), value };
+            Ok((vec![put(changed.clone())], serde_json::to_value(changed).expect("rows serialize")))
+        })?;
+        serde_json::from_value(done).map_err(|error| RpcError::app(ErrorKind::Io, error.to_string()))
     }
 
     /// Changes a session row the daemon owns; nothing happens when the edit
@@ -521,7 +600,11 @@ impl Workspace {
             if !matches!(state, Some("exited" | "lost")) {
                 return Err(RpcError::app(ErrorKind::InvalidState, "End the session before removing it"));
             }
-            Ok((vec![remove("session", &params.session_id)], json!({"removed": true})))
+            let mut changes = vec![remove("session", &params.session_id)];
+            if rows.contains_key(&("attention".to_string(), params.session_id.clone())) {
+                changes.push(remove("attention", &params.session_id));
+            }
+            Ok((changes, json!({"removed": true})))
         })
     }
 

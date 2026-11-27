@@ -22,6 +22,7 @@ rcgen.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
 scryne-protocol = { path = "../scryne-protocol" }
+scryne-status = { path = "../scryne-status" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

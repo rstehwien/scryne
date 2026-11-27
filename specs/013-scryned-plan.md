@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–08 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included. Phase 09 is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–09 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included. Phase 10 is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -646,10 +646,10 @@ built on it.
 Goal: attention lives in the daemon and every client sees it.
 
 ### Tasks
-- [ ] Attention rows from `scryne-status`, plus OSC 9, OSC 777 `notify`, OSC 99
+- [x] Attention rows from `scryne-status`, plus OSC 9, OSC 777 `notify`, OSC 99
   and OSC 9;4; `WatchRule` patterns; actions bound to revisions;
   `session.report`; `terminal.focus` with the Phase 02 aggregation.
-- [ ] `scry inbox`, `read`, `dismiss`, `clear`, `report`.
+- [x] `scry inbox`, `read`, `dismiss`, `clear`, `report`.
 
 ### Acceptance criteria
 - Phase 09 cells of the acceptance map pass; each notification sequence has a
@@ -660,6 +660,39 @@ Goal: attention lives in the daemon and every client sees it.
 
 ### Risks / blockers
 - Focus suppression needs a two-client test.
+
+### Evidence
+- Status: `scryne-status` reads OSC 9, OSC 777 `notify`, OSC 99 (chunks by
+  `i`, `e=1` base64) and OSC 9;4 (states 1–4; 0 removes the bar and sets
+  nothing; other ConEmu OSC 9 numbers are ignored). A notification is a
+  `needsInput` report with its text and marks the row unread as a bell does;
+  progress is a `working` report. `LineWatcher::with_limit` bounds compiled
+  patterns.
+- Daemon: `attention.rs` (model per session, rule compile and bounds,
+  row-level actions), session task (output, idle prompts, typing counted when
+  queued, bell, exit, focus per attachment cleared on detach, reset and
+  disconnect, focus in/out to the holder's program, one-second read timer),
+  `workspace.rs` (attention persisted in `shared.json`, created with the
+  session, removed with `terminal.remove`), `Hub::attention_since` for
+  `dismissAll`. Uncompilable rules refuse `terminal.create` with `-32602`
+  and settings at load. Attention methods need sync and continue while the
+  daemon drains.
+- Client core: `View::sequence`. `scry inbox [--all]` prints `sequence` then
+  rows; `read`, `dismiss`, `clear` take `--rev`, or `--all --seq`; `report`
+  defaults to `SCRYNE_SESSION_ID`.
+- Acceptance (`tests/attention.rs`, `scry/tests/cli.rs`): A22 client-free
+  monitoring, competing acks and stale click; A02 two clients, stale
+  revisions, restart incarnation keeping acknowledgments; A20 exit and error
+  attention across reconnect and restart, removal; `watch-rule` and
+  `focus-two-clients` fixtures (two clients, detach, disconnect); dismissAll
+  sequence and project; report bounds.
+- Open: the `focus-two-clients` fixture shows a `needsInput` report marking
+  unread; spec 006's model marks unread only for notifications, done, error
+  and exit. Attention of a session lost at restart keeps its last status;
+  7501 `title` does not set the session row's title.
+- Tests: 38+3 protocol, 91 status, 18 client core, 54 scryned unit, 8
+  attention, 11 connection, 2 daemon, 3 fidelity, 3 screen, 5 shared state, 19
+  terminals, 12+8 scry. All eight `AGENTS.md` checks pass.
 
 ## Phase 10 - Files and read scopes
 

@@ -145,6 +145,25 @@ impl Hub {
         self.lock().sequence
     }
 
+    /// The attention and session rows as they are now, if no attention row
+    /// changed after journal event `sequence`; a conflict otherwise, and
+    /// when history no longer reaches back that far.
+    pub fn attention_since(&self, sequence: u64) -> Result<Vec<Row>, RpcError> {
+        let inner = self.lock();
+        let changed = || {
+            RpcError::app(ErrorKind::Conflict, "Attention changed")
+                .with_details(json!({"sequence": U64(inner.sequence)}))
+        };
+        if sequence > inner.sequence || !Self::retained(&inner, sequence) {
+            return Err(changed());
+        }
+        let later = inner.history.iter().filter(|entry| entry.sequence > sequence);
+        if later.flat_map(|entry| &entry.changes).any(|change| change.kind == "attention") {
+            return Err(changed());
+        }
+        Ok(inner.rows.values().filter(|row| matches!(row.kind.as_str(), "attention" | "session")).cloned().collect())
+    }
+
     /// Applies `changes` as one journal event and delivers it. `check` runs
     /// under the same lock first, so a precondition and its change are
     /// atomic; an error leaves everything unchanged.

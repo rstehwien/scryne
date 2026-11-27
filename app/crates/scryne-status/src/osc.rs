@@ -1,6 +1,8 @@
 //! The escape sequences a session reads from its raw PTY output: OSC 7501
 //! (an agent's status report), OSC 3008 (command boundaries and the working
-//! directory) and OSC 7 (the working directory). A [`Scanner`] is fed every
+//! directory), OSC 7 (the working directory), and the desktop notifications
+//! OSC 9 (iTerm2, Windows Terminal), OSC 777 `notify` (foot, Ghostty, rxvt)
+//! and OSC 99 (kitty), with OSC 9;4 progress. A [`Scanner`] is fed every
 //! read, so a payload split across reads is put back together.
 //!
 //! Nothing here writes to the PTY or acts on a report: the reader answers
@@ -72,6 +74,20 @@ pub enum Event {
     },
     /// The working directory, from this machine.
     Cwd(PathBuf),
+    /// A desktop notification (OSC 9, OSC 777 `notify` or a complete OSC
+    /// 99), with its text: title and body joined, control characters
+    /// removed, at most 200 characters; `None` when it has none.
+    Notification(Option<String>),
+    /// OSC 9;4 set a progress state: normal, error, indeterminate or paused.
+    Progress,
+}
+
+/// An OSC 99 notification still arriving in chunks.
+#[derive(Default)]
+struct Kitty {
+    id: Vec<u8>,
+    title: String,
+    body: String,
 }
 
 /// Reads escape sequences out of a byte stream.
@@ -85,6 +101,8 @@ pub struct Scanner {
     command: Option<String>,
     /// Once a 3008 `cwd` has come, OSC 7 no longer sets the directory.
     cwd_from_3008: bool,
+    /// The OSC 99 notification being assembled.
+    kitty: Option<Kitty>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +126,7 @@ impl Scanner {
             overflow: false,
             command: None,
             cwd_from_3008: false,
+            kitty: None,
         }
     }
 
@@ -175,7 +194,79 @@ impl Scanner {
             b"7501" => out.extend(std::str::from_utf8(rest).ok().and_then(parse_report).map(Event::Report)),
             b"3008" => self.osc_3008(rest, out),
             b"7" => self.osc_7(rest, out),
+            b"9" => osc_9(rest, out),
+            b"777" => {
+                if let Some(text) = rest.strip_prefix(b"notify;").or((rest == b"notify").then_some(&b""[..])) {
+                    let mut parts = text.splitn(2, |&b| b == b';');
+                    let (title, body) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+                    out.push(Event::Notification(joined(
+                        &String::from_utf8_lossy(title),
+                        &String::from_utf8_lossy(body),
+                    )));
+                }
+            }
+            b"99" => self.osc_99(rest, out),
             _ => {}
+        }
+    }
+
+    /// kitty's `99 ; metadata ; payload`: `i` names the notification, `d=0`
+    /// says more chunks follow, `p` says whether the payload is the title or
+    /// the body, and `e=1` that it is base64.
+    fn osc_99(&mut self, rest: &[u8], out: &mut Vec<Event>) {
+        let mut parts = rest.splitn(2, |&b| b == b';');
+        let (metadata, payload) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        let (mut id, mut done, mut kind, mut base64) = (&b""[..], true, &b"title"[..], false);
+        for pair in metadata.split(|&b| b == b':') {
+            let Some(eq) = pair.iter().position(|&b| b == b'=') else { continue };
+            let (key, value) = (&pair[..eq], &pair[eq + 1..]);
+            match key {
+                b"i" => id = value,
+                b"d" => match value {
+                    b"0" => done = false,
+                    b"1" => done = true,
+                    _ => return,
+                },
+                b"p" => kind = value,
+                b"e" => match value {
+                    b"0" => base64 = false,
+                    b"1" => base64 = true,
+                    _ => return,
+                },
+                _ => {}
+            }
+        }
+        // Queries, closes and liveness checks are not notifications.
+        if !matches!(kind, b"title" | b"body" | b"icon" | b"buttons") {
+            return;
+        }
+        let text = if base64 {
+            let Some(bytes) = std::str::from_utf8(payload).ok().and_then(base64_decode) else {
+                self.kitty = None;
+                return;
+            };
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            String::from_utf8_lossy(payload).into_owned()
+        };
+        let mut pending = match self.kitty.take() {
+            Some(pending) if pending.id == id => pending,
+            _ => Kitty { id: id.to_vec(), ..Kitty::default() },
+        };
+        let field = match kind {
+            b"title" => Some(&mut pending.title),
+            b"body" => Some(&mut pending.body),
+            _ => None,
+        };
+        if let Some(field) = field
+            && field.len() + text.len() <= MAX_PAYLOAD
+        {
+            field.push_str(&text);
+        }
+        if done {
+            out.push(Event::Notification(joined(&pending.title, &pending.body)));
+        } else {
+            self.kitty = Some(pending);
         }
     }
 
@@ -242,6 +333,37 @@ impl Scanner {
             || host.eq_ignore_ascii_case(&self.host)
             || first(host) == first(&self.host)
     }
+}
+
+/// OSC 9: `iTerm2`'s notification text, or one of `ConEmu`'s numbered
+/// commands, of which only 4 (progress) means anything here.
+fn osc_9(rest: &[u8], out: &mut Vec<Event>) {
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let numbered = digits > 0 && rest.get(digits).is_none_or(|&b| b == b';');
+    if !numbered {
+        out.push(Event::Notification(clean(&String::from_utf8_lossy(rest))));
+        return;
+    }
+    let mut fields = rest.split(|&b| b == b';');
+    if fields.next() == Some(b"4") && matches!(fields.next(), Some(b"1" | b"2" | b"3" | b"4")) {
+        out.push(Event::Progress);
+    }
+}
+
+/// A notification's text from its title and body.
+fn joined(title: &str, body: &str) -> Option<String> {
+    match (clean(title), clean(body)) {
+        (Some(title), Some(body)) => clean(&format!("{title}: {body}")),
+        (title, body) => title.or(body),
+    }
+}
+
+/// Text with control characters turned to spaces, trimmed and cut to 200
+/// characters; `None` when nothing is left.
+fn clean(text: &str) -> Option<String> {
+    let spaced: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let cut: String = spaced.trim().chars().take(MAX_MSG).collect();
+    Some(cut.trim_end().to_string()).filter(|text| !text.is_empty())
 }
 
 /// An absolute directory from bytes. One that is not UTF-8 is dropped: the
@@ -596,6 +718,78 @@ mod tests {
     fn a_3008_end_with_no_status_but_failure_has_no_code() {
         let events = scan(&[b"\x1b]3008;start=c;type=command\x1b\\\x1b]3008;end=c;exit=crash\x1b\\"]);
         assert_eq!(events.last(), Some(&Event::CommandEnd { id: "c".into(), exit: CommandExit { code: None } }));
+    }
+
+    fn notes(chunks: &[&[u8]]) -> Vec<Event> {
+        scan(chunks).into_iter().filter(|e| matches!(e, Event::Notification(_) | Event::Progress)).collect()
+    }
+
+    fn note(text: &str) -> Event {
+        Event::Notification(Some(text.into()))
+    }
+
+    #[test]
+    fn osc_9_is_a_notification_with_its_text() {
+        assert_eq!(notes(&[b"\x1b]9;Build finished\x07"]), [note("Build finished")]);
+        assert_eq!(notes(&[b"\x1b]9;Claude needs your permission\x1b\\"]), [note("Claude needs your permission")]);
+        // Text that starts with a number is still text; a `;` in it is kept.
+        assert_eq!(notes(&[b"\x1b]9;3 tests failed; see log\x07"]), [note("3 tests failed; see log")]);
+        assert_eq!(notes(&[b"\x1b]9;\x07"]), [Event::Notification(None)], "no text");
+        // ConEmu's numbered OSC 9 commands other than progress are not
+        // notifications.
+        assert_eq!(notes(&[b"\x1b]9;9;C:\\Users\x07\x1b]9;1;100\x07\x1b]9;12\x07"]), []);
+    }
+
+    #[test]
+    fn notification_text_loses_control_characters_and_is_cut_to_200_characters() {
+        assert_eq!(notes(&["\x1b]9;tab\there\u{7f}\x07".as_bytes()]), [note("tab here")]);
+        let long = format!("\x1b]9;{}\x07", "é".repeat(300));
+        let events = notes(&[long.as_bytes()]);
+        let [Event::Notification(Some(text))] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!(text.chars().count(), 200);
+        // Bytes that are not UTF-8 are replaced, not dropped.
+        assert_eq!(notes(&[b"\x1b]9;caf\xe9\x07"]), [note("caf\u{fffd}")]);
+    }
+
+    #[test]
+    fn osc_9_4_is_progress_and_its_remove_state_is_not() {
+        for state in [&b"\x1b]9;4;1;50\x07"[..], b"\x1b]9;4;2;100\x07", b"\x1b]9;4;3\x07", b"\x1b]9;4;4;10\x1b\\"] {
+            assert_eq!(notes(&[state]), [Event::Progress], "{}", String::from_utf8_lossy(state));
+        }
+        assert_eq!(notes(&[b"\x1b]9;4;0;0\x07", b"\x1b]9;4;0\x07"]), [], "0 removes the progress bar");
+        assert_eq!(notes(&[b"\x1b]9;4;7;1\x07", b"\x1b]9;4;x\x07", b"\x1b]9;4\x07"]), [], "not a state");
+    }
+
+    #[test]
+    fn osc_777_notify_joins_its_title_and_body() {
+        assert_eq!(notes(&[b"\x1b]777;notify;Claude;Needs your input\x07"]), [note("Claude: Needs your input")]);
+        assert_eq!(notes(&[b"\x1b]777;notify;Done\x1b\\"]), [note("Done")], "a title alone");
+        assert_eq!(notes(&[b"\x1b]777;notify;;body; with a semicolon\x07"]), [note("body; with a semicolon")]);
+        assert_eq!(notes(&[b"\x1b]777;notify;;\x07"]), [Event::Notification(None)]);
+        // Other 777 commands are not notifications.
+        assert_eq!(notes(&[b"\x1b]777;preexec\x07\x1b]777;precmd\x07"]), []);
+    }
+
+    #[test]
+    fn osc_99_assembles_title_and_body_chunks_by_id() {
+        assert_eq!(notes(&[b"\x1b]99;;Hello world\x1b\\"]), [note("Hello world")], "a title, done by default");
+        let chunks: [&[u8]; 3] = [
+            b"\x1b]99;i=1:d=0;Build\x1b\\",
+            b"\x1b]99;i=1:d=0:p=body;All tests\x1b\\",
+            b"\x1b]99;i=1:p=body; passed\x1b\\",
+        ];
+        assert_eq!(notes(&chunks), [note("Build: All tests passed")]);
+        // Base64 payloads, with `e=1`.
+        assert_eq!(notes(&[format!("\x1b]99;e=1;{}\x07", b64("Encoded")).as_bytes()]), [note("Encoded")]);
+        // A new id starts over; queries and closes are not notifications.
+        let chunks: [&[u8]; 4] = [
+            b"\x1b]99;i=a:d=0;lost\x1b\\",
+            b"\x1b]99;i=b:p=?;\x1b\\",
+            b"\x1b]99;i=b:p=close;\x1b\\",
+            b"\x1b]99;i=b;kept\x1b\\",
+        ];
+        assert_eq!(notes(&chunks), [note("kept")]);
+        assert_eq!(notes(&[b"\x1b]99;e=1;not*base64\x07", b"\x1b]99;d=x;bad\x07"]), [], "malformed");
     }
 
     fn cwds(events: Vec<Event>) -> Vec<PathBuf> {

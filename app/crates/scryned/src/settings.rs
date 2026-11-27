@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use scryne_protocol::json;
 use scryne_protocol::limits::Limits;
-use scryne_protocol::rows::{NAME_BYTES, ProfileValue, watch_bounds};
+use scryne_protocol::rows::{NAME_BYTES, ProfileValue};
 use scryne_protocol::types::{Id, Object};
 use serde_json::{Value, json};
 
@@ -136,17 +136,8 @@ fn profile(value: &Value) -> Result<ProfileValue, String> {
     if profile.name.is_empty() || profile.name.len() > NAME_BYTES {
         return Err(format!("a name is 1 to {NAME_BYTES} bytes"));
     }
-    if profile.watch.len() > watch_bounds::RULES {
-        return Err(format!("at most {} watch rules", watch_bounds::RULES));
-    }
-    for rule in &profile.watch {
-        let long = rule.label.as_ref().is_some_and(|label| label.len() > watch_bounds::LABEL_BYTES)
-            || rule.pattern.len() > watch_bounds::PATTERN_BYTES
-            || rule.until.as_ref().is_some_and(|until| until.len() > watch_bounds::PATTERN_BYTES);
-        if long {
-            return Err("a watch rule is over its byte bounds".into());
-        }
-    }
+    // Bounds, and every pattern compiles, as for `terminal.create`.
+    crate::attention::compile(&profile.watch)?;
     Ok(profile)
 }
 
@@ -278,5 +269,18 @@ mod tests {
         ] {
             assert!(Settings::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_profile_watch_rule_that_does_not_compile_refuses_the_settings() {
+        let rule = |pattern: &str| {
+            format!(
+                r#"{{"profiles": {{"d": {{"name": "D", "kind": "shell", "watch": [{{"label": null,
+                "pattern": "{pattern}", "status": "needsAuth", "until": null}}]}}}}}}"#
+            )
+        };
+        assert!(Settings::parse(&rule("[Pp]assword:")).is_ok());
+        let error = Settings::parse(&rule("(unclosed")).err().unwrap();
+        assert!(error.contains("watch pattern (unclosed does not compile"), "{error}");
     }
 }

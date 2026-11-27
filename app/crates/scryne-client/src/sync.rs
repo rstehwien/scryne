@@ -51,6 +51,12 @@ impl View {
         self.rows.get(&(kind.to_string(), id.clone()))
     }
 
+    /// The journal sequence the published rows show, once ready: what a
+    /// mutation bound to everything observed (`attention.dismissAll`) names.
+    pub fn sequence(&self) -> Option<u64> {
+        self.sequence.filter(|_| self.ready)
+    }
+
     /// Published, current and live.
     pub fn is_ready(&self) -> bool {
         self.ready && !self.stale
@@ -191,9 +197,11 @@ mod tests {
         assert_eq!(view.rows().count(), 0, "nothing published while staging");
         let last = RowsPage { rows: vec![row("p2", "r1")], next_cursor: None, sequence: U64(7) };
         assert_eq!(view.page(last), Err(7));
+        assert_eq!(view.sequence(), None, "nothing observed before ready");
         view.ready(7);
-        assert_eq!(view.rows().count(), 2);
+        assert_eq!((view.rows().count(), view.sequence()), (2, Some(7)));
         assert_eq!(view.event(&event(8, vec![put(row("p1", "r2"))])), Applied::Applied);
+        assert_eq!(view.sequence(), Some(8));
         assert_eq!(view.event(&event(8, vec![put(row("p1", "r9"))])), Applied::Ignored, "already applied");
         assert_eq!(view.get("project", &id("p1")).unwrap().revision, id("r2"));
         assert_eq!(view.event(&event(9, Vec::new())), Applied::Applied, "an empty event advances the cursor");

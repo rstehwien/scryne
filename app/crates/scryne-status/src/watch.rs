@@ -111,11 +111,18 @@ impl LineWatcher {
     /// A watcher for `rules`, with `typed` writes made so far. Fails on a
     /// pattern that is not a regular expression.
     pub fn new(rules: &[WatchRule], typed: u64) -> Result<Self, regex::Error> {
+        Self::with_limit(rules, typed, usize::MAX)
+    }
+
+    /// As [`Self::new`], with the patterns and the `until` patterns each
+    /// compiled within `bytes / 2`, so that together they fit `bytes`.
+    pub fn with_limit(rules: &[WatchRule], typed: u64, bytes: usize) -> Result<Self, regex::Error> {
         let untils: Vec<(usize, &str)> =
             rules.iter().enumerate().filter_map(|(rule, r)| Some((rule, r.until.as_deref()?))).collect();
+        let set = |patterns: Vec<&str>| regex::RegexSetBuilder::new(patterns).size_limit(bytes / 2).build();
         Ok(Self {
-            patterns: regex::RegexSet::new(rules.iter().map(|rule| rule.pattern.as_str()))?,
-            untils: regex::RegexSet::new(untils.iter().map(|(_, until)| *until))?,
+            patterns: set(rules.iter().map(|rule| rule.pattern.as_str()).collect())?,
+            untils: set(untils.iter().map(|(_, until)| *until).collect())?,
             until_rules: untils.iter().map(|(rule, _)| *rule).collect(),
             line: Vec::new(),
             pending_cr: false,
@@ -366,6 +373,15 @@ mod tests {
         p.idle();
         p.feed(b"\r\n");
         assert_eq!(p.hits(), [WatchHit::Until { rule: 0 }], "a partial line ends it once");
+    }
+
+    #[test]
+    fn patterns_over_the_compiled_size_limit_fail() {
+        let rules = [WatchRule::new(r"\w{1000}")];
+        assert!(LineWatcher::with_limit(&rules, 0, 1 << 20).is_err());
+        assert!(LineWatcher::with_limit(&[WatchRule::new("Password:")], 0, 1 << 20).is_ok());
+        let until = [WatchRule { pattern: "x".into(), state: None, until: Some(r"\w{1000}".into()) }];
+        assert!(LineWatcher::with_limit(&until, 0, 1 << 20).is_err());
     }
 
     #[test]

@@ -57,6 +57,7 @@ impl World {
             .env("SCRYNE_CLIENT_DIR", &self.client)
             .env("SCRYNE_CREDENTIAL_STORE", "file")
             .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
+            .env_remove("SCRYNE_SESSION_ID")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -540,6 +541,80 @@ fn terminal_sessions_from_new_to_remove() {
     let listed = out(&world.scry(&["ls"], ""));
     assert_eq!(listed.lines().count(), 1, "{listed}");
     assert!(listed.starts_with(&again));
+}
+
+/// The inbox, its actions bound to the revision or sequence shown, and
+/// reports from a hook.
+#[cfg(unix)]
+#[test]
+fn attention_inbox_read_dismiss_clear_and_report() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize({
+        let dir = world.root.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .unwrap();
+    assert_eq!(code(&world.scry(&["root", "add", dir.to_str().unwrap()], "")), 0);
+    let created = world.scry(&["new", "--cwd", dir.to_str().unwrap(), "--", "/bin/sh", "-c", "exec cat"], "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    let session = out(&created).trim().to_string();
+    let inbox = |world: &World| {
+        let output = world.scry(&["inbox"], "");
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        let text = out(&output);
+        let mut lines = text.lines();
+        let sequence = lines.next().unwrap().strip_prefix("sequence\t").unwrap().to_string();
+        let rows: Vec<Vec<String>> =
+            lines.map(|line| line.trim_end().split('\t').map(str::to_string).collect()).collect();
+        (sequence, rows)
+    };
+    assert_eq!(inbox(&world).1, Vec::<Vec<String>>::new(), "nothing needs you yet");
+    let missing = world.scry(&["report", "done"], "");
+    assert_eq!(code(&missing), 2, "no session and no SCRYNE_SESSION_ID: {}", err(&missing));
+
+    let reported = world.scry(&["report", "done", "--session", &session, "--app", "hook"], "");
+    assert_eq!(code(&reported), 0, "{}", err(&reported));
+    let row = fields(&reported);
+    assert_eq!(
+        (row[0].as_str(), row[2].as_str(), row[3].as_str(), row[4].as_str()),
+        (session.as_str(), "done", "unread", "report")
+    );
+    assert_eq!(row[5], "hook");
+    let (_, rows) = inbox(&world);
+    assert_eq!(rows, std::slice::from_ref(&row));
+    let read = world.scry(&["read", &session, "--rev", &row[1]], "");
+    assert_eq!(code(&read), 0, "{}", err(&read));
+    let read = fields(&read);
+    assert_eq!((read[2].as_str(), read[3].as_str()), ("done", "read"));
+    let stale = world.scry(&["dismiss", &session, "--rev", &row[1]], "");
+    assert_eq!(code(&stale), 1, "the revision the user saw is gone: {}", err(&stale));
+    let dismissed = world.scry(&["dismiss", &session, "--rev", &read[1]], "");
+    assert_eq!(code(&dismissed), 0, "{}", err(&dismissed));
+    assert_eq!(fields(&dismissed)[2..5], ["idle", "read", "manual"]);
+    assert_eq!(inbox(&world).1, Vec::<Vec<String>>::new());
+    let all = out(&world.scry(&["inbox", "--all"], ""));
+    assert!(all.lines().any(|line| line.starts_with(&session)), "{all}");
+
+    let blocked = ["report", "blocked", "--kind", "permission", "--message", "Run tests?", "--session", &session];
+    assert_eq!(code(&world.scry(&blocked, "")), 0);
+    let (observed, rows) = inbox(&world);
+    assert_eq!((rows[0][2].as_str(), rows[0][6].as_str()), ("needsPermission", "Run tests?"));
+    let usage = world.scry(&["clear", "--all"], "");
+    assert_eq!(code(&usage), 2, "--all takes the sequence shown: {}", err(&usage));
+    assert_eq!(code(&world.scry(&["report", "blocked", "--kind", "auth", "--session", &session], "")), 0);
+    let stale = world.scry(&["clear", "--all", "--seq", &observed], "");
+    assert_eq!(code(&stale), 1, "attention changed after the sequence shown: {}", err(&stale));
+    let (observed, rows) = inbox(&world);
+    assert_eq!(rows[0][2], "needsAuth");
+    let cleared = world.scry(&["clear", "--all", "--seq", &observed], "");
+    assert_eq!((code(&cleared), out(&cleared).trim()), (0, "1"), "{}", err(&cleared));
+    assert_eq!(inbox(&world).1, Vec::<Vec<String>>::new());
+    let done = world.scry(&["dismiss", "--all", "--seq", &inbox(&world).0], "");
+    assert_eq!((code(&done), out(&done).trim()), (0, "0"));
 }
 
 /// A session created without a terminal starts at 80x24; attaching on a

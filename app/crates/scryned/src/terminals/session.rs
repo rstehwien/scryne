@@ -8,17 +8,23 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use alacritty_terminal::event::{Event, WindowSize};
+use alacritty_terminal::term::TermMode;
 use scryne_protocol::methods::{
     AttachMode, AttachResume, Attachment, Release, Resize, ScrollbackParams, ScrollbackRows, TakeControl, TerminalReady,
 };
+use scryne_protocol::rows::AttentionValue;
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::screen::{Change, Update, encode_record};
-use scryne_protocol::types::{Control, Digest, Direction, Id, Size, StreamDescriptor, StreamKind, Time, U64};
+use scryne_protocol::types::{
+    Control, Digest, Direction, Exit, Id, Revision, Row, Size, StreamDescriptor, StreamKind, Time, U64,
+};
+use scryne_status::osc;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::{Handle, evicted};
+use crate::attention::{Action, Attention};
 use crate::platform::{Ender, ExitStatus, Spawned, Terminal};
 use crate::server::streams::{Overflow, Streams};
 use crate::server::{Command, Shared, new_id};
@@ -126,6 +132,24 @@ pub enum Msg {
         reply: Reply<()>,
     },
     Disconnect(Id),
+    /// An attachment's focus report.
+    Focus {
+        connection: Id,
+        attachment: Id,
+        focused: bool,
+        reply: Reply<()>,
+    },
+    /// A client's attention action at the revision it observed.
+    Attention {
+        action: Action,
+        expected: Revision,
+        reply: Reply<Row>,
+    },
+    /// `session.report`.
+    Report {
+        report: osc::Report,
+        reply: Reply<Row>,
+    },
     Exited(ExitStatus),
     Written(Written),
     /// The final screen was evicted.
@@ -237,6 +261,16 @@ pub struct Session {
     size: term::Size,
     pixels: Option<(u32, u32)>,
     ending: Vec<Reply<()>>,
+    /// The status model; none for a session the last daemon ran.
+    attention: Option<Attention>,
+    /// The last attention value published.
+    published: Option<AttentionValue>,
+    exit: Option<Exit>,
+}
+
+/// The model's clock: the runtime's, so that paused test time holds.
+fn model_now() -> std::time::Instant {
+    Instant::now().into_std()
 }
 
 fn usize_of(count: u32) -> usize {
@@ -259,8 +293,22 @@ fn conflict(control: &Control) -> RpcError {
     RpcError::app(ErrorKind::Conflict, "Control changed").with_details(json!({"control": control}))
 }
 
+/// What a new session's attention starts from: its model, and the row
+/// value its creation published.
+pub struct Watched {
+    pub attention: Attention,
+    pub published: AttentionValue,
+}
+
 /// Starts a live session's task and threads.
-pub fn start(shared: &Arc<Shared>, id: &Id, spawned: Spawned, size: term::Size, command: Option<String>) -> Handle {
+pub fn start(
+    shared: &Arc<Shared>,
+    id: &Id,
+    spawned: Spawned,
+    size: term::Size,
+    command: Option<String>,
+    watched: Watched,
+) -> Handle {
     let (tx, rx) = mpsc::unbounded_channel();
     let handle = Handle(tx.clone());
     let Spawned { mut reader, mut writer, terminal, mut process, ender } = spawned;
@@ -314,7 +362,9 @@ pub fn start(shared: &Arc<Shared>, id: &Id, spawned: Spawned, size: term::Size, 
         eof: false,
         ended_by_request: false,
     };
-    let session = Session::new(shared, id, handle.clone(), Some(live), None, size);
+    let mut session = Session::new(shared, id, handle.clone(), Some(live), None, size);
+    session.attention = Some(watched.attention);
+    session.published = Some(watched.published);
     tokio::spawn(session.run(rx, Some(output_rx)));
     handle
 }
@@ -379,6 +429,9 @@ impl Session {
             size,
             pixels: None,
             ending: Vec::new(),
+            attention: None,
+            published: None,
+            exit: None,
         }
     }
 
@@ -395,6 +448,13 @@ impl Session {
                 bytes = next_output(&mut output) => {
                     if let Some(bytes) = bytes {
                         self.output(&bytes);
+                        // The PTY has nothing more for now: a prompt is waiting.
+                        if output.as_ref().is_some_and(mpsc::Receiver::is_empty)
+                            && let Some(attention) = &mut self.attention
+                        {
+                            attention.idle(model_now());
+                        }
+                        self.publish_attention();
                     } else {
                         output = None;
                         self.eof();
@@ -416,7 +476,12 @@ impl Session {
         let sync = live.and_then(|live| live.emulator.sync_deadline()).map(Instant::from_std);
         let typing = live.and_then(|live| live.typing.as_ref()).map(Typing::due);
         let drain = live.and_then(|live| live.exit.as_ref()).map(|(_, at)| *at + DRAIN);
-        [lease, sync, typing, drain].into_iter().flatten().min()
+        let read = self
+            .attention
+            .as_ref()
+            .and_then(|attention| attention.read_due(model_now()))
+            .map(|due| Instant::now() + due);
+        [lease, sync, typing, drain, read].into_iter().flatten().min()
     }
 
     fn timers(&mut self) {
@@ -445,6 +510,10 @@ impl Session {
         if drained {
             self.finish();
         }
+        if let Some(attention) = &mut self.attention {
+            attention.tick(model_now());
+        }
+        self.publish_attention();
     }
 
     /// Handles one message; false stops the task.
@@ -491,6 +560,15 @@ impl Session {
             }
             Msg::End { force, reply } => self.end(force, reply),
             Msg::Disconnect(connection) => self.disconnect(&connection),
+            Msg::Focus { connection, attachment, focused, reply } => {
+                let _ = reply.send(self.focus(&connection, &attachment, focused));
+            }
+            Msg::Attention { action, expected, reply } => {
+                let _ = reply.send(self.act(action, &expected));
+            }
+            Msg::Report { report, reply } => {
+                let _ = reply.send(self.report(&report));
+            }
             Msg::Exited(status) => {
                 if let Some(live) = &mut self.live {
                     live.exit = Some((status, Instant::now()));
@@ -531,6 +609,12 @@ impl Session {
         }
         let mut bell = false;
         let mut replies = Vec::new();
+        if let Some(attention) = &mut self.attention {
+            let reply = attention.output(bytes, model_now());
+            if !reply.is_empty() {
+                replies.push(reply);
+            }
+        }
         for event in live.emulator.take_events() {
             match event {
                 Event::PtyWrite(text) => replies.push(text.into_bytes()),
@@ -544,6 +628,9 @@ impl Session {
         }
         for bytes in replies {
             let _ = live.writer.send(Job { bytes, report: None });
+        }
+        if bell && let Some(attention) = &mut self.attention {
+            attention.bell(model_now());
         }
         self.publish(bell);
     }
@@ -813,6 +900,9 @@ impl Session {
     /// Removes an attachment and closes its streams.
     fn drop_attachment(&mut self, attachment: &Id) -> Option<Attached> {
         let attached = self.attachments.remove(attachment)?;
+        if let Some(attention) = &mut self.attention {
+            attention.forget(attachment, model_now());
+        }
         attached.conn.streams.lock().expect("streams lock").close_attachment(attachment);
         Some(attached)
     }
@@ -841,6 +931,9 @@ impl Session {
             self.attachments.iter().filter(|(_, a)| &a.conn.id == connection).map(|(id, _)| id.clone()).collect();
         for id in gone {
             self.attachments.remove(&id);
+            if let Some(attention) = &mut self.attention {
+                attention.forget(&id, model_now());
+            }
         }
         self.release_if_gone(connection);
     }
@@ -992,9 +1085,15 @@ impl Session {
             Self::credit(attached, stream, u64::from(self.limits.terminal_input_queue_bytes));
             return;
         }
+        if length > 0
+            && let Some(attention) = &mut self.attention
+        {
+            attention.typed(bytes.iter().any(|b| matches!(b, b'\r' | b'\n')), model_now());
+        }
         let live = self.live.as_ref().expect("checked above");
         let job = Job { bytes, report: Some((attachment.clone(), connection.clone(), stream, offset)) };
         let _ = live.writer.send(job);
+        self.publish_attention();
     }
 
     fn credit(attached: &Attached, stream: u32, window: u64) {
@@ -1090,8 +1189,16 @@ impl Session {
         } else {
             "exited"
         };
-        let exit = json!({"code": status.code, "signal": status.signal, "endedAt": Time::from_unix_millis(ended_ms),
-            "reason": reason});
+        let exit = Exit {
+            code: status.code.map(i64::from),
+            signal: status.signal.clone(),
+            ended_at: Time::from_unix_millis(ended_ms),
+            reason: reason.to_string(),
+        };
+        if let Some(attention) = &mut self.attention {
+            attention.exited(status.code, status.signal.as_deref(), model_now());
+        }
+        self.exit = Some(exit.clone());
         let file = shared.terminals.history_file(&self.id);
         let kept = crate::platform::private_dir(&shared.terminals.dir)
             .and_then(|()| crate::platform::write_private(&file, &screen))
@@ -1099,7 +1206,7 @@ impl Session {
         let control = self.lease.control(Instant::now());
         self.update_row(|value| {
             value.insert("state".into(), json!("exited"));
-            value.insert("exit".into(), exit);
+            value.insert("exit".into(), json!(exit));
             value.insert("control".into(), json!(control));
             value.insert("history".into(), json!(if kept { "available" } else { "unavailable" }));
         });
@@ -1108,9 +1215,80 @@ impl Session {
             let ids = shared.terminals.retain(&self.id, ended_ms, u64_of(screen.len()), &shared);
             evicted(&shared, ids);
         }
+        self.publish_attention();
         for reply in self.ending.drain(..) {
             let _ = reply.send(Ok(()));
         }
+    }
+
+    // ----- attention ---------------------------------------------------
+
+    /// Publishes the attention row when the model's value changed.
+    fn publish_attention(&mut self) {
+        let Some(attention) = &mut self.attention else { return };
+        let Some(shared) = self.shared.upgrade() else { return };
+        let now_ms = shared.ops.now_ms();
+        let value = attention.value(&self.id, self.exit.as_ref(), now_ms);
+        if self.published.as_ref() == Some(&value) {
+            return;
+        }
+        if let Ok(Some(_)) = shared.workspace.attention_put(&shared.state, &self.id, &value, now_ms) {
+            self.published = Some(value);
+        }
+    }
+
+    fn attention_row(&self, shared: &Shared) -> Result<Row, RpcError> {
+        shared.state.get("attention", &self.id).ok_or_else(|| RpcError::app(ErrorKind::NotFound, "No such session"))
+    }
+
+    /// A focus report. When the attachment holds control and the program
+    /// asked for focus events, the change reaches the program too.
+    fn focus(&mut self, connection: &Id, attachment: &Id, focused: bool) -> Result<(), RpcError> {
+        self.mine(connection, attachment)?;
+        let Some(attention) = &mut self.attention else { return Ok(()) };
+        if !attention.focus(attachment, focused, model_now()) {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if self.lease.expire(now) {
+            self.publish_control();
+        }
+        if self.lease.holder.as_ref() == Some(connection)
+            && let Some(live) = &self.live
+            && live.exit.is_none()
+            && live.emulator.mode().contains(TermMode::FOCUS_IN_OUT)
+        {
+            let bytes = if focused { b"\x1b[I" } else { b"\x1b[O" };
+            let _ = live.writer.send(Job { bytes: bytes.to_vec(), report: None });
+        }
+        self.publish_attention();
+        Ok(())
+    }
+
+    /// An attention action at the revision the client observed. A session
+    /// the last daemon ran has no model: its stored row is changed.
+    fn act(&mut self, action: Action, expected: &Revision) -> Result<Row, RpcError> {
+        let shared = self.shared.upgrade().ok_or_else(|| RpcError::app(ErrorKind::NotFound, "No such session"))?;
+        let Some(attention) = &mut self.attention else {
+            return shared.workspace.attention_act(&shared.state, &self.id, expected, action, shared.ops.now_ms());
+        };
+        let row = shared.state.get("attention", &self.id);
+        let row = row.ok_or_else(|| RpcError::app(ErrorKind::NotFound, "No such session"))?;
+        if &row.revision != expected || !attention.act(action, model_now()) {
+            return Err(crate::workspace::attention_changed(&row));
+        }
+        self.publish_attention();
+        self.attention_row(&shared)
+    }
+
+    fn report(&mut self, report: &osc::Report) -> Result<Row, RpcError> {
+        let shared = self.shared.upgrade().ok_or_else(|| RpcError::app(ErrorKind::NotFound, "No such session"))?;
+        let (Some(attention), Some(_)) = (&mut self.attention, &self.live) else {
+            return Err(invalid_state("The session has exited"));
+        };
+        attention.report(report, model_now());
+        self.publish_attention();
+        self.attention_row(&shared)
     }
 
     fn set_state(&mut self, state: &str) {

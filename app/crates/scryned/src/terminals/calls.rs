@@ -7,16 +7,19 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scryne_protocol::methods::{
-    Attach, AttachmentRef, ProjectRemove, ProjectSessions, Release, Resize, ResumeMode, ScrollbackParams, SessionAt,
-    TakeControl, TerminalCreate, TerminalEnd, TerminalReady, TerminalRename, TerminalResume,
+    Attach, AttachmentRef, DismissAll, Focus, ProjectRemove, ProjectSessions, Release, Resize, ResumeMode,
+    ScrollbackParams, SessionAt, SessionReport, TakeControl, TerminalCreate, TerminalEnd, TerminalReady,
+    TerminalRename, TerminalResume,
 };
-use scryne_protocol::rows::{ProfileValue, Restore, SessionValue};
+use scryne_protocol::rows::{AttentionValue, ProfileKind, ProfileValue, Restore, SessionValue, WatchRule};
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Disposition, Id, Location, Meta, Operation, Row, Size};
+use scryne_status::status::Setup;
 use serde_json::{Value, json};
 
 use super::launch::{Request, Typed, plan};
-use super::session::{self, Msg};
+use super::session::{self, Msg, Watched};
+use crate::attention::{self, Action, Attention};
 use crate::ops::{Failure, Stop};
 use crate::platform::Launch;
 use crate::server::dispatch::Context;
@@ -54,6 +57,10 @@ struct Spec {
     meta: Meta,
     label: Option<String>,
     agent_conversation_id: Option<String>,
+    /// Rules added to the profile's.
+    watch: Vec<WatchRule>,
+    agent: Option<bool>,
+    monitor: Option<bool>,
 }
 
 /// Starts a session: resolve, spawn, publish its row, start its task.
@@ -71,6 +78,10 @@ async fn launch(shared: &Arc<Shared>, session_id: &Id, spec: Spec) -> Result<Val
         return Err(RpcError::app(ErrorKind::NotFound, "No such project"));
     }
     let profile = spec.profile_id.as_ref().map(|id| profile(shared, id)).transpose()?;
+    let rules: Vec<WatchRule> = profile.iter().flat_map(|p| p.watch.iter()).chain(&spec.watch).cloned().collect();
+    let agent = spec.agent.unwrap_or_else(|| profile.as_ref().is_some_and(|p| p.agent || p.kind == ProfileKind::Agent));
+    let monitor = spec.monitor.unwrap_or_else(|| profile.as_ref().is_some_and(|p| p.monitor));
+    attention::compile(&rules).map_err(RpcError::invalid_params)?;
     let planned = {
         let shared = Arc::clone(shared);
         let session_id = session_id.clone();
@@ -96,13 +107,16 @@ async fn launch(shared: &Arc<Shared>, session_id: &Id, spec: Spec) -> Result<Val
     if session::history(&shared.limits, size).is_none() {
         return Err(session::state_limit(&shared.limits));
     }
+    let setup = Setup { agent, command: planned.command.is_some(), monitor };
+    let now = shared.ops.now_ms();
+    let mut model =
+        Attention::new(setup, &rules, tokio::time::Instant::now().into_std(), now).map_err(RpcError::invalid_params)?;
     let launch = Launch { argv: planned.argv.clone(), cwd: Some(planned.cwd.clone()), env: planned.env, size };
     let spawner = shared.terminals.spawner();
     let spawned = tokio::task::spawn_blocking(move || spawner.spawn(&launch))
         .await
         .map_err(io)?
         .map_err(|error| RpcError::app(ErrorKind::Io, format!("Starting {} failed: {error}", planned.argv[0])))?;
-    let now = shared.ops.now_ms();
     let value = json!({
         "projectId": spec.project_id,
         "profileId": spec.profile_id,
@@ -122,11 +136,13 @@ async fn launch(shared: &Arc<Shared>, session_id: &Id, spec: Spec) -> Result<Val
     });
     let Value::Object(value) = value else { unreachable!("a JSON object") };
     let row = Row { kind: "session".into(), id: session_id.clone(), revision: new_id(), value };
-    if let Err(error) = shared.workspace.session_create(&shared.state, row, now) {
+    let published: AttentionValue = model.value(session_id, None, now);
+    if let Err(error) = shared.workspace.session_create(&shared.state, row, &published, now) {
         let _ = spawned.ender.end(true);
         return Err(error);
     }
-    let handle = session::start(shared, session_id, spawned, size, planned.command.clone());
+    let watched = Watched { attention: model, published };
+    let handle = session::start(shared, session_id, spawned, size, planned.command.clone(), watched);
     shared.terminals.insert(session_id.clone(), handle);
     Ok(json!({"sessionId": session_id, "typed": planned.command}))
 }
@@ -147,6 +163,9 @@ pub async fn create(shared: &Arc<Shared>, operation: Operation, params: Terminal
         meta: params.meta,
         label: params.label.flatten(),
         agent_conversation_id: None,
+        watch: params.watch.unwrap_or_default(),
+        agent: params.agent,
+        monitor: params.monitor,
     };
     shared.ops.run(operation, |_| async { launch(shared, &session_id, spec).await.map_err(Failure::Error) }).await
 }
@@ -212,6 +231,9 @@ pub async fn resume(shared: &Arc<Shared>, operation: Operation, params: Terminal
             meta: old.meta,
             label: old.label,
             agent_conversation_id: old.agent_conversation_id,
+            watch: Vec::new(),
+            agent: None,
+            monitor: None,
         };
         let mut value = launch(shared, &session_id, spec).await?;
         value["profileId"] = json!(old.profile_id);
@@ -442,4 +464,98 @@ pub async fn detach(shared: &Arc<Shared>, context: &Context, params: AttachmentR
     let attachment = params.attachment_id;
     let detached = handle.ask(|reply| Msg::Detach { connection, attachment, reply }).await?;
     Ok(json!({"detached": detached}))
+}
+
+/// `terminal.focus`: no operation record.
+pub async fn focus(shared: &Arc<Shared>, context: &Context, params: Focus) -> Result<Value, RpcError> {
+    let handle = attached(context, &params.attachment_id, shared)?;
+    let connection = context.connection_id.clone();
+    let (attachment, focused) = (params.attachment_id, params.focused);
+    handle.ask(|reply| Msg::Focus { connection, attachment, focused, reply }).await?;
+    Ok(json!({"ok": true}))
+}
+
+/// One attention action at an observed revision: the session's task
+/// models it while there is one, and the stored row is changed otherwise.
+async fn act(shared: &Arc<Shared>, session: &Id, expected: &Id, action: Action) -> Result<Row, RpcError> {
+    if let Ok(handle) = shared.terminals.get(session) {
+        let expected = expected.clone();
+        match handle.ask(|reply| Msg::Attention { action, expected: expected.clone(), reply }).await {
+            Err(error) if error.data.as_ref().is_some_and(|data| data.kind == ErrorKind::NotFound) => {}
+            done => return done,
+        }
+    }
+    shared.workspace.attention_act(&shared.state, session, expected, action, shared.ops.now_ms())
+}
+
+/// `attention.markRead`, `attention.dismiss` and `attention.clear`.
+pub async fn attention(shared: &Arc<Shared>, operation: Operation, params: SessionAt, action: Action) -> Operation {
+    shared
+        .ops
+        .run(operation, |_| async {
+            let row =
+                within(params.deadline_ms, act(shared, &params.session_id, &params.expected_revision, action)).await?;
+            Ok(json!({"row": row}))
+        })
+        .await
+}
+
+/// `attention.dismissAll`: nothing changes when any attention changed
+/// after the client's journal sequence; each row then goes at the revision
+/// that sequence showed, so a change racing this one is kept.
+pub async fn dismiss_all(shared: &Arc<Shared>, operation: Operation, params: DismissAll) -> Operation {
+    shared
+        .ops
+        .run(operation, |control| async move {
+            let rows = shared.state.attention_since(params.expected_sequence.0).map_err(Failure::Error)?;
+            let project = |session: &Id| {
+                rows.iter()
+                    .find(|row| row.kind == "session" && &row.id == session)
+                    .and_then(|row| row.value.get("projectId"))
+                    .cloned()
+            };
+            let mut targets = Vec::new();
+            for row in rows.iter().filter(|row| row.kind == "attention") {
+                let Ok(value) = serde_json::from_value::<AttentionValue>(Value::Object(row.value.clone())) else {
+                    continue;
+                };
+                let in_project =
+                    params.project_id.as_ref().is_none_or(|wanted| project(&row.id) == Some(json!(wanted)));
+                if in_project
+                    && params.statuses.contains(&value.status)
+                    && let Some(action) = Action::for_status(value.status)
+                {
+                    targets.push((row.id.clone(), row.revision.clone(), action));
+                }
+            }
+            if !targets.is_empty() {
+                control.effects(Disposition::Partial);
+            }
+            let mut done = 0u32;
+            within(params.deadline_ms, async {
+                for (session, revision, action) in &targets {
+                    if act(shared, session, revision, *action).await.is_ok() {
+                        done += 1;
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+            control.effects(Disposition::Committed);
+            Ok(json!({"rows": done}))
+        })
+        .await
+}
+
+/// `session.report`: the OSC 7501 report as a method.
+pub async fn report(shared: &Arc<Shared>, operation: Operation, params: SessionReport) -> Operation {
+    shared
+        .ops
+        .run(operation, |_| async {
+            let handle = shared.terminals.get(&params.session_id).map_err(Failure::Error)?;
+            let report = attention::report_of(&params);
+            let row = within(params.deadline_ms, handle.ask(|reply| Msg::Report { report, reply })).await?;
+            Ok(json!({"row": row}))
+        })
+        .await
 }

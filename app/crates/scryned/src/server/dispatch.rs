@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{Shared, new_id, random32};
+use crate::attention::Action;
 use crate::ops::{Begun, Failure};
 use crate::state::Outlet;
 use crate::terminals::{Conn, calls};
@@ -153,6 +154,7 @@ async fn answer(
             Call::TerminalReady(params) => calls::ready(shared, context, params).await,
             Call::TerminalScrollback(params) => calls::scrollback(shared, context, params).await,
             Call::TerminalDetach(params) => calls::detach(shared, context, params).await,
+            Call::TerminalFocus(params) => calls::focus(shared, context, params).await,
             call => query(shared, context, call, &request.id),
         }
     };
@@ -267,18 +269,26 @@ const SHARED: &[&str] = &[
     "terminal.remove",
 ];
 
+/// Attention changes need a synchronized connection too, and continue
+/// while the daemon drains.
+const ATTENTION: &[&str] =
+    &["attention.markRead", "attention.dismiss", "attention.clear", "attention.dismissAll", "session.report"];
+
 async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: Instant) -> Result<Value, RpcError> {
     let mutation = call.mutation().expect("mutations carry operation fields");
-    if SHARED.contains(&call.method()) {
-        if !shared.state.synced(&context.connection_id) {
-            return Err(RpcError::app(
-                ErrorKind::InvalidState,
-                "Synchronize project, root, session and attention state first",
-            ));
-        }
-        if shared.draining.load(Ordering::SeqCst) {
-            return Err(RpcError::app(ErrorKind::Draining, "The daemon is draining"));
-        }
+    let method = call.method();
+    if (SHARED.contains(&method) || ATTENTION.contains(&method)) && !shared.state.synced(&context.connection_id) {
+        return Err(RpcError::app(
+            ErrorKind::InvalidState,
+            "Synchronize project, root, session and attention state first",
+        ));
+    }
+    if SHARED.contains(&method) && shared.draining.load(Ordering::SeqCst) {
+        return Err(RpcError::app(ErrorKind::Draining, "The daemon is draining"));
+    }
+    // A rule that does not compile refuses the request itself.
+    if let Call::TerminalCreate(params) = &call {
+        crate::attention::compile(params.watch.as_deref().unwrap_or_default()).map_err(RpcError::invalid_params)?;
     }
     let begun =
         shared.ops.begin(&mutation.operation_id, call.method(), &call.params(), received, mutation.deadline_ms)?;
@@ -316,6 +326,15 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
         }
         Call::TerminalResize(params) => Ok(accepted(calls::resize(shared, context, operation, params).await)),
         Call::TerminalRelease(params) => Ok(accepted(calls::release(shared, context, operation, params).await)),
+        Call::AttentionMarkRead(params) => {
+            Ok(accepted(calls::attention(shared, operation, params, Action::MarkRead).await))
+        }
+        Call::AttentionDismiss(params) => {
+            Ok(accepted(calls::attention(shared, operation, params, Action::Dismiss).await))
+        }
+        Call::AttentionClear(params) => Ok(accepted(calls::attention(shared, operation, params, Action::Clear).await)),
+        Call::AttentionDismissAll(params) => Ok(accepted(calls::dismiss_all(shared, operation, params).await)),
+        Call::SessionReport(params) => Ok(accepted(calls::report(shared, operation, params).await)),
         other => {
             let error = unsupported(other.method());
             Ok(accepted(shared.ops.run_now(operation, |_| Err(Failure::Error(error)))))
