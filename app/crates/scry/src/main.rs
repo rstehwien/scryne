@@ -15,9 +15,10 @@ use scry::workspace::{self, ProjectChange, Sessions};
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
-    /// The connection profile to use instead of the current one.
-    #[arg(long, global = true)]
-    profile: Option<String>,
+    /// The connection profile to use instead of the current one. `--profile`
+    /// on `new` is a launch profile.
+    #[arg(long, global = true, value_name = "NAME")]
+    connection: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -562,7 +563,7 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
             Remote::Bridge { start } => scry::route::remote_bridge(&paths, *start),
         };
     }
-    let context = Context::from_env(cli.profile)?;
+    let context = Context::from_env(cli.connection)?;
     match cli.command {
         Command::Remote(_) => unreachable!("handled above"),
         Command::Login { name, route } => run::login(&context, name.as_deref(), &route.login()).await,

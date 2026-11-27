@@ -290,7 +290,6 @@ fn kill_helper(scry: u32) {
 /// running on a new connection, then ended.
 #[cfg(unix)]
 fn session_flow(world: &World, name: &str, dir: &str, cut: &dyn Fn(u32)) {
-    // `scry use`, since `--profile` after `new` names a launch profile.
     let used = world.scry(&["use", name], "");
     assert_eq!(code(&used), 0, "{}", err(&used));
     let issued = world.scry(&["token", "issue", "--label", "second"], "");
@@ -433,11 +432,11 @@ fn private_wss_trusts_a_local_ca_or_a_provisioned_pin() {
     assert_eq!(out(&trusted), format!("tailnet\t{workspace}\n"));
     let pinned = login("pinned", &["--url", &by_address, "--workspace", &workspace, "--pin", &issued.leaf_pin]);
     assert_eq!(code(&pinned), 0, "{}", err(&pinned));
-    let listed = world.scry(&["--profile", "pinned", "token", "list"], "");
+    let listed = world.scry(&["--connection", "pinned", "token", "list"], "");
     assert_eq!(code(&listed), 0, "{}", err(&listed));
     // A cut route leaves the profile working on the next connection.
     proxy.cut();
-    let listed = world.scry(&["--profile", "tailnet", "token", "list"], "");
+    let listed = world.scry(&["--connection", "tailnet", "token", "list"], "");
     assert_eq!(code(&listed), 0, "{}", err(&listed));
     assert!(!world.profiles().contains(&secret), "profiles never hold a secret");
 
@@ -633,7 +632,7 @@ fn ssh_route_to_this_machine() {
     let path = world.client.join("profiles.json");
     let profiles = String::from_utf8(platform::read_private(&path).unwrap()).unwrap();
     platform::write_private(&path, profiles.replace(&pin, &"0".repeat(64)).as_bytes()).unwrap();
-    let refused = world.scry(&["--profile", "box", "ls"], "");
+    let refused = world.scry(&["--connection", "box", "ls"], "");
     assert_eq!(code(&refused), 1, "{}", err(&refused));
     assert!(err(&refused).contains("TLS"), "{}", err(&refused));
     platform::write_private(&path, profiles.as_bytes()).unwrap();
@@ -643,9 +642,9 @@ fn ssh_route_to_this_machine() {
     drop(remote);
     #[cfg(target_os = "linux")]
     {
-        let version = world.scry(&["--profile", "box", "version"], "");
+        let version = world.scry(&["--connection", "box", "version"], "");
         assert!(out(&version).contains("scryned\tunreachable"), "{}", out(&version));
-        let listed = world.scry(&["--profile", "box", "ls"], "");
+        let listed = world.scry(&["--connection", "box", "ls"], "");
         let started = daemon::answering(&world.paths).is_some();
         stop_detached(&world.paths.state);
         assert_eq!(code(&listed), 0, "{}", err(&listed));
@@ -768,7 +767,7 @@ fn container_route(engine: &str) {
         world.scry(&["login", "direct", &flag, &container.name, "--remote-scry", scry, "--published", &published], "");
     assert_eq!(code(&direct), 0, "{}", err(&direct));
     assert_eq!(fields(&direct), ["direct", workspace.as_str()], "one workspace on both");
-    let listed = world.scry(&["--profile", "direct", "token", "list"], "");
+    let listed = world.scry(&["--connection", "direct", "token", "list"], "");
     assert_eq!(code(&listed), 0, "{}", err(&listed));
     let labels: Vec<_> = out(&listed).lines().map(|line| line.split('\t').nth(2).unwrap().to_string()).collect();
     assert_eq!(labels, ["scry box", "scry direct"], "one exec minted each");

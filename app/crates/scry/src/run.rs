@@ -67,7 +67,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Context {
     pub client: ClientDirs,
     pub daemon: Paths,
-    /// `--profile`, or the current profile.
+    /// `--connection`, or the current profile.
     pub profile: Option<String>,
 }
 

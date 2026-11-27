@@ -901,8 +901,8 @@ Goal: the same messages reach SSH, container and private WSS daemons.
   SSH and skips containers. Windows skips both and runs private WSS without
   sessions.
 - Open:
-  - `--profile` before `new` also sets its launch profile (one clap ID), so
-    the tests use `scry use`.
+  - The connection profile flag is `--connection`; `--profile` belongs to
+    `new` (launch profile), so the two no longer share a clap ID.
   - The 10 s connect bound covers SSH authentication, so an SSH route needs
     keys or an agent, not a password prompt.
   - Remote paths from a Windows client, container recreation and Mac
@@ -1087,9 +1087,9 @@ test.
   [Phase 14 results](../docs/platform-testing.md#phase-14-results), with a
   one-line summary per host here.
 - Open:
-  - `scry new --profile <launch profile>` fails with `no profile named
-    shell`: the global `--profile` takes the value, so no session can be
-    created by launch profile (R3). The rows use argv.
+  - `scry new --profile <launch profile>` works since the global flag became
+    `--connection` (`new_by_launch_profile_beside_a_connection_profile`);
+    the rows still create sessions by argv.
   - CI builds no Linux arm64 binaries (L1 builds them).
   - Revoking the token in use can return an unknown outcome (exit 3, close
     1008): the revocation closes the connection before the reply. The

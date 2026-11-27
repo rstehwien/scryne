@@ -167,7 +167,7 @@ fn login_tokens_and_operations() {
     assert_eq!(code(&world.scry(&["use", "local"], "")), 0);
     let revoked = world.scry(&["token", "revoke", laptop_id], "");
     assert_eq!((code(&revoked), out(&revoked)), (0, format!("{laptop_id}\n")), "{}", err(&revoked));
-    let version = world.scry(&["--profile", "laptop", "version"], "");
+    let version = world.scry(&["--connection", "laptop", "version"], "");
     assert_eq!(code(&version), 0);
     assert!(out(&version).contains("scryned\tunreachable: Authentication failed"), "{}", out(&version));
     let version = world.scry(&["version"], "");
@@ -476,6 +476,25 @@ impl Watched {
         }
         bare
     }
+}
+
+/// `--profile` on `new` names a launch profile; the connection profile is
+/// `--connection`, so the two never take each other's value.
+#[cfg(unix)]
+#[test]
+fn new_by_launch_profile_beside_a_connection_profile() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize(&world.root).unwrap();
+    assert_eq!(code(&world.scry(&["root", "add", dir.to_str().unwrap()], "")), 0);
+    let created =
+        world.scry(&["--connection", "local", "new", "--profile", "shell", "--cwd", dir.to_str().unwrap()], "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    let session = out(&created).trim().to_string();
+    let listed = fields(&world.scry(&["ls"], ""));
+    assert_eq!((listed[0].as_str(), listed[2].as_str()), (session.as_str(), "running"));
 }
 
 #[cfg(unix)]
