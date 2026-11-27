@@ -29,6 +29,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::credentials::Store;
 use crate::files::Files;
+use crate::memory::Memory;
 use crate::ops::Operations;
 use crate::platform::{Disk, NativeDisk, NativeTerminals, Terminals as Spawner};
 use crate::state::Hub;
@@ -49,8 +50,9 @@ pub struct Adapters {
 #[derive(Debug)]
 pub enum Command {
     Close(Close),
-    /// An event's text, counted in the connection's queue until written.
-    Event(String),
+    /// An event's text, counted in the connection's queue and charged to
+    /// daemon memory until written.
+    Event(String, crate::memory::Charge),
     /// Bytes were queued on the connection's streams.
     Wake,
 }
@@ -76,7 +78,13 @@ pub struct Shared {
     pub search: crate::search::Search,
     /// Streams open across every connection, for `streamsGlobal`.
     pub streams: Arc<AtomicUsize>,
+    /// The `daemonMemoryBytes` account.
+    pub memory: Arc<Memory>,
+    /// The `checkpointBytesGlobal` account.
+    pub checkpoints: Arc<Memory>,
     pub draining: AtomicBool,
+    /// Set once, when a stop or a finished retirement ends the daemon: why.
+    exit: tokio::sync::watch::Sender<Option<&'static str>>,
     registry: Mutex<HashMap<Id, Registered>>,
     connections: AtomicUsize,
     unauthenticated: AtomicUsize,
@@ -172,7 +180,8 @@ impl Shared {
         let Adapters { spawner, disk } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
-        let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows());
+        let memory = Memory::daemon(&limits);
+        let state = Hub::new(incarnation.clone(), limits.clone(), workspace.initial_rows(), Arc::clone(&memory));
         let terminals = Terminals::new(spawner, workspace.state_dir().join("terminals"));
         let git = crate::git::Git::new(&limits, &workspace.settings);
         let shared = Arc::new(Self {
@@ -185,11 +194,14 @@ impl Shared {
             git,
             search: crate::search::Search::default(),
             streams: Arc::new(AtomicUsize::new(0)),
+            checkpoints: Memory::checkpoints(&limits),
+            memory,
             limits,
             allowed_origins,
             credentials: Mutex::new(credentials),
             ops,
             draining: AtomicBool::new(false),
+            exit: tokio::sync::watch::Sender::new(None),
             registry: Mutex::new(HashMap::new()),
             connections: AtomicUsize::new(0),
             unauthenticated: AtomicUsize::new(0),
@@ -200,13 +212,43 @@ impl Shared {
         shared
     }
 
+    /// Ends the daemon: connections close once their replies are out, and
+    /// [`Self::exited`] returns.
+    pub fn exit(&self, reason: &'static str) {
+        self.exit.send_if_modified(|exit| {
+            if exit.is_some() {
+                return false;
+            }
+            *exit = Some(reason);
+            true
+        });
+    }
+
+    /// Waits until the daemon is told to exit; why.
+    pub async fn exited(&self) -> &'static str {
+        let mut exit = self.exit.subscribe();
+        let reason = exit.wait_for(Option::is_some).await.map(|reason| *reason);
+        reason.ok().flatten().unwrap_or("stopped")
+    }
+
+    pub(crate) fn exiting(&self) -> tokio::sync::watch::Receiver<Option<&'static str>> {
+        self.exit.subscribe()
+    }
+
+    /// Authenticated and unauthenticated connections open now.
+    pub fn connection_count(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
+    }
+
     pub fn now(&self) -> Time {
         Time::from_unix_millis(self.ops.now_ms())
     }
 
     /// A request slot under `requestsGlobal`.
     pub fn request_slot(&self) -> Option<Slot<'_>> {
-        take(&self.requests, self.limits.requests_global).then_some(Slot(&self.requests))
+        // Built only once taken: a refused slot must not be dropped, or
+        // its release would free a slot it never held.
+        if take(&self.requests, self.limits.requests_global) { Some(Slot(&self.requests)) } else { None }
     }
 
     /// Takes a connection and an unauthenticated slot, or neither.

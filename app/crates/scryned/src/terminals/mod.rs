@@ -175,10 +175,10 @@ pub fn restore(shared: &Arc<Shared>) {
             continue;
         }
         let file = shared.terminals.history_file(&row.id);
-        let screen = platform::read_private(&file)
-            .ok()
-            .and_then(|bytes| Some((serde_json::from_slice::<scryne_protocol::screen::Screen>(&bytes).ok()?, bytes)));
-        let Some((screen, bytes)) = screen else {
+        let screen = platform::read_private(&file).ok().and_then(|bytes| {
+            Some((serde_json::from_slice::<scryne_protocol::screen::Screen>(&bytes).ok()?, bytes.len()))
+        });
+        let Some((screen, length)) = screen else {
             evicted(shared, vec![row.id.clone()]);
             continue;
         };
@@ -193,8 +193,8 @@ pub fn restore(shared: &Arc<Shared>) {
             .and_then(Value::as_str)
             .and_then(scryne_protocol::types::Time::parse)
             .map_or_else(|| shared.ops.now_ms(), |time| time.unix_millis());
-        let length = u64::try_from(bytes.len()).expect("usize fits u64");
-        let handle = session::retained(shared, &row.id, bytes, size);
+        let length = u64::try_from(length).expect("usize fits u64");
+        let handle = session::retained(shared, &row.id, size);
         shared.terminals.insert(row.id.clone(), handle);
         let ids = shared.terminals.retain(&row.id, ended_ms, length, shared);
         evicted(shared, ids);

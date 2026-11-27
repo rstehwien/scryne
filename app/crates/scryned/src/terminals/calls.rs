@@ -104,9 +104,8 @@ async fn launch(shared: &Arc<Shared>, session_id: &Id, spec: Spec) -> Result<Val
         cols: usize::try_from(spec.size.cols).expect("a u32 fits usize"),
         rows: usize::try_from(spec.size.rows).expect("a u32 fits usize"),
     };
-    if session::history(&shared.limits, size).is_none() {
-        return Err(session::state_limit(&shared.limits));
-    }
+    // The screen is charged to daemon memory before anything starts.
+    let state = session::State::admit(shared, &shared.limits, size)?;
     let setup = Setup { agent, command: planned.command.is_some(), monitor };
     let now = shared.ops.now_ms();
     let mut model =
@@ -142,7 +141,7 @@ async fn launch(shared: &Arc<Shared>, session_id: &Id, spec: Spec) -> Result<Val
         return Err(error);
     }
     let watched = Watched { attention: model, published };
-    let handle = session::start(shared, session_id, spawned, size, planned.command.clone(), watched);
+    let handle = session::start(shared, session_id, spawned, size, planned.command.clone(), watched, state);
     shared.terminals.insert(session_id.clone(), handle);
     Ok(json!({"sessionId": session_id, "typed": planned.command}))
 }

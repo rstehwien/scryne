@@ -11,35 +11,64 @@ use scryne_protocol::Limits;
 use scryne_protocol::events::{Action, ResyncRequired, RowChange};
 use scryne_protocol::methods::{ResumeCursor, RowsPage, SubscribeMode, Subscribed};
 use scryne_protocol::rows::{CORE_KINDS, KINDS};
-use scryne_protocol::rpc::{ErrorKind, RpcError};
+use scryne_protocol::rpc::{Close, CloseCode, ErrorKind, RpcError};
 use scryne_protocol::types::{Count, Id, Row, U64};
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::memory::{Charge, Kind, Memory};
 use crate::server::{Command, new_id};
 
 /// Where a connection's events go. The connection subtracts each event's
 /// length from `queued` as it writes it, so a full queue is visible here.
+/// Events and the connection's queued stream bytes (`bulk`) share the
+/// connection's queue; each event is charged to daemon memory until it is
+/// written.
 #[derive(Clone)]
 pub struct Outlet {
     commands: UnboundedSender<Command>,
     queued: Arc<AtomicUsize>,
+    bulk: Arc<AtomicUsize>,
     limit: usize,
+    memory: Arc<Memory>,
 }
 
 impl Outlet {
     pub fn new(commands: UnboundedSender<Command>, queued: Arc<AtomicUsize>, limit: usize) -> Self {
-        Self { commands, queued, limit }
+        Self::with_budget(commands, queued, Arc::new(AtomicUsize::new(0)), limit, Memory::unlimited())
+    }
+
+    /// An outlet whose queue also holds `bulk` stream bytes, charging
+    /// `memory`.
+    pub fn with_budget(
+        commands: UnboundedSender<Command>,
+        queued: Arc<AtomicUsize>,
+        bulk: Arc<AtomicUsize>,
+        limit: usize,
+        memory: Arc<Memory>,
+    ) -> Self {
+        Self { commands, queued, bulk, limit, memory }
     }
 
     /// Queues one event; false when the queue is full or the connection gone.
+    /// An event flow control depends on goes even over the queue limit, but
+    /// never past daemon memory: a connection that cannot take one is shed.
     fn send(&self, text: String, force: bool) -> bool {
         let length = text.len();
-        if !force && self.queued.load(Ordering::SeqCst) + length > self.limit {
+        let queued = self.queued.load(Ordering::SeqCst) + self.bulk.load(Ordering::SeqCst);
+        if !force && queued + length > self.limit {
             return false;
         }
+        let bytes = u64::try_from(length).expect("usize fits u64");
+        let Some(charge) = self.memory.charge(bytes, Kind::Traffic) else {
+            if force {
+                let close = Close::new(CloseCode::Policy, "Daemon memory is exhausted");
+                let _ = self.commands.send(Command::Close(close));
+            }
+            return false;
+        };
         self.queued.fetch_add(length, Ordering::SeqCst);
-        self.commands.send(Command::Event(text)).is_ok()
+        self.commands.send(Command::Event(text, charge)).is_ok()
     }
 
     /// Queues an event within the queue limit; false when it is full.
@@ -70,6 +99,8 @@ struct Snapshot {
     rows: Arc<Vec<Row>>,
     sequence: u64,
     created_ms: u64,
+    /// The snapshot's bytes, charged to daemon memory while it lives.
+    _charge: Charge,
 }
 
 enum Phase {
@@ -107,6 +138,7 @@ struct Inner {
 pub struct Hub {
     incarnation: Id,
     limits: Limits,
+    memory: Arc<Memory>,
     inner: Mutex<Inner>,
 }
 
@@ -124,7 +156,7 @@ fn not_found(what: &str) -> RpcError {
 }
 
 impl Hub {
-    pub fn new(incarnation: Id, limits: Limits, rows: Vec<Row>) -> Self {
+    pub fn new(incarnation: Id, limits: Limits, rows: Vec<Row>, memory: Arc<Memory>) -> Self {
         let rows = rows.into_iter().map(|row| ((row.kind.clone(), row.id.clone()), row)).collect();
         let inner = Inner {
             rows,
@@ -135,7 +167,7 @@ impl Hub {
             subscriptions: HashMap::new(),
             held: HashMap::new(),
         };
-        Self { incarnation, limits, inner: Mutex::new(inner) }
+        Self { incarnation, limits, memory, inner: Mutex::new(inner) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -290,12 +322,14 @@ impl Hub {
             if bytes > size(self.limits.snapshot_bytes) {
                 return Err(limit("snapshotBytes", self.limits.snapshot_bytes));
             }
+            let charge = self.memory.admit(u64::try_from(bytes).expect("usize fits u64"))?;
             let snapshot_id = new_id();
             let snapshot = Snapshot {
                 subscription: subscription_id.clone(),
                 rows: Arc::new(rows),
                 sequence: inner.sequence,
                 created_ms: now_ms,
+                _charge: charge,
             };
             inner.snapshots.insert(snapshot_id.clone(), snapshot);
             (SubscribeMode::Snapshot, inner.sequence, Some(snapshot_id))
@@ -540,7 +574,7 @@ mod tests {
     impl Client {
         fn received(&mut self) -> Vec<Value> {
             let mut out = Vec::new();
-            while let Ok(Command::Event(text)) = self.events.try_recv() {
+            while let Ok(Command::Event(text, _)) = self.events.try_recv() {
                 self.queued.fetch_sub(text.len(), Ordering::SeqCst);
                 out.push(serde_json::from_str(&text).unwrap());
             }
@@ -560,7 +594,8 @@ mod tests {
     }
 
     fn hub(limits: Limits) -> Hub {
-        Hub::new(Id::new("inc").unwrap(), limits, (0..5).map(|n| row("project", &format!("p{n}"), n)).collect())
+        let rows = (0..5).map(|n| row("project", &format!("p{n}"), n)).collect();
+        Hub::new(Id::new("inc").unwrap(), limits, rows, Memory::unlimited())
     }
 
     fn change(hub: &Hub, now: u64, kind: &str, id: &str, n: u32) {

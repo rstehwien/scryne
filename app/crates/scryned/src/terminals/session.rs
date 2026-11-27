@@ -25,6 +25,7 @@ use tokio::time::Instant;
 
 use super::{Handle, evicted};
 use crate::attention::{Action, Attention};
+use crate::memory::{Charge, Kind};
 use crate::platform::{Ender, ExitStatus, Spawned, Terminal};
 use crate::server::streams::{Overflow, Streams};
 use crate::server::{Command, Shared, new_id};
@@ -234,8 +235,92 @@ impl Typing {
     }
 }
 
+/// A live session's terminal state in daemon memory: its screen and the
+/// history rows granted so far. History grows only as far as the grant,
+/// which grows only as daemon memory admits it; past it, the oldest
+/// history goes as new lines scroll in.
+pub struct State {
+    charge: Charge,
+    /// History rows charged, and the emulator's cap.
+    granted: usize,
+    /// History rows `terminalStateBytes` and `terminalScrollbackRows` allow.
+    max: usize,
+    cols: usize,
+}
+
+impl State {
+    /// The screen of `size`, charged to daemon memory as new work.
+    pub fn admit(shared: &Shared, limits: &scryne_protocol::Limits, size: term::Size) -> Result<Self, RpcError> {
+        let max = history(limits, size).ok_or_else(|| state_limit(limits))?;
+        let charge = shared.memory.admit(u64_of(screen_bytes(size)))?;
+        Ok(Self { charge, granted: 0, max, cols: size.cols.max(1) })
+    }
+
+    fn row(&self) -> usize {
+        self.cols * term::CELL_BYTES
+    }
+
+    /// Grows the grant before `bytes` are parsed, by the lines they can
+    /// scroll in as text: line feeds and wrapped rows.
+    fn grow(&mut self, emulator: &mut Emulator, bytes: &[u8]) {
+        if self.granted >= self.max {
+            return;
+        }
+        let feeds = bytes.split(|&b| b == b'\n').count() - 1;
+        let lines = feeds + bytes.len() / self.cols + 1;
+        let want = (emulator.history_rows() + lines).min(self.max);
+        if want <= self.granted {
+            return;
+        }
+        let row = self.row();
+        let added = self.charge.grow_up_to(u64_of((want - self.granted) * row), Kind::Admit);
+        let rows = usize::try_from(added).expect("a grant fits usize") / row;
+        self.charge.shrink(added - u64_of(rows * row));
+        if rows > 0 {
+            self.granted += rows;
+            emulator.set_history_cap(self.granted);
+        }
+    }
+
+    /// The charge for a new size, keeping as much of the grant as fits;
+    /// the history rows kept, or a refusal when the screen alone does not.
+    fn resize(&mut self, limits: &scryne_protocol::Limits, size: term::Size) -> Result<(usize, usize), RpcError> {
+        let max = history(limits, size).ok_or_else(|| state_limit(limits))?;
+        let screen = u64_of(screen_bytes(size));
+        let row = u64_of(size.cols.max(1) * term::CELL_BYTES);
+        let mut keep = u64_of(self.granted.min(max));
+        if !self.charge.resize(screen + keep * row, Kind::Admit) {
+            // Shrinking to the bare screen first frees what this session held.
+            if !self.charge.resize(screen, Kind::Admit) {
+                return Err(self.charge.refusal());
+            }
+            keep = self.charge.grow_up_to(keep * row, Kind::Admit) / row;
+            self.charge.resize(screen + keep * row, Kind::Admit);
+        }
+        let keep = usize::try_from(keep).expect("history rows fit usize");
+        (self.granted, self.max, self.cols) = (keep, max, size.cols.max(1));
+        Ok((max, keep))
+    }
+
+    /// History was cleared: the grant goes back to what is kept.
+    fn cleared(&mut self, emulator: &mut Emulator) {
+        let row = self.row();
+        let kept = emulator.history_rows().min(self.granted);
+        self.charge.shrink(u64_of((self.granted - kept) * row));
+        self.granted = kept;
+        emulator.set_history_cap(kept);
+    }
+}
+
+/// The memory a screen of `size` takes: both screens and the one screen of
+/// slack the model trims back, as [`term::history_for`] counts it.
+fn screen_bytes(size: term::Size) -> usize {
+    (2 * size.rows + 1) * size.cols.max(1) * term::CELL_BYTES
+}
+
 struct Live {
     emulator: Emulator,
+    state: State,
     writer: std::sync::mpsc::Sender<Job>,
     terminal: Box<dyn Terminal>,
     ender: Arc<dyn Ender>,
@@ -252,11 +337,13 @@ pub struct Session {
     incarnation: Id,
     handle: Handle,
     live: Option<Live>,
-    /// The final screen of an exited session, while retained.
-    last: Option<Arc<Vec<u8>>>,
+    /// Whether an exited session's final screen is retained on disk.
+    kept: bool,
     sequence: u64,
     history: VecDeque<Record>,
     history_bytes: usize,
+    /// The delta ring's bytes, charged to daemon memory.
+    ring: Charge,
     /// Checkpoints issued, for resume.
     issued: VecDeque<Id>,
     attachments: HashMap<Id, Attached>,
@@ -311,6 +398,7 @@ pub fn start(
     size: term::Size,
     command: Option<String>,
     watched: Watched,
+    state: State,
 ) -> Handle {
     let (tx, rx) = mpsc::unbounded_channel();
     let handle = Handle(tx.clone());
@@ -352,11 +440,12 @@ pub fn start(
             }
         }
     });
-    let limits = shared.limits.clone();
-    let history = history(&limits, size).unwrap_or(0);
     let typing = command.map(|command| Typing { command, started: Instant::now(), last_output: None });
+    let mut emulator = Emulator::with_history(size, state.max);
+    emulator.set_history_cap(state.granted);
     let live = Live {
-        emulator: Emulator::with_history(size, history),
+        emulator,
+        state,
         writer: jobs,
         terminal,
         ender,
@@ -365,18 +454,19 @@ pub fn start(
         eof: false,
         ended_by_request: false,
     };
-    let mut session = Session::new(shared, id, handle.clone(), Some(live), None, size);
+    let mut session = Session::new(shared, id, handle.clone(), Some(live), false, size);
     session.attention = Some(watched.attention);
     session.published = Some(watched.published);
     tokio::spawn(session.run(rx, Some(output_rx)));
     handle
 }
 
-/// Starts the task of an exited session whose final screen is retained.
-pub fn retained(shared: &Arc<Shared>, id: &Id, screen: Vec<u8>, size: term::Size) -> Handle {
+/// Starts the task of an exited session whose final screen is retained on
+/// disk.
+pub fn retained(shared: &Arc<Shared>, id: &Id, size: term::Size) -> Handle {
     let (tx, rx) = mpsc::unbounded_channel();
     let handle = Handle(tx);
-    let session = Session::new(shared, id, handle.clone(), None, Some(Arc::new(screen)), size);
+    let session = Session::new(shared, id, handle.clone(), None, true, size);
     tokio::spawn(session.run(rx, None));
     handle
 }
@@ -407,14 +497,7 @@ async fn until(deadline: Option<Instant>) {
 }
 
 impl Session {
-    fn new(
-        shared: &Arc<Shared>,
-        id: &Id,
-        handle: Handle,
-        live: Option<Live>,
-        last: Option<Arc<Vec<u8>>>,
-        size: term::Size,
-    ) -> Self {
+    fn new(shared: &Arc<Shared>, id: &Id, handle: Handle, live: Option<Live>, kept: bool, size: term::Size) -> Self {
         Self {
             id: id.clone(),
             shared: Arc::downgrade(shared),
@@ -422,10 +505,11 @@ impl Session {
             incarnation: shared.incarnation.clone(),
             handle,
             live,
-            last,
+            kept,
             sequence: 0,
             history: VecDeque::new(),
             history_bytes: 0,
+            ring: shared.memory.empty(),
             issued: VecDeque::new(),
             attachments: HashMap::new(),
             lease: Lease { generation: 0, holder: None, until: Instant::now() },
@@ -439,7 +523,7 @@ impl Session {
     }
 
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Msg>, mut output: Option<mpsc::Receiver<Vec<u8>>>) {
-        while self.live.is_some() || self.last.is_some() {
+        while self.live.is_some() || self.kept {
             let deadline = self.deadline();
             tokio::select! {
                 msg = rx.recv() => {
@@ -552,6 +636,7 @@ impl Session {
                 let result = match &mut self.live {
                     Some(live) => {
                         live.emulator.clear();
+                        live.state.cleared(&mut live.emulator);
                         Ok(())
                     }
                     None => Err(invalid_state("The session has exited")),
@@ -584,7 +669,7 @@ impl Session {
             }
             Msg::Written(written) => self.written(&written),
             Msg::Evicted => {
-                self.last = None;
+                self.kept = false;
                 if self.live.is_none() {
                     return false;
                 }
@@ -606,6 +691,7 @@ impl Session {
         if live.exit.is_some() && live.eof {
             return;
         }
+        live.state.grow(&mut live.emulator, bytes);
         live.emulator.feed(bytes);
         if let Some(typing) = &mut live.typing {
             typing.last_output = Some(Instant::now());
@@ -702,8 +788,17 @@ impl Session {
         }
     }
 
+    /// Keeps an update in the delta ring, within its bounds and daemon
+    /// memory: the oldest records make room, and a record that still does
+    /// not fit is not kept, so resuming before it needs a checkpoint.
     fn remember(&mut self, record: Arc<Vec<u8>>) {
         let now = Instant::now();
+        let length = u64_of(record.len());
+        while !self.ring.grow(length, Kind::Admit) {
+            if !self.drop_oldest() {
+                return;
+            }
+        }
         self.history_bytes += record.len();
         self.history.push_back(Record { sequence: self.sequence, bytes: record, at: now });
         let max_bytes = usize_of(self.limits.terminal_history_bytes);
@@ -712,14 +807,21 @@ impl Session {
             if self.history_bytes <= max_bytes && now.duration_since(oldest.at) <= max_age {
                 break;
             }
-            self.history_bytes -= oldest.bytes.len();
-            self.history.pop_front();
+            self.drop_oldest();
         }
+    }
+
+    fn drop_oldest(&mut self) -> bool {
+        let Some(oldest) = self.history.pop_front() else { return false };
+        self.history_bytes -= oldest.bytes.len();
+        self.ring.shrink(u64_of(oldest.bytes.len()));
+        true
     }
 
     fn clear_history(&mut self) {
         self.history.clear();
         self.history_bytes = 0;
+        self.ring.shrink(self.ring.bytes());
     }
 
     /// Records after `sequence`, if history still bridges the gap.
@@ -744,7 +846,13 @@ impl Session {
             }
             return Ok(Arc::new(bytes));
         }
-        self.last.clone().ok_or_else(|| invalid_state("The session's final screen is no longer available"))
+        let gone = || invalid_state("The session's final screen is no longer available");
+        if !self.kept {
+            return Err(gone());
+        }
+        let shared = self.shared.upgrade().ok_or_else(gone)?;
+        let bytes = crate::platform::read_private(&shared.terminals.history_file(&self.id)).map_err(|_| gone())?;
+        Ok(Arc::new(bytes))
     }
 
     fn limitations(&self) -> Vec<String> {
@@ -783,10 +891,21 @@ impl Session {
             }
             (AttachMode::Checkpoint, new_id(), self.sequence, Some(self.checkpoint()?))
         };
+        // A checkpoint copy is charged to daemon memory and to the global
+        // checkpoint budget until its stream closes.
+        let charges = match &bytes {
+            Some(bytes) => {
+                let shared = self.shared.upgrade().ok_or_else(|| invalid_state("The daemon is stopping"))?;
+                let length = u64_of(bytes.len());
+                Some((shared.memory.admit(length)?, shared.checkpoints.admit(length)?))
+            }
+            None => None,
+        };
         let attachment_id = new_id();
         let count = if bytes.is_some() { 3 } else { 2 };
         let input_window = u64::from(self.limits.terminal_input_queue_bytes);
         let mut streams = conn.streams.lock().expect("streams lock");
+        streams.fits(bytes.as_ref().map_or(0, |bytes| bytes.len()))?;
         let numbers = streams.reserve(count, self.limits.streams_per_connection, self.limits.streams_global)?;
         let (checkpoint, output, input) =
             if count == 3 { (Some(numbers[0]), numbers[1], numbers[2]) } else { (None, numbers[0], numbers[1]) };
@@ -801,10 +920,10 @@ impl Session {
                 owner: owner.clone(),
             };
         let mut checkpoint_descriptor = None;
-        if let (Some(stream), Some(bytes)) = (checkpoint, &bytes) {
+        if let (Some(stream), Some(bytes), Some((charge, held))) = (checkpoint, &bytes, charges) {
             let digest = Digest::of(bytes);
             streams.open_out(stream, StreamKind::Checkpoint, (&attachment_id, &self.id), credit, Some(digest));
-            let _ = streams.push(stream, bytes, true);
+            streams.push_charged(stream, bytes, charge, Some(held))?;
             checkpoint_descriptor =
                 Some(descriptor(stream, StreamKind::Checkpoint, Some(U64(u64_of(bytes.len()))), Some(digest)));
         }
@@ -1005,9 +1124,10 @@ impl Session {
         if size == self.size {
             return Ok(());
         }
-        let kept = history(&self.limits, size).ok_or_else(|| state_limit(&self.limits))?;
+        history(&self.limits, size).ok_or_else(|| state_limit(&self.limits))?;
+        let (max, keep) = live.state.resize(&self.limits, size)?;
         live.terminal.resize(size).map_err(|error| RpcError::app(ErrorKind::Io, error.to_string()))?;
-        live.emulator.resize(size, kept);
+        live.emulator.resize_within(size, max, keep);
         self.size = size;
         self.sequence += 1;
         self.clear_history();
@@ -1176,6 +1296,8 @@ impl Session {
             None => self.reset_all("historyLost"),
         }
         self.live = None;
+        // An exited session cannot resume from the delta ring.
+        self.clear_history();
         for attached in self.attachments.values().filter(|a| a.ready) {
             let _ = attached.conn.streams.lock().expect("streams lock").push(attached.output, &[], true);
             attached.conn.wake();
@@ -1214,7 +1336,7 @@ impl Session {
             value.insert("history".into(), json!(if kept { "available" } else { "unavailable" }));
         });
         if kept {
-            self.last = Some(Arc::new(screen.clone()));
+            self.kept = true;
             let ids = shared.terminals.retain(&self.id, ended_ms, u64_of(screen.len()), &shared);
             evicted(&shared, ids);
         }
@@ -1303,6 +1425,33 @@ impl Session {
     fn update_row(&mut self, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
         if let Some(shared) = self.shared.upgrade() {
             let _ = shared.workspace.session_update(&shared.state, &self.id, shared.ops.now_ms(), edit);
+        }
+    }
+}
+
+impl Drop for Session {
+    /// A session task that panicked takes nothing with it: its process is
+    /// ended, its viewers are reset, its row says `lost`, and it leaves the
+    /// session table, so the session limit and its memory are released.
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        if let Some(live) = &self.live {
+            let _ = live.ender.end(true);
+        }
+        for (id, attached) in &self.attachments {
+            if let Ok(mut streams) = attached.conn.streams.lock() {
+                streams.close_attachment(id);
+            }
+            attached.conn.event("event.terminalReset", &json!({"attachmentId": id, "reason": "lost"}));
+        }
+        if let Some(shared) = self.shared.upgrade() {
+            shared.terminals.forget(&self.id);
+            let _ = shared.workspace.session_update(&shared.state, &self.id, shared.ops.now_ms(), |value| {
+                value.insert("state".into(), json!("lost"));
+            });
+            crate::log!("session {} failed inside the daemon; marked lost", self.id.as_str());
         }
     }
 }

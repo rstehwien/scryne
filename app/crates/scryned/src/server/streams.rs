@@ -13,6 +13,7 @@ use scryne_protocol::types::{Digest, Direction, Id, StreamKind};
 use serde_json::json;
 use tokio::time::Instant;
 
+use crate::memory::{Charge, Kind, Memory};
 use crate::terminals::Handle;
 
 /// No credit progress for this long cancels a bulk stream.
@@ -31,6 +32,11 @@ pub struct Out {
     last: bool,
     done: bool,
     progress: Instant,
+    /// The queued bytes, charged to daemon memory.
+    charge: Charge,
+    /// A checkpoint's `checkpointBytesGlobal` charge, held until the
+    /// stream closes.
+    held: Option<Charge>,
 }
 
 /// An upload: input bytes the client sends within the daemon's credit.
@@ -56,11 +62,48 @@ pub enum Entry {
     Up(Up),
 }
 
-/// Why a stream's bytes went away.
+/// Why bytes were not queued.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Overflow {
-    /// The client did not take output fast enough.
+    /// The client did not take output fast enough, or its connection's
+    /// queue or daemon memory has no room for it: the viewer is shed.
     Slow { attachment: Id, session: Id },
+    /// No room for a producer's bytes now; nothing was queued.
+    Full,
+}
+
+/// The memory a connection's queued bytes may take: its queue, shared by
+/// events and stream bytes, of which bulk stream bytes may not use the
+/// control reserve; and the daemon's memory account.
+pub struct Budget {
+    pub memory: Arc<Memory>,
+    pub queue: usize,
+    pub reserve: usize,
+    /// Event bytes queued on the connection.
+    pub events: Arc<AtomicUsize>,
+    /// Stream bytes queued on the connection.
+    pub bulk: Arc<AtomicUsize>,
+}
+
+impl Budget {
+    /// A budget that never refuses, for tests of other parts.
+    pub fn unlimited() -> Self {
+        Self {
+            memory: Memory::unlimited(),
+            queue: usize::MAX,
+            reserve: 0,
+            events: Arc::new(AtomicUsize::new(0)),
+            bulk: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// Bulk bytes the connection's queue has room for now.
+    fn room(&self) -> usize {
+        let bulk = self.bulk.load(Ordering::SeqCst);
+        let events = self.events.load(Ordering::SeqCst);
+        let bulk_room = self.queue.saturating_sub(self.reserve).saturating_sub(bulk);
+        bulk_room.min(self.queue.saturating_sub(bulk + events))
+    }
 }
 
 /// What an incoming frame is for.
@@ -89,11 +132,35 @@ pub struct Streams {
     entries: BTreeMap<u32, Entry>,
     /// Round-robin position: the stream after which the next turn starts.
     turn: u32,
+    budget: Budget,
+}
+
+/// The memory a stream kind's bytes are charged as: terminal output for a
+/// viewer is running traffic; a producer's bytes are new work.
+fn charge_kind(kind: StreamKind) -> Kind {
+    if kind == StreamKind::Terminal { Kind::Traffic } else { Kind::Admit }
+}
+
+fn u64_of(n: usize) -> u64 {
+    u64::try_from(n).expect("usize fits u64")
 }
 
 impl Streams {
     pub fn new(max: u32, global: Arc<AtomicUsize>, global_max: u32, window: u32, frame: u32) -> Self {
+        Self::with_budget(max, global, global_max, window, frame, Budget::unlimited())
+    }
+
+    /// As [`Self::new`], with queued bytes bounded by `budget`.
+    pub fn with_budget(
+        max: u32,
+        global: Arc<AtomicUsize>,
+        global_max: u32,
+        window: u32,
+        frame: u32,
+        budget: Budget,
+    ) -> Self {
         Self {
+            budget,
             next: 1,
             max: usize::try_from(max).unwrap_or(usize::MAX),
             global,
@@ -103,6 +170,16 @@ impl Streams {
             entries: BTreeMap::new(),
             turn: 0,
         }
+    }
+
+    /// Removes an entry, releasing its stream number and queued bytes.
+    fn remove(&mut self, stream: u32) -> Option<Entry> {
+        let entry = self.entries.remove(&stream)?;
+        self.global.fetch_sub(1, Ordering::SeqCst);
+        if let Entry::Out(out) = &entry {
+            self.budget.bulk.fetch_sub(out.queue.len(), Ordering::SeqCst);
+        }
+        Some(entry)
     }
 
     pub fn len(&self) -> usize {
@@ -158,6 +235,8 @@ impl Streams {
             last: false,
             done: false,
             progress: Instant::now(),
+            charge: self.budget.memory.empty(),
+            held: None,
         };
         self.entries.insert(stream, Entry::Out(out));
     }
@@ -187,11 +266,7 @@ impl Streams {
 
     /// Closes a stream; later frames for it are protocol errors.
     pub fn close(&mut self, stream: u32) -> bool {
-        let closed = self.entries.remove(&stream).is_some();
-        if closed {
-            self.global.fetch_sub(1, Ordering::SeqCst);
-        }
-        closed
+        self.remove(stream).is_some()
     }
 
     /// Closes every stream of an attachment.
@@ -213,26 +288,64 @@ impl Streams {
 
     /// Closes everything, as the connection ends.
     pub fn close_all(&mut self) {
-        let count = self.entries.len();
-        self.entries.clear();
-        self.global.fetch_sub(count, Ordering::SeqCst);
+        let streams: Vec<u32> = self.entries.keys().copied().collect();
+        for stream in streams {
+            self.remove(stream);
+        }
     }
 
-    /// Queues download bytes. An output stream whose waiting bytes exceed
-    /// the window belongs to a slow client: its bytes are dropped and the
-    /// caller resets the attachment.
+    /// Queues download bytes within the stream's window, the connection's
+    /// queue and daemon memory. Terminal output that does not fit belongs to
+    /// a slow client: it is not queued and the caller resets the
+    /// attachment. A producer's bytes that do not fit wait (`Full`).
     pub fn push(&mut self, stream: u32, bytes: &[u8], last: bool) -> Result<(), Overflow> {
+        let room = self.budget.room();
+        let window = usize::try_from(self.window).unwrap_or(usize::MAX);
         let Some(Entry::Out(out)) = self.entries.get_mut(&stream) else { return Ok(()) };
         if out.done || out.last {
             return Ok(());
         }
+        let terminal = out.kind == StreamKind::Terminal;
+        let fits = (!terminal || out.queue.len() + bytes.len() <= window) && bytes.len() <= room;
+        if !fits || !out.charge.grow(u64_of(bytes.len()), charge_kind(out.kind)) {
+            if terminal {
+                return Err(Overflow::Slow { attachment: out.attachment.clone(), session: out.session.clone() });
+            }
+            return Err(Overflow::Full);
+        }
         out.queue.extend(bytes);
         out.last = last;
-        let bound = usize::try_from(self.window).unwrap_or(usize::MAX);
-        if out.kind == StreamKind::Terminal && out.queue.len() > bound {
-            let overflow = Overflow::Slow { attachment: out.attachment.clone(), session: out.session.clone() };
-            return Err(overflow);
+        self.budget.bulk.fetch_add(bytes.len(), Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Whether the connection's queue has room for `length` more bulk
+    /// bytes now; a refusal with `connectionQueueBytes` otherwise.
+    pub fn fits(&self, length: usize) -> Result<(), RpcError> {
+        if length > self.budget.room() {
+            let limit = u32::try_from(self.budget.queue).unwrap_or(u32::MAX);
+            return Err(self::limit("connectionQueueBytes", limit));
         }
+        Ok(())
+    }
+
+    /// Queues the whole of a finite download whose memory the caller
+    /// already charged (`charge`, and `held` for a checkpoint's global
+    /// account), or refuses it when the connection's queue has no room.
+    pub fn push_charged(
+        &mut self,
+        stream: u32,
+        bytes: &[u8],
+        charge: Charge,
+        held: Option<Charge>,
+    ) -> Result<(), RpcError> {
+        self.fits(bytes.len())?;
+        let Some(Entry::Out(out)) = self.entries.get_mut(&stream) else { return Ok(()) };
+        out.charge.absorb(charge);
+        out.held = held;
+        out.queue.extend(bytes);
+        out.last = true;
+        self.budget.bulk.fetch_add(bytes.len(), Ordering::SeqCst);
         Ok(())
     }
 
@@ -242,7 +355,10 @@ impl Streams {
     pub fn room(&self, stream: u32) -> Option<usize> {
         match self.entries.get(&stream) {
             Some(Entry::Out(out)) if !out.last => {
-                Some(usize::try_from(self.window).unwrap_or(usize::MAX).saturating_sub(out.queue.len()))
+                let window = usize::try_from(self.window).unwrap_or(usize::MAX).saturating_sub(out.queue.len());
+                let memory = self.budget.memory.available(charge_kind(out.kind));
+                let memory = usize::try_from(memory).unwrap_or(usize::MAX);
+                Some(window.min(self.budget.room()).min(memory))
             }
             _ => None,
         }
@@ -272,11 +388,7 @@ impl Streams {
 
     /// `stream.cancel`: no more data goes out on the stream after the reply.
     pub fn cancel(&mut self, stream: u32) -> Option<Entry> {
-        let entry = self.entries.remove(&stream);
-        if entry.is_some() {
-            self.global.fetch_sub(1, Ordering::SeqCst);
-        }
-        entry
+        self.remove(stream)
     }
 
     /// The session an attachment's streams belong to.
@@ -323,6 +435,8 @@ impl Streams {
             let room = usize::try_from(out.through - out.sent).unwrap_or(usize::MAX);
             let take = out.queue.len().min(room).min(self.frame);
             let payload: Vec<u8> = out.queue.drain(..take).collect();
+            out.charge.shrink(u64_of(take));
+            self.budget.bulk.fetch_sub(take, Ordering::SeqCst);
             let last = out.last && out.queue.is_empty();
             let frame = Frame { stream, offset: out.sent, last, payload: &payload };
             frames.push(frame.encode());
@@ -497,6 +611,65 @@ mod tests {
         let frames = table.frames(8);
         assert_eq!(frames.len(), 1);
         assert_eq!(Frame::decode(&frames[0], 3).unwrap().payload, b"ab");
+    }
+
+    /// A table on a 100-byte queue keeping 30 for control messages, on a
+    /// 1,000-byte memory account keeping 100.
+    fn budgeted() -> (Streams, Arc<Memory>, Arc<AtomicUsize>) {
+        let memory = Memory::new("daemonMemoryBytes", 1000, 100);
+        let events = Arc::new(AtomicUsize::new(0));
+        let budget = Budget {
+            memory: Arc::clone(&memory),
+            queue: 100,
+            reserve: 30,
+            events: Arc::clone(&events),
+            bulk: Arc::new(AtomicUsize::new(0)),
+        };
+        (Streams::with_budget(8, Arc::new(AtomicUsize::new(0)), 8, 1000, 1000, budget), memory, events)
+    }
+
+    #[test]
+    fn bulk_bytes_count_against_the_connection_queue_and_leave_the_control_reserve() {
+        let (mut table, memory, events) = budgeted();
+        table.reserve(2, 8, 8).unwrap();
+        table.open_out(1, StreamKind::File, (&id("r"), &id("r")), 1000, None);
+        table.open_out(2, StreamKind::Terminal, (&id("a"), &id("s")), 1000, None);
+        table.push(1, &[1; 60], false).unwrap();
+        assert_eq!(memory.used(), 60, "queued bytes are charged to daemon memory");
+        assert_eq!(table.push(1, &[1; 11], false), Err(Overflow::Full), "70 of 100 are for bulk; a producer waits");
+        assert_eq!(table.push(2, &[1; 11], false), Err(Overflow::Slow { attachment: id("a"), session: id("s") }));
+        let refused = table.fits(11).unwrap_err();
+        assert_eq!(refused.data.unwrap().details.unwrap()["resource"], "connectionQueueBytes");
+        events.store(35, Ordering::SeqCst);
+        assert!(table.fits(6).is_err(), "events and bulk share the queue");
+        assert!(table.fits(5).is_ok());
+        events.store(0, Ordering::SeqCst);
+        assert_eq!(table.frames(4).len(), 1);
+        assert_eq!(memory.used(), 0, "sent bytes are released");
+        table.push(1, &[1; 70], false).unwrap();
+        table.close_all();
+        assert_eq!((memory.used(), table.budget.bulk.load(Ordering::SeqCst)), (0, 0), "closing releases");
+    }
+
+    #[test]
+    fn a_checkpoint_holds_its_global_charge_until_it_is_sent() {
+        let (mut table, memory, _) = budgeted();
+        let checkpoints = Memory::new("checkpointBytesGlobal", 50, 0);
+        table.reserve(2, 8, 8).unwrap();
+        table.open_out(1, StreamKind::Checkpoint, (&id("a"), &id("s")), 1000, None);
+        let charge = memory.admit(40).unwrap();
+        let held = checkpoints.admit(40).unwrap();
+        table.push_charged(1, &[1; 40], charge, Some(held)).unwrap();
+        let second = checkpoints.admit(40).err().unwrap();
+        assert_eq!(second.data.unwrap().details.unwrap()["resource"], "checkpointBytesGlobal");
+        assert_eq!((memory.used(), checkpoints.used()), (40, 40));
+        assert_eq!(table.frames(4).len(), 1);
+        table.close(1);
+        assert_eq!((memory.used(), checkpoints.used()), (0, 0));
+        table.open_out(2, StreamKind::Checkpoint, (&id("b"), &id("s")), 1000, None);
+        let refused = table.push_charged(2, &[1; 71], memory.admit(71).unwrap(), None).unwrap_err();
+        assert_eq!(refused.data.unwrap().details.unwrap()["resource"], "connectionQueueBytes");
+        assert_eq!(memory.used(), 0, "a refused copy releases its charge");
     }
 
     #[test]

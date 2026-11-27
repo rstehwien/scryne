@@ -9,10 +9,10 @@ use std::time::Duration;
 use scryne_protocol::methods::{
     Accepted, Acknowledged, Call, CancelResult, Class, Closed, CredentialIssue, CredentialRevoke, CredentialSource,
     DaemonState, InitializeParams, InitializeResult, Inspect, IssuedCredential, Nonce, OperationResult, PageParams,
-    Ready, Revoked, Settings, Subscribe, Variables, class,
+    Ready, Retired, Revoked, Settings, Stopped, Subscribe, Variables, class,
 };
 use scryne_protocol::rpc::{ErrorKind, Request, Response, RpcError};
-use scryne_protocol::types::{Digest, Id, Operation, OperationState, Page, Platform, VERSION};
+use scryne_protocol::types::{Digest, Disposition, Id, Operation, OperationState, Page, Platform, VERSION};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -21,9 +21,9 @@ use super::{Shared, new_id, random32};
 use crate::attention::Action;
 use crate::files::calls as files;
 use crate::git::calls as git;
-use crate::ops::{Begun, Failure};
+use crate::ops::{Begun, Failure, Stop};
 use crate::state::Outlet;
-use crate::terminals::{Conn, calls};
+use crate::terminals::{Conn, Msg, calls};
 
 /// The capabilities this daemon supports beyond core 0.2.
 pub const CAPABILITIES: &[&str] = &[];
@@ -245,6 +245,9 @@ fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> R
         }
         Call::FileUnwatch(reference) => Ok(files::unwatch(shared, context, &reference)),
         Call::ScopeClose(reference) => Ok(files::scope_close(shared, context, &reference)),
+        Call::UploadOpen(_) if shared.draining.load(Ordering::SeqCst) => {
+            Err(RpcError::app(ErrorKind::Draining, "The daemon is draining"))
+        }
         Call::UploadOpen(params) => files::upload_open(shared, context, &params),
         Call::GitRefresh(params) => git::refresh(shared, params.repository_id.as_ref()),
         other => Err(unsupported(other.method())),
@@ -254,16 +257,137 @@ fn query(shared: &Arc<Shared>, context: &Context, call: Call, request: &Id) -> R
 /// `daemon.inspect`. The revision changes with every new session and every
 /// admitted operation, so a stop confirmed against it is current.
 fn inspect(shared: &Shared) -> Inspect {
+    let (revision, sessions) = revision(shared);
+    Inspect {
+        state: if shared.draining.load(Ordering::SeqCst) { DaemonState::Draining } else { DaemonState::Running },
+        revision,
+        sessions: u32::try_from(sessions).unwrap_or(u32::MAX),
+        operations: u32::try_from(shared.ops.active()).unwrap_or(u32::MAX),
+    }
+}
+
+/// The inspect revision and the session count. It takes no journal lock, so
+/// admission can check it.
+fn revision(shared: &Shared) -> (Id, usize) {
     let mut sessions: Vec<Id> = shared.state.rows("session").into_iter().map(|row| row.id).collect();
     sessions.sort();
     let basis = json!({"incarnation": shared.incarnation, "admitted": shared.ops.admitted(), "sessions": sessions});
     let digest = Digest::of(basis.to_string().as_bytes()).hex();
-    Inspect {
-        state: if shared.draining.load(Ordering::SeqCst) { DaemonState::Draining } else { DaemonState::Running },
-        revision: Id::new(format!("rv{}", &digest[..16])).expect("hex is an Id"),
-        sessions: u32::try_from(sessions.len()).unwrap_or(u32::MAX),
-        operations: u32::try_from(shared.ops.active()).unwrap_or(u32::MAX),
+    (Id::new(format!("rv{}", &digest[..16])).expect("hex is an Id"), sessions.len())
+}
+
+/// Sessions whose processes run: the ones a stop ends.
+fn running_sessions(shared: &Shared) -> Vec<Id> {
+    let mut running: Vec<Id> = shared
+        .state
+        .rows("session")
+        .into_iter()
+        .filter(|row| matches!(row.value.get("state").and_then(Value::as_str), Some("running" | "ending")))
+        .map(|row| row.id)
+        .collect();
+    running.sort();
+    running
+}
+
+/// How long a stop waits for confirmed sessions to end on a hangup before
+/// it kills them.
+const STOP_GRACE: Duration = Duration::from_secs(3);
+
+/// `daemon.stop` and `daemon.retire`. The inspected revision (and for a
+/// stop, the confirmed sessions) is compared while no other operation can
+/// be admitted, and draining starts as this one is: work admitted before
+/// it changed the revision, and work admitted after it sees draining.
+async fn lifecycle(shared: &Arc<Shared>, call: Call, received: Instant) -> Result<Value, RpcError> {
+    let method = call.method();
+    let (operation_id, deadline_ms, expected, confirmed) = match &call {
+        Call::DaemonStop(stop) => {
+            (&stop.operation_id, stop.deadline_ms, &stop.expected_revision, Some(stop.session_ids.clone()))
+        }
+        Call::DaemonRetire(retire) => (&retire.operation_id, retire.deadline_ms, &retire.expected_revision, None),
+        _ => unreachable!("only daemon.stop and daemon.retire"),
+    };
+    let check = || {
+        let (current, _) = revision(shared);
+        if &current != expected {
+            return Err(RpcError::app(ErrorKind::Conflict, "The daemon changed since it was inspected")
+                .with_details(json!({"revision": current})));
+        }
+        if let Some(confirmed) = &confirmed {
+            let running = running_sessions(shared);
+            let known: Vec<Id> = shared.state.rows("session").into_iter().map(|row| row.id).collect();
+            if running.iter().any(|id| !confirmed.contains(id)) || confirmed.iter().any(|id| !known.contains(id)) {
+                return Err(RpcError::app(ErrorKind::Conflict, "The confirmed sessions are not the running ones")
+                    .with_details(json!({"sessionIds": running})));
+            }
+        }
+        Ok(())
+    };
+    let drain = || shared.draining.store(true, Ordering::SeqCst);
+    let begun =
+        shared.ops.begin_checked(operation_id, method, &call.params(), (received, deadline_ms), check, drain)?;
+    let operation = match begun {
+        Begun::Existing(operation) => return Ok(accepted(operation)),
+        Begun::Run(operation) => operation,
+    };
+    if confirmed.is_none() {
+        let done = shared.ops.run_now(operation, |_| Ok(to_value(&Retired { state: DaemonState::Draining })));
+        retire_when_drained(shared);
+        crate::log!("retiring: draining sessions and operations");
+        return Ok(accepted(done));
     }
+    let keep = operation.operation_id.clone();
+    let done = shared
+        .ops
+        .run(operation, |control| async move {
+            shared.ops.cancel_others(&keep);
+            let running: Vec<Id> = running_sessions(shared);
+            if !running.is_empty() {
+                control.effects(Disposition::Partial);
+            }
+            let deadline = received + Duration::from_millis(u64::from(deadline_ms));
+            let end = |force: bool| {
+                let handles: Vec<_> = running.iter().filter_map(|id| shared.terminals.get(id).ok()).collect();
+                async move {
+                    let ends = handles.iter().map(|handle| handle.ask(|reply| Msg::End { force, reply }));
+                    futures_util::future::join_all(ends).await
+                }
+            };
+            let gentle = (received + STOP_GRACE).min(deadline);
+            if tokio::time::timeout_at(gentle, end(false)).await.is_err() {
+                let _ = tokio::time::timeout_at(deadline, end(true)).await;
+            }
+            // Other work was asked to stop; its outcome is recorded first.
+            while shared.ops.active() > 1 || !running_sessions(shared).is_empty() {
+                if Instant::now() >= deadline {
+                    return Err(Failure::Stopped(Stop::Deadline));
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            control.effects(Disposition::Committed);
+            Ok(to_value(&Stopped { stopped: true }))
+        })
+        .await;
+    if done.state == OperationState::Succeeded {
+        crate::log!("stopped by request: confirmed sessions ended");
+        shared.exit("stopped");
+    }
+    Ok(accepted(done))
+}
+
+/// A retired daemon exits once no session runs and no operation is active.
+fn retire_when_drained(shared: &Arc<Shared>) {
+    let weak = Arc::downgrade(shared);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let Some(shared) = weak.upgrade() else { return };
+            if shared.terminals.live() == 0 && running_sessions(&shared).is_empty() && shared.ops.active() == 0 {
+                crate::log!("retired: every session and operation drained");
+                shared.exit("retired");
+                return;
+            }
+        }
+    });
 }
 
 /// One page of `rows`. The cursor names the next offset and the list it
@@ -293,8 +417,8 @@ fn accepted(operation: Operation) -> Value {
     to_value(&Accepted { operation })
 }
 
-/// Methods that change shared rows: they need a synchronized connection and
-/// a daemon that is not draining.
+/// Methods that change shared rows: they need a synchronized connection,
+/// and all but termination need a daemon that is not draining.
 const SHARED: &[&str] = &[
     "root.add",
     "root.remove",
@@ -323,8 +447,16 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
             "Synchronize project, root, session and attention state first",
         ));
     }
-    if SHARED.contains(&method) && shared.draining.load(Ordering::SeqCst) {
+    // Draining refuses new processes, jobs, saves and metadata changes
+    // before admission; termination, reads and attention continue.
+    let refused = (SHARED.contains(&method) && method != "terminal.end")
+        || call.class() == Class::Job
+        || matches!(call, Call::FileSave(_));
+    if refused && shared.draining.load(Ordering::SeqCst) {
         return Err(RpcError::app(ErrorKind::Draining, "The daemon is draining"));
+    }
+    if matches!(call, Call::DaemonStop(_) | Call::DaemonRetire(_)) {
+        return lifecycle(shared, call, received).await;
     }
     // A rule that does not compile refuses the request itself.
     if let Call::TerminalCreate(params) = &call {

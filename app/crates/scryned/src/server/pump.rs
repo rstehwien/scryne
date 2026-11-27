@@ -1,7 +1,8 @@
 //! Feeding a download whose bytes are produced over time: a job's output
-//! or a spooled patch. The producer queues no more than the stream's window
-//! and waits for the client's credit to drain it, so a slow client holds a
-//! bounded buffer and a stalled one loses the stream.
+//! or a spooled patch. The producer queues no more than the stream's window,
+//! the connection's queue and daemon memory allow, and waits for the
+//! client's credit to drain it, so a slow client holds a bounded buffer and
+//! a stalled one loses the stream.
 
 use std::time::Duration;
 
@@ -31,9 +32,14 @@ pub async fn feed(conn: &Conn, stream: u32, mut bytes: &[u8], abandon: &(dyn Fn(
             }
             Some(room) => {
                 let take = room.min(bytes.len());
-                let _ = conn.streams.lock().expect("streams lock").push(stream, &bytes[..take], false);
-                bytes = &bytes[take..];
-                let _ = conn.commands.send(Command::Wake);
+                let pushed = conn.streams.lock().expect("streams lock").push(stream, &bytes[..take], false);
+                if pushed.is_ok() {
+                    bytes = &bytes[take..];
+                    let _ = conn.commands.send(Command::Wake);
+                } else {
+                    // Room went to someone else first: wait and look again.
+                    let _ = tokio::time::timeout(RECHECK, drained).await;
+                }
             }
         }
     }

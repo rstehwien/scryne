@@ -307,13 +307,32 @@ impl Emulator {
     /// A new size reflows the screen and keeps at most `history` rows; the
     /// model starts over, so attachments need a replacement checkpoint.
     pub fn resize(&mut self, size: Size, history: usize) {
+        self.resize_within(size, history, history);
+    }
+
+    /// As [`Self::resize`], keeping at most `cap` of the `history` rows the
+    /// emulator may hold now; [`Self::set_history_cap`] raises it later.
+    pub fn resize_within(&mut self, size: Size, history: usize, cap: usize) {
         self.term.resize(size);
         self.mirror.resize(size.cols, size.rows);
         self.size = size;
-        self.model.set_cap(history);
-        let limit = history + size.rows + 1;
-        self.term.grid_mut().update_history(limit);
+        let cap = cap.min(history);
+        self.model.set_cap(cap);
+        let grid = self.term.grid_mut();
+        grid.update_history(cap);
+        grid.update_history(history + size.rows + 1);
         self.recapture();
+    }
+
+    /// History rows the model publishes now.
+    pub fn history_rows(&self) -> usize {
+        self.model.published.total
+    }
+
+    /// History rows kept from now on: lines past the cap leave the oldest
+    /// history as they scroll in. At most what the emulator was made with.
+    pub fn set_history_cap(&mut self, cap: usize) {
+        self.model.set_cap(cap);
     }
 
     /// The checkpoint of everything fed so far. A synchronized update in

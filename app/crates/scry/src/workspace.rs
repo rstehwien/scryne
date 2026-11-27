@@ -1,4 +1,4 @@
-//! `scry daemon inspect`, `scry root` and `scry project`. Shared mutations
+//! `scry daemon inspect|stop|retire`, `scry root` and `scry project`. Shared mutations
 //! synchronize first, and take the revision the user observed (`--rev`);
 //! they never look one up silently.
 
@@ -83,6 +83,29 @@ pub async fn inspect(context: &Context) -> Result<()> {
     println!("revision\t{}", inspect.revision.as_str());
     println!("sessions\t{}", inspect.sessions);
     println!("operations\t{}", inspect.operations);
+    Ok(())
+}
+
+/// `scry daemon stop`: the confirmed sessions end, then the daemon exits.
+/// Prints the operation ID, which the next daemon still answers for.
+pub async fn stop(context: &Context, revision: &str, sessions: &[String]) -> Result<()> {
+    let revision = id(revision)?;
+    let sessions = sessions.iter().map(|session| id(session)).collect::<Result<Vec<Id>>>()?;
+    let mut connected = connect_to(context).await?;
+    let params = json!({"expectedRevision": revision, "sessionIds": sessions});
+    let operation = connected.mutate_within("daemon.stop", params, 30_000).await?;
+    connected.session.close().await;
+    println!("stopped\t{}", operation.operation_id.as_str());
+    Ok(())
+}
+
+/// `scry daemon retire`: the daemon drains, then exits.
+pub async fn retire(context: &Context, revision: &str) -> Result<()> {
+    let revision = id(revision)?;
+    let mut connected = connect_to(context).await?;
+    connected.mutate("daemon.retire", json!({"expectedRevision": revision})).await?;
+    connected.session.close().await;
+    println!("draining");
     Ok(())
 }
 

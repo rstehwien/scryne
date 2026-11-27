@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–12 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phases 10–12 are verified locally, Windows by cross-build only. Phase 13 is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–13 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phases 10–13 are verified locally, Windows by cross-build only. Phase 14 (developer runs) is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -917,14 +917,14 @@ Goal: the same messages reach SSH, container and private WSS daemons.
 Goal: the daemon stops safely and holds every limit under load.
 
 ### Tasks
-- [ ] `daemon.stop` and `daemon.retire` bound to the inspected revision; drain.
-- [ ] Enforce `daemonMemoryBytes`: one daemon-wide account that terminal
+- [x] `daemon.stop` and `daemon.retire` bound to the inspected revision; drain.
+- [x] Enforce `daemonMemoryBytes`: one daemon-wide account that terminal
   state, checkpoints, connection queues, snapshots and worker buffers charge
   as they allocate. Over the budget, refuse new sessions, attaches and
   checkpoints with resource `daemonMemoryBytes` and shed slow viewers, never
   allocate past it. Today each `terminalStateBytes` is capped, the total is
   not.
-- [ ] Audit that every limit key is enforced and advertised; stress all of
+- [x] Audit that every limit key is enforced and advertised; stress all of
   them together; admission errors, never truncation.
 
 ### Acceptance criteria
@@ -935,6 +935,111 @@ Goal: the daemon stops safely and holds every limit under load.
 
 ### Out of scope
 - New limits not in the protocol table.
+
+### Evidence
+- Built:
+  - `scryned/src/memory.rs`: byte accounts with charges released on
+    drop. New work (screens, history grants, delta rings, checkpoint
+    copies, snapshots, read and producer buffers) leaves a reserve of
+    `min(limit/8, connectionQueueBytes)` free. Running traffic may use the
+    reserve. Nothing passes the limit. Checkpoint copies also hold
+    `checkpointBytesGlobal` until they are sent.
+  - History grows only as far as memory grants it, before each read is
+    parsed. Past the grant the oldest history goes.
+  - The connection queue now counts stream bytes as well as events.
+    Stream bytes may not use `controlReserveBytes`. A terminal viewer that
+    does not fit is shed (`slow`), and a producer waits. Recovery parts
+    are streamed, no longer held whole (Phase 10 Open).
+  - Stop and retire (`dispatch.rs`, `ops::begin_checked`) compare the
+    revision and the confirmed sessions under the journal lock, then set
+    draining on admission. Stop ends sessions (hang up, kill after 3 s);
+    retire exits once nothing runs; connections close with 1000.
+    `terminal.end` works while draining. A panicking handler or session
+    task is contained. `scry daemon stop|retire` added.
+  - Fixed: a refused `requestsGlobal` slot was built and dropped, which
+    freed a slot it never held (`then_some`), so the limit drifted.
+- Acceptance:
+  - A13: `availability.rs` (scryned)
+    `every_bound_at_once_keeps_healthy_clients_working_and_leaks_nothing`
+    (a file worker panics) and `a_panicking_session_task_takes_nothing_with_it`.
+  - A21 idle, stop revision, drain race and retire:
+    `an_idle_daemon_never_exits` (11 min on a paused clock),
+    `stop_is_bound_to_the_inspected_revision_and_the_confirmed_sessions`,
+    `the_drain_race_never_starts_an_unconfirmed_session` and
+    `retire_drains_existing_work_refuses_new_work_and_exits_when_drained`.
+  - A21 processes (`scry/tests/availability.rs`, Unix): SIGTERM, SIGKILL
+    with a stale descriptor, a killed client, `daemon stop` whose record
+    survives the exit, and a replacement that waits on the lock while the
+    old daemon drains.
+  - Memory criterion:
+    `daemon_memory_refuses_new_sessions_and_attaches_and_frees_with_a_session`,
+    and `reads_and_checkpoints_are_charged_before_they_are_made`.
+- Limit audit: every key is advertised as configured (`initialize` returns
+  `shared.limits`; `every_limit_key_is_advertised_as_configured` sets each
+  one off its default). Not enforced before this phase: `daemonMemoryBytes`,
+  `checkpointBytesGlobal`, `controlReserveBytes`, and
+  `connectionQueueBytes` for stream bytes. Every refusal is an admission
+  error; the only truncation left is the protocol's (`partial`, `truncated`).
+
+| Key | Enforced in | Proof |
+|---|---|---|
+| textMessageBytes, jsonDepth, batchItems | `rpc::parse` via `limits.wire()` | `every_bound_at_once…`, `oversized_messages_close_before_parsing` |
+| binaryPayloadBytes | `connection.rs` `binary` | `oversized_text_and_bad_frames_close` (default) |
+| connections, unauthenticatedConnections, authAttemptsPerMinute | `server/mod.rs` | `connection_and_authentication_limits`, `every_bound_at_once…` |
+| requestsPerConnection, requestsGlobal | `connection.rs` | `every_bound_at_once…` |
+| requestsPerSecond, controlPerSecond | `connection.rs` | `request_and_control_rates` |
+| requestIdHistory | `connection.rs` `RequestIds` | — |
+| deadlineMaxMs, jobDeadlineMaxMs | `dispatch.rs`, `git/mod.rs` | `a_full_journal_refuses_before_any_effect`; job: — |
+| subscriptionsPerConnection, subscriptionsGlobal | `state.rs` | `sync_needs_every_core_kind_live_and_limits_hold`, `every_bound_at_once…` |
+| scopesPerConnection, scopesGlobal | `files/scopes.rs` | `a37_a_project_scope…`; global: — |
+| eventHistoryBytes, eventHistoryMs | `state.rs` | `history_overflow_resyncs…`; ms: — |
+| snapshotBytes, snapshotMs | `state.rs` | `expired_snapshots_stale_cursors…`; bytes: — |
+| pageBytes, pageItems | `state.rs`, `workspace.rs`, `dispatch.rs`, `git/calls.rs` | `a_snapshot_pages_under_updates…` (items) |
+| streamsPerConnection, streamsGlobal | `Streams::reserve` | `session_and_stream_limits_are_enforced`, `every_bound_at_once…` |
+| streamWindowBytes | `streams.rs` | `frames_wait_for_credit_and_take_turns`, `every_bound_at_once…` |
+| connectionQueueBytes, controlReserveBytes | `streams.rs` `Budget`, `state.rs` `Outlet` | `bulk_bytes_count_against_the_connection_queue…`, `a_slow_connection_resyncs…` |
+| daemonMemoryBytes | `memory.rs`, charged across the daemon | `daemon_memory_refuses…`, `reads_and_checkpoints…`, `memory.rs` tests |
+| sessions | `terminals/calls.rs` | `session_and_stream_limits_are_enforced`, `every_bound_at_once…` |
+| terminalStateBytes, terminalScrollbackRows, checkpointScrollbackRows | `session.rs` | `the_state_budget_trims_history…`, `older_scrollback_pages…` |
+| checkpointBytes, checkpointsPerSession | `session.rs` | per session: `every_bound_at_once…`; bytes: — |
+| checkpointBytesGlobal | `memory.rs` | `a_checkpoint_holds_its_global_charge…`, `reads_and_checkpoints…` |
+| terminalUpdateBytes | `session.rs`, client `Output` | `output_records_span_frames` (client) |
+| terminalHistoryBytes, terminalHistoryMs | `session.rs` | `daemon_memory_refuses…` (bytes); ms: — |
+| terminalInputBytes, terminalInputQueueBytes | `session.rs` | `input_out_of_order_or_beyond_credit_closes_the_connection` (default) |
+| inputCreditCoalesceMs | nothing to enforce: the daemon never holds credit | — |
+| clientHeldInputBytes | client `scry/src/terminal.rs` | — |
+| fileChunkBytes, fileObservationBytes | `files/calls.rs`, `files/observe.rs` | `a_read_at_the_size_limit_hashes_the_file_once` |
+| saveBytes, uploadsPerConnection, stagingBytes | `files/uploads.rs` | `uploads_verify_bound_and_expire`, `a09_…` |
+| activeOperations, operationRecords | `journal.rs` | `a_full_journal_refuses_before_any_record` |
+| operationRecoveryBytes | `files/mod.rs` | `a30_recovery_capacity_is_reserved_before_admission` |
+| operationRetentionMs | `journal.rs`, settings | `overrides_obey_the_fixed_bounds`, `defaults_and_refusals` |
+| exitHistoryBytes, exitHistoryMs | `terminals/mod.rs` | `exits_are_kept_evicted_oldest_first…`; ms: — |
+| gitConcurrency, gitStatusEntries, gitSlowMs | `git/mod.rs` | `status_pages_filters_and_rows…` (entries); others: — |
+| discoveryDepth, discoveryDirectories, discoveryMs | `git/mod.rs` | `discovery_walks_a_root_within_its_bounds…` (via settings) |
+| searchResults, searchNamesIndexEntries | `search/` | `text_search_streams_hits…`, `name_search_ranks…` |
+| credentials | `credentials.rs` | `tokens_authenticate_until_revoked…` |
+| sharedRows | `workspace.rs` | `the_wire_limits_lack_no_key`; bound: — |
+
+- Open:
+  - Rows marked "—" are enforced in code but have no test at a configured
+    bound.
+  - Shared rows and event history are bounded by `sharedRows` and
+    `eventHistoryBytes` but not charged to daemon memory. A checkpoint's
+    encode buffer exists briefly before it is admitted.
+  - When daemon memory is full, a new client cannot sync, because a
+    snapshot is new work.
+  - An attach from the same connection drops that connection's earlier
+    attachment before admission, so a refused attach loses it (Phase 06
+    order).
+  - After SIGTERM, sessions are `lost` at the next start.
+  - Most Phase 13 tests came after the implementation; only the
+    `request_slot` fix was test-first.
+  - The code came before most of these tests; the slot fix was red first.
+- Tests: 38+3 protocol, 92 status, 23 client core, 71 scryned unit, 8
+  attention, 9 availability, 11 connection, 2 daemon, 3 fidelity, 19
+  files, 8 git, 3 screen, 5 shared state, 19 terminals, 17+5+10+6 scry.
+  All eight `AGENTS.md` checks pass, and `cargo test --workspace` passed
+  twice.
 
 ## Phase 14 - Platform acceptance
 

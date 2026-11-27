@@ -442,6 +442,23 @@ enum Search {
 enum Daemon {
     /// State, revision, session and operation counts.
     Inspect,
+    /// End the confirmed sessions, then stop the daemon. Takes the
+    /// revision `inspect` showed and every running session, by ID.
+    Stop {
+        /// The revision you observed.
+        #[arg(long, allow_hyphen_values = true)]
+        rev: String,
+        /// A running session you confirm ending; one per session.
+        #[arg(long = "session", allow_hyphen_values = true)]
+        sessions: Vec<String>,
+    },
+    /// Refuse new work and exit once every session and operation has
+    /// ended; sessions keep running until then.
+    Retire {
+        /// The revision you observed.
+        #[arg(long, allow_hyphen_values = true)]
+        rev: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -558,6 +575,8 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
         Command::Op(Op::Cancel { operation_id }) => run::op_cancel(&context, &operation_id).await,
         Command::Op(Op::Ack { operation_id }) => run::op_ack(&context, &operation_id).await,
         Command::Daemon(Daemon::Inspect) => workspace::inspect(&context).await,
+        Command::Daemon(Daemon::Stop { rev, sessions }) => workspace::stop(&context, &rev, &sessions).await,
+        Command::Daemon(Daemon::Retire { rev }) => workspace::retire(&context, &rev).await,
         Command::Root(Root::List) => workspace::root_list(&context).await,
         Command::Root(Root::Add { path }) => workspace::root_add(&context, &path).await,
         Command::Root(Root::Remove { root_id, rev }) => workspace::root_remove(&context, &root_id, &rev).await,

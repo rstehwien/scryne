@@ -177,14 +177,25 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     Ok(Running { shared, descriptor, addresses, tasks, _lock: lock })
 }
 
-/// Serves until SIGINT or SIGTERM, then removes the descriptor.
+/// Serves until SIGINT or SIGTERM, a confirmed `daemon.stop`, or a
+/// retirement that drained; then removes the descriptor. A stop or a
+/// retirement first lets connections take their last replies.
 pub async fn serve(paths: &Paths) -> io::Result<()> {
     let settings = Settings::load(&paths.settings)?;
     let running = start(paths, settings, crate::ops::system_clock()).await?;
     for address in &running.addresses {
         crate::log!("serving {}", url(*address));
     }
-    shutdown().await;
+    let requested = tokio::select! {
+        () = shutdown() => false,
+        _ = running.shared.exited() => true,
+    };
+    if requested {
+        let by = tokio::time::Instant::now() + server::connection::CLOSING + Duration::from_secs(1);
+        while running.shared.connection_count() > 0 && tokio::time::Instant::now() < by {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     if let Some(descriptor) = &running.descriptor
         && read_descriptor(paths).is_ok_and(|current| current.incarnation == descriptor.incarnation)
     {

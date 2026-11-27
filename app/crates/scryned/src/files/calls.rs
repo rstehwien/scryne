@@ -12,17 +12,18 @@ use scryne_protocol::methods::{
     SubscriptionRef, UploadOpen, UploadOpened, Watching,
 };
 use scryne_protocol::rpc::{ErrorKind, RpcError};
-use scryne_protocol::types::{Digest, Direction, Id, Location, Operation, StreamDescriptor, StreamKind, U64};
+use scryne_protocol::types::{Digest, Direction, Hasher, Id, Location, Operation, StreamDescriptor, StreamKind, U64};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::time::Instant;
 
 use super::observe::{Range, version};
 use super::{Files, fs_error, limit};
+use crate::memory::{Charge, Kind};
 use crate::names;
 use crate::ops::{Begun, Failure};
 use crate::server::dispatch::Context;
-use crate::server::{Command, Shared, new_id};
+use crate::server::{Command, Shared, new_id, pump};
 
 fn to_value<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("results serialize")
@@ -111,21 +112,21 @@ pub async fn locate(shared: &Arc<Shared>, params: FileLocate) -> Result<Value, R
 }
 
 /// Queues a finished download on the connection.
+/// Announces `bytes`, read under `charge`, as a finite download.
 fn download(
     context: &Context,
     shared: &Shared,
     owner: &Id,
     bytes: &[u8],
-    credit: u64,
+    (credit, mut charge): (u64, Charge),
 ) -> Result<StreamDescriptor, RpcError> {
-    if credit > u64::from(shared.limits.stream_window_bytes) {
-        return Err(RpcError::invalid_params("credit is beyond the stream window"));
-    }
     let digest = Digest::of(bytes);
+    charge.resize(u64::try_from(bytes.len()).expect("usize fits u64"), Kind::Admit);
     let mut streams = context.conn.streams.lock().expect("streams lock");
+    streams.fits(bytes.len())?;
     let stream = streams.reserve(1, shared.limits.streams_per_connection, shared.limits.streams_global)?[0];
     streams.open_file(stream, owner, credit, digest);
-    let _ = streams.push(stream, bytes, true);
+    streams.push_charged(stream, bytes, charge, None)?;
     drop(streams);
     let _ = context.conn.commands.send(Command::Wake);
     Ok(StreamDescriptor {
@@ -150,14 +151,16 @@ pub async fn read(shared: &Arc<Shared>, context: &Context, params: FileRead) -> 
     };
     let (file, expected, offset) = (params.file.clone(), params.expected_revision.clone(), params.offset.0);
     let length = usize::try_from(params.length).expect("a u32 fits usize");
+    let credit = credit(shared, params.credit)?;
+    // The range is charged to daemon memory before it is read.
+    let charge = shared.memory.admit(u64::from(params.length))?;
     let (version, bytes) = blocking(shared, move |shared| {
         let place = shared.files.place(shared, &file)?;
         shared.files.read_range(&place, &expected, &Range { offset, length }, confine.as_ref())
     })
     .await?;
     let owner = Id::new(format!("rd{}", new_id().as_str())).expect("an Id");
-    let credit = params.credit.map_or(0, |credit| credit.0);
-    let stream = download(context, shared, &owner, &bytes, credit)?;
+    let stream = download(context, shared, &owner, &bytes, (credit, charge))?;
     Ok(to_value(&ReadResult { version, offset: params.offset, length: params.length, stream }))
 }
 
@@ -260,18 +263,74 @@ pub async fn recovery(shared: &Arc<Shared>, context: &Context, params: Operation
     if shared.ops.get(&params.operation_id).is_none() {
         return Err(RpcError::app(ErrorKind::NotFound, "No retained recovery data"));
     }
-    let (operation, part) = (params.operation_id.clone(), params.part);
-    let bytes = blocking(shared, move |shared| {
-        shared
-            .files
-            .recovery
-            .read(&operation, part)
-            .map_err(|_| RpcError::app(ErrorKind::NotFound, "No retained recovery data"))
-    })
-    .await?;
-    let credit = params.credit.map_or(0, |credit| credit.0);
-    let stream = download(context, shared, &params.operation_id, &bytes, credit)?;
-    Ok(to_value(&StreamResult { stream }))
+    let credit = credit(shared, params.credit)?;
+    let path = shared.files.recovery.path(&params.operation_id, params.part);
+    // The part is hashed, then fed as credit allows, a buffer at a time:
+    // it is never all in memory at once.
+    let (length, digest) = {
+        let path = path.clone();
+        blocking(shared, move |_| hash_file(&path)).await?
+    };
+    let stream = {
+        let mut streams = context.conn.streams.lock().expect("streams lock");
+        let stream = streams.reserve(1, shared.limits.streams_per_connection, shared.limits.streams_global)?[0];
+        streams.open_file(stream, &params.operation_id, credit, digest);
+        stream
+    };
+    let conn = context.conn.clone();
+    tokio::spawn(async move {
+        let fed = async {
+            let mut file = std::fs::File::open(&path).ok()?;
+            let mut buffer = vec![0; 65_536];
+            loop {
+                match std::io::Read::read(&mut file, &mut buffer) {
+                    Ok(0) => return Some(()),
+                    Ok(read) if pump::feed(&conn, stream, &buffer[..read], &|| false).await => {}
+                    _ => return None,
+                }
+            }
+        };
+        if fed.await.is_some() {
+            pump::finish(&conn, stream);
+        } else {
+            // The client sees no final frame and the stream is closed.
+            conn.streams.lock().expect("streams lock").close(stream);
+        }
+    });
+    let descriptor = StreamDescriptor {
+        stream,
+        direction: Direction::Download,
+        kind: StreamKind::File,
+        length: Some(U64(length)),
+        sha256: Some(digest),
+        owner: params.operation_id,
+    };
+    Ok(to_value(&StreamResult { stream: descriptor }))
+}
+
+/// A download's initial credit, at most the stream window.
+fn credit(shared: &Shared, credit: Option<U64>) -> Result<u64, RpcError> {
+    let credit = credit.map_or(0, |credit| credit.0);
+    if credit > u64::from(shared.limits.stream_window_bytes) {
+        return Err(RpcError::invalid_params("credit is beyond the stream window"));
+    }
+    Ok(credit)
+}
+
+/// The length and digest of a retained part, read a buffer at a time.
+fn hash_file(path: &Path) -> Result<(u64, Digest), RpcError> {
+    let missing = || RpcError::app(ErrorKind::NotFound, "No retained recovery data");
+    let mut file = std::fs::File::open(path).map_err(|_| missing())?;
+    let (mut hasher, mut length) = (Hasher::default(), 0_u64);
+    let mut buffer = vec![0; 65_536];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer).map_err(|_| missing())?;
+        if read == 0 {
+            return Ok((length, hasher.finish()));
+        }
+        hasher.update(&buffer[..read]);
+        length += u64::try_from(read).expect("usize fits u64");
+    }
 }
 
 /// The arguments a save is deduplicated on: its upload is a connection

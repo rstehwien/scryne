@@ -10,6 +10,7 @@ pub mod git;
 pub mod journal;
 pub mod launch;
 pub mod log;
+pub mod memory;
 pub mod names;
 pub mod ops;
 pub mod paths;

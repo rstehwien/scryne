@@ -141,6 +141,22 @@ impl Operations {
         received: Instant,
         deadline_ms: u32,
     ) -> Result<Begun, RpcError> {
+        self.begin_checked(operation_id, method, params, (received, deadline_ms), || Ok(()), || {})
+    }
+
+    /// As [`Self::begin`], with a precondition checked after the retained
+    /// record lookup and before admission, and `admitted` run once the new
+    /// record exists, both while no other operation can be admitted: so
+    /// a precondition on what was admitted holds at this one's admission.
+    pub fn begin_checked(
+        &self,
+        operation_id: &Id,
+        method: &str,
+        params: &Object,
+        (received, deadline_ms): (Instant, u32),
+        check: impl FnOnce() -> Result<(), RpcError>,
+        admitted: impl FnOnce(),
+    ) -> Result<Begun, RpcError> {
         let args = args_digest(method, params);
         let mut journal = self.journal();
         let deadline = received + std::time::Duration::from_millis(u64::from(deadline_ms));
@@ -153,9 +169,11 @@ impl Operations {
         if Instant::now() >= deadline {
             return Err(RpcError::app(ErrorKind::Deadline, "The deadline passed before admission"));
         }
+        check()?;
         match journal.admit(operation_id, method, args, self.now_ms())? {
             Admitted::New(operation) => {
                 self.admitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                admitted();
                 let control = Arc::new(Control {
                     cancelled: AtomicBool::new(false),
                     deadline,
@@ -287,6 +305,15 @@ impl Operations {
             return (true, self.get(id));
         }
         (false, self.get(id))
+    }
+
+    /// Requests a cooperative stop of every running operation but `keep`.
+    pub fn cancel_others(&self, keep: &Id) {
+        for (id, control) in self.running.lock().expect("running lock").iter() {
+            if id != keep {
+                control.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
     }
 
     pub fn ack(&self, id: &Id) -> Result<bool, RpcError> {

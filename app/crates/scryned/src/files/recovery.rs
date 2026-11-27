@@ -102,11 +102,6 @@ impl Recovery {
         std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(self.path(operation, part))
     }
 
-    /// The retained bytes of a part, if any.
-    pub fn read(&self, operation: &Id, part: RecoveryPart) -> io::Result<Vec<u8>> {
-        std::fs::read(self.path(operation, part))
-    }
-
     fn release_bytes(&self, bytes: u64) {
         let _ = self.used.try_update(Ordering::SeqCst, Ordering::SeqCst, |used| Some(used.saturating_sub(bytes)));
     }

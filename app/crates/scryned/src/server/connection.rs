@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::future::{Either, join_all, ready};
-use futures_util::{SinkExt, StreamExt};
+use std::panic::AssertUnwindSafe;
+
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use scryne_protocol::events::{StreamComplete, StreamCredit, StreamFailed};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{Call, Cancelled, Class, Complete, Through, class};
@@ -25,7 +27,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 
 use super::bucket::Bucket;
 use super::dispatch::{self, Context};
-use super::streams::{Entry, Incoming, Streams};
+use super::streams::{Budget, Entry, Incoming, Streams};
 use super::{Command, Shared, new_id};
 use crate::files::uploads::Fed;
 use crate::state::{Outlet, event};
@@ -37,6 +39,8 @@ pub const INITIALIZE: Duration = Duration::from_secs(5);
 pub const HEARTBEAT: Duration = Duration::from_secs(30);
 /// How long a write may stall before the connection is abandoned.
 pub const STALL: Duration = Duration::from_secs(10);
+/// How long a daemon that is exiting waits for a connection's replies.
+pub const CLOSING: Duration = Duration::from_secs(2);
 
 /// Replies finished by request tasks.
 struct Done {
@@ -63,6 +67,8 @@ struct Connection {
     outbox: Vec<Message>,
     /// Bytes of events sent to this connection and not yet written.
     queued: Arc<AtomicUsize>,
+    /// Bytes queued on this connection's streams.
+    bulk: Arc<AtomicUsize>,
     streams: Arc<Mutex<Streams>>,
     drained: Arc<tokio::sync::Notify>,
     done: mpsc::UnboundedSender<Done>,
@@ -78,6 +84,8 @@ where
     let (commands, mut told) = mpsc::unbounded_channel();
     let now = Instant::now();
     let limits = &shared.limits;
+    let queued = Arc::new(AtomicUsize::new(0));
+    let bulk = Arc::new(AtomicUsize::new(0));
     let mut connection = Connection {
         peer,
         id: new_id(),
@@ -89,13 +97,21 @@ where
         control: Bucket::new(limits.control_per_second, 1000, limits.control_per_second.saturating_mul(2), now),
         strikes: 0,
         outbox: Vec::new(),
-        queued: Arc::new(AtomicUsize::new(0)),
-        streams: Arc::new(Mutex::new(Streams::new(
+        bulk: Arc::clone(&bulk),
+        queued: Arc::clone(&queued),
+        streams: Arc::new(Mutex::new(Streams::with_budget(
             limits.streams_per_connection,
             Arc::clone(&shared.streams),
             limits.streams_global,
             limits.stream_window_bytes,
             limits.binary_payload_bytes,
+            Budget {
+                memory: Arc::clone(&shared.memory),
+                queue: usize::try_from(limits.connection_queue_bytes).unwrap_or(usize::MAX),
+                reserve: usize::try_from(limits.control_reserve_bytes).unwrap_or(usize::MAX),
+                events: Arc::clone(&queued),
+                bulk: Arc::clone(&bulk),
+            },
         ))),
         drained: Arc::new(tokio::sync::Notify::new()),
         done,
@@ -103,14 +119,23 @@ where
         shared: Arc::clone(&shared),
     };
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    // Events' memory charges, released once their text is written.
+    let mut written = Vec::new();
+    let mut exit = shared.exiting();
+    if exit.borrow().is_some() {
+        exit.mark_changed();
+    }
+    // Once the daemon exits: the close, sent when replies are out or by when.
+    let mut closing: Option<(Close, Instant)> = None;
     let close = loop {
         let bulk = connection.streams.lock().expect("streams lock").ready();
         let close = tokio::select! {
             Some(command) = told.recv() => match command {
                 Command::Close(close) => Some(close),
-                Command::Event(text) => {
+                Command::Event(text, charge) => {
                     connection.queued.fetch_sub(text.len(), Ordering::SeqCst);
                     connection.outbox.push(Message::Text(text.into()));
+                    written.push(charge);
                     None
                 }
                 Command::Wake => None,
@@ -124,7 +149,12 @@ where
                 connection.finished(done);
                 None
             }
-            message = stream.next() => match message {
+            Ok(()) = exit.changed(), if closing.is_none() => {
+                let reason = if *exit.borrow() == Some("retired") { "The daemon retired" } else { "The daemon stopped" };
+                closing = Some((Close::new(CloseCode::Normal, reason), Instant::now() + CLOSING));
+                None
+            }
+            message = stream.next(), if closing.is_none() => match message {
                 None | Some(Ok(Message::Close(_))) => break None,
                 Some(Err(error)) => Some(failed(&error)),
                 Some(Ok(Message::Text(text))) => connection.text(text.as_str()),
@@ -149,11 +179,17 @@ where
                 break;
             }
         }
+        written.clear();
         if stalled {
             break Some(Close::new(CloseCode::Policy, "Stalled for 10 seconds"));
         }
         if close.is_some() {
             break close;
+        }
+        if let Some((close, by)) = &closing
+            && (connection.in_flight == 0 || Instant::now() >= *by)
+        {
+            break Some(close.clone());
         }
     };
     if let Some(close) = close {
@@ -422,7 +458,7 @@ impl Connection {
             ));
         }
         self.in_flight += 1;
-        Ok(Reply::Run(request, context, Instant::now()))
+        Ok(Reply::Run(request, Box::new(context), Instant::now()))
     }
 
     /// Runs admitted requests and sends their replies: a batch as one array
@@ -448,7 +484,14 @@ impl Connection {
                             let error = limit("requestsGlobal", shared.limits.requests_global, None);
                             return Response::error(Some(request.id), error);
                         };
-                        dispatch::request(&shared, &context, request, received).await
+                        // A request that panics is answered as an internal
+                        // error; its slot and in-flight count are still freed.
+                        let id = request.id.clone();
+                        let answered = AssertUnwindSafe(dispatch::request(&shared, &context, request, received));
+                        answered.catch_unwind().await.unwrap_or_else(|_| {
+                            crate::log!("a request handler panicked; answered as an internal error");
+                            Response::error(Some(id), RpcError::standard(-32603, "The request failed in the daemon"))
+                        })
                     }));
                 }
             }
@@ -491,10 +534,12 @@ impl Connection {
                 self.send(&Response::ok(id, result).to_value());
                 self.shared.register(&self.id, &credential_id, self.commands.clone());
                 self.shared.release_unauthenticated();
-                let outlet = Outlet::new(
+                let outlet = Outlet::with_budget(
                     self.commands.clone(),
                     Arc::clone(&self.queued),
+                    Arc::clone(&self.bulk),
                     usize::try_from(self.shared.limits.connection_queue_bytes).unwrap_or(usize::MAX),
+                    Arc::clone(&self.shared.memory),
                 );
                 let conn = Conn {
                     id: self.id.clone(),
@@ -521,5 +566,5 @@ enum Reply {
     /// An admitted request refused before dispatch.
     Done(Id, RpcError),
     /// An admitted request to dispatch.
-    Run(Request, Context, Instant),
+    Run(Request, Box<Context>, Instant),
 }
