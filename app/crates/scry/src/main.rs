@@ -24,11 +24,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Store a token for the local daemon under a profile, starting the
-    /// daemon if none runs. The secret is read from the terminal or stdin.
+    /// Make a connection profile and store its token. With no route, the
+    /// local daemon, started if none runs, and a secret read from the
+    /// terminal or stdin. --ssh, --podman and --docker read the daemon's
+    /// descriptor and mint a token with one `ssh` or `exec`; --url is a
+    /// private WSS listener, with a secret read as for the local daemon.
     Login {
-        #[arg(default_value = "local")]
-        name: String,
+        /// `local` for the local daemon; else from the destination,
+        /// container or host.
+        name: Option<String>,
+        #[command(flatten)]
+        route: LoginRoute,
     },
     /// Make a profile current.
     Use { name: String },
@@ -185,6 +191,10 @@ enum Command {
     Dismiss(Act),
     /// Set a session that needs you or failed idle, or with --all every one.
     Clear(Act),
+    /// What `scry login --ssh`, `--podman` and `--docker` run on the
+    /// daemon's side.
+    #[command(subcommand, hide = true)]
+    Remote(Remote),
     /// Report a session's state for a hook, as OSC 7501 does.
     Report {
         /// idle, working, blocked, done, error or clear.
@@ -204,6 +214,85 @@ enum Command {
         message: Option<String>,
         #[arg(long)]
         title: Option<String>,
+    },
+}
+
+/// The route of `scry login`.
+#[derive(clap::Args)]
+struct LoginRoute {
+    /// A daemon on another host, `[user@]host` or a Host from your ssh
+    /// config, reached with `ssh -T` (`SCRY_SSH` names another program).
+    #[arg(long, conflicts_with_all = ["podman", "docker", "url"])]
+    ssh: Option<String>,
+    /// A daemon in this existing Podman container.
+    #[arg(long, conflicts_with_all = ["docker", "url"])]
+    podman: Option<String>,
+    /// A daemon in this existing Docker container.
+    #[arg(long, conflicts_with = "url")]
+    docker: Option<String>,
+    /// A daemon's private WSS listener, `wss://host:port/rpc`.
+    #[arg(long)]
+    url: Option<String>,
+    /// With --url: the workspace ID the daemon must serve.
+    #[arg(long, allow_hyphen_values = true)]
+    workspace: Option<String>,
+    /// With --url: trust only this public key, as the SHA-256 of its DER
+    /// in hex, instead of a certificate chain.
+    #[arg(long, conflicts_with = "ca")]
+    pin: Option<String>,
+    /// With --url: trust certificates issued by these PEM certificates
+    /// instead of the system's.
+    #[arg(long)]
+    ca: Option<std::path::PathBuf>,
+    /// With --podman or --docker: run `exec` as this user.
+    #[arg(long)]
+    user: Option<String>,
+    /// With --podman or --docker: connect to the container's published WSS
+    /// port, `host:port`, instead of through `exec`.
+    #[arg(long)]
+    published: Option<String>,
+    /// `scry` on the daemon's host or in its container; `scry` by default.
+    #[arg(long)]
+    remote_scry: Option<String>,
+    /// The minted token's label; `scry <name>` by default.
+    #[arg(long)]
+    label: Option<String>,
+}
+
+impl LoginRoute {
+    fn login(self) -> run::Login {
+        run::Login {
+            ssh: self.ssh,
+            podman: self.podman,
+            docker: self.docker,
+            url: self.url,
+            workspace: self.workspace,
+            pin: self.pin,
+            ca: self.ca,
+            user: self.user,
+            published: self.published,
+            remote_scry: self.remote_scry,
+            label: self.label,
+        }
+    }
+}
+
+/// What a route runs on the daemon's side.
+#[derive(Subcommand)]
+enum Remote {
+    /// The descriptor and a new token, as one JSON line.
+    Login {
+        #[arg(long)]
+        label: String,
+        /// Start the daemon if none answers.
+        #[arg(long)]
+        start: bool,
+    },
+    /// One connection's bytes between standard input and output and the
+    /// daemon's loopback listener.
+    Bridge {
+        #[arg(long)]
+        start: bool,
     },
 }
 
@@ -448,9 +537,18 @@ enum Op {
 }
 
 async fn dispatch(cli: Cli) -> run::Result<()> {
+    // The daemon's side of a route needs only the daemon's directories.
+    if let Command::Remote(remote) = &cli.command {
+        let paths = scryned::paths::Paths::from_env().map_err(|error| Error::Failed(error.to_string()))?;
+        return match remote {
+            Remote::Login { label, start } => scry::route::remote_login(&paths, label, *start),
+            Remote::Bridge { start } => scry::route::remote_bridge(&paths, *start),
+        };
+    }
     let context = Context::from_env(cli.profile)?;
     match cli.command {
-        Command::Login { name } => run::login(&context, &name).await,
+        Command::Remote(_) => unreachable!("handled above"),
+        Command::Login { name, route } => run::login(&context, name.as_deref(), &route.login()).await,
         Command::Use { name } => run::use_profile(&context, &name),
         Command::Version => run::version(&context).await,
         Command::Token(Token::Issue { label }) => run::token_issue(&context, &label).await,

@@ -1,17 +1,21 @@
-//! The native host adapter: TCP, TLS 1.3 accepted only for the pinned
-//! `SubjectPublicKeyInfo` digest, and the `scryne.rpc` WebSocket. It drives
-//! the client core with the monotonic clock. Nothing is sent before the pin
-//! matches, so a stale descriptor or a stranger on the port never sees a
-//! token.
+//! The native host adapter: a TCP connection or a route helper's standard
+//! streams, TLS 1.3 accepted only for the pinned `SubjectPublicKeyInfo`
+//! digest or a chain to trusted roots, and the `scryne.rpc` WebSocket. It
+//! drives the client core with the monotonic clock. Nothing is sent before
+//! the certificate checks out, so a stale descriptor, a stranger on the port
+//! or a helper that reached the wrong daemon never sees a token.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
-use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use scryne_client::connection::{Config, Connection, Lost, Output};
 use scryne_protocol::descriptor;
@@ -21,8 +25,11 @@ use scryne_protocol::rpc::RpcError;
 use scryne_protocol::types::{Digest, Object};
 use scryne_protocol::{PATH, SUBPROTOCOL};
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -78,17 +85,78 @@ impl ServerCertVerifier for PinVerifier {
     }
 }
 
+fn tls13(provider: Arc<CryptoProvider>) -> rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier> {
+    ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("ring supports TLS 1.3")
+}
+
 /// A TLS 1.3 client configuration that trusts exactly one public key.
 pub fn pinned(pin: Digest) -> Arc<ClientConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = PinVerifier { pin, provider: Arc::clone(&provider) };
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("ring supports TLS 1.3")
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+    let config = tls13(provider).dangerous().with_custom_certificate_verifier(Arc::new(verifier)).with_no_client_auth();
     Arc::new(config)
+}
+
+/// A TLS 1.3 client configuration that trusts certificates for the server's
+/// name that chain to `roots`.
+pub fn rooted(roots: RootCertStore) -> Arc<ClientConfig> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    Arc::new(tls13(provider).with_root_certificates(roots).with_no_client_auth())
+}
+
+/// The certificates in PEM text, as trust anchors.
+pub fn pem_roots(pem: &str) -> Result<RootCertStore, String> {
+    let certificates = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("not PEM certificates: {error}"))?;
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(certificates);
+    if added == 0 {
+        return Err("no usable certificate".into());
+    }
+    Ok(roots)
+}
+
+/// The operating system's trusted roots.
+pub fn system_roots() -> Result<RootCertStore, String> {
+    let found = rustls_native_certs::load_native_certs();
+    let mut roots = RootCertStore::empty();
+    roots.add_parsable_certificates(found.certs);
+    if roots.is_empty() {
+        let why = found.errors.first().map_or_else(|| "none found".to_string(), ToString::to_string);
+        return Err(format!("the system's trusted certificates: {why}"));
+    }
+    Ok(roots)
+}
+
+/// How a route reaches the daemon's WSS endpoint.
+#[derive(Clone, Debug)]
+pub enum Dial {
+    /// A TCP connection to the URL's host and port.
+    Tcp,
+    /// A helper's standard input and output carry the bytes: `ssh` running
+    /// `scry remote bridge`, or `podman exec`. Its standard error is kept
+    /// for a failure's account.
+    Helper { program: OsString, args: Vec<OsString> },
+}
+
+/// Where a session goes and whom it trusts.
+#[derive(Clone)]
+pub struct Endpoint {
+    /// The `wss://host:port/rpc` the upgrade names, and TLS checks the
+    /// host of when trusting roots.
+    pub url: String,
+    pub dial: Dial,
+    pub tls: Arc<ClientConfig>,
+}
+
+impl Endpoint {
+    /// The local route: TCP to the descriptor's URL and its pin.
+    pub fn pinned(url: &str, pin: Digest) -> Self {
+        Self { url: url.to_string(), dial: Dial::Tcp, tls: pinned(pin) }
+    }
 }
 
 /// Why opening a session failed. Nothing reached the daemon unless the
@@ -120,7 +188,15 @@ impl std::fmt::Display for OpenError {
 pub fn describe(lost: &Lost) -> String {
     match lost {
         Lost::Timeout(what) => (*what).to_string(),
-        Lost::Refused(error) => error.message.clone(),
+        Lost::Refused(error) => {
+            // An authenticated initialize for another workspace names the
+            // daemon's in its details.
+            let served = error.data.as_ref().and_then(|data| data.details.as_ref()?.get("workspaceId")?.as_str());
+            match served {
+                Some(id) => format!("the daemon serves workspace {id}"),
+                None => error.message.clone(),
+            }
+        }
         Lost::WrongWorkspace(id) => format!("the daemon serves workspace {}", id.as_str()),
         Lost::Closed(Some(code)) => format!("the connection closed ({code})"),
         Lost::Closed(None) => "the connection was lost".to_string(),
@@ -128,12 +204,73 @@ pub fn describe(lost: &Lost) -> String {
     }
 }
 
-type Ws = WebSocketStream<TlsStream<TcpStream>>;
+/// A byte stream TLS runs over: a socket or a helper's pipes.
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
+type Ws = WebSocketStream<TlsStream<Box<dyn Io>>>;
+
+/// The most of a helper's standard error kept for an account of a failure.
+const HELPER_STDERR: usize = 4096;
+
+/// A running route helper. Dropping it kills the process.
+struct Helper {
+    child: Child,
+    stderr: Option<JoinHandle<String>>,
+}
+
+impl Helper {
+    fn spawn(program: &OsString, args: &[OsString]) -> Result<(Self, Box<dyn Io>), OpenError> {
+        let name = program.to_string_lossy().into_owned();
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| OpenError::Transport(format!("cannot run {name}: {error}")))?;
+        let (Some(stdin), Some(stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            unreachable!("the helper's streams are piped")
+        };
+        // Drained throughout, so a chatty helper never blocks on a full pipe.
+        let stderr = tokio::spawn(async move {
+            let mut kept = Vec::new();
+            let mut buffer = [0; 1024];
+            while let Ok(n @ 1..) = stderr.read(&mut buffer).await {
+                kept.extend_from_slice(&buffer[..n]);
+                if kept.len() > HELPER_STDERR {
+                    kept.drain(..kept.len() - HELPER_STDERR);
+                }
+            }
+            String::from_utf8_lossy(&kept).trim().to_string()
+        });
+        Ok((Self { child, stderr: Some(stderr) }, Box::new(tokio::io::join(stdout, stdin))))
+    }
+
+    /// What the helper said on standard error, once it has exited or a
+    /// moment has passed.
+    async fn said(&mut self) -> String {
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
+        let Some(stderr) = self.stderr.take() else { return String::new() };
+        tokio::time::timeout(Duration::from_secs(1), stderr).await.ok().and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// Waits a moment for the helper to finish by itself.
+    async fn finish(&mut self) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
+    }
+}
 
 /// A ready connection to one daemon. Binary frames and events that
 /// arrive while a reply is awaited are kept, in order, for the caller.
 pub struct Session {
     ws: Ws,
+    /// The route helper carrying the bytes, if any; it ends with the session.
+    helper: Option<Helper>,
     core: Connection,
     base: Instant,
     pub frames: VecDeque<Vec<u8>>,
@@ -156,24 +293,46 @@ enum Next {
 
 const CONNECT: Duration = Duration::from_secs(10);
 
-fn host_port(url: &str) -> Option<(String, u16)> {
+pub(crate) fn host_port(url: &str) -> Option<(String, u16)> {
     let authority = url.strip_prefix("wss://")?.strip_suffix(PATH)?;
     let (host, port) = authority.rsplit_once(':')?;
     let host = host.strip_prefix('[').and_then(|host| host.strip_suffix(']')).unwrap_or(host);
     Some((host.to_string(), port.parse().ok()?))
 }
 
-async fn transport(url: &str, pin: Digest) -> Result<Ws, OpenError> {
+async fn transport(endpoint: &Endpoint, helper: &mut Option<Helper>) -> Result<Ws, OpenError> {
+    let url = endpoint.url.as_str();
     let (host, port) = host_port(url).ok_or_else(|| OpenError::Url(url.to_string()))?;
     let name = ServerName::try_from(host.clone()).map_err(|_| OpenError::Url(url.to_string()))?;
-    let tcp = TcpStream::connect((host.as_str(), port))
-        .await
-        .map_err(|error| OpenError::Transport(format!("cannot reach {url}: {error}")))?;
-    tcp.set_nodelay(true).map_err(|error| OpenError::Transport(error.to_string()))?;
-    let tls = TlsConnector::from(pinned(pin))
-        .connect(name, tcp)
-        .await
-        .map_err(|error| OpenError::Transport(format!("TLS with {url} failed: {error}")))?;
+    let io: Box<dyn Io> = match &endpoint.dial {
+        Dial::Tcp => {
+            let tcp = TcpStream::connect((host.as_str(), port))
+                .await
+                .map_err(|error| OpenError::Transport(format!("cannot reach {url}: {error}")))?;
+            tcp.set_nodelay(true).map_err(|error| OpenError::Transport(error.to_string()))?;
+            Box::new(tcp)
+        }
+        Dial::Helper { program, args } => {
+            let (spawned, io) = Helper::spawn(program, args)?;
+            *helper = Some(spawned);
+            io
+        }
+    };
+    let tls = match TlsConnector::from(Arc::clone(&endpoint.tls)).connect(name, io).await {
+        Ok(tls) => tls,
+        Err(error) => {
+            let said = match helper.as_mut() {
+                Some(helper) => helper.said().await,
+                None => String::new(),
+            };
+            let message = if said.is_empty() {
+                format!("TLS with {url} failed: {error}")
+            } else {
+                format!("TLS with {url} failed: {error}; the route helper said: {said}")
+            };
+            return Err(OpenError::Transport(message));
+        }
+    };
     let mut request = url.into_client_request().map_err(|_| OpenError::Url(url.to_string()))?;
     request.headers_mut().insert("sec-websocket-protocol", HeaderValue::from_static(SUBPROTOCOL));
     let (ws, response) = tokio_tungstenite::client_async(request, tls).await.map_err(|error| match error {
@@ -193,16 +352,17 @@ async fn transport(url: &str, pin: Digest) -> Result<Ws, OpenError> {
 }
 
 impl Session {
-    /// Connects, verifies the pin, upgrades and initializes.
-    pub async fn open(url: &str, pin: Digest, config: Config) -> Result<Self, OpenError> {
+    /// Connects, verifies the certificate, upgrades and initializes.
+    pub async fn open(endpoint: &Endpoint, config: Config) -> Result<Self, OpenError> {
         let base = Instant::now();
         let mut core = Connection::new(config);
         core.connect(0);
         // A 429 comes before any secret is sent, so waiting and trying again
         // is safe, within the connect bound.
         let deadline = base + CONNECT;
+        let mut helper = None;
         let ws = loop {
-            match tokio::time::timeout_at(deadline, transport(url, pin)).await {
+            match tokio::time::timeout_at(deadline, transport(endpoint, &mut helper)).await {
                 Ok(Err(OpenError::Busy(seconds))) if Instant::now() + Duration::from_secs(seconds) < deadline => {
                     tokio::time::sleep(Duration::from_secs(seconds)).await;
                 }
@@ -210,7 +370,7 @@ impl Session {
                 Err(_) => return Err(OpenError::Lost(Lost::Timeout("Connect timed out"))),
             }
         };
-        let mut session = Self { ws, core, base, frames: VecDeque::new(), events: VecDeque::new() };
+        let mut session = Self { ws, helper, core, base, frames: VecDeque::new(), events: VecDeque::new() };
         let now = session.now();
         session.core.opened(now);
         loop {
@@ -327,9 +487,12 @@ impl Session {
         }
     }
 
-    /// Closes normally.
+    /// Closes normally, letting a route helper carry the close through.
     pub async fn close(mut self) {
         let _ = self.ws.close(Some(CloseFrame { code: CloseCode::Normal, reason: "".into() })).await;
+        if let Some(helper) = self.helper.as_mut() {
+            helper.finish().await;
+        }
     }
 }
 

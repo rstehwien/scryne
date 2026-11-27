@@ -6,6 +6,7 @@ pub mod files;
 pub mod git;
 pub mod native;
 pub mod profiles;
+pub mod route;
 pub mod run;
 pub mod secrets;
 pub mod terminal;

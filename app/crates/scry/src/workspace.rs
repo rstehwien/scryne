@@ -97,9 +97,8 @@ pub async fn root_list(context: &Context) -> Result<()> {
 }
 
 pub async fn root_add(context: &Context, path: &str) -> Result<()> {
-    // The local daemon shares this machine's paths.
-    let path = std::path::absolute(path).map_err(|error| Error::Usage(error.to_string()))?;
     let mut connected = connect_to(context).await?;
+    let path = connected.native_path(path)?;
     connected.sync().await?;
     let operation = connected.mutate("root.add", json!({"nativePath": path})).await?;
     connected.session.close().await;

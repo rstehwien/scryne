@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–11 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phases 10 and 11 are verified locally, Windows by cross-build only. Phase 12 is next. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–12 complete; CI is green on all three runners and the Mac and Windows smoke runs pass at a6478cf, every fix included; Phases 10–12 are verified locally, Windows by cross-build only. Phase 13 is next. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -846,11 +846,11 @@ Goal: repository reads and search run as daemon services.
 Goal: the same messages reach SSH, container and private WSS daemons.
 
 ### Tasks
-- [ ] SSH route: verified host, remote descriptor, forwarding or byte bridge.
-- [ ] `--podman` and `--docker`: one `exec` at login for the descriptor and
+- [x] SSH route: verified host, remote descriptor, forwarding or byte bridge.
+- [x] `--podman` and `--docker`: one `exec` at login for the descriptor and
   token; then the published port, else the exec bridge. No SSH. A container
   image or script that starts `scryned` independently of the bridge.
-- [ ] Private WSS with the settings certificate or a provisioned pin; tests
+- [x] Private WSS with the settings certificate or a provisioned pin; tests
   use a throwaway local CA.
 
 ### Acceptance criteria
@@ -863,6 +863,54 @@ Goal: the same messages reach SSH, container and private WSS daemons.
 ### Risks / blockers
 - `--docker` runs against `podman-docker`, which proves the command path, not
   Docker Engine.
+
+### Evidence
+- `scry`:
+  - `profiles.rs`: routes `ssh`, `container` (engine, user, published port)
+    and `wss`, each with a `trust`: a pin, PEM roots or the system's
+    (`rustls-native-certs` 0.8, new; `cargo audit` is clean).
+  - `native.rs`: TLS runs over TCP or a route helper's pipes. The helper's
+    stderr is kept for errors, and the helper dies with the session.
+  - `route.rs`: `login --ssh|--podman|--docker` runs `scry remote login`
+    once, which reads the descriptor and runs `scryned token new`.
+    Connections then run `scry remote bridge` through `ssh -T -a -x -e none`
+    or `exec -i`, or go to `--published`. `--url --workspace [--ca|--pin]`
+    reads the secret from stdin.
+  - A profile is stored only after a session through its route
+    initializes. A token minted but not stored is named for revocation.
+  - The SSH bridge starts a missing daemon, as the local route does; a
+    container bridge never does. Remote paths are sent as typed and must
+    be absolute.
+- `scripts/scryned-container.sh` runs `scryned serve` as the container's
+  main process (`--init`, a state volume, published 7701 if asked).
+- Acceptance (`scry/tests/routes.rs`). Every route runs a token issue and
+  list, `root add`, `new`, `ls`, an attach with typing, a cut under the
+  attachment (exit 1), the session still running, then `end`:
+  - A03 local: the descriptor through a forwarder the test cuts.
+  - A03 SSH: a throwaway `sshd`. A wrong host key is refused with nothing
+    minted; a tampered pin fails at TLS; the bridge restarts a stopped
+    daemon and `version` does not.
+  - A03 Podman and `--docker` (`podman-docker`): the exec bridge and the
+    published port, one exec minting each token.
+  - A03 private WSS: a throwaway CA. Wrong CA, name, workspace and pin are
+    refused before the token; a pin profile works; a cut route reconnects.
+  - A10 helper loss: `ssh`, `podman` or `docker` killed under an attach.
+- Ran here, none skipped: OpenSSH 10.2, rootless Podman,
+  `debian:stable-slim` pulled. In CI, `ubuntu-latest` runs the containers
+  (`--docker` on Docker Engine) and SSH if `sshd` is installed. macOS runs
+  SSH and skips containers. Windows skips both and runs private WSS without
+  sessions.
+- Open:
+  - `--profile` before `new` also sets its launch profile (one clap ID), so
+    the tests use `scry use`.
+  - The 10 s connect bound covers SSH authentication, so an SSH route needs
+    keys or an agent, not a password prompt.
+  - Remote paths from a Windows client, container recreation and Mac
+    routes are tested in Phase 14.
+- Tests: 38+3 protocol, 92 status, 23 client core, 67 scryned unit, 8
+  attention, 11 connection, 2 daemon, 3 fidelity, 19 files, 8 git, 3
+  screen, 5 shared state, 19 terminals, 17+10+6 scry. All eight `AGENTS.md`
+  checks pass.
 
 ## Phase 13 - Availability and limit stress
 

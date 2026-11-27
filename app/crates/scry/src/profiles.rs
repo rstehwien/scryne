@@ -6,15 +6,66 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use scryne_client::pending::{Pending, PendingStore};
-use scryne_protocol::types::Id;
+use scryne_protocol::types::{Digest, Id};
 use scryned::platform;
 use serde::{Deserialize, Serialize};
+
+/// The program that administers a container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Engine {
+    Podman,
+    Docker,
+}
+
+impl Engine {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Podman => "podman",
+            Self::Docker => "docker",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Route {
     /// The daemon of this OS user, found by its protected descriptor.
     Local,
+    /// A daemon on another host, through `ssh -T <destination> <scry>
+    /// remote bridge`: no PTY, the host verified by `ssh`.
+    Ssh { destination: String, scry: String },
+    /// A daemon in an existing container: its published WSS port when the
+    /// profile names one, otherwise `<engine> exec -i <container> <scry>
+    /// remote bridge`. No SSH.
+    Container {
+        engine: Engine,
+        container: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        scry: String,
+        /// `host:port` of the container's published WSS listener.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        published: Option<String>,
+    },
+    /// A daemon's private WSS listener, such as a Tailscale node name.
+    Wss { url: String },
+}
+
+/// Whom a remote route trusts for TLS. The local route trusts the pin in
+/// the protected descriptor it reads each time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Trust {
+    /// Only this public key: from the descriptor read at login, or given.
+    Pin {
+        #[serde(rename = "spkiSha256")]
+        spki_sha256: Digest,
+    },
+    /// Certificates for the URL's host that chain to these PEM roots.
+    Ca { pem: String },
+    /// Certificates for the URL's host the operating system trusts.
+    System,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +73,8 @@ pub enum Route {
 pub struct Profile {
     pub route: Route,
     pub workspace_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<Trust>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,7 +182,14 @@ mod tests {
         let mut profiles = Profiles::load(&dir).unwrap();
         assert_eq!(profiles, Profiles::default());
         profiles.current = Some("local".into());
-        profiles.profiles.insert("local".into(), Profile { route: Route::Local, workspace_id: Id::new("w1").unwrap() });
+        profiles
+            .profiles
+            .insert("local".into(), Profile { route: Route::Local, workspace_id: Id::new("w1").unwrap(), trust: None });
+        let ssh = Route::Ssh { destination: "box".into(), scry: "scry".into() };
+        let pin = Trust::Pin { spki_sha256: Digest([7; 32]) };
+        profiles
+            .profiles
+            .insert("box".into(), Profile { route: ssh, workspace_id: Id::new("w2").unwrap(), trust: Some(pin) });
         profiles.save(&dir).unwrap();
         assert_eq!(Profiles::load(&dir).unwrap(), profiles);
         let mut pending = PendingFile::new(&dir);

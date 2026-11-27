@@ -42,18 +42,21 @@ fn segments(rest: &Path) -> Option<Vec<Name>> {
         .collect()
 }
 
-/// The closest root's location of `path`, as given and as resolved.
-fn locate(roots: &[Row], workspace_id: &Id, path: &Path) -> Option<Location> {
-    let absolute = std::path::absolute(path).ok()?;
+/// The closest root's location of `path`, as given and, on this machine's
+/// own daemon, as resolved.
+fn locate(roots: &[Row], workspace_id: &Id, path: &Path, local: bool) -> Option<Location> {
+    let absolute = if local { std::path::absolute(path).ok()? } else { path.to_path_buf() };
     let mut candidates = vec![absolute.clone()];
-    let resolved = std::fs::canonicalize(&absolute).ok().or_else(|| {
-        let parent = std::fs::canonicalize(absolute.parent()?).ok()?;
-        Some(parent.join(absolute.file_name()?))
-    });
-    // Windows canonical paths carry `\\?\`, which roots are shown without.
-    let plain = resolved.as_ref().and_then(|path| path.to_str()?.strip_prefix(r"\\?\").map(PathBuf::from));
-    candidates.extend(resolved);
-    candidates.extend(plain);
+    if local {
+        let resolved = std::fs::canonicalize(&absolute).ok().or_else(|| {
+            let parent = std::fs::canonicalize(absolute.parent()?).ok()?;
+            Some(parent.join(absolute.file_name()?))
+        });
+        // Windows canonical paths carry `\\?\`, which roots are shown without.
+        let plain = resolved.as_ref().and_then(|path| path.to_str()?.strip_prefix(r"\\?\").map(PathBuf::from));
+        candidates.extend(resolved);
+        candidates.extend(plain);
+    }
     candidates.iter().find_map(|path| {
         roots
             .iter()
@@ -71,8 +74,9 @@ impl Connected {
     pub(crate) async fn location(&mut self, path: &str) -> Result<Location> {
         let view = self.sync().await?;
         let roots: Vec<Row> = view.rows().filter(|row| row.kind == "root").cloned().collect();
-        locate(&roots, &self.workspace_id, Path::new(path))
-            .ok_or_else(|| Error::Failed(format!("no root contains {path}; add one with `scry root add`")))
+        let path = self.native_path(path)?;
+        locate(&roots, &self.workspace_id, &path, self.local)
+            .ok_or_else(|| Error::Failed(format!("no root contains {}; add one with `scry root add`", path.display())))
     }
 
     async fn stat_of(&mut self, file: &Location) -> Result<FileVersion> {
@@ -243,8 +247,8 @@ fn version_line(version: &FileVersion) -> String {
 /// `scry locate <path>`: its location, registering its directory as a
 /// root when none contains it.
 pub async fn locate_path(context: &Context, path: &str) -> Result<()> {
-    let absolute = std::path::absolute(path).map_err(|error| Error::Usage(error.to_string()))?;
     let mut connected = connect_to(context).await?;
+    let absolute = connected.native_path(path)?;
     let located: Located = connected.query("file.locate", json!({"nativePath": absolute})).await?;
     connected.session.close().await;
     if located.root_added {

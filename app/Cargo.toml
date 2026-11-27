@@ -39,6 +39,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 rustls-pki-types = { version = "1", features = ["std"] }
+# The operating system's trusted roots, for a private WSS listener whose
+# certificate a public CA issued, as `tailscale cert` gets one.
+rustls-native-certs = "0.8"
 # The daemon's ECDSA P-256 key and self-signed certificate.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # Token secrets, operation and connection IDs from the OS generator.

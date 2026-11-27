@@ -12,6 +12,7 @@ clap.workspace = true
 futures-util.workspace = true
 rpassword.workspace = true
 rustls.workspace = true
+rustls-native-certs.workspace = true
 rustls-pki-types.workspace = true
 scryne-client = { path = "../scryne-client" }
 scryne-protocol = { path = "../scryne-protocol" }
@@ -38,4 +39,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 workspace = true
 
 [dev-dependencies]
+# The throwaway CA the private WSS tests trust.
+rcgen.workspace = true
 tokio = { workspace = true }

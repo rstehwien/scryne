@@ -97,8 +97,8 @@ pub async fn new(context: &Context, new: New<'_>) -> Result<()> {
     if new.profile.is_some() != new.argv.is_empty() {
         return Err(Error::Usage("give exactly one of --profile or a command after --".into()));
     }
-    let cwd = std::path::absolute(new.cwd.unwrap_or(".")).map_err(|error| Error::Usage(error.to_string()))?;
     let mut connected = connect_to(context).await?;
+    let cwd = connected.native_path(new.cwd.unwrap_or("."))?;
     let view = connected.sync().await?;
     let (root, segments) = locate(view.rows().filter(|row| row.kind == "root"), &cwd)
         .ok_or_else(|| Error::Failed(format!("no root contains {}; add one with `scry root add`", cwd.display())))?;

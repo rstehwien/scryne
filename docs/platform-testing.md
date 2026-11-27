@@ -84,6 +84,25 @@ Credential Manager access.
 `--keep` (`-Keep`) leaves the scratch directory, with each attach's raw
 screen output, for a closer look at a failure.
 
+## Routes
+
+`scry login` makes a profile for a route; every other command then works
+the same over it. `crates/scry/tests/routes.rs` runs each route on Linux
+against an unprivileged `sshd` on a free port and rootless Podman.
+
+| Route | On the daemon's side | Login |
+| --- | --- | --- |
+| SSH | `scry` and `scryned` in one directory; the host in `known_hosts` | `scry login box --ssh dev@box --remote-scry ~/bin/scry` |
+| Podman, Docker | `scripts/scryned-container.sh --bin <dir> --publish 127.0.0.1:7701 scryned`, with Linux binaries of the container's architecture in `<dir>` | `scry login box --podman scryned --remote-scry /opt/scryne/scry`, and `--published 127.0.0.1:7701` to skip `exec` |
+| Private WSS | A listener with `certificateFile` and `keyFile` (`tailscale cert`); `scryned token new --label <device>` | `scry login node --url wss://<node>:<port>/rpc --workspace <id>`, the secret on stdin; `--ca <pem>` or `--pin <hex>` instead of the system's roots |
+
+SSH and container logins run `scry remote login` once, which reads the
+descriptor and mints a token. Later connections run `scry remote bridge`
+through `ssh -T` or `exec -i`, unless the profile names a published port.
+TLS is checked end to end against the pin read at login. `SCRY_SSH` names
+another `ssh` program, as `GIT_SSH` does. `scry login` prints the
+workspace ID that `--workspace` asks for.
+
 ## Recording a run
 
 Paste the log's `Host` block and the `RESULT` line into Phase 08's Evidence,

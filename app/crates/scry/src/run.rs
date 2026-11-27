@@ -20,9 +20,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::dirs::ClientDirs;
-use crate::native::{Session, describe};
-use crate::profiles::{PendingFile, Profile, Profiles, Route, valid_name};
-use crate::secrets;
+use crate::native::{Endpoint, Session, describe};
+use crate::profiles::{PendingFile, Profile, Profiles, Route, Trust, valid_name};
+use crate::{native, route, secrets};
 
 /// How a command ended.
 #[derive(Debug)]
@@ -57,7 +57,7 @@ impl Error {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> Error {
+pub(crate) fn failed(error: impl std::fmt::Display) -> Error {
     Error::Failed(error.to_string())
 }
 
@@ -102,7 +102,7 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T> {
 }
 
 /// The daemon binary: `SCRYNED_BIN`, or `scryned` beside this program.
-fn scryned_exe() -> Result<PathBuf> {
+pub(crate) fn scryned_exe() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("SCRYNED_BIN").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -113,7 +113,7 @@ fn scryned_exe() -> Result<PathBuf> {
 /// The local daemon's descriptor, starting the daemon when none answers.
 /// A descriptor that exists but fails the protection checks fails closed: it
 /// neither connects nor starts a daemon.
-fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
+pub(crate) fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
     match daemon::read_descriptor(paths) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             return Err(failed(format!("the daemon's descriptor is not trusted: {error}")));
@@ -157,6 +157,23 @@ pub struct Connected {
     pub(crate) pending: PendingFile,
     /// Where an unresolved save's submitted bytes are kept for the user.
     saves: PathBuf,
+    /// The daemon shares this machine's files: the local route.
+    pub(crate) local: bool,
+}
+
+/// A path as the daemon reads it. The local daemon shares this machine's
+/// files, so a relative path is made absolute here. A remote daemon's path is
+/// sent as typed, in that host's syntax, and must be absolute there.
+pub(crate) fn native_path(local: bool, path: &str) -> Result<PathBuf> {
+    if local {
+        return std::path::absolute(path).map_err(|error| Error::Usage(error.to_string()));
+    }
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && b"/\\".contains(&bytes[2]);
+    if !(path.starts_with('/') || path.starts_with('\\') || drive) {
+        return Err(Error::Usage(format!("{path} is relative; give a remote daemon absolute paths")));
+    }
+    Ok(PathBuf::from(path))
 }
 
 /// A session on the context's profile, starting a local daemon if needed.
@@ -164,11 +181,13 @@ pub async fn connect_to(context: &Context) -> Result<Connected> {
     connect(context, true).await
 }
 
-async fn connect(context: &Context, start: bool) -> Result<Connected> {
-    let mut profiles = context.profiles()?;
-    let name = context.profile_name(&profiles)?;
-    let profile = profiles.profiles.get(&name).cloned().ok_or_else(|| failed(format!("no profile named {name}")))?;
-    let Route::Local = profile.route;
+/// Where a profile's daemon is and whom to trust. The local route reads
+/// the descriptor each time and checks its workspace before anything is
+/// sent; remote routes check theirs at initialize, after TLS.
+fn endpoint(context: &Context, name: &str, profile: &Profile, start: bool) -> Result<Endpoint> {
+    if profile.route != Route::Local {
+        return route::endpoint(&profile.route, profile.trust.as_ref(), start);
+    }
     let descriptor = local(&context.daemon, start)?;
     if descriptor.workspace_id != profile.workspace_id {
         return Err(failed(format!(
@@ -177,6 +196,14 @@ async fn connect(context: &Context, start: bool) -> Result<Connected> {
             profile.workspace_id.as_str()
         )));
     }
+    Ok(Endpoint::pinned(&descriptor.url, descriptor.spki_sha256))
+}
+
+async fn connect(context: &Context, start: bool) -> Result<Connected> {
+    let mut profiles = context.profiles()?;
+    let name = context.profile_name(&profiles)?;
+    let profile = profiles.profiles.get(&name).cloned().ok_or_else(|| failed(format!("no profile named {name}")))?;
+    let endpoint = endpoint(context, &name, &profile, start)?;
     let secret = secrets::open(&context.client.state)
         .get(&name)
         .map_err(|error| failed(format!("the credential store: {error}")))?
@@ -186,12 +213,13 @@ async fn connect(context: &Context, start: bool) -> Result<Connected> {
     if installation {
         profiles.save(&context.client.config).map_err(failed)?;
     }
-    let session = Session::open(&descriptor.url, descriptor.spki_sha256, config).await.map_err(failed)?;
+    let session = Session::open(&endpoint, config).await.map_err(failed)?;
     let mut connected = Connected {
         session,
         workspace_id: profile.workspace_id,
         pending: PendingFile::new(&context.client.state),
         saves: context.client.state.join("saves"),
+        local: profile.route == Route::Local,
     };
     settle(&mut connected).await;
     Ok(connected)
@@ -265,6 +293,11 @@ fn summary(operation: &Operation) -> String {
 }
 
 impl Connected {
+    /// A path as this daemon reads it.
+    pub(crate) fn native_path(&self, path: &str) -> Result<PathBuf> {
+        native_path(self.local, path)
+    }
+
     /// A query; any failure means nothing changed.
     pub async fn query<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
         match self.session.call(method, params).await {
@@ -338,26 +371,156 @@ fn read_secret() -> Result<String> {
     Ok(secret)
 }
 
-/// `scry login [profile]`: the local daemon, started when missing, with a
-/// secret read from the terminal or standard input.
-pub async fn login(context: &Context, name: &str) -> Result<()> {
-    if !valid_name(name) {
+/// The route `scry login` names; none is the local daemon.
+#[derive(Default)]
+pub struct Login {
+    pub ssh: Option<String>,
+    pub podman: Option<String>,
+    pub docker: Option<String>,
+    pub url: Option<String>,
+    pub workspace: Option<String>,
+    pub pin: Option<String>,
+    pub ca: Option<PathBuf>,
+    pub user: Option<String>,
+    pub published: Option<String>,
+    pub remote_scry: Option<String>,
+    pub label: Option<String>,
+}
+
+impl Login {
+    /// The route, and the profile name it gives by default.
+    fn route(&self) -> Result<(Route, String)> {
+        let usage = |message: &str| Err(Error::Usage(message.into()));
+        let container =
+            self.podman.as_ref().map(|name| (true, name)).or(self.docker.as_ref().map(|name| (false, name)));
+        let remote = self.ssh.is_some() || container.is_some();
+        if (self.user.is_some() || self.published.is_some()) && container.is_none() {
+            return usage("--user and --published name a container's; give --podman or --docker");
+        }
+        if (self.remote_scry.is_some() || self.label.is_some()) && !remote {
+            return usage("--remote-scry and --label are for --ssh, --podman and --docker");
+        }
+        if (self.workspace.is_some() || self.pin.is_some() || self.ca.is_some()) && self.url.is_none() {
+            return usage("--workspace, --pin and --ca are for --url");
+        }
+        let scry = self.remote_scry.clone().unwrap_or_else(|| "scry".into());
+        if let Some(destination) = &self.ssh {
+            route::operand("destination", destination)?;
+            let name = route::default_name(destination);
+            return Ok((Route::Ssh { destination: destination.clone(), scry }, name));
+        }
+        if let Some((podman, container)) = container {
+            route::operand("container", container)?;
+            if let Some(user) = &self.user {
+                route::operand("user", user)?;
+            }
+            if let Some(published) = &self.published
+                && native::host_port(&format!("wss://{published}{}", scryne_protocol::PATH)).is_none()
+            {
+                return usage("--published is the container's published WSS port as host:port");
+            }
+            let route = Route::Container {
+                engine: route::engine(podman),
+                container: container.clone(),
+                user: self.user.clone(),
+                scry,
+                published: self.published.clone(),
+            };
+            return Ok((route, route::default_name(container)));
+        }
+        if let Some(url) = &self.url {
+            let Some((host, _)) = native::host_port(url) else {
+                return usage("--url is a daemon's wss://host:port/rpc");
+            };
+            if self.workspace.is_none() {
+                return usage("a private WSS profile names the workspace it expects with --workspace");
+            }
+            return Ok((Route::Wss { url: url.clone() }, route::default_name(&host)));
+        }
+        Ok((Route::Local, "local".into()))
+    }
+
+    /// Whom a private WSS profile trusts: the given pin, the given CA's
+    /// certificates, or the operating system's.
+    fn trust(&self) -> Result<Trust> {
+        if let Some(pin) = &self.pin {
+            let hex = pin.strip_prefix("sha256:").unwrap_or(pin).to_ascii_lowercase();
+            let spki_sha256 = scryne_protocol::types::Digest::parse(&hex)
+                .ok_or_else(|| Error::Usage(format!("{pin} is not a SHA-256 public-key pin (64 hex digits)")))?;
+            if self.ca.is_some() {
+                return Err(Error::Usage("give --pin or --ca, not both".into()));
+            }
+            return Ok(Trust::Pin { spki_sha256 });
+        }
+        if let Some(ca) = &self.ca {
+            let pem = std::fs::read_to_string(ca).map_err(|error| failed(format!("{}: {error}", ca.display())))?;
+            native::pem_roots(&pem).map_err(|error| failed(format!("{}: {error}", ca.display())))?;
+            return Ok(Trust::Ca { pem });
+        }
+        Ok(Trust::System)
+    }
+}
+
+/// `scry login [profile]`: with no route, the local daemon, started when
+/// missing, and a secret read from the terminal or standard input. With
+/// `--ssh`, `--podman` or `--docker`, one run of `scry remote login` on the
+/// daemon's side reads its descriptor and mints a token. With `--url`, a
+/// private WSS listener and a secret read as for the local daemon. The
+/// profile is stored only once a session through the route initializes.
+pub async fn login(context: &Context, name: Option<&str>, login: &Login) -> Result<()> {
+    let (route, default) = login.route()?;
+    let name = name.map_or(default, str::to_string);
+    if !valid_name(&name) {
         return Err(Error::Usage(format!("{name} is not a profile name (letters, digits, `.`, `_`, `-`)")));
     }
-    let descriptor = local(&context.daemon, true)?;
-    let secret = read_secret()?;
+    let (profile, endpoint, secret, minted) = match &route {
+        Route::Local => {
+            let descriptor = local(&context.daemon, true)?;
+            let endpoint = Endpoint::pinned(&descriptor.url, descriptor.spki_sha256);
+            let profile = Profile { route, workspace_id: descriptor.workspace_id, trust: None };
+            (profile, endpoint, read_secret()?, None)
+        }
+        Route::Ssh { .. } | Route::Container { .. } => {
+            let label = login.label.clone().unwrap_or_else(|| format!("scry {name}"));
+            let start = matches!(route, Route::Ssh { .. });
+            let bootstrap = route::bootstrap(&route, &label, start).await?;
+            let trust = Some(Trust::Pin { spki_sha256: bootstrap.descriptor.spki_sha256 });
+            let endpoint = route::endpoint(&route, trust.as_ref(), start)?;
+            let profile = Profile { route, workspace_id: bootstrap.descriptor.workspace_id, trust };
+            (profile, endpoint, bootstrap.secret, Some(bootstrap.credential_id))
+        }
+        Route::Wss { .. } => {
+            let workspace = id(login.workspace.as_deref().unwrap_or_default())?;
+            let trust = Some(login.trust()?);
+            let endpoint = route::endpoint(&route, trust.as_ref(), false)?;
+            (Profile { route, workspace_id: workspace, trust }, endpoint, read_secret()?, None)
+        }
+    };
     let mut profiles = context.profiles()?;
-    let config = config(&mut profiles, descriptor.workspace_id.clone(), secret.clone());
-    let session = Session::open(&descriptor.url, descriptor.spki_sha256, config).await.map_err(failed)?;
+    let config = config(&mut profiles, profile.workspace_id.clone(), secret.clone());
+    let session = match Session::open(&endpoint, config).await {
+        Ok(session) => session,
+        Err(error) => {
+            let message = match &minted {
+                Some(minted) => format!(
+                    "{error}; token {0} was minted but not stored: revoke it on the daemon's host with \
+                     `scryned token revoke {0}`",
+                    minted.as_str()
+                ),
+                None => error.to_string(),
+            };
+            return Err(failed(message));
+        }
+    };
     session.close().await;
     secrets::open(&context.client.state)
-        .set(name, &secret)
+        .set(&name, &secret)
         .map_err(|error| failed(format!("cannot store the token: {error}")))?;
-    let profile = Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone() };
-    profiles.profiles.insert(name.to_string(), profile);
-    profiles.current = Some(name.to_string());
+    let workspace = profile.workspace_id.clone();
+    profiles.profiles.insert(name.clone(), profile);
+    profiles.current = Some(name.clone());
     profiles.save(&context.client.config).map_err(failed)?;
-    println!("{name}\t{}", descriptor.workspace_id.as_str());
+    println!("{name}\t{}", workspace.as_str());
     Ok(())
 }
 
@@ -500,4 +663,18 @@ pub async fn op_ack(context: &Context, operation: &str) -> Result<()> {
         if result.acknowledged { "acknowledged" } else { "nothing to acknowledge" }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_paths_are_sent_as_typed_and_local_ones_made_absolute() {
+        assert_eq!(native_path(false, "/home/dev/work").unwrap(), PathBuf::from("/home/dev/work"));
+        assert_eq!(native_path(false, r"C:\Users\dev").unwrap(), PathBuf::from(r"C:\Users\dev"));
+        assert!(matches!(native_path(false, "work"), Err(Error::Usage(_))));
+        assert!(matches!(native_path(false, "."), Err(Error::Usage(_))));
+        assert!(native_path(true, "work").unwrap().is_absolute());
+    }
 }
