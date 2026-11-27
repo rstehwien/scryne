@@ -155,7 +155,10 @@ fn encode_cell(cell: &Cell, limited: &mut bool) -> Encoded {
         wide: cell.flags.contains(Flags::WIDE_CHAR),
     };
     let zerowidth = cell.zerowidth().unwrap_or_default();
-    if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) || (cell.c == ' ' && zerowidth.is_empty()) {
+    // The emulator keeps a tab in the blank cell it started from, for
+    // copying; on the wire that cell is blank like the rest the tab crossed.
+    let blank = cell.c == ' ' || cell.c == '\t';
+    if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) || (blank && zerowidth.is_empty()) {
         return Encoded { attrs, text: None, cluster: false };
     }
     let mut text: String = std::iter::once(cell.c).chain(zerowidth.iter().copied()).collect();

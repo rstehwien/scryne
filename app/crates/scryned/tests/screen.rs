@@ -109,6 +109,27 @@ fn history_at_its_limit_drops_the_oldest_rows_in_step() {
     }
 }
 
+/// A row's cells as text, a blank run as spaces.
+fn row_text(row: &scryne_protocol::screen::RowData) -> String {
+    row.runs.iter().map(|run| run.text.clone().unwrap_or_else(|| " ".repeat(usize::try_from(run.n).unwrap()))).collect()
+}
+
+#[test]
+fn a_tab_leaves_blank_cells_and_no_control_character() {
+    // The emulator keeps a tab in the cell it started from so it can be
+    // copied; a client writing that cell's text would move its own cursor.
+    let mut emulator = Emulator::new(Size { cols: 20, rows: 3 });
+    emulator.feed(b"a\tb\r\nc\td\r\n");
+    emulator.update();
+    let screen = emulator.screen(1);
+    for row in screen.primary.iter().chain(&screen.scrollback.rows) {
+        let text = row_text(row);
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+    assert_eq!(row_text(&screen.primary[0]).trim_end(), "a       b");
+    assert_eq!(row_text(&screen.primary[1]).trim_end(), "c       d");
+}
+
 #[test]
 fn scrollback_pages_by_absolute_index() {
     let recording = recordings().into_iter().find(|r| r.name == "shell").unwrap();

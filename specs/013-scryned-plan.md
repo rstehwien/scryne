@@ -1086,7 +1086,16 @@ test.
 - The developer records results in
   [Phase 14 results](../docs/platform-testing.md#phase-14-results), with a
   one-line summary per host here.
+- Fixed during the Mac mini runs: the emulator keeps a tab in the blank cell
+  it started from, and `screen-v1` rows carried it as text, so `scry attach`
+  wrote a raw tab and `ls` columns shifted and kept stale characters (seen
+  in L5). Tab cells now encode as blanks
+  (`a_tab_leaves_blank_cells_and_no_control_character`).
 - Open:
+  - On macOS, `ending_reaches_every_process_the_session_started` failed once
+    in M1 (`killpg` gave `EPERM`, likely a group holding only exited
+    processes, where Linux gives `ESRCH`); 25 reruns passed. `scry end` in
+    that window could report an I/O error.
   - `scry new --profile <launch profile>` works since the global flag became
     `--connection` (`new_by_launch_profile_beside_a_connection_profile`);
     the rows still create sessions by argv.
