@@ -616,25 +616,38 @@ run: gap` and list it under the table, never leave it blank.
 
 ### Mac mini
 
-Commit: — · `scryned` sha256: — · `scry` sha256: — · macOS: —
+Commit: `97d8430` · `scryned` sha256:
+`86d261b437121f94a8e94134408be94598f91b48811b7be19b7ccd56ff9f4940` · `scry`
+sha256: `8ac8989ad84075fca02a8d82fbb296e394ca2fe2428a2b9fc7de573710a31243`
+· macOS: 27.0.1 (26A434), Mac16,10, arm64 · rustc 1.100.0 · local
+`cargo build --release --bins`
 
 | Step | Rows | Result | Evidence |
 | --- | --- | --- | --- |
-| M1 `cargo test --workspace` | Automated cells on APFS | | |
-| M2 `smoke.sh --manual` | A03, A19 shell | | |
-| M3 rows local, sections 1–9, 12 | A03, A05, A07, A19, A20, A22–A26, A30, A35, A46 | | |
-| M4 rows local, section 13 | A21 crash, stop, retire | | |
-| M5 rows local, section 10 | A19 vim, less, agent, resize | | |
-| M6 rows local, section 11 | A10 sleep and wake | | |
-| M7 rows `--ssh` Ubuntu | A03 Mac → Ubuntu SSH, A10 helper loss, ext4 files, A46 | | |
-| M8 rows `--ssh` Ubuntu, sections 10, 11 | A19 over SSH, A10 sleep against an awake daemon | | |
-| M9 rows `--podman` (arm64 L3, L4) | A03 Mac → Podman on the Mac | | |
-| M10 Reboot | A21 | | |
-| M11 Sign-out | A21 | | |
-| M12 launchd user agent | A21 | | |
-| M13 Case-sensitive APFS (optional) | A24 aliases | | |
+| M1 `cargo test --workspace` | Automated cells on APFS | pass | `scryne-tests-20261127-200503.log`: 351 passed, 0 failed. Podman was installed, so the Podman route test ran and passed rather than skipping |
+| M2 `smoke.sh --manual` | A03, A19 shell | pass | `scryne-smoke-20261127-200605.log`: `RESULT PASSED (21 checks)` |
+| M3 rows local, sections 1–9, 12 | A03, A05, A07, A19, A20, A22–A26, A30, A35, A46 | pass | `scryne-rows-local-20261127-200807.log`: `RESULT PASSED (92 checks, 1 skipped)`; the skip is route loss (no helper locally); section 8 `ignores-case` |
+| M4 rows local, section 13 | A21 crash, stop, retire | pass | Same log, every section 13 check passed |
+| M5 rows local, section 10 | A19 vim, less, agent, resize | pass | Same log: colour, vim, less, Claude Code, resize, Unicode; `ls /etc` aligned before and after a resize |
+| M6 rows local, section 11 | A10 sleep and wake | pass | Same log; `pmset -g log`: Apple menu > Sleep at 20:12:07, power-button wake at 20:28:44, Enter at 20:29:11; all four checks passed |
+| M7 rows `--ssh` Ubuntu | A03 Mac → Ubuntu SSH, A10 helper loss, ext4 files, A46 | pending | |
+| M8 rows `--ssh` Ubuntu, sections 10, 11 | A19 over SSH, A10 sleep against an awake daemon | pending | |
+| M9 rows `--podman` (arm64 L3, L4) | A03 Mac → Podman on the Mac | pass | [Linux arm64](#linux-arm64-podman-on-the-mac-mini) L3 and L4 |
+| M10 Reboot | A21 | pending | |
+| M11 Sign-out | A21 | pending | |
+| M12 launchd user agent | A21 | pending | |
+| M13 Case-sensitive APFS (optional) | A24 aliases | pending | |
 
-Gaps: —
+Gaps: none yet; M7, M8 and M10–M13 are still to run.
+
+Earlier runs at `e02c20e`, before the tab fix, are kept as evidence:
+`scryne-tests-20261127-150311.log` failed one test,
+`ending_reaches_every_process_the_session_started` (`killpg` returned
+`EPERM`; 25 reruns passed; open in the plan).
+`scryne-rows-local-20261127-120023.log` and
+`scryne-rows-local-20261127-121159.log` passed, but the first run's sleep
+check had no sleep in `pmset -g log`, and `ls` columns in sessions were
+garbled by the tab bug fixed in `97d8430` (seen in the Linux arm64 rows).
 
 ### MacBook Air
 
@@ -660,19 +673,27 @@ Gaps: —
 
 ### Linux arm64 (Podman on the Mac mini)
 
-Commit: — · `scryned` sha256: — · `scry` sha256: — · image: `rust:1` (rustc —), `debian:stable-slim`
+Commit: `97d8430` · `scryned` sha256:
+`5f4588cf17cd8005000ab41beebdab26e17f80c0294ef9b73e9afd90f3d5dcc8` · `scry`
+sha256: `ddad5219c5751aab22250485bef9d8ec2c870549d1c2d7162476787272e8f515`
+· image: `rust:1` (rustc 1.100.0), `debian:stable-slim` (Debian 13 trixie) ·
+host kernel `Linux 7.2.11-300.fc45.aarch64` (Podman 6.2 machine, rootless)
 
 | Step | Rows | Result | Evidence |
 | --- | --- | --- | --- |
-| L1 `linux-in-container.sh --test` | Automated cells on Linux arm64 | | |
-| L2 Daemon container: `uname -m`, `scryned version` | Native arm64 execution | | |
-| L3 rows `--podman` | A03, A05 modes, A07, A10 helper loss, A19, A20, A22–A26, A35, A46 | | |
-| L4 rows `--podman --published` | A03 published port | | |
-| L5 rows `--podman`, section 10 | A19 vim, less; agent optional | | |
-| L6 Container recreation | Container row of the 012 platform table | | |
+| L1 `linux-in-container.sh --test` | Automated cells on Linux arm64 | pass | `scryne-arm64-tests-20261127-182211.log`: `host: Linux ... aarch64`, 354 passed, 0 failed. Its final copy failed because the old daemon container held `scryned` open; `scryne-arm64-build-20261127-182812.log` rebuilt the binaries above |
+| L2 Daemon container: `uname -m`, `scryned version` | Native arm64 execution | pass | `aarch64`, `scryned 0.0.0 (build dev)`; `/opt/scryne/scryned` in the container has the sha256 above |
+| L3 rows `--podman` | A03, A05 modes, A07, A10 helper loss, A19, A20, A22–A26, A35, A46 | pass | `scryne-rows-podman-20261127-195414.log`: `RESULT PASSED (67 checks, 3 skipped)`; skips: unsafe descriptors and section 13 (local only), read-only directory (root); section 8 `case-sensitive` |
+| L4 rows `--podman --published` | A03 published port | pass | `scryne-rows-podman-20261127-200131.log`: `RESULT PASSED (54 checks, 4 skipped)`; L3's skips plus route loss (no helper). Cleanup's revoke of its own token gave exit 3; the host listed it revoked |
+| L5 rows `--podman`, section 10 | A19 vim, less; agent optional | pass | L3's log: colour, vim, less (`/var/lib/dpkg/status`: the slim image has no `/etc/services`), Claude Code installed in the container, resize, Unicode; `ls /etc` aligned. Its sleep check passed but slept only about 7 s, so it is not A10 evidence |
+| L6 Container recreation | Container row of the 012 platform table | pass | No new login; both sessions `lost`; only `scryned serve` and its init running in the new container; root `missing` |
 | L7 Reboot, sign-out, systemd | A21 | not run: gap | No native arm64 Linux host |
 
-Gaps: L7 —
+Gaps: L7, no native arm64 Linux host.
+
+At `e02c20e`, L3 (`scryne-rows-podman-20261127-150940.log`, 67 checks, 3
+skipped) found the tab bug: `ls /etc` in section 10 shifted its columns and
+kept stale characters. Fixed in `97d8430`.
 
 ### Windows
 

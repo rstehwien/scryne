@@ -1086,6 +1086,11 @@ test.
 - The developer records results in
   [Phase 14 results](../docs/platform-testing.md#phase-14-results), with a
   one-line summary per host here.
+- Mac mini at `97d8430`: M1 (351 tests), M2 smoke, M3–M6 local rows (92
+  checks, 1 skipped; a 16-minute sleep) and M9 pass; M7, M8 and M10–M13
+  pending.
+- Linux arm64 (Podman on the Mac mini) at `97d8430`: L1 (354 tests) and
+  L2–L6 pass; L7 is a gap (no native arm64 Linux host).
 - Fixed during the Mac mini runs: the emulator keeps a tab in the blank cell
   it started from, and `screen-v1` rows carried it as text, so `scry attach`
   wrote a raw tab and `ls` columns shifted and kept stale characters (seen
