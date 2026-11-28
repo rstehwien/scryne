@@ -630,15 +630,15 @@ sha256: `8ac8989ad84075fca02a8d82fbb296e394ca2fe2428a2b9fc7de573710a31243`
 | M4 rows local, section 13 | A21 crash, stop, retire | pass | Same log, every section 13 check passed |
 | M5 rows local, section 10 | A19 vim, less, agent, resize | pass | Same log: colour, vim, less, Claude Code, resize, Unicode; `ls /etc` aligned before and after a resize |
 | M6 rows local, section 11 | A10 sleep and wake | pass | Same log; `pmset -g log`: Apple menu > Sleep at 20:12:07, power-button wake at 20:28:44, Enter at 20:29:11; all four checks passed |
-| M7 rows `--ssh` Ubuntu | A03 Mac → Ubuntu SSH, A10 helper loss, ext4 files, A46 | pending | |
-| M8 rows `--ssh` Ubuntu, sections 10, 11 | A19 over SSH, A10 sleep against an awake daemon | pending | |
+| M7 rows `--ssh` Ubuntu | A03 Mac → Ubuntu SSH, A10 helper loss, ext4 files, A46 | pass | `scryne-rows-ssh-20261127-212821.log` against `res@archology` (Ubuntu 26.04.1 LTS, Linux 7.0.0-44, x86-64; `scryned` sha256 `edefa43b916e7ee8dd776dd09e7564c5f8a296d31200aad32ef7159954ed298c`, `scry` `665fefb883001180f1e6d8a1faa40e6f11832c60830e2a57ceae8df110e906fc`, built there at `fef8e25`): `RESULT PASSED (69 checks, 2 skipped)`; skips are unsafe descriptors and section 13 (local only); killing `ssh` ended the attach with `the connection was lost` and a new attach worked; section 8 `case-sensitive` |
+| M8 rows `--ssh` Ubuntu, sections 10, 11 | A19 over SSH, A10 sleep against an awake daemon | pass | Same log: colour, vim, less, Claude Code, resize, Unicode on archology; `pmset -g log`: Sleep at 21:32:10, power-button wake at 22:13:33, Enter at 22:13:54; the attach had ended with exit 1 (`Ping unanswered`), the session survived and a new attach took typing |
 | M9 rows `--podman` (arm64 L3, L4) | A03 Mac → Podman on the Mac | pass | [Linux arm64](#linux-arm64-podman-on-the-mac-mini) L3 and L4 |
 | M10 Reboot | A21 | pending | |
 | M11 Sign-out | A21 | pending | |
 | M12 launchd user agent | A21 | pending | |
 | M13 Case-sensitive APFS (optional) | A24 aliases | pending | |
 
-Gaps: none yet; M7, M8 and M10–M13 are still to run.
+Gaps: none yet; M10–M13 are still to run.
 
 Earlier runs at `e02c20e`, before the tab fix, are kept as evidence:
 `scryne-tests-20261127-150311.log` failed one test,

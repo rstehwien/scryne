@@ -1087,7 +1087,8 @@ test.
   [Phase 14 results](../docs/platform-testing.md#phase-14-results), with a
   one-line summary per host here.
 - Mac mini at `97d8430`: M1 (351 tests), M2 smoke, M3–M6 local rows (92
-  checks, 1 skipped; a 16-minute sleep) and M9 pass; M7, M8 and M10–M13
+  checks, 1 skipped; a 16-minute sleep), M7 and M8 over SSH to Ubuntu
+  26.04 (69 checks, 2 skipped; a 41-minute sleep) and M9 pass; M10–M13
   pending.
 - Linux arm64 (Podman on the Mac mini) at `97d8430`: L1 (354 tests) and
   L2–L6 pass; L7 is a gap (no native arm64 Linux host).
