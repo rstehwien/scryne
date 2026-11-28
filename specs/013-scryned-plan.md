@@ -62,7 +62,7 @@ replaces every row; a row it does not cover is an evidence gap.
 | --- | --- | --- |
 | Ubuntu x86-64 (this machine) | Every automated cell; CI `ubuntu-latest` | each |
 | Linux arm64 | `scryned` in Podman on the M4 Mac mini | 14 |
-| macOS (M4 Mac mini, MacBook Air) | CI `macos-latest`; developer rows | 08, 14 |
+| macOS (M4 Mac mini; MacBook Air optional) | CI `macos-latest`; developer rows | 08, 14 |
 | Windows (dual-boot x86-64) | CI `windows-latest`; smoke (08); manual test (14) | 08, 14 |
 | Podman on Ubuntu and on the Mac | Automated (12); Mac by the developer (14) | 12, 14 |
 
@@ -1049,11 +1049,14 @@ test.
 ### Tasks
 - [x] Extend `docs/platform-testing.md` with the macOS row script and the
   Windows manual test of spec R5.2, including installing an agent CLI.
-- [!] Developer: on the Mac mini and MacBook Air, run the macOS rows and the
-  "Developer" cells for macOS, including Mac → Ubuntu SSH and Mac → Podman.
-  Awaiting developer evidence.
-- [!] Developer: run the Linux arm64 rows against `scryned` in Podman on the
-  Mac mini. Awaiting developer evidence.
+- [!] Developer: on the Mac mini, run the macOS rows and the "Developer"
+  cells for macOS, including Mac → Ubuntu SSH and Mac → Podman. M1–M9 pass;
+  awaiting M10–M13.
+- [ ] Developer (optional): on the MacBook Air, the laptop steps A1–A5
+  (lid-closed sleep on battery, slower hardware). 013 can close without
+  them; unrun, they are evidence gaps.
+- [x] Developer: run the Linux arm64 rows against `scryned` in Podman on the
+  Mac mini.
 - [!] Developer: run the Windows manual test, plus `scry` on Windows against
   the Ubuntu and Mac daemons over SSH and private WSS. Awaiting developer
   evidence.

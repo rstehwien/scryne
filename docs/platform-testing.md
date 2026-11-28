@@ -120,7 +120,8 @@ on the owner's machines:
 
 | Host | Automated cells | Row script | By hand |
 | --- | --- | --- | --- |
-| Mac mini, MacBook Air | `cargo test --workspace` on the Mac | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu, `--podman` | Live programs, sleep and wake, reboot, sign-out, launchd |
+| Mac mini | `cargo test --workspace` on the Mac | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu, `--podman` | Live programs, sleep and wake, reboot, sign-out, launchd |
+| MacBook Air (optional) | `cargo test --workspace` on the laptop | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu | [Laptop sleep](#macbook-air-optional): lid closed, on battery |
 | Linux arm64 (Podman on the Mac mini) | `scripts/linux-in-container.sh --test` | `scripts/macos-rows.sh --podman` | Live programs, container recreation |
 | Windows | CI | — | [The manual test](#windows-manual-test) |
 | Ubuntu x86-64 | CI and this machine | — | [Reboot, sign-out and systemd](#ubuntu-reboot-sign-out-and-systemd) |
@@ -171,7 +172,7 @@ answer `n` to leave it out of a run.
 
 ### macOS rows
 
-On each Mac, with the Mac binaries in `scryne-bin` ([Get the
+On the Mac mini, with the Mac binaries in `scryne-bin` ([Get the
 binaries](#get-the-binaries)) and the repository checked out. First install
 the agent CLI if it is not there: Claude Code, `curl -fsSL
 https://claude.ai/install.sh | bash`, then `claude` once in a normal
@@ -188,8 +189,10 @@ PASSED`.
 **M3–M6. Local rows.** `scripts/macos-rows.sh --manual scryne-bin`.
 Expect `RESULT PASSED` with one `SKIP` (no route helper locally), and
 section 8 saying the volume ignores case. M3 is sections 1–9 and 12, M4
-section 13, M5 section 10 and M6 section 11. On the MacBook Air, run
-section 11 a second time with the lid closed instead of Sleep.
+section 13, M5 section 10 and M6 section 11. For M6, check that the Mac
+really slept: `pmset -g log | grep -E 'Entering Sleep|Wake from' | tail -3`
+shows a sleep between the start of section 11 and the `awake at` time in
+the log.
 
 **M7, M8. Mac → Ubuntu over SSH.** On Ubuntu, put Linux `scry` and
 `scryned` together in `~/scryne-bin` (the `scryne-ubuntu-latest` CI
@@ -205,7 +208,7 @@ connection after 30 seconds, so the attach has ended with exit 1 and a new
 attach works.
 
 **M9. Mac → Podman on the Mac.** [Linux arm64](#linux-arm64-rows) L3 and
-L4 are this row. On the MacBook Air it is optional.
+L4 are this row.
 
 **M10–M12** use the daemon as installed, with its default directories.
 Before each, start one marked session:
@@ -264,6 +267,50 @@ remove the marked sessions and `scry root remove` the `~/scryne-a21` root.
 ~/scryne-cs.dmg`, then `scripts/macos-rows.sh --dir /Volumes/scryne-cs
 scryne-bin`. Expect section 8 to say `case-sensitive`. Afterwards
 `hdiutil detach /Volumes/scryne-cs && rm ~/scryne-cs.dmg`.
+
+### MacBook Air (optional)
+
+The Air runs the same macOS on the same architecture as the Mac mini, so
+most rows would repeat the mini's results. It is worth running for what a
+laptop does differently, and 013 does not wait for it: a step not run here
+is recorded as an evidence gap.
+
+- **Sleep.** Closing the lid is its own path into sleep. On battery a
+  laptop drops into standby after a while, which the mini (`standby 0`)
+  never does, and Wi-Fi is off while it sleeps.
+- **Slower hardware.** Fewer cores and thermal throttling show up timing
+  bounds that the mini meets easily (the 10 s connect, the 25 s wake).
+- **A work-managed machine.** Device management, security software or
+  Gatekeeper rules may block unsigned binaries, a listening `scryned` or
+  Keychain access. Check your employer's rules before running unsigned
+  code, and record whatever is blocked as the result.
+
+Set up as for the Mac mini: binaries from the same commit, built there
+with `cd app && cargo build --release --bins`, Claude Code installed and
+signed in, and an SSH key Ubuntu accepts, as for M7.
+
+**A1. Automated cells.** As M1.
+
+**A2. Smoke.** As M2.
+
+**A3. Local rows, Sleep.** `scripts/macos-rows.sh --manual <bin>`, on AC
+power, with section 11 put to sleep from Apple menu > Sleep. This covers
+M3–M6 on the laptop. Expect `RESULT PASSED` with one `SKIP`.
+
+**A4. Local rows, lid closed.** Run the rows again on battery. Answer `s`
+to each section 10 check, and in section 11 close the lid for at least 30
+minutes instead of Sleep. Check with `pmset -g log | grep -E 'Entering
+Sleep|Wake from|Standby' | tail -5` that the laptop slept, and record
+whether it reached standby.
+
+**A5. Rows to Ubuntu over SSH, lid closed.** As M7 and M8, with section 11
+done by closing the lid on battery for at least 30 minutes. Expect the
+attach to have ended with exit 1 and a new attach to work. Record whether
+it woke on the same Wi-Fi network.
+
+M9–M13 (Podman, reboot, sign-out, launchd, case-sensitive APFS) are not
+repeated on the Air: they are recorded as `not run: gap`, covered on the
+Mac mini.
 
 ### Linux arm64 rows
 
@@ -649,27 +696,21 @@ Earlier runs at `e02c20e`, before the tab fix, are kept as evidence:
 check had no sleep in `pmset -g log`, and `ls` columns in sessions were
 garbled by the tab bug fixed in `97d8430` (seen in the Linux arm64 rows).
 
-### MacBook Air
+### MacBook Air (optional)
 
-Commit: — · `scryned` sha256: — · `scry` sha256: — · macOS: —
+Commit: — · `scryned` sha256: — · `scry` sha256: — · macOS: — · managed: —
 
 | Step | Rows | Result | Evidence |
 | --- | --- | --- | --- |
-| M1 `cargo test --workspace` | Automated cells on APFS | | |
-| M2 `smoke.sh --manual` | A03, A19 shell | | |
-| M3 rows local, sections 1–9, 12 | A03, A05, A07, A19, A20, A22–A26, A30, A35, A46 | | |
-| M4 rows local, section 13 | A21 crash, stop, retire | | |
-| M5 rows local, section 10 | A19 vim, less, agent, resize | | |
-| M6 rows local, section 11, Sleep and lid closed | A10 sleep and wake | | |
-| M7 rows `--ssh` Ubuntu | A03 Mac → Ubuntu SSH, A10 helper loss, ext4 files, A46 | | |
-| M8 rows `--ssh` Ubuntu, sections 10, 11 | A19 over SSH, A10 sleep against an awake daemon | | |
-| M9 rows `--podman` (optional) | A03 Mac → Podman on the Mac | | |
-| M10 Reboot | A21 | | |
-| M11 Sign-out | A21 | | |
-| M12 launchd user agent | A21 | | |
-| M13 Case-sensitive APFS (optional) | A24 aliases | | |
+| A1 `cargo test --workspace` | Automated cells on slower hardware | | |
+| A2 `smoke.sh --manual` | A03, A19 shell | | |
+| A3 rows local, Sleep on AC | A03, A05, A07, A10, A19–A26, A30, A35, A46, A21 crash | | |
+| A4 rows local, lid closed on battery | A10 laptop sleep, standby | | |
+| A5 rows `--ssh` Ubuntu, lid closed on battery | A03, A10 sleep against an awake daemon | | |
+| M9–M13 Podman, reboot, sign-out, launchd, case-sensitive APFS | A03, A21, A24 aliases | not run: gap | Covered on the Mac mini; same macOS |
 
-Gaps: —
+Gaps: M9–M13 by design. A1–A5 are gaps for as long as the Air is not run;
+013 can close without them.
 
 ### Linux arm64 (Podman on the Mac mini)
 
