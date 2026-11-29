@@ -688,6 +688,7 @@ sha256: `8ac8989ad84075fca02a8d82fbb296e394ca2fe2428a2b9fc7de573710a31243`
 Gaps: none yet; M10–M13 are still to run.
 
 Earlier runs at `e02c20e`, before the tab fix, are kept as evidence:
+`scryne-smoke-20261127-115653.log` passed (21 checks);
 `scryne-tests-20261127-150311.log` failed one test,
 `ending_reaches_every_process_the_session_started` (`killpg` returned
 `EPERM`; 25 reruns passed; open in the plan).
@@ -732,7 +733,8 @@ host kernel `Linux 7.2.11-300.fc45.aarch64` (Podman 6.2 machine, rootless)
 
 Gaps: L7, no native arm64 Linux host.
 
-At `e02c20e`, L3 (`scryne-rows-podman-20261127-150940.log`, 67 checks, 3
+At `e02c20e`, L1 (`scryne-arm64-tests-20261127-150435.log`) passed 353
+tests, and L3 (`scryne-rows-podman-20261127-150940.log`, 67 checks, 3
 skipped) found the tab bug: `ls /etc` in section 10 shifted its columns and
 kept stale characters. Fixed in `97d8430`.
 
