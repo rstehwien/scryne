@@ -33,7 +33,7 @@ separate actions. Upgrades never silently replace active work.
 
 Passive viewing/reconnecting never acquires terminal control. Deliberate input
 atomically acquires a free terminal; occupied takeover is explicit. Ownership
-expires five seconds after last accepted input and releases on disconnect.
+expires five seconds after last accepted input or deliberate resize and releases on disconnect.
 Uncertain input is never replayed. Exit status and unresolved attention persist;
 final output has a 24-hour, 1 GiB retention ceiling and visible eviction marker.
 
@@ -63,7 +63,7 @@ Focus mode narrows client tabs; the Inbox continues to show all attention.
 Projects and Inbox default left, agents/files center, terminals bottom. Panels
 can move and split; the native Browser Preview is the right-dock exception.
 One file panel is reused by default; extra views explicitly share its document.
-A preview tab becomes ordinary on editing or terminal input. Closing a running
+A Temporary document tab becomes Kept on editing or Keep open; saving never makes it Temporary again. TUI terminals and agents are kept session views, not replaceable document tabs. See [TUI design](tui-design.md). Closing a running
 terminal tab hides it; End session is separate.
 
 The Inbox lists attention, not every working or idle session. A Done row remains
@@ -78,9 +78,9 @@ before transferring content, then use identity/revision checks for reads and
 saves. Equal hashes do not prove identity or complete an unknown save.
 Non-cooperating filesystem writers limit compare-and-replace guarantees.
 
-Files open in preview. Local changes enter edit mode; undo or identical external
-content keeps edit mode and recovery. Confirmed explicit Save returns the current
-generation to preview; newer edits remain edited. Manual edit closure offers
+Files open in Following file. Local changes enter Editing draft; undo or identical external
+content keeps Editing draft and recovery. Confirmed explicit Save returns the current
+generation to Following file; newer edits remain edited. Manual edit closure offers
 Save/Discard/Cancel. UI shutdown preserves recovery without implicit Save or
 Discard. Drafts/bases checkpoint at least every two seconds, with visible failures
 and no silent eviction, and stay on their originating client. Handoff uses Save
@@ -121,3 +121,16 @@ For daemon-backed workspace previews, the target is isolated rendering with
 scoped broker reads and explicit external navigation, as defined in the protocol.
 The existing local server does not implement that remote broker/security contract.
 Browser tabs, design inspection and broader formats remain separate backlog items.
+
+## Coordinated protocol versions and initial Git scope
+
+Require exact matching protocol major/minor versions between clients and daemons.
+There are no application capability lists, negotiated optional extensions or
+backward-compatibility paths. Update clients and daemons together when the protocol
+changes; incompatible workspaces show update guidance while local recovery and
+configuration remain accessible. Git is read-only initially; writes are deferred
+to a coordinated protocol revision. Terminal-emulator negotiation remains separate.
+
+A deliberate resize may atomically acquire a free terminal, but cannot take
+control from another client. Passive clients never compete for size. A terminal
+has one view per client instance; opening it again reveals that view.

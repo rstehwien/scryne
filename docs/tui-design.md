@@ -1,0 +1,727 @@
+# Scry TUI interaction design
+
+Scry is Scryne’s Ratatui terminal client for steering agent sessions, reading and annotating documents, reviewing Git changes, and managing work across multiple daemon workspaces. The default interaction is nonmodal, mouse-capable, and discoverable through one command system.
+
+Status: consolidated interaction design, November 28, 2026. Q1–Q18 and R1–R6 are resolved. The [shared client policy](client-editing.md) remains normative for file editing and recovery; this document specifies TUI presentation and interaction. Requirements established in the design discussion are stated directly. Proposed defaults and unresolved choices are identified explicitly. This document specifies intended behavior, not implemented capabilities.
+
+The central guarantees are predictable panel placement, visible keyboard focus and command targets, Focus mode enabled by default, shared document views, and separation of view lifetime from process lifetime.
+
+# Interaction principles
+
+- Typing in Source edits immediately; ordinary editing does not require a mode transition.
+
+- Mouse menus, command search, progressive key menus, and direct shortcuts invoke the same commands.
+
+- Opening a resource follows named destination rules, regardless of current keyboard focus.
+
+- Moving a panel is persistent, including across client restarts and later reopening of that resource.
+
+- Background activity never steals focus, reorders tabs, expands projects, or changes a user-selected filter.
+
+- Closing or hiding a session view does not end its process.
+
+- Files use Source, Preview, and Diff presentations in the same panel by default.
+
+- A user can operate the entire application without a mouse, and can discover actions without memorizing shortcuts.
+
+- Remote and local resources retain explicit workspace identity.
+
+# Resource and layout model
+
+| Concept | Meaning |
+| --- | --- |
+| Workspace | Persistent environment owned by one scryned daemon; contains projects and resources |
+| Workspace collection | Optional client-side grouping of workspace connections, such as Work or Personal |
+| Project | Named grouping of files, folders, repositories, and sessions within a workspace |
+| Area | Named collapsible region containing one or more groups |
+| Group | Named tab container and concrete destination for opening panels |
+| Layout split | Geometry arranging areas or groups side by side or above one another |
+| Panel | Movable content surface selected by a tab |
+| Composite panel | One tab containing its own split tree of document views or terminal views |
+| Document | Shared buffer, base, undo history, recovery data, and save state |
+| View | Presentation of a document or session within a panel |
+| Active project | Project selected by Focus mode |
+| Keyboard focus | Exact widget or view receiving input; distinct from active project |
+
+Area and group IDs are stable configuration references; display labels can change without breaking routing. Physical positions such as left and right are not identities. Moving the agents group to the center does not change its ID.
+
+A file identity includes workspace ID and canonical workspace location. A session identity includes workspace ID and session ID. Composite panels and explicit extra views have their own persistent view identities.
+
+# Configurable layouts and routing
+
+Users can define split geometry, proportions, minimum sizes, named areas/groups, collapse behavior, and default destinations by panel type. Groups accept mixed panel types. No region is intrinsically restricted to agents, documents, or terminals.
+
+Three supported arrangements are:
+
+| Preset | Navigation | Center | Right |
+| --- | --- | --- | --- |
+| Documents centered | Attention above projects | Documents above terminals | Agents |
+| Agents centered | Attention above projects | Agents | Documents above terminals |
+| Shared work tabs | Attention above projects | Agents | Documents and terminals in the same group |
+
+The default is Documents centered. Choosing Agents centered or Shared work tabs changes configuration, not application semantics.
+
+## Illustrative configuration
+
+This example selects the alternative Agents centered layout; the shipped default
+remains Documents centered.
+
+Decision: user configuration uses TOML with named layout nodes. The example below illustrates the chosen representation; exact field names remain a schema sketch. A row places children left to right; a column places them top to bottom. Child order defines visual order, and weights are relative among siblings. Validate that root and child references exist, each non-root node has exactly one parent, all nodes are reachable, there are no cycles, weights match children and are positive, and destinations resolve to groups. Keep parsing and validation separate from rendering so a future Electron client can use a TOML parser or shared Rust/WASM implementation.
+
+```toml
+version = 1
+default_layout = "agents-centered"
+focus_mode = true
+restore_layout = true
+remember_panel_placement = true
+
+[layouts.agents-centered]
+label = "Agents centered"
+root = "screen"
+fallback_group = "work"
+
+[layouts.agents-centered.nodes.screen]
+kind = "row"
+children = ["navigation", "agents", "work"]
+weights = [2, 5, 5]
+
+[layouts.agents-centered.nodes.navigation]
+kind = "column"
+area = "navigation"
+children = ["attention", "projects"]
+weights = [1, 3]
+
+[layouts.agents-centered.nodes.attention]
+kind = "group"
+
+[layouts.agents-centered.nodes.projects]
+kind = "group"
+
+[layouts.agents-centered.nodes.agents]
+kind = "group"
+area = "primary"
+
+[layouts.agents-centered.nodes.work]
+kind = "group"
+area = "reference"
+
+[layouts.agents-centered.destinations]
+attention = "attention"
+projects = "projects"
+agent = "agents"
+document = "work"
+scratch = "work"
+terminal = "work"
+```
+
+This named layout puts agents in the center and documents, scratch files, and terminals in tabs on the right. Swap agents and work in screen.children to reverse their positions. To separate terminals, introduce a reference-stack column with work and terminals group children, replace work with reference-stack in screen.children, and route terminal to terminals. Other named layouts are defined under layouts with their own root, nodes, and destinations.
+
+Destination rules may also match workspace, project, or launch profile. Ordinary open reuses an existing panel unless an explicit command requests otherwise. For a new or reopened panel, precedence is: explicit destination supplied by the command, remembered resource placement, configured routing rules in listed order (first match wins), panel-type destination, then fallback group. Warn about obvious shadowed rules. Explicit named-layout switching discards placement overrides and routes panels using the new layout’s rules and defaults.
+
+## Opening and moving
+
+Ordinary open first finds an existing panel for the resource and reveals it in its current location. A hidden area is revealed. Explicit Open here moves/reveals the existing panel there; Open additional view is a separate command.
+
+If no panel exists, use routing precedence above. User placement survives closing the tab and quitting the client. Reset placement clears that resource’s override; changing a type default does not silently relocate existing or previously moved resources.
+
+Dragging a tab or using Move panel to group updates placement state. A separate Use this group for new agents/documents/terminals action changes routing defaults. Resize outer and internal splits by dragging dividers or using Resize split commands that identify the boundary being adjusted. Resizing or renaming groups preserves their identities. Proposed sizing model: preferred cell sizes for navigation/utility regions and flexible weights for document/agent regions, with minimum sizes and optional maxima. Flexible siblings absorb available space according to weights; the flexible region is configurable rather than hard-coded to the physical center. Manual resizing updates preferred dimensions or relative weights in persistent runtime state; automatic window-size adaptation does not overwrite them. While compact, resizing affects only the explicitly adjusted visible boundary and preserves hidden split preferences.
+
+Deleted destinations resolve through the configured fallback, with an actionable notice. Invalid configuration retains the last usable layout. Configuration changes do not discard drafts or end sessions.
+
+Store user configuration separately from application-written layout state. Named layouts define geometry and default destinations; Switch layout offers a searchable list. Normal dragging and resizing update the active layout’s runtime state, not hand-authored configuration, and those adjustments survive client restarts. Explicitly switching layouts resets outer geometry to the chosen definition, discards prior custom placement overrides (including remembered locations of closed resources), and routes open panels to the chosen layout’s defaults. Switching back does not recover the discarded custom arrangement. Documents, drafts, sessions, and Focus mode are preserved; this is a presentation change, not a close/reopen or process restart. Save layout as is explicit and lets users retain a preferred arrangement as a named definition. Preserve tab-internal composite splits while moving the composite as a unit. Each composite has a persistent routing role (document, agent or terminal), initially inherited from its first view and explicitly changeable through Treat tab as. Route the whole composite using that role under the new layout’s rules and defaults, retaining internal splits and home project. Focus changes between internal views do not change the role.
+
+# Composite tabs and responsive layout
+
+Layout splits arrange tab groups. Tab-internal splits arrange views under one tab.
+
+A terminal composite can contain a grid of independent sessions, such as an API server, frontend server, tests, and a tunnel. Adding a terminal split asks whether to attach an existing session or launch a new one, with project, environment, profile, and cwd shown. Splitting a terminal must not ambiguously clone a running process. Each composite has a home project, defaulting to the active project when created. Its views may reference sessions from other projects or workspaces without changing session ownership. Focus mode shows or hides the whole composite by its home project; it never filters or rearranges individual internal views. Show across projects is optional, including for mixed-project composites. Each leaf labels its actual workspace/project, and commands target the focused leaf’s resource rather than assuming the home project.
+
+A document composite can show Source and Preview together, or an explicit Diff presentation beside Source. All document leaves share one document and undo history. Scroll linking is optional. Side-by-side diff is a comparison presentation within a leaf, distinct from a user-created layout split.
+
+Closing a leaf removes that view. Closing a composite tab closes its views without terminating sessions. Closing the last view of an edited document follows Save/Discard/Cancel. Extract view to group and Move view into composite are explicit commands.
+
+Decision: adapt small screens through temporary collapse or maximization while leaving the saved layout and remembered destinations untouched. Honor configured minimum sizes and collapse priorities; protect the focused view. When necessary, show only the focused group, or temporarily maximize the focused internal view if its composite cannot fit. Keep command access, a focus picker, and a compact global attention indicator available. Opening a resource routes it to its intended group and reveals that group rather than relocating it. As space returns, restore automatically hidden areas and internal splits using their stored sizing preferences; manually collapsed areas stay collapsed. Prevent threshold flicker. Tune actual minimum dimensions through implementation testing; below a usable size, display a clear terminal-too-small state. Proposed default collapse order hides navigation and an unfocused utility-terminal area before sacrificing the document/agent pairing.
+
+Drag targets and keyboard Move/Split commands must distinguish group-level splits from tab-internal splits.
+
+# Workspaces and the Projects panel
+
+Use a shallow accordion navigator rather than a deeply indented workspace/project/resource tree. Collections are optional, client-local labels grouping multiple workspaces, such as Work, Personal, or Client A. They do not create another daemon or ownership boundary. Support at most one collection level; do not allow nested collections. No collection is required: users with one or two workspaces see workspace headers directly, with no compulsory collection wrapper. Collection headers, when used, can expand independently and retain aggregate attention/change indicators while collapsed.
+
+Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows sections for Sessions, Changes, Files, and Scratch. Files may use a conventional tree inside their section.
+
+Decision: multiple workspaces may be expanded simultaneously, but only one project is expanded in Focus mode across the client window. Workspace disclosure is a browsing operation; expanding one workspace does not collapse another or switch the active project. Activating a project collapses the previously active project, including across workspaces. Browsing or selecting a row must not silently activate another project; Enter or an explicit open activates it when needed. Collapsing a workspace or collection hides navigator contents without changing the active project or its panels. Preserve disclosure state across restarts; background events never expand it. With Focus mode off, multiple projects may be expanded.
+
+Decision: Add workspace initially connects to existing daemons; daemon installation and startup are deferred to a later explicit setup workflow. Provide Add workspace in the panel header, empty state, workspace picker, and command palette. Choose a known connection or enter a route, supply a display name and authentication reference as needed, connect and verify workspace identity, then show existing projects with New project available. Recognize the same workspace reached through another route rather than duplicating it. Allow saving an unavailable connection marked disconnected. Offer discovered local workspaces without requiring manual connection details. When no daemon is available, show actionable setup/start instructions. Creating a project does not require a folder; starting a session can establish a session-only project.
+
+Workspace commands include Connect/Reconnect, Disconnect client, Rename connection, Move to collection, New project, and Forget connection. Disconnect and Forget do not stop the daemon or its sessions. Stop daemon is a separately named operation with affected work shown.
+
+## Adaptive summaries
+
+Keep titles readable at narrow widths. Flow status tokens after the title when they fit; otherwise wrap onto a secondary row within the same selectable card.
+
+```text
+Wide:
+▸ payments    4 changed files · 1 needs input · 2 finished
+
+Narrow:
+▸ payments
+  4 files · 1 input
+  2 finished
+
+Collapsed workspace:
+▸ build-host   Disconnected
+  ! State unavailable
+```
+
+Use measured terminal cell widths, not character counts. Status updates must preserve the selected item and scroll anchor even if wrapping changes row height.
+
+Decision: indicators count distinct resources within each category. Needs input counts sessions currently waiting for permission, authentication, or an answer; Errors counts sessions with unresolved failures; Finished counts sessions with retained completion observations; Changed files counts unique files with staged, unstaged, or untracked Git changes, excluding ignored files; Review counts repositories containing commits awaiting review. Finished remains visible after viewing and clears when dismissed or when the session resumes work. Distinguish unread completions visually without treating viewing as dismissal. Hide zero counts, prioritize input and errors when space is tight, and show running-session counts in the expanded Sessions section. Unknown, incomplete, or disconnected state is explicitly stale/unknown, never a clean zero.
+
+Workspace and collection aggregate counts deduplicate resources shared by overlapping projects and include collapsed projects. A file changed in both the index and working tree counts once; a session with multiple pending requests counts once within Needs input. A shared resource may appear in each relevant project summary but counts once in its workspace aggregate. Separate workspace identities remain distinct even when paths or repository names match. Categories are separate and need not sum to a unique total. Changed files does not mean unreviewed files; commit review is separate, since a clean checkout can still need review. Individual commits appear in the detailed review view.
+
+# Focus mode and attention
+
+Focus mode is enabled by default. Only the active project is expanded for work. Activating another project collapses the previous one, restores the new project’s internal expansion state, and filters group tabs to the new project plus panels marked Show across projects.
+
+Inactive project headers remain visible with aggregate summaries. Background file or Git updates do not expand them or toggle Show changed files only. Filtering is an explicit user choice.
+
+The global attention panel remains available across projects and workspaces. Arrival changes indicators without focus changes. Opening an attention item deliberately activates its project and reveals its target. Merely highlighting the item does not.
+
+Show across projects is distinct from Keep tab open. The former exempts a panel from project filtering; the latter prevents preview-tab replacement. Cross-project pinned panels retain visible workspace/project labels.
+
+Decision: outer layout geometry is shared across all projects in the same client window, including the active named layout, group splits and sizes, area visibility, and resizing. Switching projects changes panel visibility without changing that geometry or closing resources. Each project preserves its tabs and tab order, selected panels, document positions and view modes, session views, and tab-internal splits such as terminal grids and paired Source/Preview views. Resizing an outer group affects every project in the window; resizing a tab-internal split changes that composite panel only. Manual resource placement remains persistent within the active layout until an explicit layout switch resets placements. Project activation does not automatically select a different named layout.
+
+Reading an attention item is not resolving it. Viewing a permission request does not approve it; viewing a diff does not mark changes reviewed. Review markers bind the inspected content so subsequent changes become pending again.
+
+# Focus indication and command targeting
+
+At all times, show the focused group with a distinct border/title marker, the focused leaf inside a composite, and a caret or selected-row marker for the active widget. Use more than color. Keep active project and keyboard focus visually distinct. Decision: directional navigation includes visible internal split views as well as neighboring groups. Ctrl+K followed by an arrow focuses the nearest view in that direction, preferring overlap along the shared edge; at the outer edge it stays put rather than wrapping. Ctrl+K Tab and Ctrl+K Shift+Tab cycle outer groups in layout order with wrapping and restore each group’s last-focused internal view. Ctrl+K w f opens a named focus picker; Ctrl+K w b returns to the previously focused view. Skip collapsed areas and panels hidden by Focus mode. Focus movement does not automatically switch tabs, send terminal input, or acquire session control. F6 and Shift+F6 are optional group-cycling conveniences in Scry-owned views; the prefix routes work inside terminals.
+
+The status line shows the input destination, for example: Input → agent implementation · payments · build-host. An overlay owns focus while open; its target remains visible separately.
+
+## Target resolution
+
+1. A context menu captures the clicked or keyboard-selected resource.
+
+2. A command opened from a focused panel captures that panel or selected subresource, such as a diff hunk.
+
+3. Project-scoped commands use the selected navigator entry’s project or the focused panel’s current project association. For a shared file panel, use its association in the active project when present; otherwise show an explicit association picker if ambiguous. Session ownership remains unchanged, including inside foreign-home-project composites.
+
+4. Commands without a resource context may use the active project as a proposed target, shown before execution.
+
+5. If a command requires a workspace, repository, or resource that cannot be unambiguously resolved, open a target picker.
+
+The palette and progressive menu display a target breadcrumb, such as build-host › payments › agent implementation. Their command rows distinguish Open, Close view, End session, and Remove from project.
+
+Opening an overlay captures stable resource IDs. Background updates cannot retarget it. Execution revalidates existence, connection, permissions, session ownership, and relevant revision. If the target changes or vanishes, explain and require reselection rather than falling back to a different resource.
+
+A pinned foreign-project panel targets its actual project, not the active project. Right-clicking an inactive project can manage it without changing active project. New commands show their intended owner before creation.
+
+## Context actions
+
+| Selected item | Examples |
+| --- | --- |
+| Workspace | Connect, disconnect, new project, rename connection, forget connection |
+| Project | Activate, add folder/file, new agent/terminal/scratch, close project |
+| Agent | Open, rename, move to project, close view, end session |
+| Terminal | Open, rename, attach to composite, close view, end session |
+| File | Open, presentation, open additional view, reveal, remove membership |
+| Repository/change | Open review, compare, stage/unstage selected content |
+
+Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close view, or End session have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close other tabs and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
+
+# Command discovery and proposed keybindings
+
+Use one registry for stable command IDs, labels, aliases, descriptions, category paths, target types, enabled-state explanations, handlers, and contextual bindings. Generate palette results, progressive menus, context menus, and shortcut help from it.
+
+The command palette supports fuzzy search, aliases, recent actions, and visible bindings. Strong matches outrank weak recent matches. Unavailable commands can be found with an explanation. Highlighting a command never executes a mutation.
+
+Files, commands, open panels, projects/workspaces, symbols when available, and project text search share picker conventions but have explicit scopes. Scope labels are clickable; prefixes such as > for commands are optional accelerators. File search scope must be visible and must not silently index every workspace.
+
+## Direct bindings
+
+These are proposed defaults for Scryne-owned widgets, subject to terminal compatibility testing. Embedded terminal forwarding is specified separately.
+
+| Action | Default | Progressive alternative |
+| --- | --- | --- |
+| Command palette | Ctrl+Shift+P or F1 | Prefix / |
+| File finder | Ctrl+P | Prefix f o |
+| Browse commands | Ctrl+K then Enter | Prefix category letter opens a category; arrows browse after explicit entry |
+| Save document | Ctrl+S | Prefix f s |
+| New scratch | Ctrl+N | Prefix f n |
+| Close panel | Ctrl+W | Prefix w c |
+| Find in document | Ctrl+F | Prefix s f |
+| Project text search | Ctrl+Shift+F | Prefix s p |
+| Copy/cut/paste | Ctrl+C / Ctrl+X / Ctrl+V | Edit group |
+| Undo/redo | Ctrl+Z / Ctrl+Y; Ctrl+Shift+Z alias | Edit group |
+| Select all | Ctrl+A | Edit group |
+| Extend selection | Shift+movement | Edit group |
+| Next/previous group | Optional F6 / Shift+F6 in Scry-owned views | Prefix Tab / Prefix Shift+Tab; Prefix arrow focuses directionally; Prefix w f chooses a target; Prefix w b returns to previous view |
+| Context actions | Shift+F10, where delivered | Prefix . |
+| Open panel picker | — | Prefix w o |
+| Toggle Focus mode | — | Prefix p f |
+| Next item needing input | — | Prefix i n |
+
+Ctrl+N creates a scratch, not an implicitly located disk file. Ctrl+W closes a view, not a running process. Tab indents in Source and navigates controls in forms. Escape dismisses the nearest transient UI; it does not end sessions or close documents.
+
+Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. If a terminal cannot distinguish Ctrl+P from Ctrl+Shift+P, retain file-finder behavior and expose palette through F1, the prefix, and mouse controls.
+
+## Progressive command tree
+
+Proposed categories: f Files, e Edit, s Search, p Projects and workspaces, a Agents and sessions, g Git and review, w Views and layout, i Attention, ? Help. Dot opens target-specific actions; slash enters command search.
+
+Examples: Prefix w r splits the outer group right; Prefix w d splits down; Prefix w m moves the panel; Prefix w v opens tab-internal split choices. Prefix a n launches a session through an explicit profile picker. Prefix g c shows changes. Prefix p w opens the workspace picker.
+
+Pressing the prefix shows a pending indicator immediately and shortcut hints after approximately 300 ms. Fast sequences execute without waiting. There is no choice timeout. At the pending root, Ctrl+K followed by an arrow always moves focus, regardless of whether the popup has appeared. Enter explicitly enters root-menu browsing, where arrows select items and Enter activates the selection. Entering a category by its shortcut also enables arrow navigation within that category. Items are clickable; clicking Browse commands explicitly enters root-menu browsing. Root hints read: “Arrows: move focus · Enter: browse commands.” Popup timing never changes key meaning. Ctrl+K / opens command search and Ctrl+K Escape cancels.
+
+Backspace goes up one category; Escape cancels the sequence; slash enters search within the displayed category. Invalid continuations produce feedback and remain in the menu, never leaking into a document or shell. Keep category order stable and show unavailable actions with reasons. Clicking Browse commands opens the menu immediately.
+
+# Embedded terminal input and mouse interaction
+
+Decision: Ctrl+K is the configurable progressive-command prefix everywhere in the full TUI, including agent and terminal panels. Ctrl+K followed by Ctrl+K sends one literal Ctrl+K to the originally focused terminal, subject to normal session-control checks, and returns focus to it. This is an untimed sequence, not a timed double-tap. Ctrl+K followed by Escape cancels without forwarding input. Ctrl+K followed by / opens command search. Keep Ctrl+] as detach only in standalone attach mode. In the full TUI, Ctrl+] must not quit the client, close a panel, or detach a session; forward it to the focused terminal as ordinary input when no Scry overlay owns focus. Validate prefix and pass-through behavior with actual agent CLIs, shells, tmux, SSH, and terminal emulators.
+
+Ctrl+K is intercepted by Scry throughout the TUI. Ctrl+C in a terminal reaches the child as interrupt; copy is an explicit output-selection/context command. Escape, Tab, Ctrl+P, and function keys otherwise belong to the child unless an explicit configured Scry binding overrides them. Scry overlays capture input and do not forward it, except through deliberate pass-through commands. Reconnecting does not replay uncertain input. The terminal status line advertises Scry commands: Ctrl+K.
+
+The terminal status shows connected/view-only/control state. Decision: one view of a terminal session per client instance, across its windows, groups and composites. Opening that session reveals its existing view; moving it relocates that view. A new split creates a distinct session or attaches a session not already displayed. Multiple clients may observe the same server-owned session.
+
+Input and deliberate resizing acquire control atomically when the terminal is free. Accepted input or a deliberate resize renews the five-second lease. A deliberate resize means a user window/divider resize or an explicit fit/resize command, not a response to output, server dimensions, reconnection, background layout changes or automatic collapse/restoration. Resizing never takes control from another holder; report the occupied state and offer explicit Take control. Keep refused desired dimensions locally, but do not queue an automatic takeover or delayed resize when the lease becomes free. On fresh user interaction after synchronization, acquire free control and apply this pane's current dimensions. Passive attach, focus and reconnect never acquire or renew control.
+
+The daemon owns one canonical terminal size. Other clients anchor that screen at the panel's upper left, fill spare space with background, and allow scrolling when the screen exceeds the viewport; do not independently rewrap it. Receiving new server dimensions never triggers a resize back to local dimensions. Hidden panes retain the last server size and never resize to zero. This supports moving between machines while idle clients remain open without competing for size.
+
+Mouse support includes caret placement, drag selection, double-click word selection, wheel scrolling under the pointer, tab selection, split resizing, panel movement, and context menus. Scrolling does not change keyboard focus. Every drag has a keyboard equivalent with a destination chooser.
+
+A nested terminal may request mouse events. Its content forwards those events while Scryne chrome retains its own hit targets. Provide an explicit Select/copy output mode and a menu button in terminal chrome; do not rely on right-click always being available inside a child application. Terminal-emulator interception may also prevent right-click delivery.
+
+Separate internal clipboard, system clipboard availability, and terminal-emulator paste. Support bracketed paste and treat pasted text as text rather than shortcut sequences. Test multiline and large pastes.
+
+# Documents and Preview
+
+Decision: one file within a workspace has one shared document and one default panel, with explicit visibility associations to projects. Opening it from another project reuses the panel, adds that project association, and keeps the requested project active; overlapping folder membership alone does not make the panel visible in every project. Placement and Source/Preview/Diff presentation are shared, while each project retains its tab order. Moving the panel changes its group wherever it appears. Closing it in one project removes only that association; invoke normal draft protection when closing the final remaining view/association. Show across projects remains a separate visibility override. Explicit additional views can have independent placement and presentation while sharing the document, draft, and undo history. A temporary panel becomes kept open when associated with a second project. File operations use workspace/file identity; project operations explicitly identify the association being acted on. Equal paths in different workspaces remain different documents.
+
+Temporary tab lifetime is separate from document presentation and edit state. Decision: allow one temporary document tab per project per group. Resolve the resource’s destination first; opening an already-open resource reveals its existing panel. Otherwise, a new file can replace only that project’s temporary document tab in the chosen group. Never replace an agent, terminal, scratch, another project’s hidden document, or a panel marked Show across projects. Keep open, double-click, editing, moving a tab, creating an additional view, or adding an internal split makes the affected document tab kept open. Saving does not make it temporary again. Show a clear temporary-tab marker and Keep open action; allow temporary tabs to be disabled. Preview view refers to rendered document presentation, not tab lifetime.
+
+Document state is Following file / Editing draft, independently of Temporary / Kept tab lifetime and Source / Preview / Diff presentation. Source accepts typing immediately, including after saving. First local change enters Editing draft and protects draft and recovery base. Confirmed explicit Save of the current generation returns to Following file without changing presentation or making a kept tab temporary; newer edits and failed or uncertain saves remain protected. Undo to identical bytes or an external write matching the draft does not end Editing draft. These states belong to the shared client core, not the daemon: the daemon supplies file bytes, revisions and change notifications, while the client owns tab lifetime, drafts, recovery and merge. Preserve the normative behavior in [client-editing.md](client-editing.md) under the new terminology. While Following file, external changes may conditionally refresh the content only if location, revision, local generation and state still match. While Editing draft, show that the file changed externally and offer a base/local/remote merge preview; fetching a remote candidate never overwrites the draft. Apply merge is explicit and undoable even for non-overlapping changes; overlaps require resolution. New typing or a changed remote revision invalidates the merge preview. Applying a merge adopts the remote revision as the new base; Save remains a separate explicit, revision-checked action. Exact TUI merge controls remain an implementation detail and do not require direct editing in Diff view.
+
+Decision: the initial Markdown Preview supports links, Add comment here, replies to existing comment blockquotes, and checkbox toggles. Use a focused multiline input anchored to the selected block for comments and replies, with optional labels such as Decision, Question, or Note. Source and Preview are editing interfaces over one document buffer and one editing state machine, not independent copies. Comments and replies are ordinary Markdown blockquotes. The first typed character edits the shared buffer, enters Editing draft, protects the base and draft through normal recovery, and makes a Temporary tab Kept. Subsequent typing edits that same text; there is no separate submission or Apply comment lifecycle. Closing the comment editing surface leaves its edits in the document; Undo reverses edits through the shared undo history. Checkbox toggles are undoable source edits. Preserve unrelated source bytes. Opening Preview or its comment editing surface alone does not enter Editing draft or freeze refresh. Before applying any rendered edit, validate the document generation and source mapping; if a stale target cannot be mapped unambiguously, refresh the view and allow retry without applying the edit to another block. Once editing begins, normal Editing draft rules prevent server refresh from replacing the document; external changes use the existing merge flow. Save remains explicit. Offer Open source here for arbitrary edits. Block-level in-place editing is deferred to a later version; full WYSIWYG is not required for the initial release.
+
+Decision: initial Diff text is read-only, with a clearly labeled comparison target such as saved working tree, staged changes, HEAD, or a named range. Edit in Source here switches the same panel to the corresponding working-document location while preserving the comparison target, selected hunk, and scroll position for returning to Diff. Reuse the document buffer and undo history. Where historical or deleted content has no working-file location, explain that rather than implicitly creating or restoring a file. Initial Git support is read-only: status, diffs, history and worktree listing. Stage, unstage, commit and other Git mutations are deferred to a future coordinated client/server protocol revision. Do not substitute client-side Git commands or injected terminal input. Marking reviewed is separate review metadata, not a Git mutation. Future Git writes remain explicit actions separate from text editing. Distinguish a comparison against an unsaved draft from Git’s saved working-tree changes; staging must not silently save or operate on content different from the reviewed target. Direct editing of the working-document side is deferred; historical and index sides remain read-only.
+
+External changes from agents or other writers automatically refresh documents in Following file, whether their tabs are Temporary or Kept. Editing draft documents show that the server file changed and offer explicit base/local/remote reconciliation; their drafts are never overwritten. Agent writes happen on the server independently of client drafts; explicit client Save sends a revision-checked write to the server. Attribute changes to an agent only when reliable metadata supports that attribution. Recovery follows shared client policy, including bounded checkpoint intervals, failed-save handling, deletion restoration, and no silent eviction of drafts. Decision: use per-file change notifications and configurable refresh timings: 2 seconds of quiet after the most recent change, a 15-second minimum interval between automatic refreshes during repeated bursts, and a 30-second maximum pending wait before attempting a refresh during continuous changes. Measure pending wait from the first unapplied change, not the latest notification; later notifications do not restart that bound. An isolated change can refresh after the quiet period when the rate limit allows. Show Newer version available promptly, coalesce notifications, and fetch the latest validated content rather than replaying intermediate revisions. Refresh now bypasses timing delays but retains revision and draft-safety checks. The maximum wait bounds an attempt, not guaranteed success: unstable reads or disconnection retain displayed content and a pending/stale indication. Preserve reading position where possible, never steal focus, and avoid repeated toast notifications. Hidden tabs may defer fetching/rendering until revealed. Editing draft shows File changed on server · Review changes; repeated changes update the same notice. Merge review fetches the latest server revision; subsequent changes mark the review outdated without replacing the draft or merge result. File-level quiet detection does not depend on the agent finishing its session. Validate configurable refresh timings as finite positive values with quiet time and minimum interval no greater than the maximum pending wait. These content-refresh timings do not govern draft recovery checkpoints or application of external configuration changes.
+
+Decision: render images and supported Mermaid diagrams inline automatically when both renderer and terminal capabilities permit. Markdown text remains the baseline. Fit images to the panel with aspect ratio preserved and offer an enlarged view. Provide Show source and Open source here for Mermaid. Unsupported or failed content shows image alt text/path or Mermaid source plus a concise explanation; never silently omit it. Offer Open externally or Export where inline viewing is inadequate. Resolve relative assets in the document’s owning workspace; external viewing of remote assets requires explicit fetch/export or an accessible URL. Clip graphics to their panel, remove them when hidden, and handle scrolling/resizing without leaving graphics over other panels. Keep rendering off the input path with bounded work and cancellation on document changes; allow inline graphics to be disabled. Determine exact Mermaid syntax, image-format, and terminal coverage through implementation prototypes; complete Mermaid compatibility is not assumed. A TUI does not reproduce a native browser surface; external browser opening is the baseline for active web content.
+
+## Renderer coverage and shared limits
+
+Decision: inherit the finite cache, active-memory, protected-recovery and rendering
+limits in [client editing](client-editing.md#preview-caches-and-live-refresh),
+including its Mermaid limits. These are established starting defaults, not an
+unspecified TUI budget. Configuration may adjust them to finite values. Preserve
+the separation between disposable render/cache data and protected drafts,
+scratches and Trash; cache pressure never authorizes deleting protected content.
+Resource exhaustion or rendering failure shows a useful fallback and an explicit
+reason without losing edits. Preserve scoped workspace reads and the prohibition
+on automatic external-resource fetching.
+
+Exact renderer coverage remains implementation-dependent until library evaluation.
+Broad Mermaid family support is a target, not an MVP acceptance guarantee. The
+visual goal is to see Markdown with actual images and understandable Mermaid
+diagrams: styled Markdown source alone does not satisfy that goal. Render diagrams
+graphically where supported; evaluate spatial ASCII/Unicode diagrams as an
+alternative on text-only terminals. Raw source and image alt text are graceful
+fallbacks, not substitutes for evaluating real visual rendering. Show supported
+coverage and fallback reasons. Library selection and final coverage will be
+decided after prototypes using representative documents, images and diagrams.
+
+### Library and hybrid-editing evaluation
+
+Candidates and references, not selected dependencies:
+
+- [tui-markdown](https://github.com/joshka/tui-markdown) for styled Markdown;
+  evaluate the user-proposed pairing with `merman` for diagram output. Verify the
+  exact `merman` package, license, supported syntax and output before selection.
+- `pulldown-cmark` source-offset parsing and `ratatui-textarea` as integration
+  candidates; preserve the shared document, undo and recovery model rather than
+  adopting an independent widget buffer as authoritative.
+- [markdown-reader](https://github.com/leboiko/markdown-reader) and
+  [md-tui](https://github.com/henriklovhaug/md-tui) as rendering/integration references.
+- [edamame](https://github.com/mijowi/edamame) as inspiration for hybrid editing:
+  render inactive content and reveal source on the active line. Evaluate this
+  approach for later block-level editing; initial comments/replies/checkbox scope
+  remains unchanged until evaluation establishes the cost and coverage.
+
+Verify exact versions, dependency licenses, maintenance, embedding suitability,
+image protocols, source mapping and cancellation/resource limits during evaluation.
+Prefer parser-recognized fenced blocks and source ranges over literal splitting
+on triple-backtick strings, so nested blocks, alternate fences and edit mappings
+remain correct. Any preprocessing is render-only and must not rewrite document
+source or break its source-offset mapping.
+
+# Scratch documents and view lifetime
+
+New scratch opens immediately without a path, filename, or daemon request. It receives a stable client-local identity, optional project association, language mode, and recoverable content.
+
+Scratch documents support Source/Preview, search, rename, Keep open, Show across projects, Save as, and Export copy. The normal flow is New scratch → edits → optionally Save as a new file; scratches need never become files. Save as explicitly selects workspace and path. Creating a new file uses create-if-absent and needs no replacement prompt. Export copy writes a copy while retaining the scratch.
+
+Decision: Save as follows normal save-generation handling. Preserve scratch recovery and the pending operation until the server confirms the outcome. Continued typing is allowed. Confirmed success associates the document with the authoritative file while preserving view and undo continuity: enter Following file only if the submitted generation is still current; otherwise use submitted bytes as the saved base and retain newer edits in Editing draft. Failed saves retain the scratch; unknown outcomes retain the operation record and must be reconciled before retrying. Persist the identity/recovery transition atomically so a crash cannot lose content between scratch and file identities.
+
+Destination collisions are an exceptional Save as path, not an extra step for new files. For an existing destination not already open in this client, require explicit replacement confirmation and a revision-checked save; intervening external changes conflict rather than being overwritten. If the destination is already open, offer Choose another path, Show existing document, or Cancel. Resolve and close that document through its normal Save/Discard/Cancel flow before replacing it, even if it currently has no edits. Never silently combine independent drafts or undo histories, or create two document buffers for the same file. Recheck local destination ownership before dispatching the save and coordinate in-flight destination identity so opening the same path during Save as cannot introduce a second buffer. If a file appears after selecting a new path, report a collision rather than automatically replacing it.
+
+Decision: new scratches default to the active project but remain stored on the originating client until Save as. An unassigned scratch collection is also available. Project removal preserves associated scratches as unassigned documents. Offline scratches remain usable; they do not automatically synchronize to other clients.
+
+Decision: retain scratches indefinitely with automatic durable checkpointing and no age-based cleanup. Closing a tab preserves its searchable scratch. Delete scratch moves it to recoverable Trash; Restore reverses deletion. Trash has no automatic expiration. Empty trash is an explicit permanent-deletion action. Client restart or crash recovers the last successful checkpoint. Show storage usage and warn before configured limits; never silently evict scratches or Trash to make room. If checkpointing fails, show Not persisted and offer export rather than implying durability.
+
+| Action | Resource consequence |
+| --- | --- |
+| Switch project | Filters visibility; retains panels and drafts |
+| Close agent/terminal view | Removes view; process continues |
+| Reopen session | Reattaches existing process if alive |
+| End session | Terminates identified process explicitly |
+| Restart session | Creates new process/session |
+| Resume agent conversation | Uses agent integration; distinct from process reattachment |
+| Close last edited file view | Save/Discard/Cancel; failed save prevents closure |
+| Close scratch view | Retains recoverable scratch |
+| Quit client | Leaves daemon sessions running and preserves local recovery |
+
+Decision: startup restores the last open set of panels, including project-specific tabs, selected views, document presentation, and composite internal splits. Explicitly closed tabs stay closed, while their remembered group locations remain available for deliberate reopening. Panels hidden by Focus mode remain logically open and reappear when their project is activated. Closing a session view does not end its process, and closing a scratch view does not delete its recoverable contents. Restored session views reattach to existing processes when available; restoration never silently relaunches dead sessions. Show retained exit or unavailable state and offer Restart or Resume when supported. Closed projects with live work remain discoverable. Remembered placement is independent of the open set and remains subject to the explicit layout-switch reset policy.
+
+# Configuration editing and defaults
+
+The MVP opens and edits its own TOML configuration files using its normal Source editor. Provide Open configuration, Open keybindings configuration where separate, View default configuration, Reload configuration, and Restore defaults through command search and Help. A graphical settings or keybinding editor is not required for the MVP.
+
+Ship a useful default configuration with documented settings and named layouts. Client configuration is client-local and remains accessible without a connected daemon. It must not be resolved against the currently focused remote workspace. Label configuration documents clearly, reuse the editor’s draft protection, and validate syntax and semantics with actionable file/line diagnostics. Keep the last usable configuration when a reload fails; built-in defaults provide startup recovery if no usable user configuration is available.
+
+Decision: validate and apply supported configuration settings after an explicit save in the TUI. Invalid configuration produces actionable diagnostics and leaves the last usable running configuration active. External edits require explicit Reload configuration; merely refreshing a configuration document does not apply its settings. Identify settings requiring restart. Restore defaults offers scoped resets for preferences, keybindings and layouts, with a backup of affected configuration before replacement and clear consequences. Preserve connections, credentials, drafts, scratches, Trash, projects and sessions. Layout reset is separate from other preferences. Failed parsing never implicitly resets settings.
+
+Decision: client-local configuration uses the same document buffer, Following
+file/Editing draft state machine, undo, merge and recovery semantics as workspace
+files, through a client-local storage adapter. Give it an explicit local identity
+independent of workspace IDs; reopening the configuration reveals its existing
+document. Save uses an atomic local write with external-change checks rather than
+a daemon request. Confirmed writes validate and apply supported settings; invalid
+saved TOML remains editable with diagnostics while running settings retain their
+last usable values. External changes follow normal document reconciliation, but
+refreshing the document does not apply settings: external changes require Reload.
+
+Before Restore defaults, resolve every affected Editing draft document through
+Save / Discard / Cancel, including editing states with no net difference. Cancel
+stops reset; failed or uncertain saves also stop it until resolved. Do not require
+closing these views. After resolution, back up the affected on-disk configuration
+before replacement, write the scoped defaults atomically, then update open views
+and apply validated supported settings. A failed backup or write aborts reset;
+never report success or discard recovery when the outcome is uncertain. Recheck
+for external changes before replacement so a concurrent external edit is not
+silently overwritten. Reset only the selected preferences, keybindings or layout;
+preserve connections, credentials, drafts, scratches, Trash, projects and sessions.
+
+# About and help
+
+Provide Help and About commands with Scry version, build date when embedded, source revision/build identifier when available, platform/architecture, and relevant protocol information. Show the scryned version for each connected workspace, not one misleading global daemon version. Unavailable metadata is labeled unavailable; disconnected cached information is labeled stale. Build date means build metadata, not the current date.
+
+Include a user-activated link to [Scryne](https://scryne.com/) and a copyable URL when a browser cannot be launched. The main page may initially be empty; essential help must be bundled and usable offline. Help should include getting started, command discovery, current effective shortcuts, focus and layout controls, attach versus TUI escape behavior, temporary versus kept tabs, session lifetime, configuration recovery, and troubleshooting. Help must explain Ctrl+K and double-prefix pass-through prominently.
+
+Basic guidance and actionable empty states are MVP requirements. A guided tutorial and richer web documentation can follow later. Configuration and Help remain usable without daemon connectivity. About information distinguishes client build, per-workspace daemon build, matching protocol version, and local rendering/platform limitations; it does not present negotiated application capabilities.
+
+# Client state and implementation boundaries
+
+The [target protocol draft](scryned-protocol-next.md) captures accepted changes
+not yet implemented by the 013 runtime; its executable reference remains separate.
+
+Decision: require exact matching client/server protocol versions (both major and
+minor). No application capability negotiation, version fallback or backward
+compatibility is required. Update `scry`, the Scryne UI and `scryned` together
+when the protocol changes. Refuse incompatible workspace connections with both
+versions and an actionable update message; retain access to client-local
+configuration, scratches and recovery. Product builds may differ when their
+protocol version matches. Git is read-only initially. Terminal-emulator keyboard
+and graphics negotiation is independent and remains necessary.
+
+Workspace-file saves use daemon services; client-local configuration uses the local adapter and scratches remain client-local until Save as. The client persists layout geometry, groups, destinations, resource placement overrides, open/closed views, composite arrangements, active project, pins, presentation modes, navigation state, and local draft/scratch recovery. The daemon remains authoritative for workspace resources, files, sessions, process state, and shared attention. It does not track which files the client has open.
+
+Disconnected resources retain identity and placement with stale labels. Paths are interpreted within their owning workspace. Two clients can maintain different layouts without changing daemon state.
+
+Use Ratatui as the rendering foundation and a backend event layer for input. Ratatui’s event-handling guidance describes application-managed input; Crossterm exposes right mouse-button events. Thus right-click contextual menus are feasible when the terminal forwards them, but Scryne must implement or integrate menu state, hit testing, focus, and command dispatch. This is not a claim that Ratatui provides a complete IDE context-menu system. [Ratatui event handling](https://ratatui.rs/concepts/event-handling/) · [Crossterm mouse buttons](https://docs.rs/crossterm/latest/crossterm/event/enum.MouseButton.html)
+
+Evaluate Markdown, image, editor, menu, and terminal components from [awesome-ratatui](https://github.com/ratatui/awesome-ratatui). Selection criteria include shared-document integration, mouse/selection behavior, source mapping, Unicode cell widths, clipboard/paste, capability fallback, performance, maintenance, and licensing. Do not make product behavior depend on one widget’s incidental state model. Decision: set [celestia-island/ratatui-markdown](https://github.com/celestia-island/ratatui-markdown) aside because of its Synthetic Source License (SySL); it is not an active dependency candidate. Evaluate alternatives with established permissive licenses. Markdown, Mermaid, and image support remain product goals, independent of this library.
+
+Negotiate enhanced keyboard support and keep fallback paths. The Kitty protocol documents capability negotiation and disambiguation of legacy key encodings. [Keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)
+
+Zed provides contextual bindings and progressive key discovery; VS Code provides familiar command/file picker conventions. These inform the design without prescribing terminal-specific routing. [Zed keybindings](https://zed.dev/docs/key-bindings) · [VS Code interface](https://code.visualstudio.com/docs/editing/getting-started/userinterface)
+
+# Design questions and decisions
+
+## Q1 TOML with named layout nodes
+
+**Description:** TOML with named layout nodes.
+
+**Recommendation:** Versioned schema; validate references, tree structure, weights, and destinations. Evaluate routing rules in listed order, first match wins, using the precedence accepted in R1.
+
+> Decision: TOML with named layout nodes accepted. Ordered first-match routing and its precedence are accepted in R1.
+
+## Q2 Shared geometry across projects
+
+**Description:** Shared geometry across projects.
+
+**Recommendation:** One outer layout per client window, including resizing; preserve project-specific tabs, selections, and tab-internal splits
+
+> Decision: One outer layout per client window, including resizing; preserve project-specific tabs, selections, and tab-internal splits
+
+## Q3 Named layouts and switching
+
+**Description:** Named layouts and switching.
+
+**Recommendation:** Switching applies the chosen layout’s defaults and discards prior custom placements; ordinary restart preserves adjustments within the active layout
+
+> Decision: Switching applies the chosen layout’s defaults and discards prior custom placements; ordinary restart preserves adjustments within the active layout
+
+## Q4 Restore open panels and respect explicit closure
+
+**Description:** Restore open panels and respect explicit closure.
+
+**Recommendation:** Restore the last open set; keep explicitly closed tabs closed and remember their locations for deliberate reopening
+
+> Decision: Restore the last open set; keep explicitly closed tabs closed and remember their locations for deliberate reopening
+
+## Q5 Workspace and collection expansion
+
+**Description:** Workspace and collection expansion.
+
+**Recommendation:** Multiple expanded workspaces; one expanded project in Focus mode; optional collections limited to one level, with no required collection wrapper
+
+> Decision: Multiple expanded workspaces; one expanded project in Focus mode; optional collections limited to one level, with no required collection wrapper
+
+## Q6 Resource counts and completion lifecycle
+
+**Description:** Resource counts and completion lifecycle.
+
+**Recommendation:** Count sessions needing input, sessions with errors, retained finished sessions, unique changed files, and repositories needing commit review; deduplicate aggregates; distinguish unread completions and retain Finished until dismissal or resumed work
+
+> Decision: Count sessions needing input, sessions with errors, retained finished sessions, unique changed files, and repositories needing commit review; deduplicate aggregates; distinguish unread completions and retain Finished until dismissal or resumed work
+
+## Q7 TUI command prefix and standalone detach
+
+**Description:** TUI command prefix and standalone detach.
+
+**Recommendation:** Ctrl+K everywhere in the TUI; double-prefix sends literal Ctrl+K to the terminal; Ctrl+] detaches only standalone attach and never exits the TUI
+
+> Decision: Ctrl+K everywhere in the TUI; double-prefix sends literal Ctrl+K to the terminal; Ctrl+] detaches only standalone attach and never exits the TUI
+
+## Q8 Directional focus and group cycling
+
+**Description:** Directional focus and group cycling.
+
+**Recommendation:** Directional movement includes internal splits; group cycling restores the last-focused view; provide named focus picker and previous-view command
+
+> Decision: Directional movement includes internal splits; group cycling restores the last-focused view; provide named focus picker and previous-view command
+
+## Q9 Temporary tabs across document groups
+
+**Description:** Browsing files should limit tab clutter while preserving project boundaries and deliberate arrangements. Temporary-tab lifetime is independent of Source, Preview, or Diff presentation.
+
+**Recommendation:** Allow one temporary document tab per project per group. Resolve placement first. Keep a tab open automatically when moved, split, edited, or explicitly kept. Saving never makes a kept tab temporary again.
+
+> Decision: Accepted. One temporary tab per project per group; keep tabs open automatically when moved or split, and do not make them temporary again after saving.
+
+## Q10 Editing Markdown in Preview
+
+**Description:** Rendered Preview should support the main ADE workflow of reading plans and leaving decisions or questions at the relevant block. Full WYSIWYG also requires reliable cursor movement, selection, source mapping, and Markdown preservation.
+
+**Recommendation:** Initially support Add comment here, replies to existing comment blockquotes, and checkbox toggles directly in Preview. Use a focused multiline input anchored to the selected block. Edit ordinary Markdown blockquotes directly in the shared document as the user types; use the same editing state, recovery and undo history as Source. Closing the editing surface retains its edits. Validate generation/source mappings before rendered edits, preserve unrelated source bytes, and keep Save explicit. Offer Open source here for arbitrary edits. Add block-level in-place editing next, before attempting full WYSIWYG.
+
+**Tradeoffs:** This delivers the review-and-annotate workflow sooner and preserves source fidelity, but ordinary prose edits initially require Source. Block editing offers more convenience with moderate complexity; full WYSIWYG requires substantially broader selection, editing, and round-trip behavior.
+
+> Decision: Accepted. Start with comments, replies, and checkboxes directly in Preview. Source and Preview share one document and one editing state machine; Preview editing directly changes the source buffer, with no separate comment submission lifecycle. Add block-level editing later.
+
+## Q11 Editable Diff in the initial release
+
+**Description:** Direct diff editing can make small corrections convenient, but requires cursor mapping through deleted lines and collapsed context, hunk recomputation after edits, and handling of concurrent agent changes.
+
+**Recommendation:** Start with read-only diff text and Edit in Source here in the same panel, preserving comparison and navigation context for returning. Keep review actions explicit. This prioritizes predictable review navigation at the cost of a Source round-trip for corrections. Defer direct working-document-side editing.
+
+> Decision: Accepted. Start with read-only diff text and Edit in Source here; defer direct diff editing.
+
+## Q12 Scratch retention, deletion undo, export, and quotas
+
+**Description:** Scratches should be effortless to create and reliable enough for unnamed notes. Closing a view, deleting a scratch, and permanently removing its contents are distinct actions.
+
+**Recommendation:** Retain client-local scratches indefinitely, checkpoint automatically, and use recoverable Trash without automatic expiration. Provide explicit Restore, Empty trash, Save as, and Export copy. Warn on storage limits or checkpoint failures rather than evicting content. This prioritizes recovery and predictable retention, at the cost of deliberate cleanup and no automatic cross-client synchronization.
+
+> Decision: Accepted. Keep scratches indefinitely with recoverable deletion and no automatic Trash expiration. Save as normally creates a new file, using normal save-generation handling. Existing destinations require explicit replacement; an already-open destination must first be resolved and closed without losing its draft.
+
+## Q13 Mixed-project terminal composites under Focus mode
+
+**Description:** A composite may contain sessions from several projects. Filtering its individual leaves would disrupt an intentional arrangement. Session-only projects are valid: a Tunnels project can contain one split terminal tab with SSH and Rabbit tunnels and no folders or agents. It need not be visible across projects; monitoring and global attention remain available while its views are hidden. Attention depends on observed session state or configured monitoring, not on assuming a running process guarantees tunnel connectivity.
+
+**Recommendation:** Assign each composite a home project and apply Focus mode to the whole tab. Allow foreign-project/workspace sessions while preserving their ownership and explicit labels. Make Show across projects optional; route commands to the focused leaf. This preserves geometry and avoids forcing mixed-project tabs into every project’s view, while requiring clear identity cues.
+
+> Decision: Accepted. Use a home project and whole-tab visibility, with Show across projects optional for mixed-project composites. A session-only Tunnels project with SSH and Rabbit tunnels can remain hidden while global attention reports conditions needing action.
+
+## Q14 Workspace add flow and daemon provisioning
+
+**Description:** Adding a workspace connects this client to a daemon-owned environment. Installing or starting a daemon introduces separate host, container, service-lifetime, authentication, and version-management work.
+
+**Recommendation:** Connect existing daemons first, verify identity, offer local discovery, and provide clear setup/start instructions when unavailable. Keep installation and startup as a later explicit workflow. This keeps initial scope focused but requires separate setup on a new machine.
+
+> Decision: Accepted. Start with connecting existing daemons and clear setup instructions. Add daemon installation and startup later.
+
+## Q15 Image/Mermaid support across terminal capabilities
+
+**Description:** Preview should display useful diagrams and images while remaining readable when the renderer or terminal cannot display particular content. Diagram rendering and terminal image display are independent capabilities.
+
+**Recommendation:** Automatically render inline where supported, with source/text fallbacks, explicit error explanations, and external viewing/export. Preserve workspace-aware asset resolution and correct panel clipping. Establish exact coverage during implementation. Inline rendering improves review continuity but adds compatibility and rendering work; external viewing interrupts the workflow but covers unsupported content.
+
+> Decision: Accepted. Automatic inline rendering with clear fallbacks; inherit shared resource limits. Determine exact renderer coverage after library evaluation. Seeing images and diagrams is the visual goal; broad Mermaid coverage is a target rather than an MVP guarantee.
+
+## Q16 Exact minimum sizes and narrow-screen behavior
+
+**Description:** Proportional shrinking can make every panel unusable. Temporary compact presentation must preserve intended destinations, manually adjusted sizing, and the configured layout so expansion restores a useful arrangement.
+
+**Recommendation:** Temporarily collapse low-priority areas or maximize the focused group/internal view, then restore automatically as space returns. Preserve saved geometry and distinguish automatic hiding from manual collapse. Use flexible content regions to fill available space and preferred sizes for utility regions. This preserves usable content at the cost of temporarily hidden panels; exact minima and sizing-schema fields require implementation validation.
+
+> Decision: Accepted. Temporary collapse and maximization with automatic restoration; keep the saved layout untouched. Splits must remain user-resizable and content regions must fill available space.
+
+## Q17 Multi-selection context commands
+
+**Description:** General multi-selection improves repetitive operations but requires clear scope for mixed resource types, projects, and workspaces, plus predictable handling of incompatible targets and partial failures.
+
+**Recommendation:** Begin with single-resource context commands while permitting explicitly scoped aggregate commands such as Close other tabs and repository-scoped Git actions. Defer general multi-selection. This prioritizes reliable targeting at the cost of extra actions for arbitrary bulk cleanup.
+
+> Decision: Accepted. Defer general multi-selection, but allow explicit commands such as Close other tabs and repository-scoped Git actions.
+
+## Q18 Moving a file panel shared by overlapping projects
+
+**Description:** A file can belong to overlapping projects within one workspace. Opening it from another project must preserve its draft and must not unexpectedly switch project focus.
+
+**Recommendation:** Reuse one default panel with explicit project visibility associations, shared placement/presentation, and per-project tab order and closure. Keep a panel open once shared by multiple projects. Offer additional views for independent arrangements while retaining one document and undo history.
+
+> Decision: Accepted. Share the default panel across explicitly associated projects, with shared placement and closing it separately in each project.
+
+Named destinations, agent-centered layouts, shared document/terminal groups, persistent panel movement, default Focus mode, and recoverable scratch files are requirements rather than open questions.
+
+# Follow-up decisions and implementation details
+
+Q1–Q18 and R1–R6 are resolved. No numbered interaction-policy questions remain open. Proposed sizing defaults, collapse order, unconfirmed command-category details, renderer coverage, and implementation validation remain explicitly provisional; they do not reopen the accepted interaction policies.
+
+## R1 Routing rule order
+
+**Description:** Define predictable precedence when several destinations or routing rules could apply to a panel.
+
+**Recommendation:** After finding an existing panel or honoring an explicit destination/remembered placement, apply explicit rules in listed order, first match wins; then use the panel-type default and fallback group. Warn about shadowed rules.
+
+> Decision: Accepted. Ordinary open reuses an existing panel unless explicitly directed otherwise. New or reopened panels use an explicit destination, then remembered placement, then ordered first-match routing rules, then the panel-type default and fallback group. Warn about obvious shadowing. Explicit named-layout switching resets placement to the new layout’s rules and defaults.
+
+## R2 Arrow keys in progressive menus
+
+**Description:** Ctrl+K followed by an arrow is assigned to directional focus, while arrows also navigate menu rows. A popup delay must not change what the same key sequence does.
+
+**Recommendation:** Reserve arrows at the pending root for focus movement regardless of elapsed time. Enter explicitly enters menu-browsing mode, where arrows navigate rows; clicking Browse commands enters that mode immediately. Once a category is explicitly entered, arrows navigate that category. Show the distinction in hints. Alternative: move directional actions under a longer chord and let root arrows always browse.
+
+> Decision: Accepted. Keep Ctrl+K followed by an arrow for directional focus. Enter explicitly starts root-menu browsing; arrows then navigate menu items. Entering a category also allows arrow navigation there. The delayed popup does not change key meaning, and the root hints explain both actions.
+
+## R3 Document state terminology
+
+**Description:** Temporary tab and Preview view now describe different concepts, and the former preview/edit document-state terminology also needed distinct names.
+
+**Recommendation:** Use Temporary tab / Kept tab for tab lifetime, Source / Preview / Diff for presentation, and Following file / Editing draft for document state. Preserve existing transitions, recovery and external-change merge semantics. Repository documentation now uses these terms without renaming protocol identifiers or changing recovery behavior.
+
+> Decision: Accepted. Use Temporary / Kept, Source / Preview / Diff, and Following file / Editing draft. Preserve the existing client-owned recovery and merge behavior: refresh following files safely, notify when an edited file changes externally, and offer an explicit base/local/remote merge without overwriting the draft.
+
+## R4 Configuration reload and reset
+
+**Description:** Define when configuration changes take effect and the scope of restoring defaults.
+
+**Recommendation:** Validate and apply supported settings after an explicit save, retain the last usable state on errors, and also provide Reload configuration for external changes. Explain restart-only settings. Make Restore defaults scoped, with a backup and explicit consequences; preserve connection definitions, credentials, drafts, scratches, Trash, and daemon resources. Reset layout separately from other preferences.
+
+> Decision: Accepted. Apply supported configuration changes after explicit Save, use explicit Reload for external changes, and provide scoped resets with backups. Preserve user data, connections and sessions; reset layouts separately.
+
+## R5 Composite placement when switching layouts
+
+**Description:** Named-layout switching resets outer placement, while composite internal splits should stay intact. Agent and ordinary terminal leaves can require different destinations in the new layout.
+
+**Recommendation:** Assign each composite a persistent routing role such as document, agent, or terminal, initially based on its first view and explicitly changeable. Route the whole composite by that role, preserving its internal splits and home project. Avoid deriving its destination from whichever leaf happens to be focused.
+
+> Decision: Accepted. Use a persistent, explicitly changeable routing role for composite tabs, initially inherited from the first view. Move the whole composite according to that role when switching layouts, preserving its internal splits and home project. Focus never changes the role.
+
+## R6 Automatic refresh during agent edits
+
+**Description:** Keep following files current without repeatedly disrupting reading while agents or other writers change them. Protect local drafts and expose external changes for explicit reconciliation.
+
+**Recommendation:** Use per-file change notifications, a 2-second quiet period, a 15-second minimum interval between automatic refreshes, and a 30-second maximum pending wait before attempting refresh. Make all three timings configurable. Indicate newer content promptly, provide Refresh now, preserve reading position, and keep Editing draft protected. Hidden views may defer fetching until revealed; failed reads retain the displayed content and stale indication.
+
+> Decision: Accepted. Use these configurable refresh timings. Automatically refresh Following file documents, whether Temporary or Kept; notify and offer merge review for Editing draft documents without overwriting their contents.
+
+Exact minimum dimensions, sizing schema fields, renderer coverage, rendering dependencies, and terminal/keybinding compatibility are implementation validation work. Shared resource limits are inherited defaults; prototype validation may motivate explicit adjustments, not silently different TUI policies. They do not reopen the accepted interaction policies.
+
+# Architecture review disposition
+
+The six pre-plan review findings are resolved:
+
+1. Preview comments and Source use one document and editing state machine;
+   rendered edits validate generation and source mappings before mutation.
+2. Scratch Save as preserves newer generations and uncertain outcomes; existing
+   destinations need explicit replacement and open destinations must be resolved.
+3. Exact matching protocol versions replace application capability negotiation;
+   initial Git remains read-only and writes require a coordinated future revision.
+4. One terminal view per client; input and deliberate resize acquire free control,
+   while passive clients pad/scroll without competing or taking occupied control.
+5. Shared resource limits apply; renderer coverage awaits library evaluation with
+   clear fallbacks and images/diagrams as the visual goal.
+6. Local configuration shares editing/recovery semantics through a local adapter;
+   reset resolves affected drafts before backing up and replacing selected settings.
+
+No interaction-policy decision from this review blocks implementation planning.
+The plan must audit current code against the target docs, especially initialization
+schema and resize ownership, rather than assume documentation changes changed the
+runtime. Include renderer/editor prototypes, source mapping and shared-buffer
+integration, layout sizing/schema validation, and a usable merge-review interface.
+These are implementation and evaluation tasks, not promises of completed features.
+
+# Acceptance scenarios
+
+1. From an agent on the right, open a file: it appears in documents, not the focused agent group. Repeat with agents in the middle and shared document/terminal tabs on the right.
+
+2. Move a file or session, close its tab, quit and reopen scry, then reopen the resource: it returns to the moved destination.
+
+3. Open equal file paths from two workspaces: identities, target breadcrumbs, drafts, and placement remain distinct.
+
+4. Switch projects in Focus mode: previous project collapses, appropriate tabs change, pins remain, and background changes do not expand anything.
+
+5. Resize the navigation area: summary tokens reflow without losing selection, attention visibility, or scroll position.
+
+6. Collapse a workspace: its header still indicates unresolved attention and changes; disconnect makes stale/unknown state explicit.
+
+7. Right-click a foreign project or invoke Context actions on its selected row: commands clearly target that project without silently acting on the active project.
+
+8. Open a palette on a pinned foreign-project panel: target stays fixed while background events arrive.
+
+9. Use an agent’s Ctrl+C, Escape, and Tab normally; Ctrl+K opens Scry commands and Ctrl+K Ctrl+K sends one literal Ctrl+K to the child. Canceling a pending chord leaks no input. Ctrl+] never exits or detaches the full TUI, while standalone attach retains Ctrl+] detach.
+
+10. Create a terminal grid with distinct sessions; opening an existing session reveals its one client view. Close one leaf and then the tab: sessions remain discoverable and running. After five idle seconds, a deliberate resize acquires a free lease. A second client displays the resulting size without sending a competing resize; occupied control requires explicit takeover. Refused sizes are not automatically retried when control becomes free.
+
+11. Open Source and Preview together: typing a comment or toggling a checkbox edits the same buffer and enters Editing draft with normal recovery. Closing the comment surface keeps those edits; undo and save are shared. A stale rendered target must be validated or rejected before mutation; an agent change cannot overwrite the draft or redirect a comment to another block.
+
+12. Create a scratch, close it, restart the client, and recover it; Save as to a remote workspace identifies the destination explicitly. New destinations require no replacement prompt. Typing during Save as preserves newer edits after confirmation; unknown outcomes retain scratch recovery and are reconciled before retry. Existing destinations require explicit replacement, already-open destinations must first be resolved, and concurrent creation or revision changes cannot be silently overwritten.
+
+13. Discover an unfamiliar command by mouse, search, and progressive keys: all paths show the same target and perform the same action.
+
+14. Close the final edited document view after a failed save: closure is canceled and recovery remains intact.
+
+15. Restore after an exited session or unavailable destination: do not spawn processes or discard views; explain and offer explicit recovery choices.
+
+16. Open client configuration without a daemon, edit and recover it through the
+shared document model. Invalid saved TOML leaves running settings intact. External
+changes reconcile without applying settings until Reload. Reset an affected draft:
+Cancel or failed Save prevents reset; successful resolution precedes backup and
+scoped replacement. Backup/write failures preserve recoverable data and do not
+report success. Unaffected settings and user data survive.
+
+17. Connect with a mismatched protocol version: show both versions and update
+guidance, refuse workspace operations, and keep local scratches/configuration
+available. Initial Git commands cannot mutate repositories through a hidden
+client-side fallback.
+
+18. Render supported images and diagrams; unsupported, oversized or failed content
+shows clear fallbacks. Cache pressure and rendering failure never delete protected
+drafts, scratches or Trash, and never bypass scoped resource access.
+
+Validate these journeys before expanding the default keymap or committing to optional rich editing components.

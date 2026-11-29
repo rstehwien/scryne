@@ -247,3 +247,15 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
 The developer owns commits, pushes and acceptance. A check on one platform does
 not establish another platform's behavior. Product intent and completed
 implementation must remain distinguishable in documentation.
+
+## TUI prototype workstream
+
+- [ ] Review [014 mockup spec](specs/014-tui-mockup-spec.md) and
+  [plan](specs/014-tui-mockup-plan.md), then implement approved phases in an
+  isolated worktree using simulated services before real integration.
+- [ ] Finish 013 platform acceptance independently, including the remaining Windows
+  observations; prototype work does not satisfy those checks.
+- Ordering exception: 014 prototype work may overlap 013 acceptance. It does not
+  supersede the 013 runtime/testing baseline. Current architecture/protocol docs
+  include later target decisions; exact-version initialization and free-resize
+  ownership still need a coordinated runtime cycle after prototype evaluation.

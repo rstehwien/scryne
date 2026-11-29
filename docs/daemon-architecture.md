@@ -13,6 +13,23 @@ a major UI migration; an independent second-language light client exercises
 the same contract without Rust internals. UI framework selection, container
 provisioning and a replacement agent harness are outside this design.
 
+## Protocol compatibility
+
+This section describes the accepted post-013 target. See the
+[target protocol draft](scryned-protocol-next.md) for the changed handshake and
+resize contract; the [implemented reference](scryned-protocol.md) and 013 runtime
+retain their current behavior until a coordinated implementation cycle.
+
+Each client and daemon implements one protocol version, and both major and minor
+must match exactly. There is no application capability negotiation or backward
+compatibility. Protocol changes ship as coordinated updates to `scry`, the Scryne
+UI and `scryned`. On mismatch, report client/server versions and update guidance;
+keep client-local configuration, scratches and recovery usable. Product build
+versions need not be identical when their protocol versions match. Git is
+read-only initially; writes require a future coordinated protocol revision,
+not a client-side shell fallback. Terminal rendering support and platform
+limitations remain distinct from application protocol compatibility.
+
 ## Workspace model and clients
 
 `scryned` is a persistent, per-user, rootless headless ADE. A developer can use
@@ -101,8 +118,12 @@ flowchart TB
 
 The shared core defines policy independently of GPUI and OS I/O. A different
 client library implements the same documented state machines; each UI does not
-invent its own retries, draft eviction or conflict rules. Local work uses the
-same services as remote work, including revision-checked saves.
+invent its own retries, draft eviction or conflict rules. Local workspace work uses the
+same daemon services as remote workspace work, including revision-checked saves.
+The client's own configuration is an explicit exception: it uses client-local
+identity and atomic local storage through the client platform adapter, while
+sharing document editing and recovery semantics. It remains available without a
+daemon. This exception does not authorize bypassing daemon I/O for workspace files.
 
 Existing agent tools retain their own authentication, configuration and execution
 policy. The daemon launches them in their workspace environment and observes
@@ -140,7 +161,7 @@ section records the decisions those methods rest on.
 | Session membership | A daemon field. New session shows and allows changing the project; a session's cwd may move anywhere without changing its project; only an explicit move changes it. Removing a project refuses, orphans or ends its sessions as the user chooses, with the confirmed list |
 | Launch profiles | Daemon settings, because they name programs that must exist in the daemon environment. The daemon captures a login-shell environment once per start, applies the settings environment and scrub list, expands `~` and variables there, generates the agent conversation ID, types the command after the prompt settles, and decides resume versus restart from the profile and the recorded conversation ID. Presentation fields ride along in the row |
 | Attention | The existing status machine is the row value, with a separate unread flag and the mark read / dismiss / clear / dismiss all actions the Inbox needs. It persists across daemon restart. Hooks and `scry report` deliver the same report as the in-band OSC sequence through a method; focus is reported by clients, not inferred |
-| Git | Read-only now: discovery with bounded depth and directory budget, porcelain v2 status without optional locks, diff against HEAD/index/worktree/range, log and worktrees. Stage, unstage, revert, commit, worktree creation and removal, merge, fetch and push are the `git.write-v1` extension, shaped by deriving a project into worktrees on a new branch and finishing it by merging back and removing the derived project; worktree creation is the first write the ADE needs. Delivery policy (commit, push, PR) stays with the developer |
+| Git | Read-only now: discovery with bounded depth and directory budget, porcelain v2 status without optional locks, diff against HEAD/index/worktree/range, log and worktrees. Stage, unstage, revert, commit, worktree creation and removal, merge, fetch and push are deferred to a future coordinated protocol revision, shaped by deriving a project into worktrees on a new branch and finishing it by merging back and removing the derived project; worktree creation is the first write the ADE needs. Delivery policy (commit, push, PR) stays with the developer |
 | Search | A daemon name index for Quick open and a cancellable text search job |
 | Session restore | Automatic recreation of remembered sessions is gone; a client offers an explicit resume, restart or shell for an exited or lost session |
 
@@ -149,7 +170,7 @@ section records the decisions those methods rest on.
 [WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html) supplies message framing;
 [JSON-RPC 2.0](https://www.jsonrpc.org/specification) supplies envelopes and
 correlation. The [application protocol](scryned-protocol.md) defines authentication,
-initialization, versions, capabilities, operations, events and binary streams
+initialization, exact protocol versions, operations, events and binary streams
 above them. A route never substitutes a different RPC dialect. Terminal output,
 terminal input, checkpoints and file bytes use bounded binary streams multiplexed
 on the same connection, never base64 inside JSON text; one connection carries
@@ -353,8 +374,9 @@ frame on the daemon's clock:
 | Input frame to a free terminal | Atomically acquire control for that connection and write the bytes; first admitted frame wins |
 | Input frame while another connection holds control | Refuse without sending bytes to the PTY; the client presents explicit Take control |
 | Explicit Take control | Atomically replace the holder and increment the control generation; the previous holder's in-flight frames and later resizes are stale |
-| Input by current holder | Write and extend expiry to five seconds after admission |
-| View, attach, scrollback, heartbeat or resize | Do not acquire or extend ownership |
+| Input or deliberate resize by current holder | Apply and extend expiry to five seconds after admission |
+| Deliberate resize of a free terminal | Atomically acquire control and apply dimensions; never replace another holder |
+| View, attach, scrollback or heartbeat | Do not acquire or extend ownership |
 | Holder disconnect, detach, credential revocation or lease expiry | Release ownership; loss detection handles silent disconnects |
 | Former holder types after its lease expired | Simply acquires again if the terminal is still free; a pause costs a generation, never a prompt |
 | No connected interactive clients | All terminals are free immediately when disconnection is known; CLI viewers/controllers follow the same rule as UIs |
@@ -364,7 +386,13 @@ its monotonic clock. At or after the deadline the old generation is expired.
 Take control with no following input gets at most five seconds too. Input
 accepted before takeover may already be delivered; takeover does not undo it.
 Refused frames are certain non-delivery and are shown, not resent. Resizing
-requires current ownership; a viewer fits the existing dimensions locally.
+acquires free control or uses current ownership, renewing the lease; it never
+takes an occupied lease. A viewer anchors the canonical screen at the upper left,
+fills spare space with background and scrolls overflow without independent reflow.
+Passive size notifications and reconnect do not emit resize requests. Each client
+instance shows at most one view per session, even across windows; opening it again
+reveals that view. New splits use distinct sessions. Refused resize requests are
+not queued for later automatic acquisition.
 Acquisition may supply the controller's dimensions atomically through Take
 control.
 
@@ -374,7 +402,7 @@ input and reports when it cannot be delivered. Reconnect never restores control
 by installation ID, silently takes over, or replays uncertain input: bytes sent
 but reported neither delivered nor refused when a connection dropped are shown
 as uncertain, since PTY delivery is not proof of command execution anyway. The next
-input can acquire a free lease.
+input or deliberate resize can acquire a free lease.
 
 ```mermaid
 sequenceDiagram
@@ -414,7 +442,7 @@ every observation as advisory continuity. Agents, formatters, `git checkout`
 and most editors publish a write by renaming a temporary file into place, which
 changes that native identity; the design treats such a replacement exactly like
 an in-place change, so the common case of an agent editing an open file is an
-automatic preview reload or an undoable merge preview, never an identity prompt.
+automatic Following file refresh or an undoable merge preview for Editing draft, never an identity prompt.
 Continuity is used to label watch events and to follow observed renames.
 
 A revision binds location, observed metadata and content version. The digest

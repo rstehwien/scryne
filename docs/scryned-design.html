@@ -203,6 +203,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 </style>
 </head>
 <body>
+<p>This overview includes accepted post-013 target behavior. See <a href="scryned-protocol.md">the implemented protocol</a> for current executable examples and <a href="scryned-protocol-next.md">the target draft</a> for future changes.</p>
 <button class="themebtn sm" id="themeBtn" title="Switch light or dark">◐ Theme</button>
 <div class="layout">
 <nav class="toc" id="toc">
@@ -297,7 +298,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td>Attachment</td><td>One connection's view of one session: a checkpoint, an output stream and an input stream.</td></tr>
 <tr><td>Control</td><td>The right to send input and resize. One connection holds it at a time.</td></tr>
 <tr><td>Generation</td><td>A counter that increases on every control change. Control requests compare it.</td></tr>
-<tr><td>Lease</td><td>The five seconds of control that each accepted input frame gives.</td></tr>
+<tr><td>Lease</td><td>The five seconds of control that each accepted input frame or deliberate resize gives.</td></tr>
 <tr><td>Operation</td><td>One mutation with a client-generated ID. The daemon records its outcome for at least 24 hours.</td></tr>
 <tr><td>Revision</td><td>An opaque token for one observed state of a row or file. Compare it only for equality.</td></tr>
 <tr><td>Digest</td><td>SHA-256 of exact bytes, as 64 lowercase hex characters.</td></tr>
@@ -364,7 +365,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <pre><code>{
   "workspaceId": "w-7f3a9c21",
   "incarnation": "inc-41b2e0",
-  "versions": [{"major": 0, "minor": 2}],
+  "version": {"major": 0, "minor": 2},
   "url": "wss://127.0.0.1:7457/rpc",
   "spkiSha256": "9c1e…(64 hex)…"
 }</code></pre>
@@ -394,19 +395,18 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <h3>Initialize</h3>
 <pre><code>→ {"jsonrpc":"2.0","id":"r1","method":"connection.initialize","params":{
-    "versions":[{"major":0,"minor":2}],
-    "requiredCapabilities":[], "optionalCapabilities":["file.snapshot-v1"],
+    "version":{"major":0,"minor":2},
     "workspaceId":"w-7f3a9c21",
     "client":{"installationId":"inst-laptop","instanceId":"run-0193","name":"scry",
               "version":"0.2","kind":"cli","profile":"light"},
     "auth":{"kind":"token","secret":"«43-character base64url secret»"}}}
-← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":2},"capabilities":[…],
+← {"jsonrpc":"2.0","id":"r1","result":{"version":{"major":0,"minor":2},
     "workspaceId":"w-7f3a9c21","incarnation":"inc-41b2e0","connectionId":"conn-A1",
     "credentialId":"cr-2","daemonVersion":"0.2.0","platform":"linux",
     "state":"running","limits":{…every limit key…}}}</code></pre>
 <ul>
-  <li>At major version 0, only identical minors are compatible. No overlap returns <code>incompatible</code>.</li>
-  <li>A required capability that the daemon lacks refuses initialization. Optional capabilities use the intersection.</li>
+  <li>Both protocol major and minor must match exactly. A mismatch returns <code>incompatible</code>.</li>
+  <li>There is no application capability negotiation or backward compatibility. Update clients and daemons together when the protocol changes; local recovery remains accessible on mismatch.</li>
   <li>A failed authentication reveals nothing about the workspace.</li>
 </ul>
 
@@ -615,7 +615,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <ul>
   <li>Git in 0.2 is read-only: <code>git.discover</code>, <code>git.refresh</code>, <code>git.status</code>, <code>git.diff</code>, <code>git.log</code>, <code>git.worktrees</code>.</li>
   <li>Status uses <code>git --no-optional-locks status --porcelain=v2</code>. It never changes the index. At most 8 Git processes run at once.</li>
-  <li>Writes (stage, commit, worktree add, merge, push) are the future <code>git.write-v1</code> extension. The first write is worktree creation for a derived project.</li>
+  <li>Writes (stage, commit, worktree add, merge, push) are a future coordinated protocol revision. The first write is worktree creation for a derived project.</li>
   <li><code>search.names</code> serves Quick open from a daemon-side name index.</li>
   <li><code>search.text</code> is a cancellable job. It streams newline-delimited JSON hits. It ends <code>partial</code> when it reaches <code>maxResults</code>.</li>
 </ul>
@@ -661,7 +661,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   <li>Bytes neither delivered nor refused when a connection drops are uncertain. The client shows them as uncertain. It never sends them again.</li>
   <li>A refused frame is certain non-delivery. The client shows a notice and does not resend.</li>
   <li><code>terminal.takeControl</code> compares the generation, replaces the holder and grants 5 s. Bytes admitted before the takeover can still reach the PTY.</li>
-  <li>Attach, view, scrollback, resize and heartbeat never take or extend control. Only the holder can resize.</li>
+  <li>Attach, view, scrollback and heartbeat never take or extend control. Deliberate resizing acquires free control or renews the holder’s lease; it never takes an occupied lease. Passive views pad or scroll the canonical screen without competing.</li>
   <li>When no client is connected, every terminal is free.</li>
 </ul>
 <div class="box why"><span class="t">Why a five-second lease</span><p>Two people at two screens must not type into one prompt by accident. The lease makes the first typist the owner. A pause longer than 5 s costs only a generation number, never a prompt. The second typist sees "held" and must choose Take control.</p></div>
@@ -677,9 +677,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td><code>sha256</code>, <code>length</code></td><td>Exact stored bytes: BOM, line endings and final newline included. No decoding.</td></tr>
 <tr><td><code>nativeId</code></td><td>Inode or file index. Advisory. A change means "replaced in place".</td></tr>
 <tr><td><code>kind</code>, <code>encodingHint</code>, <code>lineEndings</code></td><td>From an 8 KiB sniff. Hints for routing, not authority.</td></tr>
-<tr><td><code>consistency</code></td><td><code>checked</code> by default. <code>snapshot</code> only with the <code>file.snapshot-v1</code> capability.</td></tr>
+<tr><td><code>consistency</code></td><td><code>checked</code> only in 0.2. Stronger snapshot reads require a future protocol revision.</td></tr>
 </table></div>
-<div class="box why"><span class="t">Why "replaced" is treated like "changed"</span><p>Agents, formatters, <code>git checkout</code> and most editors write a temporary file and rename it into place. That changes the inode. The design treats it as an ordinary change: a preview reloads, an edited file gets a merge preview. Nobody gets an identity prompt.</p></div>
+<div class="box why"><span class="t">Why "replaced" is treated like "changed"</span><p>Agents, formatters, <code>git checkout</code> and most editors write a temporary file and rename it into place. That changes the inode. The design treats it as an ordinary change: a Following file document reloads, an Editing draft document gets a merge preview. Nobody gets an identity prompt.</p></div>
 
 <h3>Reads and watches</h3>
 <ul>
@@ -708,17 +708,17 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <!-- 13 -->
 <h2 id="editing">13. Client editing</h2>
-<p>The daemon has no edit mode, no merge and no autosave. The shared client core implements these once, so each UI does not invent its own rules.</p>
+<p>The daemon has no document editing state, no merge and no autosave. The shared client core implements these once, so each UI does not invent its own rules.</p>
 <figure><svg id="dg-doc" viewBox="0 0 760 260"></svg>
-<figcaption>Only a confirmed Save of the current draft returns a file to Preview.</figcaption></figure>
+<figcaption>Only a confirmed Save of the current draft returns a file to Following file.</figcaption></figure>
 <div class="tablewrap"><table>
 <tr><th>Event</th><th>Result</th></tr>
-<tr><td>First local change</td><td>Protect base and draft. Enter Edit.</td></tr>
-<tr><td>Undo back to the base, or an agent writes identical bytes</td><td>Stay in Edit. Keep recovery. Zero diff is still an editing session.</td></tr>
-<tr><td>Confirmed Save of current generation</td><td>Return to Preview. Release draft recovery. The file stays open.</td></tr>
-<tr><td>Save confirmed while newer typing exists</td><td>Submitted bytes become the base. Stay in Edit.</td></tr>
-<tr><td>Failed or unknown Save</td><td>Stay in Edit. Keep draft and operation record.</td></tr>
-<tr><td>Remote change while in Edit</td><td>Fetch remote. Offer a three-way merge preview. Apply merge is explicit and undoable.</td></tr>
+<tr><td>First local change</td><td>Protect base and draft. Enter Editing draft.</td></tr>
+<tr><td>Undo back to the base, or an agent writes identical bytes</td><td>Stay in Editing draft. Keep recovery. Zero diff is still an editing session.</td></tr>
+<tr><td>Confirmed Save of current generation</td><td>Return to Following file. Release draft recovery. The file stays open.</td></tr>
+<tr><td>Save confirmed while newer typing exists</td><td>Submitted bytes become the base. Stay in Editing draft.</td></tr>
+<tr><td>Failed or unknown Save</td><td>Stay in Editing draft. Keep draft and operation record.</td></tr>
+<tr><td>Remote change while in Editing draft</td><td>Fetch remote. Offer a three-way merge preview. Apply merge is explicit and undoable.</td></tr>
 <tr><td>Close an edited file</td><td>Save, Discard or Cancel.</td></tr>
 <tr><td>UI shutdown or crash</td><td>Keep everything. Never an implicit Save or Discard.</td></tr>
 <tr><td>Deleted on host</td><td>Keep the bytes open. Offer Close, or Save and restore (create-if-absent).</td></tr>
@@ -734,7 +734,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   <div class="wt">Try it: hash-first reconnect</div>
   <p class="small">A client reconnects. It calls <code>file.stat</code> with the base digest before it downloads anything. Choose the situation.</p>
   <div class="row">
-    <label>document <select id="hwMode"><option value="preview">Preview</option><option value="edit">Edit (draft)</option></select></label>
+    <label>document <select id="hwMode"><option value="preview">Following file</option><option value="edit">Editing draft</option></select></label>
     <label>daemon says <select id="hwHash"><option value="equal">hashMatches: true</option><option value="diff">hashMatches: false</option><option value="draft">hash equals my draft</option><option value="gone">notFound (confirmed absent)</option><option value="denied">permissionDenied</option><option value="unstable">unstable</option></select></label>
     <label>base bytes <select id="hwBytes"><option value="kept">kept locally</option><option value="evicted">evicted from cache</option></select></label>
   </div>
@@ -990,7 +990,6 @@ function limitsObject() { const o = {}; for (const [ks, vs] of LIMITS) ks.forEac
 /* ===== Simulated daemon and two scry clients ===== */
 function createSim(hooks) {
   const T0 = Date.parse("2026-11-24T09:00:00.000Z");
-  const CAPS = ["terminal.screen-v1"];
   const FEATURES = ["cells","scrollback","alternate-screen","cursor","palette","title","links","input-modes","color-queries","focus-events"];
   const HOST = { A: "laptop", B: "desktop" };
   let S, seed;
@@ -1174,7 +1173,7 @@ function createSim(hooks) {
     note(p, "TLS pin spkiSha256 9c1e…f04a verified · Sec-WebSocket-Protocol: scryne.rpc");
     const tok = P.tokens[P.profile];
     const id = send(conn, "connection.initialize", {
-      versions: [{ major: 0, minor: 2 }], requiredCapabilities: [], optionalCapabilities: ["file.snapshot-v1"], workspaceId: S.workspaceId,
+      version: { major: 0, minor: 2 }, workspaceId: S.workspaceId,
       client: { installationId: P.inst, instanceId: "run-" + hex(4), name: "scry", version: "0.2", kind: "cli", profile: "light" },
       auth: { kind: "token", secret: "«" + P.profile + " token, 43 chars, masked in logs»" } });
     const cred = S.credentials.find(c => c.secret === tok);
@@ -1185,7 +1184,7 @@ function createSim(hooks) {
       return null;
     }
     conn.credentialId = cred.credentialId;
-    reply(conn, id, { version: { major: 0, minor: 2 }, capabilities: CAPS, workspaceId: S.workspaceId, incarnation: S.incarnation,
+    reply(conn, id, { version: { major: 0, minor: 2 }, workspaceId: S.workspaceId, incarnation: S.incarnation,
       connectionId: conn.id, credentialId: cred.credentialId, daemonVersion: "0.2.0", platform: "linux",
       state: "running", limits: limitsObject() }, "token " + cred.credentialId);
     S.conns.push(conn);
@@ -1717,7 +1716,7 @@ function createSim(hooks) {
         const op = r.op;
         if (op.state === "succeeded") {
           say(p, `saved ${path} → ${op.value.version.revision} (effect ${op.value.effect}, ${op.operationId})`, "ok");
-          say(p, "The document returns to preview. The recovery copy is released.", "d");
+          say(p, "The document returns to Following file. The recovery copy is released.", "d");
           P.last.rev[path] = op.value.version.revision; P.last.sha[path] = op.value.version.sha256;
           id = send(conn, "operation.ack", { operationId: op.operationId }); reply(conn, id, { acknowledged: true }, "recovery blobs released");
         } else if (op.error.data.kind === "conflict") {
@@ -1934,13 +1933,15 @@ function createSim(hooks) {
     const m = /^:resize\s+(\d+)x(\d+)$/.exec(line);
     if (m) {
       const size = { cols: +m[1], rows: +m[2] };
-      const r = mutate(conn, "terminal.resize", { attachmentId: att.attId, expectedGeneration: u64(s.control.generation), size }, () => {
-        if (s.control.holder !== conn.id) return { reject: errObj(-32005, "conflict", "resync", "Only the control holder resizes", { generation: u64(s.control.generation), holder: s.control.holder }) };
+      const r = mutate(conn, "terminal.resize", { attachmentId: att.attId, expectedGeneration: s.control.holder ? u64(s.control.generation) : null, size }, () => {
+        if (s.control.holder && s.control.holder !== conn.id) return { reject: errObj(-32005, "conflict", "resync", "Another connection holds control", { generation: u64(s.control.generation), holder: s.control.holder }) };
+        if (!s.control.holder) { s.control.generation++; s.control.holder = conn.id; }
+        s.control.leaseUntil = S.clock + 5000;
         s.size = size; touchSession(s);
-        return { value: { size } };
+        return { value: { size, control: ctl(s) } };
       }, { deadlineMs: 1000 });
-      if (r.op && !r.lost) say(p, `resized to ${size.cols}x${size.rows}. Resize does not extend the lease.`, "ok");
-      else if (r.error) say(p, "scry: conflict: only the control holder resizes. A watching client fits the current size locally.", "er");
+      if (r.op && !r.lost) say(p, `resized to ${size.cols}x${size.rows}. Resize renews the five-second lease.`, "ok");
+      else if (r.error) say(p, "scry: conflict: another client holds control. Take control explicitly; a watching client pads or scrolls the current size locally.", "er");
       return;
     }
     if (line.startsWith(":")) { say(p, ":take  :release  :resize COLSxROWS  :detach", "d"); return; }
@@ -2276,8 +2277,8 @@ flow("dg-save", {
 });
 flow("dg-doc", {
   nodes: [
-    { id: "pv", x: 120, y: 60, w: 150, label: "Preview\nsaved bytes", cls: "ok" },
-    { id: "ed", x: 460, y: 60, w: 150, label: "Edit\ndraft + base protected", cls: "acc" },
+    { id: "pv", x: 120, y: 60, w: 150, label: "Following file\nsaved bytes", cls: "ok" },
+    { id: "ed", x: 460, y: 60, w: 150, label: "Editing draft\ndraft + base protected", cls: "acc" },
     { id: "sv", x: 460, y: 200, w: 150, label: "Saving\noperation pending" },
     { id: "dl", x: 120, y: 200, w: 150, label: "Deleted on host\nbytes kept open", cls: "warn" },
     { id: "cl", x: 670, y: 130, w: 110, label: "Closed", cls: "ghost" }
@@ -2336,12 +2337,12 @@ flow("dg-doc", {
         : "Mark the file Deleted on host. The bytes are missing, so restore is unavailable. Explain why. Offer Close.";
     } else if (h === "equal") {
       if (b === "evicted") { cls = "warn"; t = "The hash matches, but the bytes are gone. Download them. A digest cannot rebuild content."; }
-      else t = m === "edit" ? "Reuse the retained base. No download, no diff. Keep the draft in Edit. Save stays conditional on the new revision binding."
+      else t = m === "edit" ? "Reuse the retained base. No download, no diff. Keep the draft in Editing draft. Save stays conditional on the new revision binding."
         : "Reuse the retained bytes. No download, no diff. Update the observed revision.";
     } else if (h === "diff" || (h === "draft" && m === "preview")) {
       t = m === "edit" ? "Read the remote bytes conditionally. Offer a base / local / remote merge preview. Draft and mode do not change. Apply merge is explicit and undoable."
-        : "Read the new bytes conditionally and reload the preview automatically.";
-    } else { cls = "warn"; t = "Stay in Edit and keep recovery. An equal hash does not complete a save and does not release recovery. Only an explicit, confirmed Save does."; }
+        : "Read the new bytes conditionally and refresh the Following file document automatically.";
+    } else { cls = "warn"; t = "Stay in Editing draft and keep recovery. An equal hash does not complete a save and does not release recovery. Only an explicit, confirmed Save does."; }
     const v = $("hwOut"); v.className = "verdict " + cls; v.textContent = t;
   }
   ["hwMode", "hwHash", "hwBytes"].forEach(id => $(id).addEventListener("change", verdict));
@@ -2509,7 +2510,7 @@ flow("dg-doc", {
         { who: "B", cmd: ":detach", why: "B detaches. Control becomes free." }
       ] },
     { title: "Lease expiry", rows: "A16", login: true,
-      desc: "Control lasts five seconds after the last accepted keystroke. A pause costs only a generation number, never a prompt.",
+      desc: "Control lasts five seconds after the last accepted input or deliberate resize. A pause costs only a generation number, never a prompt.",
       steps: [
         { who: "A", cmd: "scry attach s-2", why: "A attaches to the shell." },
         { who: "A", cmd: "pwd", why: "A types and acquires control." },

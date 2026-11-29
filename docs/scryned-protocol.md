@@ -1,5 +1,9 @@
 # scryned application protocol
 
+> Implemented 013 protocol reference and executable examples. The accepted
+> post-013 target changes are in [scryned-protocol-next.md](scryned-protocol-next.md);
+> they do not redefine the runtime currently undergoing platform acceptance.
+
 ## Status and normative scope
 
 This is the target contract for [spec 012](../specs/012-scryned-design-spec.md)
@@ -1403,7 +1407,7 @@ an undoable merge, then explicitly saves against a freshly checked revision.
 No merge or upload is triggered just by reconnecting.
 
 An agent rewriting the open file by rename-into-place produces a watch event
-with kind `replaced` and a new `nativeId`. A preview reloads; an edited file
+with kind `replaced` and a new `nativeId`. A Following file document reloads; an Editing draft document
 gets the merge preview. Neither asks the user to reconcile identity.
 
 ### Save, conflict, unknown result and deletion
@@ -1427,8 +1431,8 @@ For a separately reconciled explicit save opSave2, successful completion is:
 {"jsonrpc":"2.0","method":"event.operation","params":{"operation":{"operationId":"opSave2","method":"file.save","state":"succeeded","disposition":"committed","acceptedAt":"2026-11-22T10:03:00.000Z","retainUntil":"2026-11-23T10:03:00.010Z","value":{"version":{"file":{"workspaceId":"w1","rootId":"root1","segments":[{"encoding":"utf8","value":"notes.md"}]},"revision":"rev5","length":"3","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","modifiedAt":null,"mediaType":"text/markdown","kind":"text","encodingHint":"utf8","lineEndings":null,"nativeId":"fd00:21:9f3a44","consistency":"checked"},"effect":"written"}}}}
 ```
 
-Only the submitted generation is saved. If typing advanced, keep edit mode and
-use submitted bytes as base. Otherwise enter preview, commit recovery transition,
+Only the submitted generation is saved. If typing advanced, keep Editing draft and
+use submitted bytes as base. Otherwise enter Following file, commit recovery transition,
 then acknowledge operation recovery. A Save-and-close waits for this same proof.
 After undo or matching external content, an explicit no-op save follows identical
 checks and returns effect unchanged only after exact byte comparison.
@@ -1447,7 +1451,7 @@ records unknown/partial with evidence rather than succeeded. Inspect retained
 preimage/submitted recovery when available; no claim recovers an unobserved
 external version lost in the final replacement race.
 
-Deletion marks a preview or edited file deleted without clearing content. Complete
+Deletion marks a Following file or Editing draft document deleted without clearing content. Complete
 bytes become protected deletion recovery. Explicit Save and restore sends:
 
 ```json
@@ -1457,7 +1461,7 @@ bytes become protected deletion recovery. Explicit Save and restore sends:
 Atomic no-replace fails conflict if an agent recreates notes.md first, even with
 identical bytes. Keep restoration content. Success returns created with a fresh
 revision and `nativeId`; only confirmed current-generation restoration returns to
-preview. Unavailable bytes disable restore; Close explicitly releases deletion
+Following file. Unavailable bytes disable restore; Close explicitly releases deletion
 recovery, whereas UI shutdown preserves it.
 
 A replace of `.bashrc`, a link to a file outside every registered root, changes

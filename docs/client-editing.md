@@ -13,7 +13,41 @@ implements all of it once, so each UI does not invent its own retries, draft
 eviction or conflict rules. The [desktop design](design.md) states the product
 requirements these mechanisms satisfy.
 
+## Client-local configuration documents
+
+The TUI's own configuration is a client-local document with an explicit local
+identity, not a fabricated workspace file. It uses the shared document editing,
+undo, recovery, external-change and save-generation rules through a local storage
+adapter. Atomic local saves with external-change checks replace daemon file
+operations for this resource type. Workspace files continue to use daemon services.
+Opening configuration works without a connected daemon and reuses its document.
+
+Successful explicit saves validate/apply supported settings; invalid saved TOML
+keeps the last usable running settings and shows diagnostics. External document
+refresh does not apply settings; explicit Reload is required. Before a scoped
+Restore defaults, resolve affected Editing draft documents with Save/Discard/Cancel.
+Cancel, failed or uncertain saves stop reset. Back up current disk content before
+atomic replacement, check for concurrent external changes, and update open views
+only to confirmed results. Backup or write failure aborts reset without discarding
+recovery. Preserve unrelated settings, credentials, connections, drafts and sessions.
+See [configuration editing and defaults](tui-design.md#configuration-editing-and-defaults).
+
 ## Document state machine
+
+Tab lifetime is **Temporary / Kept**; presentation is **Source / Preview / Diff**;
+document state is **Following file / Editing draft**. These are independent.
+Following file replaces the former document-state term “preview”; Editing draft
+replaces “edit mode.” Rendered Preview, merge previews and the protocol `preview`
+client profile retain their meanings. Saving does not make a Kept tab Temporary
+or switch its presentation. See the [TUI design](tui-design.md).
+
+Source and editable Preview use the same document buffer, editing state, undo
+and recovery. Preview comments, replies and checkbox changes are plain-text
+source edits, not a separate submission lifecycle. The first change from either
+interface protects the base and draft. Opening an editing surface alone does
+not change document state. Rendered edits must validate their document generation
+and source mapping before mutation; an ambiguous stale target requires a refresh
+and retry rather than an edit at an obsolete offset.
 
 Each document stores mode, local generation, base bytes/hash/revision, draft,
 remote candidate and pending operations. Views share that document within an
@@ -22,14 +56,14 @@ Save/export. There is no daemon `editMode`, merge or autosave command.
 
 | Trigger | Local transition |
 | --- | --- |
-| Open | Preview; validated saved bytes or visibly unvalidated offline bytes |
-| First change | Protect base and draft, enter edit mode, increment generation |
+| Open | Following file; validated saved bytes or visibly unvalidated offline bytes |
+| First change | Protect base and draft, enter Editing draft, increment generation |
 | Undo to base / remote matches draft | Stay edited and retain recovery, even with zero diff |
 | Remote hash equals base at the same location | Reuse retained bytes without download/diff; update observed revision; preserve draft and pending outcomes |
-| Hash differs in preview | Conditional fetch and refresh only if location/revision/local generation/mode still match |
+| Hash differs in Following file | Conditional fetch and refresh only if location/revision/local generation/mode still match |
 | Hash differs while edited | Fetch remote conditionally; offer base/local/remote merge preview without changing draft |
 | Explicit Apply merge | Validate preview generation and remote revision; apply undoably and adopt remote as base; overlaps need resolution; later Save still explicit |
-| Confirmed Save for current generation | Move saved bytes to preview, commit recovery transition, release ordinary draft/base/pending copies; file remains open |
+| Confirmed Save for current generation | Return the document to Following file, commit recovery transition, release ordinary draft/base/pending copies; file remains open |
 | Save for older generation | Submitted generation becomes base, newer edits remain edited and protected |
 | Failed/unknown Save | Stay edited, keep draft and operation record; do not close |
 | Manual close edited file | Save / Discard / Cancel; Save closes only on confirmed current-generation success; Discard releases recovery explicitly; Cancel stays open |
@@ -38,15 +72,16 @@ Save/export. There is no daemon `editMode`, merge or autosave command.
 | Confirmed deletion | Keep open bytes, protect complete available restoration content, label deleted; offer Close or Save and restore |
 | Save and restore | Explicit create-if-absent at original location; concurrent recreation conflicts; missing complete bytes disables restore |
 
-## Editor mode and local recovery
+<a id="editor-mode-and-local-recovery"></a>
 
-A retrieved file starts in preview mode. Its first local change enters edit
-mode and protects its merge base before disposable-cache references are released.
-A confirmed Save of the current draft returns it to preview mode without closing
-it. Undoing every change back to the saved base leaves the file in edit mode
+## Editing draft and local recovery
+
+A retrieved file starts in Following file. Its first local change enters Editing draft and protects its merge base before disposable-cache references are released.
+A confirmed Save of the current draft returns it to Following file without closing
+it. Undoing every change back to the saved base leaves the file in Editing draft
 until explicit Save. The same applies when an agent or another UI writes
-identical content: a matching hash does not return the file to preview, discard
-its recovery record or resolve a pending save. Edit mode records a local editing
+identical content: a matching hash does not return the file to Following file, discard
+its recovery record or resolve a pending save. Editing draft records a local editing
 session awaiting explicit Save or close/discard, not necessarily a nonempty diff.
 An unresolved deletion retains its separate recovery record and restore actions.
 Several views in one client share the document, mode, buffer and recovery ownership.
@@ -59,23 +94,23 @@ the checked revision before completing a no-op save. A hash match alone cannot
 complete that no-op. An unknown earlier save outcome still needs reconciliation;
 a new equality observation does not resolve it.
 
-Failed, conflicting or uncertain saves keep an edited draft protected in edit mode.
+Failed, conflicting or uncertain saves keep an edited draft protected in Editing draft.
 A save response for an older draft generation never clears newer edits. Returning
-to preview releases ordinary draft/base recovery data only after the confirmed
+to Following file releases ordinary draft/base recovery data only after the confirmed
 saved bytes are available to preview caching and the recovery-state transition
 is committed. Existing in-memory undo can remain available; undo that changes
 saved content creates a new draft and protects its base again.
 
 | User action | State and recovery result |
 | --- | --- |
-| Save without closing | Explicit conditional workspace write; confirmed save of the current draft returns to preview and releases ordinary draft/base recovery data |
-| Close edit-mode file | Offer Save, Discard and Cancel to resolve the editing session; warn about discarding unsaved changes when present |
+| Save without closing | Explicit conditional workspace write; confirmed save of the current draft returns to Following file and releases ordinary draft/base recovery data |
+| Close Editing draft file | Offer Save, Discard and Cancel to resolve the editing session; warn about discarding unsaved changes when present |
 | Save and close | Close only after confirmed save of the current draft; conflict, failure, uncertainty or newer typing keeps it open and recoverable |
 | Discard and close | Explicitly release that draft when no other view uses it; return only validated saved bytes to preview caching, never discarded bytes |
 | Cancel close | Keep file, buffer and recovery data open |
-| Close preview | No unsaved-change warning; last view starts the idle TTL, or explicitly releases an unresolved deletion-restoration copy |
+| Close Following file | No unsaved-change warning; last view starts the idle TTL, or explicitly releases an unresolved deletion-restoration copy |
 | Close one of several views | Remove that view only; do not discard shared edits or recovery needed by another view |
-| UI shutdown or crash | Preserve edit-mode snapshots and bases, even with no net differences, plus pending saves and deletion-recovery records; saved previews follow disposable-cache restoration rules |
+| UI shutdown or crash | Preserve Editing draft snapshots and bases, even with no net differences, plus pending saves and deletion-recovery records; saved previews follow disposable-cache restoration rules |
 
 A shared-view close that leaves the document open does not act as Discard for
 the remaining views. An explicit file-level close addresses all its views and
@@ -87,7 +122,7 @@ commit deadline is a visible recovery failure, including when storage is slow.
 It also checkpoints mode/identity transitions and attempts a final flush during
 orderly shutdown. Each record contains workspace, location, encoding, base
 bytes/hash/revision, current draft and generation, edited mode, and pending
-save/merge or deletion-recovery metadata. Edit-mode snapshots remain protected
+save/merge or deletion-recovery metadata. Editing draft snapshots remain protected
 even after undo removes every difference or an external writer matches the
 draft. Only confirmed Save or explicit close/discard releases that editing
 session's recovery data. Saved previews have no ordinary draft recovery record.
@@ -147,10 +182,10 @@ content or computing a diff. Offline edits are never uploaded automatically.
 | --- | --- |
 | Equal base/current hash at the location | Reuse retained base bytes without download or diff; update the observed revision binding, preserve local edits, still condition Save on that revision |
 | Equal hash but bytes were evicted | Fetch bytes if display/edit needs them; a digest cannot reconstruct content |
-| Changed hash, preview | Conditionally fetch current bytes and automatically reload in preview mode |
-| Changed hash, edit-mode file | Fetch remote bytes conditionally; compare base/local/remote and offer merge preview, leaving draft and mode unchanged |
+| Changed hash, Following file | Conditionally fetch current bytes and automatically reload in Following file |
+| Changed hash, Editing draft file | Fetch remote bytes conditionally; compare base/local/remote and offer merge preview, leaving draft and mode unchanged |
 | Replaced in place (agent, formatter, `git checkout` wrote a new native file at the path) | Same as a changed hash; the `replaced` watch kind and new native ID are informational, never an identity prompt |
-| Current hash matches local draft after an agent or another UI writes | Keep edit mode and protected draft/base; matching hashes alone do not establish a completed save or authorize recovery release |
+| Current hash matches local draft after an agent or another UI writes | Keep Editing draft and protected draft/base; matching hashes alone do not establish a completed save or authorize recovery release |
 | Delete | Preserve available preview bytes or dirty draft/base; show Deleted on host with Close and Save and restore; restoration uses create-if-absent |
 | Rename reported with a target | Update location and relative-resource base, retain draft; if the watcher could not pair the rename, the file is deleted at its location and the user chooses a target |
 | Access failure / unstable read | Preserve local content and show unvalidated/unavailable state; do not reinterpret failure as empty content |
@@ -204,9 +239,9 @@ not evidence that the file was deleted.
 
 | File state when deletion is confirmed | Available actions |
 | --- | --- |
-| Preview with complete retained bytes | Close, or Save and restore using those exact bytes |
-| Edit-mode file, including after undo or matching external changes | Close, or Save and restore using the current draft; preserve the merge base and undo state |
-| Preview with missing or partial bytes | Close; show why Save and restore is unavailable until a complete copy is supplied, rather than restoring an empty or truncated file |
+| Following file with complete retained bytes | Close, or Save and restore using those exact bytes |
+| Editing draft file, including after undo or matching external changes | Close, or Save and restore using the current draft; preserve the merge base and undo state |
+| Following file with missing or partial bytes | Close; show why Save and restore is unavailable until a complete copy is supplied, rather than restoring an empty or truncated file |
 
 Save and restore is an explicit create-if-absent operation at the original
 workspace location. It never overwrites a file that appeared there meanwhile;
@@ -216,20 +251,19 @@ check followed by unconditional replacement; unsupported storage reports failure
 A missing parent directory, lost permission or unavailable host is a visible
 failure, not permission to choose another target silently. Failed or uncertain
 restoration keeps the file open and recoverable. Confirmed restoration binds the
-new revision and returns to preview mode if no newer local edits remain; newer
-edits stay in edit mode. The client reconciles uncertain operations before any
+new revision and returns to Following file if no newer local edits remain; newer
+edits stay in Editing draft. The client reconciles uncertain operations before any
 retry, using the same rules as other saves.
 
-Close on a deleted preview explicitly abandons its restoration copy when its
-last view closes. Close on an edit-mode file retains the Save/Discard/Cancel prompt:
+Close on a deleted Following file document explicitly abandons its restoration copy when its
+last view closes. Close on an Editing draft file retains the Save/Discard/Cancel prompt:
 Save performs Save and restore; Discard closes without recreating the file;
 Cancel keeps it open. Closing one shared view never discards content still used
 by another. UI shutdown/crash is not the explicit Close or Discard action.
 
 While the deletion choice is unresolved, available restoration bytes are held in
 the protected recovery store, charged to its finite budget, rather than left to
-preview-cache eviction. This is a deletion-recovery record, not a permanent edit
-mode for a saved file. Preserve it across UI shutdown/crash until explicit close,
+disposable-cache eviction. This is a deletion-recovery record, not a permanent Editing draft for a saved file. Preserve it across UI shutdown/crash until explicit close,
 discard or confirmed restoration releases it. Admission/write failures are
 visible and retain available bytes in memory with an export option; already
 missing bytes cannot be recovered by pinning a cache entry.
@@ -252,7 +286,7 @@ to finite values; it cannot make untrusted rendering or storage unbounded.
 | Resource fetches | 8 concurrent per client; 4 MiB maximum in-flight chunk each | Queue with cancellation and reserve within active-byte budget |
 | History | 200 locations per view | Drop oldest navigation entry, not an edited document |
 | Crash accounting heartbeat | At most 2 seconds between durable active-reference updates while running | Expire conservatively on uncertain accounting |
-| Protected recovery | Separate 1 GiB; no TTL, no silent eviction | Admission failure visible; see editor mode |
+| Protected recovery | Separate 1 GiB; no TTL, no silent eviction | Admission failure visible; see Editing draft and local recovery |
 
 Idle TTL suspends while any view actively references that resource. Navigating
 away, closing the last view and orderly UI shutdown write an idle timestamp.
@@ -289,10 +323,15 @@ A preview of a previously edited and saved file follows these same cache rules.
 Only an unresolved deletion-restoration copy has separate recovery protection;
 it too is unvalidated offline and rechecked on reconnect.
 
-Connected previews subscribe to invalidation and refresh automatically.
+Connected Following file documents subscribe to invalidation and refresh automatically.
+The TUI batches display refreshes using the configurable timing policy in
+[TUI design](tui-design.md#r6-automatic-refresh-during-agent-edits): 2 seconds
+of file quiet, at least 15 seconds between automatic refreshes, and a 30-second
+maximum pending wait before attempting refresh. This does not change recovery
+checkpoint timing, revision checks, or protection against refresh/edit races.
 Every fetch captures location, revision and the local document generation.
 Before publishing, the core verifies these still match and that the file has
-not entered edit mode, even if subsequent undo left its bytes unchanged. Editing
+not entered Editing draft, even if subsequent undo left its bytes unchanged. Editing
 during a fetch protects the existing base and draft; the result becomes a remote
 comparison candidate, not a replacement buffer. Late navigation/render results
 cannot paint into another document. Dropped watch events, reconnect and wake all
@@ -345,8 +384,11 @@ rewriting. A workspace host's `localhost` is never interpreted as the client's.
 Browser tab placement, design-mode inspection and port discovery are client or
 future service extensions; they grant no preview-to-command bridge implicitly.
 
-Mermaid fenced blocks render on the client. The supported baseline is flowchart,
-sequence, class, state, entity-relationship, Gantt and pie syntax. Clients publish
+Mermaid fenced blocks render on the client. Target coverage includes flowchart,
+sequence, class, state, entity-relationship, Gantt and pie syntax. Exact coverage
+is implementation-dependent after renderer evaluation; the full list is not an
+MVP guarantee. The TUI inherits the resource limits below even when its supported
+syntax families are a subset. Clients publish
 their bundled renderer version and supported families. Unknown syntax/families
 show source and an error; source remains editable. Document changes invalidate
 and rerender the affected diagrams with the same generation checks as previews.

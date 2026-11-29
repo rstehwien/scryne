@@ -107,7 +107,7 @@ short pastes as well as large/multiline input.
 Use one open panel per file by default. Editing and diffing
 are modes of that panel, not reasons to open duplicate tabs.
 
-- Code documents open in preview with edit and diff presentations available.
+- Code documents open in Following file state with Source and Diff presentations available; local editing enters Editing draft.
 - Markdown documents have Source, Preview, and Diff modes.
 - Diff presentation can be inline or side by side, with an explicit comparison
   target such as unstaged, staged, or branch changes.
@@ -267,9 +267,9 @@ until explicitly stopped; services are opt-in and sign-out survival requires a
 platform-tested deployment. Reboot/container shutdown loses live processes.
 Reattachment, process restart and agent-conversation resume are distinct.
 
-Several clients can connect simultaneously. Deliberate input acquires free
-terminal control; occupied takeover is explicit. Passive attach/resize/reconnect
-never steals it, input-idle ownership expires after five seconds, and uncertain
+Several clients can connect simultaneously. Deliberate input or resizing acquires free
+terminal control; occupied takeover is explicit. Passive attach/reconnect
+never steals it, ownership expires five seconds after the last accepted input or deliberate resize, and uncertain
 input is never replayed. Exited status/attention persists independently of bounded
 final output retention.
 
@@ -278,16 +278,16 @@ and undo are local; drafts stay on their originating device. Hash-first reconnec
 uses exact-byte SHA-256, then identity/revision checks. External edits offer an
 explicit undoable three-way merge; reads/saves expose limits against direct writers.
 
-Files open in preview; local changes enter edit mode. Confirmed explicit Save
-returns the current draft to preview, with newer edits retained. Undo and matching
-external bytes retain edit mode/recovery until Save or explicit close/discard.
+Files open in Following file; local changes enter Editing draft. Confirmed explicit Save
+returns the current draft to Following file, with newer edits retained. Undo and matching
+external bytes retain Editing draft/recovery until Save or explicit close/discard.
 Manual edit closure offers Save/Discard/Cancel and cannot close on failed/uncertain
 Save. UI shutdown/crash preserves recovery instead of saving or discarding files.
 Checkpoint drafts/bases at least every two seconds under continuous typing;
 show recovery failures and never silently evict drafts. Browser clients disclose
 unavailable durability and offer export.
 
-Deletion keeps preview or edited bytes available for Close or Save and restore.
+Deletion keeps saved bytes or draft content available for Close or Save and restore.
 Restoration is create-if-absent; competing replacement cannot be overwritten.
 Unresolved deletion recovery survives shutdown, and incomplete bytes disable restore.
 
@@ -301,3 +301,16 @@ Markdown links/assets resolve relative to workspace source location. Render HTML
 and Mermaid within the protocol's isolated, bounded client rendering contract;
 invalid/oversized diagrams keep editable source and visible fallback. Active
 content has no daemon credentials or command authority.
+
+Deliberate terminal resizing, like input, acquires free control and renews its
+five-second lease without taking an occupied lease. One session has one view per
+client instance. Passive clients display server dimensions with upper-left
+alignment, background padding and scrolling, and never resize in response.
+
+The TUI inherits shared client resource limits and content-isolation policy.
+Renderer coverage is selected after library evaluation, with explicit fallbacks
+for unsupported or oversized content. Markdown Preview should make images and
+Mermaid diagrams visually understandable; source-only fallback is not the visual
+goal. Broad Mermaid syntax coverage is a target rather than an MVP guarantee.
+Hybrid source-on-active-line editing is an evaluation direction, not an expansion
+of the initial comments, replies and checkbox editing commitment.

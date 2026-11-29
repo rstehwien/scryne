@@ -9,14 +9,16 @@ name does not define the product's workspace identity.
 | Workspace | The persistent environment managed by one per-user `scryned` on a host or in a container, containing multiple projects. Its identity survives daemon restart independently of process survival. |
 | Project | A named grouping of folders, repositories, files, terminal sessions and agent sessions within one workspace. Projects may overlap in their folders. |
 | UI window/layout | A client's presentation of one or more workspaces; not a workspace and not an owner of daemon processes. |
-| Area | A named collapsible UI region: Left, Right, Bottom or Main. |
-| Group | A container of panels with a tab bar and one selected panel; a GPUI Kit tab group. |
+| Area | A named collapsible UI region; its stable identity is independent of its physical position. |
+| Group | A container of panels with a tab bar and one selected panel; implemented by GPUI Kit in the desktop client or a named layout group in the TUI. |
 | Panel | A movable content view, such as a document, terminal, repository review list or Inbox. The native Browser Preview has its own placement constraints. |
 | Tab | The selector for a panel within its group. |
-| Preview tab | A replaceable tab until pinned or interacted with; independent of document preview/edit mode. |
+| Temporary tab | A replaceable document tab; one per project per group in the TUI. Editing, Keep open, moving or splitting makes it Kept. |
+| Kept tab | A tab retained until explicitly closed; saving never makes it Temporary again. |
+| Following file | Client document state that follows validated saved bytes and can refresh external changes automatically; independent of presentation and tab lifetime. |
 | Component | Implementation registered to render a panel or other UI control. |
 | View mode | Source, Preview or Diff presentation of a resource; switching presentation does not discard edits. |
-| Edit mode | Client document state entered by local changes and retained through undo/equal content until confirmed explicit Save or explicit close/discard. |
+| Editing draft | Client document state entered by local changes and retained through undo/equal content until confirmed explicit Save or explicit close/discard. |
 | Document | Client-owned shared buffer, base, undo and recovery state, independent of its views. Authoritative saved bytes live in the daemon environment. |
 | Terminal session | Daemon-owned process interaction, canonical screen and lifecycle, independent of client visibility. |
 | Agent session | An existing agent tool running in its own environment, usually in a terminal, with optional tool conversation identity. |
@@ -43,3 +45,8 @@ Client window/layout
 Several clients may show the same workspace; one client may show several.
 Daemons do not communicate. See the [architecture](daemon-architecture.md) for
 ownership and the [desktop design](design.md) for layout behavior.
+
+The [TUI design](tui-design.md) defines named layouts, composite routing roles,
+Focus mode and the client-specific refresh cadence. Following file/Editing draft
+replace the old preview/edit document-state terminology; protocol profile names
+and rendered Preview remain unchanged.

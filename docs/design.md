@@ -163,12 +163,16 @@ panels. The Projects toggle follows the panel's location. Crowded tabs need
 overflow, a searchable panel picker, recent switching, next-attention navigation
 and labels for equal basenames. File-driven defaults remain configurable.
 
-One replaceable preview tab per group reduces clutter. Double-click, Keep open,
-editing or deliberate terminal input makes it ordinary. This tab policy is
-separate from preview/edit document state. A local edit protects the draft before
-another navigation can replace the tab. Confirmed Save may return a document to
-preview while leaving its tab open. Shared views retain one document and undo.
-Closing one view cannot discard content still used by another.
+A Temporary document tab is replaceable; a Kept tab stays open until explicitly
+closed. Double-click, Keep open, editing, moving, splitting or creating an
+additional view keeps the tab open. The TUI allows one Temporary document tab
+per project per group; agents, terminals and scratches are never replacement
+targets. Saving does not make a Kept tab Temporary. Tab lifetime is independent
+of Following file/Editing draft state and Source/Preview/Diff presentation.
+Shared views retain one document and undo history; closing one view cannot
+discard content still used by another. See [TUI design](tui-design.md) for its
+named layouts, routing, Focus mode and command discovery. Desktop-specific
+native-webview constraints below do not apply to the TUI.
 
 The native Browser Preview is a dedicated right-dock exception to free tab/split
 placement. It starts its engine on demand, hides under interfering overlays and
@@ -178,22 +182,23 @@ pauses hidden media. Broader browser tab/layout behavior is separate work.
 
 A file is identified by its workspace location, never its cache path or inode. One panel
 per file is reused by default; explicit extra views share buffers. Source,
-Preview and Diff are presentations of that document. Opening starts in preview;
-local changes enter edit mode and protect draft/base recovery. Undo to identical
-bytes does not leave edit mode. An explicit confirmed Save returns the current
-generation to preview; failed/unknown saves and newer edits stay protected.
+Preview and Diff are presentations of that document. Opening starts in Following file;
+local changes enter Editing draft and protect draft/base recovery. Undo to identical
+bytes does not leave Editing draft. An explicit confirmed Save returns the current
+generation to Following file; failed/unknown saves and newer edits stay protected.
 
 Manual edit closure offers Save/Discard/Cancel even after undo. Save and close
 waits for confirmation; Cancel stays open. Discard releases that draft and never
 puts its bytes into saved preview caches. UI shutdown/crash instead preserves
-edit-mode records, pending saves and deletion-restoration content on the originating
+Editing draft records, pending saves and deletion-restoration content on the originating
 client. Drafts and bases checkpoint at least every two seconds, including continuous
 typing. Failures are visible; browser clients disclose unavailable durability and
 offer export. There is no implicit authoritative autosave or draft handoff.
 
 Reconnect compares exact-byte SHA-256 with the saved base before download/diff.
 Equal retained bytes avoid transfer but never substitute for revision checks.
-An agent rewriting an open file in place reloads a preview or offers a merge. External changes reload previews automatically; edited documents get an
+An agent rewriting an open file refreshes a Following file document automatically;
+Editing draft documents retain local text and get an
 explicit base/local/remote merge preview. Apply merge is undoable; overlaps need
 resolution and Save remains explicit. Late fetch/render results cannot replace a
 newer edit or navigation. Deletion keeps available bytes open, protects restoration
