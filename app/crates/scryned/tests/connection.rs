@@ -365,6 +365,27 @@ async fn tokens_issue_once_revoke_one_and_close_only_its_connections() {
 }
 
 #[tokio::test]
+async fn revoking_the_token_in_use_answers_before_closing() {
+    let daemon = daemon();
+    let mut root = ready(&daemon, &daemon.secret).await;
+    // A few tries, within the burst of authentications: the close used to
+    // race the reply, and usually won.
+    for round in 0..4 {
+        let issued =
+            call(&mut root, &format!("i{round}"), "credential.issue", issue(&format!("opSelf{round}"), "self")).await;
+        let secret = issued["result"]["operation"]["value"]["secret"].as_str().unwrap().to_string();
+        let id = issued["result"]["operation"]["value"]["credentialId"].as_str().unwrap().to_string();
+        let mut own = ready(&daemon, &secret).await;
+        let mut other = ready(&daemon, &secret).await;
+        let params = json!({"operationId": format!("opRevSelf{round}"), "deadlineMs": 10000, "credentialId": id});
+        let revoked = call(&mut own, "v1", "credential.revoke", params).await;
+        assert_eq!(revoked["result"]["operation"]["value"]["revoked"], id.as_str(), "round {round}");
+        assert_eq!(next(&mut own).await, Err(Some(1008)), "then the revoking connection closes");
+        assert_eq!(next(&mut other).await, Err(Some(1008)), "and the token's other connection");
+    }
+}
+
+#[tokio::test]
 async fn a_revocation_at_the_command_line_closes_connections_within_seconds() {
     let daemon = daemon();
     tokio::spawn(server::watch_credentials(Arc::clone(&daemon.shared)));

@@ -1100,19 +1100,34 @@ test.
   wrote a raw tab and `ls` columns shifted and kept stale characters (seen
   in L5). Tab cells now encode as blanks
   (`a_tab_leaves_blank_cells_and_no_control_character`).
+- Fixed after the Mac mini runs (not yet rerun on a Mac):
+  - `ending_reaches_every_process_the_session_started` failed once in M1:
+    `killpg` gave `EPERM`. XNU refuses a group none of whose processes can
+    take the signal and counts exited, unreaped ones; Linux signals them.
+    `scry end` in that window could report an I/O error. On macOS an
+    `EPERM` now succeeds when no process of the group is alive
+    (`proc_listpgrppids`, `SZOMB`). Test
+    `ending_a_group_whose_processes_have_all_exited_succeeds` leaves the
+    leader unreaped with `waitid(WNOWAIT)`; it should fail on macOS without
+    the fix (passes on Linux either way; the macOS code was linted for
+    `aarch64-apple-darwin` here, not run).
+  - Revoking the token in use gave an unknown outcome (exit 3, close 1008):
+    the close reached the connection before the reply. The revoking
+    connection now stops reading, sends its replies, then closes; the
+    token's other connections close at once
+    (`revoking_the_token_in_use_answers_before_closing`, red before; CLI
+    `login_tokens_and_operations` revokes its own profile's token, exit 0).
+  - `$EDITOR` was split on whitespace, so a path with spaces failed. A value
+    naming an existing file is now the program; otherwise a Unix shell runs
+    it, as Git does, and Windows splits it outside double quotes. CLI
+    `files_stat_list_read_put_watch_and_edit` runs an editor in `my
+    editors/`, named whole and quoted with an argument (red before); unit
+    `a_windows_editor_setting_splits_outside_double_quotes`.
 - Open:
-  - On macOS, `ending_reaches_every_process_the_session_started` failed once
-    in M1 (`killpg` gave `EPERM`, likely a group holding only exited
-    processes, where Linux gives `ESRCH`); 25 reruns passed. `scry end` in
-    that window could report an I/O error.
   - `scry new --profile <launch profile>` works since the global flag became
     `--connection` (`new_by_launch_profile_beside_a_connection_profile`);
     the rows still create sessions by argv.
   - CI builds no Linux arm64 binaries (L1 builds them).
-  - Revoking the token in use can return an unknown outcome (exit 3, close
-    1008): the revocation closes the connection before the reply. The
-    script checks the host's list.
-  - `$EDITOR` is split on whitespace, so a path with spaces fails.
   - No Phase 14 task names Ubuntu A21 (U1–U3). Gaps unless run: arm64
     A21 (L7); on Windows, links, save failures, sleep, daemon kill and
     retire, and a Linux client (W22).

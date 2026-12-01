@@ -602,7 +602,7 @@ fn revoke(shared: &Shared, context: &Context, operation: Operation, params: &Cre
             context.connection_id.as_str(),
             params.credential_id.as_str()
         );
-        shared.close_revoked();
+        shared.close_revoked(Some(&context.connection_id));
     }
     done
 }

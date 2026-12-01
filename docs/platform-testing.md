@@ -691,7 +691,7 @@ Earlier runs at `e02c20e`, before the tab fix, are kept as evidence:
 `scryne-smoke-20261127-115653.log` passed (21 checks);
 `scryne-tests-20261127-150311.log` failed one test,
 `ending_reaches_every_process_the_session_started` (`killpg` returned
-`EPERM`; 25 reruns passed; open in the plan).
+`EPERM`; 25 reruns passed; fixed since, see the plan).
 `scryne-rows-local-20261127-120023.log` and
 `scryne-rows-local-20261127-121159.log` passed, but the first run's sleep
 check had no sleep in `pmset -g log`, and `ls` columns in sessions were

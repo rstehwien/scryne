@@ -1,7 +1,7 @@
 //! `scry` against an in-process daemon, a fake daemon that drops a reply,
 //! and (on Linux) a daemon it starts itself.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
@@ -172,6 +172,18 @@ fn login_tokens_and_operations() {
     assert!(out(&version).contains("scryned\tunreachable: Authentication failed"), "{}", out(&version));
     let version = world.scry(&["version"], "");
     assert!(out(&version).contains(&format!("protocol 0.2\tworkspace {}", workspace.as_str())), "{}", out(&version));
+
+    // Revoking the token a profile connects with succeeds; the connection
+    // closes after the reply.
+    let issued = world.scry(&["token", "issue", "--label", "self"], "");
+    let issued = out(&issued);
+    let [self_id, self_secret] = issued.lines().collect::<Vec<_>>()[..] else { panic!("{issued}") };
+    assert_eq!(code(&world.scry(&["login", "self"], &format!("{self_secret}\n"))), 0);
+    assert_eq!(code(&world.scry(&["use", "local"], "")), 0);
+    let revoked = world.scry(&["--connection", "self", "token", "revoke", self_id], "");
+    assert_eq!((code(&revoked), out(&revoked)), (0, format!("{self_id}\n")), "{}", err(&revoked));
+    let version = world.scry(&["--connection", "self", "version"], "");
+    assert!(out(&version).contains("scryned\tunreachable: Authentication failed"), "{}", out(&version));
 
     let missing = world.scry(&["op", "get", "opNever"], "");
     assert_eq!((code(&missing), out(&missing)), (3, "opNever\n".to_string()));
@@ -704,12 +716,16 @@ fn attaching_on_a_terminal_resizes_the_session_to_the_window() {
 /// A scripted editor: it runs `body` with the copy as its one argument
 /// (`$1` on Unix, `%1` on Windows), never anything interactive.
 fn editor(world: &World, name: &str, unix: &str, windows: &str) -> PathBuf {
+    editor_in(&world.root, name, unix, windows)
+}
+
+fn editor_in(dir: &Path, name: &str, unix: &str, windows: &str) -> PathBuf {
     if cfg!(windows) {
-        let path = world.root.join(format!("{name}.cmd"));
+        let path = dir.join(format!("{name}.cmd"));
         std::fs::write(&path, format!("@echo off\r\n{windows}\r\n")).unwrap();
         path
     } else {
-        let path = world.root.join(format!("{name}.sh"));
+        let path = dir.join(format!("{name}.sh"));
         std::fs::write(&path, format!("#!/bin/sh\n{unix}\n")).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -818,6 +834,20 @@ fn files_stat_list_read_put_watch_and_edit() {
     assert!(std::fs::read_to_string(&notes).unwrap().starts_with("agent"), "never overwritten");
     let no_editor = world.scry(&["edit", path], "");
     assert_eq!(code(&no_editor), 2, "{}", err(&no_editor));
+
+    // An editor in a directory with a space: its path alone, or quoted and
+    // followed by arguments.
+    let spaced = world.root.join("my editors");
+    std::fs::create_dir_all(&spaced).unwrap();
+    let whole = editor_in(&spaced, "whole", r#"printf 'whole\n' >> "$1""#, "echo whole>> %1");
+    let edited = world.scry_with(&["edit", path], "", &[("VISUAL", whole.as_os_str())]);
+    assert_eq!(code(&edited), 0, "{}", err(&edited));
+    let tagged = editor_in(&spaced, "tagged", r#"printf '%s\n' "$1" >> "$2""#, "echo %1>> %2");
+    let quoted = std::ffi::OsString::from(format!("\"{}\" --tag", tagged.display()));
+    let edited = world.scry_with(&["edit", path], "", &[("VISUAL", quoted.as_os_str())]);
+    assert_eq!(code(&edited), 0, "{}", err(&edited));
+    let expected = if cfg!(windows) { "whole\r\n--tag\r\n" } else { "whole\n--tag\n" };
+    assert!(std::fs::read_to_string(&notes).unwrap().ends_with(expected), "both editors ran");
 
     // A pending save left by a client killed before sending it: the next
     // command looks it up first, reports it, and keeps its bytes for the

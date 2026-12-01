@@ -4,6 +4,7 @@
 //! ranges bound to one revision and checked whole; a save is the light
 //! whole-file save, conditional on the revision the user observed.
 
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -442,14 +443,69 @@ pub async fn watch(context: &Context, paths: &[String], count: Option<u64>) -> R
     Ok(())
 }
 
-/// `$VISUAL`, else `$EDITOR`, split on whitespace.
-fn editor() -> Result<Vec<String>> {
-    let command = ["VISUAL", "EDITOR"]
+/// The editor in `$VISUAL`, else `$EDITOR`.
+struct Editor(OsString);
+
+fn editor() -> Result<Editor> {
+    ["VISUAL", "EDITOR"]
         .into_iter()
         .filter_map(std::env::var_os)
         .find(|value| !value.is_empty())
-        .ok_or_else(|| Error::Usage("set $VISUAL or $EDITOR".into()))?;
-    Ok(command.to_string_lossy().split_whitespace().map(str::to_string).collect())
+        .map(Editor)
+        .ok_or_else(|| Error::Usage("set $VISUAL or $EDITOR".into()))
+}
+
+impl Editor {
+    /// The editor run on `file`. A value naming an existing file is the
+    /// program, spaces and all. Otherwise, as Git does, a Unix shell runs
+    /// the value with the file as its last argument, so it may carry
+    /// arguments and quotes; on Windows it is split on whitespace outside
+    /// double quotes.
+    fn command(&self, file: &Path) -> std::process::Command {
+        let mut command = if Path::new(&self.0).is_file() {
+            std::process::Command::new(&self.0)
+        } else if cfg!(windows) {
+            let words = split_quoted(&self.0.to_string_lossy());
+            let mut command = std::process::Command::new(words.first().map_or("", String::as_str));
+            command.args(words.iter().skip(1));
+            command
+        } else {
+            let mut script = self.0.clone();
+            script.push(r#" "$@""#);
+            let mut command = std::process::Command::new("sh");
+            command.arg("-c").arg(script).arg(&self.0);
+            command
+        };
+        command.arg(file);
+        command
+    }
+}
+
+impl std::fmt::Display for Editor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.to_string_lossy().fmt(formatter)
+    }
+}
+
+/// Words separated by whitespace outside double quotes, with the quotes
+/// removed: how a Windows editor setting names a program and its
+/// arguments.
+fn split_quoted(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quoted = false;
+    for c in text.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                word.get_or_insert_with(String::new);
+            }
+            c if c.is_whitespace() && !quoted => words.extend(word.take()),
+            c => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    words.extend(word);
+    words
 }
 
 /// A private directory for the edited copy, named after the file so the
@@ -473,12 +529,12 @@ pub async fn edit(context: &Context, path: &str) -> Result<()> {
     let bytes = connected.download(&file, version).await?;
     let copy = copy_path(context, &file)?;
     std::fs::write(&copy, &bytes).map_err(|error| Error::Failed(error.to_string()))?;
-    let status = std::process::Command::new(&command[0]).args(&command[1..]).arg(&copy).status();
+    let status = command.command(&copy).status();
     let keep = |why: String| Error::Failed(format!("{why}; your copy is kept at {}", copy.display()));
     match status {
         Ok(status) if status.success() => {}
         Ok(status) => return Err(keep(format!("the editor exited with {status}; nothing was saved"))),
-        Err(error) => return Err(keep(format!("cannot run {}: {error}", command[0]))),
+        Err(error) => return Err(keep(format!("cannot run {command}: {error}"))),
     }
     let edited = std::fs::read(&copy).map_err(|error| keep(error.to_string()))?;
     let save = LightSave::new(scryned::server::new_id(), file.clone(), Some(revision.clone()), edited);
@@ -532,4 +588,17 @@ async fn current_text(connected: &mut Connected, file: &Location) -> Option<Stri
         return None;
     }
     String::from_utf8(connected.download(file, version).await.ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_quoted;
+
+    #[test]
+    fn a_windows_editor_setting_splits_outside_double_quotes() {
+        let words = split_quoted(r#""C:\Program Files\Microsoft VS Code\bin\code.cmd" --wait  -n"#);
+        assert_eq!(words, [r"C:\Program Files\Microsoft VS Code\bin\code.cmd", "--wait", "-n"]);
+        assert_eq!(split_quoted(r#"notepad.exe "" x"y z""#), ["notepad.exe", "", "xy z"]);
+        assert_eq!(split_quoted("  "), Vec::<String>::new());
+    }
 }

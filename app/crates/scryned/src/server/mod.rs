@@ -50,6 +50,9 @@ pub struct Adapters {
 #[derive(Debug)]
 pub enum Command {
     Close(Close),
+    /// Stop reading requests, send the replies already in flight, then
+    /// close: for the connection whose own request caused the close.
+    CloseAfterReplies(Close),
     /// An event's text, counted in the connection's queue and charged to
     /// daemon memory until written.
     Event(String, crate::memory::Charge),
@@ -293,13 +296,20 @@ impl Shared {
         self.registry.lock().expect("registry lock").remove(connection_id);
     }
 
-    /// Closes every connection authenticated by a revoked token.
-    pub fn close_revoked(&self) {
+    /// Closes every connection authenticated by a revoked token. The
+    /// connection `revoking`, whose request revoked it, first gets its
+    /// reply.
+    pub fn close_revoked(&self, revoking: Option<&Id>) {
         let credentials = self.credentials.lock().expect("credentials lock");
-        for registered in self.registry.lock().expect("registry lock").values() {
+        for (connection_id, registered) in self.registry.lock().expect("registry lock").iter() {
             if credentials.is_revoked(&registered.credential_id) {
                 let close = Close::new(CloseCode::Policy, "The token was revoked");
-                let _ = registered.commands.send(Command::Close(close));
+                let command = if revoking == Some(connection_id) {
+                    Command::CloseAfterReplies(close)
+                } else {
+                    Command::Close(close)
+                };
+                let _ = registered.commands.send(command);
             }
         }
     }
@@ -430,7 +440,7 @@ pub async fn watch_credentials(shared: Arc<Shared>) {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let changed = shared.credentials.lock().expect("credentials lock").reload();
         match changed {
-            Ok(true) => shared.close_revoked(),
+            Ok(true) => shared.close_revoked(None),
             Ok(false) => {}
             Err(error) => crate::log!("reloading credentials: {error}"),
         }

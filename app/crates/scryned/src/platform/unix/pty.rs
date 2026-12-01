@@ -119,9 +119,49 @@ fn signal_group(pgid: u32, signal: i32) -> io::Result<()> {
     // SAFETY: killpg takes any values and reports errors.
     if unsafe { libc::killpg(pgid, signal) } < 0 {
         let error = io::Error::last_os_error();
-        return if error.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(error) };
+        return match error.raw_os_error() {
+            Some(libc::ESRCH) => Ok(()),
+            // macOS refuses a group none of whose processes can take the
+            // signal, and counts exited processes not yet reaped among them
+            // (Linux signals those). With none alive, it has ended.
+            Some(libc::EPERM) if !any_alive(pgid) => Ok(()),
+            _ => Err(error),
+        };
     }
     Ok(())
+}
+
+/// Whether a process of group `pgid` is alive, not exited and unreaped.
+/// Unsure counts as alive.
+#[cfg(target_os = "macos")]
+fn any_alive(pgid: libc::pid_t) -> bool {
+    const CAPACITY: usize = 1024;
+    let mut pids: Vec<libc::pid_t> = vec![0; CAPACITY];
+    let Ok(bytes) = libc::c_int::try_from(size_of_val(pids.as_slice())) else { return true };
+    // SAFETY: the buffer holds `bytes` bytes; the call writes at most that.
+    let written = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast(), bytes) };
+    // A failed listing, or a full buffer that may have left some out.
+    let Ok(written) = usize::try_from(written) else { return true };
+    let count = written / size_of::<libc::pid_t>();
+    if count >= CAPACITY {
+        return true;
+    }
+    pids[..count].iter().any(|&pid| {
+        // SAFETY: proc_bsdshortinfo is plain data, filled by the call.
+        let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+        let size = libc::c_int::try_from(size_of_val(&info)).expect("proc_bsdshortinfo is small");
+        // SAFETY: `info` is valid for `size` bytes.
+        let filled = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
+        // A process it cannot describe is gone; one it can is alive unless
+        // it has exited.
+        filled == size && info.pbsi_status != libc::SZOMB
+    })
+}
+
+/// Elsewhere a refusal means a process the daemon may not signal.
+#[cfg(not(target_os = "macos"))]
+fn any_alive(_pgid: libc::pid_t) -> bool {
+    true
 }
 
 pub fn signal_name(signal: i32) -> String {
@@ -252,6 +292,22 @@ mod tests {
         // once it is gone.
         read_all(spawned.reader);
         assert!(started.elapsed() < Duration::from_secs(10));
+        spawned.ender.end(true).unwrap();
+    }
+
+    #[test]
+    fn ending_a_group_whose_processes_have_all_exited_succeeds() {
+        // The leader exits and is left unreaped, so its group holds only an
+        // exited process: macOS refuses to signal that group (EPERM).
+        let spawned = spawn(&launch("exit 0")).unwrap();
+        read_all(spawned.reader);
+        let pid = libc::id_t::from(spawned.process.id());
+        // SAFETY: siginfo_t is plain data; waitid fills it and, with
+        // WNOWAIT, leaves the child unreaped.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: as above; `info` is valid for the call.
+        assert_eq!(unsafe { libc::waitid(libc::P_PID, pid, &raw mut info, libc::WEXITED | libc::WNOWAIT) }, 0);
+        spawned.ender.end(false).unwrap();
         spawned.ender.end(true).unwrap();
     }
 

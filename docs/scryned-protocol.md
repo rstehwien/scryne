@@ -298,7 +298,7 @@ working.
 | --- | --- | --- |
 | `credential.issue` | Mutation fields; `label: string` (1..128 bytes) | Operation value `{credentialId: Id, secret: string, createdAt: Time}`; durable issuance before delivery |
 | `credential.list` | Page fields | Rows `{credentialId, label, createdAt, revoked: boolean, source: "cli"\|"issued"}`; never secret/verifier |
-| `credential.revoke` | Mutation fields; `credentialId: Id` | `{revoked: Id}`; revokes exactly that token; durable revocation, close associated connections and release control |
+| `credential.revoke` | Mutation fields; `credentialId: Id` | `{revoked: Id}`; revokes exactly that token; durable revocation, close associated connections and release control. A connection revoking its own token reads no further requests, receives the replies already in flight, this one included, then closes 1008 |
 
 The daemon stores a one-way secret verifier, never recoverable token
 secrets. Issue completes synchronously with a terminal operation response; it never

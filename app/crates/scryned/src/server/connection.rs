@@ -39,7 +39,8 @@ pub const INITIALIZE: Duration = Duration::from_secs(5);
 pub const HEARTBEAT: Duration = Duration::from_secs(30);
 /// How long a write may stall before the connection is abandoned.
 pub const STALL: Duration = Duration::from_secs(10);
-/// How long a daemon that is exiting waits for a connection's replies.
+/// How long a daemon that is exiting, or a connection that revoked its own
+/// token, waits for the connection's replies.
 pub const CLOSING: Duration = Duration::from_secs(2);
 
 /// Replies finished by request tasks.
@@ -132,6 +133,11 @@ where
         let close = tokio::select! {
             Some(command) = told.recv() => match command {
                 Command::Close(close) => Some(close),
+                Command::CloseAfterReplies(close) if connection.in_flight == 0 => Some(close),
+                Command::CloseAfterReplies(close) => {
+                    closing = Some((close, Instant::now() + CLOSING));
+                    None
+                }
                 Command::Event(text, charge) => {
                     connection.queued.fetch_sub(text.len(), Ordering::SeqCst);
                     connection.outbox.push(Message::Text(text.into()));

@@ -204,8 +204,9 @@ cleanup() {
         local token
         token=$("$B/scry" token list 2>/dev/null | awk -F'\t' -v l="$LABEL" '$3 == l && $5 == "live" { print $1 }')
         if [ -n "$token" ]; then
-            # Revoking closes the connection that carries the reply, so
-            # the outcome may come back unknown; the daemon's host says.
+            # The daemon answers, then closes this connection. Older
+            # daemons closed first, leaving the outcome unknown, so the
+            # daemon's host has the last word.
             run "$B/scry" token revoke "$token"
             local scryned=scryned
             case "$remote_scry" in */*) scryned="${remote_scry%/*}/scryned" ;; esac
