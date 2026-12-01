@@ -6,10 +6,11 @@ runtime coverage; [desktop design](docs/design.md), [architecture](docs/daemon-a
 [protocol](docs/scryned-protocol.md) and [client editing](docs/client-editing.md) describe the target. Numbered specs and Git
 retain completed work and research history.
 
-Current cycle: [012 headless ADE design](specs/012-scryned-design-plan.md),
-documentation only. Review the [readiness and acceptance matrix](specs/012-scryned-design-final-review.md)
-before authoring the subsequent implementation spec. Spec 011's owner checks
-remain open; specs 009/010 still have owner and macOS checks.
+Current cycle: [013 scryned](specs/013-scryned-plan.md). Phases 01–13 are
+complete; Phase 14 awaits the developer's platform runs and Phase 15 has not
+started. The [014 TUI mockup](specs/014-tui-mockup-plan.md) is drafted for review
+and may overlap 013 acceptance (see the TUI prototype workstream below). Spec 011's
+owner checks remain open; specs 009/010 still have owner and macOS checks.
 
 ## Projects and getting to work
 
@@ -160,14 +161,19 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
   Code fixes through Phase 09 are recorded; they do not complete these checks.
 - [ ] Run daemon/client packaging and real session checks on macOS (Mac mini
   and work MacBook), including quit/reattach, PTY fidelity and socket behavior.
-- [ ] Author a bounded implementation spec from 012 after review. Validate
-  daemon contracts with `scry` and an independent second-language client before
-  major UI migration; do not treat the new documents as runtime delivery.
-- [ ] Implement WSS/JSON-RPC, daemon token command and token lifecycle, bounded
-  operations/sync/streams and target lifecycle/control/recovery. Use the same
-  semantics for local, SSH, Tailscale/private WSS and Docker/Podman adapters.
-- [ ] Implement native Windows daemon, client and `scry` adapters: ConPTY,
-  process/job lifetime, protected discovery/credential storage and packaging.
+- [ ] Finish [013 Phase 15](specs/013-scryned-plan.md#phase-15---conformance-and-close-out):
+  validate the daemon contract with an independent second-language client
+  (TypeScript, from the protocol doc only) before major UI migration. 013 is
+  the bounded implementation spec from 012; `scry` already exercises the contract.
+- [ ] Accept the 013 runtime on every platform (Phase 14). WSS/JSON-RPC, token
+  commands and lifecycle, bounded operations/sync/streams, terminal
+  control/recovery and the local, SSH, private WSS and Podman routes are
+  implemented; Docker Engine is a recorded gap (`--docker` is tested through
+  `podman-docker`). Mac M10–M13, Ubuntu U1–U3 and Windows runs remain.
+- [ ] Windows: run the W01–W22 manual test in
+  [platform testing](docs/platform-testing.md). 013 implemented the native
+  daemon, client and `scry` adapters (ConPTY, job objects, DACL-protected
+  storage, OS credential store, detached launch). Packaging is still open.
   WSL does not satisfy this requirement.
 - [ ] Validate Podman/work-container binary installation, chosen daemon user,
   independent supervisor lifetime and durable-state mounts; stopping the
@@ -194,24 +200,20 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
   assumptions about client localhost or an unspecified protocol tunnel method.
 - [ ] Later: container lifecycle/devcontainer setup after reliable connections
   to existing environments. Route helpers must not own durable sessions.
-- [ ] Spec 014-scry-tui (after 013): the `scry` full-screen TUI on the shared core:
-  several daemons at once, terminal panes, built-in editor
-  (`ratatui-code-editor`), previews, host-terminal images, Mermaid in
-  Markdown and scratch files. Decisions are in
+- [ ] Production `scry` TUI spec (after the 014 mockup): the full-screen TUI on
+  the shared core: several daemons at once, terminal panes, built-in editor,
+  previews, host-terminal images, Mermaid in Markdown and scratch files. The
+  design is [docs/tui-design.md](docs/tui-design.md) (consolidates
   [013 questions 01](specs/013-scryned-questions-01.md) and
-  [02](specs/013-scryned-questions-02.md) (Q4–Q8 and the scratch-file note).
-  Candidate crates: [ratatui-markdown](https://github.com/celestia-island/ratatui-markdown),
-  [ratatui-code-editor](https://github.com/vipmax/ratatui-code-editor), and
-  [awesome-ratatui](https://github.com/ratatui/awesome-ratatui) for more.
-- [ ] Before 014: decide one interaction standard for every scry surface and
-  later desktop UIs: reach every command from a palette with smart completion,
-  plus menus, mouse, and a few common keyboard commands. Check what the GPUI
-  app lacks (common editor commands, menus) and the owner's `~/src/emacs`
+  [02](specs/013-scryned-questions-02.md)). Candidate crates:
+  [ratatui-code-editor](https://github.com/vipmax/ratatui-code-editor) and
+  [awesome-ratatui](https://github.com/ratatui/awesome-ratatui);
+  `ratatui-markdown` is set aside for its SySL license (see the design doc).
+- [ ] The interaction standard is decided in [docs/tui-design.md](docs/tui-design.md#interaction-principles):
+  one command registry behind the palette, Ctrl+K menus, mouse menus and a few
+  direct shortcuts. Still open: during the 014 review, check what the GPUI app
+  lacks (common editor commands, menus) and compare the owner's `~/src/emacs`
   setup (expanded vanilla Emacs, lighter than Doom, no evil mode).
-- [ ] 014 starts with a working `ratatui` prototype (real widgets against a
-  fake daemon), not an HTML mockup. It answers how much the TUI resembles the
-  GPUI app and how it shows the Inbox, projects, terminals and editors. The
-  HTML playground mocks only the 013 one-shot commands.
 - [ ] Candidate: additional desktop/browser/phone UIs. Reuse shared recovery
   policy where practical and prove wire independence with another language;
   selecting a UI framework/bridge is separate from 012.
@@ -252,7 +254,10 @@ implementation must remain distinguishable in documentation.
 
 - [ ] Review [014 mockup spec](specs/014-tui-mockup-spec.md) and
   [plan](specs/014-tui-mockup-plan.md), then implement approved phases in an
-  isolated worktree using simulated services before real integration.
+  isolated worktree using simulated services before real integration. The
+  Ratatui mockup (not an HTML mockup) answers how much the TUI resembles the
+  GPUI app and how it shows attention, projects, terminals and editors. The
+  HTML playground mocks only the 013 one-shot commands.
 - [ ] Finish 013 platform acceptance independently, including the remaining Windows
   observations; prototype work does not satisfy those checks.
 - Ordering exception: 014 prototype work may overlap 013 acceptance. It does not
