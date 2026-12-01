@@ -101,7 +101,13 @@ function Start-Attach([string]$Name) {
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::Start($info)
+    # Process.Start writes the console input encoding's preamble to the
+    # redirected stdin at once, and a UTF-8 console (code page 65001) has
+    # one: the shell would see a byte order mark before the first keystroke.
+    $encoding = [Console]::InputEncoding
+    try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+    try { $process = [Diagnostics.Process]::Start($info) }
+    finally { try { [Console]::InputEncoding = $encoding } catch { } }
     # Unbuffered, and readable while it is written.
     $file = New-Object IO.FileStream($screen, 'Create', 'Write', 'ReadWrite', 1)
     return @{
