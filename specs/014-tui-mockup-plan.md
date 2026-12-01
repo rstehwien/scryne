@@ -10,10 +10,12 @@ Goal: run an isolated Ratatui prototype with predictable layout and commands.
 
 ### Tasks
 - [ ] Add an independently runnable `scry-tui-mockup` crate and sandbox fixtures.
-- [ ] Separate command/identity/layout state from rendering and fixture effects.
+- [ ] Separate command/identity/layout state from rendering; use an in-process
+      fixture controller, not RPC messages or a general service abstraction.
 - [ ] Implement the three named layouts, routing, project focus and visible targets.
 - [ ] Wire palette, progressive keys, mouse context actions and keyboard equivalents.
-- [ ] Exercise movement, composites, resize, compact restoration and persistence.
+- [ ] Exercise movement, composites, resize and compact restoration; persist only
+      simple sandbox layout/tab/fixture state for normal restart.
 
 ### Acceptance criteria
 - Startup needs no daemon; simulated resources are labeled.
@@ -21,7 +23,8 @@ Goal: run an isolated Ratatui prototype with predictable layout and commands.
 - Closing a view and changing layouts never create simulated sessions implicitly.
 
 ### Out of scope
-- Real transport, processes, protocol changes and rich document editing.
+- Production-crate integration, transport, processes, protocol changes, recovery
+  journals and rich document editing.
 
 ### Risks / blockers
 - Terminal key delivery and mouse support need real-terminal checks.
@@ -38,14 +41,18 @@ Goal: evaluate real visual rendering inside the mockup's split layout.
       and Mermaid fixtures; record exact packages, licenses and supported output.
 - [ ] Render Source/Preview/Diff over a common document identity.
 - [ ] Verify clipping, scrolling, resizing, hidden images and error fallbacks.
-- [ ] Enforce shared rendering budgets; exercise cancellation and oversized input.
-- [ ] Experiment with hybrid active-line source without making it mandatory.
+- [ ] Bound actual renderer inputs/results, execution and concurrency; exercise
+      cancellation and oversized input. Do not build a production cache/quota service.
+- [ ] Record whether a small hybrid active-line experiment is worthwhile; if not,
+      record it as deferred. A full conceal editor is not a completion requirement.
 - [ ] Record comparisons and provisional choices in this phase's evidence.
 
 ### Acceptance criteria
 - Images and representative diagrams are actually viewable, not merely highlighted source.
 - Unsupported cases show reasons; source offsets survive render transformations.
-- Dependency choices are supported by evidence and remain reviewable.
+- One candidate path is exercised end-to-end; additional candidates receive a
+  bounded comparison, not full integrations. Exact versions, licenses, readable
+  images/diagrams and limitations are recorded before moving on.
 
 ### Out of scope
 - Broad Mermaid compatibility guarantees, full WYSIWYG and browser embedding.
@@ -53,31 +60,34 @@ Goal: evaluate real visual rendering inside the mockup's split layout.
 ### Risks / blockers
 - A standalone viewer may not be embeddable; renderer fallback is required.
 
-## Phase 03 - Editing and simulated lifecycle scenarios
+## Phase 03 - Editing interactions and lifecycle presentation
 
-Goal: demonstrate document safety and client switching without a live service.
+Goal: evaluate real shared-buffer editing and fixture-driven lifecycle UX.
 
 ### Tasks
 - [ ] Add shared-buffer Preview comments/replies/checkbox edits and undo.
-- [ ] Inject timed external changes and save outcomes using a controllable clock.
-- [ ] Exercise merge review and stale-target rejection without draft overwrite.
-- [ ] Add sandbox scratch recovery, Save as collisions, configuration editing/reset.
-- [ ] Simulate two clients' terminal ownership, free resize and passive viewport fitting.
-- [ ] Add failure scenarios for checkpoint, backup, write and uncertain operation outcomes.
+- [ ] Exercise stale rendered targets and timed external-change fixtures.
+- [ ] Present fixed merge examples and explicitly selected merge/save outcomes.
+- [ ] Demonstrate scratch Save as, Trash and configuration-reset dialogs using
+      canned success/failure/cancel outcomes; retain scratch text only in sandbox state.
+- [ ] Show two simulated client viewports over canned terminal screens; select
+      free/occupied/changed-size states without implementing ownership arbitration.
 
 ### Acceptance criteria
-- Source/Preview share a buffer; newer edits survive older save confirmation.
-- Restart recovers sandbox drafts/scratches; reset cannot overwrite unresolved drafts.
-- Passive terminal views never emit competing resize requests.
+- Source and Preview show the same edits and undo; stale mappings never edit another block.
+- Users can inspect pending/failed saves, collisions and reset consequences without
+  the prototype contacting services or writing destination/configuration files.
+- Passive terminal presentation pads/scrolls and does not emit competing actions.
 
 ### Out of scope
-- Production durability claims, filesystem adapter hardening and daemon integration.
+- Durable recovery, transactions, Save as identity migration, general merge engine,
+  PTY emulation, lease engine and service integration.
 
 ### Risks / blockers
-- Fixture behavior can diverge from runtime; distinguish modeled semantics from verified service behavior.
+- Scripted success can hide integration problems; evidence explicitly labels it simulated.
 
 ### Notes
-- `specs/013-scryned-spec.md:37` scopes the core to the light profile; full editor/recovery support is not assumed available.
+- `specs/013-scryned-spec.md:37` scopes the core to the light profile; this phase does not add editor/recovery infrastructure to it.
 
 ## Phase 04 - Evaluation and handoff
 
@@ -88,12 +98,15 @@ Goal: make the mockup useful for human design review and a later integration cyc
 - [ ] Capture desktop/laptop-sized layouts and supported text/graphics terminal results.
 - [ ] Run behavioral tests and repository checks; record actual platform evidence.
 - [ ] Record usability findings, selected/rejected libraries and remaining limitations here.
-- [ ] Identify concrete integration prerequisites without implementing them.
+- [ ] Record integration prerequisites as findings only; do not create a real-service
+      phase or modify production code to make the mockup more realistic.
 
 ### Acceptance criteria
 - Another session can launch and evaluate the mockup without this chat.
 - Human review can accept or revise interaction and rendering choices.
-- Missing platform observations remain explicitly incomplete.
+- Each implemented phase has a repeatable human walkthrough and observed results.
+- Missing platform observations remain explicitly incomplete; prototype evidence
+  does not claim production durability or 013 Windows acceptance.
 
 ### Out of scope
 - Real-service integration, Git writes and declaring 013 Windows acceptance complete.
@@ -113,7 +126,8 @@ Goal: make the mockup useful for human design review and a later integration cyc
 - `app/crates/scryne-protocol/src/methods.rs:137` still has version/capability lists.
 - `app/crates/scry/src/terminal.rs:1` is standalone attach, not a full-screen TUI.
 - Start a worktree from the documentation checkpoint when implementation is approved:
-  `git worktree add ../scryne-tui-mockup -b tui-mockup <checkpoint-commit>`.
+  `git worktree add ../scryne-tui-mockup -b tui-mockup <reviewed-checkpoint>`;
+  use a commit containing this scope review, not only the original f9aa60b draft.
   Keep 013 testing in its current checkout; reconcile any later fixes deliberately.
 - No worktree, project move, or implementation is performed by artifact preparation.
 - Next prompt after review: “Use the human-gated-spec-driven-ai-development skill
@@ -131,3 +145,20 @@ Goal: make the mockup useful for human design review and a later integration cyc
   live in `docs/scryned-protocol-next.md` so 013 acceptance remains executable.
   The first verification caught this mismatch; after the reference split,
   `cargo test --workspace` passes. No runtime/test code changed.
+
+## Pre-implementation scope review
+
+- Revised: Phase 03 previously required scratch recovery, save collisions and local
+  reset machinery despite its mockup label. These now use interactive scripted
+  outcomes; only layout/tab/fixture-text persistence is real.
+- Revised: production service dependencies, full quota services, general merges
+  and protocol/lease simulation are excluded explicitly. Renderer bounds and
+  shared-buffer/source-mapping behavior remain real because evaluation needs them.
+- Revised: hybrid editing is optional; broad library integrations are not a gate.
+- Recon: workspace membership, CLI dependencies and 013 scope confirm a separate
+  prototype crate is the bounded integration point. No production refactor is needed.
+- No unresolved product question blocks this mockup. Review the narrowed spec/plan
+  before implementation; all phase tasks remain unstarted.
+- Validation of this review is documentation-only: word budgets, local links,
+  whitespace and scope consistency. Preparation evidence above belongs to the
+  earlier documentation checkpoint, not a runtime change in this review.
