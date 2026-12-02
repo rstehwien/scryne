@@ -517,8 +517,9 @@ fn copy_path(context: &Context, file: &Location) -> Result<PathBuf> {
     Ok(dir.join(name))
 }
 
-/// `scry edit <path>`: downloads the file, runs the editor on a copy, and
-/// saves the copy at the downloaded revision. On conflict or any failure
+/// `scry edit <path>`: downloads the file, runs the editor on a copy with
+/// no connection open, and saves the copy over a new connection at the
+/// downloaded revision. On conflict or any failure
 /// the copy is kept and both revisions are printed.
 pub async fn edit(context: &Context, path: &str) -> Result<()> {
     let command = editor()?;
@@ -529,6 +530,12 @@ pub async fn edit(context: &Context, path: &str) -> Result<()> {
     let bytes = connected.download(&file, version).await?;
     let copy = copy_path(context, &file)?;
     std::fs::write(&copy, &bytes).map_err(|error| Error::Failed(error.to_string()))?;
+    // Nothing answers the daemon's pings while the editor runs, and it
+    // closes a connection without them after 30 seconds; a route's helper
+    // would also share the editor's console. So the connection closes now
+    // and a new one saves. The save is conditional on the revision read, so
+    // a change made in between is never overwritten.
+    connected.session.close().await;
     let status = command.command(&copy).status();
     let keep = |why: String| Error::Failed(format!("{why}; your copy is kept at {}", copy.display()));
     match status {
@@ -537,6 +544,11 @@ pub async fn edit(context: &Context, path: &str) -> Result<()> {
         Err(error) => return Err(keep(format!("cannot run {command}: {error}"))),
     }
     let edited = std::fs::read(&copy).map_err(|error| keep(error.to_string()))?;
+    let mut connected = match connect_to(context).await {
+        Ok(connected) => connected,
+        Err(Error::Failed(why) | Error::Usage(why)) => return Err(keep(why)),
+        Err(Error::Unknown { message, .. }) => return Err(keep(message)),
+    };
     let save = LightSave::new(scryned::server::new_id(), file.clone(), Some(revision.clone()), edited);
     // A lost connection is an unknown outcome; the copy stays.
     let outcome = match connected.light_save(&save).await {

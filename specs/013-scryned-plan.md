@@ -1096,9 +1096,15 @@ test.
 - Linux arm64 (Podman on the Mac mini) at `97d8430`: L1 (354 tests) and
   L2–L6 pass; L7 is a gap (no native arm64 Linux host).
 - Windows 11 Pro (build 26200) at `c3543d3`: the native `AGENTS.md` checks
-  (332 tests) and W02 (`smoke.ps1 -Manual`, 21 checks) pass; W03, W04,
-  W06, W09, W10, W17, W20 and W21 are recorded as gaps, covered by W02,
-  W19 or Windows CI; W01, W05, W07, W08, W11–W16, W18 and W19 pending.
+  (332 tests), W01 (`smoke.ps1 -Prereqs`, 12 checks, with `res@tardis`),
+  W02 (`smoke.ps1 -Manual`, 21 checks), W05 and W19 (to `res@tardis`, Ubuntu
+  26.04.1, CI binaries from `c3543d3`) pass, W19 with the `scry edit`
+  bug; W07 failed on Ctrl+C. Both bugs are fixed below. On the fixed
+  build (334 tests), W07's Ctrl+C and long `scry edit`s, local and over
+  SSH to `res@tardis`, and W02 (`smoke.ps1 -Manual`, 21 checks) pass.
+  W03, W04, W06, W09, W10, W17, W20
+  and W21 are recorded as gaps, covered by W02, W19 or Windows CI; W08,
+  W11–W16 and W18 pending.
 - Fixed during the Mac mini runs: the emulator keeps a tab in the blank cell
   it started from, and `screen-v1` rows carried it as text, so `scry attach`
   wrote a raw tab and `ls` columns shifted and kept stale characters (seen
@@ -1127,6 +1133,33 @@ test.
     `files_stat_list_read_put_watch_and_edit` runs an editor in `my
     editors/`, named whole and quoted with an argument (red before); unit
     `a_windows_editor_setting_splits_outside_double_quotes`.
+- Fixed during the Windows runs (W07 and the W19 edit pass on the fixed
+  build):
+  - Ctrl+C did not reach programs in a Windows session (W07: `ping -t`
+    kept running). `scryned start` launches the daemon with
+    `CREATE_NEW_PROCESS_GROUP`, which turns Ctrl+C off in the new process
+    as `SetConsoleCtrlHandler(NULL, TRUE)` does, and child processes
+    inherit that, so every session program ignored the `CTRL_C_EVENT`
+    ConPTY raises for the 0x03 `scry attach` sends. PowerShell's prompt
+    still saw Ctrl+C as a key. CI's tests did not start the daemon through
+    the detached launch. The detached daemon now calls
+    `SetConsoleCtrlHandler(NULL, FALSE)` (`platform/windows/launch.rs`
+    `detach_self`); it has no console, so only its sessions' programs
+    see Ctrl+C. Test `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon`
+    (`crates/scry/tests/windows.rs`, red before) starts the daemon with
+    `scryned start`, runs `ping -t` and sends 0x03 through `scry attach`.
+  - `scry edit` lost its connection when the editor stayed open more than
+    30 seconds (W19): it ran the editor with a blocking
+    `std::process::Command::status()` on `scry`'s current-thread runtime,
+    so no pings went out, and the daemon closes a connection with no ping
+    for 30 seconds. The save failed and the copy was kept. Any route; the
+    tests used editors that return at once. Over SSH on Windows the
+    bridge's `ssh.exe` exiting also set the console back to code page 437
+    under the open editor. The connection now closes before the editor
+    runs and a new one saves; the save is still conditional on the
+    revision read. Test
+    `an_edit_saves_over_a_new_connection_once_the_editor_quits` (red
+    before) cuts the connection through a proxy while its editor waits.
 - Open:
   - `scry new --profile <launch profile>` works since the global flag became
     `--connection` (`new_by_launch_profile_beside_a_connection_profile`);

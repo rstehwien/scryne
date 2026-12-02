@@ -503,7 +503,7 @@ notes.md` prints the two lines.
   window `Add-Content $T\work\notes.md agent`; save and quit. Expect exit 1,
   both revisions, the two texts and `kept at <copy>`; the file still ends
   with `agent`.
-- `Set-Content -NoNewline $T\three.txt three`; `scry put
+- `Set-Content -Path $T\three.txt -Value three -NoNewline`; `scry put
   $T\work\notes.md --rev <revision from scry stat> --from $T\three.txt`
   prints `written`; the same command again fails with exit 1 and `it is
   now at`. Use `--from`: Windows PowerShell pipes text to a program with a
@@ -512,7 +512,9 @@ notes.md` prints the two lines.
   `Add-Content $T\work\notes.md more` in a second window makes it print a
   `changed` or `replaced` line and exit 0.
 
-**W12. NTFS case aliases.** `Set-Content -NoNewline $T\work\ReadMe.md one`.
+**W12. NTFS case aliases.** `Set-Content -Path $T\work\ReadMe.md -Value one
+-NoNewline` (name the parameters: Windows PowerShell 5.1 binds positional
+ones after `-NoNewline` the wrong way round and writes a file named `one`).
 `scry stat $T\work\ReadMe.md` gives revision R. `scry locate
 $T\work\README.MD` prints `<root>:/ReadMe.md` and R. `scry put
 $T\work\readme.md --rev R --from $T\three.txt` prints `written`, and
@@ -755,15 +757,23 @@ Commit: `c3543d3` · `scryned.exe` sha256:
 Windows: 11 Pro 10.0.26200 (build 26200), x86-64, Windows PowerShell
 5.1.26100.9444 · rustc 1.100.0 · local `cargo build --release --bins`
 
+Fixed build, for the reruns: `c3543d3` with the Ctrl+C and `scry edit`
+fixes (the commit that follows it) · `scryned.exe` sha256:
+`0741286b44cc1f4f298b9e5045269c6c9861be0ad7b9b54d9a948c8f539d767b` ·
+`scry.exe` sha256:
+`4bbeec9bd5d06e1d13f26f7bf4d8fc33988a88bd0d4d2a035e83eaf2f05f8da5`. Its
+automated smoke checks pass (`scryne-smoke-20261201-192024.log`: `RESULT
+PASSED (18 checks)`); the rows below say which steps ran on it.
+
 | Step | Covers | Result | Evidence |
 | --- | --- | --- | --- |
-| W01 Prerequisites installed | R5.2 | | |
-| W02 `smoke.ps1 -Manual` | Start, connect, launch, type, resize, reattach, end | pass | `scryne-smoke-20261201-125119.log`: `RESULT PASSED (21 checks)`, colour, full screen (`edit`) and resize among them |
+| W01 Prerequisites installed | R5.2 | pass | `scryne-prereqs-20261201-183410.log`: `RESULT PASSED (12 checks)`, in Windows Terminal; Git 2.56.1, Edit 1.2.1, Claude Code 2.1.334, OpenSSH for Windows 9.5p2, a key in `ssh-agent`. Ubuntu host `res@tardis` (Ubuntu 26.04.1 LTS, Linux 7.0.0-44, x86-64) with CI's `scryne-ubuntu-latest` from `c3543d3` (run 46688120888): `scryned` sha256 `377019a4839b8034c6348a4bfd5db0ce0156c861684afa6e2fe270a510fddac2`, `scry` `9de9dfa950fb9bfc0e5c9da6f6b9ce073760b1ef35841e213cf65a2e1042f683`. Claude Code sign-in is not checked by the script |
+| W02 `smoke.ps1 -Manual` | Start, connect, launch, type, resize, reattach, end | pass | `scryne-smoke-20261201-125119.log`: `RESULT PASSED (21 checks)`, colour, full screen (`edit`) and resize among them. On the fixed build: `scryne-smoke-20261201-193354.log`, `RESULT PASSED (21 checks)`, the same three manual checks passed |
 | W03 Start the daemon | R5.2 | not run: gap | Covered by W02 (`scryne-smoke-20261201-125119.log`) section 1: `scryned version`; `scryned start` returned with `scryned started` |
 | W04 Connect | A03, Credential Manager | not run: gap | Covered by W02 section 2: `scry login` stored the token in Credential Manager, `scry version` showed `protocol 0.2` and the workspace, and cleanup removed the entry |
-| W05 Descriptor DACL | A05 | | |
+| W05 Descriptor DACL | A05 | pass | `icacls` on `endpoint.json`: only `ARCHOLOGY-W\rsteh:(F)`, no `(I)`. After `/grant "*S-1-1-0:(R)"`, `scry ls` exit 1: `the daemon's descriptor is not trusted: ... is not safe storage: other users can use it`. After `/remove "*S-1-1-0"`, `scry ls` exit 0, session listed |
 | W06 Launch | R5.2, A03 | not run: gap | Covered by W02 section 3: `root add` printed the path with no `\\?\` prefix and `present`; `new --cwd`; `ls` showed it `running` and `free` |
-| W07 Type | R5.2, A19 shell | | |
+| W07 Type | R5.2, A19 shell | fail, then pass on the fixed build | `scryne-42`, Up arrow, `"héllo ✓ 日本"`, colour and resize as expected. Ctrl+C did not stop `ping -t 127.0.0.1`: `scryned start` launches the daemon with `CREATE_NEW_PROCESS_GROUP`, which disables Ctrl+C in it, and session processes inherit that. Fixed (see the plan); on the fixed build Ctrl+C typed in Windows Terminal stopped `ping -t` and the prompt returned |
 | W08 cmd.exe | A19 | | |
 | W09 Leave and come back | A03 | not run: gap | Covered by W02 section 5: output made while detached (`back-2`) shown on reattach |
 | W10 Edit and save in the session | R5.2, A19 | not run: gap | Mostly covered by W02 section 6: `edit` drew full screen and quit, and resizing redrew. Saving from `edit` in a session was not checked; W11 saves with Edit through `scry edit` |
@@ -775,7 +785,8 @@ Windows: 11 Pro 10.0.26200 (build 26200), x86-64, Windows PowerShell
 | W16 Clients and terminals that go away | A21 UI kill, Windows platform row | | |
 | W17 End and stop | A03, A21 stop | not run: gap | Covered by W02 sections 7 and 8: `end` returned once the shell was gone, `ls` showed `exited`, `remove`, `daemon inspect` with no sessions, daemon stopped |
 | W18 Sign-out and restart | A21 | | |
-| W19 Windows → Ubuntu SSH | R5.2, A03, A10 helper loss | | |
+| W19 Windows → Ubuntu SSH | R5.2, A03, A10 helper loss | pass; its `scry edit` bug fixed and rerun | Against `res@tardis` (see W01), paths `/home/res/...`. Login printed `ubuntu` and the workspace; `root add scryne-win` exit 2 (`is relative; give a remote daemon absolute paths`), `/home/res/scryne-win` `present`; session `bash -l`: `uname`, `vim`, `less`. Killing the `remote bridge` `ssh.exe` ended the attach with exit 1 (`the connection was lost`); `ls` showed it `running` and a new attach worked. `put --create` of `win.txt` then `Win.txt` both `created`, `ls-files` listed both. A short `scry edit` with Edit saved `written`. Bug: an edit left open more than 30 seconds lost the connection (`scry edit` blocks its runtime, so no pings; the daemon closes after 30 s) and the copy was kept; `ssh.exe` exiting then reset the console to code page 437, so Edit's box drawing turned to `ΓöÇ`; fixed (see the plan). On the fixed build, `scry edit` of `win.txt` left open more than 45 seconds kept clean box drawing and saved `written`, and a local `scry edit` of `$Twork
+otes.md` left open as long also saved `written`. End, remove, `root remove`, `token revoke` of the in-use `scry ubuntu` token (exit 0) and `cmdkey /delete` done |
 | W20 Windows → Mac SSH | R5.2, A03 | not run: gap | The same Windows client code as W19; the Mac side passed from the Mac mini (M3–M8), APFS case behaviour included |
 | W21 Windows → Ubuntu and Mac private WSS | R5.2, A03 | not run: gap | `private_wss_trusts_a_local_ca_or_a_provisioned_pin` (`app/crates/scry/tests/routes.rs`) runs on CI's `windows-latest` against a local daemon: trust by CA file and by pin; another CA, a name the certificate does not cover, the wrong workspace and another key refused; a cut connection followed by a working one. Not covered on Windows: attaching over WSS (that part of the test is Unix-only), WSS across a real network, and losing the network |
 | W22 Links, failures, sleep, kill and retire, Linux → Windows | A35, A30, A10, A21, cross-platform row | not run: gap | Unless run by hand |

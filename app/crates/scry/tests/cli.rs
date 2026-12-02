@@ -1,9 +1,11 @@
 //! `scry` against an in-process daemon, a fake daemon that drops a reply,
 //! and (on Linux) a daemon it starts itself.
 
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -731,6 +733,100 @@ fn editor_in(dir: &Path, name: &str, unix: &str, windows: &str) -> PathBuf {
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         path
     }
+}
+
+/// Waits up to ten seconds for `path` to exist.
+fn appears(path: &Path) -> bool {
+    for _ in 0..400 {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    false
+}
+
+/// Forwards TCP connections to `target` until `cut` ends the open ones.
+struct Proxy {
+    port: u16,
+    live: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl Proxy {
+    fn to(target: SocketAddr) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let live = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&live);
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let Ok(server) = TcpStream::connect(target) else { continue };
+                kept.lock().unwrap().extend([client.try_clone().unwrap(), server.try_clone().unwrap()]);
+                for (mut from, mut to) in [(client.try_clone().unwrap(), server.try_clone().unwrap()), (server, client)]
+                {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(Shutdown::Write);
+                    });
+                }
+            }
+        });
+        Self { port, live }
+    }
+
+    fn cut(&self) {
+        for stream in self.live.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// An editor left open past the daemon's 30-second ping deadline lost the
+/// connection that read the file, and the save with it. Here a proxy ends
+/// that connection while the editor is open: the save goes over a new one.
+#[test]
+fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let mut descriptor = world.descriptor();
+    let address = descriptor.url.trim_start_matches("wss://").trim_end_matches("/rpc").parse().unwrap();
+    let proxy = Proxy::to(address);
+    descriptor.url = format!("wss://127.0.0.1:{}/rpc", proxy.port);
+    world.write_descriptor(&descriptor);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = world.root.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(dir).unwrap();
+    let shown = PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    assert_eq!(code(&world.scry(&["root", "add", shown.to_str().unwrap()], "")), 0);
+    let notes = shown.join("notes.md");
+    std::fs::write(&notes, "one\n").unwrap();
+
+    let (opened, go) = (world.root.join("opened"), world.root.join("go"));
+    let waits = editor(
+        &world,
+        "waits",
+        &format!(
+            r#"touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; printf 'edited\n' >> "$1""#,
+            opened.display(),
+            go.display()
+        ),
+        &format!(
+            "echo.> \"{}\"\r\n:wait\r\nif not exist \"{}\" (ping -n 2 127.0.0.1 >nul & goto wait)\r\necho edited>> %1",
+            opened.display(),
+            go.display()
+        ),
+    );
+    let edit = world.command(&["edit", notes.to_str().unwrap()], &[("VISUAL", waits.as_os_str())]).spawn().unwrap();
+    assert!(appears(&opened), "the editor never started");
+    proxy.cut();
+    std::fs::write(&go, "").unwrap();
+    let edited = edit.wait_with_output().unwrap();
+    assert_eq!(code(&edited), 0, "{}", err(&edited));
+    assert_eq!(fields(&edited)[1], "written");
+    let expected = if cfg!(windows) { "one\nedited\r\n" } else { "one\nedited\n" };
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), expected);
 }
 
 #[test]

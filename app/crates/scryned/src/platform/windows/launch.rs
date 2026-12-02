@@ -11,7 +11,8 @@ use std::process::{Child, Command, Stdio};
 
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation};
 use windows_sys::Win32::System::Console::{
-    FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+    SetStdHandle,
 };
 use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
 
@@ -55,12 +56,19 @@ fn keep_standard_handles() {
 }
 
 pub fn detach_self() -> io::Result<()> {
+    // `CREATE_NEW_PROCESS_GROUP` turned Ctrl+C off in this process, and the
+    // programs its sessions run would inherit that: Ctrl+C typed into a
+    // session would not stop them. Turned back on, it reaches only them,
+    // since this process has no console.
+    // SAFETY: a null handler with FALSE only sets this process's flag.
+    let ctrl_c = check(unsafe { SetConsoleCtrlHandler(None, 0) });
     // SAFETY: FreeConsole takes no arguments.
-    match check(unsafe { FreeConsole() }) {
+    let freed = match check(unsafe { FreeConsole() }) {
         // A process started without a console has nothing to detach from.
         Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER_CODE) => Ok(()),
         other => other,
-    }
+    };
+    ctrl_c.and(freed)
 }
 
 /// `ERROR_INVALID_PARAMETER`, as `io::Error` reports it.
