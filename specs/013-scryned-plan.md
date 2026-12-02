@@ -1167,7 +1167,17 @@ test.
   - CI builds no Linux arm64 binaries (L1 builds them).
   - No Phase 14 task names Ubuntu A21 (U1–U3). Gaps unless run: arm64
     A21 (L7); on Windows, links, save failures, sleep, daemon kill and
-    retire, and a Linux client (W22).
+    retire, and a Linux client (W22). `scripts\windows-rows.ps1` now
+    checks junctions, a denied directory, a file held open, daemon kill,
+    stop and retire on Windows; its results are not recorded yet.
+  - On Windows the detached daemon inherits every inheritable handle of
+    the process that ran `scryned start` (or the `scry` that started it),
+    not only that process's standard handles, which `spawn_detached` makes
+    non-inheritable. A pipe passed through, such as a script's output when
+    `powershell -File script.ps1 | ...` or `> file` runs `scryned start`,
+    stays open until the daemon exits, so the reader waits for it. Found
+    with `windows-rows.ps1 -Restart start`, which leaves its daemon
+    running. Not fixed.
 
 ## Phase 15 - Conformance and close-out
 

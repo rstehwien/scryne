@@ -123,7 +123,7 @@ on the owner's machines:
 | Mac mini | `cargo test --workspace` on the Mac | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu, `--podman` | Live programs, sleep and wake, reboot, sign-out, launchd |
 | MacBook Air (optional) | `cargo test --workspace` on the laptop | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu | [Laptop sleep](#macbook-air-optional): lid closed, on battery |
 | Linux arm64 (Podman on the Mac mini) | `scripts/linux-in-container.sh --test` | `scripts/macos-rows.sh --podman` | Live programs, container recreation |
-| Windows | CI | — | [The manual test](#windows-manual-test) |
+| Windows | CI | `scripts\windows-rows.ps1`: local, `-SshHost` to Ubuntu, `-Restart` | [The manual test](#windows-manual-test): what the script prompts for, and W20–W22 |
 | Ubuntu x86-64 | CI and this machine | — | [Reboot, sign-out and systemd](#ubuntu-reboot-sign-out-and-systemd) |
 
 Write down the commit and the binaries' `sha256` lines (the logs print
@@ -169,6 +169,63 @@ well.
 The script needs `bash` (macOS's 3.2 does), `perl`, `mkfifo` and `pgrep`.
 `--keep` leaves the scratch directories. Section 11 asks before it starts;
 answer `n` to leave it out of a run.
+
+### The Windows row script
+
+`scripts\windows-rows.ps1` runs most of the [Windows manual
+test](#windows-manual-test) from Windows Terminal, in Windows PowerShell
+5.1, with the log, `PASS`, `FAIL` and `SKIP` lines and `RESULT` of the
+other scripts: `scryne-rows-windows-<route>-<time>.log` in the current
+directory. Its login token goes to Credential Manager as
+`rows-<id>.scryne`, and the run deletes it.
+
+| Route | Daemon | Run |
+| --- | --- | --- |
+| local | An isolated daemon from `<bin>`, stopped at the end | `powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 [-Manual] [<bin>]` |
+| SSH | Your daemon on the host, as in W19 | `... windows-rows.ps1 [-Manual] -SshHost res@tardis -RemoteScry /home/res/scryne-bin/scry [<bin>]` |
+| Restart | An isolated daemon left running across a sign-out or restart | `... windows-rows.ps1 -Restart start`, sign out or restart, then `... -Restart check` |
+
+`<bin>` is `$HOME\scryne-bin` by default. A daemon already running from
+`<bin>` is left alone. Over SSH the run touches only what it makes, as
+`macos-rows.sh` does, and checks on the host that its token ends revoked.
+`-Keep` leaves the scratch directories.
+
+With `-Manual` the script stops before each step a person has to do, says
+in this window what to do (in the session, or in another tab or window it
+opens), waits for Enter, then checks what it can and asks `y`, `n` or `s`
+(skipped) for the rest. Run it in a window you can resize, with `edit` and
+`claude` installed. `-Agent` names another agent CLI; over SSH the agent
+runs on the host, so it is skipped unless `-Agent` is given.
+
+| Section | Steps | Checks | Routes |
+| --- | --- | --- | --- |
+| 1, 2 | W03, W04, A07 | `scryned start` returns and one daemon runs; login; the token in Credential Manager; `version` at protocol 0.2; issue, list (no secret) and revoke a second token, and the first still works | both; start local only |
+| 3 | W05, A05 | The descriptor's ACL is only you, `(F)`, not inherited; readable by Everyone it is refused and starts no daemon; with the grant removed it works; another workspace ID and another key are refused | local |
+| 4 | W06, W19 | `root add` prints `present` and no `\\?\`; over SSH a relative root is refused with exit 2; `new`; `ls` shows it `running` and `free` | both |
+| 5 | W07, W19, A19 | Through pipes: typing, the working directory, `uname` over SSH, red as SGR, Unicode out and typed in, Up arrow, Ctrl+C stopping `ping -t` (`ping` on Linux), Ctrl+] with exit 0, then `running` and `free` | both |
+| 6 | W09 | Output made while detached is there on reattach | both |
+| 7 | W08 | `cmd.exe` prompts in the directory, runs commands, no UNC error; `end` | local |
+| 8 | W16, W19 | `scry.exe` ended as Task Manager does: the session keeps running, `free` within 5 seconds; over SSH, the route's `ssh.exe` ended: exit 1 and the session keeps running; a new attach works | both |
+| 9 | W14, A20, A22 | An OSC 9 notification with nobody attached is in the inbox, unread, with its text; `read`; a stale revision refused; `clear` sets it idle; Ctrl+C ends the notifier | both |
+| 10 | W11, W12, W19, A23–A26, A30, A35 | `stat` of exact CRLF bytes, `ls-files`, `cat`, `get`, `watch` sees another writer, a save over a replaced revision conflicts, `put --rev` written then refused, `put --create`, `scry edit` with a scripted editor; case aliases name one file on NTFS and two on ext4; saves through junctions inside and out of the root; a save into a directory denied to you, and over a file held open without sharing, fails and changes nothing | both; junctions and A30 local |
+| 11 | W15, A46 | `git discover`, `repos`, `status`, `log`, `diff`; `search names` and `search text` | both; git when the host has it |
+| 12 (`-Manual`) | W07, W10, W13, W11, W16 | In an interactive attach: colour, `edit` in the session (`vim` and `less` over SSH), resizing. The agent CLI: `inbox --all` lists the session while it waits for approval, its screen comes back on reattach, it answers. `scry edit` in Edit left open 40 seconds saves; again, with a line the script appends while Edit is open, it is refused and your copy kept. A tab attached to the session, closed: the session is `free` within 5 seconds | both; the agent over SSH with `-Agent` |
+| 13 | W17 | `end` returns once the shell is gone, `ls` shows it exited, `remove` | both |
+| 14 | W17, W22 A21 | The daemon ended as Task Manager does: its descriptor is left, the next command starts one, the session is `lost` and `resume` starts it again; `daemon stop` refused at a stale revision and without the session confirmed, then stops; with `-Manual`, closing the window that ran `scryned start` leaves the daemon running; `daemon retire` refuses new sessions and exits once the last one ends | local |
+
+`-Restart start` (W18) starts an isolated daemon with a session running
+`ping -t`, records it in `$HOME\scryne-rows-restart.json`, and says what to
+do next. `-Restart check`, after a sign-out or a restart, records whether
+the daemon survived and the session's state, checks that nothing started
+a daemon by itself, requires `lost` after a restart, resumes a lost
+session, and removes everything. Run each in a window of its own, and do
+not pipe or redirect `start`'s output: the daemon keeps it open while it
+runs.
+
+Section 9 keeps the notifier running, as an agent waiting for input does:
+where the shell marks commands (OSC 133, or the OSC 3008 that systemd's
+`/etc/profile.d/80-systemd-osc-context.sh` sends on Ubuntu 26.04), what a
+command reported ends when the command does.
 
 ### macOS rows
 
@@ -411,6 +468,11 @@ Spec R5.2, on native Windows (WSL does not count), in Windows Terminal with
 Windows PowerShell 5.1 unless a step says otherwise. Each step lists what to
 expect; anything else is a failure to record with what was seen. Use the
 same commit as the other hosts.
+
+After W01 and W02, [the row script](#the-windows-row-script) runs W03–W17
+and W19 (`-Manual` for the steps a person does, `-SshHost` for W19) and
+W18 (`-Restart`); record its logs in the results. The steps below say what
+each one checks, and are how to run one by hand.
 
 **W01. Install the prerequisites.**
 
@@ -785,8 +847,7 @@ PASSED (18 checks)`); the rows below say which steps ran on it.
 | W16 Clients and terminals that go away | A21 UI kill, Windows platform row | | |
 | W17 End and stop | A03, A21 stop | not run: gap | Covered by W02 sections 7 and 8: `end` returned once the shell was gone, `ls` showed `exited`, `remove`, `daemon inspect` with no sessions, daemon stopped |
 | W18 Sign-out and restart | A21 | | |
-| W19 Windows → Ubuntu SSH | R5.2, A03, A10 helper loss | pass; its `scry edit` bug fixed and rerun | Against `res@tardis` (see W01), paths `/home/res/...`. Login printed `ubuntu` and the workspace; `root add scryne-win` exit 2 (`is relative; give a remote daemon absolute paths`), `/home/res/scryne-win` `present`; session `bash -l`: `uname`, `vim`, `less`. Killing the `remote bridge` `ssh.exe` ended the attach with exit 1 (`the connection was lost`); `ls` showed it `running` and a new attach worked. `put --create` of `win.txt` then `Win.txt` both `created`, `ls-files` listed both. A short `scry edit` with Edit saved `written`. Bug: an edit left open more than 30 seconds lost the connection (`scry edit` blocks its runtime, so no pings; the daemon closes after 30 s) and the copy was kept; `ssh.exe` exiting then reset the console to code page 437, so Edit's box drawing turned to `ΓöÇ`; fixed (see the plan). On the fixed build, `scry edit` of `win.txt` left open more than 45 seconds kept clean box drawing and saved `written`, and a local `scry edit` of `$Twork
-otes.md` left open as long also saved `written`. End, remove, `root remove`, `token revoke` of the in-use `scry ubuntu` token (exit 0) and `cmdkey /delete` done |
+| W19 Windows → Ubuntu SSH | R5.2, A03, A10 helper loss | pass; its `scry edit` bug fixed and rerun | Against `res@tardis` (see W01), paths `/home/res/...`. Login printed `ubuntu` and the workspace; `root add scryne-win` exit 2 (`is relative; give a remote daemon absolute paths`), `/home/res/scryne-win` `present`; session `bash -l`: `uname`, `vim`, `less`. Killing the `remote bridge` `ssh.exe` ended the attach with exit 1 (`the connection was lost`); `ls` showed it `running` and a new attach worked. `put --create` of `win.txt` then `Win.txt` both `created`, `ls-files` listed both. A short `scry edit` with Edit saved `written`. Bug: an edit left open more than 30 seconds lost the connection (`scry edit` blocks its runtime, so no pings; the daemon closes after 30 s) and the copy was kept; `ssh.exe` exiting then reset the console to code page 437, so Edit's box drawing turned to `ΓöÇ`; fixed (see the plan). On the fixed build, `scry edit` of `win.txt` left open more than 45 seconds kept clean box drawing and saved `written`, and a local `scry edit` of `$T\work\notes.md` left open as long also saved `written`. End, remove, `root remove`, `token revoke` of the in-use `scry ubuntu` token (exit 0) and `cmdkey /delete` done |
 | W20 Windows → Mac SSH | R5.2, A03 | not run: gap | The same Windows client code as W19; the Mac side passed from the Mac mini (M3–M8), APFS case behaviour included |
 | W21 Windows → Ubuntu and Mac private WSS | R5.2, A03 | not run: gap | `private_wss_trusts_a_local_ca_or_a_provisioned_pin` (`app/crates/scry/tests/routes.rs`) runs on CI's `windows-latest` against a local daemon: trust by CA file and by pin; another CA, a name the certificate does not cover, the wrong workspace and another key refused; a cut connection followed by a working one. Not covered on Windows: attaching over WSS (that part of the test is Unix-only), WSS across a real network, and losing the network |
 | W22 Links, failures, sleep, kill and retire, Linux → Windows | A35, A30, A10, A21, cross-platform row | not run: gap | Unless run by hand |
