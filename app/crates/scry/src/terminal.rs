@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Read, Write};
-use std::path::{Component, Path};
+
 use std::time::Duration;
 
 use scryne_client::input::{Frame as InputFrame, Input, Notice};
@@ -15,7 +15,7 @@ use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::Attachment;
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::screen::{Color, RowData, Run, Screen, flags};
-use scryne_protocol::types::{Id, Name, Row, U64};
+use scryne_protocol::types::{Id, Row, U64};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -62,24 +62,6 @@ pub async fn ls(context: &Context) -> Result<()> {
     Ok(())
 }
 
-/// The root that contains `path` most closely, and the path's segments
-/// below it. Only UTF-8 components can be named here.
-fn locate<'a>(roots: impl Iterator<Item = &'a Row>, path: &Path) -> Option<(Id, Vec<Name>)> {
-    roots
-        .filter_map(|row| {
-            let rest = path.strip_prefix(text(row, "displayPath")).ok()?;
-            let segments: Option<Vec<Name>> = rest
-                .components()
-                .map(|part| match part {
-                    Component::Normal(name) => name.to_str().map(Name::utf8),
-                    _ => None,
-                })
-                .collect();
-            Some((row.id.clone(), segments?))
-        })
-        .min_by_key(|(_, segments)| segments.len())
-}
-
 /// What `scry new` starts.
 pub struct New<'a> {
     pub project: Option<&'a str>,
@@ -98,14 +80,11 @@ pub async fn new(context: &Context, new: New<'_>) -> Result<()> {
         return Err(Error::Usage("give exactly one of --profile or a command after --".into()));
     }
     let mut connected = connect_to(context).await?;
-    let cwd = connected.native_path(new.cwd.unwrap_or("."))?;
-    let view = connected.sync().await?;
-    let (root, segments) = locate(view.rows().filter(|row| row.kind == "root"), &cwd)
-        .ok_or_else(|| Error::Failed(format!("no root contains {}; add one with `scry root add`", cwd.display())))?;
+    let cwd = connected.location(new.cwd.unwrap_or(".")).await?;
     let size = local_size();
     let mut params = json!({
         "projectId": new.project.map(id).transpose()?,
-        "cwd": {"workspaceId": connected.workspace_id, "rootId": root, "segments": segments},
+        "cwd": cwd,
         "size": {"cols": size.cols, "rows": size.rows},
         "meta": {},
     });
@@ -802,19 +781,5 @@ mod tests {
         assert_eq!(plan(&row(80, json!(null)), &mine, window), Fit::Take, "a free terminal is taken with the size");
         assert_eq!(plan(&row(80, json!("connA")), &mine, window), Fit::Resize);
         assert_eq!(plan(&row(80, json!("connB")), &mine, window), Fit::Leave, "another holder's size stands");
-    }
-
-    #[test]
-    fn a_path_resolves_to_its_closest_root() {
-        let root = |id: &str, path: &str| Row {
-            kind: "root".into(),
-            id: Id::new(id).unwrap(),
-            revision: Id::new("r").unwrap(),
-            value: json!({"displayPath": path}).as_object().unwrap().clone(),
-        };
-        let rows = [root("outer", "/w"), root("inner", "/w/app"), root("other", "/x")];
-        let (found, segments) = locate(rows.iter(), Path::new("/w/app/src/bin")).unwrap();
-        assert_eq!((found.as_str(), segments), ("inner", vec![Name::utf8("src"), Name::utf8("bin")]));
-        assert!(locate(rows.iter(), Path::new("/y")).is_none());
     }
 }

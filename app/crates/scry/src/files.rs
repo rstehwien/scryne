@@ -604,7 +604,27 @@ async fn current_text(connected: &mut Connected, file: &Location) -> Option<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::split_quoted;
+    use std::path::Path;
+
+    use scryne_protocol::types::{Id, Name, Row};
+    use serde_json::json;
+
+    use super::{locate, split_quoted};
+
+    #[test]
+    fn a_path_resolves_to_its_closest_root() {
+        let root = |id: &str, path: &str| Row {
+            kind: "root".into(),
+            id: Id::new(id).unwrap(),
+            revision: Id::new("r").unwrap(),
+            value: json!({"displayPath": path}).as_object().unwrap().clone(),
+        };
+        let rows = [root("outer", "/w"), root("inner", "/w/app"), root("other", "/x")];
+        let workspace = Id::new("w").unwrap();
+        let found = locate(&rows, &workspace, Path::new("/w/app/src/bin"), false).unwrap();
+        assert_eq!((found.root_id.as_str(), found.segments), ("inner", vec![Name::utf8("src"), Name::utf8("bin")]));
+        assert!(locate(&rows, &workspace, Path::new("/y"), false).is_none());
+    }
 
     #[test]
     fn a_windows_editor_setting_splits_outside_double_quotes() {

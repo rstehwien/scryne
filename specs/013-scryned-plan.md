@@ -1192,9 +1192,18 @@ test.
     on Linux 5.11 and later, otherwise `fcntl` up to `getdtablesize`), in
     `platform/unix/launch.rs`, for both the plain and the `systemd-run`
     launch. The same test, now on every platform, starts the daemon from
-    `sh -c 'exec scryned start 9>&1 ...'`. Not yet compiled or run on
-    Linux or macOS: this machine has no Unix toolchain, so CI is the first
-    check.
+    `sh -c 'exec scryned start 9>&1 ...'`. CI passes it on Ubuntu and
+    macOS (run 46898170999).
+  - Fixed: `scry new` found no root for another spelling of a root's
+    directory, where the file commands did: it matched the path as given,
+    and they also try it canonicalized. CI's Windows temp directory is an
+    8.3 name (`C:\Users\RUNNER~1\...`), which `root add` canonicalizes, so
+    `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon` failed there
+    (run 46898170999); on macOS `scry new` in `/tmp/...` failed the same
+    way for a root added as `/private/tmp/...`. `scry new` now locates its
+    directory as the file commands do. Test
+    `new_finds_the_root_of_another_spelling_of_its_directory` (a link on
+    Unix, other case on Windows; red before).
 
 ## Phase 15 - Conformance and close-out
 

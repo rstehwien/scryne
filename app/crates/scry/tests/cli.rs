@@ -511,6 +511,44 @@ fn new_by_launch_profile_beside_a_connection_profile() {
     assert_eq!((listed[0].as_str(), listed[2].as_str()), (session.as_str(), "running"));
 }
 
+/// Another spelling of a root's directory: on Unix a link to it, as macOS's
+/// `/tmp` is to `/private/tmp`; on Windows the path in other case, as an
+/// 8.3 short name is another spelling of a long one.
+fn alias_of(world: &World, dir: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let alias = world.root.join("alias");
+        std::os::unix::fs::symlink(dir, &alias).unwrap();
+        alias
+    }
+    #[cfg(windows)]
+    {
+        let _ = world;
+        PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\").to_uppercase())
+    }
+}
+
+#[test]
+fn new_finds_the_root_of_another_spelling_of_its_directory() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize({
+        let dir = world.root.join("work");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        dir
+    })
+    .unwrap();
+    assert_eq!(code(&world.scry(&["root", "add", dir.to_str().unwrap()], "")), 0);
+    let alias = alias_of(&world, &dir).join("sub");
+    let program: &[&str] = if cfg!(windows) { &["cmd.exe", "/d", "/k"] } else { &["/bin/sh", "-c", "exec cat"] };
+    let mut args = vec!["new", "--cwd", alias.to_str().unwrap(), "--"];
+    args.extend(program);
+    let created = world.scry(&args, "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+}
+
 #[cfg(unix)]
 #[test]
 fn terminal_sessions_from_new_to_remove() {
