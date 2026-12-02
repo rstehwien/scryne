@@ -1,0 +1,5 @@
+# Scripts run on macOS and Linux keep LF in every checkout: a Windows
+# checkout with core.autocrlf would give them CRLF, which bash and python
+# reject once a script is copied to the host it runs on.
+*.sh text eol=lf
+*.py text eol=lf
