@@ -218,9 +218,7 @@ runs on the host, so it is skipped unless `-Agent` is given.
 do next. `-Restart check`, after a sign-out or a restart, records whether
 the daemon survived and the session's state, checks that nothing started
 a daemon by itself, requires `lost` after a restart, resumes a lost
-session, and removes everything. Run each in a window of its own, and do
-not pipe or redirect `start`'s output: the daemon keeps it open while it
-runs.
+session, and removes everything.
 
 Section 9 keeps the notifier running, as an agent waiting for input does:
 where the shell marks commands (OSC 133, or the OSC 3008 that systemd's

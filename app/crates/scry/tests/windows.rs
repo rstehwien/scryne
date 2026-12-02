@@ -3,6 +3,7 @@
 #![cfg(windows)]
 
 use std::io::{Read, Write};
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
@@ -80,6 +81,20 @@ impl World {
             .unwrap();
         let login = self.scry(&["login"], &format!("{secret}\n"));
         assert!(login.status.success(), "{}", String::from_utf8_lossy(&login.stderr));
+    }
+
+    /// `scry daemon stop` at the revision `scry daemon inspect` gives, for a
+    /// daemon with no sessions.
+    fn stop(&self) {
+        let inspected = self.scry(&["daemon", "inspect"], "");
+        let inspected = String::from_utf8_lossy(&inspected.stdout).into_owned();
+        let revision = inspected
+            .lines()
+            .find_map(|line| line.strip_prefix("revision\t"))
+            .unwrap_or_else(|| panic!("no revision in {inspected:?}"))
+            .to_string();
+        let stopped = self.scry(&["daemon", "stop", "--rev", &revision], "");
+        assert!(stopped.status.success(), "{}", String::from_utf8_lossy(&stopped.stderr));
     }
 
     /// The session's state column in `scry ls`.
@@ -176,4 +191,39 @@ fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
         state = world.state_of(&session);
     }
     assert!(state.starts_with("exited"), "Ctrl+C did not stop ping: the session is {state:?}");
+}
+
+#[test]
+fn the_daemon_keeps_no_pipe_its_launcher_was_given() {
+    let world = World::new("handles");
+    let scryned = PathBuf::from(env!("CARGO_BIN_EXE_scry")).with_file_name("scryned.exe");
+    assert!(scryned.exists(), "run through `cargo test --workspace`, which builds scryned");
+    // A script whose output is read through a pipe runs `scryned start`
+    // with its own output in a file: the pipe passes through `scryned
+    // start` as an inherited handle that is not one of its standard ones.
+    let mut command = Command::new("cmd.exe");
+    command.raw_arg(format!(
+        "/d /c \"\"{}\" start > \"{}\" 2>&1\"",
+        scryned.display(),
+        world.root.join("start.out").display()
+    ));
+    world.env(&mut command);
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut script = command.spawn().unwrap();
+    let mut output = script.stdout.take().unwrap();
+    assert!(
+        script.wait().unwrap().success(),
+        "{}",
+        std::fs::read_to_string(world.root.join("start.out")).unwrap_or_default()
+    );
+
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut rest = Vec::new();
+        let _ = done.send(output.read_to_end(&mut rest).map(|_| rest));
+    });
+    let closed = ended.recv_timeout(Duration::from_secs(10));
+    world.login();
+    world.stop();
+    assert!(closed.is_ok(), "the script's output stays open while the daemon runs");
 }

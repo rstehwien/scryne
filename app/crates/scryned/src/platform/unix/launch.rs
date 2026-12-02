@@ -6,7 +6,20 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Child> {
+/// A process `spawn_detached` started.
+pub type Process = Child;
+
+pub fn process(child: Child) -> Process {
+    child
+}
+
+pub fn has_exited(process: &mut Process) -> io::Result<bool> {
+    Ok(process.try_wait()?.is_some())
+}
+
+pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Process> {
+    // Every descriptor std opens is close-on-exec, so the daemon gets only
+    // these three.
     Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
 }
 

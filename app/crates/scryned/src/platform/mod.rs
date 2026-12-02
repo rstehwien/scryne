@@ -235,8 +235,24 @@ impl Disk for NativeDisk {}
 
 /// Starts `exe` with `args` detached from this process: no terminal, its
 /// own session or process group, outside this process's job on Windows.
-pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<std::process::Child> {
-    native::launch::spawn_detached(exe, args)
+pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Detached> {
+    native::launch::spawn_detached(exe, args).map(Detached)
+}
+
+/// A daemon being started, until it answers or exits.
+pub struct Detached(native::launch::Process);
+
+impl Detached {
+    /// Whether it has exited, without waiting.
+    pub fn has_exited(&mut self) -> io::Result<bool> {
+        native::launch::has_exited(&mut self.0)
+    }
+}
+
+impl From<std::process::Child> for Detached {
+    fn from(child: std::process::Child) -> Self {
+        Self(native::launch::process(child))
+    }
 }
 
 /// Detaches this process from the terminal and session that started it.

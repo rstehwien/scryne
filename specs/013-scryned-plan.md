@@ -1170,14 +1170,18 @@ test.
     retire, and a Linux client (W22). `scripts\windows-rows.ps1` now
     checks junctions, a denied directory, a file held open, daemon kill,
     stop and retire on Windows; its results are not recorded yet.
-  - On Windows the detached daemon inherits every inheritable handle of
-    the process that ran `scryned start` (or the `scry` that started it),
-    not only that process's standard handles, which `spawn_detached` makes
-    non-inheritable. A pipe passed through, such as a script's output when
-    `powershell -File script.ps1 | ...` or `> file` runs `scryned start`,
-    stays open until the daemon exits, so the reader waits for it. Found
-    with `windows-rows.ps1 -Restart start`, which leaves its daemon
-    running. Not fixed.
+  - Fixed: on Windows the detached daemon inherited every inheritable
+    handle of the process that ran `scryned start` (or the `scry` that
+    started it), not only the standard handles `spawn_detached` used to
+    make non-inheritable. A pipe passed through, such as a script's output
+    when `powershell -File script.ps1 | ...` or `> file` runs `scryned
+    start`, stayed open until the daemon exited, so its reader waited.
+    Found with `windows-rows.ps1 -Restart start`, which leaves its daemon
+    running. `spawn_detached` now calls `CreateProcessW` with a
+    `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` holding only the NUL handle it
+    gives as all three standard handles (std's `raw_attribute` is
+    unstable). Test `the_daemon_keeps_no_pipe_its_launcher_was_given`
+    (`app/crates/scry/tests/windows.rs`) failed before the change.
 
 ## Phase 15 - Conformance and close-out
 

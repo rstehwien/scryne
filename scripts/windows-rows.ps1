@@ -449,7 +449,6 @@ if ($Restart) {
         Say 'Now sign out and in, or restart Windows. Then, in Windows Terminal, from this directory:'
         Say "  powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 -Restart check $B"
         Say 'Run start and check once for a sign-out and once for a restart.'
-        Say '(The daemon keeps this window''s output open while it runs: do not pipe start''s output.)'
         Say ''
         if ($script:failed -eq 0) { Say "RESULT  PASSED ($($script:passed) checks)" } else { Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks)" }
         Say "Log: $Log"

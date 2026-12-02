@@ -69,6 +69,7 @@ pub fn start(dirs: &Dirs, exe: &Path, answers: &dyn Fn() -> bool) -> io::Result<
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
+                .map(platform::Detached::from)
         } else {
             platform::spawn_detached(exe, &["serve", "--detached"])
         };
@@ -80,7 +81,7 @@ pub fn start(dirs: &Dirs, exe: &Path, answers: &dyn Fn() -> bool) -> io::Result<
                 // the daemon outlives it.
                 return Ok(Started::Started);
             }
-            if child.try_wait()?.is_some() {
+            if child.has_exited()? {
                 break;
             }
             if Instant::now() >= deadline {
