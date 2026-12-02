@@ -61,15 +61,7 @@ pub fn start(dirs: &Dirs, exe: &Path, answers: &dyn Fn() -> bool) -> io::Result<
     }
     for scope in [true, false].into_iter().filter(|scope| linger() || !scope) {
         let spawned = if scope {
-            Command::new("systemd-run")
-                .args(["--user", "--scope", "--quiet", "--collect", "--"])
-                .arg(exe)
-                .args(["serve", "--detached"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map(platform::Detached::from)
+            platform::spawn_in_scope(exe, &["serve", "--detached"])
         } else {
             platform::spawn_detached(exe, &["serve", "--detached"])
         };

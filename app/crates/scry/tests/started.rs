@@ -1,13 +1,17 @@
-//! A session of a daemon `scryned start` launched, as a user's is: Ctrl+C
-//! typed into it reaches the program it runs.
-#![cfg(windows)]
+//! A daemon `scryned start` launched, as a user's is: it keeps no pipe its
+//! launcher was given, and on Windows Ctrl+C typed into a session reaches
+//! the program it runs.
 
 use std::io::{Read, Write};
-use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Child;
+use std::process::{Command, Output, Stdio};
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 
 use scryne_protocol::methods::CredentialSource;
 use scryne_protocol::types::Time;
@@ -15,8 +19,16 @@ use scryned::credentials::Store;
 use scryned::ops;
 use scryned::paths::Paths;
 
+/// `scryned`, built beside `scry` by `cargo test --workspace`.
+fn scryned() -> PathBuf {
+    let scryned =
+        PathBuf::from(env!("CARGO_BIN_EXE_scry")).with_file_name(format!("scryned{}", std::env::consts::EXE_SUFFIX));
+    assert!(scryned.exists(), "run through `cargo test --workspace`, which builds scryned");
+    scryned
+}
+
 /// Separate daemon and client directories, and the daemon `scryned start`
-/// launched, ended when dropped.
+/// launched, stopped when dropped.
 struct World {
     root: PathBuf,
     paths: Paths,
@@ -25,7 +37,7 @@ struct World {
 
 impl World {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("scry-windows-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("scry-started-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("work")).unwrap();
         let state = root.join("daemon");
@@ -47,10 +59,9 @@ impl World {
     }
 
     /// `scryned start`, as a user runs it.
+    #[cfg(windows)]
     fn start(&mut self) {
-        let scryned = PathBuf::from(env!("CARGO_BIN_EXE_scry")).with_file_name("scryned.exe");
-        assert!(scryned.exists(), "run through `cargo test --workspace`, which builds scryned");
-        let mut command = Command::new(scryned);
+        let mut command = Command::new(scryned());
         command.arg("start");
         self.env(&mut command);
         command.stdin(Stdio::null());
@@ -84,20 +95,18 @@ impl World {
     }
 
     /// `scry daemon stop` at the revision `scry daemon inspect` gives, for a
-    /// daemon with no sessions.
-    fn stop(&self) {
+    /// daemon with no sessions running; whether it stopped.
+    fn stop(&self) -> bool {
         let inspected = self.scry(&["daemon", "inspect"], "");
         let inspected = String::from_utf8_lossy(&inspected.stdout).into_owned();
-        let revision = inspected
-            .lines()
-            .find_map(|line| line.strip_prefix("revision\t"))
-            .unwrap_or_else(|| panic!("no revision in {inspected:?}"))
-            .to_string();
-        let stopped = self.scry(&["daemon", "stop", "--rev", &revision], "");
-        assert!(stopped.status.success(), "{}", String::from_utf8_lossy(&stopped.stderr));
+        let Some(revision) = inspected.lines().find_map(|line| line.strip_prefix("revision\t")) else {
+            return false;
+        };
+        self.scry(&["daemon", "stop", "--rev", revision], "").status.success()
     }
 
     /// The session's state column in `scry ls`.
+    #[cfg(windows)]
     fn state_of(&self, session: &str) -> String {
         let listed = self.scry(&["ls"], "");
         let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
@@ -108,8 +117,16 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        // The detached daemon is the starter's child.
-        if let Some(starter) = self.starter {
+        // The descriptor is there while a daemon runs; `scry` would start
+        // one if none did. A daemon with a running session refuses `stop`;
+        // on Windows the detached daemon is the starter's child, and ends
+        // with it.
+        let running = self.paths.runtime.join("endpoint.json").exists();
+        if running
+            && !self.stop()
+            && cfg!(windows)
+            && let Some(starter) = self.starter
+        {
             let _ = Command::new("powershell")
                 .args(["-NoProfile", "-NonInteractive", "-Command"])
                 .arg(format!(
@@ -123,10 +140,12 @@ impl Drop for World {
 }
 
 /// Reads a child's standard output on a thread, so a test can wait for text.
+#[cfg(windows)]
 struct Watched {
     seen: Arc<Mutex<Vec<u8>>>,
 }
 
+#[cfg(windows)]
 impl Watched {
     fn new(mut stdout: impl Read + Send + 'static) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -156,8 +175,10 @@ impl Watched {
 }
 
 /// Ends the attach if the test fails before it does.
+#[cfg(windows)]
 struct Attached(Child);
 
+#[cfg(windows)]
 impl Drop for Attached {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -165,6 +186,7 @@ impl Drop for Attached {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
     let mut world = World::new("ctrl-c");
@@ -193,29 +215,37 @@ fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
     assert!(state.starts_with("exited"), "Ctrl+C did not stop ping: the session is {state:?}");
 }
 
+/// A script whose output is read through a pipe runs `scryned start` with
+/// its own output in a file, so the pipe reaches `scryned start` as an
+/// inherited handle or descriptor that is not one of its standard ones.
+#[cfg(windows)]
+fn script_starting(scryned: &Path, output: &Path) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("cmd.exe");
+    command.raw_arg(format!("/d /c \"\"{}\" start > \"{}\" 2>&1\"", scryned.display(), output.display()));
+    command
+}
+
+/// As on Windows; on Unix a shell passes a descriptor it opened, here 9,
+/// without close-on-exec.
+#[cfg(unix)]
+fn script_starting(scryned: &Path, output: &Path) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"exec "$0" start 9>&1 >"$1" 2>&1"#]).arg(scryned).arg(output);
+    command
+}
+
 #[test]
 fn the_daemon_keeps_no_pipe_its_launcher_was_given() {
     let world = World::new("handles");
-    let scryned = PathBuf::from(env!("CARGO_BIN_EXE_scry")).with_file_name("scryned.exe");
-    assert!(scryned.exists(), "run through `cargo test --workspace`, which builds scryned");
-    // A script whose output is read through a pipe runs `scryned start`
-    // with its own output in a file: the pipe passes through `scryned
-    // start` as an inherited handle that is not one of its standard ones.
-    let mut command = Command::new("cmd.exe");
-    command.raw_arg(format!(
-        "/d /c \"\"{}\" start > \"{}\" 2>&1\"",
-        scryned.display(),
-        world.root.join("start.out").display()
-    ));
+    let started = world.root.join("start.out");
+    let mut command = script_starting(&scryned(), &started);
     world.env(&mut command);
     command.stdin(Stdio::null()).stderr(Stdio::null());
     let mut script = command.spawn().unwrap();
     let mut output = script.stdout.take().unwrap();
-    assert!(
-        script.wait().unwrap().success(),
-        "{}",
-        std::fs::read_to_string(world.root.join("start.out")).unwrap_or_default()
-    );
+    assert!(script.wait().unwrap().success(), "{}", std::fs::read_to_string(&started).unwrap_or_default());
+    world.login();
 
     let (done, ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -223,7 +253,6 @@ fn the_daemon_keeps_no_pipe_its_launcher_was_given() {
         let _ = done.send(output.read_to_end(&mut rest).map(|_| rest));
     });
     let closed = ended.recv_timeout(Duration::from_secs(10));
-    world.login();
-    world.stop();
+    assert!(world.stop(), "the daemon stops");
     assert!(closed.is_ok(), "the script's output stays open while the daemon runs");
 }

@@ -1146,7 +1146,7 @@ test.
     `SetConsoleCtrlHandler(NULL, FALSE)` (`platform/windows/launch.rs`
     `detach_self`); it has no console, so only its sessions' programs
     see Ctrl+C. Test `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon`
-    (`crates/scry/tests/windows.rs`, red before) starts the daemon with
+    (`crates/scry/tests/started.rs`, red before) starts the daemon with
     `scryned start`, runs `ping -t` and sends 0x03 through `scry attach`.
   - `scry edit` lost its connection when the editor stayed open more than
     30 seconds (W19): it ran the editor with a blocking
@@ -1181,7 +1181,20 @@ test.
     `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` holding only the NUL handle it
     gives as all three standard handles (std's `raw_attribute` is
     unstable). Test `the_daemon_keeps_no_pipe_its_launcher_was_given`
-    (`app/crates/scry/tests/windows.rs`) failed before the change.
+    (`app/crates/scry/tests/started.rs`) failed before the change.
+  - The same on Unix, for a descriptor without close-on-exec that the
+    process running `scryned start` inherited: a pipe a shell opened as
+    `9>&1`, a make jobserver's, a CI runner's. std closes only its own.
+    `smoke.sh` and `macos-rows.sh` start the daemon so, and on Ubuntu with
+    the CI binaries of c3543d3 the pipe stayed open (the only new failure
+    in either script). The detached child now marks every descriptor above
+    2 close-on-exec before exec (`close_range` with `CLOSE_RANGE_CLOEXEC`
+    on Linux 5.11 and later, otherwise `fcntl` up to `getdtablesize`), in
+    `platform/unix/launch.rs`, for both the plain and the `systemd-run`
+    launch. The same test, now on every platform, starts the daemon from
+    `sh -c 'exec scryned start 9>&1 ...'`. Not yet compiled or run on
+    Linux or macOS: this machine has no Unix toolchain, so CI is the first
+    check.
 
 ## Phase 15 - Conformance and close-out
 

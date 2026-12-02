@@ -103,6 +103,29 @@ until_ok() {
 }
 alive() { kill -0 "$1" 2>/dev/null; }
 gone() { ! alive "$1"; }
+# `scryned start` as a script whose output is read through a pipe runs it,
+# with its own output in a file and the pipe passed through as descriptor 9
+# (as a shell, make or a CI runner may pass one): the pipe must close once
+# start returns, or the script's reader waits for the daemon to exit.
+start_through_a_pipe() {
+    echo "\$ { scryned start 9>&1 >start.out 2>&1; } | cat   (in the background)"
+    { "$B/scryned" start 9>&1 >"$W/start.out" 2>&1; } | cat >"$W/start.pipe" &
+    local reader=$!
+    if until_ok 15 gone "$reader"; then
+        pass "a pipe passed to scryned start closes once it returns"
+    else
+        fail "a pipe passed to scryned start closes once it returns" "the daemon holds it open"
+        kill "$reader" 2>/dev/null
+    fi
+    wait "$reader" 2>/dev/null
+    sed 's/^/  /' "$W/start.out"
+    check "daemon starts" grep -q "scryned started" "$W/start.out"
+}
+# How many different texts on the attached screen match the ERE $1: a
+# repaint repeats output, a command run again makes a new one.
+distinct() { bare "$attached" | grep -oE "$1" | sort -u | wc -l | tr -d ' '; }
+# The raw screen matches the Perl regex $1.
+raw_has() { perl -0777 -e '$_ = <STDIN> // ""; exit(/$ARGV[0]/ ? 0 : 1)' "$1" <"$attached"; }
 
 # A script run by `sh` on the daemon's host: here, over ssh, or in the
 # container. Paths in it are the host's.
@@ -168,6 +191,7 @@ ours() {
 session_state() { "$B/scry" ls 2>/dev/null | awk -F'\t' -v id="$1" '$1 == id { print $3 }'; }
 session_rev() { "$B/scry" ls 2>/dev/null | awk -F'\t' -v id="$1" '$1 == id { print $2 }'; }
 is_running() { [ "$(session_state "$1")" = running ]; }
+is_running_free() { [ "$("$B/scry" ls 2>/dev/null | awk -F'\t' -v id="$1" '$1 == id { print $3 " " $4 }')" = "running free" ]; }
 is_exited() { case "$(session_state "$1")" in exited:*) return 0 ;; esac; return 1; }
 new_session() {
     if run "$B/scry" new --cwd "$D/work" --label "$LABEL" -- "$@" >&2; then
@@ -280,7 +304,9 @@ section "1. Start and connect (A03)"
 case "$route" in
     local)
         run "$B/scryned" version
-        if run "$B/scryned" start && has "scryned started"; then pass "daemon starts"; else fail "daemon starts"; fi
+        start_through_a_pipe
+        run "$B/scryned" start
+        check "a second start finds it running and returns" has "already running"
         echo "\$ scryned token new --label $LABEL | tail -1 | scry login $PROFILE"
         out=$("$B/scryned" token new --label "$LABEL" 2>&1 | tail -1 | "$B/scry" login "$PROFILE" 2>&1)
         printf '%s\n' "$out" | sed 's/^/  /'
@@ -384,8 +410,47 @@ attach_start attach-1
 check "attach shows the screen" ready
 keys 'echo rows-$((6*7))\r'
 if shows "rows-42" 10; then pass "typed input runs: rows-42"; else fail "typed input runs"; show_screen; fi
-keys 'pwd\r'
-if shows "$D/work" 10; then pass "the shell runs in the chosen directory"; else fail "the shell runs in the chosen directory"; show_screen; fi
+# Output only the command makes: a prompt can show the directory too.
+keys 'echo cwd=$PWD\r'
+if shows "cwd=$D/work" 10; then pass "the shell runs in the chosen directory"; else fail "the shell runs in the chosen directory"; show_screen; fi
+keys "printf '\\\\033[31mrows-red\\\\033[0m\\\\n'\r"
+shows "rows-red" 10 >/dev/null
+# Red as SGR 31 or 91, or as 256-colour 1 or 9.
+check "colour reaches the screen as SGR red" raw_has '\e\[(?:[0-9;]*;)?(?:31|91|38;5;1|38;5;9)mrows-red'
+keys "printf 'u-\\\\303\\\\251 \\\\342\\\\234\\\\223 \\\\346\\\\227\\\\245\\\\346\\\\234\\\\254\\\\n'\r"
+if shows "u-é✓日本" 10; then pass "Unicode output: an accented letter, a check mark and CJK"; else fail "Unicode output"; show_screen; fi
+keys "printf %s 'é✓日' | od -An -tx1 | tr -d ' \\\\n'; echo\r"
+if shows "c3a9e29c93e697a5" 10; then pass "Unicode input reaches the shell intact"; else fail "Unicode input reaches the shell intact"; show_screen; fi
+case "${SHELL_ON_HOST##*/}" in
+    sh | dash) skip "Up arrow" "$SHELL_ON_HOST may have no line editing" ;;
+    *)
+        # A new value each run.
+        keys 'echo up-$(od -An -N4 -tu4 /dev/urandom | tr -d " ")\r'
+        until_ok 10 eval '[ "$(distinct "up-[0-9]+")" -ge 1 ]'
+        once=$(distinct 'up-[0-9]+')
+        keys '\033[A'
+        sleep 0.7
+        keys '\r'
+        until_ok 10 eval '[ "$(distinct "up-[0-9]+")" -gt "$once" ]'
+        check "Up arrow recalls the last command, which runs again" [ "$once $(distinct 'up-[0-9]+')" = "1 2" ]
+        ;;
+esac
+if host_sh 'ping -c 1 127.0.0.1 >/dev/null 2>&1'; then
+    forever='ping 127.0.0.1' running=icmp_seq
+else
+    forever='while :; do echo tick-$((1+1)); sleep 1; done' running=tick-2
+fi
+keys "$forever\\r"
+if shows "$running" 15; then
+    pass "$forever runs"
+    keys '\003'
+    sleep 1
+    keys 'echo after-$((3+4))\r'
+    if shows "after-7" 10; then pass "Ctrl+C stops it and the shell takes the next command"; else fail "Ctrl+C stops it" "the next command never ran"; show_screen; fi
+else
+    fail "$forever runs" "never saw $running"
+    show_screen
+fi
 keys 'sleep 3; echo back-$((1+1))\r'
 sleep 0.5
 check "Ctrl+] detaches with exit 0" attach_stop
@@ -395,7 +460,15 @@ attach_start attach-2
 if shows "back-2" 10; then pass "reattach shows output made while away"; else fail "reattach shows output made while away"; show_screen; fi
 attach_stop >/dev/null
 
-section "6. Lose the route under an attach (A03, A10 helper loss)"
+section "6. Lose the client or the route under an attach (A03, A10 helper loss, A21 client kill)"
+attach_start attach-kill
+ready || true
+echo "  killing scry attach ($attach_pid) with SIGKILL"
+kill -9 "$attach_pid"
+wait "$attach_pid" 2>/dev/null
+attach_pid=""
+exec 3>&-
+check "a killed client leaves the session running, free within 5 s" until_ok 5 is_running_free "$S"
 if [ "$route" = local ] || [ -n "$published" ]; then
     skip "route loss" "no route helper on this route"
 else
@@ -425,9 +498,13 @@ else
 fi
 
 section "7. Attention (A20, A22)"
+# The notifier keeps running, as an agent waiting for input does: where the
+# shell marks commands (OSC 133, or the OSC 3008 that systemd's
+# /etc/profile.d script sends on Ubuntu 26.04), what a command reported ends
+# when the command does.
 attach_start attach-5
 ready || true
-keys 'sleep 2; printf "\\033]9;rows-note\\007"\r'
+keys 'sleep 2; printf "\\033]9;rows-note\\007"; sleep 600\r'
 sleep 0.3
 attach_stop >/dev/null
 sleep 4
@@ -448,6 +525,13 @@ run "$B/scry" dismiss "$S" --rev "$(nth 1 2)"
 check "dismiss sets it idle" [ "$(nth 1 3)" = idle ]
 run "$B/scry" inbox
 check "the inbox no longer lists it" [ -z "$(field "$S" 1)" ]
+attach_start attach-notifier
+until_ok 10 eval '[ -n "$(bare "$attached")" ]'
+keys '\003'
+sleep 1
+keys 'echo ready-$((5+5))\r'
+check "Ctrl+C ends the notifier" shows "ready-10" 10
+attach_stop >/dev/null
 
 section "8. Files on the daemon's host (A23, A25, A26, A35, case aliases)"
 F="$D/work/notes.md"
@@ -497,6 +581,35 @@ echo "\$ VISUAL=$W/append-editor scry edit $F"
 out=$(VISUAL="$W/append-editor" "$B/scry" edit "$F" 2>&1)
 printf '%s\n' "$out" | sed 's/^/  /'
 check "edit saves the edited copy at the revision it read" eval '[ "$(nth 1 2)" = written ] && [ "$("$B/scry" cat "$F")" = "$(printf "three\nedited")" ]'
+
+# Another program writes the file while the editor is open, as an agent
+# would: the save is refused and the edited copy kept.
+printf '#!/bin/sh\n: > "%s/opened"\nwhile [ ! -e "%s/go" ]; do sleep 0.1; done\nprintf "mine\\n" >> "$1"\n' "$W" "$W" >"$W/waiting-editor"
+chmod +x "$W/waiting-editor"
+rm -f "$W/opened" "$W/go"
+echo "\$ VISUAL=$W/waiting-editor scry edit $F   (in the background)"
+VISUAL="$W/waiting-editor" "$B/scry" edit "$F" >"$W/edit.out" 2>&1 &
+editing=$!
+if until_ok 15 [ -e "$W/opened" ]; then
+    host_sh "printf 'agent\n' >> '$F'"
+    : >"$W/go"
+    wait "$editing"
+    code=$?
+    sed 's/^/  /' "$W/edit.out"
+    check "a save over a change made while the editor was open is refused" eval '[ "$code" -eq 1 ] && grep -q "kept" "$W/edit.out"'
+    check "and the file keeps the other program's line" [ "$("$B/scry" cat "$F" | tail -1)" = agent ]
+else
+    kill "$editing" 2>/dev/null
+    fail "the waiting editor opens"
+fi
+# Longer than the 30 seconds the daemon waits for a ping.
+printf '#!/bin/sh\nsleep 35\nprintf "slow\\n" >> "$1"\n' >"$W/slow-editor"
+chmod +x "$W/slow-editor"
+echo "\$ VISUAL=$W/slow-editor scry edit $F   (the editor takes 35 seconds)"
+out=$(VISUAL="$W/slow-editor" "$B/scry" edit "$F" 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/  /'
+check "an edit open longer than the daemon's ping deadline saves" eval '[ "$code" -eq 0 ] && [ "$(nth 1 2)" = written ] && [ "$("$B/scry" cat "$F" | tail -1)" = slow ]'
 
 host_sh "cd '$D/work' && printf real > real.md && ln -s real.md link.md && printf secret > '$D/outside/secret.md' && ln -s '$D/outside/secret.md' out.md && ln -s nowhere.md dangling.md"
 printf 'real 2' >"$W/real2.txt"

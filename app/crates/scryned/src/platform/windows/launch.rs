@@ -7,7 +7,6 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::path::Path;
-use std::process::Child;
 
 use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::{FreeConsole, STD_ERROR_HANDLE, SetConsoleCtrlHandler, SetStdHandle};
@@ -23,8 +22,9 @@ use super::{check, pty, wide};
 /// A process `spawn_detached` started.
 pub type Process = OwnedHandle;
 
-pub fn process(child: Child) -> Process {
-    OwnedHandle::from(child)
+/// Only logind lingers, so nothing on Windows starts the daemon in a scope.
+pub fn spawn_in_scope(_exe: &Path, _args: &[&str]) -> io::Result<Process> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "systemd scopes are Linux-only"))
 }
 
 pub fn has_exited(process: &mut Process) -> io::Result<bool> {

@@ -80,10 +80,11 @@ Credential Manager access.
 
 | Step | Checks |
 | --- | --- |
-| Start and connect | The daemon starts; `login` stores the token |
+| Start and connect | The daemon starts; `login` stores the token. `smoke.sh` starts it with a pipe on descriptor 9, which must close once `start` returns, and a second `start` must say it is already running |
 | Launch | `root add` reports the directory present; `new` starts a session; `ls` shows it running and free |
-| Type and leave | `scry attach` through pipes shows the prompt; typed `echo` prints `smoke-42`; the shell is in the chosen directory; `Ctrl+]` detaches with exit 0 and releases control |
+| Type and leave | `scry attach` through pipes shows the prompt; typed `echo` prints `smoke-42`; the shell is in the chosen directory; `Ctrl+]` detaches with exit 0 and releases control. `smoke.sh` also sends `Ctrl+C` to a running `ping` (a loop where there is no `ping`), and the shell takes the next command |
 | Reattach | A command left running finishes while nobody is attached, and a new attach shows its output |
+| A client that goes away (`smoke.sh`) | `kill -9` of `scry attach`: within 5 seconds the session is running and free |
 | Manual (`--manual`, `-Manual`) | In an interactive `scry attach`: colours, a full-screen program, and resizing. The script asks for each and records the answer |
 | End | `end` returns once the shell is gone; `ls` shows it exited; `remove` deletes it; `inspect` shows no sessions |
 | Stop | The daemon is stopped |
@@ -154,12 +155,12 @@ well.
 
 | Section | Rows | Checks | Routes |
 | --- | --- | --- | --- |
-| 1, 2 | A03, A07 | `scryned start` (local), login through the route, `version` at protocol 0.2; issue, list (no secret), revoke a second token, and the first still works | all |
+| 1, 2 | A03, A07 | `scryned start` (local) with a pipe on descriptor 9, which closes once it returns, and a second `start` that says it is already running; login through the route, `version` at protocol 0.2; issue, list (no secret), revoke a second token, and the first still works | all |
 | 3 | A05 | State and run directories `0700` and the descriptor `0600`, all yours; a `0644` descriptor (which starts no daemon either), another workspace ID and another key are each refused before anything is sent | modes on all; refusals local only |
-| 4, 5 | A03, A19 | `root add`, `new`, `ls`; typing through `scry attach`, the working directory, `Ctrl+]`, output made while detached | all |
-| 6 | A03, A10 | The route helper (`ssh`, `podman`) killed under an attach: exit 1, the session keeps running, a new attach works | SSH, Podman exec |
-| 7 | A20, A22 | An OSC 9 notification while nobody is attached reaches `inbox` unread; `read`, a stale revision refused, `report done`, `dismiss` | all |
-| 8 | A23, A25, A26, A35, A24 aliases, A30 | `stat` of exact CRLF bytes, `ls-files`, `cat`, `get`, `watch` sees another writer, a save over a replaced revision conflicts, `put --rev`, `put --create`, `edit`; a save through a link inside the root writes the target and keeps the link, through a link out of every root is refused, create never follows a dangling link; case aliases name one file on a volume that ignores case (APFS default) and another file where it does not; a save into a read-only directory fails | all; read-only check not as root |
+| 4, 5 | A03, A19 | `root add`, `new`, `ls`; typing through `scry attach`, the working directory, `Ctrl+]`, output made while detached; red text arrives as an SGR colour; Unicode both ways (`é✓日` printed, and typed bytes reach the shell intact); Up arrow recalls the last command (not in `sh` or `dash`); `Ctrl+C` stops a running `ping` (a loop where there is no `ping`) and the shell takes the next command | all |
+| 6 | A03, A10 | `kill -9` of `scry attach`: within 5 seconds the session is running and free. The route helper (`ssh`, `podman`) killed under an attach: exit 1, the session keeps running, a new attach works | client kill on all; helper on SSH, Podman exec |
+| 7 | A20, A22 | An OSC 9 notification while nobody is attached reaches `inbox` unread; the notifier keeps running, because where the shell marks commands (OSC 3008, OSC 133) a report from a command that has ended is cleared with it; `read`, a stale revision refused, `report done`, `dismiss`; `Ctrl+C` then stops the notifier | all |
+| 8 | A23, A25, A26, A35, A24 aliases, A30 | `stat` of exact CRLF bytes, `ls-files`, `cat`, `get`, `watch` sees another writer, a save over a replaced revision conflicts, `put --rev`, `put --create`, `edit`; a save through a link inside the root writes the target and keeps the link, through a link out of every root is refused, create never follows a dangling link; case aliases name one file on a volume that ignores case (APFS default) and another file where it does not; a save into a read-only directory fails; a `scry edit` whose file changes on the host while the editor is open exits 1 and keeps the host's text; an editor open for 35 seconds, longer than the daemon's ping deadline, still saves | all; read-only check not as root |
 | 9 | A46 | `git discover`, `repos`, `status`, `log`, `diff`; `search names` and `search text` | all; git when the host has it |
 | 10 (`--manual`) | A19 | In an interactive attach: colour, `vim`, `less`, the agent CLI (`--agent`, `claude` by default), resizing, Unicode; you answer each | all |
 | 11 (`--manual`) | A10 | A clock runs in the session while you put the Mac to sleep for at least 60 seconds; within 25 seconds of waking, the attach shows new output or has ended, never hangs; the session still runs and takes typing | all |

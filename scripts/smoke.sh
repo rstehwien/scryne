@@ -56,6 +56,19 @@ run() {
     return "$code"
 }
 field() { printf '%s\n' "$out" | awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }'; }
+# Waits up to $1 seconds for a command to succeed.
+until_ok() {
+    local tenths=$(($1 * 10))
+    shift
+    while [ "$tenths" -gt 0 ]; do
+        "$@" && return 0
+        sleep 0.1
+        tenths=$((tenths - 1))
+    done
+    "$@"
+}
+gone() { ! kill -0 "$1" 2>/dev/null; }
+running_free() { [ "$("$B/scry" ls 2>/dev/null | awk -F'\t' -v id="$1" '$1 == id { print $3 " " $4 }')" = "running free" ]; }
 
 # --- attaching through pipes -------------------------------------------------
 
@@ -182,7 +195,22 @@ echo "log       $LOG"
 
 section "1. Start the daemon"
 run "$B/scryned" version
-if run "$B/scryned" start && printf '%s' "$out" | grep -q "scryned started"; then pass "daemon starts"; else fail "daemon starts"; fi
+# As a script whose output is read through a pipe runs it, with its own
+# output in a file and the pipe passed through as descriptor 9 (as a shell,
+# make or a CI runner may pass one): the pipe must close once start returns.
+echo "\$ { scryned start 9>&1 >start.out 2>&1; } | cat   (in the background)"
+{ "$B/scryned" start 9>&1 >"$W/start.out" 2>&1; } | cat >"$W/start.pipe" &
+reader=$!
+if until_ok 15 gone "$reader"; then
+    pass "a pipe passed to scryned start closes once it returns"
+else
+    fail "a pipe passed to scryned start closes once it returns" "the daemon holds it open"
+    kill "$reader" 2>/dev/null
+fi
+wait "$reader" 2>/dev/null
+sed 's/^/  /' "$W/start.out"
+if grep -q "scryned started" "$W/start.out"; then pass "daemon starts"; else fail "daemon starts"; fi
+if run "$B/scryned" start && printf '%s' "$out" | grep -q "already running"; then pass "a second start finds it running"; else fail "a second start finds it running"; fi
 
 section "2. Connect"
 echo "\$ scryned token new --label smoke | tail -1 | scry login $PROFILE"
@@ -207,8 +235,24 @@ attach_start attach-1
 if ready; then pass "attach shows the screen"; else fail "attach shows the screen"; fi
 keys 'echo smoke-$((40+2))\r'
 if shows "smoke-42" 10; then pass "typed input runs: smoke-42"; else fail "typed input runs" "smoke-42 not seen"; show_screen; fi
-keys 'pwd\r'
-if shows "$W/work" 10; then pass "the shell runs in the chosen directory"; else fail "the shell runs in the chosen directory"; show_screen; fi
+# Output only the command makes: a prompt can show the directory too.
+keys 'echo cwd=$PWD\r'
+if shows "cwd=$W/work" 10; then pass "the shell runs in the chosen directory"; else fail "the shell runs in the chosen directory"; show_screen; fi
+if ping -c 1 127.0.0.1 >/dev/null 2>&1; then
+    forever='ping 127.0.0.1' running=icmp_seq
+else
+    forever='while :; do echo tick-$((1+1)); sleep 1; done' running=tick-2
+fi
+keys "$forever\\r"
+if shows "$running" 15; then
+    keys '\003'
+    sleep 1
+    keys 'echo after-$((3+4))\r'
+    if shows "after-7" 10; then pass "Ctrl+C stops $forever"; else fail "Ctrl+C stops $forever" "the next command never ran"; show_screen; fi
+else
+    fail "$forever runs" "never saw $running"
+    show_screen
+fi
 if attach_stop; then pass "Ctrl+] detaches with exit 0"; else fail "Ctrl+] detaches with exit 0"; fi
 run "$B/scry" ls
 if [ "$(field "$S" 3) $(field "$S" 4)" = "running free" ]; then pass "still running, control released"; else fail "still running, control released"; fi
@@ -226,6 +270,16 @@ sleep 5
 attach_start attach-3
 if shows "back-2" 10; then pass "reattach shows output made while away: back-2"; else fail "reattach shows output made while away"; show_screen; fi
 attach_stop || true
+
+section "5a. A client that goes away"
+attach_start attach-kill
+ready || true
+echo "  killing scry attach ($attach_pid) with SIGKILL"
+kill -9 "$attach_pid"
+wait "$attach_pid" 2>/dev/null
+attach_pid=""
+exec 3>&-
+if until_ok 5 running_free "$S"; then pass "a killed client leaves the session running, free within 5 s"; else fail "a killed client leaves the session running, free within 5 s"; fi
 
 if [ "$manual" = 1 ]; then
     section "6. Manual checks"

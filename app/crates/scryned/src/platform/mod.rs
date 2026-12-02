@@ -239,6 +239,11 @@ pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Detached> {
     native::launch::spawn_detached(exe, args).map(Detached)
 }
 
+/// As [`spawn_detached`], inside a `systemd-run --user --scope`; Linux only.
+pub fn spawn_in_scope(exe: &Path, args: &[&str]) -> io::Result<Detached> {
+    native::launch::spawn_in_scope(exe, args).map(Detached)
+}
+
 /// A daemon being started, until it answers or exits.
 pub struct Detached(native::launch::Process);
 
@@ -246,12 +251,6 @@ impl Detached {
     /// Whether it has exited, without waiting.
     pub fn has_exited(&mut self) -> io::Result<bool> {
         native::launch::has_exited(&mut self.0)
-    }
-}
-
-impl From<std::process::Child> for Detached {
-    fn from(child: std::process::Child) -> Self {
-        Self(native::launch::process(child))
     }
 }
 
