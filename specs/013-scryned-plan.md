@@ -1095,6 +1095,10 @@ test.
   pending.
 - Linux arm64 (Podman on the Mac mini) at `97d8430`: L1 (354 tests) and
   L2–L6 pass; L7 is a gap (no native arm64 Linux host).
+- Windows 11 Pro (build 26200) at `c3543d3`: the native `AGENTS.md` checks
+  (332 tests) and W02 (`smoke.ps1 -Manual`, 21 checks) pass; W03, W04,
+  W06, W09, W10, W17, W20 and W21 are recorded as gaps, covered by W02,
+  W19 or Windows CI; W01, W05, W07, W08, W11–W16, W18 and W19 pending.
 - Fixed during the Mac mini runs: the emulator keeps a tab in the blank cell
   it started from, and `screen-v1` rows carried it as text, so `scry attach`
   wrote a raw tab and `ls` columns shifted and kept stale characters (seen

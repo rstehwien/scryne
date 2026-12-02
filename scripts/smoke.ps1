@@ -1,20 +1,151 @@
 # Scryne platform smoke test for Windows. See docs/platform-testing.md.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 [-Manual] [-Keep] <directory with scry.exe and scryned.exe>
+#   powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 -Prereqs [-SshHost user@host,...] [<directory>]
 #
 # Runs an isolated daemon (its own state, settings and client directories),
 # drives a real PowerShell session through `scry`, and writes every command,
 # its output, a PASS or FAIL per check, and the daemon log to
 # .\scryne-smoke-<time>.log. -Manual adds checks a person makes in an
 # interactive `scry attach`. -Keep leaves the scratch directory.
+#
+# -Prereqs starts no daemon: it checks the Windows manual test's W01
+# prerequisites (binaries, by default in $HOME\scryne-bin; Git, Microsoft
+# Edit, Claude Code, OpenSSH and an SSH key) and writes
+# .\scryne-prereqs-<time>.log, with how to install each one that is
+# missing. -SshHost also checks each host's side: the key is accepted, the
+# host key is known, and it has ~/scryne-bin/scry, ~/scryne-bin/scryned and
+# OpenSSL.
 
 param(
-    [Parameter(Mandatory = $true, Position = 0)][string]$Bin,
+    [Parameter(Position = 0)][string]$Bin,
     [switch]$Manual,
-    [switch]$Keep
+    [switch]$Keep,
+    [switch]$Prereqs,
+    # A string, not an array: `powershell -File` passes "a,b" as one.
+    [string]$SshHost = ''
 )
 
 $ErrorActionPreference = 'Continue'
+$script:passed = 0
+$script:failed = 0
+
+function Say([string]$Text) {
+    Write-Host $Text
+    Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8
+}
+function Pass([string]$What) { Say "PASS  $What"; $script:passed++ }
+function Fail([string]$What, [string]$Why = '') {
+    if ($Why) { Say "FAIL  ${What}: $Why" } else { Say "FAIL  $What" }
+    $script:failed++
+}
+function Section([string]$Title) { Say ''; Say "== $Title" }
+
+# --- W01 prerequisites -------------------------------------------------------
+
+# The first line a program prints for $VersionArgs, and where it is; $null
+# when it is not on the path.
+function Get-Tool([string]$Name, [string[]]$VersionArgs) {
+    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $command) { return $null }
+    $first = & $command.Source @VersionArgs 2>&1 | Select-Object -First 1 | ForEach-Object { "$_" }
+    return @{ Path = $command.Source; Version = "$first".Trim() }
+}
+function Test-Tool([string]$What, [string]$Name, [string[]]$VersionArgs, [string]$Install) {
+    $tool = Get-Tool $Name $VersionArgs
+    if ($tool) { Pass "$What`: $($tool.Version) ($($tool.Path))" } else { Fail $What "``$Name`` not found; install: $Install" }
+    return [bool]$tool
+}
+
+if ($Prereqs) {
+    $Log = Join-Path (Get-Location).Path ('scryne-prereqs-{0}.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    if (-not $Bin) { $Bin = Join-Path $HOME 'scryne-bin' }
+    $hosts = @($SshHost -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+    Section 'W01 prerequisites on this machine'
+    $os = Get-CimInstance Win32_OperatingSystem
+    Say ('date      ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
+    $osLine = "{0} {1} (build {2}), {3}" -f $os.Caption, $os.Version, $os.BuildNumber, $env:PROCESSOR_ARCHITECTURE
+    if ([int]$os.BuildNumber -ge 22000) { Pass "Windows 11: $osLine" } else { Fail 'Windows 11' "$osLine is not Windows 11 (build 22000 or later)" }
+    if ($PSVersionTable.PSVersion.Major -eq 5) {
+        Pass "Windows PowerShell $($PSVersionTable.PSVersion)"
+    } else {
+        Fail 'Windows PowerShell 5.1' "this is PowerShell $($PSVersionTable.PSVersion); run the test in powershell.exe"
+    }
+    if ($env:WT_SESSION) { Pass 'running in Windows Terminal' } else { Fail 'running in Windows Terminal' 'WT_SESSION is not set; open Windows Terminal' }
+
+    foreach ($name in 'scryned.exe', 'scry.exe') {
+        $exe = Join-Path $Bin $name
+        if (Test-Path $exe) {
+            $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+            Pass "$exe sha256 $hash"
+        } else {
+            Fail $name "not in $Bin; copy the CI artifact or app\target\release there (Get the binaries)"
+        }
+    }
+
+    [void](Test-Tool 'Git for Windows' 'git' @('--version') 'winget install --id Git.Git -e')
+    [void](Test-Tool 'Microsoft Edit' 'edit' @('--version') 'winget install --id Microsoft.Edit -e')
+    if (-not (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) -and (Test-Path "$HOME\.local\bin\claude.exe")) {
+        Fail 'Claude Code' "$HOME\.local\bin\claude.exe is installed but not on the path; open a new window"
+    } elseif (Test-Tool 'Claude Code' 'claude' @('--version') 'irm https://claude.ai/install.ps1 | iex, then a new window') {
+        Say '      not checked: that it is signed in; run `claude` once'
+    }
+    $ssh = Test-Tool 'OpenSSH Client' 'ssh' @('-V') 'Settings > System > Optional features > OpenSSH Client'
+
+    # A key in ssh-agent, or a key file (which must then have no passphrase).
+    $keys = @(Get-ChildItem (Join-Path $HOME '.ssh') -Filter 'id_*' -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.pub' } | ForEach-Object Name)
+    $agent = Get-Service ssh-agent -ErrorAction SilentlyContinue
+    $agentKeys = 0
+    if ($ssh -and $agent -and $agent.Status -eq 'Running') {
+        $agentKeys = @(& ssh-add -l 2>$null | Where-Object { $_ -match 'SHA256:' }).Count
+    }
+    $agentState = if ($agent) { "ssh-agent $($agent.Status.ToString().ToLower()), $agentKeys key(s)" } else { 'no ssh-agent service' }
+    if ($agentKeys -gt 0) {
+        Pass "SSH key for W19-W21: $agentState"
+    } elseif ($keys.Count -gt 0) {
+        Pass "SSH key for W19-W21: $($keys -join ', ') in ~\.ssh ($agentState; a key outside the agent must have no passphrase)"
+    } else {
+        Fail 'SSH key for W19-W21' "no key in ~\.ssh and $agentState; ssh-keygen -t ed25519, then give the hosts ~\.ssh\id_ed25519.pub"
+    }
+
+    if ($hosts.Count -eq 0) {
+        Say ''
+        Say 'SKIP  the hosts'' side: pass -SshHost dev@ubuntu,dev@mac to check it'
+    }
+    foreach ($target in $hosts) {
+        Section "W01 prerequisites on $target"
+        if (-not $ssh) { Fail "ssh $target" 'no OpenSSH Client'; continue }
+        # BatchMode: no password or host-key prompt, so either one missing fails.
+        $text = & ssh -o BatchMode=yes -o ConnectTimeout=10 $target exit 2>&1 | ForEach-Object { "$_" }
+        if ($LASTEXITCODE -ne 0) {
+            Fail "ssh $target" (($text -join ' ').Trim() + "; run ssh $target exit once to accept its host key, and check it accepts your key")
+            continue
+        }
+        Pass "ssh $target (key accepted, host key known)"
+        # No double quotes: Windows PowerShell drops them from native arguments.
+        $check = 'for f in scry scryned; do test -x ~/scryne-bin/$f || echo missing:~/scryne-bin/$f; done; command -v openssl >/dev/null || echo missing:openssl; ~/scryne-bin/scryned version 2>/dev/null; true'
+        $text = @(& ssh -o BatchMode=yes -o ConnectTimeout=10 $target $check 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        $missing = @($text | Where-Object { $_ -like 'missing:*' } | ForEach-Object { $_.Substring(8) })
+        if ($missing.Count -eq 0) {
+            Pass "$target has scry, scryned and OpenSSL: $(($text | Where-Object { $_ -like 'scryned *' }) -join ' ')"
+        } else {
+            Fail "$target prerequisites" ("missing " + ($missing -join ', '))
+        }
+    }
+
+    Say ''
+    if ($script:failed -eq 0) { Say "RESULT  PASSED ($($script:passed) checks)" } else { Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks)" }
+    Say "Log: $Log"
+    if ($script:failed -eq 0) { exit 0 } else { exit 1 }
+}
+
+# --- the smoke test ----------------------------------------------------------
+
+if (-not $Bin -or -not (Test-Path $Bin)) {
+    Write-Error "usage: smoke.ps1 [-Manual] [-Keep] <directory with scry.exe and scryned.exe>, or smoke.ps1 -Prereqs"
+    exit 2
+}
 $B = (Resolve-Path $Bin).Path
 $Scry = Join-Path $B 'scry.exe'
 $Scryned = Join-Path $B 'scryned.exe'
@@ -41,22 +172,10 @@ Remove-Item Env:SCRYNED_RUNTIME_DIR, Env:SCRYNE_CREDENTIAL_STORE -ErrorAction Si
 # Its own profile, so its credential entry is not another run's.
 $ProfileName = "smoke-$RunId"
 $Shell = (Get-Command powershell.exe).Source
-$script:passed = 0
-$script:failed = 0
 $S = ''
 $a = $null
 $completed = $false
 
-function Say([string]$Text) {
-    Write-Host $Text
-    Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8
-}
-function Pass([string]$What) { Say "PASS  $What"; $script:passed++ }
-function Fail([string]$What, [string]$Why = '') {
-    if ($Why) { Say "FAIL  ${What}: $Why" } else { Say "FAIL  $What" }
-    $script:failed++
-}
-function Section([string]$Title) { Say ''; Say "== $Title" }
 # Runs a program, shows it and its output, keeps the output in $script:out
 # and returns whether it exited 0.
 function Run([string]$Exe, [string[]]$Arguments) {

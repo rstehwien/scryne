@@ -435,6 +435,14 @@ same commit as the other hosts.
   `~/scryne-bin`, and OpenSSL for the private WSS certificate (both have
   it).
 
+Then, from the repository in Windows Terminal, check them:
+`powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 -Prereqs
+-SshHost dev@ubuntu,dev@mac`. It starts no daemon. It prints a `PASS` or
+`FAIL` line for each item above, says how to install anything missing, and
+writes `scryne-prereqs-<time>.log` with the full SHA-256 of both binaries
+for the results table. Expect `RESULT PASSED`. It cannot check that
+`claude` is signed in. Without `-SshHost` it checks only this machine.
+
 **W02. Smoke.** `powershell -ExecutionPolicy Bypass -File
 scripts\smoke.ps1 -Manual $HOME\scryne-bin`. Expect `RESULT PASSED`.
 
@@ -740,34 +748,42 @@ kept stale characters. Fixed in `97d8430`.
 
 ### Windows
 
-Commit: — · `scryned.exe` sha256: — · `scry.exe` sha256: — · Windows: —
+Commit: `c3543d3` · `scryned.exe` sha256:
+`eaf08ae5d7569b3f51a031740022d1087772014605ddee2362157b3d0cd315d9` ·
+`scry.exe` sha256:
+`b1b8fb99e3a84b87a4ecaabef42a13b6e37536e540160cb854e65614229a6886` ·
+Windows: 11 Pro 10.0.26200 (build 26200), x86-64, Windows PowerShell
+5.1.26100.9444 · rustc 1.100.0 · local `cargo build --release --bins`
 
 | Step | Covers | Result | Evidence |
 | --- | --- | --- | --- |
 | W01 Prerequisites installed | R5.2 | | |
-| W02 `smoke.ps1 -Manual` | Start, connect, launch, type, resize, reattach, end | | |
-| W03 Start the daemon | R5.2 | | |
-| W04 Connect | A03, Credential Manager | | |
+| W02 `smoke.ps1 -Manual` | Start, connect, launch, type, resize, reattach, end | pass | `scryne-smoke-20261201-125119.log`: `RESULT PASSED (21 checks)`, colour, full screen (`edit`) and resize among them |
+| W03 Start the daemon | R5.2 | not run: gap | Covered by W02 (`scryne-smoke-20261201-125119.log`) section 1: `scryned version`; `scryned start` returned with `scryned started` |
+| W04 Connect | A03, Credential Manager | not run: gap | Covered by W02 section 2: `scry login` stored the token in Credential Manager, `scry version` showed `protocol 0.2` and the workspace, and cleanup removed the entry |
 | W05 Descriptor DACL | A05 | | |
-| W06 Launch | R5.2, A03 | | |
+| W06 Launch | R5.2, A03 | not run: gap | Covered by W02 section 3: `root add` printed the path with no `\\?\` prefix and `present`; `new --cwd`; `ls` showed it `running` and `free` |
 | W07 Type | R5.2, A19 shell | | |
 | W08 cmd.exe | A19 | | |
-| W09 Leave and come back | A03 | | |
-| W10 Edit and save in the session | R5.2, A19 | | |
+| W09 Leave and come back | A03 | not run: gap | Covered by W02 section 5: output made while detached (`back-2`) shown on reattach |
+| W10 Edit and save in the session | R5.2, A19 | not run: gap | Mostly covered by W02 section 6: `edit` drew full screen and quit, and resizing redrew. Saving from `edit` in a session was not checked; W11 saves with Edit through `scry edit` |
 | W11 `scry edit`, `put --rev`, `watch` | R5.2, A24, A25, A26 | | |
 | W12 NTFS case aliases | A24, A35 | | |
 | W13 Agent CLI (Claude Code) | R5.2, A19 | | |
 | W14 Attention | A20, A22 | | |
 | W15 Git and search | A46 | | |
 | W16 Clients and terminals that go away | A21 UI kill, Windows platform row | | |
-| W17 End and stop | A03, A21 stop | | |
+| W17 End and stop | A03, A21 stop | not run: gap | Covered by W02 sections 7 and 8: `end` returned once the shell was gone, `ls` showed `exited`, `remove`, `daemon inspect` with no sessions, daemon stopped |
 | W18 Sign-out and restart | A21 | | |
 | W19 Windows → Ubuntu SSH | R5.2, A03, A10 helper loss | | |
-| W20 Windows → Mac SSH | R5.2, A03 | | |
-| W21 Windows → Ubuntu and Mac private WSS | R5.2, A03 | | |
+| W20 Windows → Mac SSH | R5.2, A03 | not run: gap | The same Windows client code as W19; the Mac side passed from the Mac mini (M3–M8), APFS case behaviour included |
+| W21 Windows → Ubuntu and Mac private WSS | R5.2, A03 | not run: gap | `private_wss_trusts_a_local_ca_or_a_provisioned_pin` (`app/crates/scry/tests/routes.rs`) runs on CI's `windows-latest` against a local daemon: trust by CA file and by pin; another CA, a name the certificate does not cover, the wrong workspace and another key refused; a cut connection followed by a working one. Not covered on Windows: attaching over WSS (that part of the test is Unix-only), WSS across a real network, and losing the network |
 | W22 Links, failures, sleep, kill and retire, Linux → Windows | A35, A30, A10, A21, cross-platform row | not run: gap | Unless run by hand |
 
-Gaps: W22 —
+Gaps: W03, W04, W06, W09 and W17, covered by W02; W10, covered by W02
+except saving from `edit` in a session; W20, the same client code as W19;
+W21, CA and pin trust covered by Windows CI but not WSS across a network;
+W22, see that step.
 
 ### Ubuntu x86-64
 
