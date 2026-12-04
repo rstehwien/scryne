@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–13 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf. Phase 14's agent part is done (row scripts, Windows manual test and results record in `docs/platform-testing.md`); its developer runs on the Macs, Linux arm64 and Windows are awaited. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–13 and 15 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf. Phase 14's agent part is done; its developer runs are paused by the developer (2026-12-03), with Windows W08, W11–W16, W18 and the `windows-rows.ps1` results, Mac mini M10–M13 and a Mac rerun of the post-run fixes, Ubuntu U1–U3, and the optional MacBook Air A1–A5 still pending. 013 stays open until they are recorded. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -34,37 +34,37 @@ replaces every row; a row it does not cover is an evidence gap.
 | --- | --- | --- | --- |
 | A01 | 06 | Two daemons with equal names stay separate; membership per daemon | Client layout: client spec |
 | A02 | 06, 09 | Concurrent metadata (06) and attention acks (09), stale revisions, restart incarnation | — |
-| A03 | 12 | Local, SSH to localhost, Podman, `--docker` through `podman-docker`, private WSS: bootstrap, token, list, attach, end, route loss | Mac → Ubuntu SSH, Mac → Podman on the Mac, Windows → Ubuntu and Mac: 14. Docker Engine: gap |
-| A04 | 15 | TypeScript client vs `scry` | — |
-| A05 | 05 | Descriptor owner and mode, stale descriptor, wrong key or workspace | macOS modes: 14. Windows DACL: CI test |
+| A03 | 12 | Local, SSH to localhost, Podman, `--docker` through `podman-docker`, private WSS: bootstrap, token, list, attach, end, route loss | Mac → Ubuntu SSH (M7), Mac → Podman on the Mac (M9), Windows → Ubuntu SSH (W19): pass. Windows → Mac and private WSS (W20, W21): gaps, further runs pending developer evidence. Docker Engine: gap |
+| A04 | 15 | TypeScript client vs `scry`: pass (`scripts/node-clients.py a04`) | — |
+| A05 | 05 | Descriptor owner and mode, stale descriptor, wrong key or workspace | macOS modes (M3) and Windows DACL (W05): pass; Windows DACL also a CI test |
 | A06 | 05 | Allowed, disallowed, null and absent Origin; token always required | Real browser page: client spec |
 | A07 | 05 | Lost issue, revoke, connection close per token | Client drafts: client spec |
 | A08 | 03, 05 | Parser rules (03); dispatch and close rules (05) | — |
 | A09 | 07, 10 | Download and input streams (07); upload mismatch (10) | — |
-| A10 | 05, 12 | Initialize, ping and close bounds on a test clock (05); helper loss (12) | Sleep and wake on the Mac: 14 |
+| A10 | 05, 12 | Initialize, ping and close bounds on a test clock (05); helper loss (12) | Sleep and wake on the Mac (M6, M8): pass. MacBook Air laptop sleep (A4, A5, optional): pending developer evidence |
 | A11 | 05, 07, 10 | As rewritten in Phase 02: lookup before retry, retained-record dedup, no client replay; for `credential.issue` (05), `terminal.create` (07), `file.save` (10) | — |
 | A12 | 05 | Cancel, deadline, ack, full journal | — |
 | A13 | each, 13 | Each phase bounds its own allocators; 13 stresses all and panics a worker | — |
 | A14 | 06 | Paged snapshot under updates, stale cursor, history overflow | — |
 | A15–A18 | 07 | All observations | — |
-| A19 | 07 | Recordings in `crates/scryned/tests/recordings`, malformed update, double disconnect | Live vim, less and agent CLIs: 08, 14 |
+| A19 | 07 | Recordings in `crates/scryned/tests/recordings`, malformed update, double disconnect | Live vim, less and agent CLIs: smoke (08), M5, M8, L5, W07: pass. Windows cmd.exe and agent CLI (W08, W13): pending developer evidence |
 | A20 | 07, 09 | Exit, retention and eviction at scaled-down limits (07); attention (09) | — |
-| A21 | 13 | Idle daemon, client and daemon kill, SIGTERM, stop revision, drain race, retire lock | Reboot, sign-out, systemd and launchd: 14 |
+| A21 | 13 | Idle daemon, client and daemon kill, SIGTERM, stop revision, drain race, retire lock | Reboot, sign-out, launchd (M10–M12), systemd (U1–U3), Windows kill and sign-out (W16, W18): pending developer evidence. arm64 (L7): gap |
 | A22 | 09 | Shared attention, competing acks, client-free monitoring | Client layout: client spec |
 | A23 | 10 | File service | Client cache: client spec |
 | A24, A28, A34 | 10 | Daemon conditional save, `unchanged` after byte compare, create-if-absent restore | Merge and close UI: client spec |
-| A25, A26, A29, A35 | 10 | All observations | APFS: 14 |
+| A25, A26, A29, A35 | 10 | All observations | APFS (M3): pass. Case-sensitive APFS (M13) and NTFS (W11, W12): pending developer evidence |
 | A30 | 10 | Failures injected through the storage and filesystem adapters | Real full disk: gap |
 | A37 | 10 | Scope resolution, percent escapes, symlink confinement on handles | Link navigation: client spec |
 | A46 | 11 | Git reads, name and text search, cancel, disconnect, large output | Mutating extensions: outside 013 |
 
 | Environment | Evidence | Phase |
 | --- | --- | --- |
-| Ubuntu x86-64 (this machine) | Every automated cell; CI `ubuntu-latest` | each |
-| Linux arm64 | `scryned` in Podman on the M4 Mac mini | 14 |
-| macOS (M4 Mac mini; MacBook Air optional) | CI `macos-latest`; developer rows | 08, 14 |
-| Windows (dual-boot x86-64) | CI `windows-latest`; smoke (08); manual test (14) | 08, 14 |
-| Podman on Ubuntu and on the Mac | Automated (12); Mac by the developer (14) | 12, 14 |
+| Ubuntu x86-64 (this machine) | Every automated cell; CI `ubuntu-latest`. U1–U3: pending developer evidence | each |
+| Linux arm64 | `scryned` in Podman on the M4 Mac mini: L1–L6 pass; L7 gap | 14 |
+| macOS (M4 Mac mini; MacBook Air optional) | CI `macos-latest`; M1–M9 pass. M10–M13, a rerun of the post-run fixes and A1–A5: pending developer evidence | 08, 14 |
+| Windows (dual-boot x86-64) | CI `windows-latest`; smoke (08); W01, W02, W05, W07, W19 pass, other recorded rows gaps. W08, W11–W16, W18 and `windows-rows.ps1`: pending developer evidence | 08, 14 |
+| Podman on Ubuntu and on the Mac | Automated (12); on the Mac M9, L3, L4: pass | 12, 14 |
 
 ## Phase 01 - Workspace reset
 
@@ -1210,12 +1210,12 @@ test.
 Goal: independent clients agree with `scry`, and 013 is evidenced.
 
 ### Tasks
-- [ ] A fresh subagent given only `docs/scryned-protocol.md` writes the
+- [x] A fresh subagent given only `docs/scryned-protocol.md` writes the
   TypeScript light client on Node; compare its A04 observations with `scry`.
-- [ ] A Node host of the WASM core connects, synchronizes, attaches, sends
+- [x] A Node host of the WASM core connects, synchronizes, attaches, sends
   input and resolves a save conflict against a real daemon.
-- [ ] Mark each covered gap in the 012 gap register with evidence.
-- [ ] Remove "Removed behavior" and other GPUI comparisons from `docs/` and
+- [x] Mark each covered gap in the 012 gap register with evidence.
+- [x] Remove "Removed behavior" and other GPUI comparisons from `docs/` and
   the design page.
 
 ### Acceptance criteria
@@ -1224,3 +1224,53 @@ Goal: independent clients agree with `scry`, and 013 is evidenced.
 
 ### Out of scope
 - Real browser and phone clients.
+
+### Evidence
+- TypeScript client (`app/node/light-client`, 1,700 lines, Node 24, no
+  npm packages): a fresh subagent wrote it seeing only a copy of the protocol
+  reference, a throwaway CA, a token and the URL of an isolated daemon.
+- `scripts/node-clients.py` starts an isolated daemon with a private WSS
+  listener, runs the client and the same A04 steps through `scry`, and
+  compares them. All 19 comparisons agree: protocol and workspace, roots,
+  create, rows, cursor and row-0 attributes (bold red, `#0a141e`, wide
+  `漢字`) at first attach, after input and on reattach, no refused input,
+  stat, read, save, stale save as a conflict, missing file as `notFound`,
+  end. Only the client checked unknown method and field, reconnect on the
+  same incarnation, `operation.get` and the title.
+- Findings:
+  - Daemon: checkpoint data reached the client before the `terminal.attach`
+    reply, against "a response introducing it precedes its data". `scry`
+    and the client buffered it; the WASM host waited forever. A download
+    stream now sends only once the reply introducing it is queued
+    (`a_response_introduces_the_download_streams_it_describes`); the files,
+    terminals, git and attention test clients assert the order (5 failed
+    before).
+  - Protocol reference, unclear to the author and fixed: input credit
+    starts at `terminalInputQueueBytes` with no event (the walkthrough
+    showed one); the window is `streamWindowBytes`; an unbounded stream
+    ends with a final-flag frame; standard errors carry no `data`; the
+    first ping is due 10 s after initialize, and the daemon closes with
+    1008; a WebSocket API client cannot close with 1002 or 1008, nor see an
+    HTTP 429; cold start named a `scope` the initialize result lacks; which
+    error replies to a mutation admitted nothing.
+  - The last one changed code: `-32603` or a `queryOperation` retry rule
+    leaves a mutation's outcome open (`pending::may_have_run`); `scry` and
+    the light client keep the record and report it unknown
+    (`only_internal_errors_and_lookup_rules_leave_a_mutation_open`,
+    `a_save_refused_with_a_lookup_rule_keeps_its_record`).
+- WASM: `scryne-client` builds a `cdylib` with no imports. `light.rs`
+  drives a whole light client from host events (9 tests); `wasm.rs` exports
+  it over linear memory. `app/node/wasm-host.mjs` (WebSocket, timers,
+  pending-save files) connected, synchronized, attached, typed, and resolved
+  a conflict by keeping the user's text, leaving no record.
+  `node-clients.py wasm` reruns it.
+- Gap register: G01–G07, G11, T1–T3, T5–T7, T10, T12, T15 and D01 `[x]`;
+  G08, T11, T13, T14 for the daemon and core; I13, T8 and T9 pending
+  developer evidence; G09, G10, T4 and V01 stay with the client spec.
+- `docs/`: the "Removed behavior" box and GPUI comparisons are gone;
+  `handoff.md` describes the current workspace.
+- Tests: 371 passed. All eight `AGENTS.md` checks pass; `cargo audit`
+  reports no advisories.
+- Commits: 09b0586 (stream order), 9570c39 (open outcomes), 5971c90
+  (light client and WASM host), b84124b (docs), 0167539 (A04 and the protocol
+  reference).
