@@ -273,13 +273,18 @@ No request except initialize can appear before its successful response. A second
 initialize is invalid state.
 
 Both sides implement application heartbeat, including browsers. Client calls
-`connection.ping {nonce: Id}` at most 10 seconds after its last ping; result
-`{nonce: Id}` echoes it. No matching reply within 10 seconds makes the client
-close and reconcile. Daemon closes after 30 seconds without a valid ping.
+`connection.ping {nonce: Id}` at most 10 seconds after the initialize result or
+its last ping; result `{nonce: Id}` echoes it. No matching reply within 10
+seconds makes the client close and reconcile. Daemon closes with 1008 after 30
+seconds without a valid ping, counted from the initialize result.
 Ordinary traffic does not substitute for pings. Native WebSocket Ping/Pong may
 supplement, never replace, this rule. Close 1000 is normal, 1002 malformed binary
 protocol, 1007 invalid UTF-8, 1008 policy/authentication, 1009 size limit and 1011
-server fault. A close reason is descriptive, never an operation outcome.
+server fault. These are the daemon's codes; a client on the WebSocket API can
+close only with 1000 or 3000–4999. A close reason is descriptive, never an
+operation outcome. A refused upgrade, such as HTTP 429, reaches a WebSocket API
+client only as a failed connection without its status or `Retry-After`; it
+backs off as for any failed attempt.
 
 Reconnect retries use jittered 1, 2, 4, 8, 16, then 30-second maximum delays;
 reset after 30 seconds healthy. Trust/auth/version failures require intervention.
@@ -373,7 +378,7 @@ never parsed for policy. Application errors always supply `data`.
 
 | Code | `kind` | Meaning / retry rule |
 | --- | --- | --- |
-| -32700 / -32600 / -32601 / -32602 / -32603 | Standard errors | Parse / request / method / params / internal error; no automatic mutation retry on internal error |
+| -32700 / -32600 / -32601 / -32602 / -32603 | None; standard errors carry no `data` | Parse / request / method / params / internal error; no automatic mutation retry on internal error |
 | -32001 | `unauthenticated` | No authority; reconnect after credential repair |
 | -32002 | `incompatible` | Version/capability refusal; details has supported versions and missing capabilities |
 | -32003 | `invalidState` | Wrong lifecycle/attachment state; reconcile |
@@ -419,7 +424,9 @@ Daemon serializes admission by operation ID, comparing decoded semantic argument
 including method, preconditions and payload digest/length; object key order and
 request ID are irrelevant, deadline remains part of the stored args. It reserves
 resources and persists the operation before side effects. Admission failure with
-no record guarantees this request caused no effects. Accepted mutations return
+no record guarantees this request caused no effects: an error response to a
+mutation is such a failure unless it is `-32603` or its `retry` is
+`queryOperation`; those, and a lost reply, need `operation.get`. Accepted mutations return
 `{operation: Operation}`; immediate completion uses the same shape. A response
 reporting `accepted` or `running` is not completion.
 
@@ -493,13 +500,16 @@ closes with 1002.
 
 Receiver calls `stream.credit {stream: Count, through: U64}`; result
 `{through: U64}`. `through` is an absolute exclusive send offset, monotonic and
-no more than the negotiated window beyond the receiver's consumed offset. Each
+no more than the window, the `streamWindowBytes` limit, beyond the receiver's
+consumed offset. Each
 credit grant attests that at least max(0, through − window) bytes were consumed;
 the sender uses that lower bound for outstanding-byte accounting. Granting more
 than can be reserved is a receiver protocol violation. Downloads start with the
 `credit` the opening request supplied (default zero) and then wait for client
-credit; upload and input streams are granted initial `through: U64` by the
-daemon, which sends `event.streamCredit {stream, through}` as it consumes.
+credit. An upload stream's initial credit is the `through` of `upload.open`; an
+input stream's is `terminalInputQueueBytes`, with no event. The daemon raises
+both with `event.streamCredit {stream, through}` as it consumes. The daemon
+sends no data on a download stream before the response that introduces it.
 Neither side may send beyond credit; duplicate credit is harmless. Receivers
 reserve memory/disk before granting credit. Credit never obliges a sender to
 allocate that much memory at once.
@@ -508,8 +518,9 @@ A finite stream ends with final flag (possibly zero bytes). Receiver verifies
 length/hash before `stream.finish {stream: Count, sha256: Digest}` returning
 `{complete: true}` for downloads; daemon sends `event.streamComplete {stream,
 sha256, length}` for uploads and marks them ready. Partial bytes are provisional.
-Unbounded streams complete only on detach/end/operation completion; they use no
-digest or finish. `stream.cancel {stream}` returns `{cancelled: boolean}`; after
+Unbounded streams complete only on detach/end/operation completion, which sends
+a final-flag frame (possibly zero bytes) when the stream is still open; they use
+no digest or finish. `stream.cancel {stream}` returns `{cancelled: boolean}`; after
 its reply no further data is sent for that stream. Earlier in-flight bytes are
 discarded. `event.streamFailed {stream, error}` invalidates partial data.
 Cancellation/loss never commits a partial file or checkpoint. All transfers are
@@ -1224,7 +1235,7 @@ exchanges are explicitly described; examples do not introduce optional fields.
 2. Client reads the protected descriptor, opens WSS to its `url`, verifies the
    `spkiSha256` pin and requests subprotocol `scryne.rpc`.
 3. `connection.initialize` with the token; the result carries incarnation,
-   `connectionId`, `scope` and `limits`. Start pinging every ten seconds.
+   `connectionId` and `limits`. Start pinging every ten seconds.
 4. `state.subscribe` for `project`, `root`, `session`, `attention` (a desktop
    adds `profile` and `repository`); page the snapshot; `state.ready`.
 5. `terminal.create` by `profileId`, or `terminal.attach` an existing session.
@@ -1311,10 +1322,10 @@ an all-black palette and empty screen. These are complete messages:
 ```json
 {"jsonrpc":"2.0","id":"t0","method":"terminal.attach","params":{"sessionId":"sSmall","credit":"4096"}}
 {"jsonrpc":"2.0","id":"t0","result":{"attachmentId":"a1","checkpointId":"cp1","sequence":"40","mode":"checkpoint","historyGap":false,"control":{"generation":"8","holder":null,"leaseRemainingMs":0},"checkpoint":{"stream":7,"direction":"download","kind":"checkpoint","length":"3037","sha256":"833330f23f6382014317e1d46cc7975eaa57dccbfe949449eacb71c0bbb9c4c0","owner":"a1"},"output":{"stream":8,"direction":"download","kind":"terminal","length":null,"sha256":null,"owner":"a1"},"input":{"stream":9,"direction":"upload","kind":"input","length":null,"sha256":null,"owner":"a1"},"features":["cells","scrollback","alternate-screen","cursor","palette","title","links","input-modes","color-queries","focus-events"],"limitations":["images","extended-keyboard","clipboard"]}}
-{"jsonrpc":"2.0","method":"event.streamCredit","params":{"stream":9,"through":"65536"}}
 ```
 
-The checkpoint's binary payload is exactly the following one-line UTF-8 JSON,
+No event grants the input stream's first credit: it starts at
+`terminalInputQueueBytes`, 65536 here. The checkpoint's binary payload is exactly the following one-line UTF-8 JSON,
 without a trailing newline. Its length and SHA-256 match the descriptor above.
 It is Screen data, not a JSON-RPC message:
 

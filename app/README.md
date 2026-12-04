@@ -14,7 +14,7 @@ The GPUI desktop client and protocol 0.1 are in the commit tagged
 | `crates/scryne-protocol` | Protocol 0.2 types, envelopes, frames, `screen-v1` and limits, with no I/O; builds for wasm32. Its tests round-trip every example in the reference and the conformance fixtures |
 | `crates/scryne-status` | A session's status from its output and input: OSC reports, watch patterns and the status model |
 | `crates/scryned` | The daemon: WSS listener, credentials, operation journal, terminal model, detached launcher and log, and `platform/` adapters (PTY or ConPTY and job objects, protected storage, file publication, detached launch) for Unix and Windows |
-| `crates/scryne-client` | The client core every client shares: connection state machine, heartbeat, reconnect backoff, daemons keyed by workspace and pending-operation records, with no I/O; builds for wasm32 |
+| `crates/scryne-client` | The client core every client shares: connection state machine, heartbeat, reconnect backoff, daemons keyed by workspace and pending-operation records, with no I/O; `light.rs` drives a whole light client from host events. Its wasm32 build is a WebAssembly module for JavaScript hosts (`wasm.rs`) |
 | `crates/scry` | The command-line client and its native host adapter: TLS pinned to the descriptor, profiles, the OS credential store |
 
 `scry` keeps profiles and pending operations in its own `scryne` directories;
@@ -36,3 +36,4 @@ Rust stable 1.96 or newer, and for the verification in
 | `scripts/record-terminals.sh` | Records the PTY output the checkpoint fidelity test replays (`crates/scryned/tests/recordings`) |
 | `scripts/ptyprobe.py` | Runs a command in a PTY and prints its OSC reports; used by the recorder |
 | `scripts/static-build.sh` | Static musl builds of the binaries for x86-64 and arm64 Linux |
+| `scripts/node-clients.py` | Runs the Node clients in `node/` against an isolated daemon on Linux or macOS: `a04` compares the independent TypeScript light client (`node/light-client`, written from the protocol reference alone) with `scry`; `wasm` runs the Node host of the WebAssembly core (`node/wasm-host.mjs`). Needs Node 24 and OpenSSL |
