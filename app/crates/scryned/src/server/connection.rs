@@ -47,6 +47,8 @@ pub const CLOSING: Duration = Duration::from_secs(2);
 struct Done {
     ids: Vec<Id>,
     text: String,
+    /// The download streams the reply introduces.
+    streams: Vec<u32>,
 }
 
 enum Auth {
@@ -245,6 +247,8 @@ impl Connection {
         }
         self.in_flight -= done.ids.len();
         self.outbox.push(Message::Text(done.text.into()));
+        // A stream's data follows the reply that introduces it.
+        self.streams.lock().expect("streams lock").announce(&done.streams);
         // Events a `state.ready` released follow its reply.
         self.shared.state.release(&self.id, &done.ids);
     }
@@ -505,12 +509,18 @@ impl Connection {
         let done = self.done.clone();
         tokio::spawn(async move {
             let responses = join_all(futures).await;
+            let mut streams = Vec::new();
+            for response in &responses {
+                if let Ok(result) = &response.outcome {
+                    super::streams::introduced(result, &mut streams);
+                }
+            }
             let text = if batch {
                 Value::Array(responses.iter().map(Response::to_value).collect()).to_string()
             } else {
                 responses[0].to_value().to_string()
             };
-            let _ = done.send(Done { ids, text });
+            let _ = done.send(Done { ids, text, streams });
         });
     }
 

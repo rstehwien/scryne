@@ -222,6 +222,7 @@ struct Client {
     ws: Ws,
     events: Vec<Value>,
     streams: std::collections::HashMap<u32, Vec<u8>>,
+    announced: std::collections::HashSet<u32>,
     next_id: u32,
     incarnation: String,
 }
@@ -245,6 +246,7 @@ async fn connect(daemon: &Daemon) -> Client {
         ws,
         events: Vec::new(),
         streams: std::collections::HashMap::new(),
+        announced: std::collections::HashSet::new(),
         next_id: 0,
         incarnation: String::new(),
     };
@@ -259,19 +261,33 @@ async fn connect(daemon: &Daemon) -> Client {
 }
 
 impl Client {
+    /// The next text message; binary frames on the way are kept by stream.
     async fn next(&mut self) -> Value {
         loop {
-            let message = tokio::time::timeout(WAIT, self.ws.next()).await.expect("a message in time");
-            match message {
-                Some(Ok(Message::Text(text))) => return serde_json::from_str(text.as_str()).unwrap(),
-                Some(Ok(Message::Binary(bytes))) => {
-                    let frame = Frame::decode(&bytes, 65_536).unwrap();
-                    self.streams.entry(frame.stream).or_default().extend_from_slice(frame.payload);
-                }
-                Some(Ok(Message::Close(frame))) => panic!("closed: {frame:?}"),
-                Some(Ok(_)) => {}
-                other => panic!("transport ended: {other:?}"),
+            if let Some(value) = self.one().await {
+                return value;
             }
+        }
+    }
+
+    /// One message: a text message, or `None` for a binary frame, kept.
+    async fn one(&mut self) -> Option<Value> {
+        let message = tokio::time::timeout(WAIT, self.ws.next()).await.expect("a message in time");
+        match message {
+            Some(Ok(Message::Text(text))) => {
+                let value = serde_json::from_str(text.as_str()).unwrap();
+                introduced(&value, &mut self.announced);
+                Some(value)
+            }
+            Some(Ok(Message::Binary(bytes))) => {
+                let frame = Frame::decode(&bytes, 65_536).unwrap();
+                assert!(self.announced.contains(&frame.stream), "data on stream {} before its response", frame.stream);
+                self.streams.entry(frame.stream).or_default().extend_from_slice(frame.payload);
+                None
+            }
+            Some(Ok(Message::Close(frame))) => panic!("closed: {frame:?}"),
+            Some(Ok(_)) => None,
+            other => panic!("transport ended: {other:?}"),
         }
     }
 
@@ -349,8 +365,9 @@ impl Client {
         let stream = u32::try_from(checkpoint["stream"].as_u64().unwrap()).unwrap();
         let length: u64 = checkpoint["length"].as_str().unwrap().parse().unwrap();
         while self.streams.get(&stream).map_or(0, Vec::len) < usize::try_from(length).unwrap() {
-            let message = self.next().await;
-            self.events.push(message);
+            if let Some(message) = self.one().await {
+                self.events.push(message);
+            }
         }
         let bytes = self.streams.remove(&stream).unwrap_or_default();
         let digest: Digest = serde_json::from_value(checkpoint["sha256"].clone()).unwrap();
@@ -782,4 +799,21 @@ async fn reports_are_checked_like_osc_7501() {
     }
     let missing = client.refused("session.report", json!({"sessionId": "nope", "state": "idle"})).await;
     assert_eq!(missing["data"]["kind"], "notFound");
+}
+
+/// Records the download streams a text message introduces: the daemon
+/// sends no data on a stream before the response that introduces it.
+fn introduced(value: &Value, into: &mut std::collections::HashSet<u32>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("direction").and_then(Value::as_str) == Some("download")
+                && let Some(stream) = map.get("stream").and_then(Value::as_u64)
+            {
+                into.insert(u32::try_from(stream).unwrap());
+            }
+            map.values().for_each(|value| introduced(value, into));
+        }
+        Value::Array(items) => items.iter().for_each(|value| introduced(value, into)),
+        _ => {}
+    }
 }

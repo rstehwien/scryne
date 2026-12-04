@@ -3,7 +3,7 @@
 //! repositories; the name index; and text search jobs with their output
 //! stream, its credit, cancellation, disconnection and large output.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -130,6 +130,8 @@ struct Client {
     streams: HashMap<u32, Vec<u8>>,
     finals: Vec<u32>,
     next_id: u32,
+    /// Streams a response has introduced.
+    announced: HashSet<u32>,
 }
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -140,7 +142,14 @@ async fn connect(daemon: &Daemon) -> Client {
     let mut request = "ws://localhost/rpc".into_client_request().unwrap();
     request.headers_mut().insert("sec-websocket-protocol", "scryne.rpc".parse().unwrap());
     let (ws, _) = tokio_tungstenite::client_async(request, client).await.unwrap();
-    let mut client = Client { ws, events: Vec::new(), streams: HashMap::new(), finals: Vec::new(), next_id: 0 };
+    let mut client = Client {
+        ws,
+        events: Vec::new(),
+        streams: HashMap::new(),
+        finals: Vec::new(),
+        next_id: 0,
+        announced: HashSet::new(),
+    };
     let init = client
         .call("connection.initialize", json!({"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],
             "optionalCapabilities":[],"workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
@@ -152,6 +161,12 @@ async fn connect(daemon: &Daemon) -> Client {
 }
 
 impl Client {
+    fn text(&mut self, text: &str) -> Value {
+        let value: Value = serde_json::from_str(text).unwrap();
+        introduced(&value, &mut self.announced);
+        value
+    }
+
     async fn next(&mut self) -> Value {
         loop {
             if let Some(message) = self.one().await {
@@ -165,9 +180,10 @@ impl Client {
     async fn one(&mut self) -> Option<Value> {
         let message = tokio::time::timeout(WAIT, self.ws.next()).await.expect("a message in time");
         match message {
-            Some(Ok(Message::Text(text))) => return Some(serde_json::from_str(text.as_str()).unwrap()),
+            Some(Ok(Message::Text(text))) => return Some(self.text(text.as_str())),
             Some(Ok(Message::Binary(bytes))) => {
                 let frame = Frame::decode(&bytes, 65_536).unwrap();
+                assert!(self.announced.contains(&frame.stream), "data on stream {} before its response", frame.stream);
                 let buffer = self.streams.entry(frame.stream).or_default();
                 assert_eq!(u64::try_from(buffer.len()).unwrap(), frame.offset, "contiguous offsets");
                 buffer.extend_from_slice(frame.payload);
@@ -853,4 +869,21 @@ async fn text_search_stops_on_cancel_stream_cancel_and_disconnect() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(state["state"], "cancelled", "{state}");
+}
+
+/// Records the download streams a text message introduces: the daemon
+/// sends no data on a stream before the response that introduces it.
+fn introduced(value: &Value, into: &mut HashSet<u32>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("direction").and_then(Value::as_str) == Some("download")
+                && let Some(stream) = map.get("stream").and_then(Value::as_u64)
+            {
+                into.insert(u32::try_from(stream).unwrap());
+            }
+            map.values().for_each(|value| introduced(value, into));
+        }
+        Value::Array(items) => items.iter().for_each(|value| introduced(value, into)),
+        _ => {}
+    }
 }

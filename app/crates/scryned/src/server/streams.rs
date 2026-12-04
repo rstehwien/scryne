@@ -10,7 +10,7 @@ use std::time::Duration;
 use scryne_protocol::frame::Frame;
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Direction, Id, StreamKind};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::memory::{Charge, Kind, Memory};
@@ -37,6 +37,9 @@ pub struct Out {
     /// A checkpoint's `checkpointBytesGlobal` charge, held until the
     /// stream closes.
     held: Option<Charge>,
+    /// The response that introduces the stream has been queued: nothing is
+    /// sent on it before.
+    announced: bool,
 }
 
 /// An upload: input bytes the client sends within the daemon's credit.
@@ -237,6 +240,7 @@ impl Streams {
             progress: Instant::now(),
             charge: self.budget.memory.empty(),
             held: None,
+            announced: false,
         };
         self.entries.insert(stream, Entry::Out(out));
     }
@@ -364,6 +368,16 @@ impl Streams {
         }
     }
 
+    /// The responses introducing these streams are queued: their data may
+    /// follow.
+    pub fn announce(&mut self, streams: &[u32]) {
+        for stream in streams {
+            if let Some(Entry::Out(out)) = self.entries.get_mut(stream) {
+                out.announced = true;
+            }
+        }
+    }
+
     /// `stream.credit`: the client's new absolute credit for a download.
     pub fn credit(&mut self, stream: u32, through: u64) -> Result<u64, RpcError> {
         let out = match self.entries.get_mut(&stream) {
@@ -379,6 +393,8 @@ impl Streams {
                 out.sent
             )));
         }
+        // A client credits only a stream it has been told of.
+        out.announced = true;
         if through > out.through {
             out.through = through;
             out.progress = Instant::now();
@@ -538,7 +554,26 @@ impl Streams {
 impl Out {
     /// Bytes within credit, or an empty final frame, can go out.
     fn sendable(&self) -> bool {
-        !self.done && ((self.sent < self.through && !self.queue.is_empty()) || (self.last && self.queue.is_empty()))
+        self.announced
+            && !self.done
+            && ((self.sent < self.through && !self.queue.is_empty()) || (self.last && self.queue.is_empty()))
+    }
+}
+
+/// The download streams a response introduces: the `stream` of every
+/// stream descriptor in it.
+pub fn introduced(value: &Value, into: &mut Vec<u32>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("direction").and_then(Value::as_str) == Some("download")
+                && let Some(stream) = map.get("stream").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
+            {
+                into.push(stream);
+            }
+            map.values().for_each(|value| introduced(value, into));
+        }
+        Value::Array(items) => items.iter().for_each(|value| introduced(value, into)),
+        _ => {}
     }
 }
 
@@ -578,6 +613,16 @@ mod tests {
     }
 
     #[test]
+    fn a_response_introduces_the_download_streams_it_describes() {
+        let result = json!({"attachmentId": "a", "checkpoint": {"stream": 3, "direction": "download"},
+            "input": {"stream": 5, "direction": "upload"}, "operation": {"output": {"stream": 7, "direction": "download"}}});
+        let mut streams = Vec::new();
+        introduced(&result, &mut streams);
+        streams.sort_unstable();
+        assert_eq!(streams, [3, 7]);
+    }
+
+    #[test]
     fn numbers_are_bounded_and_never_reused() {
         let mut table = streams();
         assert_eq!(table.reserve(3, 4, 6).unwrap(), [1, 2, 3]);
@@ -597,6 +642,8 @@ mod tests {
         table.open_out(2, StreamKind::Terminal, (&id("b"), &id("s")), 4, None);
         table.push(1, b"abcdef", false).unwrap();
         table.push(2, b"uvwxyz", false).unwrap();
+        assert!(table.frames(8).is_empty(), "nothing goes before the response that introduces the streams");
+        table.announce(&[1, 2]);
         let frames = table.frames(8);
         let decoded: Vec<(u32, u64, Vec<u8>)> = frames
             .iter()
@@ -634,6 +681,7 @@ mod tests {
         table.reserve(2, 8, 8).unwrap();
         table.open_out(1, StreamKind::File, (&id("r"), &id("r")), 1000, None);
         table.open_out(2, StreamKind::Terminal, (&id("a"), &id("s")), 1000, None);
+        table.announce(&[1, 2]);
         table.push(1, &[1; 60], false).unwrap();
         assert_eq!(memory.used(), 60, "queued bytes are charged to daemon memory");
         assert_eq!(table.push(1, &[1; 11], false), Err(Overflow::Full), "70 of 100 are for bulk; a producer waits");
@@ -660,6 +708,7 @@ mod tests {
         let charge = memory.admit(40).unwrap();
         let held = checkpoints.admit(40).unwrap();
         table.push_charged(1, &[1; 40], charge, Some(held)).unwrap();
+        table.announce(&[1]);
         let second = checkpoints.admit(40).err().unwrap();
         assert_eq!(second.data.unwrap().details.unwrap()["resource"], "checkpointBytesGlobal");
         assert_eq!((memory.used(), checkpoints.used()), (40, 40));
@@ -698,6 +747,7 @@ mod tests {
         let mut table = streams();
         table.reserve(1, 4, 6).unwrap();
         table.open_out(1, StreamKind::Job, (&id("op"), &id("op")), 0, None);
+        table.announce(&[1]);
         assert_eq!(table.room(1), Some(8));
         table.push(1, b"abcde", false).unwrap();
         assert_eq!(table.room(1), Some(3), "waiting bytes use the window");
@@ -719,6 +769,7 @@ mod tests {
         let digest = Digest::of(b"abc");
         table.open_out(1, StreamKind::Checkpoint, (&id("a"), &id("s")), 8, Some(digest));
         table.push(1, b"abc", true).unwrap();
+        table.announce(&[1]);
         assert!(table.finish(1, &digest).is_err(), "not yet sent");
         assert_eq!(table.frames(4).len(), 1);
         assert!(table.finish(1, &Digest::of(b"abd")).is_err(), "wrong digest");

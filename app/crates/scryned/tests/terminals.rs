@@ -5,7 +5,7 @@
 //! deduplicated creation. A fake terminal makes PTY behaviour exact; a real
 //! PTY checks the shell and query replies on Unix.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -247,6 +247,8 @@ struct Client {
     streams: HashMap<u32, Vec<u8>>,
     finals: Vec<u32>,
     next_id: u32,
+    /// Streams a response has introduced.
+    announced: HashSet<u32>,
 }
 
 /// An attachment as the client core rebuilds it.
@@ -267,7 +269,14 @@ async fn connect(daemon: &Daemon) -> Client {
     let mut request = "ws://localhost/rpc".into_client_request().unwrap();
     request.headers_mut().insert("sec-websocket-protocol", "scryne.rpc".parse().unwrap());
     let (ws, _) = tokio_tungstenite::client_async(request, client).await.unwrap();
-    let mut client = Client { ws, events: Vec::new(), streams: HashMap::new(), finals: Vec::new(), next_id: 0 };
+    let mut client = Client {
+        ws,
+        events: Vec::new(),
+        streams: HashMap::new(),
+        finals: Vec::new(),
+        next_id: 0,
+        announced: HashSet::new(),
+    };
     let init = client
         .call("connection.initialize", json!({"versions":[{"major":0,"minor":2}],"requiredCapabilities":[],
             "optionalCapabilities":[],"workspaceId":"w1","client":{"installationId":"i1","instanceId":"r1",
@@ -283,6 +292,12 @@ const WAIT: Duration = Duration::from_secs(10);
 const SHOW_WAIT: Duration = Duration::from_secs(9);
 
 impl Client {
+    fn text(&mut self, text: &str) -> Value {
+        let value: Value = serde_json::from_str(text).unwrap();
+        introduced(&value, &mut self.announced);
+        value
+    }
+
     /// The next text message; binary frames are filed by stream on the way.
     async fn next(&mut self) -> Value {
         loop {
@@ -296,7 +311,7 @@ impl Client {
     async fn read(&mut self) -> Option<Value> {
         let message = tokio::time::timeout(WAIT, self.ws.next()).await.expect("a message in time");
         match message {
-            Some(Ok(Message::Text(text))) => Some(serde_json::from_str(text.as_str()).unwrap()),
+            Some(Ok(Message::Text(text))) => Some(self.text(text.as_str())),
             Some(Ok(Message::Binary(bytes))) => {
                 self.file(&bytes);
                 None
@@ -327,6 +342,7 @@ impl Client {
 
     fn file(&mut self, bytes: &[u8]) {
         let frame = Frame::decode(bytes, 65_536).unwrap();
+        assert!(self.announced.contains(&frame.stream), "data on stream {} before its response", frame.stream);
         let buffer = self.streams.entry(frame.stream).or_default();
         assert_eq!(u64::try_from(buffer.len()).unwrap(), frame.offset, "contiguous offsets on {}", frame.stream);
         buffer.extend_from_slice(frame.payload);
@@ -1119,4 +1135,21 @@ async fn the_state_budget_trims_history_and_refuses_sizes_that_cannot_fit() {
         .await;
     assert_eq!(wide["data"]["details"]["resource"], "terminalStateBytes", "{wide}");
     assert!(fake.sizes.lock().unwrap().is_empty(), "the PTY kept its size");
+}
+
+/// Records the download streams a text message introduces: the daemon
+/// sends no data on a stream before the response that introduces it.
+fn introduced(value: &Value, into: &mut HashSet<u32>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("direction").and_then(Value::as_str) == Some("download")
+                && let Some(stream) = map.get("stream").and_then(Value::as_u64)
+            {
+                into.insert(u32::try_from(stream).unwrap());
+            }
+            map.values().for_each(|value| introduced(value, into));
+        }
+        Value::Array(items) => items.iter().for_each(|value| introduced(value, into)),
+        _ => {}
+    }
 }
