@@ -5,7 +5,8 @@ The [implemented protocol reference](scryned-protocol.md) remains the source of
 executable examples for current testing. All unmodified service, trust, recovery,
 revision, stream and operation rules continue to apply. These changes require a
 new exact protocol version in a later implementation cycle; none is assigned here.
-The offline TUI mockup does not implement or deploy this contract.
+The Scry TUI prototype runs against the implemented protocol and does not
+implement or deploy this contract.
 
 ## Exact-version initialization
 
@@ -87,6 +88,67 @@ The current operation deadline and deduplication rules apply to resize. Resize
 responses return the newly observed control alongside size. Passive viewers use
 the canonical dimensions, background padding and viewport scrolling.
 
+## Detected launch profiles
+
+The daemon carries a catalog of known agents and shells. Each entry has an ID,
+the program names to look for on each platform, `kind`, `agent`, an `icon` glyph
+name and the `resume*` and `restore` values for that agent. Examples are
+`claude`, `codex`, `gemini`, `aider` and `opencode`; `bash`, `zsh`, `fish`, `nu`,
+`pwsh`, `powershell` and `cmd`. The catalog ships with the daemon build.
+
+At start, on settings reload and on `profile.detect`, the daemon looks up each
+catalog program with the same login-shell lookup `profile.probe` uses. Each one
+found becomes a `profile` row with `origin: "detected"`; settings profiles have
+`origin: "settings"`. A settings profile with the same ID replaces the detected
+one. Detection never writes the settings file. The `profile` row gains
+`origin: "settings"|"detected"`, and its revision changes when detection changes it.
+
+| Method | Parameters | Result and semantics |
+| --- | --- | --- |
+| `profile.detect` | `{}` | `{added: [Id], removed: [Id]}`; reruns detection now; rows update through the journal |
+
+| Settings key | Value |
+| --- | --- |
+| `profileDetection` | `{enabled?: boolean, exclude?: [Id]}`; default enabled with no exclusions; excluded IDs produce no detected row |
+
+Clients offer a detected profile's settings entry as copyable JSON so a user can
+pin or edit it in the settings file.
+
+## Git program
+
+| Settings key | Value |
+| --- | --- |
+| `git` | `{path?: string}`; an absolute path to the Git program; default unset |
+
+At start and on settings reload the daemon resolves Git once: the `git.path`
+setting; otherwise `git` (`git.exe` on Windows) on the captured login
+environment's `PATH`; otherwise on the daemon's own `PATH`. On macOS
+`/usr/bin/git` counts only when `xcode-select -p` succeeds, so a daemon never
+raises the command-line tools installation dialog. A configured path that is not
+an executable file is a settings error. Every Git run uses the resolved absolute
+path. With none resolved, Git requests return `unsupported` naming the places
+searched.
+
+`daemon.settings` gains `git: {path: string, version: string}|null`, the
+resolved program and its `git --version` output, for About and diagnostics.
+
+## Host open
+
+| Method | Parameters | Result and semantics |
+| --- | --- | --- |
+| `host.open` | Mutation fields; `location: Location, mode: "default"\|"show", allowExecutable: boolean` | `{}` once the host's opener accepted the request; `default` opens the file or folder with the host's default application; `show` opens the host's file manager with the item selected; deduplicates by operation ID |
+
+The daemon runs `open`/`open -R` on macOS, `ShellExecute` or
+`explorer /select,` on Windows, and `xdg-open` or the freedesktop
+`FileManager1.ShowItems` call elsewhere, with its captured login environment plus
+the desktop session's display variables. Without a desktop session for the daemon
+user it returns `unsupported` with reason `no-desktop`. In `default` mode, when
+`allowExecutable` is false and the item is of a type the host executes (a Unix
+file with an execute bit, a macOS `.app` or `.command`, a Linux `.desktop` entry,
+a Windows `PATHEXT` extension, shortcut or installer), the daemon opens nothing
+and returns `conflict` with reason `executable`; the client confirms and repeats
+the request with `allowExecutable: true`. `show` never executes the item.
+
 ## Integration acceptance
 
 - Initialization rejects mismatched versions without downgrading; local recovery
@@ -96,5 +158,11 @@ the canonical dimensions, background padding and viewport scrolling.
 - Old-generation requests after takeover cannot resize the terminal.
 - A duplicate resize operation returns its stored outcome without renewing a lease.
 - An idle client receiving a server-size update never resizes it back.
+- Detection adds a row for each catalog program found, a settings profile with
+  the same ID replaces it, and the settings file is unchanged.
+- With `git.path` unset and Git only on the login `PATH`, Git reads succeed and
+  `daemon.settings` reports that path and version.
+- `host.open` on an executable without `allowExecutable` opens nothing; without
+  a desktop session it returns `no-desktop`.
 - The production implementation updates types, descriptors, daemon handlers,
   clients, golden examples, HTML walkthrough and platform tests together.

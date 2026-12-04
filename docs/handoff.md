@@ -39,8 +39,8 @@ marks each gap 013 closed, and those still waiting on developer evidence.
 
 ## Continue work
 
-The Scry TUI is next: [spec 014](../specs/014-tui-mockup-spec.md) is an offline
-mockup of the [TUI design](tui-design.md). Client editing and previews follow
+The Scry TUI is next: [spec 014](../specs/014-tui-prototype-spec.md) is a prototype
+of the [TUI design](tui-design.md) that runs against live sandbox daemons. Client editing and previews follow
 [client editing](client-editing.md).
 
 [TODO](../TODO.md) owns unfinished product work. Numbered specs and Git retain

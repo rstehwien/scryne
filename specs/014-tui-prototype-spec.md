@@ -1,0 +1,124 @@
+# Spec 014-tui-prototype: Scry TUI prototype on live workspaces
+
+## Goal
+
+`scry tui` is a runnable Ratatui prototype of the [TUI design](../docs/tui-design.md)
+that works against real `scryned` workspaces through Scry's existing client
+connection. It demonstrates layout, navigation, attention, live terminals, documents,
+Git review and file actions, and evaluates Markdown, image, diagram and editing
+components. Behavior the implemented protocol does not provide runs as labeled
+scripted scenarios. The deliverable is prototype code, a reproducible sandbox,
+scenarios and evaluation evidence.
+
+## Scope
+
+The TUI lives in the `scry` crate behind the `scry tui` subcommand and uses the
+light client profile of the implemented protocol. Existing `scry` subcommands,
+the daemon and the protocol behave as before. Features that need the
+[next protocol contract](../docs/scryned-protocol-next.md) (host open, detected
+profiles, the Git program setting) appear disabled with that reason.
+
+| Live on the daemon | Scripted scenario, visibly labeled |
+| --- | --- |
+| Workspaces from Scry connection profiles, connection loss, reconnect and refusals as they occur | Scratch recovery, Save as and destination collisions |
+| Projects, roots, sessions, attention and Git status/diff/log reads through state sync | Trash and configuration-reset outcomes |
+| Terminal attach, input, control, scrollback and `terminal.create` by profile | |
+| File list/read/stat/watch and the light save with its observed revision | |
+| Layout, routing, focus, commands, mouse, glyph sets and client-state persistence | |
+| Markdown, images, diagrams, the shared edit buffer and undo | |
+
+## Sandbox
+
+1. `scripts/tui-sandbox.sh` and `scripts/tui-sandbox.ps1` create a throwaway
+   directory, start two daemons in it with their own state, settings and runtime
+   directories, add a fixture repository and project to each, create Scry
+   connection profiles for both in an isolated client directory, and launch
+   `scry tui`. Rerunning with `--reset` restores the fixtures.
+2. The fixture repository holds Markdown with images, Mermaid diagrams, comments
+   and checkboxes, plus staged, unstaged and untracked changes and an unpushed commit.
+3. The sandbox never reads or changes the user's own daemon settings, workspaces,
+   connection profiles or credentials.
+4. The fixture daemons' settings define a shell profile and an agent profile whose
+   program is a fixture script that prints, waits for input and exits, so attention
+   states arise without a real agent.
+
+## Layout and discovery
+
+1. Named TOML layouts demonstrate documents-centered, agents-centered and shared
+   document/terminal tabs. Type routing, remembered placement, manual moves,
+   resizing, compact collapse and restoration work independently of keyboard focus.
+2. Focus mode starts enabled. The Projects navigator shows both sandbox workspaces,
+   their projects, sessions, changes and files, with adaptive summaries in the
+   configured glyph set. Summaries wrap without changing selection or expanding
+   inactive projects; unknown or disconnected state shows as stale, never zero.
+3. A common command registry drives the searchable palette, progressive menus,
+   context menus and shortcut help. Focus and command targets are visibly distinct.
+4. Ctrl+K invokes commands everywhere. Root arrows move focus; Enter enables menu
+   browsing. Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal.
+   Ctrl+] does not exit the TUI. Mouse and keyboard can move, split and resize views.
+5. Outer geometry is shared across projects. Composite tabs retain internal splits
+   and an explicit routing role. Layout switches route whole composites to new
+   defaults; ordinary restart preserves manual placement and explicitly closed tabs.
+6. The glyph sets, first-start glyph check and per-entry overrides follow the
+   design's glyph table.
+
+## Terminals and file actions
+
+1. Agent and terminal panels render the daemon's screen rows, send input, take
+   control and scroll history. One view per session per TUI instance; a second TUI
+   instance observes the same session, padding and scrolling the canonical screen.
+2. The TUI sends a resize only for a deliberate user resize or fit. Focus, attach,
+   reconnect, server-size changes and automatic collapse send none.
+3. Files and folders offer Copy path, Copy relative path, Open in default app,
+   Show in file manager, New shell here and New agent here as the design describes.
+   Open and Show act on the real file when the workspace's route is local; for a
+   remote workspace they are disabled with the reason.
+4. New shell here and New agent here list the workspace's profiles of that kind and
+   create the session in the item's folder and project.
+
+## Documents and visual rendering
+
+1. Source, Preview and Diff present one document identity. Diff uses the daemon's
+   Git diff for the file. Git is read-only.
+2. Preview displays representative images and Mermaid diagrams visually where the
+   terminal supports it. Unsupported content shows source or alt text and the reason.
+   External assets never fetch automatically. Render jobs enforce input/output,
+   timeout and concurrency limits and can be cancelled.
+3. Renderer and editor candidates are evaluated against embedding, source mapping,
+   shared-buffer integration, license, supported families, terminal compatibility,
+   cancellation and resource behavior, with exact versions and reproducible commands.
+4. Hybrid source-on-active-line editing is an optional isolated experiment.
+   Rendering preprocessing never rewrites authoritative text.
+5. Following file documents refresh from file-watch notifications using the design's
+   quiet period, minimum interval and maximum pending wait, preserving reading
+   position and never stealing focus.
+
+## Editing and saving
+
+1. Source and Preview edit one buffer with shared undo. Comments, replies and
+   checkbox changes are source edits; rendered edits validate generation and source
+   mapping so a stale target never edits another block. Temporary tabs become Kept
+   on editing, moving or splitting and stay Kept after saving.
+2. Save sends the light save with the revision the draft started from. A changed
+   server file puts the draft in Editing draft with File changed on server · Review
+   changes. Review shows the base, local and server texts and offers keeping the
+   draft, taking the server text, or copying the draft; it computes no merge.
+3. A save whose outcome is unknown stays pending through Scry's pending-operation
+   store and resolves by operation lookup after reconnect.
+4. Scripted dialogs demonstrate scratch Save as, destination collisions, Trash,
+   configuration reset with an affected draft, backup failure and cancellation. They
+   never write a destination or configuration file.
+
+## Acceptance
+
+1. One documented command starts the sandbox and the TUI; `--reset` returns it to
+   known fixtures. The same works on Windows with the PowerShell script.
+2. Replayable scenarios exercise the behaviors above by mouse and keyboard. Model
+   tests cover routing, focus, target identity, glyph widths, source mapping, shared
+   buffer changes and resize policy. Tests that need a daemon start one in a
+   temporary directory.
+3. The plan records library results, terminal and platform observations, captures
+   and limitations. Platforms not observed are recorded as not observed.
+4. Existing `scry` subcommands, daemon behavior and the protocol are unchanged.
+5. Human evaluation can assess readability, file/agent side-by-side work,
+   discoverability and resize behavior against real sessions.

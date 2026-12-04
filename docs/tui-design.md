@@ -161,24 +161,55 @@ Workspace commands include Connect/Reconnect, Disconnect client, Rename connecti
 Keep titles readable at narrow widths. Flow status tokens after the title when they fit; otherwise wrap onto a secondary row within the same selectable card.
 
 ```text
-Wide:
+Wide (text):
 ▸ payments    4 changed files · 1 needs input · 2 finished
 
-Narrow:
+Narrow (text):
 ▸ payments
   4 files · 1 input
   2 finished
+
+Narrow (unicode glyphs):
+▸ payments   ±4 ?1 ●2
 
 Collapsed workspace:
 ▸ build-host   Disconnected
   ! State unavailable
 ```
 
-Use measured terminal cell widths, not character counts. Status updates must preserve the selected item and scroll anchor even if wrapping changes row height.
+Summaries use the configured [glyph set](#glyph-sets) and fall back from words to glyphs as width shrinks: the widest form spells each category out, narrower forms keep the count beside its glyph. Use measured terminal cell widths, not character counts. Status updates must preserve the selected item and scroll anchor even if wrapping changes row height.
 
 Decision: indicators count distinct resources within each category. Needs input counts sessions currently waiting for permission, authentication, or an answer; Errors counts sessions with unresolved failures; Finished counts sessions with retained completion observations; Changed files counts unique files with staged, unstaged, or untracked Git changes, excluding ignored files; Review counts repositories containing commits awaiting review. Finished remains visible after viewing and clears when dismissed or when the session resumes work. Distinguish unread completions visually without treating viewing as dismissal. Hide zero counts, prioritize input and errors when space is tight, and show running-session counts in the expanded Sessions section. Unknown, incomplete, or disconnected state is explicitly stale/unknown, never a clean zero.
 
 Workspace and collection aggregate counts deduplicate resources shared by overlapping projects and include collapsed projects. A file changed in both the index and working tree counts once; a session with multiple pending requests counts once within Needs input. A shared resource may appear in each relevant project summary but counts once in its workspace aggregate. Separate workspace identities remain distinct even when paths or repository names match. Categories are separate and need not sum to a unique total. Changed files does not mean unreviewed files; commit review is separate, since a clean checkout can still need review. Individual commits appear in the detailed review view.
+
+## Glyph sets
+
+Scry draws status, kind and tree markers from one table of named glyphs. The glyph set is a Scry client setting, `glyphs = "nerd" | "unicode" | "ascii"`, defaulting to `nerd`. It concerns only the terminal Scry draws in: Scry renders all chrome locally, so a remote workspace, an SSH route or the daemon's host never affects it, and the protocol neither carries nor negotiates it. Sessions inside terminal panels draw whatever their own programs emit.
+
+- `nerd` expects a Nerd Font Mono variant, such as `JetBrainsMono Nerd Font Mono` (`JetBrainsMono NFM`), whose icons occupy one cell. Proportional and non-Mono Nerd Font variants draw icons wider than the cell Scry measures and misalign rows.
+- `unicode` uses standard symbols present in common monospace fonts.
+- `ascii` uses the text forms of the adaptive summaries.
+
+On first start, and from Help › Glyph check, Scry shows a sample row in each set and offers to switch. A terminal cannot report its font, so Scry never guesses. Every glyph is one cell under the Unicode width tables Scry measures with; the table contains no character with default emoji presentation and never appends a variation selector. Terminals configured to draw East Asian ambiguous-width characters double-wide use `ascii`.
+
+Glyph shape carries the meaning and color reinforces it, so monochrome terminals and `NO_COLOR` lose nothing. Hovering a glyph, or the Help legend, names it. Users can override individual entries in client configuration. Profile `icon` values are glyph names from this table; an unknown name uses the profile kind's glyph.
+
+| Name | Meaning | `nerd` (Nerd Fonts class) | `unicode` | `ascii` |
+| --- | --- | --- | --- | --- |
+| `changed` | Changed files | `nf-md-file_document_edit` | `±` | `files` |
+| `input` | Needs input | `nf-md-account_question` | `?` | `input` |
+| `error` | Unresolved error | `nf-md-alert_circle` | `✗` | `error` |
+| `finished` | Finished, unread | `nf-md-check_circle` | `●` | `done*` |
+| `finished-read` | Finished, read | `nf-md-check_circle_outline` | `○` | `done` |
+| `review` | Commits awaiting review | `nf-md-source_commit` | `◇` | `review` |
+| `running` | Running sessions | `nf-md-play_circle` | `↻` | `run` |
+| `stale` | Stale or unknown state | `nf-md-cloud_question` | `◌` | `stale` |
+| `disconnected` | Workspace disconnected | `nf-md-lan_disconnect` | `⊘` | `offline` |
+| `ahead` / `behind` | Branch ahead / behind upstream | `nf-md-arrow_up` / `nf-md-arrow_down` | `↑` / `↓` | `ahead` / `behind` |
+| `agent` | Agent session or profile | `nf-md-robot` | `◆` | `agent` |
+| `shell` | Shell session or profile | `nf-oct-terminal` | `❯` | `shell` |
+| `folder` / `file` | Navigator entries | `nf-md-folder` / `nf-md-file` | `▸` / `·` | `>` / `-` |
 
 # Focus mode and attention
 
@@ -226,10 +257,28 @@ A pinned foreign-project panel targets its actual project, not the active projec
 | Project | Activate, add folder/file, new agent/terminal/scratch, close project |
 | Agent | Open, rename, move to project, close view, end session |
 | Terminal | Open, rename, attach to composite, close view, end session |
-| File | Open, presentation, open additional view, reveal, remove membership |
+| File | Open, presentation, open additional view, reveal, copy path, copy relative path, open in default app, show in file manager, new shell here, new agent here, remove membership |
 | Repository/change | Open review, compare, stage/unstage selected content |
 
 Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close view, or End session have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close other tabs and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
+
+## File and folder host actions
+
+Files and folders in the navigator, document tabs and Diff carry these actions. Folders omit Copy relative path when they are the project root.
+
+| Action | Behavior |
+| --- | --- |
+| Copy path | The daemon host's native absolute path |
+| Copy relative path | Relative to the project root containing the file; with several containing roots, a picker names them |
+| Open in default app | Opens the actual file on the daemon's host with that host's default application |
+| Show in file manager | Opens the host's file manager with the item selected |
+| New shell here / New agent here | `terminal.create` with a chosen shell or agent profile, the item's folder as working directory and the item's project as owner |
+
+Copies go to the system clipboard when the workspace is on this machine and otherwise through the terminal's OSC 52 clipboard sequence. When the terminal refuses OSC 52, as tmux does without `set-clipboard on`, Scry shows the text selected in a copy dialog instead.
+
+Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry carries it out with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable. Open in default app uses `open`, `start` or `xdg-open`.
+
+For a workspace on this machine Scry performs both itself on the real file. For a remote workspace the labels name the host, such as Open on build-host, and Scry sends the daemon's [host open request](scryned-protocol-next.md#host-open). The daemon refuses when its host has no desktop session, and the action shows that reason. Opening a file whose type the host would execute asks for confirmation first, naming the program it would run. Opening a separate terminal-emulator window at a location is outside the initial release.
 
 # Command discovery and proposed keybindings
 
@@ -426,6 +475,8 @@ Basic guidance and actionable empty states are MVP requirements. A guided tutori
 
 The [target protocol draft](scryned-protocol-next.md) captures accepted changes
 not yet implemented by the 013 runtime; its executable reference remains separate.
+It includes detected launch profiles, which give New agent here and New shell here
+their choices without hand-written settings, and the daemon's configurable Git program.
 
 Decision: require exact matching client/server protocol versions (both major and
 minor). No application capability negotiation, version fallback or backward
