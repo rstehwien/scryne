@@ -9,7 +9,7 @@ service boundaries and product behavior, not a claim that the runtime implements
 them. The [protocol](scryned-protocol.md) defines the daemon's methods and
 limits; [client editing](client-editing.md) defines the editor and preview
 policy that clients implement above it. `scry` exercises daemon services before
-a major UI migration; an independent second-language light client exercises
+a desktop client is built on them; an independent second-language light client exercises
 the same contract without Rust internals. UI framework selection, container
 provisioning and a replacement agent harness are outside this design.
 
@@ -116,7 +116,7 @@ flowchart TB
     OS <--> P
 ```
 
-The shared core defines policy independently of GPUI and OS I/O. A different
+The shared core defines policy independently of any UI framework and OS I/O. A different
 client library implements the same documented state machines; each UI does not
 invent its own retries, draft eviction or conflict rules. Local workspace work uses the
 same daemon services as remote workspace work, including revision-checked saves.
@@ -150,8 +150,8 @@ schemas, operation retention, pagination, stream accounting and resynchronizatio
 
 ## Workspace services
 
-The daemon is the ADE. Every operation the desktop performs today outside the
-terminal and outside presentation moves behind the
+The daemon is the ADE. The daemon-owned work a client presents outside the
+terminal is the
 [workspace service methods](scryned-protocol.md#workspace-services). This
 section records the decisions those methods rest on.
 

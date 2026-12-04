@@ -13,7 +13,6 @@ A workspace belongs to one per-user daemon. A client window can present several
 workspaces and several clients can present the same workspace. Workspace IDs,
 not hostnames or route strings, disambiguate projects, sessions and files.
 Disconnected work remains visible as stale; it is not treated as deleted.
-The current UI type named `Workspace` is a window controller.
 
 Projects group folders, files, repositories and sessions. A completed New project
 action needs at least one folder, file or session; a session-only project is
@@ -243,10 +242,10 @@ show an actionable error.
 The shared client core owns protocol/reconnect/sync/control and editing recovery
 policy. Platform adapters supply networking, clocks, credentials, durable storage
 and render isolation. UI frameworks supply presentation. `scry` exercises daemon
-services before major desktop migration; an independently implemented client tests
+services before a desktop client is built on them; an independently implemented client tests
 that the wire contract does not rely on Rust internals.
 
-GPUI and terminal dependencies are integration-pinned. Keep Git and terminal
+UI framework and terminal dependencies are integration-pinned. Keep Git and terminal
 boundaries replaceable; review licensing and notices for every target before
 release. Do not copy Zed application code. Current code and unrun checks remain
 in the [handoff](handoff.md), not assertions of this target behavior.

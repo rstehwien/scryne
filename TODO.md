@@ -223,8 +223,9 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
 - [ ] Watch OSC 26, the proposed terminal agent protocol
   (<https://otty.sh/learn/osc-26-terminal-agent-protocol/>). It is
   informational today; map it to attention if it stabilizes.
-- [ ] When 013 lands, delete the "Removed behavior" and other comparisons with
-  the GPUI app from `docs/` and `docs/scryned-design.html`; Git keeps them.
+- [x] When 013 lands, delete the "Removed behavior" and other comparisons with
+  the GPUI app from `docs/` and `docs/scryned-design.html`; Git keeps them
+  (013 Phase 15).
 
 ## Dependency maintenance
 

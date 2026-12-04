@@ -10,7 +10,7 @@ name does not define the product's workspace identity.
 | Project | A named grouping of folders, repositories, files, terminal sessions and agent sessions within one workspace. Projects may overlap in their folders. |
 | UI window/layout | A client's presentation of one or more workspaces; not a workspace and not an owner of daemon processes. |
 | Area | A named collapsible UI region; its stable identity is independent of its physical position. |
-| Group | A container of panels with a tab bar and one selected panel; implemented by GPUI Kit in the desktop client or a named layout group in the TUI. |
+| Group | A container of panels with a tab bar and one selected panel; a tab group in a desktop client or a named layout group in the TUI. |
 | Panel | A movable content view, such as a document, terminal, repository review list or Inbox. The native Browser Preview has its own placement constraints. |
 | Tab | The selector for a panel within its group. |
 | Temporary tab | A replaceable document tab; one per project per group in the TUI. Editing, Keep open, moving or splitting makes it Kept. |

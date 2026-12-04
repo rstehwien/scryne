@@ -73,7 +73,6 @@ main { padding: 24px 0 80px; min-width: 0; }
 .box.rule { border-left-color: var(--vio); } .box.rule .t { color: var(--vio); }
 .box.why { border-left-color: var(--ok); } .box.why .t { color: var(--ok); }
 .box.warn { border-left-color: var(--warn); } .box.warn .t { color: var(--warn); }
-.box.no { border-left-color: var(--bad); } .box.no .t { color: var(--bad); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 1em 0; }
 .card { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 12px 14px; }
 .card h4 { margin: 0 0 6px; color: var(--ink); }
@@ -574,7 +573,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <!-- 10 -->
 <h2 id="services">10. Workspace services</h2>
-<p>The daemon is the ADE. Everything the desktop does today outside presentation moves behind these methods. The daemon implements every method. <span class="tag v">V</span> marks the methods that even a light client calls and presents; the other methods are called only by editor clients.</p>
+<p>The daemon is the ADE. These methods are the daemon-owned work a client presents outside the terminal. The daemon implements every method. <span class="tag v">V</span> marks the methods that even a light client calls and presents; the other methods are called only by editor clients.</p>
 <h3>Projects and roots</h3>
 <div class="tablewrap"><table>
 <tr><th>Method</th><th>Effect</th></tr>
@@ -596,7 +595,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <tr><td><code>terminal.rename</code>, <code>terminal.clear</code>, <code>terminal.startAgent</code> <span class="tag v">V</span></td><td>Label, reset screen, mark the next launch as an agent.</td></tr>
 <tr><td><code>terminal.end</code>, <code>terminal.remove</code></td><td>End the process (graceful or forced). Remove an exited session and its history.</td></tr>
 </table></div>
-<div class="box no"><span class="t">Removed behavior</span><p>Clients no longer recreate remembered sessions automatically. A client offers <code>terminal.resume</code> for an exited or lost session instead.</p></div>
+<p>Nothing recreates a session by itself. A client offers <code>terminal.resume</code> for an exited or lost session.</p>
 
 <h3>Attention</h3>
 <p>The daemon runs the status machine without any UI. Inputs are OSC 7501 reports, the standard notifications OSC 9, OSC 777 <code>notify</code> and OSC 99, shell command boundaries, bells, watch rules, exit mapping and typing. Each session has one <code>attention</code> row that survives daemon restart.</p>
@@ -796,7 +795,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 <!-- 17 -->
 <h2 id="acceptance">17. Acceptance and the role of scry</h2>
-<p><code>scry</code> exercises daemon services before the desktop UI migrates. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. All acceptance rows are <b>not run</b> for 0.2.</p>
+<p><code>scry</code> exercises daemon services before any desktop client is built on them. An independent client in TypeScript on Node implements the light profile from the protocol reference alone. Both must agree on the same observations. All acceptance rows are <b>not run</b> for 0.2.</p>
 <div class="tablewrap"><table>
 <tr><th>Playground scenario</th><th>Acceptance rows</th><th>What it shows</th></tr>
 <tr><td>First token and login</td><td>A03, A05, A07</td><td>One bootstrap path. Secrets print once.</td></tr>

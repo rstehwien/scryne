@@ -7,7 +7,8 @@ define the headless ADE contract.
 
 ## Product and platforms
 
-Scryne is MIT licensed and uses GPUI/Rust for its desktop client. Existing agent
+Scryne is MIT licensed. The daemon, the shared client core and `scry` are Rust;
+the desktop client's UI framework is not yet selected. Existing agent
 harnesses retain their login, subscriptions, models and tools. No Scryne model
 service or replacement harness is required. Markdown, Git, attention and
 terminals are the core workflow; language services and debugging are optional.
@@ -112,14 +113,11 @@ dependencies; do not paste or adapt their code. Git and terminal integrations re
 
 ## Embedded browser
 
-The current desktop uses the optional `previews` feature with `gpui-webview`
-and platform engines, a dedicated right-dock Browser Preview and a local
-scoped file server. Linux embedding uses X11/XWayland. The macOS media exclusions
-are MKV, FLV and OGV. Engines start on demand and hidden media pause.
+A desktop client's Browser Preview is a dedicated right-dock surface. Engines
+start on demand and hidden media pause.
 
 For daemon-backed workspace previews, the target is isolated rendering with
 scoped broker reads and explicit external navigation, as defined in the protocol.
-The existing local server does not implement that remote broker/security contract.
 Browser tabs, design inspection and broader formats remain separate backlog items.
 
 ## Coordinated protocol versions and initial Git scope

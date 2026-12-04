@@ -9,8 +9,8 @@
 This is the target contract for [spec 012](../specs/012-scryned-design-spec.md)
 and the [daemon architecture](daemon-architecture.md), revised for the
 [second opinion](../specs/012-scryned-design-second-opinion.md). It specifies
-application protocol **0.2**, not the currently shipped protocol. It changes no
-executable behavior. All clients, including `scry`, use these semantics. No Rust
+application protocol **0.2**, which `scryned` serves. All clients, including
+`scry`, use these semantics. No Rust
 types, serialization layouts or UI framework behavior are part of this contract.
 Client-side editing, recovery and preview policy is in
 [client editing](client-editing.md); this document defines what the daemon
@@ -583,8 +583,8 @@ Same 60-second/200-item/byte rules apply.
 
 ## Workspace services
 
-These are the ADE services: everything the desktop does today outside the
-terminal that belongs to the daemon. The daemon implements every method. `V` marks
+These are the ADE services: the daemon-owned work a client presents outside
+the terminal. The daemon implements every method. `V` marks
 methods that even a light client calls and presents;
 others are editor methods. Every mutation here records an operation unless the
 row says otherwise. Polling rates, walk budgets and concurrency are daemon
@@ -652,7 +652,7 @@ daemon therefore still gives agents `PATH`, `SSH_AUTH_SOCK` and locale.
 | Method | Params | Result / effect |
 | --- | --- | --- |
 | `profile.list` (V) | Page fields | `profile` rows |
-| `profile.probe` | `{}` | `{available: [string]}`; runs the daemon-environment login-shell `command -v` probe for each profile's program, as the first-run starter does today |
+| `profile.probe` | `{}` | `{available: [string]}`; runs the daemon-environment login-shell `command -v` probe for each profile's program |
 | `terminal.create` (V) | Mutation fields; `projectId: Id\|null, cwd: Location, size: Size, meta: Meta`, exactly one of `profileId: Id` or `argv: [string]`; optional `env: object` (additions), `command: string\|null`, `watch: [WatchRule]`, `agent: boolean`, `monitor: boolean`, `label: string\|null` | `{sessionId: Id}` after successful process launch; accepted/running while launching; failed/unknown if spawn cannot be proved; deduplicates by operation ID |
 | `terminal.resume` | Mutation fields; `sessionId` (exited or lost), `mode: "resume"\|"restart"\|"shell"\|"auto"`, `projectId?: Id` | `{sessionId: Id}` of a new session; `auto` applies the profile's `restore`/`resume*` rules with the recorded `agentConversationId`; result details say which command line was typed; never reuses the old session ID |
 | `terminal.rename` (V) | Mutation fields; `sessionId, expectedRevision, label: string\|null` | `{row: Row}`; null restores the automatic label |
@@ -666,8 +666,8 @@ followed by a carriage return after the first output and one second of quiet
 (five seconds at most). A `command` with `argv` is typed the same way. Process
 arguments/env combined are at most 64 KiB; ≤ 256 args/env entries each, strings
 cannot contain NUL. Unavailable PTY, process, thread or descriptor capacity
-returns limit/io without crashing the daemon. Automatic recreation of sessions a
-client remembers is gone; a client offers `terminal.resume` instead.
+returns limit/io without crashing the daemon. Nothing recreates a session by
+itself; a client offers `terminal.resume` for an exited or lost one.
 
 ### Attention
 
@@ -962,8 +962,8 @@ location, which clients treat exactly like `changed` for reload and merge
 purposes. `renamed` carries `to` when the watcher observed the rename pair or
 the native ID reappeared elsewhere; the client follows it. `deleted` requires
 confirmed absence at the location; permission errors are `unknown`, never
-deleted. Directory watches report child kinds with the child's location and
-replace the desktop's per-directory native watches. Watcher overflow sends
+deleted. Directory watches report child kinds with the child's location.
+Watcher overflow sends
 event.resyncRequired and stops the subscription. Watches are hints, not complete
 history or proof of current content; re-stat on reconnect, wake, gap and before
 saving.
