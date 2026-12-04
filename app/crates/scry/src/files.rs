@@ -211,6 +211,9 @@ impl Connected {
             Err(lost) => {
                 return Err(Error::Unknown { operation_id: save.operation_id.clone(), message: describe(&lost) });
             }
+            Ok(Err(error)) if scryne_client::pending::may_have_run(&error) => {
+                return Err(Error::Unknown { operation_id: save.operation_id.clone(), message: error.message });
+            }
             Ok(Err(error)) => {
                 forget(self);
                 return Err(Error::Failed(error.message));

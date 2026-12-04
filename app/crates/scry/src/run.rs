@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use scryne_client::connection::Config;
-use scryne_client::pending::{Pending, PendingStore, Verdict, reconcile};
+use scryne_client::pending::{Pending, PendingStore, Verdict, may_have_run, reconcile};
 use scryne_protocol::descriptor::Descriptor;
 use scryne_protocol::methods::{
     Accepted, Acknowledged, CancelResult, ClientInfo, ClientKind, ClientProfile, CredentialRow, OperationResult,
@@ -334,6 +334,9 @@ impl Connected {
         };
         let operation = match reply {
             Err(lost) => return Err(Error::Unknown { operation_id, message: describe(&lost) }),
+            Ok(Err(error)) if may_have_run(&error) => {
+                return Err(Error::Unknown { operation_id, message: error.message });
+            }
             Ok(Err(error)) => {
                 forget(&mut self.pending);
                 return Err(Error::Failed(error.message));

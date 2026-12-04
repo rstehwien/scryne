@@ -4,6 +4,7 @@
 //! operation up first, and only a lookup that proves the daemon never
 //! admitted it allows sending the same request again.
 
+use scryne_protocol::rpc::{Retry, RpcError};
 use scryne_protocol::types::{Id, Object, Operation, OperationState};
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,13 @@ pub fn reconcile(pending: &Pending, operation: Option<Operation>, now_ms: u64, r
         None if now_ms.saturating_sub(pending.sent_ms) < retention_ms => Verdict::Resend,
         None => Verdict::Unknown,
     }
+}
+
+/// Whether an error response to a mutation leaves its outcome open: an
+/// internal error, or one whose retry rule says to look the operation up.
+/// Any other error response means the daemon admitted nothing.
+pub fn may_have_run(error: &RpcError) -> bool {
+    error.code == -32603 || error.data.as_ref().is_some_and(|data| data.retry == Retry::QueryOperation)
 }
 
 /// Whether an operation state settles the outcome as unknown to the user.
@@ -130,5 +138,15 @@ mod tests {
         assert_eq!(store.list(&Id::new("w2").unwrap()).unwrap(), Vec::new());
         store.remove(&w1, &Id::new("op1").unwrap()).unwrap();
         assert_eq!(store.list(&w1).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn only_internal_errors_and_lookup_rules_leave_a_mutation_open() {
+        use scryne_protocol::rpc::ErrorKind;
+        assert!(may_have_run(&RpcError::standard(-32603, "panicked")));
+        assert!(may_have_run(&RpcError::app(ErrorKind::Deadline, "late")));
+        assert!(may_have_run(&RpcError::app(ErrorKind::UnknownOutcome, "unsure")));
+        assert!(!may_have_run(&RpcError::app(ErrorKind::Conflict, "changed")));
+        assert!(!may_have_run(&RpcError::invalid_params("bogus")));
     }
 }
