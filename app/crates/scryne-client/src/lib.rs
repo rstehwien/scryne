@@ -7,9 +7,11 @@ pub mod backoff;
 pub mod connection;
 pub mod files;
 pub mod input;
+pub mod light;
 pub mod pending;
 pub mod pool;
 pub mod sync;
 pub mod terminal;
+pub mod wasm;
 
 pub use connection::{Config, Connection, Lost, Output, State};

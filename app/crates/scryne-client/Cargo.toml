@@ -7,6 +7,10 @@ license = "MIT"
 publish = false
 description = "The shared scryned client core: connection state, heartbeat, reconnect and pending operations, with no I/O"
 
+[lib]
+# `cdylib` is the WebAssembly module JavaScript hosts load (`src/wasm.rs`).
+crate-type = ["rlib", "cdylib"]
+
 [dependencies]
 scryne-protocol = { path = "../scryne-protocol" }
 serde.workspace = true
