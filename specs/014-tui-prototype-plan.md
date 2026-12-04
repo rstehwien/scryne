@@ -1,35 +1,58 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: draft for human review; no phase started.
+Status: draft for human review; no phase started. Library choices come from
+[questions 01](014-tui-prototype-questions-01.md); fold them into the spec before Phase 01.
+
+## Run rules
+
+Phases 01–06 and 08 run one at a time, each in a fresh subagent; Phase 07 is the
+developer's. Every agent phase follows these rules.
+
+- Pass every check in `AGENTS.md`, including the Windows cross-build and
+  `cargo audit`, before marking a phase complete.
+- Add only dependencies the spec names. Stop and report if one fails a check.
+- Tests never launch a desktop opener, write the system clipboard or touch the
+  user's own daemon or client directories. Opener and clipboard calls sit behind
+  one boundary; tests check the command or bytes they would send.
+- Rendering tests use Ratatui's `TestBackend`; daemon-backed tests reuse the
+  temporary-daemon harness in `app/crates/scry/tests/cli.rs`.
+- Each phase ends with an Evidence block under its heading: modules added, how to
+  run it, tests added, check results, deviations and any developer observations
+  added to Phase 07. Phase 01's block also gives the TUI module map.
+- A developer observation is never marked passed by an agent and never stops the run.
 
 ## Phase 01 - Sandbox, connection and navigator
 
 Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projects navigator.
 
 ### Tasks
-- [ ] Add `scripts/tui-sandbox.sh` and `.ps1`: two daemons, fixture repository and
+- [ ] `scripts/tui-sandbox.sh` and `.ps1`: two daemons, fixture repository and
       projects, shell and fixture-agent profiles, isolated client directory, `--reset`.
-- [ ] Add the `scry tui` subcommand with a Ratatui/Crossterm event loop that keeps
+- [ ] `scry tui` subcommand with a Ratatui/Crossterm event loop that keeps
       connection work off the render path.
 - [ ] Connect every Scry connection profile; show connecting, connected, refused
       and disconnected states, and reconnect.
 - [ ] Projects navigator: workspaces, projects, Sessions/Changes/Files sections,
       Focus mode, global attention panel.
-- [ ] Glyph table with `nerd`, `unicode` and `ascii` sets, overrides, first-start
-      glyph check; adaptive summaries in the chosen set.
+- [ ] Glyph table with `nerd`, `unicode` and `ascii` sets, overrides and first-start
+      check; adaptive summaries in the chosen set.
 - [ ] About shows client and per-workspace daemon versions.
 
 ### Acceptance criteria
-- The sandbox starts on Linux and macOS from one command; `--reset` restores it.
+- `scripts/tui-sandbox.sh` and `--reset` work on Linux.
 - Stopping one sandbox daemon marks its workspace stale without disturbing the other.
-- Model tests cover summary counts, stale state and one-cell glyph widths.
+- Tests cover summary counts, stale state and one-cell glyph widths.
+
+### Developer observations (Phase 07)
+- The sandbox on macOS and `tui-sandbox.ps1` on Windows.
+- Each glyph set in each terminal used.
 
 ### Out of scope
 - Layout editing, terminals, documents.
 
 ### Risks / blockers
-- State sync must stay responsive with two workspaces; measure the loop before Phase 02.
+- State sync must stay responsive with two workspaces; measure the loop.
 
 ### Notes
 - `scripts/smoke.sh:39` already isolates daemon and client directories this way.
@@ -37,13 +60,13 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
 
 ## Phase 02 - Layout, commands and input
 
-Goal: the layouts, routing, focus and command system work over live resources.
+Goal: layouts, routing, focus and the command system work over live resources.
 
 ### Tasks
 - [ ] Load the three named TOML layouts; route by type with remembered placement.
 - [ ] Focus movement, group cycling, focus picker and visible command targets.
-- [ ] Command registry driving palette, progressive Ctrl+K menus, context menus and
-      shortcut help; target capture and revalidation.
+- [ ] Command registry driving palette, Ctrl+K menus, context menus and shortcut
+      help; target capture and revalidation.
 - [ ] Mouse: tabs, splits, panel moves, context menus; keyboard equivalents for each drag.
 - [ ] Compact collapse and restoration; terminal-too-small state.
 - [ ] Persist layout, placement, open/closed tabs and disclosure in the client directory.
@@ -51,13 +74,16 @@ Goal: the layouts, routing, focus and command system work over live resources.
 ### Acceptance criteria
 - Closing a view or switching layouts never ends or creates a session.
 - Restart restores manual placement and explicitly closed tabs.
-- Model tests cover routing, focus, target resolution and collapse/restore.
+- Tests cover routing, focus, target resolution, palette matching and collapse/restore.
+
+### Developer observations (Phase 07)
+- Key and mouse delivery, including Ctrl+K and right-click, in each terminal used.
 
 ### Out of scope
-- Terminal rendering, document rendering.
+- Terminal and document rendering.
 
 ### Risks / blockers
-- Key and mouse delivery vary by terminal; record what each tested terminal sends.
+- Terminals differ in which keys reach the application.
 
 ## Phase 03 - Live terminals and file actions
 
@@ -65,18 +91,23 @@ Goal: agent and shell sessions run in TUI panels, and file actions work.
 
 ### Tasks
 - [ ] Terminal panel from screen rows: attach, input, take control, scrollback.
-- [ ] Ctrl+K prefix with Ctrl+K Ctrl+K pass-through; Ctrl+] forwarded; bracketed paste.
+- [ ] Ctrl+K Ctrl+K pass-through; Ctrl+] forwarded; bracketed paste.
 - [ ] Resize only on deliberate resize or fit; passive padding and scrolling.
 - [ ] One view per session per instance; a second instance observes.
-- [ ] Copy path and relative path via local clipboard or OSC 52, with copy-dialog fallback.
-- [ ] Open in default app and Show in file manager for local routes; disabled with
-      the reason for remote routes.
+- [ ] Opener and clipboard boundary; Copy path and Copy relative path with the
+      copy-dialog fallback; Open and Show for local routes, disabled with the
+      reason for remote ones.
 - [ ] New shell here and New agent here through `terminal.create` by profile.
 
 ### Acceptance criteria
-- The fixture agent's input and completion appear as attention and clear correctly.
-- Focus changes and automatic collapse send no resize; tests cover the policy.
-- Show in file manager selects the item on each observed platform.
+- The fixture agent's input request and completion appear as attention and clear.
+- Tests show focus changes and automatic collapse send no resize.
+- Tests show the opener command for each platform and the OSC 52 bytes.
+
+### Developer observations (Phase 07)
+- Show in file manager selects the item, and Open uses the default app, per platform.
+- Copy reaches the system clipboard locally and over SSH.
+- A real agent CLI works in a panel, including the prefix pass-through.
 
 ### Out of scope
 - Host open for remote workspaces; detected profiles.
@@ -93,22 +124,26 @@ Goal: documents render with images and diagrams and follow file changes.
 
 ### Tasks
 - [ ] Source, Preview and Diff over one document identity; Diff from Git reads.
-- [ ] Evaluate Markdown, image and Mermaid candidates; integrate one end to end and
-      record versions, licenses, supported output and limits for the others.
+- [ ] Markdown, image, diagram and highlighting with the spec's libraries; source
+      ranges carried through rendering.
 - [ ] Bounded, cancellable render jobs; fallbacks with reasons; clipping and scrolling.
 - [ ] Following file refresh from file watch with the design's three timings.
 - [ ] Temporary and Kept tabs.
 
 ### Acceptance criteria
-- Fixture images and diagrams are viewable, not highlighted source.
+- Tests render fixture images and diagrams through the halfblock path and show
+  fallbacks with reasons.
+- Tests cover source mapping and refresh timing with a controllable clock.
 - An agent rewriting a file refreshes Following file without stealing focus.
-- Source offsets survive rendering; tests cover mapping and refresh timing.
+
+### Developer observations (Phase 07)
+- Images and diagrams are readable in a Kitty-protocol, a Sixel and a plain terminal.
 
 ### Out of scope
 - Broad Mermaid compatibility, WYSIWYG, browser embedding.
 
 ### Risks / blockers
-- A standalone viewer may not embed; a fallback renderer is required.
+- Terminal graphics detection must finish before the event loop starts.
 
 ## Phase 05 - Editing and saving
 
@@ -131,28 +166,50 @@ Goal: edits made in Source or Preview save to the workspace safely.
 - Merge computation, Save as identity migration, durable scratch recovery.
 
 ### Risks / blockers
-- The light save replaces whole files; large-file behavior needs measuring.
+- The light save replaces whole files; measure large-file behavior.
 
 ### Notes
 - `app/crates/scry/src/files.rs:12` already drives the light save and pending store.
 
-## Phase 06 - Evaluation and handoff
+## Phase 06 - Walkthrough guide
 
-Goal: another session can run and judge the prototype without this chat.
+Goal: the developer can test every spec area from one guide.
 
 ### Tasks
-- [ ] Document sandbox launch, reset and the replayable scenarios.
-- [ ] Capture desktop and laptop layouts in each observed terminal and glyph set.
-- [ ] Run the repository checks; record platform results, including Windows.
-- [ ] Record usability findings, chosen and rejected libraries, and limitations.
-- [ ] List the protocol-next items the TUI is waiting on as findings.
+- [ ] Write `docs/tui-walkthrough.md`: sandbox launch and reset, then one numbered
+      scenario per spec area with steps and expected results.
+- [ ] Gather every phase's developer observations into Phase 07's checklist.
+- [ ] Run the full repository checks; record results.
 
 ### Acceptance criteria
-- Each phase has a repeatable walkthrough with observed results.
-- Unobserved platforms and terminals are recorded as not observed.
+- Each scenario starts from `--reset` and names its expected result.
 
 ### Out of scope
-- Implementing protocol-next items.
+- Fixing behavior found while writing the guide; record it for Phase 08.
 
-### Risks / blockers
-- Windows evidence needs a run on the Windows machine.
+## Phase 07 - Developer testing
+
+Goal: the developer runs the walkthrough on real terminals and platforms.
+
+### Tasks
+- [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.
+- [ ] Record each observation as passed, failed or not observed, with the terminal.
+- [ ] Record usability findings, including layout, glyph and readability judgments.
+- [ ] Decide which findings Phase 08 takes on and whether any change the spec.
+
+### Acceptance criteria
+- Every observation has a result; nothing unobserved is marked passed.
+
+### Notes
+- A finding that changes the spec goes through a new questions file before Phase 08.
+
+## Phase 08 - Adjustments and handoff
+
+Goal: fix the findings the developer chose and hand off to the production TUI spec.
+
+### Tasks
+- [ ] One task per chosen Phase 07 finding, written at the end of Phase 07.
+- [ ] Record chosen libraries, limitations and the protocol-next items the TUI needs.
+
+### Acceptance criteria
+- Each chosen finding is fixed with a test, or recorded as deferred with its owner.
