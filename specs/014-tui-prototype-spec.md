@@ -23,7 +23,7 @@ profiles, the Git program setting) appear disabled with that reason.
 | Workspaces from Scry connection profiles, connection loss, reconnect and refusals as they occur | Scratch recovery, Save as and destination collisions |
 | Projects, roots, sessions, attention and Git status/diff/log reads through state sync | Trash and configuration-reset outcomes |
 | Terminal attach, input, control, scrollback and `terminal.create` by profile | |
-| File list/read/stat/watch and the light save with its observed revision | |
+| File list/read/stat/watch, file-name search, the light save with its observed revision, and create-if-absent saves | |
 | Layout, routing, focus, commands, mouse, glyph sets and client-state persistence | |
 | Markdown, images, diagrams, the shared edit buffer and undo | |
 
@@ -71,7 +71,8 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
    document/terminal tabs. Type routing, remembered placement, manual moves,
    resizing, compact collapse and restoration work independently of keyboard focus.
 2. Focus mode starts enabled. The Projects navigator shows both sandbox workspaces,
-   their projects, sessions, changes and files, with adaptive summaries in the
+   their projects, sessions, changes, and each root's folders and files, browsed on
+   expansion, with adaptive summaries in the
    configured glyph set. Summaries wrap without changing selection or expanding
    inactive projects; unknown or disconnected state shows as stale, never zero.
 3. A common command registry drives the searchable palette, progressive menus,
@@ -98,6 +99,12 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
    remote workspace they are disabled with the reason.
 4. New shell here and New agent here list the workspace's profiles of that kind and
    create the session in the item's folder and project.
+5. Any file under a root opens. Find file matches every file under the project's
+   roots by name through the daemon's name index.
+6. Folders, roots and the palette offer New file here. It asks for a name and opens
+   an empty draft at that location in a Kept Source tab. The first save creates the
+   file only if absent: an existing entry conflicts and is never overwritten, and
+   the draft survives. A name whose folders do not exist is refused with the reason.
 
 ## Documents and visual rendering
 

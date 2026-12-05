@@ -1,11 +1,11 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–06 complete; Phase 07 (developer testing) is next.
+Status: Phases 01–06 complete; Phase 07 (browse, find and create files) is next.
 
 ## Run rules
 
-Phases 01–06 and 08 run one at a time, each in a fresh subagent; Phase 07 is the
+Phases 01–07 and 09 run one at a time, each in a fresh subagent; Phase 08 is the
 developer's. Every agent phase follows these rules.
 
 - Pass every check in `AGENTS.md`, including the Windows cross-build and
@@ -19,7 +19,7 @@ developer's. Every agent phase follows these rules.
   temporary-daemon harness in `app/crates/scry/tests/cli.rs`.
 - Each phase ends with an Evidence block under its heading: modules added, how to
   run it, tests added, check results, deviations and any developer observations
-  added to Phase 07. Phase 01's block also gives the TUI module map.
+  added to Phase 08. Phase 01's block also gives the TUI module map.
 - A developer observation is never marked passed by an agent and never stops the run.
 
 ## Phase 01 - Sandbox, connection and navigator
@@ -44,7 +44,7 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
 - Stopping one sandbox daemon marks its workspace stale without disturbing the other.
 - Tests cover summary counts, stale state and one-cell glyph widths.
 
-### Developer observations (Phase 07)
+### Developer observations (Phase 08)
 - The sandbox on macOS and `tui-sandbox.ps1` on Windows.
 - Each glyph set in each terminal used.
 
@@ -128,7 +128,7 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
     sends no mutations yet; Phase 05 adds it for saves.
   - Rows of a lost workspace are kept in memory only; a fresh `scry tui` whose
     daemon is down shows the workspace as unknown, never zero.
-- Developer observations added to Phase 07: below.
+- Developer observations added to Phase 08: below.
 
 ## Phase 02 - Layout, commands and input
 
@@ -148,7 +148,7 @@ Goal: layouts, routing, focus and the command system work over live resources.
 - Restart restores manual placement and explicitly closed tabs.
 - Tests cover routing, focus, target resolution, palette matching and collapse/restore.
 
-### Developer observations (Phase 07)
+### Developer observations (Phase 08)
 - Key and mouse delivery, including Ctrl+K and right-click, in each terminal used.
 
 ### Out of scope
@@ -213,7 +213,7 @@ Goal: layouts, routing, focus and the command system work over live resources.
   - Session and file views are placeholders naming the resource and route.
   - Projects and Attention cannot be closed; their area can be hidden.
   - Snapshot mode reads client state but never writes it.
-- Developer observations added to Phase 07: below.
+- Developer observations added to Phase 08: below.
 
 
 ## Phase 03 - Live terminals and file actions
@@ -235,7 +235,7 @@ Goal: agent and shell sessions run in TUI panels, and file actions work.
 - Tests show focus changes and automatic collapse send no resize.
 - Tests show the opener command for each platform and the OSC 52 bytes.
 
-### Developer observations (Phase 07)
+### Developer observations (Phase 08)
 - Show in file manager selects the item, and Open uses the default app, per platform.
 - Copy reaches the system clipboard locally and over SSH.
 - A real agent CLI works in a panel, including the prefix pass-through.
@@ -336,7 +336,7 @@ Goal: agent and shell sessions run in TUI panels, and file actions work.
   - The fixture-agent test is Unix only (`/bin/sh`); Windows runs the rest.
   - Beyond `mod` and `link`, I/O now happens in `attachments` (inside the
     link worker) and `host` (called only from the event loop).
-- Developer observations added to Phase 07: above.
+- Developer observations added to Phase 08: above.
 
 
 ## Phase 04 - Documents and visual rendering
@@ -357,7 +357,7 @@ Goal: documents render with images and diagrams and follow file changes.
 - Tests cover source mapping and refresh timing with a controllable clock.
 - An agent rewriting a file refreshes Following file without stealing focus.
 
-### Developer observations (Phase 07)
+### Developer observations (Phase 08)
 - Images and diagrams are readable in a Kitty-protocol, a Sixel and a plain terminal.
 
 ### Out of scope
@@ -528,7 +528,7 @@ Goal: documents render with images and diagrams and follow file changes.
   - Diffs are capped at 16 MiB and cancelled past it.
   - Graphics detection waits up to 1 s for the terminal's answer, then uses
     half blocks. Turning inline graphics off in settings skips detection.
-- Developer observations added to Phase 07: below.
+- Developer observations added to Phase 08: below.
 
 ## Phase 05 - Editing and saving
 
@@ -543,7 +543,7 @@ Goal: edits made in Source or Preview save to the workspace safely.
 - [x] Optional: hybrid active-line experiment, or record it as deferred. Deferred:
       Source and Preview editing had to land first and the phase stays in
       bounds; the experiment needs Preview rows that re-flow around a
-      Source-styled line, which Phase 08 or the production TUI can take on.
+      Source-styled line, which Phase 09 or the production TUI can take on.
 
 ### Acceptance criteria
 - Source and Preview show the same edits and undo; stale targets never edit another block.
@@ -559,7 +559,7 @@ Goal: edits made in Source or Preview save to the workspace safely.
 ### Notes
 - `app/crates/scry/src/files.rs:12` already drives the light save and pending store.
 
-### Developer observations (Phase 07)
+### Developer observations (Phase 08)
 - Typing feel in Source, and Ctrl+S, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z delivery,
   in each terminal used (tmux and terminals with XON/XOFF may take Ctrl+S).
 - The comment surface and Review's three columns are readable, including in a
@@ -647,8 +647,8 @@ Goal: edits made in Source or Preview save to the workspace safely.
     which takes as long as the open does.
   - Before a fix, saves past the 1 MiB credit window stalled 5 s, because the
     last credit was not spent until the wait timed out. `scry`'s own
-    `files.rs` upload has the same loop with a 30 s wait. It was left
-    unchanged as out of scope; see the report.
+    `files.rs` upload has the same loop with a 30 s wait; fixed with a
+    regression test in c82a8b6.
 - Checks: fmt, pedantic clippy, `cargo test --workspace`, both wasm builds,
   Windows clippy and build, and `cargo audit` pass. `cargo audit` shows the
   same 8 allowed warnings as before.
@@ -670,7 +670,7 @@ Goal: edits made in Source or Preview save to the workspace safely.
   - Saving while a save is under way, or while one's outcome is unknown, is
     refused with the reason. Typing goes on meanwhile.
   - New scratch stays unavailable and points to the scripted scenarios.
-- Developer observations added to Phase 07: below, and under this phase.
+- Developer observations added to Phase 08: below, and under this phase.
 
 ## Phase 06 - Walkthrough guide
 
@@ -679,17 +679,17 @@ Goal: the developer can test every spec area from one guide.
 ### Tasks
 - [x] Write `docs/tui-walkthrough.md`: sandbox launch and reset, then one numbered
       scenario per spec area with steps and expected results.
-- [x] Gather every phase's developer observations into Phase 07's checklist.
+- [x] Gather every phase's developer observations into Phase 08's checklist.
 - [x] Run the full repository checks; record results.
 
 ### Acceptance criteria
 - Each scenario starts from `--reset` and names its expected result.
 
 ### Out of scope
-- Fixing behavior found while writing the guide; record it for Phase 08.
+- Fixing behavior found while writing the guide; record it for Phase 09.
 
 ### Evidence
-- Files: `docs/tui-walkthrough.md` (new); this plan (Phase 06, the Phase 07
+- Files: `docs/tui-walkthrough.md` (new); this plan (Phase 06, the Phase 08
   checklist, Status). No code changed; no tests added.
 - How to use: open the walkthrough and run `scripts/tui-sandbox.sh --reset`
   (Windows: `tui-sandbox.ps1 -Reset`). Each scenario starts from a reset, gives
@@ -727,11 +727,11 @@ Goal: the developer can test every spec area from one guide.
 - Checks: fmt, pedantic clippy, `cargo test --workspace` (514 passed), both
   wasm builds, Windows clippy and build, and `cargo audit` pass. `cargo audit`
   shows the same 8 allowed warnings as before.
-- Findings for Phase 08, not fixed here:
+- Findings for Phase 09, not fixed here:
   - Go to attention focuses Attention with no item selected. Enter does
     nothing, and Dismiss attention says "select a session first", until ↓ or a
     click selects one (`attention.rs` starts `selected` as `None`).
-  - Only changed files and folders can be opened. Files lists project roots,
+  - Taken on by Phase 07. Only changed files and folders can be opened. Files lists project roots,
     and Find file lists changes and folders, so unchanged files such as
     `CHANGELOG.md`, `images/*` and `notes/ideas.md` cannot be opened. Phase
     01 deferred folder browsing to Phase 03, which gave folders context
@@ -747,10 +747,39 @@ Goal: the developer can test every spec area from one guide.
   - `--snapshot --keys` presses keys before documents load, so edits cannot be
     scripted in a snapshot: typing into Source is dropped. This is a testing
     limitation; the guide says so.
-- Developer observations added to Phase 07: the last seven items marked
-  Phase 06. Phase 07 now holds every phase's observations, 28 in all.
+- Developer observations added to Phase 08: the last seven items marked
+  Phase 06. Phase 08 now holds every phase's observations, 28 in all.
 
-## Phase 07 - Developer testing
+## Phase 07 - Browse, find and create files
+
+Goal: any file under a root opens, and New file here starts a file without an outside editor.
+
+### Tasks
+- [ ] Files browses each root's folders on expansion through paged `file.list`,
+      off the render path; every file opens.
+- [ ] Find file matches every file under the project's roots through
+      `search.names`, alongside changes.
+- [ ] New file here on folders, roots and the palette: name prompt, empty draft
+      in a Kept Source tab, first save in create mode.
+- [ ] A create against an existing entry conflicts, overwrites nothing and keeps
+      the draft; a name in a missing folder is refused with the reason.
+- [ ] Unknown create outcomes go through the pending-operation store.
+- [ ] Walkthrough scenario for browsing, finding and creating; its observations
+      added to Phase 08.
+
+### Acceptance criteria
+- An unchanged fixture file, such as `notes/ideas.md`, opens from the navigator
+  and from Find file.
+- A daemon-backed test creates a file with New file here, edits and saves it
+  again, and shows a second create of that name conflicts with the file unchanged.
+
+### Out of scope
+- Creating folders (`file.mkdir` is not implemented), rename, delete, scratch documents.
+
+### Risks / blockers
+- Large folders and name indexes: page results and keep listing off the render path.
+
+## Phase 08 - Developer testing
 
 Goal: the developer runs the walkthrough on real terminals and platforms.
 
@@ -837,20 +866,20 @@ each as passed, failed or not observed, with the terminal and platform.
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.
 - [ ] Record each observation as passed, failed or not observed, with the terminal.
 - [ ] Record usability findings, including layout, glyph and readability judgments.
-- [ ] Decide which findings Phase 08 takes on and whether any change the spec.
+- [ ] Decide which findings Phase 09 takes on and whether any change the spec.
 
 ### Acceptance criteria
 - Every observation has a result; nothing unobserved is marked passed.
 
 ### Notes
-- A finding that changes the spec goes through a new questions file before Phase 08.
+- A finding that changes the spec goes through a new questions file before Phase 09.
 
-## Phase 08 - Adjustments and handoff
+## Phase 09 - Adjustments and handoff
 
 Goal: fix the findings the developer chose and hand off to the production TUI spec.
 
 ### Tasks
-- [ ] One task per chosen Phase 07 finding, written at the end of Phase 07.
+- [ ] One task per chosen Phase 08 finding, written at the end of Phase 08.
 - [ ] Record chosen libraries, limitations and the protocol-next items the TUI needs.
 
 ### Acceptance criteria

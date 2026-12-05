@@ -3,7 +3,7 @@
 A hands-on guide to the `scry tui` prototype of spec 014
 ([spec](../specs/014-tui-prototype-spec.md), [plan](../specs/014-tui-prototype-plan.md)).
 Each scenario below covers one spec area against two throwaway sandbox
-workspaces. Phase 07 of the plan lists the observations to record and points
+workspaces. Phase 08 of the plan lists the observations to record and points
 back to these scenario numbers. Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
