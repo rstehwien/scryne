@@ -1,8 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: draft for human review; no phase started. Library choices come from
-[questions 01](014-tui-prototype-questions-01.md); fold them into the spec before Phase 01.
+Status: draft for human review; no phase started.
 
 ## Run rules
 
@@ -11,7 +10,8 @@ developer's. Every agent phase follows these rules.
 
 - Pass every check in `AGENTS.md`, including the Windows cross-build and
   `cargo audit`, before marking a phase complete.
-- Add only dependencies the spec names. Stop and report if one fails a check.
+- Add only dependencies the spec names. Stop and report if one, or a crate it
+  pulls in, fails a check or carries a license the spec does not allow.
 - Tests never launch a desktop opener, write the system clipboard or touch the
   user's own daemon or client directories. Opener and clipboard calls sit behind
   one boundary; tests check the command or bytes they would send.

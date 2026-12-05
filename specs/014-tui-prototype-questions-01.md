@@ -26,6 +26,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    in. MPL-2.0 is excluded, which rules out `nucleo` in question 8. If wrong:
    allowing MPL-2.0 admits `nucleo-matcher`; nothing else here changes.
 
+  > Decision: accept recommendation
+
 ## Documents
 
 2. Which Markdown parser?
@@ -40,12 +42,16 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    straight back to source edits, which checkbox and comment edits need.
    If wrong: the renderer's input layer changes; layout and editing do not.
 
+   > Decision: accept recommendation
+
 3. How does Markdown become Ratatui text?
 
    **Recommendation:** Scry's own renderer over `pulldown-cmark`, keeping each
    span's source range. `tui-markdown` (MIT/Apache) produces plain `Text`
    without source ranges, images or diagrams; use it as a reference only.
    If wrong: a borrowed renderer would need source mapping added to it anyway.
+
+   > Decision: accept recommendation
 
 4. Which image widget?
 
@@ -54,6 +60,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    protocols and falls back to Unicode half-blocks. It is the only maintained
    candidate. If wrong: there is no alternative to switch to; images would be
    alt text only.
+
+   > Decision: accept recommendation
 
 5. How are Mermaid diagrams drawn?
 
@@ -68,6 +76,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    reason. Revisit `boxmaid` when it moves to Ratatui 0.30. If wrong: text
    diagrams for plain terminals are added later behind the same fallback.
 
+   > Decision: accept recommendation
+
 6. Which syntax highlighter for code blocks, Source and Diff?
 
    | Option | License | Notes |
@@ -78,6 +88,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    **Recommendation:** `syntect` with `default-fancy` plus `two-face`, with
    Scry's own span adapter. Pure Rust keeps the Windows cross-build simple.
    If wrong: only span generation changes; tree-sitter can follow for the editor.
+
+    > Decision: accept recommendation.  there is `syntect-tui` and `tui-syntax-highlight` that both extend `syntect`
 
 7. What holds and edits document text?
 
@@ -95,6 +107,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    the nonmodal design. If wrong: more editor code to write (cursor, selection,
    wrapping) than a widget would need.
 
+   > Decision: accept recommendation.
+
 ## Chrome
 
 8. Which fuzzy matcher for the palette and file finder?
@@ -107,6 +121,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
 
    **Recommendation:** `frizbee`. If wrong: matching is one function to swap.
 
+   > Decision: accept recommendation.
+
 9. Which widget crates for the navigator, menus, palette, tabs and splits?
 
    Candidates: `tui-tree-widget` (MIT), `tui-menu`, `tui-popup`,
@@ -118,6 +134,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
    wrapping summary cards that these widgets each model differently. If wrong:
    a widget can be adopted later for one surface.
 
+    > Decision: accept recommendation.
+
 10. Which application framework?
 
     Candidates: `tuirealm` (MIT), `rat-salsa` (MIT/Apache), `ratatui-kit`.
@@ -125,6 +143,8 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
     **Recommendation:** none; Scry's own model, update and view loop, which
     keeps routing and focus testable without a framework's event model.
     If wrong: the loop is small to replace early and costly to replace late.
+
+     > Decision: accept recommendation.
 
 ## Host integration and tests
 
@@ -136,8 +156,12 @@ terminal-emulator widget (`tui-term`, `vt100`) is needed. Layout files use `toml
     freedesktop file-manager call on Linux. `open` lacks reveal. If wrong: the
     opener boundary keeps either swap to one module.
 
+     > Decision: accept recommendation.
+
 12. How are rendered screens tested?
 
     **Recommendation:** `insta` 1.49 (Apache-2.0) snapshots of `TestBackend`
     buffers, as a dev-dependency, plus plain assertions for models. If wrong:
     snapshots become hand-written buffer assertions.
+
+     > Decision: accept recommendation.

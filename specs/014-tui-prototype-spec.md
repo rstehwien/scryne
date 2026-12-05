@@ -4,11 +4,11 @@
 
 `scry tui` is a runnable Ratatui prototype of the [TUI design](../docs/tui-design.md)
 that works against real `scryned` workspaces through Scry's existing client
-connection. It demonstrates layout, navigation, attention, live terminals, documents,
-Git review and file actions, and evaluates Markdown, image, diagram and editing
-components. Behavior the implemented protocol does not provide runs as labeled
-scripted scenarios. The deliverable is prototype code, a reproducible sandbox,
-scenarios and evaluation evidence.
+connection. It demonstrates layout, navigation, attention, live terminals,
+documents, Git review and file actions with the libraries below. Behavior the
+implemented protocol does not provide runs as labeled scripted scenarios. The
+deliverable is prototype code, a reproducible sandbox, scenarios and evaluation
+evidence.
 
 ## Scope
 
@@ -26,6 +26,29 @@ profiles, the Git program setting) appear disabled with that reason.
 | File list/read/stat/watch and the light save with its observed revision | |
 | Layout, routing, focus, commands, mouse, glyph sets and client-state persistence | |
 | Markdown, images, diagrams, the shared edit buffer and undo | |
+
+## Libraries
+
+| Purpose | Crate | Use |
+| --- | --- | --- |
+| Terminal UI | `ratatui` 0.30, `crossterm` 0.29 with `osc52` and `bracketed-paste` | Rendering, input events, OSC 52 copy |
+| Layout files | `toml` 1 | Named layouts and client state |
+| Markdown | `pulldown-cmark` 0.13 | Parsing with byte ranges; Scry's own renderer keeps each span's source range |
+| Images | `ratatui-image` 12, `image` 0.25, `resvg` | Kitty, Sixel and iTerm2 graphics with half-block fallback; SVG rasterized |
+| Diagrams | `mermaid-rs-renderer` 0.3 without default features | Mermaid to SVG, shown as an image; without graphics, the source and the reason |
+| Highlighting | `syntect` 5.3 with `default-fancy` only, `two-face` 0.5 | Code blocks, Source and Diff through Scry's own span adapter |
+| Text | `ropey` 1.6 | Scry's document buffer, undo history and generations, shown by Scry's own Source view |
+| Matching | `frizbee` 0.13 | Palette and file finder |
+| Host | `arboard` 3.7, `opener` 0.9 with `reveal` | Local clipboard; Open in default app and Show in file manager |
+| Tests | `insta` 1.49, dev-dependency only | Snapshots of `TestBackend` buffers |
+
+The navigator, menus, palette, tabs and splits are Scry's own, built on Ratatui's
+`List`, `Scrollbar` and `Clear` and driven by Scry's own model, update and view
+loop; no widget or framework crate holds their state. The TUI adds no other crate.
+Each crate in the table is licensed MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause,
+ISC, Zlib or Unlicense. Crates they pull in may also carry Unicode-3.0,
+Unicode-DFS-2016 or BSL-1.0. A choice of licenses qualifies when one alternative
+is allowed; nothing whose only option is MPL-2.0 or another license is added.
 
 ## Sandbox
 
@@ -84,12 +107,9 @@ profiles, the Git program setting) appear disabled with that reason.
    terminal supports it. Unsupported content shows source or alt text and the reason.
    External assets never fetch automatically. Render jobs enforce input/output,
    timeout and concurrency limits and can be cancelled.
-3. Renderer and editor candidates are evaluated against embedding, source mapping,
-   shared-buffer integration, license, supported families, terminal compatibility,
-   cancellation and resource behavior, with exact versions and reproducible commands.
-4. Hybrid source-on-active-line editing is an optional isolated experiment.
+3. Hybrid source-on-active-line editing is an optional isolated experiment.
    Rendering preprocessing never rewrites authoritative text.
-5. Following file documents refresh from file-watch notifications using the design's
+4. Following file documents refresh from file-watch notifications using the design's
    quiet period, minimum interval and maximum pending wait, preserving reading
    position and never stealing focus.
 
