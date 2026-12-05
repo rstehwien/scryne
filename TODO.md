@@ -8,8 +8,9 @@ retain completed work and research history.
 
 Current cycle: [013 scryned](specs/013-scryned-plan.md). Phases 01–13 are
 complete; Phase 14 awaits the developer's platform runs and Phase 15 has not
-started. The [014 TUI prototype](specs/014-tui-prototype-plan.md) is drafted for review
-and may overlap 013 acceptance (see the TUI prototype workstream below). Spec 011's
+started. The [014 TUI prototype](specs/014-tui-prototype-plan.md) has Phases 01–07
+complete and may overlap 013 acceptance (see the TUI prototype workstream below).
+[015 file operations](specs/015-file-operations-spec.md) is in clarification. Spec 011's
 owner checks remain open; specs 009/010 still have owner and macOS checks.
 
 ## Projects and getting to work
@@ -253,12 +254,18 @@ implementation must remain distinguishable in documentation.
 
 ## TUI prototype workstream
 
-- [ ] Review [014 prototype spec](specs/014-tui-prototype-spec.md) and
-  [plan](specs/014-tui-prototype-plan.md), then implement approved phases. `scry tui`
-  runs against live sandbox daemons; only behavior the implemented protocol lacks
-  is scripted. The Ratatui prototype (not an HTML mockup) answers how much the TUI
-  resembles the GPUI app and how it shows attention, projects, terminals and
-  editors. The HTML playground mocks only the 013 one-shot commands.
+- [ ] Finish [014](specs/014-tui-prototype-plan.md): Phases 01–07 are complete
+  (sandbox, navigator, layouts, terminals, documents, editing, browse/find/New
+  file). Phase 08 developer testing waits for 015, so the file workflow and
+  crash recovery are tested together; Phase 09 fixes the chosen findings.
+- [ ] [015 file operations](specs/015-file-operations-spec.md): `scryned`
+  `file.mkdir`, `file.rename` (rename and move), `file.copy` and `file.delete`
+  to Trash; `scry mkdir`, `mv`, `cp` and `rm`; the same commands in `scry tui`;
+  copy and move between workspaces driven by `scry`; and local draft recovery
+  (Editing draft checkpoints restored after a crash or quit) in `scry tui`.
+- [ ] Later spec: scratch documents (New scratch, kept with no path, Save as,
+  scratch Trash) on 015's recovery store, as [docs/tui-design.md](docs/tui-design.md)
+  and [client editing](docs/client-editing.md) describe.
 - [ ] Protocol-next items the TUI waits on, each in
   [scryned-protocol-next](docs/scryned-protocol-next.md): detected launch profiles,
   the `git` program setting and resolution on the login `PATH`, and `host.open`
