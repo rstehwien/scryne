@@ -105,6 +105,9 @@ impl App {
                     .unwrap_or_else(|| root.as_str().to_string());
                 vec![workspace.clone(), self.project_label(workspace, project), path]
             }
+            Item::Entry { workspace, project, segments, .. } => {
+                vec![workspace.clone(), self.project_label(workspace, project), segments.join("/")]
+            }
             Item::File { workspace, path } => vec![workspace.clone(), path.clone()],
         };
         parts.join(" › ")
@@ -164,11 +167,17 @@ impl App {
                 {
                     return Err(gone());
                 }
-                Item::Session { .. } | Item::Change { .. } | Item::File { .. } => {}
-                _ => return Err("select a session or a changed file first".into()),
+                Item::Entry { folder: true, .. } => {
+                    return Err("a folder opens in Projects: Enter or → shows what is in it".into());
+                }
+                Item::Session { .. } | Item::Change { .. } | Item::File { .. } | Item::Entry { .. } => {}
+                _ => return Err("select a session or a file first".into()),
             },
             Needs::Path => {
-                if !matches!(target.item, Item::Change { .. } | Item::Root { .. } | Item::File { .. }) {
+                if !matches!(
+                    target.item,
+                    Item::Change { .. } | Item::Root { .. } | Item::Entry { .. } | Item::File { .. }
+                ) {
                     return Err("select a file or folder first".into());
                 }
                 let place = self.place(&target.item).ok_or_else(|| {
@@ -197,6 +206,12 @@ impl App {
                 if self.profiles(&place.workspace, agent).is_empty() {
                     let kind = if agent { "agent" } else { "shell" };
                     return Err(format!("{} has no {kind} profiles in its daemon settings", place.workspace));
+                }
+            }
+            Needs::Folder => {
+                let place = self.place_of(target).ok_or("select a folder, a file or a project first")?;
+                if !self.workspace(&place.workspace).is_some_and(super::model::Workspace::live) {
+                    return Err(format!("{} is not connected", place.workspace));
                 }
             }
             Needs::Terminal => {
@@ -284,6 +299,7 @@ impl App {
         match cmd {
             Cmd::Quit => return self.quit(),
             Cmd::FindFile => self.file_finder(target),
+            Cmd::NewFileHere => self.new_file_prompt(&target),
             Cmd::Open => {
                 self.open_item(&target.item);
             }
@@ -1005,14 +1021,15 @@ impl App {
         files
     }
 
-    /// The file finder: the active project's changed files and folders; it
-    /// never searches other projects or workspaces.
+    /// The file finder: the active project's changed files and roots, and
+    /// as you type every file under its roots whose name matches, from the
+    /// daemon's name index. It never searches other projects or workspaces.
     fn file_finder(&mut self, target: Target) {
         let Some((workspace, project)) = self.nav.active.clone() else {
             self.notice = Some("Activate a project first: the file finder searches the active project".into());
             return;
         };
-        let choices = self
+        let choices: Vec<Choice<Pick>> = self
             .files_of_active()
             .into_iter()
             .map(|(label, detail, item)| {
@@ -1022,7 +1039,17 @@ impl App {
                 choice
             })
             .collect();
-        let scope = format!("Files of {} in {workspace}", self.project_label(&workspace, &project));
-        self.picker("Find file", &scope, choices, target);
+        let scope =
+            format!("Files of {} in {workspace} · type to search names", self.project_label(&workspace, &project));
+        self.finder = Some(super::browse::Finder {
+            workspace,
+            project,
+            fixed: choices.len(),
+            scope: scope.clone(),
+            asked: None,
+            wanted: None,
+            answered: None,
+        });
+        self.picker(super::browse::FIND_FILE, &scope, choices, target);
     }
 }

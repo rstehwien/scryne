@@ -174,6 +174,7 @@ pub fn choice_dialog(
     for (key, label) in choices {
         let shown = match key {
             '\n' => format!(" Enter {label} "),
+            '\u{1b}' => format!(" Esc {label} "),
             key => format!(" {key} {label} "),
         };
         let cells = u16::try_from(width(&shown)).unwrap_or(u16::MAX);
@@ -599,15 +600,22 @@ impl App {
             self.notice = Some("Nothing to save: it follows the file".into());
             return Vec::new();
         }
-        let (Some(location), Some(content), Some(buffer)) = (&doc.location, &doc.content, &doc.buffer) else {
+        let (Some(location), Some(buffer)) = (&doc.location, &doc.buffer) else {
             return Vec::new();
+        };
+        // A new file's first save creates it only if absent: no revision.
+        let expected = if doc.new_file {
+            None
+        } else {
+            let Some(content) = &doc.content else { return Vec::new() };
+            Some(content.version.revision.clone())
         };
         let bytes = Arc::new(buffer.text().as_bytes().to_vec());
         let operation = scryned::server::new_id();
         let request = SaveRequest {
             operation: operation.clone(),
             file: location.clone(),
-            expected: Some(content.version.revision.clone()),
+            expected,
             bytes: bytes.clone(),
             deadline_ms: SAVE_DEADLINE_MS,
         };
@@ -620,7 +628,8 @@ impl App {
             looking: false,
             close,
         });
-        self.notice = Some(format!("Saving {}…", name_of(&key.1)));
+        let verb = if doc.new_file { "Creating" } else { "Saving" };
+        self.notice = Some(format!("{verb} {}…", name_of(&key.1)));
         vec![Effect::Link(index, Command::Save(request))]
     }
 
@@ -634,16 +643,37 @@ impl App {
         let Some(mut saving) = doc.saving.take() else { return };
         let file = name_of(&key.1).to_string();
         let mut close = None;
+        let created = doc.new_file;
+        let mut listed = None;
         self.notice = Some(match outcome {
             SaveOutcome::Saved(version) => {
+                let saved = if created { "Created" } else { "Saved" };
+                if created {
+                    // The folder it went into shows it when listed again.
+                    let mut segments: Vec<String> = version.file.segments.iter().map(|n| n.value.clone()).collect();
+                    segments.pop();
+                    listed = Some((version.file.root_id.clone(), segments));
+                }
                 doc.saved(*version, &saving.bytes, saving.generation);
                 if doc.state == State::Following {
                     close = saving.close;
-                    format!("Saved {file}")
+                    format!("{saved} {file}")
                 } else {
-                    format!("Saved {file} as it was when you saved; your later edits stay in Editing draft")
+                    format!("{saved} {file} as it was when you saved; your later edits stay in Editing draft")
                 }
             }
+            SaveOutcome::Conflict(_) if created => {
+                // Something has the name: nothing was written, and Review
+                // shows what is there beside the draft.
+                doc.changed = true;
+                doc.recheck = true;
+                format!(
+                    "{file} already exists, so nothing was written and it is unchanged; your draft is kept · Review changes"
+                )
+            }
+            SaveOutcome::Unknown { lookup: false, message } if created => format!(
+                "{file}: whether it was created is unknown ({message}); your draft is kept, and Save creates it only if absent"
+            ),
             SaveOutcome::Conflict(_) => {
                 doc.changed = true;
                 doc.recheck = true;
@@ -663,6 +693,9 @@ impl App {
                 format!("{file}: whether it was saved is unknown ({message}); your draft is kept · Review changes")
             }
         });
+        if let Some((root, segments)) = listed {
+            self.relist(workspace, &root, &segments);
+        }
         if let Some((tab, whole)) = close {
             self.close_view(tab, whole);
         }
@@ -805,15 +838,22 @@ impl App {
         let revision = |content: Option<&document::Content>| {
             content.map_or_else(|| "-".to_string(), |content| content.version.revision.as_str().to_string())
         };
-        let explain = if server.is_some() {
+        let explain = if server.is_some() && doc.new_file {
+            "A file with this name already exists. Keep your draft to replace it on the next Save, checked against the revision shown; take its text; or copy your draft. Nothing is merged."
+        } else if server.is_some() {
             "The file changed on the server after your draft started. Keep your draft, take the server's text, or copy your draft; nothing is merged."
         } else {
             "Reading the server's text…"
         };
         buf.set_stringn(inner.x, inner.y, explain, usize::from(inner.width), Style::new());
         let column = inner.width / 3;
+        let base_header = if doc.new_file {
+            "Base · none: a new file".to_string()
+        } else {
+            format!("Base · {}", revision(doc.content.as_ref()))
+        };
         let headers = [
-            format!("Base · {}", revision(doc.content.as_ref())),
+            base_header,
             format!("Your draft · generation {}", doc.generation),
             format!("Server · {}", revision(doc.server.as_ref())),
         ];

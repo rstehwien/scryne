@@ -396,6 +396,10 @@ pub struct Document {
     pub repository: Option<Id>,
     pub separator: char,
     pub state: State,
+    /// A draft of a file that does not exist yet (New file here): no base,
+    /// no watch; its first save creates the file only if nothing has its
+    /// name, and from then on it is the file's document like any other.
+    pub new_file: bool,
     /// The base: the file's bytes as last read or saved, with their version.
     pub content: Option<Content>,
     /// The text Source and Preview show and edit; none for bytes that are
@@ -467,6 +471,9 @@ impl Document {
 
     /// Why the text cannot be edited, if it cannot.
     pub fn editable(&self) -> Result<(), String> {
+        if self.new_file {
+            return self.buffer.as_ref().map(|_| ()).ok_or_else(|| "the document has no text yet".into());
+        }
         let content = self.content.as_ref().ok_or("the document has no text yet")?;
         if content.binary() {
             return Err("a binary file is not edited here".into());
@@ -499,6 +506,7 @@ impl Document {
     /// and when no edits came after it the document follows the file again.
     pub fn saved(&mut self, version: FileVersion, bytes: &[u8], generation: u64) {
         self.content = Some(Content::new(version, bytes.to_vec()));
+        self.new_file = false;
         if generation == self.generation {
             self.state = State::Following;
             self.server = None;
@@ -518,6 +526,7 @@ impl Document {
             self.buffer = Some(Buffer::new(&server.text));
         }
         self.content = Some(server);
+        self.new_file = false;
         self.generation += 1;
         self.state = State::Following;
         self.changed = false;
@@ -525,11 +534,14 @@ impl Document {
     }
 
     /// Review's Keep draft: the draft stays, and its save is checked
-    /// against the server's revision reviewed, not the old base. False when
-    /// there is no server text.
+    /// against the server's revision reviewed, not the old base. A new
+    /// file's draft so becomes a draft over the file that took its name:
+    /// Save replaces that file, checked against the revision reviewed.
+    /// False when there is no server text.
     pub fn keep_draft(&mut self) -> bool {
         let Some(server) = self.server.take() else { return false };
         self.content = Some(server);
+        self.new_file = false;
         self.changed = false;
         true
     }

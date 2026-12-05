@@ -107,6 +107,11 @@ impl App {
                 let space = self.workspace(workspace)?;
                 (workspace, root_path(space.row("root", root)?)?, true, Some(project.clone()))
             }
+            Item::Entry { workspace, project, root, segments, folder } => {
+                let space = self.workspace(workspace)?;
+                let path = super::browse::host_path(space.row("root", root)?, segments)?;
+                (workspace, path, *folder, Some(project.clone()))
+            }
             Item::Project(workspace, project) => {
                 let space = self.workspace(workspace)?;
                 let root = space.roots_of(project).into_iter().next()?;

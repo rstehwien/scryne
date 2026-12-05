@@ -365,7 +365,8 @@ impl App {
             if !live {
                 continue;
             }
-            if !doc.watched {
+            // A new file's draft has no file to watch until its save creates it.
+            if !doc.watched && !doc.new_file {
                 doc.watched = true;
                 doc.recheck = true;
                 effects.push(Effect::Link(index, Command::Files(FileCommand::Watch(location.clone()))));
@@ -435,7 +436,10 @@ impl App {
             })
             .collect();
         let Some(doc) = self.docs.get_mut(&view.key) else { return };
-        let Some(content) = doc.content.clone() else { return };
+        // A new file's draft has text and no content read yet.
+        let content = doc.content.clone();
+        let Some(text) = doc.text().cloned() else { return };
+        let binary = content.as_ref().is_some_and(Content::binary);
         let generation = doc.generation;
         let key = &view.key;
         let mut jobs: Vec<Job> = Vec::new();
@@ -444,7 +448,6 @@ impl App {
             (Presentation::Preview, Format::Markdown) => {
                 let stamp = format!("{generation} {width} {color}");
                 let made = doc.preview.as_ref().map(|made| made.stamp.clone());
-                let text = doc.text().cloned().unwrap_or_else(|| content.text.clone());
                 jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Markdown {
                     text,
                     width,
@@ -497,7 +500,7 @@ impl App {
                 if graphics {
                     let stamp = format!("{generation} {width}x{height} {protocol}");
                     let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
-                    let bytes = content.bytes.clone();
+                    let bytes = content.map(|content| content.bytes).unwrap_or_default();
                     jobs.extend(doc.job(key, For::Visual(visual), &stamp, made.as_deref(), || Work::Image {
                         bytes,
                         svg,
@@ -522,10 +525,9 @@ impl App {
                 }
             }
             _ => {
-                if color && !content.binary() {
+                if color && !binary {
                     let stamp = generation.to_string();
                     let made = doc.source.as_ref().map(|made| made.stamp.clone());
-                    let text = doc.text().cloned().unwrap_or_else(|| content.text.clone());
                     jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight { text, hint }));
                 }
             }
@@ -708,6 +710,9 @@ impl App {
     fn document_status(&self, key: &DocKey, presentation: Presentation) -> String {
         let Some(doc) = self.docs.get(key) else { return String::new() };
         let mut parts = vec![doc.state.label().to_string()];
+        if doc.new_file {
+            parts.push("new file: Save creates it if nothing has its name".into());
+        }
         if let Some(saving) = &doc.saving {
             parts.push(match &saving.unknown {
                 Some(_) => "save outcome unknown: looked up on connecting".into(),
@@ -793,7 +798,7 @@ impl App {
             return;
         };
         settle(doc);
-        if doc.content.is_none() {
+        if doc.text().is_none() {
             let text = match &doc.problem {
                 Some(problem) => problem.clone(),
                 None if live => "Reading…".into(),
@@ -957,8 +962,8 @@ fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
 /// not editable text. Returns the cursor's screen position and the
 /// gutter's width.
 fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) -> (Option<(u16, u16)>, u16) {
-    let Some(content) = doc.content.clone() else { return (None, 0) };
-    if content.binary() {
+    let Some(text) = doc.text().cloned() else { return (None, 0) };
+    if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
         let text = format!(
             "A binary file of {} bytes; Source shows text. Open in default app shows it.",
             content.version.length.0
@@ -966,7 +971,7 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) ->
         Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
         return (None, 0);
     }
-    let total = doc.buffer.as_ref().map_or_else(|| content.text.lines().count(), super::buffer::Buffer::lines).max(1);
+    let total = doc.buffer.as_ref().map_or_else(|| text.lines().count(), super::buffer::Buffer::lines).max(1);
     let gutter = u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2);
     let room = usize::from(area.width.saturating_sub(gutter)).max(1);
     let cursor = doc.buffer.as_ref().map(|buffer| buffer.position(buffer.cursor()));
@@ -995,9 +1000,9 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) ->
         if number >= total {
             break;
         }
-        let text = match &doc.buffer {
+        let line_text = match &doc.buffer {
             Some(buffer) => buffer.line(number),
-            None => content.text.lines().nth(number).unwrap_or("").to_string(),
+            None => text.lines().nth(number).unwrap_or("").to_string(),
         };
         let y = area.y + u16::try_from(row).unwrap_or(0);
         let label = format!("{:>width$} ", number + 1, width = usize::from(gutter.saturating_sub(1)));
@@ -1005,8 +1010,8 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) ->
         // Highlighting from an earlier generation still fits a line whose text is unchanged.
         let line = highlighted
             .and_then(|lines| lines.get(number))
-            .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == text)
-            .map_or_else(|| Line::from(text.clone()), |line| styled(line, color));
+            .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == line_text)
+            .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, color));
         draw_line(shift(&line, scrolled), area.x + gutter, y, area.width.saturating_sub(gutter), buf);
     }
     let shown = cursor.and_then(|(line, column)| {

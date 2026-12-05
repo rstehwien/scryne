@@ -7,7 +7,9 @@
 //! to one revision and checked whole. Frames of other streams that arrive
 //! meanwhile, such as terminal output, are kept in order for the worker.
 //! Each watched file has its own subscription; a resync ends it and says
-//! so, so the TUI watches again and rechecks. Git is only read.
+//! so, so the TUI watches again and rechecks. Git is only read. Folder
+//! listings come a page at a time, as the TUI asks for each; file-name
+//! searches and the check before a new file's draft are single calls.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -15,9 +17,9 @@ use std::time::Duration;
 use scryne_client::files::Download;
 use scryne_protocol::events::{DaemonEvent, FileChangeKind, FileEvent};
 use scryne_protocol::frame::Frame;
-use scryne_protocol::methods::{DiffResult, ReadResult, Stat, Watching};
+use scryne_protocol::methods::{DiffResult, FileEntry, NameHits, ReadResult, Stat, Watching};
 use scryne_protocol::rpc::RpcError;
-use scryne_protocol::types::{Digest, FileVersion, Id, Location, StreamDescriptor, U64};
+use scryne_protocol::types::{Digest, FileVersion, Id, Location, Page, StreamDescriptor, U64};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -28,6 +30,8 @@ use crate::native::{Session, describe};
 
 /// The longest a read waits for its stream to move.
 const STALL: Duration = Duration::from_secs(30);
+/// Entries asked for in one page of a folder listing: the protocol's most.
+pub const LIST_PAGE: u32 = 200;
 
 /// What the TUI asks of a worker about files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +54,42 @@ pub enum FileCommand {
         target: &'static str,
         limit: u64,
     },
+    /// One page of a folder's entries: the first, or the one after `cursor`.
+    List {
+        folder: Location,
+        cursor: Option<Id>,
+    },
+    /// Files under a project's roots whose names match `query`, best first.
+    Names {
+        request: u64,
+        project: Id,
+        query: String,
+        limit: u32,
+    },
+    /// Before a new file's draft opens: whether `folder` is there to hold
+    /// `file`, and whether `file` is taken. Nothing is written.
+    Probe {
+        request: u64,
+        folder: Location,
+        file: Location,
+    },
+}
+
+/// One page of a folder listing and the cursor of the next, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub entries: Vec<FileEntry>,
+    pub next: Option<Id>,
+}
+
+/// What the check before a new file's draft found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Probed {
+    /// The folder could not be listed: it is missing, or not a folder.
+    Missing(String),
+    /// Something already has the name: a save would conflict.
+    Taken,
+    Free,
 }
 
 /// What a read found.
@@ -287,6 +327,33 @@ impl Files {
                     Err(reason) => Err(reason),
                 };
                 out.send(Update::Diff { request, outcome })?;
+            }
+            FileCommand::List { folder, cursor } => {
+                let mut params = json!({"location": folder, "limit": LIST_PAGE});
+                if let Some(cursor) = &cursor {
+                    params["cursor"] = json!(cursor);
+                }
+                let outcome = ask::<Page<FileEntry>>(session, "file.list", params)
+                    .await?
+                    .map(|page| Listed { entries: page.items, next: page.next_cursor });
+                out.send(Update::Listed { folder, first: cursor.is_none(), outcome })?;
+            }
+            FileCommand::Names { request, project, query, limit } => {
+                let params = json!({"projectId": project, "query": query, "limit": limit});
+                let outcome = ask::<NameHits>(session, "search.names", params).await?;
+                out.send(Update::Names { request, outcome })?;
+            }
+            FileCommand::Probe { request, folder, file } => {
+                let listed =
+                    ask::<Page<FileEntry>>(session, "file.list", json!({"location": folder, "limit": 1})).await?;
+                let outcome = match listed {
+                    Err(reason) => Probed::Missing(reason),
+                    Ok(_) => match ask::<Stat>(session, "file.stat", json!({"file": file})).await? {
+                        Ok(_) => Probed::Taken,
+                        Err(_) => Probed::Free,
+                    },
+                };
+                out.send(Update::Probed { request, outcome })?;
             }
         }
         Ok(())

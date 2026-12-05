@@ -84,6 +84,8 @@ pub enum Overlay {
     Ask(Box<Ask>),
     /// A scripted scenario's dialog.
     Scripted(Box<Script>),
+    /// New file here's name prompt.
+    Prompt(Box<super::newfile::Prompt>),
 }
 
 impl Overlay {
@@ -102,6 +104,7 @@ impl Overlay {
             Self::Comment(_) => "Add comment here",
             Self::Ask(_) => "Question",
             Self::Scripted(_) => "Scripted scenario",
+            Self::Prompt(_) => "New file here",
         }
     }
 }
@@ -314,6 +317,10 @@ pub struct App {
     pub picker: ratatui_image::picker::Picker,
     /// File and diff reads asked for and not answered, by request number.
     pub(super) reads: BTreeMap<u64, Pending>,
+    /// The file finder while it is open.
+    pub(super) finder: Option<super::browse::Finder>,
+    /// New files whose folder is being checked, by request number.
+    pub(super) probes: BTreeMap<u64, super::newfile::Draft>,
 }
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -371,6 +378,8 @@ impl App {
             documents: DocSettings::default(),
             picker: ratatui_image::picker::Picker::halfblocks(),
             reads: BTreeMap::new(),
+            finder: None,
+            probes: BTreeMap::new(),
         };
         app.fresh();
         app
@@ -520,6 +529,8 @@ impl App {
             Update::File { file, news } => self.file_news(&name, &file, &news),
             Update::Saved { operation, outcome } => self.save_done(&name, &operation, outcome),
             Update::Earlier { operation, outcome, kept } => self.earlier(&name, &operation, outcome, kept),
+            Update::Names { request, outcome } => self.names_done(request, outcome),
+            Update::Probed { request, outcome } => self.probed(request, outcome),
             update => {
                 let link = matches!(update, Update::Link(_));
                 self.workspaces[message.workspace].apply(update, self.now);
@@ -925,6 +936,10 @@ impl App {
                     home(workspace, project),
                 ))
             }
+            Item::Entry { workspace, project, root, segments, folder: false } => {
+                let path = super::browse::host_path(self.workspace(workspace)?.row("root", root)?, segments)?;
+                Some((Resource::File { workspace: workspace.clone(), path }, Role::Document, home(workspace, project)))
+            }
             Item::File { workspace, path } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
                 let home = self
@@ -1245,6 +1260,12 @@ impl App {
             for c in text.chars().filter(|c| !c.is_control()) {
                 picker.push(c);
             }
+            self.find_typed();
+            return Vec::new();
+        }
+        if let Some(Overlay::Prompt(prompt)) = &mut self.overlay {
+            prompt.name.extend(text.chars().filter(|c| !c.is_control()));
+            prompt.reason = None;
             return Vec::new();
         }
         if self.paste_document(text) {
@@ -1416,6 +1437,7 @@ impl App {
             Overlay::Comment(comment) => self.comment_key(*comment, key),
             Overlay::Ask(ask) => self.ask_key(*ask, key.code),
             Overlay::Scripted(script) => self.scripted_key(*script, key.code),
+            Overlay::Prompt(prompt) => self.prompt_key(*prompt, key),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
                 KeyCode::Esc | KeyCode::Char('n') => Vec::new(),
@@ -1439,6 +1461,7 @@ impl App {
                     _ => {}
                 }
                 self.overlay = Some(Overlay::Picker(picker, target));
+                self.find_typed();
                 Vec::new()
             }
         }
@@ -1469,7 +1492,10 @@ impl App {
             KeyCode::PageDown => self.nav.step(&entries, 10),
             KeyCode::Home => self.nav.step(&entries, isize::MIN),
             KeyCode::End => self.nav.step(&entries, isize::MAX),
-            KeyCode::Right => self.nav.expand(),
+            KeyCode::Right => {
+                self.nav.expand();
+                self.folder_opened();
+            }
             KeyCode::Left => self.nav.collapse(),
             KeyCode::Enter => self.navigator_enter(),
             _ => return,
@@ -1484,14 +1510,26 @@ impl App {
     fn navigator_enter(&mut self) {
         let item = self.nav.selected.as_ref().map_or(Item::None, nav_item);
         match (&self.nav.selected, &item) {
-            (Some(Key::Session(..) | Key::Change(..)), _) => {
+            (Some(Key::Session(..) | Key::Change(..) | Key::File(..)), _) => {
                 self.open_item(&item);
             }
-            (Some(Key::Root(..)), _) => {
-                let target = self.capture();
-                self.open_context(target, None);
+            (Some(Key::Listing(..)), _) => {}
+            _ => {
+                self.nav.enter();
+                self.folder_opened();
             }
-            _ => self.nav.enter(),
+        }
+    }
+
+    /// The selected root or folder was just expanded, or not: expanded, it
+    /// is listed again, so expanding shows what is there now.
+    fn folder_opened(&mut self) {
+        let Some((workspace, project, root, segments)) = self.nav.selected.as_ref().and_then(Key::folder) else {
+            return;
+        };
+        if self.nav.folder_expanded(workspace, project, root, segments) {
+            let (workspace, root, segments) = (workspace.to_string(), root.clone(), segments.to_vec());
+            self.relist(&workspace, &root, &segments);
         }
     }
 
@@ -1954,6 +1992,7 @@ impl App {
         }
         self.reconcile_documents(&mut effects);
         self.reconcile_saves(&mut effects);
+        self.reconcile_files(&mut effects);
         effects
     }
 
@@ -1987,6 +2026,26 @@ pub fn nav_item(key: &Key) -> Item {
         Key::Root(workspace, project, root) => {
             Item::Root { workspace: workspace.clone(), project: project.clone(), root: root.clone() }
         }
+        Key::Folder(workspace, project, root, segments) | Key::File(workspace, project, root, segments) => {
+            Item::Entry {
+                workspace: workspace.clone(),
+                project: project.clone(),
+                root: root.clone(),
+                segments: segments.clone(),
+                folder: matches!(key, Key::Folder(..)),
+            }
+        }
+        // The note under a folder stands for the folder: New file here works there.
+        Key::Listing(workspace, project, root, segments) if segments.is_empty() => {
+            Item::Root { workspace: workspace.clone(), project: project.clone(), root: root.clone() }
+        }
+        Key::Listing(workspace, project, root, segments) => Item::Entry {
+            workspace: workspace.clone(),
+            project: project.clone(),
+            root: root.clone(),
+            segments: segments.clone(),
+            folder: true,
+        },
     }
 }
 

@@ -1,5 +1,7 @@
 //! The Projects navigator: a shallow accordion of workspaces, their
 //! projects, and each expanded project's Sessions, Changes and Files.
+//! Files lists each root; a root or folder expanded shows its entries as
+//! they were last listed ([`super::browse`]), folders first.
 //!
 //! Several workspaces may be expanded at once. In Focus mode, on by
 //! default, only the active project is expanded; activating another
@@ -60,6 +62,12 @@ pub enum Key {
     Repository(String, Id, Id),
     Change(String, Id, Id, String),
     Root(String, Id, Id),
+    /// A folder under a root: workspace, project, root and the names below it.
+    Folder(String, Id, Id, Vec<String>),
+    /// A file under a root, named the same way.
+    File(String, Id, Id, Vec<String>),
+    /// The note under a root or folder: listing, empty, failed or capped.
+    Listing(String, Id, Id, Vec<String>),
 }
 
 impl Key {
@@ -83,6 +91,28 @@ impl Key {
             Self::Root(workspace, project, _) => {
                 Some(Self::Section(workspace.clone(), project.clone(), Section::Files))
             }
+            Self::Folder(workspace, project, root, segments) | Self::File(workspace, project, root, segments) => {
+                Some(Self::holder(workspace, project, root, &segments[..segments.len().saturating_sub(1)]))
+            }
+            Self::Listing(workspace, project, root, segments) => Some(Self::holder(workspace, project, root, segments)),
+        }
+    }
+
+    /// The row of a root, or of a folder under it.
+    fn holder(workspace: &str, project: &Id, root: &Id, segments: &[String]) -> Key {
+        if segments.is_empty() {
+            Self::Root(workspace.to_string(), project.clone(), root.clone())
+        } else {
+            Self::Folder(workspace.to_string(), project.clone(), root.clone(), segments.to_vec())
+        }
+    }
+
+    /// A root or folder row: workspace, project, root and the names below it.
+    pub fn folder(&self) -> Option<(&str, &Id, &Id, &[String])> {
+        match self {
+            Self::Root(workspace, project, root) => Some((workspace, project, root, &[])),
+            Self::Folder(workspace, project, root, segments) => Some((workspace, project, root, segments)),
+            _ => None,
         }
     }
 
@@ -97,9 +127,21 @@ impl Key {
             | Self::Session(workspace, ..)
             | Self::Repository(workspace, ..)
             | Self::Change(workspace, ..)
-            | Self::Root(workspace, ..) => Some(workspace),
+            | Self::Root(workspace, ..)
+            | Self::Folder(workspace, ..)
+            | Self::File(workspace, ..)
+            | Self::Listing(workspace, ..) => Some(workspace),
         }
     }
+}
+
+/// Where listed entries are: the workspace, the project showing them and
+/// the root they are under.
+#[derive(Clone, Copy)]
+struct Under<'a> {
+    workspace: &'a Workspace,
+    project: &'a Id,
+    root: &'a Id,
 }
 
 /// One selectable row, which may take several screen lines.
@@ -127,6 +169,9 @@ pub struct Navigator {
     /// Projects expanded while Focus mode is off.
     pub expanded_projects: BTreeSet<(String, Id)>,
     pub collapsed_sections: BTreeSet<(String, Id, Section)>,
+    /// Roots (no names) and folders shown expanded: workspace, project,
+    /// root and the names below it.
+    pub expanded_folders: BTreeSet<(String, Id, Id, Vec<String>)>,
     pub selected: Option<Key>,
     /// Where the selection was, for when its row goes away.
     selected_index: usize,
@@ -142,6 +187,7 @@ impl Default for Navigator {
             collapsed_workspaces: BTreeSet::new(),
             expanded_projects: BTreeSet::new(),
             collapsed_sections: BTreeSet::new(),
+            expanded_folders: BTreeSet::new(),
             selected: None,
             selected_index: 0,
             top: None,
@@ -188,6 +234,17 @@ fn marker(expanded: bool) -> &'static str {
     if expanded { "▾" } else { "▸" }
 }
 
+/// A root or folder's disclosure marker, then its glyph unless the glyph
+/// is itself a triangle or `>`, as in the Unicode and ASCII sets.
+fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
+    let glyph = glyphs.get(Glyph::Folder);
+    if matches!(glyph, "▸" | ">") {
+        format!("{} ", marker(expanded))
+    } else {
+        format!("{} {glyph} ", marker(expanded))
+    }
+}
+
 fn dim() -> Style {
     Style::new().add_modifier(Modifier::DIM)
 }
@@ -206,6 +263,36 @@ impl Navigator {
 
     pub fn is_active(&self, workspace: &str, project: &Id) -> bool {
         self.active.as_ref().is_some_and(|(w, p)| w == workspace && p == project)
+    }
+
+    /// Whether a root (no names) or folder shows its entries.
+    pub fn folder_expanded(&self, workspace: &str, project: &Id, root: &Id, segments: &[String]) -> bool {
+        self.expanded_folders.contains(&(workspace.to_string(), project.clone(), root.clone(), segments.to_vec()))
+    }
+
+    /// Whether a root or folder's entries are on the navigator now: its
+    /// workspace, project, Files section and every folder above it expanded.
+    pub fn folder_shown(&self, workspace: &str, project: &Id, root: &Id, segments: &[String]) -> bool {
+        !self.collapsed_workspaces.contains(workspace)
+            && self.is_expanded(workspace, project)
+            && !self.collapsed_sections.contains(&(workspace.to_string(), project.clone(), Section::Files))
+            && (0..=segments.len()).all(|depth| self.folder_expanded(workspace, project, root, &segments[..depth]))
+    }
+
+    /// Expands, collapses (`Some`) or toggles the selected root or folder;
+    /// true when it is now expanded.
+    pub fn toggle_folder(&mut self, expand: Option<bool>) -> bool {
+        let Some((workspace, project, root, segments)) = self.selected.as_ref().and_then(Key::folder) else {
+            return false;
+        };
+        let key = (workspace.to_string(), project.clone(), root.clone(), segments.to_vec());
+        let now = expand.unwrap_or(!self.expanded_folders.contains(&key));
+        if now {
+            self.expanded_folders.insert(key);
+        } else {
+            self.expanded_folders.remove(&key);
+        }
+        now
     }
 
     /// Makes a project active and expanded; in Focus mode the previous one
@@ -386,7 +473,8 @@ impl Navigator {
             Section::Files => {
                 for root in workspace.roots_of(project) {
                     let path = field(root, "displayPath").unwrap_or_default();
-                    let title = Line::from(format!("{}{} {path}", indent(3), glyphs.get(Glyph::Folder)));
+                    let expanded = self.folder_expanded(name, project, &root.id, &[]);
+                    let title = Line::from(format!("{}{}{path}", indent(3), folder_mark(glyphs, expanded)));
                     let tokens = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
                         vec![word(Glyph::Stale, "missing", "missing")]
                     } else {
@@ -394,6 +482,10 @@ impl Navigator {
                     };
                     let lines = summary::layout(title, &tokens, glyphs, width, look.color);
                     entries.push(Entry { key: Key::Root(name.clone(), project.clone(), root.id.clone()), lines });
+                    if expanded {
+                        let under = Under { workspace, project, root: &root.id };
+                        self.folder_entries(under, &[], 4, look, entries);
+                    }
                 }
             }
         }
@@ -405,6 +497,66 @@ impl Navigator {
             };
             let lines = vec![Line::styled(format!("{}{text}", indent(3)), dim())];
             entries.push(Entry { key: Key::Note(name.clone(), Some(project.clone()), text.into()), lines });
+        }
+    }
+
+    /// A listed root or folder's entries at `depth`, folders first, each
+    /// expanded folder's entries under it, then at most one note.
+    fn folder_entries(
+        &self,
+        under: Under<'_>,
+        segments: &[String],
+        depth: usize,
+        look: Look<'_>,
+        entries: &mut Vec<Entry>,
+    ) {
+        let Under { workspace, project, root } = under;
+        let name = &workspace.name;
+        let glyphs = look.glyphs;
+        let listing = workspace.listings.get(&(root.clone(), segments.to_vec())).filter(|listing| listing.listed);
+        let mut shown = 0;
+        for entry in listing.map(|listing| listing.entries.as_slice()).unwrap_or_default() {
+            let mut child = segments.to_vec();
+            child.push(entry.name.clone());
+            shown += 1;
+            if entry.folder {
+                let expanded = self.folder_expanded(name, project, root, &child);
+                let title = format!("{}{}{}", indent(depth), folder_mark(glyphs, expanded), entry.name);
+                let key = Key::Folder(name.clone(), project.clone(), root.clone(), child.clone());
+                entries.push(Entry { key, lines: vec![Line::from(title)] });
+                if expanded {
+                    self.folder_entries(under, &child, depth + 1, look, entries);
+                }
+            } else {
+                let link = if entry.link { " →" } else { "" };
+                let title = format!("{}  {} {}{link}", indent(depth), glyphs.get(Glyph::File), entry.name);
+                let key = Key::File(name.clone(), project.clone(), root.clone(), child);
+                entries.push(Entry { key, lines: vec![Line::from(title)] });
+            }
+        }
+        let note = match listing {
+            None if workspace.live() => Some("Listing…".to_string()),
+            None => Some("Not listed: the workspace is not connected".into()),
+            Some(listing) => {
+                let mut parts = Vec::new();
+                if let Some(error) = &listing.error {
+                    parts.push(format!("Could not be listed: {error}"));
+                } else if listing.loading || (listing.stale && workspace.live() && shown == 0) {
+                    parts.push(if shown == 0 { "Listing…".into() } else { "Listing more…".into() });
+                } else if listing.capped() {
+                    parts.push(format!("The first {shown} entries; Find file reaches the rest"));
+                } else if shown == 0 && listing.unnamed == 0 {
+                    parts.push("Empty folder".into());
+                }
+                if listing.unnamed > 0 {
+                    parts.push(format!("{} with names that are not UTF-8, not shown", listing.unnamed));
+                }
+                (!parts.is_empty()).then(|| parts.join(" · "))
+            }
+        };
+        if let Some(text) = note {
+            let key = Key::Listing(name.clone(), project.clone(), root.clone(), segments.to_vec());
+            entries.push(Entry { key, lines: vec![Line::styled(format!("{}  {text}", indent(depth)), dim())] });
         }
     }
 
@@ -456,6 +608,9 @@ impl Navigator {
             Some(Key::Section(name, project, section)) => {
                 self.collapsed_sections.remove(&(name, project, section));
             }
+            Some(Key::Root(..) | Key::Folder(..)) => {
+                self.toggle_folder(Some(true));
+            }
             _ => {}
         }
     }
@@ -473,6 +628,11 @@ impl Navigator {
             }
             Some(Key::Project(name, project)) if !self.focus_mode && self.is_expanded(&name, &project) => {
                 self.expanded_projects.remove(&(name, project));
+            }
+            Some(key @ (Key::Root(..) | Key::Folder(..)))
+                if key.folder().is_some_and(|(w, p, r, s)| self.folder_expanded(w, p, r, s)) =>
+            {
+                self.toggle_folder(Some(false));
             }
             Some(key) => {
                 if let Some(parent) = key.parent() {
@@ -496,6 +656,9 @@ impl Navigator {
                 if !self.collapsed_sections.remove(&key) {
                     self.collapsed_sections.insert(key);
                 }
+            }
+            Some(Key::Root(..) | Key::Folder(..)) => {
+                self.toggle_folder(None);
             }
             Some(Key::Project(name, project)) => {
                 if !self.focus_mode && self.is_active(&name, &project) && self.is_expanded(&name, &project) {

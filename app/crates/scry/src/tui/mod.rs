@@ -3,7 +3,8 @@
 //!
 //! Module map. Each phase of plan 014 adds modules beside these; none of
 //! them does I/O except `link` and this one, the connection worker's
-//! `attachments`, `fetch` and `save`, `host`, and `render`'s job runner.
+//! `attachments`, `fetch` (reads, watches, diffs, listings, name searches)
+//! and `save`, `host`, and `render`'s job runner.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -32,6 +33,8 @@
 //! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards | 05 |
 //! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
+//! | [`browse`] | Folder listings for the navigator's Files; Find file's name matches | 07 |
+//! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -47,6 +50,7 @@ pub mod actions;
 pub mod app;
 pub mod attachments;
 pub mod attention;
+pub mod browse;
 pub mod buffer;
 pub mod commands;
 pub mod config;
@@ -63,6 +67,7 @@ pub mod markdown;
 pub mod menus;
 pub mod model;
 pub mod navigator;
+pub mod newfile;
 pub mod palette;
 pub mod panels;
 pub mod persist;
@@ -344,6 +349,7 @@ async fn snapshot(
         !app.creating.is_empty()
             || app.terms.values().any(|term| term.replica.is_none() && term.attach == terminal::Attach::Requested)
             || app.waiting_on_documents()
+            || app.waiting_on_files()
     };
     let mut asked = false;
     loop {

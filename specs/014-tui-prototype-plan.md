@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–06 complete; Phase 07 (browse, find and create files) is next.
+Status: Phases 01–07 complete; Phase 08 (developer testing) is next.
 
 ## Run rules
 
@@ -755,16 +755,16 @@ Goal: the developer can test every spec area from one guide.
 Goal: any file under a root opens, and New file here starts a file without an outside editor.
 
 ### Tasks
-- [ ] Files browses each root's folders on expansion through paged `file.list`,
+- [x] Files browses each root's folders on expansion through paged `file.list`,
       off the render path; every file opens.
-- [ ] Find file matches every file under the project's roots through
+- [x] Find file matches every file under the project's roots through
       `search.names`, alongside changes.
-- [ ] New file here on folders, roots and the palette: name prompt, empty draft
+- [x] New file here on folders, roots and the palette: name prompt, empty draft
       in a Kept Source tab, first save in create mode.
-- [ ] A create against an existing entry conflicts, overwrites nothing and keeps
+- [x] A create against an existing entry conflicts, overwrites nothing and keeps
       the draft; a name in a missing folder is refused with the reason.
-- [ ] Unknown create outcomes go through the pending-operation store.
-- [ ] Walkthrough scenario for browsing, finding and creating; its observations
+- [x] Unknown create outcomes go through the pending-operation store.
+- [x] Walkthrough scenario for browsing, finding and creating; its observations
       added to Phase 08.
 
 ### Acceptance criteria
@@ -778,6 +778,86 @@ Goal: any file under a root opens, and New file here starts a file without an ou
 
 ### Risks / blockers
 - Large folders and name indexes: page results and keep listing off the render path.
+
+### Evidence
+- Modules added: `tui/browse.rs` (folder listings kept per workspace, paged
+  up to 2000 entries a folder; Find file's name search, one request in flight
+  and the latest query waiting; host paths of entries) with
+  `tui/browse/tests.rs`, and `tui/newfile.rs` (the New file here prompt, name
+  checks, the folder check and the draft).
+- Modules changed: `fetch.rs` (worker commands `List`, `Names` and `Probe`);
+  `model.rs` (their updates; listings in `Workspace`, marked stale when the
+  connection goes); `navigator.rs` (Files rows for folders, files and one
+  dim listing note under each expanded root and folder; Enter, → and ←
+  expand and collapse them); `commands.rs` (`New file here`, `Item::Entry`,
+  `Needs::Folder`, context menus); `actions.rs`, `places.rs`, `app.rs`
+  (the prompt overlay, finder and probe state, opening an entry);
+  `document.rs`, `docview.rs` and `editing.rs` (a `new_file` draft with no
+  content or watch; its first save sends `expectedRevision: null`, later
+  saves replace); `palette.rs` (`replace_from`); `screen.rs`; `mod.rs`
+  (module map; snapshots wait for listings, name searches and folder checks).
+- How to run: `scripts/tui-sandbox.sh --reset`, then Scenario 6.4 of the
+  walkthrough. Snapshots wait for listings, so
+  `scry tui --snapshot 110x24 --glyphs unicode --keys down,down,ctrl+k,p,a,down,down,down,down,down,down,right`
+  shows `notes`'s root listed.
+- How a user reaches it:
+  - Files: select a root or folder under a project's Files and press → or
+    Enter (or double-click) to expand it, ← to collapse it. Enter on a file
+    opens it Temporary; double-click opens it Kept.
+  - Find file (Ctrl+P, Ctrl+K f o, palette `Find file`): changes and roots
+    first, then name matches from `search.names` as you type.
+  - New file here (Ctrl+K f h, palette `New file here`, context menu on a
+    project, root or folder row): on a file or document it uses the file's
+    folder; with no item, the active project's first root.
+- Tests added: `browse/tests.rs` (7: paging, cap, `.git` and non-UTF-8 names,
+  stale relisting; browsing and opening `/s/notes/ideas.md` from Files;
+  Find file's searches, dedupe against changes and opening a match; New
+  file here's refusals, missing folder, Kept Source draft, create then
+  replace; a create conflict kept with Review and Keep draft; an unknown
+  create looked up after reconnecting; a restored tab whose file is gone);
+  `newfile.rs` (name checks); and, in `tests/tui.rs`,
+  `unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once`
+  against a real daemon: `notes/ideas.md` opens from Files and from Find file,
+  a name in a missing folder is refused with no folder made, New file here
+  creates `spec.md`, an edit replaces it, and a second create of `spec.md`
+  conflicts with the file unchanged and the draft kept.
+- Sandbox: a pty run drove the TUI against `--reset` fixtures: `notes`'s root
+  listed, `ideas.md` opened from Files and from Find file, `drafts/spec.md`
+  and `../x.md` were refused, `spec.md` was created then replaced on disk, the
+  fixture agent started from the same folder, and a create of an existing
+  `taken.md` said nothing was written, with the file unchanged. Quitting
+  asked about the kept draft. Every daemon was stopped,
+  `app/target/tui-sandbox` removed, and no process was left.
+- Checks: fmt, pedantic clippy, `cargo test --workspace` (524 passed), both
+  wasm builds, Windows clippy and build, and `cargo audit` pass. `cargo audit`
+  shows the same 8 allowed warnings as before.
+- Dependencies: none added.
+- Deviations and decisions:
+  - Before the draft opens, a worker checks the folder (`file.list`, limit 1)
+    and the name (`file.stat`). A missing folder reopens the prompt with the
+    reason; a taken name still opens the draft, saying its save will
+    conflict, so the create itself is what refuses.
+  - After a create conflict the draft stays a new file, and the existing file
+    is read for Review (`Base · none: a new file`). Keep draft there makes
+    the next Save a revision-checked replace of the reviewed file: the only
+    way a new file's draft overwrites anything, and only on request.
+  - Enter on a root no longer opens its context menu; it expands or collapses
+    it, like a folder. Shift+F10 and right-click still give the menu.
+  - Expanded folders are not saved in `tui-state.toml`; every expansion lists
+    the folder again. Reconnecting and creating a file in a folder list it
+    again too.
+  - A folder lists at most 2000 entries, saying Find file reaches the rest;
+    `.git` is not shown and names that are not UTF-8 are counted, not shown.
+  - Find file's name matches come from the daemon's index, which it rebuilds
+    when it is over 10 s old, so a file just created may take up to 10 s to
+    match.
+  - New file here on an open tab whose file cannot be read (a restored tab
+    whose file was deleted) gives that tab a new file's draft. On a readable
+    open file it reveals the tab instead.
+  - New file here and New agent here have no folder for a session target, as
+    before: they need a project, root, folder, file or document.
+- Developer observations added to Phase 08: the four items marked Phase 07;
+  the Phase 06 item for Scenario 5.4 now asks whether Phase 07 resolves it.
 
 ## Phase 08 - Developer testing
 
@@ -851,9 +931,9 @@ each as passed, failed or not observed, with the terminal and platform.
 - [ ] Phase 06 (Scenario 4.1): Go to attention focuses the panel with no item
       selected, so Enter and Dismiss attention say "select a session first"
       until ↓ or a click. Is that acceptable?
-- [ ] Phase 06 (Scenario 5.4): only changed files and folders can be opened
-      (Files lists project roots; Find file lists changes). Does that block
-      evaluation?
+- [ ] Phase 06 (Scenarios 5.4, 6.4): only changed files could be opened;
+      Phase 07 added browsing, name search and New file here. Does any file
+      you need still not open?
 - [ ] Phase 06 (Scenario 2.1): there is no glyph legend or hover naming a
       glyph. Are compact summaries understandable without one?
 - [ ] Phase 06 (Scenario 3.2): long reasons and key lists in the palette and
@@ -861,6 +941,17 @@ each as passed, failed or not observed, with the terminal and platform.
 - [ ] Phase 06 (Scenarios 3.1, 3.3, 5.3): side-by-side file and agent work in
       each layout, with Focus mode, is readable and discoverable against real
       sessions (spec Acceptance 5).
+- [ ] Phase 07 (Scenario 6.4): expanding roots and folders, and Find file's
+      name matches, stay responsive in a large tree (thousands of files);
+      `Listing…` and `searching names…` are noticed.
+- [ ] Phase 07 (Scenario 6.4): the Files tree reads well: folders first, the
+      ▸/▾ marks, indentation in a narrow Projects column, and the 2000-entry
+      note. Should expansion be remembered across restarts?
+- [ ] Phase 07 (Scenario 6.4): New file here's prompt, the missing-folder and
+      `..` refusals, and the create-conflict notice and Review explain
+      themselves; nothing is written before Save.
+- [ ] Phase 07 (Scenario 6.4): drafting a spec with New file here and handing
+      it to New agent here in the same folder works without an outside editor.
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.

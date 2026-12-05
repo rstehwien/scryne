@@ -534,6 +534,7 @@ impl App {
             Overlay::Comment(comment) => self.draw_comment(comment, area, buf),
             Overlay::Ask(ask) => self.draw_ask(ask, area, buf),
             Overlay::Scripted(script) => self.draw_scripted(script, area, buf),
+            Overlay::Prompt(prompt) => self.draw_prompt(prompt, area, buf),
             Overlay::Resize { .. } => {}
         }
         self.overlay = Some(overlay);

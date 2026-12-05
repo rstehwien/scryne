@@ -136,6 +136,22 @@ pub enum Update {
         outcome: super::save::SaveOutcome,
         kept: Option<std::path::PathBuf>,
     },
+    /// A page of a folder's entries: the first page, or the next one.
+    Listed {
+        folder: Location,
+        first: bool,
+        outcome: Result<super::fetch::Listed, String>,
+    },
+    /// A file-name search the TUI asked for by number.
+    Names {
+        request: u64,
+        outcome: Result<scryne_protocol::methods::NameHits, String>,
+    },
+    /// The check before a new file's draft, asked for by number.
+    Probed {
+        request: u64,
+        outcome: super::fetch::Probed,
+    },
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -161,6 +177,8 @@ pub struct Workspace {
     /// The rows are the daemon's current view, not a leftover one.
     synced: bool,
     changes: BTreeMap<Id, Option<Changes>>,
+    /// Folders listed for the navigator, by root and the names under it.
+    pub listings: BTreeMap<super::browse::Folder, super::browse::Listing>,
 }
 
 fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
@@ -188,6 +206,7 @@ impl Workspace {
             rows: BTreeMap::new(),
             synced: false,
             changes: BTreeMap::new(),
+            listings: BTreeMap::new(),
         }
     }
 
@@ -197,6 +216,10 @@ impl Workspace {
             Update::Link(link) => {
                 if link != Link::Connected {
                     self.synced = false;
+                    // Listings in flight went with the connection; all are listed again.
+                    for listing in self.listings.values_mut() {
+                        listing.lost();
+                    }
                 }
                 self.retry_at = match &link {
                     Link::Disconnected { retry: Some(retry), .. } => Some(now + *retry),
@@ -228,6 +251,7 @@ impl Workspace {
             Update::Repository { id, changes } => {
                 self.changes.insert(id, changes);
             }
+            Update::Listed { folder, first, outcome } => self.listed(&folder, first, outcome),
             // The app keeps terminals, creations, notices and documents.
             Update::Terminal { .. }
             | Update::Created { .. }
@@ -236,7 +260,9 @@ impl Workspace {
             | Update::File { .. }
             | Update::Diff { .. }
             | Update::Saved { .. }
-            | Update::Earlier { .. } => {}
+            | Update::Earlier { .. }
+            | Update::Names { .. }
+            | Update::Probed { .. } => {}
         }
     }
 

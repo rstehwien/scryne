@@ -933,3 +933,177 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
     });
     drop(daemon);
 }
+
+/// Browsing, finding and creating against a real daemon: an unchanged
+/// file opens from the navigator's Files and from Find file; New file here
+/// refuses a name in a missing folder, creates a file on its first save
+/// and replaces it on the next; a second create of that name conflicts and
+/// leaves the file as it was, the draft kept.
+#[test]
+fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use scry::tui::app::Overlay;
+    use scry::tui::commands::{Cmd, Item, Target};
+    use scry::tui::document::State;
+    use scry::tui::navigator::Key;
+    use scry::tui::panels::Resource;
+
+    fn press(app: &mut App, commands: &[UnboundedSender<LinkCommand>], code: KeyCode, modifiers: KeyModifiers) {
+        let effects = app.key(KeyEvent::new(code, modifiers));
+        perform(app, commands, effects);
+    }
+    fn typed(app: &mut App, commands: &[UnboundedSender<LinkCommand>], text: &str) {
+        for c in text.chars() {
+            press(app, commands, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+    }
+    fn invoke(app: &mut App, commands: &[UnboundedSender<LinkCommand>], cmd: Cmd, target: Target) {
+        let effects = app.invoke(cmd, target);
+        perform(app, commands, effects);
+    }
+
+    let alpha = World::new();
+    let _daemon = serve(&alpha, Settings::default());
+    let secret = alpha.mint();
+    let repo = alpha.root.join("atlas");
+    std::fs::create_dir_all(repo.join("notes")).unwrap();
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    std::fs::write(repo.join("README.md"), "# Atlas\n").unwrap();
+    std::fs::write(repo.join("notes/ideas.md"), "# Ideas\n\nAn unchanged idea.\n").unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    project(&alpha, &secret, "atlas", &repo);
+
+    let workspace_id = alpha.descriptor().workspace_id;
+    let dialers = vec![Dialer {
+        name: "alpha".into(),
+        profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
+        config: Ok(config(workspace_id.clone(), secret)),
+        daemon: alpha.paths.clone(),
+        pending: None,
+    }];
+    let mut app =
+        App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
+    app.color = false;
+    let base = repo.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let ideas = format!("{base}/notes/ideas.md");
+    let spec = repo.join("spec.md");
+    let spec_path = format!("{base}/spec.md");
+    let spec_key = ("alpha".to_string(), spec_path.clone());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "the project", |app| {
+            app.workspaces[0].live() && !app.workspaces[0].projects().is_empty()
+        })
+        .await;
+        let project = app.workspaces[0].projects()[0].id.clone();
+        let root = app.workspaces[0].roots_of(&project)[0].id.clone();
+        app.nav.activate("alpha", &project);
+        app.focus_group("projects");
+
+        // Files: the root, then notes, then the unchanged file.
+        app.nav.select(Key::Root("alpha".into(), project.clone(), root.clone()));
+        press(&mut app, &commands, KeyCode::Right, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the root listed", |app| screen(app).contains("▸ notes")).await;
+        app.nav.select(Key::Folder("alpha".into(), project.clone(), root.clone(), vec!["notes".into()]));
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "notes listed", |app| screen(app).contains("· ideas.md")).await;
+        app.nav.select(Key::File(
+            "alpha".into(),
+            project.clone(),
+            root.clone(),
+            vec!["notes".into(), "ideas.md".into()],
+        ));
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the unchanged file", |app| {
+            screen(app).contains("An unchanged idea.")
+        })
+        .await;
+        let file = Resource::File { workspace: "alpha".into(), path: ideas.clone() };
+        let (tab, _) = app.panels.find(&file).expect("its tab");
+        app.close_view(tab, true);
+
+        // Find file: the same file by name, from the daemon's index.
+        app.focus_group("projects");
+        invoke(&mut app, &commands, Cmd::FindFile, Target::none());
+        typed(&mut app, &commands, "ideas");
+        drive(&mut app, &mut updates, &commands, "the name match", |app| match &app.overlay {
+            Some(Overlay::Picker(picker, _)) => picker.labels().first() == Some(&"notes/ideas.md"),
+            _ => false,
+        })
+        .await;
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the file from Find file", |app| {
+            screen(app).contains("An unchanged idea.")
+        })
+        .await;
+
+        // New file here: a name in a missing folder is refused, nothing sent.
+        let at_root = Target {
+            item: Item::Root { workspace: "alpha".into(), project: project.clone(), root: root.clone() },
+            tab: None,
+            group: None,
+        };
+        invoke(&mut app, &commands, Cmd::NewFileHere, at_root.clone());
+        typed(&mut app, &commands, "drafts/spec.md");
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the refusal", |app| match &app.overlay {
+            Some(Overlay::Prompt(prompt)) => {
+                prompt.reason.as_deref().is_some_and(|why| why.contains("creates no folders"))
+            }
+            _ => false,
+        })
+        .await;
+        assert!(!repo.join("drafts").exists());
+        press(&mut app, &commands, KeyCode::Esc, KeyModifiers::NONE);
+
+        // The draft, created on its first save and replaced on the next.
+        invoke(&mut app, &commands, Cmd::NewFileHere, at_root.clone());
+        typed(&mut app, &commands, "spec.md");
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the draft", |app| {
+            app.docs.get(&spec_key).is_some_and(|doc| doc.new_file)
+        })
+        .await;
+        assert!(!spec.exists(), "nothing written before Save");
+        typed(&mut app, &commands, "# Spec\n\nA draft for an agent.\n");
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the create", |app| app.docs[&spec_key].state == State::Following)
+            .await;
+        assert_eq!(std::fs::read_to_string(&spec).unwrap(), "# Spec\n\nA draft for an agent.\n");
+        assert!(!app.docs[&spec_key].new_file);
+        typed(&mut app, &commands, "Questions below.\n");
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the replace", |app| app.docs[&spec_key].state == State::Following)
+            .await;
+        let saved = "# Spec\n\nA draft for an agent.\nQuestions below.\n";
+        assert_eq!(std::fs::read_to_string(&spec).unwrap(), saved);
+        // The root's listing shows it.
+        app.focus_group("projects");
+        drive(&mut app, &mut updates, &commands, "the new file listed", |app| screen(app).contains("· spec.md")).await;
+
+        // A second create of the same name conflicts; the file is unchanged.
+        let file = Resource::File { workspace: "alpha".into(), path: spec_path.clone() };
+        let (tab, _) = app.panels.find(&file).expect("its tab");
+        app.close_view(tab, true);
+        invoke(&mut app, &commands, Cmd::NewFileHere, at_root);
+        typed(&mut app, &commands, "spec.md");
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the second draft", |app| {
+            app.docs.get(&spec_key).is_some_and(|doc| doc.new_file)
+        })
+        .await;
+        assert!(app.notice.as_deref().unwrap_or_default().contains("already exists"), "{:?}", app.notice);
+        typed(&mut app, &commands, "Another draft.\n");
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs[&spec_key].saving.is_none()).await;
+        assert_eq!(std::fs::read_to_string(&spec).unwrap(), saved, "never overwritten");
+        let doc = &app.docs[&spec_key];
+        assert_eq!(doc.state, State::Editing);
+        assert_eq!(doc.text().unwrap().as_ref(), "Another draft.\n", "the draft is kept");
+        assert!(app.notice.as_deref().unwrap_or_default().contains("already exists, so nothing was written"));
+        drop(commands);
+    });
+}

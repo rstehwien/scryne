@@ -76,6 +76,7 @@ impl Category {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cmd {
     FindFile,
+    NewFileHere,
     Open,
     Save,
     NewScratch,
@@ -155,6 +156,9 @@ pub enum Needs {
     Path,
     /// Where a new session starts: a file or folder, or a project.
     Place,
+    /// A folder to create a file in: a folder or root, a file's folder, or
+    /// a project's first root.
+    Folder,
     /// A session whose terminal this client shows.
     Terminal,
     /// A tab.
@@ -214,8 +218,9 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 65] = [
         Self::FindFile,
+        Self::NewFileHere,
         Self::Open,
         Self::Save,
         Self::NewScratch,
@@ -303,7 +308,18 @@ impl Cmd {
                     Files,
                     'o',
                     Needs::Nothing,
-                    "Changed files and folders of the active project",
+                    "Every file under the active project's roots, by name, and its changes",
+                )
+            },
+            Self::NewFileHere => Meta {
+                aliases: "create add draft spec document touch",
+                ..m(
+                    "file.new-here",
+                    "New file here",
+                    Files,
+                    'h',
+                    Needs::Folder,
+                    "Name it, type, then Save creates it only if absent",
                 )
             },
             Self::Open => m("file.open", "Open", Files, 'r', Needs::Openable, "Open or reveal the target's panel"),
@@ -771,10 +787,34 @@ pub enum Item {
     None,
     Workspace(String),
     Project(String, Id),
-    Session { workspace: String, project: Option<Id>, session: Id },
-    Change { workspace: String, project: Id, repository: Id, path: String },
-    Root { workspace: String, project: Id, root: Id },
-    File { workspace: String, path: String },
+    Session {
+        workspace: String,
+        project: Option<Id>,
+        session: Id,
+    },
+    Change {
+        workspace: String,
+        project: Id,
+        repository: Id,
+        path: String,
+    },
+    Root {
+        workspace: String,
+        project: Id,
+        root: Id,
+    },
+    /// A file or folder under a root, by the names below it.
+    Entry {
+        workspace: String,
+        project: Id,
+        root: Id,
+        segments: Vec<String>,
+        folder: bool,
+    },
+    File {
+        workspace: String,
+        path: String,
+    },
 }
 
 impl Item {
@@ -786,6 +826,7 @@ impl Item {
             | Self::Session { workspace, .. }
             | Self::Change { workspace, .. }
             | Self::Root { workspace, .. }
+            | Self::Entry { workspace, .. }
             | Self::File { workspace, .. } => Some(workspace),
         }
     }
@@ -796,6 +837,7 @@ impl Item {
             Self::Project(workspace, project)
             | Self::Change { workspace, project, .. }
             | Self::Root { workspace, project, .. }
+            | Self::Entry { workspace, project, .. }
             | Self::Session { workspace, project: Some(project), .. } => Some((workspace, project)),
             _ => None,
         }
@@ -824,14 +866,15 @@ impl Target {
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
         ActivateProject, CopyPath, CopyRelativePath, DismissAttention, EndSession, FitTerminal, NewAgentHere,
-        NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, ShowChanges, ShowInFileManager, TakeControl,
+        NewFileHere, NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, ShowChanges, ShowInFileManager,
+        TakeControl,
     };
     let mut commands = match &target.item {
         Item::None => Vec::new(),
         Item::Workspace(_) => vec![Reconnect, ReconnectAll],
-        Item::Project(..) => vec![ActivateProject, ShowChanges, NewAgentHere, NewShellHere],
+        Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewAgentHere, NewShellHere],
         Item::Session { .. } => vec![Open, TakeControl, FitTerminal, DismissAttention, EndSession],
-        Item::Change { .. } => {
+        Item::Change { .. } | Item::Entry { folder: false, .. } => {
             vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
         }
         Item::File { .. } => vec![
@@ -853,7 +896,12 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             NewShellHere,
             NewAgentHere,
         ],
-        Item::Root { .. } => vec![CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere],
+        Item::Root { .. } => {
+            vec![NewFileHere, CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
+        }
+        Item::Entry { folder: true, .. } => {
+            vec![NewFileHere, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
+        }
     };
     if target.tab.is_some() {
         commands.extend([

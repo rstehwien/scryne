@@ -1,0 +1,338 @@
+//! Browsing and finding files: each root's folders listed on expansion in
+//! the navigator's Files section, and Find file's matches from the
+//! daemon's name index beside the active project's changes.
+//!
+//! Nothing here does I/O. Listings and name searches are worker commands
+//! ([`FileCommand::List`], [`FileCommand::Names`]) that
+//! [`App::reconcile_files`] asks for after a draw: a folder a page at a
+//! time up to [`LIST_MOST`] entries, and one name search in flight at a
+//! time, the latest query waiting its turn. Rendering never waits on them.
+
+use scryne_protocol::methods::{EntryKind, FileEntry, NameHits};
+use scryne_protocol::types::{Id, Location, Name, NameEncoding};
+
+use super::app::{App, Effect, Overlay, Pick};
+use super::commands::Item;
+use super::fetch::{FileCommand, Listed};
+use super::link::Command;
+use super::model::{Workspace, display, field};
+use super::palette::Choice;
+
+/// A folder under a root: the root and the names below it.
+pub type Folder = (Id, Vec<String>);
+
+/// The most entries one folder lists; Find file reaches the rest.
+pub const LIST_MOST: usize = 2000;
+/// The most name matches one search returns: the protocol's most.
+pub const NAME_HITS: u32 = 200;
+/// The file finder's title, which tells its picker from the others.
+pub const FIND_FILE: &str = "Find file";
+
+/// One entry of a listed folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub folder: bool,
+    /// A link, opened as the file it names.
+    pub link: bool,
+}
+
+/// What the TUI knows of a folder's entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// Folders first, then files, each in the daemon's name order.
+    pub entries: Vec<Entry>,
+    /// The cursor of the next page, while there is one.
+    pub next: Option<Id>,
+    /// A page has been asked for and not answered.
+    pub loading: bool,
+    /// The first page arrived, or the listing failed.
+    pub listed: bool,
+    /// List again from the first page: expanded again, reconnected, or a
+    /// file was created in it.
+    pub stale: bool,
+    pub error: Option<String>,
+    /// Entries whose names are not UTF-8, which are not shown.
+    pub unnamed: usize,
+}
+
+impl Listing {
+    /// The page to ask for now: the first (`Some(None)`), the next, or none.
+    pub fn wanted(&self) -> Option<Option<Id>> {
+        if self.loading {
+            return None;
+        }
+        if !self.listed || self.stale {
+            return Some(None);
+        }
+        if self.error.is_some() || self.entries.len() >= LIST_MOST {
+            return None;
+        }
+        self.next.clone().map(Some)
+    }
+
+    /// More entries exist than are listed.
+    pub fn capped(&self) -> bool {
+        self.next.is_some() && self.entries.len() >= LIST_MOST
+    }
+
+    /// The connection went: a page in flight never arrives, and the
+    /// folder is listed again once connected.
+    pub fn lost(&mut self) {
+        self.loading = false;
+        self.stale = true;
+    }
+
+    /// A page arrived.
+    pub fn take(&mut self, first: bool, outcome: Result<Listed, String>) {
+        self.loading = false;
+        self.listed = true;
+        if first {
+            self.stale = false;
+        }
+        match outcome {
+            Ok(page) => {
+                if first {
+                    self.entries.clear();
+                    self.unnamed = 0;
+                }
+                self.error = None;
+                for entry in page.entries {
+                    self.push(entry);
+                }
+                // Stable: folders first, each kind keeping the daemon's order.
+                self.entries.sort_by_key(|entry| !entry.folder);
+                self.next = page.next;
+            }
+            Err(reason) => {
+                if first {
+                    self.entries.clear();
+                }
+                self.error = Some(reason);
+                self.next = None;
+            }
+        }
+    }
+
+    fn push(&mut self, entry: FileEntry) {
+        if entry.name.encoding != NameEncoding::Utf8 {
+            self.unnamed += 1;
+            return;
+        }
+        let folder = entry.kind == EntryKind::Directory;
+        if folder && entry.name.value == ".git" {
+            return;
+        }
+        self.entries.push(Entry { name: entry.name.value, folder, link: entry.kind == EntryKind::Symlink });
+    }
+}
+
+impl Workspace {
+    /// A page of a folder's entries arrived.
+    pub(super) fn listed(&mut self, folder: &Location, first: bool, outcome: Result<Listed, String>) {
+        let key = (folder.root_id.clone(), folder.segments.iter().map(|name| name.value.clone()).collect());
+        self.listings.entry(key).or_default().take(first, outcome);
+    }
+
+    /// The location of a folder under a root.
+    pub fn folder_location(&self, root: &Id, segments: &[String]) -> Location {
+        Location {
+            workspace_id: self.workspace_id.clone(),
+            root_id: root.clone(),
+            segments: segments.iter().map(Name::utf8).collect(),
+        }
+    }
+}
+
+/// A path under a root on its host: the root's path and the names, joined
+/// by the host's separator.
+pub fn host_path(root: &scryne_protocol::types::Row, segments: &[String]) -> Option<String> {
+    let base = field(root, "displayPath")?;
+    let separator = super::places::separator(root);
+    let trimmed = base.trim_end_matches(['/', '\\']);
+    let base = if trimmed.is_empty() { base } else { trimmed };
+    if segments.is_empty() {
+        return Some(base.to_string());
+    }
+    let joined = segments.join(&separator.to_string());
+    Some(if base.ends_with(separator) { format!("{base}{joined}") } else { format!("{base}{separator}{joined}") })
+}
+
+/// The file finder's state while it is open: the project it searches and
+/// the name search in flight or waiting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finder {
+    pub workspace: String,
+    pub project: Id,
+    /// Choices before the name matches: changed files and roots.
+    pub fixed: usize,
+    /// The scope label without the search's state.
+    pub scope: String,
+    /// The search in flight: request and query.
+    pub asked: Option<(u64, String)>,
+    /// The query to search next.
+    pub wanted: Option<String>,
+    /// The query the matches shown answer.
+    pub answered: Option<String>,
+}
+
+impl App {
+    /// The open file finder's picker.
+    fn finder_picker(&mut self) -> Option<&mut super::palette::Picker<Pick>> {
+        match &mut self.overlay {
+            Some(Overlay::Picker(picker, _)) if picker.title == FIND_FILE && self.finder.is_some() => Some(picker),
+            _ => None,
+        }
+    }
+
+    /// The finder's query changed: matches for it are searched next.
+    pub(super) fn find_typed(&mut self) {
+        let Some(query) = self.finder_picker().map(|picker| picker.query.trim().to_string()) else { return };
+        let Some(finder) = self.finder.as_mut() else { return };
+        if query.is_empty() {
+            finder.wanted = None;
+            finder.answered = None;
+            let fixed = finder.fixed;
+            let scope = finder.scope.clone();
+            if let Some(picker) = self.finder_picker() {
+                picker.replace_from(fixed, Vec::new());
+                picker.scope = scope;
+            }
+            return;
+        }
+        if finder.answered.as_deref() != Some(&query) && finder.asked.as_ref().is_none_or(|(_, asked)| *asked != query)
+        {
+            finder.wanted = Some(query);
+        }
+    }
+
+    /// Name matches arrived: they join the finder's changed files, a file
+    /// already listed there not twice.
+    pub(super) fn names_done(&mut self, request: u64, outcome: Result<NameHits, String>) {
+        let Some(finder) = self.finder.as_mut() else { return };
+        let Some((asked, query)) = finder.asked.take() else { return };
+        if asked != request {
+            finder.asked = Some((asked, query));
+            return;
+        }
+        let (name, project, fixed, scope) =
+            (finder.workspace.clone(), finder.project.clone(), finder.fixed, finder.scope.clone());
+        finder.answered = Some(query.clone());
+        let Some(space) = self.workspace(&name) else { return };
+        let several = space.roots_of(&project).len() > 1;
+        let (choices, note) = match outcome {
+            Ok(hits) => {
+                let mut choices = Vec::new();
+                for hit in &hits.items {
+                    let Some(root) = space.row("root", &hit.file.root_id) else { continue };
+                    let segments: Vec<String> = hit.file.segments.iter().map(|name| name.value.clone()).collect();
+                    let item = Item::Entry {
+                        workspace: name.clone(),
+                        project: project.clone(),
+                        root: hit.file.root_id.clone(),
+                        segments,
+                        folder: false,
+                    };
+                    choices.push((display(&hit.file), root, item));
+                }
+                let note = if hits.truncated {
+                    format!(" · first {NAME_HITS} matches; type more to narrow")
+                } else {
+                    String::new()
+                };
+                let choices: Vec<Choice<Pick>> = choices
+                    .into_iter()
+                    .map(|(label, root, item)| {
+                        let mut choice = Choice::new(label, Pick::Open(item));
+                        choice.detail = if several {
+                            let base = field(root, "displayPath").unwrap_or_default();
+                            format!("file in {}", base.rsplit(['/', '\\']).next().unwrap_or(base))
+                        } else {
+                            "file".into()
+                        };
+                        choice
+                    })
+                    .collect();
+                (choices, note)
+            }
+            Err(reason) => (Vec::new(), format!(" · names not searched: {reason}")),
+        };
+        // A changed file stays as its change, with its status.
+        let changed: Vec<String> = self
+            .finder_picker()
+            .map(|picker| picker.choices.iter().take(fixed).map(|choice| choice.label.clone()).collect())
+            .unwrap_or_default();
+        let fresh = choices.into_iter().filter(|choice| !changed.contains(&choice.label)).collect();
+        if let Some(picker) = self.finder_picker()
+            && picker.query.trim() == query
+        {
+            picker.replace_from(fixed, fresh);
+            picker.scope = format!("{scope}{note}");
+        }
+    }
+
+    /// Folder listings for expanded folders shown in the navigator, and
+    /// the file finder's next name search, as worker commands.
+    pub(super) fn reconcile_files(&mut self, effects: &mut Vec<Effect>) {
+        let expanded: Vec<(String, Id, Id, Vec<String>)> = self.nav.expanded_folders.iter().cloned().collect();
+        for (name, project, root, segments) in expanded {
+            if !self.nav.folder_shown(&name, &project, &root, &segments) {
+                continue;
+            }
+            let Some(index) = self.workspaces.iter().position(|space| space.name == name) else { continue };
+            let space = &mut self.workspaces[index];
+            if !space.live() || space.row("root", &root).is_none() {
+                continue;
+            }
+            let folder = space.folder_location(&root, &segments);
+            let listing = space.listings.entry((root, segments)).or_default();
+            if let Some(cursor) = listing.wanted() {
+                listing.loading = true;
+                effects.push(Effect::Link(index, Command::Files(FileCommand::List { folder, cursor })));
+            }
+        }
+        if self.finder_picker().is_none() {
+            // The finder closed: its searches are no longer wanted.
+            self.finder = None;
+            return;
+        }
+        let Some(finder) = self.finder.as_ref() else { return };
+        if finder.asked.is_some() || finder.wanted.is_none() {
+            return;
+        }
+        let Some(index) = self.workspaces.iter().position(|space| space.name == finder.workspace) else { return };
+        if !self.workspaces[index].live() {
+            return;
+        }
+        self.next_request += 1;
+        let request = self.next_request;
+        let Some(finder) = self.finder.as_mut() else { return };
+        let Some(query) = finder.wanted.take() else { return };
+        finder.asked = Some((request, query.clone()));
+        let project = finder.project.clone();
+        let names = FileCommand::Names { request, project, query, limit: NAME_HITS };
+        effects.push(Effect::Link(index, Command::Files(names)));
+        let scope = format!("{} · searching names…", finder.scope);
+        if let Some(picker) = self.finder_picker() {
+            picker.scope = scope;
+        }
+    }
+
+    /// Lists a folder again when it is next shown.
+    pub fn relist(&mut self, workspace: &str, root: &Id, segments: &[String]) {
+        let Some(space) = self.workspaces.iter_mut().find(|space| space.name == workspace) else { return };
+        if let Some(listing) = space.listings.get_mut(&(root.clone(), segments.to_vec())) {
+            listing.stale = true;
+        }
+    }
+
+    /// Listings or a name search are under way: a snapshot waits for them.
+    pub fn waiting_on_files(&self) -> bool {
+        self.workspaces.iter().any(|space| space.listings.values().any(|listing| listing.loading))
+            || self.finder.as_ref().is_some_and(|finder| finder.asked.is_some())
+            || !self.probes.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests;

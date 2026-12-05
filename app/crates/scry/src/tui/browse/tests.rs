@@ -1,0 +1,509 @@
+//! Browsing, finding and creating files in the App on Ratatui's
+//! `TestBackend`: folders listed a page at a time on expansion, every file
+//! opening from Files and Find file, and New file here's prompt, folder
+//! check, draft and create-mode saves, conflicts and lookups.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use scryne_protocol::methods::{EntryKind, FileEntry, NameHit, NameHits};
+use scryne_protocol::types::{Id, Location, Name};
+
+use super::*;
+use crate::tui::app::plain;
+use crate::tui::commands::{Cmd, Target};
+use crate::tui::document::{Presentation, State};
+use crate::tui::docview::tests::{app, bytes, draw, reads, rows, segments, settle, tab_of, temporary, version};
+use crate::tui::fetch::Probed;
+use crate::tui::model::fixtures::id;
+use crate::tui::model::{ChangedFile, Changes, Link, Message, Update};
+use crate::tui::navigator::Key;
+use crate::tui::panels::Resource;
+use crate::tui::save::{SaveOutcome, SaveRequest};
+
+fn update(app: &mut App, update: Update) {
+    app.apply(Message { workspace: 0, update });
+}
+
+fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
+    app.key(plain(code))
+}
+
+fn typed(app: &mut App, text: &str) -> Vec<Effect> {
+    text.chars().flat_map(|c| press(app, KeyCode::Char(c))).collect()
+}
+
+fn ctrl(app: &mut App, c: char) -> Vec<Effect> {
+    app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL))
+}
+
+fn folder(root: &str, names: &[&str]) -> Location {
+    Location {
+        workspace_id: id("w1"),
+        root_id: id(root),
+        segments: names.iter().map(|name| Name::utf8(*name)).collect(),
+    }
+}
+
+fn entry(name: &str, kind: EntryKind) -> FileEntry {
+    FileEntry {
+        name: Name::utf8(name),
+        kind,
+        hidden: name.starts_with('.'),
+        repository_id: None,
+        symlink_target: None,
+        version: None,
+    }
+}
+
+fn file(name: &str) -> FileEntry {
+    entry(name, EntryKind::File)
+}
+
+fn dir(name: &str) -> FileEntry {
+    entry(name, EntryKind::Directory)
+}
+
+/// The folder listings asked for: the folder's names and the cursor.
+fn lists(effects: &[Effect]) -> Vec<(Vec<String>, Option<Id>)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::List { folder, cursor })) => {
+                Some((segments(folder), cursor.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn listed(app: &mut App, at: Location, first: bool, entries: Vec<FileEntry>, next: Option<&str>) {
+    let outcome = Ok(Listed { entries, next: next.map(id) });
+    update(app, Update::Listed { folder: at, first, outcome });
+}
+
+fn saves(effects: &[Effect]) -> Vec<SaveRequest> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Save(request)) => Some(request.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_listing_pages_up_to_its_cap_folders_first_and_lists_again_when_stale() {
+    let mut listing = Listing::default();
+    assert_eq!(listing.wanted(), Some(None), "never listed: the first page");
+    listing.loading = true;
+    assert_eq!(listing.wanted(), None, "one page at a time");
+    let page = |entries: Vec<FileEntry>, next: Option<&str>| Ok(Listed { entries, next: next.map(id) });
+    listing.take(true, page(vec![file("b.md"), dir(".git"), dir("docs"), file("a.md")], Some("c1")));
+    let names: Vec<(&str, bool)> = listing.entries.iter().map(|entry| (entry.name.as_str(), entry.folder)).collect();
+    assert_eq!(names, [("docs", true), ("b.md", false), ("a.md", false)], ".git is not shown");
+    assert_eq!(listing.wanted(), Some(Some(id("c1"))));
+    let mut unnamed = file("x");
+    unnamed.name = Name { encoding: scryne_protocol::types::NameEncoding::UnixBytes, value: "_w".into() };
+    listing.take(false, page(vec![dir("zeta"), unnamed], None));
+    let names: Vec<&str> = listing.entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["docs", "zeta", "b.md", "a.md"]);
+    assert_eq!((listing.unnamed, listing.wanted()), (1, None), "the last page");
+
+    // Past the cap, no more pages: Find file reaches the rest.
+    let many: Vec<FileEntry> = (0..LIST_MOST).map(|n| file(&format!("f{n}"))).collect();
+    listing.take(true, page(many, Some("c9")));
+    assert!(listing.capped() && listing.wanted().is_none());
+
+    // A lost connection, or expanding again, lists from the first page.
+    listing.loading = true;
+    listing.lost();
+    assert_eq!(listing.wanted(), Some(None));
+    listing.take(true, Err("The directory: not found".into()));
+    assert!(listing.entries.is_empty() && listing.wanted().is_none());
+    assert_eq!(listing.error.as_deref(), Some("The directory: not found"));
+}
+
+/// An unchanged file opens from the navigator: a root expanded lists its
+/// entries, a folder expanded lists its own, and Enter on a file opens it.
+#[test]
+fn files_browses_each_roots_folders_on_expansion_and_any_file_opens() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p2"));
+    app.focus_group("projects");
+    let notes = Key::Root("alpha".into(), id("p2"), id("r2"));
+    app.nav.select(notes.clone());
+    assert!(draw(&mut app).contains("▸ /s/notes"));
+    assert!(lists(&settle(&mut app)).is_empty(), "nothing listed while collapsed");
+
+    press(&mut app, KeyCode::Right);
+    let shown = draw(&mut app);
+    assert!(shown.contains("▾ /s/notes") && shown.contains("Listing…"), "{shown}");
+    assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), None)]);
+    assert!(lists(&settle(&mut app)).is_empty(), "asked once");
+    listed(&mut app, folder("r2", &[]), true, vec![file("ideas.md"), dir("drafts")], Some("c1"));
+    assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), Some(id("c1")))], "the next page");
+    listed(&mut app, folder("r2", &[]), false, vec![file("zeta.md")], None);
+    assert!(lists(&settle(&mut app)).is_empty(), "nothing more to list");
+    let shown = draw(&mut app);
+    let at = |text: &str| shown.find(text).unwrap_or_else(|| panic!("{text} in {shown}"));
+    assert!(at("▸ drafts") < at("· ideas.md") && at("· ideas.md") < at("· zeta.md"), "{shown}");
+
+    // A folder expanded lists its own entries.
+    app.nav.select(Key::Folder("alpha".into(), id("p2"), id("r2"), vec!["drafts".into()]));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(lists(&settle(&mut app)), [(vec!["drafts".to_string()], None)]);
+    listed(&mut app, folder("r2", &["drafts"]), true, Vec::new(), None);
+    assert!(draw(&mut app).contains("Empty folder"));
+
+    // Enter on an unchanged file opens it, Temporary, and reads it.
+    let ideas = Key::File("alpha".into(), id("p2"), id("r2"), vec!["ideas.md".into()]);
+    app.nav.select(ideas.clone());
+    press(&mut app, KeyCode::Enter);
+    assert!(temporary(&app, "/s/notes/ideas.md"), "{:?}", app.panels.tabs);
+    let effects = settle(&mut app);
+    let [(request, location, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(segments(location), ["ideas.md"]);
+    bytes(&mut app, *request, "# Ideas\n\nUnchanged.\n", "rev1");
+    settle(&mut app);
+    assert!(draw(&mut app).contains("Unchanged."));
+
+    // Its context actions are a file's; a folder's offer New file here.
+    let file_target = Target { item: crate::tui::app::nav_item(&ideas), tab: None, group: None };
+    assert!(app.check(Cmd::Open, &file_target).is_ok());
+    assert!(crate::tui::commands::context(&file_target).contains(&Cmd::CopyRelativePath));
+    let root_target = Target { item: crate::tui::app::nav_item(&notes), tab: None, group: None };
+    assert!(crate::tui::commands::context(&root_target).contains(&Cmd::NewFileHere));
+
+    // Collapsing hides the entries; expanding again lists afresh.
+    app.focus_group("projects");
+    app.nav.select(notes.clone());
+    press(&mut app, KeyCode::Left);
+    assert!(!draw(&mut app).contains("· ideas.md"));
+    press(&mut app, KeyCode::Right);
+    assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), None)], "the root afresh; drafts as listed");
+
+    // A lost connection lists again once connected.
+    listed(&mut app, folder("r2", &[]), true, vec![file("ideas.md")], None);
+    update(&mut app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
+    assert!(lists(&settle(&mut app)).is_empty(), "nothing more to list");
+    update(&mut app, Update::Snapshot(rows()));
+    update(&mut app, Update::Link(Link::Connected));
+    let again = lists(&settle(&mut app));
+    assert!(again.contains(&(Vec::new(), None)), "{again:?}");
+}
+
+/// Find file matches every file under the project's roots by name, beside
+/// its changes, one search in flight at a time.
+#[test]
+fn find_file_matches_names_from_the_daemon_beside_changes() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    let changed = ChangedFile { path: "README.md".into(), status: "M".into(), staged: false, unstaged: true };
+    update(
+        &mut app,
+        Update::Repository { id: id("g1"), changes: Some(Changes { files: vec![changed], truncated: false }) },
+    );
+    app.invoke(Cmd::FindFile, Target::none());
+    let labels = |app: &App| match &app.overlay {
+        Some(Overlay::Picker(picker, _)) => picker.labels().iter().map(|label| (*label).to_string()).collect(),
+        _ => Vec::<String>::new(),
+    };
+    assert_eq!(labels(&app), ["README.md", "/s/atlas"]);
+    let names = |effects: &[Effect]| -> Vec<(u64, String)> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Link(0, Command::Files(FileCommand::Names { request, project, query, limit })) => {
+                    assert_eq!((project.as_str(), *limit), ("p1", NAME_HITS));
+                    Some((*request, query.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    typed(&mut app, "ide");
+    let [(first, query)] = &names(&settle(&mut app))[..] else { panic!("one search") };
+    assert_eq!(query, "ide");
+    assert!(draw(&mut app).contains("searching names"));
+    typed(&mut app, "a");
+    assert!(names(&settle(&mut app)).is_empty(), "one search in flight");
+    let hit = |path: &[&str]| NameHit { file: folder("r1", path), score: 100 };
+    let hits = NameHits { items: vec![hit(&["notes", "ideas.md"]), hit(&["README.md"])], truncated: false };
+    update(&mut app, Update::Names { request: *first, outcome: Ok(hits.clone()) });
+    let [(second, query)] = &names(&settle(&mut app))[..] else { panic!("the waiting query") };
+    assert_eq!(query, "idea");
+    update(&mut app, Update::Names { request: *second, outcome: Ok(hits) });
+    let shown = labels(&app);
+    assert!(shown.contains(&"notes/ideas.md".to_string()), "{shown:?}");
+    assert_eq!(shown.iter().filter(|label| *label == "README.md").count(), 0, "README does not match idea");
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    let shown = labels(&app);
+    assert_eq!(shown, ["README.md", "/s/atlas"], "an empty query shows changes and roots");
+
+    // A changed file matched by name stays its change, listed once.
+    typed(&mut app, "read");
+    let [(third, _)] = &names(&settle(&mut app))[..] else { panic!("a search") };
+    let hits = NameHits { items: vec![hit(&["README.md"])], truncated: true };
+    update(&mut app, Update::Names { request: *third, outcome: Ok(hits) });
+    assert_eq!(labels(&app), ["README.md"]);
+    assert!(draw(&mut app).contains("first 200 matches"));
+
+    // Choosing a match opens that file.
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    typed(&mut app, "ideas");
+    let [(fourth, _)] = &names(&settle(&mut app))[..] else { panic!("a search") };
+    let hits = NameHits { items: vec![hit(&["notes", "ideas.md"])], truncated: false };
+    update(&mut app, Update::Names { request: *fourth, outcome: Ok(hits) });
+    assert_eq!(labels(&app)[0], "notes/ideas.md");
+    press(&mut app, KeyCode::Enter);
+    assert!(app.overlay.is_none());
+    assert!(tab_of(&app, "/s/atlas/notes/ideas.md").is_some());
+    assert!(names(&settle(&mut app)).is_empty(), "a closed finder searches nothing");
+}
+
+/// Opens New file here on atlas's root and enters `name`; returns the
+/// folder check asked for.
+fn new_file(app: &mut App, name: &str) -> (u64, Location, Location) {
+    let root = Target {
+        item: Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") },
+        tab: None,
+        group: None,
+    };
+    app.invoke(Cmd::NewFileHere, root);
+    assert!(matches!(app.overlay, Some(Overlay::Prompt(_))), "{:?}", app.overlay);
+    typed(app, name);
+    let effects = press(app, KeyCode::Enter);
+    let probes: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Probe { request, folder, file })) => {
+                Some((*request, folder.clone(), file.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let [probe] = &probes[..] else { panic!("one check: {effects:?} {:?}", app.overlay) };
+    probe.clone()
+}
+
+fn prompt_reason(app: &App) -> String {
+    match &app.overlay {
+        Some(Overlay::Prompt(prompt)) => prompt.reason.clone().unwrap_or_default(),
+        other => panic!("no prompt: {other:?}"),
+    }
+}
+
+const SPEC: &str = "/s/atlas/spec.md";
+
+fn spec() -> crate::tui::document::DocKey {
+    ("alpha".into(), SPEC.into())
+}
+
+/// A new file's draft: refused names, a missing folder, then an empty
+/// draft in a Kept Source tab whose first save creates the file and whose
+/// later saves replace it.
+#[test]
+fn new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    listed(&mut app, folder("r1", &[]), true, vec![file("README.md")], None);
+    let root = Target {
+        item: Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") },
+        tab: None,
+        group: None,
+    };
+    app.invoke(Cmd::NewFileHere, root);
+    assert!(draw(&mut app).contains("In /s/atlas · alpha › atlas"));
+    for name in ["", "../escape.md", "docs//x.md"] {
+        for _ in 0..20 {
+            press(&mut app, KeyCode::Backspace);
+        }
+        typed(&mut app, name);
+        assert!(press(&mut app, KeyCode::Enter).iter().all(|effect| *effect == Effect::Persist));
+        assert!(!prompt_reason(&app).is_empty(), "{name:?} is refused");
+    }
+    assert!(draw(&mut app).contains("Not created: the name has an empty part"));
+    press(&mut app, KeyCode::Esc);
+
+    // A name in a folder that does not exist is refused before anything is sent.
+    let (request, checked, file) = new_file(&mut app, "drafts/spec.md");
+    assert_eq!(
+        (segments(&checked), segments(&file)),
+        (vec!["drafts".to_string()], vec!["drafts".to_string(), "spec.md".to_string()])
+    );
+    update(&mut app, Update::Probed { request, outcome: Probed::Missing("The directory: not found".into()) });
+    assert!(prompt_reason(&app).contains("drafts is not a folder in /s/atlas"), "{}", prompt_reason(&app));
+    assert!(prompt_reason(&app).contains("creates no folders"));
+    assert!(app.docs.is_empty() && saves(&settle(&mut app)).is_empty());
+    press(&mut app, KeyCode::Esc);
+
+    let (request, checked, file) = new_file(&mut app, "spec.md");
+    assert!(segments(&checked).is_empty() && segments(&file) == ["spec.md"]);
+    update(&mut app, Update::Probed { request, outcome: Probed::Free });
+    let doc = &app.docs[&spec()];
+    assert!(doc.new_file && doc.state == State::Editing && doc.editable().is_ok());
+    let resource = Resource::File { workspace: "alpha".into(), path: SPEC.into() };
+    assert_eq!(app.presentation_of(&resource), Presentation::Source);
+    assert!(!temporary(&app, SPEC), "a Kept tab");
+    assert_eq!(app.focused_resource(), Some(&resource));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Editing draft · new file"), "{shown}");
+    let effects = settle(&mut app);
+    assert!(reads(&effects).is_empty(), "nothing to read: {effects:?}");
+    assert!(!effects.iter().any(|effect| matches!(effect, Effect::Link(_, Command::Files(FileCommand::Watch(_))))));
+
+    // The first save creates it only if absent.
+    typed(&mut app, "# Spec\n");
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    assert_eq!(save.expected, None, "create mode");
+    assert_eq!(save.bytes.as_slice(), b"# Spec\n");
+    assert_eq!(segments(&save.file), ["spec.md"]);
+    let created = SaveOutcome::Saved(Box::new(version("# Spec\n", "rev1")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: created });
+    let doc = &app.docs[&spec()];
+    assert!(!doc.new_file && doc.state == State::Following);
+    assert_eq!(app.notice.as_deref(), Some("Created spec.md"));
+    assert!(app.workspaces[0].listings[&(id("r1"), Vec::new())].stale, "its folder is listed again");
+    let effects = settle(&mut app);
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(_, Command::Files(FileCommand::Watch(_))))));
+
+    // Later saves replace it, checked against its revision.
+    typed(&mut app, "More.\n");
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    assert_eq!(save.expected, Some(id("rev1")));
+
+    // New file here on a name already open reveals it instead.
+    app.focus_group("projects");
+    let root = Target {
+        item: Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") },
+        tab: None,
+        group: None,
+    };
+    app.invoke(Cmd::NewFileHere, root);
+    typed(&mut app, "spec.md");
+    assert!(saves(&press(&mut app, KeyCode::Enter)).is_empty(), "no second draft");
+    assert!(app.notice.as_deref().unwrap_or_default().contains("already open"));
+    assert_eq!(app.focused_resource(), Some(&resource));
+}
+
+/// A create that finds the name taken writes nothing and keeps the draft;
+/// Review shows what is there.
+#[test]
+fn a_create_conflict_keeps_the_draft_and_review_shows_the_existing_file() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    let (request, ..) = new_file(&mut app, "spec.md");
+    update(&mut app, Update::Probed { request, outcome: Probed::Taken });
+    assert!(app.notice.as_deref().unwrap_or_default().contains("already exists"), "{:?}", app.notice);
+    settle(&mut app);
+    typed(&mut app, "Mine.\n");
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    assert_eq!(save.expected, None);
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Conflict(None) });
+    let doc = &app.docs[&spec()];
+    assert!(doc.new_file && doc.state == State::Editing && doc.saving.is_none());
+    assert_eq!(doc.text().unwrap().as_ref(), "Mine.\n");
+    assert!(app.notice.as_deref().unwrap_or_default().contains("already exists, so nothing was written"));
+
+    // The existing file is read to compare, never into the draft.
+    let effects = settle(&mut app);
+    let [(read, _, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    bytes(&mut app, *read, "Theirs.\n", "rev7");
+    settle(&mut app);
+    assert_eq!(app.docs[&spec()].text().unwrap().as_ref(), "Mine.\n");
+    let target = Target {
+        item: Item::File { workspace: "alpha".into(), path: SPEC.into() },
+        tab: tab_of(&app, SPEC),
+        group: None,
+    };
+    app.invoke(Cmd::ReviewChanges, target);
+    let shown = draw(&mut app);
+    assert!(shown.contains("already exists") && shown.contains("Base · none: a new file"), "{shown}");
+    assert!(shown.contains("Theirs.") && shown.contains("Mine."), "{shown}");
+    press(&mut app, KeyCode::Esc);
+    // Saving again still only creates.
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    assert_eq!(save.expected, None);
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Conflict(None) });
+    // Keep draft in Review: the next Save replaces the file reviewed, by its revision.
+    let effects = settle(&mut app);
+    let [(read, _, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    bytes(&mut app, *read, "Theirs.\n", "rev7");
+    let target = Target {
+        item: Item::File { workspace: "alpha".into(), path: SPEC.into() },
+        tab: tab_of(&app, SPEC),
+        group: None,
+    };
+    app.invoke(Cmd::ReviewChanges, target);
+    press(&mut app, KeyCode::Char('k'));
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    assert_eq!(save.expected, Some(id("rev7")));
+}
+
+/// A create whose outcome goes unknown is looked up after reconnecting,
+/// through the same pending-operation path as any save.
+#[test]
+fn an_unknown_create_is_looked_up_after_reconnecting() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    let (request, ..) = new_file(&mut app, "spec.md");
+    update(&mut app, Update::Probed { request, outcome: Probed::Free });
+    typed(&mut app, "Draft.\n");
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    update(&mut app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
+    assert!(app.docs[&spec()].saving.as_ref().is_some_and(|saving| saving.unknown.is_some()));
+    assert!(saves(&ctrl(&mut app, 's')).is_empty(), "never sent again by itself");
+    update(&mut app, Update::Snapshot(rows()));
+    update(&mut app, Update::Link(Link::Connected));
+    let lookups: Vec<Id> = settle(&mut app)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Lookup { operation, .. }) => Some(operation),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lookups, vec![save.operation.clone()]);
+    let created = SaveOutcome::Saved(Box::new(version("Draft.\n", "rev1")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: created });
+    let doc = &app.docs[&spec()];
+    assert!(!doc.new_file && doc.state == State::Following && doc.saving.is_none());
+    assert_eq!(app.notice.as_deref(), Some("Created spec.md"));
+
+    // An unknown outcome the daemon cannot settle says Save never overwrites.
+    let (request, ..) = {
+        app.focus_group("projects");
+        new_file(&mut app, "other.md")
+    };
+    update(&mut app, Update::Probed { request, outcome: Probed::Free });
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    let unknown = SaveOutcome::Unknown { lookup: false, message: "the daemon does not know".into() };
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: unknown });
+    assert!(app.notice.as_deref().unwrap_or_default().contains("Save creates it only if absent"), "{:?}", app.notice);
+    let key = ("alpha".to_string(), "/s/atlas/other.md".to_string());
+    assert!(app.docs[&key].new_file && app.docs[&key].saving.is_none());
+}
+
+/// A restored tab whose file was deleted cannot be read; New file here on
+/// that name gives it a new file's draft instead of revealing nothing.
+#[test]
+fn new_file_here_replaces_an_open_tab_whose_file_is_gone() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    crate::tui::docview::tests::open(&mut app, SPEC, "p1");
+    let tab = tab_of(&app, SPEC);
+    let effects = settle(&mut app);
+    let [(read, _, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    crate::tui::docview::tests::answer(&mut app, *read, Err("The file: not found".into()));
+    assert!(app.docs[&spec()].problem.is_some());
+    let tabs = app.panels.tabs.len();
+    let (request, ..) = new_file(&mut app, "spec.md");
+    update(&mut app, Update::Probed { request, outcome: Probed::Free });
+    let doc = &app.docs[&spec()];
+    assert!(doc.new_file && doc.problem.is_none() && doc.editable().is_ok());
+    assert_eq!((tab_of(&app, SPEC), app.panels.tabs.len()), (tab, tabs), "the same tab");
+}

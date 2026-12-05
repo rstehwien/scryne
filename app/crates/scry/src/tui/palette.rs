@@ -120,6 +120,19 @@ impl<T> Picker<T> {
         self.refilter();
     }
 
+    /// Replaces the choices from `keep` on with `choices`, as results that
+    /// arrive while the picker is open; the selected choice stays selected
+    /// when it is still shown.
+    pub fn replace_from(&mut self, keep: usize, choices: Vec<Choice<T>>) {
+        let selected = self.current().map(|choice| choice.label.clone());
+        self.choices.truncate(keep);
+        self.choices.extend(choices);
+        self.shown = rank(&self.query, &self.choices);
+        self.selected = selected
+            .and_then(|label| self.shown.iter().position(|index| self.choices[*index].label == label))
+            .unwrap_or(0);
+    }
+
     pub fn step(&mut self, delta: isize) {
         let last = self.shown.len().saturating_sub(1);
         self.selected = self.selected.saturating_add_signed(delta).min(last);

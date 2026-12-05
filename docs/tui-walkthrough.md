@@ -113,7 +113,8 @@ Spec area: Sandbox; Acceptance 1.
 **Expected:**
 - Step 3: `atlas` and `beacon` show `3 files · 1 review`. `atlas` shows Sessions
   (No sessions), Changes (`atlas on main  1 ahead`, `README.md`,
-  `TODO.md  untracked`, `docs/design.md`) and Files (the project root).
+  `TODO.md  untracked`, `docs/design.md`) and Files (the project root, which
+  → expands to browse its folders).
 - Step 4: the TUI exits cleanly and the terminal is restored.
 - Step 5: prints the ready message and the `scry tui` command; `--stop` stops both.
 - Your own `scry` connection profiles and daemon are untouched (`scry` outside
@@ -413,12 +414,12 @@ Spec area: Documents and visual rendering 1–4.
 
 ### 5.4 An image file
 
-1. `scripts/tui-sandbox.sh --reset`. Start a shell in `atlas` and run
-   `cp images/checker.png checker-copy.png`. (Only changed files and folders
-   can be opened; see Phase 06 findings.)
-2. Open `checker-copy.png` from Changes. Switch to Source.
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then its root under
+   Files (select it and press →), then `images`.
+2. Select `checker.png` and press Enter. Switch to Source.
 
-**Expected:** Preview shows the picture. Source says the file is binary.
+**Expected:** Preview shows the picture. Source says the file is binary. The
+file is unchanged, so it is not in Changes: Files and Find file open any file.
 
 ## 6. Editing and saving
 
@@ -495,6 +496,57 @@ Spec area: Editing and saving 1–3.
   on meanwhile.
 - Typing in `big.md` stays responsive while Preview lays it out again after
   each edit.
+
+### 6.4 Browse, find and create a file
+
+Spec area: Layout and discovery 2; Editing and saving 1 and 3. This is the
+draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
+
+1. `scripts/tui-sandbox.sh --reset`.
+2. Select `notes` and activate it (Ctrl+K p a). Under its Files, select the
+   root and press → (or Enter, or double-click). Select `ideas.md` and press
+   Enter. Press ← on the root to collapse it, and → to expand it again.
+3. Activate `atlas`. Find file (Ctrl+P, or Ctrl+K f o): look at the list, then
+   type `check`. Clear the query with Backspace, type `changelog`, and open
+   `CHANGELOG.md` with Enter.
+4. Right-click the `atlas` root under Files › New file here (or select it and
+   press Ctrl+K f h). Type `drafts/spec.md` and press Enter. Then try `../x.md`
+   and an empty name.
+5. Change the name to `docs/spec.md` and press Enter. Type a few lines, such as
+   `# Spec` and a sentence, and Save (Ctrl+S). Type another line and Save again.
+6. Expand `docs` under the `atlas` root. Right-click `docs` › New agent here
+   (Ctrl+K a n) and choose **Fixture agent**; answer `y` when it asks. Then
+   right-click `docs` › New shell here (Ctrl+K a t) and run `pwd; ls`.
+7. Focus the `docs/spec.md` tab and Close view (Ctrl+W). Run New file here on
+   the `atlas` root again with `docs/spec.md`, type a different line, and Save.
+8. Files › Review changes (Ctrl+K f v), then Esc. Close view (Ctrl+W) and
+   choose Discard and close. In a shell in `atlas`, run `cat docs/spec.md`.
+
+**Expected:**
+- Step 2: the root shows `Listing…` briefly, then folders first and then
+  files, with `.git` left out. `ideas.md` opens in a Temporary tab with
+  `Following file`. Expanding again lists the folder afresh.
+- Step 3: before typing, Find file lists `atlas`'s changes and roots. Typing
+  adds matching file names from the daemon, such as `images/checker.png`, after
+  a moment (`searching names…` shows meanwhile). A changed file is listed once,
+  as its change. `CHANGELOG.md` opens.
+- Step 4: the prompt shows the folder (`In …/atlas · alpha › atlas`). `drafts`
+  does not exist, so the prompt says `drafts is not a folder in …; New file
+  here creates no folders`, and nothing is created. `../x.md` and an empty name
+  are refused with the reason before anything is sent.
+- Step 5: a Kept tab opens in Source with `Editing draft · new file` and an
+  empty text. Nothing is on disk until the first Save, which says `Created
+  docs/spec.md`. The header returns to `Following file`, and `spec.md` appears
+  under `docs` in Files and as untracked in Changes. The second Save replaces
+  the file.
+- Step 6: the agent starts in the `atlas` project (its Sessions lists it),
+  in the `docs` folder. The shell's `pwd` ends in `atlas/docs`, and `ls` lists
+  `spec.md` beside `design.md`: the spec is there for an agent to read.
+- Step 7: the draft opens with a notice that `docs/spec.md` already exists and
+  that saving conflicts. Save says it already exists, nothing was written and
+  the draft is kept. The document stays in `Editing draft`.
+- Step 8: Review shows `Base · none: a new file`, your draft and the file on
+  disk. `cat` shows the text from step 5, unchanged.
 
 ## 7. Scripted scenarios
 
