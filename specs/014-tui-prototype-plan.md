@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–05 complete; Phase 06 next.
+Status: Phases 01–06 complete; Phase 07 (developer testing) is next.
 
 ## Run rules
 
@@ -677,10 +677,10 @@ Goal: edits made in Source or Preview save to the workspace safely.
 Goal: the developer can test every spec area from one guide.
 
 ### Tasks
-- [ ] Write `docs/tui-walkthrough.md`: sandbox launch and reset, then one numbered
+- [x] Write `docs/tui-walkthrough.md`: sandbox launch and reset, then one numbered
       scenario per spec area with steps and expected results.
-- [ ] Gather every phase's developer observations into Phase 07's checklist.
-- [ ] Run the full repository checks; record results.
+- [x] Gather every phase's developer observations into Phase 07's checklist.
+- [x] Run the full repository checks; record results.
 
 ### Acceptance criteria
 - Each scenario starts from `--reset` and names its expected result.
@@ -688,38 +688,150 @@ Goal: the developer can test every spec area from one guide.
 ### Out of scope
 - Fixing behavior found while writing the guide; record it for Phase 08.
 
+### Evidence
+- Files: `docs/tui-walkthrough.md` (new); this plan (Phase 06, the Phase 07
+  checklist, Status). No code changed; no tests added.
+- How to use: open the walkthrough and run `scripts/tui-sandbox.sh --reset`
+  (Windows: `tui-sandbox.ps1 -Reset`). Each scenario starts from a reset, gives
+  numbered steps through the palette, menus and mouse with the keys as
+  alternatives, and names its expected result. The scenarios:
+  1 Sandbox; 2 Glyph sets (2.1 first-start check and sets, 2.2 overrides and
+  narrow widths); 3 Layout and discovery (3.1 navigator and Focus mode,
+  3.2 palette, menus, context menus and help, 3.3 named layouts and routing,
+  3.4 moving, splitting and resizing, 3.5 compact collapse, too small and
+  restart); 4 Terminals and file actions (4.1 agent attention, 4.2 shell input,
+  pass-through, history and quitting, 4.3 resize policy and a second instance,
+  4.4 file and folder actions); 5 Documents and visual rendering (5.1 Preview,
+  Source and Diff, 5.2 Temporary and Kept tabs, 5.3 Following file refresh,
+  5.4 an image file); 6 Editing and saving (6.1 Preview and Source edits with
+  shared undo, 6.2 changed server file and Review, 6.3 saving across a lost
+  connection); 7 Scripted scenarios, labeled scripted; 8 Connection loss and
+  reconnect. An appendix gives `--snapshot` checks.
+- Verified against the program on Linux, through the real sandbox daemons:
+  - `--reset --no-tui`, `--stop beta`, `--no-tui` restarting it and `--stop`.
+  - An interactive `--reset` run in a pty: the first-start Glyph check showed,
+    Enter saved `glyphs = "nerd"`, Ctrl+Q quit, and both daemons stopped.
+  - Snapshots matched the guide's names and expected screens: the start
+    screen and summaries; `atlas`'s Sessions, Changes and Files; the palette
+    (`layout`) and the Ctrl+K root, Help and Scripted menus; the Switch layout
+    picker and Shared work tabs; Focus mode hiding another project's tab;
+    `Compact: Agents hidden` at 70 columns and `Terminal too small` below
+    20×6; New agent here, its input attention, `y` answered, then completion
+    and dismissal; New shell here opening in Terminals; Copy path and Show in
+    file manager printed as host actions; beta's Open and Show disabled with
+    the reason; README Preview with half-block pictures, Diff and Diff
+    against…; Temporary replacement and Keep open; Split tab; a refused glyph
+    override's notice; beta `Disconnected  unknown` and About.
+  - Every daemon was stopped, `app/target/tui-sandbox` removed, and no
+    process was left.
+- Checks: fmt, pedantic clippy, `cargo test --workspace` (514 passed), both
+  wasm builds, Windows clippy and build, and `cargo audit` pass. `cargo audit`
+  shows the same 8 allowed warnings as before.
+- Findings for Phase 08, not fixed here:
+  - Go to attention focuses Attention with no item selected. Enter does
+    nothing, and Dismiss attention says "select a session first", until ↓ or a
+    click selects one (`attention.rs` starts `selected` as `None`).
+  - Only changed files and folders can be opened. Files lists project roots,
+    and Find file lists changes and folders, so unchanged files such as
+    `CHANGELOG.md`, `images/*` and `notes/ideas.md` cannot be opened. Phase
+    01 deferred folder browsing to Phase 03, which gave folders context
+    actions only. Spec Layout and discovery 2 says the navigator shows files.
+  - There is no glyph legend and no hover naming a glyph, which the design's
+    Glyph sets section describes. `Glyph::meaning` has no caller.
+  - In the palette and Keyboard shortcuts, long reasons and key lists run into
+    the next column with no gap. Examples: `Close view  Projects and
+    Attention stay open; hide their area insteCtrl+K w c · Ctrl+W` and
+    `Ctrl+K e r · Ctrl+Y · Ctrl+Shift+Z Redo`.
+  - Files shows the root's absolute path, cut at the column's width
+    (`/home/…/app/ta`).
+  - `--snapshot --keys` presses keys before documents load, so edits cannot be
+    scripted in a snapshot: typing into Source is dropped. This is a testing
+    limitation; the guide says so.
+- Developer observations added to Phase 07: the last seven items marked
+  Phase 06. Phase 07 now holds every phase's observations, 28 in all.
+
 ## Phase 07 - Developer testing
 
 Goal: the developer runs the walkthrough on real terminals and platforms.
 
 ### Developer observations
-- [ ] Phase 01: `scripts/tui-sandbox.sh` on macOS.
-- [ ] Phase 01: `scripts/tui-sandbox.ps1` on Windows (not run by the agent: no
-      PowerShell on the Linux host).
-- [ ] Phase 01: each glyph set, and the first-start glyph check, in each terminal used.
-- [ ] Phase 01: stopping beta with `--stop beta` during a run marks it stale and
-      leaves alpha live; Ctrl+K p r (`r` before Phase 02) reconnects once
-      `--no-tui` from another terminal restarts it.
-- [ ] Phase 02: key and mouse delivery, including Ctrl+K and right-click, in
-      each terminal used.
-- [ ] Phase 04: images and diagrams are readable in a Kitty-protocol, a Sixel
-      and a plain terminal; About names the protocol detected.
-- [ ] Phase 04: startup graphics detection neither delays the first screen
-      noticeably nor leaks its replies as typed input, including under tmux.
-- [ ] Phase 04: an agent rewriting an open file refreshes it without moving
-      focus, "Newer version available" showing while it waits.
-- [ ] Phase 04: fallback reasons are readable in a narrow Documents column
-      (they are cut at its width, not wrapped).
-- [ ] Phase 05: typing feel in Source, and Ctrl+S, Ctrl+Z, Ctrl+Y and
-      Ctrl+Shift+Z delivery, in each terminal used (tmux and XON/XOFF may
-      take Ctrl+S).
-- [ ] Phase 05: the comment surface and Review's three columns are readable,
-      including in a narrow Documents column.
-- [ ] Phase 05: after a save, the document's own write shows "Newer version
-      available" briefly until the hash-first read finds it the same; judge
-      whether that is noise.
-- [ ] Phase 05: typing in a large (several MiB) Markdown document stays
-      responsive while Preview lays it out again after each edit.
+
+Every phase's observations and open questions, each with the
+[walkthrough](../docs/tui-walkthrough.md) scenario that exercises it. Record
+each as passed, failed or not observed, with the terminal and platform.
+
+- [ ] Phase 01 (Scenario 1): `scripts/tui-sandbox.sh` on macOS.
+- [ ] Phase 01 (Scenario 1): `scripts/tui-sandbox.ps1` on Windows, including
+      trailing `scry tui` options and the PowerShell fixture agent (Scenario
+      4.1). Not run by an agent: no PowerShell on the Linux host.
+- [ ] Phase 01 (Scenarios 2.1, 2.2): each glyph set, the first-start glyph
+      check and an override, in each terminal used.
+- [ ] Phase 01 (Scenario 8): `--stop beta` during a run marks beta stale,
+      never zero, and leaves alpha live. Ctrl+K p r reconnects once `--no-tui`
+      from another terminal restarts it.
+- [ ] Phase 02 (Scenarios 3.2, 3.4): key and mouse delivery, including Ctrl+K,
+      F1, Ctrl+Shift+P, Shift+F10, F6 and right-click, in each terminal used.
+- [ ] Phase 02 (Scenario 3.5): a restart restores the layout, manual placement
+      and explicitly closed tabs; compact collapse and restoration read well.
+- [ ] Phase 03 (Scenario 4.4): Show in file manager selects the item, and Open
+      uses the default app, per platform.
+- [ ] Phase 03 (Scenario 4.4): Copy reaches the system clipboard locally and
+      over SSH.
+- [ ] Phase 03 (Scenario 4.2): a real agent CLI works in a panel, including the
+      Ctrl+K Ctrl+K pass-through.
+- [ ] Phase 03 (Scenario 4.2): Ctrl+Q, Ctrl+C and F1 reach the program in a
+      focused terminal, so quitting from there is Ctrl+K f q (or the menu).
+      Is that discoverable enough?
+- [ ] Phase 03 (Scenario 4.4): the copy dialog's text can be selected with the
+      terminal's own mouse (Scry releases mouse capture while it is open),
+      inside tmux without `set-clipboard on`, in GNU screen and on the Linux
+      console.
+- [ ] Phase 03 (Scenario 4.3): a terminal opened in a small view stays its
+      size, padded or clipped, until a window resize, a border drag, Resize
+      split or Ctrl+K a f; with another client in control, the size applies on
+      the next keys typed here. A second instance observes without resizing.
+- [ ] Phase 03 (Scenario 4.2): Shift+PageUp/PageDown and the wheel scroll
+      history, older rows load from the daemon as you scroll, and typing returns
+      to the live screen.
+- [ ] Phase 04 (Scenario 5.1): images and diagrams are readable in a
+      Kitty-protocol, a Sixel and a plain terminal; About names the protocol
+      detected.
+- [ ] Phase 04 (Scenarios 1, 5.1): startup graphics detection neither delays
+      the first screen noticeably nor leaks its replies as typed input,
+      including under tmux.
+- [ ] Phase 04 (Scenario 5.3): an agent or shell rewriting an open file
+      refreshes it without moving focus, "Newer version available" showing
+      while it waits.
+- [ ] Phase 04 (Scenario 5.1): fallback reasons are readable in a narrow
+      Documents column. They are cut at its width, not wrapped: is that
+      acceptable?
+- [ ] Phase 05 (Scenario 6.1): typing feel in Source, and Ctrl+S, Ctrl+Z,
+      Ctrl+Y and Ctrl+Shift+Z delivery, in each terminal used (tmux and
+      XON/XOFF may take Ctrl+S).
+- [ ] Phase 05 (Scenarios 6.1, 6.2): the comment surface and Review's three
+      columns are readable, including in a narrow Documents column.
+- [ ] Phase 05 (Scenario 6.1): after a save, the document's own write shows
+      "Newer version available" briefly until the hash-first read finds it the
+      same. Is that noise?
+- [ ] Phase 05 (Scenario 6.3): typing in a large (several MiB) Markdown
+      document stays responsive while Preview lays it out again after each edit.
+- [ ] Phase 06 (Scenario 6.3): saving while disconnected, and a save whose
+      outcome is unknown, explain themselves and resolve after reconnecting.
+- [ ] Phase 06 (Scenario 7): every scripted dialog reads as scripted and
+      writes nothing.
+- [ ] Phase 06 (Scenario 4.1): Go to attention focuses the panel with no item
+      selected, so Enter and Dismiss attention say "select a session first"
+      until ↓ or a click. Is that acceptable?
+- [ ] Phase 06 (Scenario 5.4): only changed files and folders can be opened
+      (Files lists project roots; Find file lists changes). Does that block
+      evaluation?
+- [ ] Phase 06 (Scenario 2.1): there is no glyph legend or hover naming a
+      glyph. Are compact summaries understandable without one?
+- [ ] Phase 06 (Scenario 3.2): long reasons and key lists in the palette and
+      Keyboard shortcuts run into the next column; judge readability.
+- [ ] Phase 06 (Scenarios 3.1, 3.3, 5.3): side-by-side file and agent work in
+      each layout, with Focus mode, is readable and discoverable against real
+      sessions (spec Acceptance 5).
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.
