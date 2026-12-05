@@ -182,6 +182,10 @@ impl Connected {
                     _ => {}
                 }
             }
+            // Credit that came with the events is spent before waiting for more.
+            if !finished && sent < through.min(total) {
+                continue;
+            }
             self.pump().await?;
         }
     }

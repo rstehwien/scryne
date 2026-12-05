@@ -867,6 +867,31 @@ fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), expected);
 }
 
+/// A save larger than one credit window spends each credit as it arrives
+/// rather than waiting out the pump before sending the last window.
+#[test]
+fn a_save_past_the_credit_window_does_not_stall() {
+    let world = World::new();
+    let _daemon = serve(&world);
+    let secret = world.mint();
+    assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
+    let dir = std::fs::canonicalize({
+        let dir = world.root.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .unwrap();
+    let shown = PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    assert_eq!(code(&world.scry(&["root", "add", shown.to_str().unwrap()], "")), 0);
+    let big = shown.join("big.md");
+    let text = "a line of text for a large save\n".repeat(100_000);
+    let started = std::time::Instant::now();
+    let created = world.scry(&["put", big.to_str().unwrap(), "--create"], &text);
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "took {:?}", started.elapsed());
+    assert_eq!(std::fs::read(&big).unwrap(), text.as_bytes());
+}
+
 #[test]
 fn files_stat_list_read_put_watch_and_edit() {
     let world = World::new();
