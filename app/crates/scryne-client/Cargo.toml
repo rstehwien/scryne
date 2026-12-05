@@ -3,7 +3,7 @@ name = "scryne-client"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.96"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 description = "The shared scryned client core: connection state, heartbeat, reconnect and pending operations, with no I/O"
 

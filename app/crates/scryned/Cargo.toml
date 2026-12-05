@@ -3,7 +3,7 @@ name = "scryned"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.96"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 description = "scryned, the per-user daemon that owns a workspace's terminals, agents and files"
 

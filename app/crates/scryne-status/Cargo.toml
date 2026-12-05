@@ -3,7 +3,7 @@ name = "scryne-status"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.96"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 description = "A session's status from its output and input: OSC reports, watch patterns and the status model, with no UI"
 

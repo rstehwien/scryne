@@ -30,4 +30,5 @@ Agents keep their own authentication, models and execution environments.
 
 ## License
 
-[MIT](LICENSE).
+[GPL-3.0-or-later](LICENSE). The trials under `prototypes/` keep the
+[MIT license](prototypes/LICENSE) they were written under.

@@ -1,0 +1,35 @@
+# `cargo deny check licenses`: every dependency, on every target, must be
+# usable in Scryne's GPL-3.0-or-later distribution. A crate offering a choice
+# ("MIT OR Apache-2.0") passes when one alternative is listed here. Add a
+# license only with a comment saying why it is GPL-3.0 compatible; the Free
+# Software Foundation's list is the reference:
+# https://www.gnu.org/licenses/license-list.html
+#
+# GPL-3.0-or-later itself is added with the first dependency that needs it.
+#
+# Only the licenses check is used. Advisories stay with `cargo audit`
+# (`.cargo/audit.toml`).
+
+[licenses]
+allow = [
+    # Permissive, GPL compatible (FSF: Expat, ISC, Modified and FreeBSD BSD).
+    "MIT",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    # Compatible with GPLv3, though not GPLv2 (FSF: Apache License 2.0).
+    "Apache-2.0",
+    # The LLVM exception only adds permissions to Apache-2.0.
+    "Apache-2.0 WITH LLVM-exception",
+    # Permissive, GPL compatible (FSF: zlib, Boost Software License).
+    "Zlib",
+    "BSL-1.0",
+    # Unicode data and ICU tables (FSF: Unicode, Inc. License Agreement).
+    "Unicode-3.0",
+]
+confidence-threshold = 0.93
+
+# The workspace's own crates are not published; their license is the
+# repository's LICENSE, not a dependency to check.
+[licenses.private]
+ignore = true

@@ -15,6 +15,7 @@ cargo build -p scryne-client --target wasm32-unknown-unknown
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 cargo build --workspace --all-targets --target x86_64-pc-windows-gnu
 cargo audit
+cargo deny check licenses
 ```
 
 - The Windows checks need `rustup target add x86_64-pc-windows-gnu` and MinGW-w64 (`gcc-mingw-w64-x86-64` on Ubuntu). They compile and lint the Windows adapters; Windows tests run in CI (`.github/workflows/ci.yml`).
@@ -22,4 +23,6 @@ cargo audit
 - Clippy's pedantic group is on for every crate through `[workspace.lints]` in `app/Cargo.toml`. A pedantic lint that does not fit the project is turned off there, workspace-wide, with a comment giving the reason. Never add `#[allow(...)]` or `#[expect(...)]` to get past a check.
 - No crate casts a float to an integer. A crate that has to gets one module that is the only place it does, with an `#![expect]` on that module giving the reason, because Rust has no other way to do it. Convert between integer types with `try_from`, saying what a failure means, never `as`.
 - Formatting follows `app/rustfmt.toml`.
+- Every dependency's license must be compatible with Scryne's GPL-3.0-or-later. `cargo deny check licenses` enforces the list in `app/deny.toml`; a license is added there only with a comment saying why it is compatible. Install the tool with `cargo install cargo-deny --locked`.
+- Code adapted from another project keeps its copyright notice and names the source repository and commit in a comment where it lands.
 - A `cargo audit` advisory is fixed, or listed with its reason in `app/.cargo/audit.toml`. Warnings (unmaintained, unsound or yanked crates in the dependency tree) do not fail the check.

@@ -50,8 +50,8 @@ an agent dock with attention marks, SSH and container workspaces, Git review
 and Markdown preview. It differs from Scryne where Scryne's requirements are
 strictest: process lifetime, the daemon and client split, and multi-machine
 work. micro is a plain editor; it is a reference for editing feel and nothing
-more. Neither is a code source: Fresh is GPL-3.0-or-later and Scryne is MIT,
-and micro is Go.
+more. Scryne moved to GPL-3.0-or-later on 2026-12-05, so Fresh's code can be
+adapted with its notice; micro is Go.
 
 ### Fresh against the product fit
 
@@ -76,9 +76,10 @@ and micro is Go.
 Switching gives up what Scryne exists for: agents that outlive every client,
 several daemons on several machines in one client, and attention for every
 terminal, not just agents. A fork has the same problem Orca had: 159 commits
-in the 30 days to 2026-12-05, an agent account as its top contributor, and a
-GPL license that would bind Scry. Plugins cannot move terminals out of the
-editor process.
+in the 30 days to 2026-12-05 and an agent account as its top contributor.
+Plugins cannot move terminals out of the editor process: a plugin-supplied
+backend may only use the local filesystem and spawn locally or through
+`docker exec` (`crates/fresh-editor/src/services/authority/mod.rs`).
 
 If the owner wants to try it, one hour answers the open questions: Fresh
 Orchestrator with a Claude agent in an existing checkout, no worktree; one SSH
@@ -105,7 +106,7 @@ file already cover both, with more care for concurrent writers.
 
 ### What Scry can take
 
-Ideas only; no code. Each belongs to the phase that would build it, not a new
+Each belongs to the phase that would build it, not a new
 plan.
 
 - **Explain State** (Fresh): a command saying why an agent shows as working

@@ -252,8 +252,8 @@ Current 0.1 runtime support is narrower, as the handoff and gap register show.
   upgrades and at the owner's weekly review. Compare actual current releases,
   fixes, API compatibility and license notices; validate before changing pins.
 - [ ] Verify third-party notices and target-specific dependency licensing before
-  release. Keep app crates compatible with MIT distribution; do not copy Zed
-  application code. Dependency warnings are not new runtime acceptance evidence.
+  release. Keep app crates compatible with GPL-3.0-or-later; adapted code keeps
+  its notice and names its source commit. Dependency warnings are not new runtime acceptance evidence.
 
 ## Validation and documentation still open
 

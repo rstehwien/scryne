@@ -39,7 +39,7 @@ jobs:
       - run: cargo build -p scryne-client --target wasm32-unknown-unknown
 
       # Linux also checks the Windows build the way a developer does, and
-      # audits the lock file, which is the same on every OS.
+      # audits the lock file and its licenses, which are the same on every OS.
       - name: Windows cross-compile check
         if: runner.os == 'Linux'
         run: |
@@ -53,6 +53,11 @@ jobs:
         run: |
           cargo install cargo-audit --locked
           cargo audit
+      - name: cargo deny licenses
+        if: runner.os == 'Linux'
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny check licenses
 
       - run: cargo build --release --workspace --bins
       - uses: actions/upload-artifact@v7

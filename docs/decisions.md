@@ -7,7 +7,7 @@ define the headless ADE contract.
 
 ## Product and platforms
 
-Scryne is MIT licensed. The daemon, the shared client core and `scry` are Rust;
+Scryne is licensed GPL-3.0-or-later. The daemon, the shared client core and `scry` are Rust;
 the desktop client's UI framework is not yet selected. Existing agent
 harnesses retain their login, subscriptions, models and tools. No Scryne model
 service or replacement harness is required. Markdown, Git, attention and
@@ -107,9 +107,14 @@ Launch profiles are user data. Failed sandbox launch never retries on the host.
 Container paths belong to the container; equal host/container mount spelling is
 a deployment convenience, not a protocol assumption.
 
-Dependencies must fit the MIT distribution, include required notices and be
-validated against the pinned integration. Zed application crates are not selected
-dependencies; do not paste or adapt their code. Git and terminal integrations remain behind replaceable boundaries.
+Dependencies must be compatible with GPL-3.0-or-later, include required notices
+and be validated against the pinned integration; `cargo deny check licenses`
+enforces the allowed licenses in `app/deny.toml`. Fresh and Zed are references
+for Scryne's own crates, not dependencies: Zed's crates are built for Zed on
+GPUI and Fresh's for Fresh, and adopting them would mean working around their
+architecture. Their code may be adapted: keep its copyright notice and name the
+source repository and commit in a comment where it lands. Git and terminal
+integrations remain behind replaceable boundaries.
 
 ## Embedded browser
 
