@@ -263,6 +263,9 @@ implementation must remain distinguishable in documentation.
   to Trash; `scry mkdir`, `mv`, `cp` and `rm`; the same commands in `scry tui`;
   copy and move between workspaces driven by `scry`; and local draft recovery
   (Editing draft checkpoints restored after a crash or quit) in `scry tui`.
+- [ ] Later spec: a Merge choice in Review that combines base, draft and server
+  text like a standard three-way merge, as [client editing](docs/client-editing.md)
+  designs it.
 - [ ] Later spec: scratch documents (New scratch, kept with no path, Save as,
   scratch Trash) on 015's recovery store, as [docs/tui-design.md](docs/tui-design.md)
   and [client editing](docs/client-editing.md) describe.

@@ -45,7 +45,7 @@ behave as before.
 | Method | Parameters | Effect |
 | --- | --- | --- |
 | `file.mkdir` | `location` | Creates the folder and any missing parent folders. An existing folder succeeds with effect `unchanged`; an existing file conflicts |
-| `file.rename` | `location`, `to`, `expectedRevision` for a file, `replace?` | Renames or moves a file or folder anywhere in the workspace. Within one filesystem it is atomic. Across filesystems it copies, then removes the source only after the copy completes; a failed copy removes its partial destination and leaves the source |
+| `file.rename` | `location`, `to`, `expectedRevision` for a file, `replace?` | Renames or moves a file or folder anywhere in the workspace. Within one filesystem it is atomic. Across filesystems it copies, then deletes the source permanently only after the copy completes; a failed copy removes its partial destination and leaves the source |
 | `file.copy` | `location`, `to`, `expectedRevision` for a file, `replace?` | Copies a file, or a folder and its contents, as a cancellable job with progress. Cancellation or failure removes the partial destination |
 | `file.delete` | `location`, `expectedRevision` for a file, `permanent?` | Moves a file or folder to Trash, or deletes it permanently with `permanent: true` |
 
@@ -55,10 +55,13 @@ behave as before.
    contact each other. `scry` reads each file from the source, creates its
    folders with `file.mkdir` and its files with create-if-absent saves in the
    destination, and checks each file's SHA-256.
-2. A move removes the source only after every file arrived and was checked.
-3. Entries that are neither files nor folders are skipped and listed; a move
+2. A move deletes the source permanently, with `file.delete` and
+   `permanent: true`, only after every file arrived and was checked.
+3. An existing destination follows the same conflict and replace rules as
+   within a workspace; replace sends it to Trash with `file.delete` first.
+4. Entries that are neither files nor folders are skipped and listed; a move
    that skipped any keeps its source.
-4. Transfers pass through the client's temporary storage, never the recovery
+5. Transfers pass through the client's temporary storage, never the recovery
    store. An interrupted transfer leaves the source untouched and reports what
    arrived.
 
@@ -69,10 +72,19 @@ behave as before.
    `search` and `edit`.
 2. `--to-connection PROFILE` on `mv` and `cp` names a destination in another
    workspace.
-3. `scry rm --permanent` deletes permanently.
-4. A source file's revision is observed by the command itself unless `--rev`
+3. When TO is an existing folder, `mv` and `cp` move or copy into it, keeping
+   the source's name. A TO ending in `/` that does not exist is refused. `cp`
+   copies folders with or without `-r`.
+4. An existing destination fails with exit 1 and names it, unless `--replace`
+   is given; then it goes to Trash first.
+5. `scry rm --permanent` deletes permanently.
+6. `scry edit` keeps each edited copy with its workspace, path and downloaded
+   revision until it is saved. `scry edit` with no path lists the kept copies
+   with their file and age; `scry edit --resume ID` saves one at its recorded
+   revision. Kept copies are not part of the TUI's recovery store.
+7. A source file's revision is observed by the command itself unless `--rev`
    names it.
-5. Output and exit status follow the existing subcommands: 0 success, 1 failure
+8. Output and exit status follow the existing subcommands: 0 success, 1 failure
    with no effect, 2 usage, 3 unknown outcome with the operation ID on standard
    output.
 
@@ -101,7 +113,8 @@ behave as before.
    continue, at every state transition, and on orderly shutdown.
 3. On launch, every record is restored as an open document in Editing draft,
    whether or not its workspace is connected. Restored drafts reconcile with the
-   server file through the existing Review flow.
+   server file through Review, which offers Keep my draft, Take server text and
+   Copy draft; Review has no merge.
 4. A confirmed save of the current generation, or an explicit Discard, releases
    the record. Nothing else deletes one.
 5. Records live in the client state directory within a 1 GiB budget. A write
@@ -116,8 +129,10 @@ behave as before.
 1. Daemon tests cover each method's success, conflict, replace, case-only
    rename, changed-revision, outside-root, unavailable-Trash and unknown-outcome
    cases, and the watch events each produces.
-2. CLI tests run each new subcommand against a temporary daemon, and copy and
-   move a folder between two temporary daemons.
+2. CLI tests run each new subcommand against a temporary daemon, including
+   an existing folder as TO, refusal and `--replace`, and listing and resuming
+   a kept `scry edit` copy; and copy and move a folder between two temporary
+   daemons.
 3. TUI tests cover each command's dialog, conflicts and Replace, document
    following on rename, Deleted on host, and the recovery store's checkpoint,
    restore, release and lock with a controllable clock.

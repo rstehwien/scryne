@@ -36,7 +36,7 @@ Checked: `docs/client-editing.md` (merge preview), `docs/tui-design.md`, the
    wrong: in your draft-then-agent workflow, any edit you make while the agent
    works means copying your part across by hand.
 
-   > Decision:
+   > Decision: accept recommendation.  we can add merge later acting like a standard merge
 
 2. `scry edit notes.md` downloads the file to a copy in the client state
    directory (`edits/<id>/notes.md`), runs `$EDITOR` on the copy, and saves
@@ -52,7 +52,7 @@ Checked: `docs/client-editing.md` (merge preview), `docs/tui-design.md`, the
    stay invisible after a crash, which is how it works today, or the TUI also
    has to read and adopt CLI copies.
 
-   > Decision:
+   > Decision: accept recommendation
 
 ## Move, copy and replace
 
@@ -69,7 +69,7 @@ Checked: 01's answers to questions 3 to 5; `scry put` (exit 1 on conflict,
    can always be recovered. If wrong: scripts written for `mv` and `cp` habits
    need `--replace` added.
 
-   > Decision:
+   > Decision: accept recommendation
 
 4. In a terminal, `mv a.md docs/` moves `a.md` into an existing `docs` folder,
    and `cp -r src/ dest/` copies into an existing `dest`. Do `scry mv` and
@@ -81,7 +81,7 @@ Checked: 01's answers to questions 3 to 5; `scry put` (exit 1 on conflict,
    without `-r`. If wrong: users must always spell out the full destination
    path.
 
-   > Decision:
+   > Decision: accept recommendation
 
 5. A move across filesystems in one workspace, and any move between
    workspaces, removes the source only after the copy completes and is checked.
@@ -92,4 +92,4 @@ Checked: 01's answers to questions 3 to 5; `scry put` (exit 1 on conflict,
    copy on the source host. If wrong: a move between disks or machines leaves
    the original in Trash, using space until emptied.
 
-   > Decision:
+   > Decision: accept recommendation
