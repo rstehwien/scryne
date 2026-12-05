@@ -7,14 +7,23 @@
 //!
 //! [glyph-overrides]
 //! changed = "Δ"
+//!
+//! [documents]
+//! temporary-tabs = true
+//! inline-graphics = true
+//! refresh-quiet-ms = 2000
+//! refresh-min-interval-ms = 15000
+//! refresh-max-wait-ms = 30000
 //! ```
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::document::Timings;
 use super::glyphs::GlyphSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -24,6 +33,46 @@ pub struct Settings {
     pub glyphs: Option<String>,
     #[serde(default)]
     pub glyph_overrides: BTreeMap<String, String>,
+    #[serde(default)]
+    pub documents: Documents,
+}
+
+/// How documents open, render and refresh.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields, default)]
+pub struct Documents {
+    /// Browsing opens a Temporary tab that the next file replaces.
+    pub temporary_tabs: bool,
+    /// Images and diagrams drawn in Preview; off shows their text.
+    pub inline_graphics: bool,
+    pub refresh_quiet_ms: u64,
+    pub refresh_min_interval_ms: u64,
+    pub refresh_max_wait_ms: u64,
+}
+
+impl Default for Documents {
+    fn default() -> Self {
+        let timings = Timings::default();
+        let ms = |duration: Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        Self {
+            temporary_tabs: true,
+            inline_graphics: true,
+            refresh_quiet_ms: ms(timings.quiet),
+            refresh_min_interval_ms: ms(timings.min_interval),
+            refresh_max_wait_ms: ms(timings.max_wait),
+        }
+    }
+}
+
+impl Documents {
+    /// The Following file refresh timings.
+    pub fn timings(&self) -> Timings {
+        Timings {
+            quiet: Duration::from_millis(self.refresh_quiet_ms),
+            min_interval: Duration::from_millis(self.refresh_min_interval_ms),
+            max_wait: Duration::from_millis(self.refresh_max_wait_ms),
+        }
+    }
 }
 
 impl Settings {
@@ -47,6 +96,7 @@ impl Settings {
         {
             return Err(format!("glyphs = {glyphs:?} is not \"nerd\", \"unicode\" or \"ascii\""));
         }
+        settings.documents.timings().validate().map_err(|error| format!("[documents]: {error}"))?;
         Ok(settings)
     }
 
@@ -93,6 +143,12 @@ mod tests {
         assert_eq!(settings.glyph_overrides["input"], "ask");
         assert!(Settings::parse("glyphs = \"emoji\"").is_err());
         assert!(Settings::parse("colour = 1").is_err());
+        let settings = Settings::parse("[documents]\ntemporary-tabs = false\nrefresh-quiet-ms = 500\n").unwrap();
+        assert!(!settings.documents.temporary_tabs && settings.documents.inline_graphics);
+        assert_eq!(settings.documents.timings().quiet, Duration::from_millis(500));
+        let backwards = Settings::parse("[documents]\nrefresh-quiet-ms = 60000\n").unwrap_err();
+        assert!(backwards.contains("must not exceed"), "{backwards}");
+        assert!(Settings::parse("[documents]\nrefresh-max-wait-ms = 0\n").is_err());
     }
 
     #[test]

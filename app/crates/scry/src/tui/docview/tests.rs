@@ -1,0 +1,363 @@
+//! Documents in the App on Ratatui's `TestBackend` with the halfblock
+//! path: Temporary and Kept tabs, reads and watches, Following file on a
+//! controllable clock, Source, Preview and Diff, pictures and fallbacks
+//! with reasons. Render jobs run inline here, as the runner would run them.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use scryne_protocol::types::{FileVersion, Location};
+
+use super::*;
+use crate::tui::app::text;
+use crate::tui::commands::{Cmd, Item, Target};
+use crate::tui::document::DiffTarget;
+use crate::tui::glyphs::GlyphSet;
+use crate::tui::model::fixtures::*;
+use crate::tui::model::{Link, Message, Update, Workspace};
+use crate::tui::render::{self, Done, Limits};
+
+const CHECKER: &[u8] = include_bytes!("../../../../../../scripts/tui-fixtures/repo/images/checker.png");
+
+fn rows() -> Vec<scryne_protocol::types::Row> {
+    vec![
+        project("p1", "atlas", &["r1"]),
+        project("p2", "notes", &["r2"]),
+        root("r1", "/s/atlas", Some("g1")),
+        root("r2", "/s/notes", None),
+        repository("g1", "r1", [1, 0, 0, 0], 0),
+    ]
+}
+
+fn app() -> App {
+    let now = Instant::now();
+    let mut alpha = Workspace::new("alpha", id("w1"), true);
+    alpha.apply(Update::Snapshot(rows()), now);
+    alpha.apply(Update::Link(Link::Connected), now);
+    let mut app = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false);
+    app.color = false;
+    app.now = now;
+    draw(&mut app);
+    app
+}
+
+fn draw(app: &mut App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    text(terminal.backend().buffer()).join("\n")
+}
+
+fn file(path: &str) -> Resource {
+    Resource::File { workspace: "alpha".into(), path: path.into() }
+}
+
+fn open(app: &mut App, path: &str, project: &str) {
+    app.open_document(file(path), Some(ProjectRef { workspace: "alpha".into(), project: project.into() }));
+}
+
+fn tab_of(app: &App, path: &str) -> Option<u64> {
+    app.panels.find(&file(path)).map(|(tab, _)| tab)
+}
+
+fn temporary(app: &App, path: &str) -> bool {
+    tab_of(app, path).and_then(|tab| app.panels.tab(tab)).is_some_and(|tab| tab.temporary)
+}
+
+fn target(app: &App, path: &str) -> Target {
+    Target { item: Item::File { workspace: "alpha".into(), path: path.into() }, tab: tab_of(app, path), group: None }
+}
+
+fn version(text: &str, revision: &str) -> FileVersion {
+    serde_json::from_value(serde_json::json!({
+        "file": {"workspaceId": "w1", "rootId": "r1", "segments": [{"encoding": "utf8", "value": "x"}]},
+        "revision": revision, "length": text.len().to_string(),
+        "sha256": scryne_protocol::types::Digest::of(text.as_bytes()).hex(),
+        "modifiedAt": null, "mediaType": "text/plain", "kind": "text", "encodingHint": "utf8",
+        "lineEndings": "lf", "nativeId": null, "consistency": "checked"
+    }))
+    .unwrap()
+}
+
+/// Draws and reconciles, then runs every render job inline until none is
+/// asked for; returns the other effects.
+fn settle(app: &mut App) -> Vec<Effect> {
+    let mut others = Vec::new();
+    for _ in 0..10 {
+        draw(app);
+        let mut ran = false;
+        for effect in app.reconcile() {
+            match effect {
+                Effect::Render(job) => {
+                    ran = true;
+                    let job = *job;
+                    let outcome = render::run(job.work, &job.cancel, &Limits::default());
+                    app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
+                }
+                Effect::Host(action) => panic!("a test never performs {action:?}"),
+                Effect::Persist => {}
+                other => others.push(other),
+            }
+        }
+        if !ran {
+            return others;
+        }
+    }
+    panic!("render jobs never settled")
+}
+
+fn reads(effects: &[Effect]) -> Vec<(u64, Location, Option<scryne_protocol::types::Digest>)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Read { request, file, known, .. })) => {
+                Some((*request, file.clone(), *known))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn segments(location: &Location) -> Vec<String> {
+    location.segments.iter().map(|segment| segment.value.clone()).collect()
+}
+
+fn answer(app: &mut App, request: u64, outcome: Result<Fetched, String>) {
+    app.apply(Message { workspace: 0, update: Update::Read { request, outcome } });
+}
+
+fn bytes(app: &mut App, request: u64, text: &str, revision: &str) {
+    answer(app, request, Ok(Fetched::Bytes(version(text, revision), text.as_bytes().to_vec())));
+}
+
+/// Opens `path` and answers its first read with `text`.
+fn opened(app: &mut App, path: &str, text: &str) -> Location {
+    open(app, path, "p1");
+    let effects = settle(app);
+    let [(request, location, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    assert!(effects.contains(&Effect::Link(0, Command::Files(FileCommand::Watch(location.clone())))), "{effects:?}");
+    bytes(app, *request, text, "rev1");
+    settle(app);
+    location.clone()
+}
+
+#[test]
+fn browsing_replaces_a_projects_temporary_tab_and_keeping_or_moving_stops_that() {
+    let mut app = app();
+    open(&mut app, "/s/atlas/README.md", "p1");
+    let tab = tab_of(&app, "/s/atlas/README.md").unwrap();
+    assert!(temporary(&app, "/s/atlas/README.md"));
+    assert!(draw(&mut app).contains("~README.md"), "a Temporary tab is marked");
+    // The next file replaces it, in the same tab.
+    open(&mut app, "/s/atlas/docs/guide.md", "p1");
+    assert_eq!(tab_of(&app, "/s/atlas/README.md"), None);
+    assert_eq!(tab_of(&app, "/s/atlas/docs/guide.md"), Some(tab));
+    // Another project's file never replaces it.
+    open(&mut app, "/s/notes/todo.md", "p2");
+    assert_ne!(tab_of(&app, "/s/notes/todo.md"), Some(tab));
+    assert_eq!(tab_of(&app, "/s/atlas/docs/guide.md"), Some(tab));
+    // Keep open: the next file gets a tab of its own.
+    let effects = app.invoke(Cmd::KeepOpen, target(&app, "/s/atlas/docs/guide.md"));
+    assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
+    assert!(!temporary(&app, "/s/atlas/docs/guide.md"));
+    assert!(app.invoke(Cmd::KeepOpen, target(&app, "/s/atlas/docs/guide.md")).is_empty() || app.notice.is_some());
+    open(&mut app, "/s/atlas/README.md", "p1");
+    assert_ne!(tab_of(&app, "/s/atlas/README.md"), Some(tab));
+    assert!(temporary(&app, "/s/atlas/README.md"));
+    // Moving a Temporary tab keeps it.
+    app.move_tab(tab_of(&app, "/s/atlas/README.md").unwrap(), "terminals");
+    assert!(!temporary(&app, "/s/atlas/README.md"));
+    // Opening a Temporary tab's file from a second project keeps it.
+    open(&mut app, "/s/atlas/a.md", "p1");
+    assert!(temporary(&app, "/s/atlas/a.md"));
+    open(&mut app, "/s/atlas/a.md", "p2");
+    assert!(!temporary(&app, "/s/atlas/a.md"));
+    // With Temporary tabs off, files open Kept.
+    app.documents.temporary_tabs = false;
+    open(&mut app, "/s/atlas/b.md", "p1");
+    assert!(!temporary(&app, "/s/atlas/b.md"));
+}
+
+#[test]
+fn following_file_refreshes_by_the_timings_without_taking_focus() {
+    let mut app = app();
+    let location = opened(&mut app, "/s/atlas/README.md", "# Title\n\nFirst version.\n");
+    assert_eq!(segments(&location), ["README.md"]);
+    let shown = draw(&mut app);
+    assert!(shown.contains("Title") && shown.contains("First version."), "{shown}");
+    assert!(shown.contains("Following file") && shown.contains(" Preview "), "{shown}");
+
+    app.focus_group("projects");
+    let start = app.now;
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let changed = |app: &mut App| {
+        let update = Update::File { file: location.clone(), news: FileNews::Changed };
+        app.apply(Message { workspace: 0, update });
+    };
+    changed(&mut app);
+    assert_eq!(app.wake_at(), Some(at(2000)), "the 2 s quiet period");
+    app.now = at(1500);
+    assert_eq!(reads(&settle(&mut app)).len(), 0);
+    assert!(draw(&mut app).contains("Newer version available"));
+    // Another change moves the quiet period.
+    changed(&mut app);
+    assert_eq!(app.wake_at(), Some(at(3500)));
+    app.now = at(3500);
+    let [(request, _, Some(_))] = reads(&settle(&mut app))[..] else { panic!("a read with the known digest") };
+    bytes(&mut app, request, "# Title\n\nSecond version.\n", "rev2");
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("Second version.") && !shown.contains("First version."), "{shown}");
+    assert_eq!(app.focus, "projects", "a refresh never takes focus");
+
+    // A change right after a refresh waits out the 15 s minimum interval.
+    app.now = at(4000);
+    changed(&mut app);
+    assert_eq!(app.wake_at(), Some(at(18_500)));
+    app.now = at(18_000);
+    assert_eq!(reads(&settle(&mut app)).len(), 0);
+    app.now = at(18_500);
+    let [(request, _, Some(_))] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    let unchanged = "# Title\n\nSecond version.\n";
+    answer(&mut app, request, Ok(Fetched::Same(version(unchanged, "rev3"))));
+    assert!(!draw(&mut app).contains("Newer version available"));
+
+    // Changes every second never go quiet: 30 s from the first decides.
+    let first = at(40_000);
+    for second in 0..31 {
+        app.now = first + Duration::from_secs(second);
+        changed(&mut app);
+        let due = reads(&settle(&mut app));
+        assert_eq!(due.is_empty(), second < 30, "second {second}");
+        if let [(request, ..)] = due[..] {
+            answer(&mut app, request, Ok(Fetched::Same(version(unchanged, "rev3"))));
+        }
+    }
+    assert_eq!(app.focus, "projects");
+}
+
+#[test]
+fn preview_pictures_images_and_diagrams_and_shows_fallbacks_with_reasons() {
+    let markdown = "# Pictures\n\n![checker](images/checker.png)\n\n![badge](https://example.com/badge.png)\n\n\
+        ![missing](images/missing.png)\n\n![up](../../outside.png)\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nThe end.\n";
+    let mut app = app();
+    open(&mut app, "/s/atlas/README.md", "p1");
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    bytes(&mut app, request, markdown, "rev1");
+    let effects = settle(&mut app);
+    let assets = reads(&effects);
+    let paths: Vec<Vec<String>> = assets.iter().map(|(_, location, _)| segments(location)).collect();
+    assert_eq!(paths, [vec!["images", "checker.png"], vec!["images", "missing.png"]], "nothing external is fetched");
+    answer(&mut app, assets[0].0, Ok(Fetched::Bytes(version("png", "i1"), CHECKER.to_vec())));
+    answer(&mut app, assets[1].0, Err("no such file".into()));
+    assert_eq!(reads(&settle(&mut app)).len(), 0, "each image is read once");
+    let shown = draw(&mut app);
+    assert!(shown.contains('▀') || shown.contains('▄'), "the checker and the diagram as half blocks:\n{shown}");
+    assert!(shown.contains("external image; Preview never fetches"), "{shown}");
+    assert!(shown.contains("/s/atlas/images/missing.png could not be read: no such file"), "{shown}");
+    assert!(shown.contains("/outside.png is not under a registered root of alpha"), "{shown}");
+    assert!(!shown.contains("A --> B"), "the diagram is a picture:\n{shown}");
+
+    // Graphics off: every visual shows its text, with the reason.
+    app.invoke(Cmd::ToggleGraphics, target(&app, "/s/atlas/README.md"));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("inline graphics are off") && shown.contains("A --> B"), "{shown}");
+    assert!(!shown.contains('▀') && !shown.contains('▄'), "{shown}");
+
+    // A diagram Mermaid cannot draw shows its source and why.
+    app.invoke(Cmd::ToggleGraphics, target(&app, "/s/atlas/README.md"));
+    let broken = "# Broken\n\n```mermaid\nflowchart LR\n  A -->\n```\n";
+    app.docs.get_mut(&("alpha".into(), "/s/atlas/README.md".into())).unwrap().recheck = true;
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("a read") };
+    bytes(&mut app, request, broken, "rev2");
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("A -->") && shown.contains("↳"), "{shown}");
+}
+
+#[test]
+fn an_image_file_previews_as_a_picture_and_source_says_it_is_binary() {
+    let mut app = app();
+    open(&mut app, "/s/atlas/images/checker.png", "p1");
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    answer(&mut app, request, Ok(Fetched::Bytes(version("png", "i1"), CHECKER.to_vec())));
+    settle(&mut app);
+    assert!(draw(&mut app).contains('▀'));
+    app.invoke(Cmd::ShowSource, target(&app, "/s/atlas/images/checker.png"));
+    settle(&mut app);
+    assert!(draw(&mut app).contains("A binary file of"));
+}
+
+#[test]
+fn source_preview_and_diff_present_one_document() {
+    let mut app = app();
+    let text = (1..=60).map(|n| format!("Paragraph {n}.")).collect::<Vec<_>>().join("\n\n");
+    opened(&mut app, "/s/atlas/README.md", &format!("# Notes\n\n{text}"));
+    let key = ("alpha".to_string(), "/s/atlas/README.md".to_string());
+    // Preview scrolled down; Source opens at the same text.
+    app.scroll_document(&key, 20);
+    settle(&mut app);
+    let preview = draw(&mut app);
+    let number = |line: &str| line.split("Paragraph ").nth(1).map(|rest| rest.split('.').next().unwrap().to_string());
+    let top = preview.lines().find_map(number).unwrap();
+    app.invoke(Cmd::ShowSource, target(&app, "/s/atlas/README.md"));
+    let source = draw(&mut app);
+    let first = source.lines().find_map(number).unwrap();
+    assert_eq!(first, top, "{source}");
+    assert!(source.contains(" Source "), "{source}");
+
+    // Diff reads the file's patch against HEAD, then against the index.
+    app.invoke(Cmd::ShowDiff, target(&app, "/s/atlas/README.md"));
+    let effects = settle(&mut app);
+    let diffs: Vec<(u64, &'static str)> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Diff { request, repository, target, .. })) => {
+                assert_eq!(repository.as_str(), "g1");
+                Some((*request, *target))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(request, "head")] = diffs[..] else { panic!("{effects:?}") };
+    let patch = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# Notes\n";
+    let outcome = Ok(DiffText { text: patch.into(), binary: false, untracked: false });
+    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("+# Notes") && shown.contains("-# Old"), "{shown}");
+    assert!(shown.contains("Diff · Saved working tree vs HEAD · read only"), "{shown}");
+    app.docs.get_mut(&key).unwrap().diff_target = DiffTarget::Index;
+    let effects = settle(&mut app);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Link(0, Command::Files(FileCommand::Diff { target: "index", .. })))),
+        "{effects:?}"
+    );
+    // Back in Preview, still at the text it showed.
+    app.invoke(Cmd::ShowPreview, target(&app, "/s/atlas/README.md"));
+    settle(&mut app);
+    assert!(draw(&mut app).contains(&format!("Paragraph {top}.")));
+}
+
+#[test]
+fn a_lost_connection_marks_documents_stale_and_reconnecting_rechecks() {
+    let mut app = app();
+    opened(&mut app, "/s/atlas/README.md", "# Title\n");
+    app.apply(Message {
+        workspace: 0,
+        update: Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }),
+    });
+    let shown = draw(&mut app);
+    assert!(shown.contains("Title") && shown.contains("◌ the workspace is not connected"), "{shown}");
+    assert_eq!(reads(&settle(&mut app)).len(), 0);
+    app.apply(Message { workspace: 0, update: Update::Link(Link::Connected) });
+    assert_eq!(reads(&settle(&mut app)).len(), 0, "not until the rows are synchronized");
+    app.apply(Message { workspace: 0, update: Update::Snapshot(rows()) });
+    let effects = settle(&mut app);
+    assert_eq!(reads(&effects).len(), 1, "{effects:?}");
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(0, Command::Files(FileCommand::Watch(_))))));
+}

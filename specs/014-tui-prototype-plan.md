@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–03 complete; Phase 04 next.
+Status: Phases 01–04 complete; Phase 05 next.
 
 ## Run rules
 
@@ -342,12 +342,12 @@ Goal: agent and shell sessions run in TUI panels, and file actions work.
 Goal: documents render with images and diagrams and follow file changes.
 
 ### Tasks
-- [ ] Source, Preview and Diff over one document identity; Diff from Git reads.
-- [ ] Markdown, image, diagram and highlighting with the spec's libraries; source
+- [x] Source, Preview and Diff over one document identity; Diff from Git reads.
+- [x] Markdown, image, diagram and highlighting with the spec's libraries; source
       ranges carried through rendering.
-- [ ] Bounded, cancellable render jobs; fallbacks with reasons; clipping and scrolling.
-- [ ] Following file refresh from file watch with the design's three timings.
-- [ ] Temporary and Kept tabs.
+- [x] Bounded, cancellable render jobs; fallbacks with reasons; clipping and scrolling.
+- [x] Following file refresh from file watch with the design's three timings.
+- [x] Temporary and Kept tabs.
 
 ### Acceptance criteria
 - Tests render fixture images and diagrams through the halfblock path and show
@@ -363,6 +363,170 @@ Goal: documents render with images and diagrams and follow file changes.
 
 ### Risks / blockers
 - Terminal graphics detection must finish before the event loop starts.
+
+### Evidence
+- Modules added under `app/crates/scry/src/tui/`:
+  - `document`: one document per file per workspace, with:
+    - Source, Preview and Diff (`Presentation`) and the Diff targets: HEAD,
+      index and worktree.
+    - `Refresh`, the timing state machine: due at the latest of quiet after
+      the last change and the minimum interval after the last attempt, but no
+      later than the maximum wait from the first unapplied change.
+    - Content and read state.
+    - Render results, stamped so a stale one is dropped.
+    - Preview rows mapped to source offsets, and `check` refusing a target from
+      an older generation. Phase 05's edits go through `check`.
+  - `markdown`: Scry's renderer over `pulldown-cmark`'s offset iterator.
+    - Every span keeps its source byte range through word wrap.
+    - Blocks keep their source and parent; task markers keep theirs.
+    - Images and Mermaid fences become visuals with text fallbacks.
+    - Preprocessing never rewrites the authoritative text.
+  - `highlight`: `syntect` with `two-face`'s syntaxes and its ANSI theme, through
+    Scry's own span adapter.
+    - Code blocks, Source, and Diff with each side highlighted separately.
+    - Bounded by line and text size; a stop flag ends it early.
+  - `render`: bounded, cancellable jobs on a tokio runner, off the input path.
+    - Markdown layout, highlighting, image decode with `image` limits, SVG
+      through `resvg` with external resources never loaded, and Mermaid through
+      `mermaid-rs-renderer`.
+    - Limits: concurrency, sizes, timeouts.
+    - Pictures through `ratatui-image`'s sliced protocol, so a partly scrolled
+      picture is drawn clipped.
+  - `pixels`: the crate's one float-to-int module, with an `#![expect]` giving
+    the reason.
+  - `fetch`: a connection worker's file reads, watches and Git diffs.
+    - Hash-first: a read with a known digest fetches nothing.
+    - Ranges are bound to one revision and checked whole; other streams' frames
+      are kept in order.
+    - Size limits apply; a resync ends a watch and reports it.
+  - `docview`: the App side.
+    - Temporary and Kept tabs; switching between Source, Preview and Diff,
+      keeping the position by source offset.
+    - `reconcile_documents` after each draw: watch, read when opened, rechecked
+      or due, ask for renders and image reads.
+    - Results applied without moving focus; scrolling, drawing, the header and
+      the fallback notes.
+- Changed:
+  - `config`: a `[documents]` table with `temporary-tabs`, `inline-graphics`
+    and `refresh-quiet-ms`, `refresh-min-interval-ms` and
+    `refresh-max-wait-ms` (2000, 15000, 30000), validated.
+  - `panels`: `Tab.temporary` and the presentation chosen per resource,
+    persisted.
+  - `link` and `attachments` route file commands and events.
+  - `mod`:
+    - Interactive runs detect graphics with `Picker::from_query_stdio` after
+      the terminal enters raw mode and before the input thread starts.
+    - Snapshots use half blocks and wait for reads and renders.
+    - The event loop takes render results.
+  - `screen`:
+    - Document views, an italic `~` marking Temporary tabs, and the status
+      line.
+    - About shows the graphics protocol.
+  - Commands: Source (Ctrl+K e s), Preview (e p), Diff (g d), Diff against…
+    (g t), Keep open (f k), Refresh now (f f), Toggle inline graphics (w i).
+    59 commands.
+- Run: `scripts/tui-sandbox.sh`, then in atlas › Changes select README.md and
+  press Enter.
+  - The Preview shows the checker PNG, the SVG and the Mermaid flowchart. An
+    external image shows its reason.
+  - Ctrl+K g d shows the diff and Ctrl+K e s the Source.
+  - Rewriting the file in another terminal refreshes it after the quiet period.
+  - The same through a snapshot:
+    `scry tui --snapshot 150x48 --keys down,right,down,down,down,right,down,down,enter`.
+- Tests added (26):
+  - markdown 4:
+    - The fixture README's layout.
+    - Every span maps to the bytes it shows, wrapped lines included, and a
+      word made of several spans breaks only at spaces.
+    - Tasks and blocks carry their source and parent.
+    - Fences are found by the parser.
+  - highlight 3.
+  - render 5:
+    - The fixture PNG, SVG and a Mermaid flowchart drawn through the halfblock
+      path, scrolled and clipped.
+    - Failures as reasons: undecodable bytes, a broken or unknown diagram, and
+      input, node and edge limits.
+    - Fit.
+    - The runner's timeout, cancel and skipped cancelled jobs.
+  - pixels 1.
+  - document 6, on a controllable clock:
+    - An isolated change, bursts and the maximum wait, and validation of the
+      timings.
+    - Destination resolution.
+    - Preview rows to source, with a stale target refused.
+    - Job stamps.
+  - docview 6, on `TestBackend` with the halfblock path and the App's clock:
+    - Temporary replacement per project, Keep open, keeping on move and from a
+      second project, and with the setting off.
+    - Following file refresh at 2 s quiet, a moved quiet period, the 15 s
+      minimum interval and the 30 s maximum wait, never taking focus.
+    - Pictures and fallbacks with reasons:
+      - an external image never fetched;
+      - a missing file;
+      - a path outside a registered root;
+      - graphics off;
+      - a broken diagram.
+    - An image file in Preview, and Source calling it binary.
+    - Switching between Source, Preview and Diff keeps the position; Diff
+      requests change with the target.
+    - A lost connection marks the document stale; reconnecting rechecks after
+      the resync.
+  - config: the `[documents]` settings parse and are validated.
+  - `tests/tui.rs` 1, daemon-backed, against a real repository:
+    - A file opens as a Temporary tab, is read with its embedded image and
+      watched.
+    - Rewriting it on disk while the navigator has focus refreshes it by the
+      timings, and focus stays.
+    - Diff reads its patch against HEAD from Git.
+- Sandbox: through the real daemons:
+  - The README's PNG, SVG and Mermaid diagram are drawn as half blocks.
+  - The external image shows its reason.
+  - Diff shows the patch against HEAD.
+  - Paging down reaches the diagram.
+  - Daemons stopped, `app/target/tui-sandbox` removed, no processes left.
+- Checks: fmt, pedantic clippy, both wasm builds, Windows clippy and build, and
+  `cargo audit` pass.
+  - `cargo audit`: 8 allowed warnings. Three are new unmaintained warnings,
+    all from the libraries the spec names:
+    - `bincode` 1 (RUSTSEC-2025-0141) and `yaml-rust` (RUSTSEC-2024-0320)
+      through `syntect`;
+    - `ttf-parser` (RUSTSEC-2026-0192) through `resvg`'s text.
+  - `cargo test --workspace`: pass, after the route tests' default image moved
+    from `debian:stable-slim` to `ubuntu:26.04` (developer's decision). The
+    SVG stack (`tiny-skia`, `usvg`, `kurbo`) links glibc 2.43's `atan2f` and
+    `acosf` into a `scry` built on a 2.43 host, which Debian's older glibc
+    cannot load. CI builds on an older glibc and is unaffected.
+- Dependencies, each at the spec's version and features:
+  - `pulldown-cmark` 0.13.6 without defaults (MIT).
+  - `ratatui-image` 12.0.0 with `crossterm` only (MIT).
+  - `image` 0.25.10 with png, jpeg, gif and webp (MIT OR Apache-2.0).
+  - `resvg` 0.50.0 with text and system fonts (Apache-2.0 OR MIT).
+  - `mermaid-rs-renderer` 0.3.1 without defaults (MIT).
+  - `syntect` 5.3.0 with `default-fancy` only (MIT); no Oniguruma.
+  - `two-face` 0.5.3 (MIT OR Apache-2.0).
+  - 112 new transitive crates. Each license has an allowed option, for example
+    `tiny-skia` BSD-3-Clause, `arrayref` BSD-2-Clause, `self_cell` Apache-2.0
+    OR GPL-2.0-only, and `moxcms` and `pxfm` BSD-3-Clause OR Apache-2.0.
+  - `insta` was not needed: tests check `TestBackend` text directly.
+- Deviations:
+  - Document glue lives in `docview.rs` as `impl App`, beside `app.rs`, to keep
+    that file in bounds.
+  - Beyond `mod` and `link`, I/O now also happens in `fetch` (inside the link
+    worker) and `render`'s runner.
+  - The read that opens or rechecks a document does not start the 15 s
+    minimum interval. Only a refresh, or a read that takes in waiting changes,
+    does.
+  - Hidden documents wait to refresh until shown.
+  - Fallback notes take one row and are cut at the view's width rather than
+    wrapped.
+  - Image reads are capped at 16 MiB, decoded images at 64 MiB, and documents
+    at 16 MiB. Past the document cap, the view says to Open in default app.
+  - Mermaid: 64 KiB of input, 500 nodes, 1000 edges, 2 s and 2 at a time;
+    other jobs: 5 s and 4 at a time.
+  - Diffs are capped at 16 MiB and cancelled past it.
+  - Graphics detection waits up to 1 s for the terminal's answer, then uses
+    half blocks. Turning inline graphics off in settings skips detection.
+- Developer observations added to Phase 07: below.
 
 ## Phase 05 - Editing and saving
 
@@ -420,6 +584,14 @@ Goal: the developer runs the walkthrough on real terminals and platforms.
       `--no-tui` from another terminal restarts it.
 - [ ] Phase 02: key and mouse delivery, including Ctrl+K and right-click, in
       each terminal used.
+- [ ] Phase 04: images and diagrams are readable in a Kitty-protocol, a Sixel
+      and a plain terminal; About names the protocol detected.
+- [ ] Phase 04: startup graphics detection neither delays the first screen
+      noticeably nor leaks its replies as typed input, including under tmux.
+- [ ] Phase 04: an agent rewriting an open file refreshes it without moving
+      focus, "Newer version available" showing while it waits.
+- [ ] Phase 04: fallback reasons are readable in a narrow Documents column
+      (they are cut at its width, not wrapped).
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::document::Presentation;
 use super::layout::Role;
 
 /// What a view shows, by stable identity: workspace connection name and the
@@ -77,6 +78,9 @@ pub struct Tab {
     /// The view focus returns to.
     #[serde(default)]
     pub focused: usize,
+    /// A Temporary document tab, which the next file browsed replaces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temporary: bool,
 }
 
 impl Tab {
@@ -122,6 +126,9 @@ pub struct Panels {
     pub selected: BTreeMap<String, u64>,
     /// Resource key to group: where the user last put it, kept after closing.
     pub placement: BTreeMap<String, String>,
+    /// Resource key to how its document is presented, when chosen.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub presentation: BTreeMap<String, Presentation>,
 }
 
 impl Panels {
@@ -174,6 +181,7 @@ impl Panels {
             views: vec![view],
             stacked: false,
             focused: 0,
+            temporary: false,
         });
         id
     }

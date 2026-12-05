@@ -636,3 +636,130 @@ mod terminals {
         });
     }
 }
+
+/// Documents against a real daemon: a file opens as a Temporary tab, reads
+/// with the image it embeds, and is watched; an agent rewriting it
+/// refreshes the Following file document by the timings without taking
+/// focus; Diff reads the file's patch from Git.
+#[test]
+fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
+    use scry::tui::app::Effect;
+    use scry::tui::commands::{Cmd, Item, Target};
+    use scry::tui::document::Timings;
+    use scry::tui::docview::DocSettings;
+    use scry::tui::panels::{ProjectRef, Resource};
+    use scry::tui::render::{Done, Limits, run};
+
+    /// Draws, sends what the TUI asks, runs render jobs inline as the
+    /// runner would, and applies updates until `done` holds; the clock is
+    /// real, so refresh timings come due as they would.
+    async fn drive(
+        app: &mut App,
+        updates: &mut UnboundedReceiver<Message>,
+        commands: &[tokio::sync::mpsc::UnboundedSender<LinkCommand>],
+        what: &str,
+        done: impl Fn(&mut App) -> bool,
+    ) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let shown = screen(app);
+            for effect in app.reconcile() {
+                match effect {
+                    Effect::Link(index, command) => commands[index].send(command).unwrap(),
+                    Effect::Render(job) => {
+                        let job = *job;
+                        let outcome = run(job.work, &job.cancel, &Limits::default());
+                        app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
+                    }
+                    Effect::Host(action) => panic!("a test never performs {action:?}"),
+                    _ => {}
+                }
+            }
+            if done(app) {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no {what} within 30 s:\n{shown}");
+            if let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(100), updates.recv()).await {
+                app.apply(message);
+            }
+        }
+    }
+
+    let alpha = World::new();
+    let _daemon = serve(&alpha, Settings::default());
+    let secret = alpha.mint();
+    let repo = alpha.root.join("atlas");
+    std::fs::create_dir_all(repo.join("images")).unwrap();
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    std::fs::write(
+        repo.join("images/checker.png"),
+        include_bytes!("../../../../scripts/tui-fixtures/repo/images/checker.png"),
+    )
+    .unwrap();
+    let readme = repo.join("README.md");
+    std::fs::write(&readme, "# Atlas\n\nFirst version.\n\n![checker](images/checker.png)\n").unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    project(&alpha, &secret, "atlas", &repo);
+
+    let workspace_id = alpha.descriptor().workspace_id;
+    let dialers = vec![Dialer {
+        name: "alpha".into(),
+        profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
+        config: Ok(config(workspace_id.clone(), secret)),
+        daemon: alpha.paths.clone(),
+    }];
+    let mut app =
+        App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
+    app.color = false;
+    let timings = Timings {
+        quiet: Duration::from_millis(200),
+        min_interval: Duration::from_millis(500),
+        max_wait: Duration::from_secs(2),
+    };
+    app.documents = DocSettings { temporary_tabs: true, graphics: true, timings };
+    let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let key = ("alpha".to_string(), path.clone());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "the project", |app| {
+            app.workspaces[0].live() && !app.workspaces[0].projects().is_empty()
+        })
+        .await;
+        let project = app.workspaces[0].projects()[0].id.as_str().to_string();
+        let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
+        app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
+        let tab = app.panels.find(&file).map(|(tab, _)| tab).unwrap();
+        assert!(app.panels.tab(tab).unwrap().temporary);
+        drive(&mut app, &mut updates, &commands, "the first version and its image", |app| {
+            let shown = screen(app);
+            shown.contains("First version.") && shown.contains('▀')
+        })
+        .await;
+
+        // An agent rewrites the file while the navigator has focus.
+        app.focus_group("projects");
+        std::fs::write(&readme, "# Atlas\n\nSecond version.\n\n![checker](images/checker.png)\n").unwrap();
+        drive(&mut app, &mut updates, &commands, "the refreshed text", |app| screen(app).contains("Second version."))
+            .await;
+        assert_eq!(app.focus, "projects", "a refresh never takes focus");
+        assert!(!screen(&mut app).contains("First version."));
+        let doc = &app.docs[&key];
+        assert!(doc.stale.is_none() && doc.problem.is_none(), "{:?} {:?}", doc.stale, doc.problem);
+
+        // Diff: the patch against HEAD, read only.
+        let target =
+            Target { item: Item::File { workspace: "alpha".into(), path: path.clone() }, tab: Some(tab), group: None };
+        app.invoke(Cmd::ShowDiff, target);
+        drive(&mut app, &mut updates, &commands, "the diff", |app| {
+            screen(app).contains("Diff · Saved working tree vs HEAD")
+                && app.docs[&key].patch.as_ref().is_some_and(|made| made.value.is_ok())
+        })
+        .await;
+        let patch = app.docs[&key].patch.as_ref().unwrap().value.as_ref().unwrap().text.clone();
+        assert!(patch.contains("-First version.") && patch.contains("+Second version."), "{patch}");
+        assert_eq!(app.focus, "projects");
+    });
+}

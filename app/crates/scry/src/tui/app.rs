@@ -23,6 +23,8 @@ use scryne_protocol::types::{Location, Size};
 use super::about::Stats;
 use super::attention::{self, Panel};
 use super::commands::{Cmd, Item, Target};
+use super::document::{DocKey, Document, Presentation};
+use super::docview::{DocSettings, Pending};
 use super::glyphs::{GlyphSet, Glyphs};
 use super::host::Action;
 use super::layout::{Arranged, Definition, Divider, Layouts, Live, Request, Role};
@@ -33,6 +35,7 @@ use super::navigator::{Key, Look, Navigator, Section};
 use super::palette::Picker;
 use super::panels::{Filter, Panels, ProjectRef, Resource, Tab};
 use super::persist::{Disclosure, State};
+use super::render::Job;
 use super::summary::Need;
 use super::terminal::{self, Attach, Term};
 
@@ -131,6 +134,12 @@ pub enum Pick {
     },
     /// Start a session with a profile.
     Create(Box<Creation>),
+    /// Compare a document against another Git target.
+    DiffTarget {
+        workspace: String,
+        path: String,
+        target: super::document::DiffTarget,
+    },
 }
 
 /// A session to start: where, with which profile, and how it opens.
@@ -167,6 +176,8 @@ pub enum Effect {
     Link(usize, Command),
     /// Copy, open or reveal on this machine.
     Host(Action),
+    /// Render off the input path.
+    Render(Box<Job>),
 }
 
 /// What a screen cell holds for the mouse, recorded while drawing.
@@ -193,6 +204,12 @@ pub enum Hit {
         index: usize,
     },
     Divider(Divider),
+    /// A document view's Source, Preview or Diff switch.
+    Presentation {
+        tab: u64,
+        view: usize,
+        presentation: Presentation,
+    },
     Menu(Row),
     Picker(usize),
     Context(Cmd),
@@ -260,6 +277,13 @@ pub struct App {
     pub(super) next_request: u64,
     /// Where the focused terminal's cursor is, from the last draw.
     pub(super) cursor: Option<(u16, u16)>,
+    /// Open documents, one per file per workspace.
+    pub docs: BTreeMap<DocKey, Document>,
+    pub documents: DocSettings,
+    /// The terminal's graphics, detected before the event loop starts.
+    pub picker: ratatui_image::picker::Picker,
+    /// File and diff reads asked for and not answered, by request number.
+    pub(super) reads: BTreeMap<u64, Pending>,
 }
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -313,6 +337,10 @@ impl App {
             creating: BTreeMap::new(),
             next_request: 0,
             cursor: None,
+            docs: BTreeMap::new(),
+            documents: DocSettings::default(),
+            picker: ratatui_image::picker::Picker::halfblocks(),
+            reads: BTreeMap::new(),
         };
         app.fresh();
         app
@@ -457,6 +485,9 @@ impl App {
             Update::Terminal { session, event } => self.terminal_event(&name, session.as_str(), event),
             Update::Created { request, outcome } => self.created(request, outcome),
             Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
+            Update::Read { request, outcome } => self.read_done(request, outcome),
+            Update::Diff { request, outcome } => self.diff_done(request, outcome),
+            Update::File { file, news } => self.file_news(&name, &file, &news),
             update => {
                 let link = matches!(update, Update::Link(_));
                 self.workspaces[message.workspace].apply(update, self.now);
@@ -482,6 +513,7 @@ impl App {
         if self.reported_focus.as_ref().is_some_and(|(workspace, _)| workspace == name) {
             self.reported_focus = None;
         }
+        self.documents_lost(name);
         let lost: Vec<u64> = self
             .creating
             .iter()
@@ -819,6 +851,7 @@ impl App {
             views: vec![resource.clone()],
             stacked: false,
             focused: 0,
+            temporary: false,
         };
         let remembered =
             if self.layouts.remember_placement { self.panels.placement.get(&resource.key()).cloned() } else { None };
@@ -893,9 +926,14 @@ impl App {
         }
     }
 
-    /// Opens an item's panel; true when it could.
+    /// Opens an item's panel; true when it could. A file opens as a
+    /// Temporary tab when it has none yet.
     pub fn open_item(&mut self, item: &Item) -> bool {
         match self.openable(item) {
+            Some((resource @ Resource::File { .. }, _, home)) => {
+                self.open_document(resource, home);
+                true
+            }
             Some((resource, role, home)) => {
                 self.open_resource(resource, role, home, None);
                 true
@@ -907,6 +945,7 @@ impl App {
     /// Moves a tab to a group, remembering it there, and focuses it.
     pub fn move_tab(&mut self, tab: u64, group: &str) {
         let Some(from) = self.panels.tab(tab).map(|tab| tab.group.clone()) else { return };
+        self.keep(tab);
         self.panels.move_tab(tab, group, self.layouts.remember_placement);
         let view = self.panels.tab(tab).map_or(0, |tab| tab.focused);
         self.set_focus(Point { group: group.to_string(), tab: Some(tab), view });
@@ -916,6 +955,7 @@ impl App {
     /// Splits a group and moves a tab into the new group.
     pub fn split_into(&mut self, tab: u64, group: &str, right: bool) {
         let Some(from) = self.panels.tab(tab).map(|tab| tab.group.clone()) else { return };
+        self.keep(tab);
         let new = self.live.split(group, right);
         self.panels.move_tab(tab, &new, self.layouts.remember_placement);
         let view = self.panels.tab(tab).map_or(0, |tab| tab.focused);
@@ -1014,9 +1054,12 @@ impl App {
         self.rearrange();
     }
 
-    /// When the progressive menu's hints are due, if not shown yet.
+    /// When the next thing is due: the progressive menu's hints, or a
+    /// Following file refresh.
     pub fn wake_at(&self) -> Option<Instant> {
-        self.menu.as_ref().and_then(Menu::wake_at).filter(|at| *at > self.now)
+        let hints = self.menu.as_ref().and_then(Menu::wake_at);
+        let refresh = self.refresh_due();
+        [hints, refresh].into_iter().flatten().filter(|at| *at > self.now).min()
     }
 
     fn remember_recent(&mut self, cmd: Cmd) {
@@ -1088,6 +1131,7 @@ impl App {
         match self.focused_resource().cloned() {
             Some(Resource::Projects) => self.navigator_key(key.code),
             Some(Resource::Attention) => self.attention_key(key.code),
+            Some(Resource::File { workspace, path }) => self.document_key(&(workspace, path), key.code),
             Some(Resource::Session { workspace, session })
                 if !self.scroll_key(&workspace, &session, &key)
                     && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
@@ -1585,7 +1629,18 @@ impl App {
                 self.nav.select(key);
                 if double {
                     self.navigator_enter();
+                    // A double-click opens a file to keep.
+                    if let Some(tab) =
+                        self.point().tab.filter(|_| matches!(self.focused_resource(), Some(Resource::File { .. })))
+                    {
+                        self.keep(tab);
+                    }
                 }
+            }
+            Some(Hit::Presentation { tab, view, presentation }) => {
+                let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+                self.set_focus(Point { group, tab: Some(tab), view });
+                self.present(tab, view, presentation);
             }
             Some(Hit::AttentionRow { group, index }) => {
                 self.focus_group(&group);
@@ -1667,7 +1722,9 @@ impl App {
                 self.panel.step(&items, delta.signum());
             }
             (None, hit @ Some(Hit::View { .. } | Hit::Content { .. })) => {
-                if let Some((key, rect)) = self.terminal_at(hit)
+                if let Some(key) = self.document_at(hit.clone()) {
+                    self.scroll_document(&key, delta);
+                } else if let Some((key, rect)) = self.terminal_at(hit)
                     && let Some(term) = self.terms.get_mut(&key)
                 {
                     term.scroll(i64::try_from(delta).unwrap_or_default(), rect.height);
@@ -1838,6 +1895,7 @@ impl App {
                 effects.push(Effect::Link(index, Command::Scrollback { session: id, from, limit }));
             }
         }
+        self.reconcile_documents(&mut effects);
         effects
     }
 

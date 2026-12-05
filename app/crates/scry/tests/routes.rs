@@ -691,7 +691,11 @@ impl Drop for Container {
     }
 }
 
-const IMAGE: &str = "docker.io/library/debian:stable-slim";
+/// The container runs this build's `scry`, linked against the host's glibc.
+/// `scry`'s SVG rendering uses glibc 2.43's `atan2f` and `acosf` when built
+/// on a 2.43 host, so the image's glibc must be at least that new; an older
+/// host's build runs on it too.
+const IMAGE: &str = "docker.io/library/ubuntu:26.04";
 
 /// The script's container for `engine`, or why this host cannot run one.
 fn container(engine: &str, publish: u16) -> Result<Container, String> {

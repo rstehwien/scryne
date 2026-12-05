@@ -109,6 +109,21 @@ pub enum Update {
     },
     /// Something the user should read, such as a failed mutation.
     Notice(String),
+    /// A file read the TUI asked for by number.
+    Read {
+        request: u64,
+        outcome: Result<super::fetch::Fetched, String>,
+    },
+    /// News of a watched file.
+    File {
+        file: Location,
+        news: super::fetch::FileNews,
+    },
+    /// A Git diff the TUI asked for by number.
+    Diff {
+        request: u64,
+        outcome: Result<super::fetch::DiffText, String>,
+    },
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -201,8 +216,13 @@ impl Workspace {
             Update::Repository { id, changes } => {
                 self.changes.insert(id, changes);
             }
-            // The app keeps terminals, creations and notices.
-            Update::Terminal { .. } | Update::Created { .. } | Update::Notice(_) => {}
+            // The app keeps terminals, creations, notices and documents.
+            Update::Terminal { .. }
+            | Update::Created { .. }
+            | Update::Notice(_)
+            | Update::Read { .. }
+            | Update::File { .. }
+            | Update::Diff { .. } => {}
         }
     }
 

@@ -110,9 +110,13 @@ impl App {
         }
     }
 
-    /// A tab's label: its first view's, with a count of the others.
+    /// A tab's label: its first view's, with a count of the others; a
+    /// Temporary tab's starts with `~`.
     pub fn tab_label(&self, tab: &Tab) -> String {
         let mut label = tab.views.first().map(|view| self.view_label(view)).unwrap_or_default();
+        if tab.temporary {
+            label = format!("~{label}");
+        }
         if tab.views.len() > 1 {
             label = format!("{label} +{}", tab.views.len() - 1);
         }
@@ -152,11 +156,14 @@ impl App {
             }
             let text = format!(" {} ", self.tab_label(tab));
             let shown = cells(&text).min(end - x);
-            let style = match (Some(tab.id) == selected, focused) {
+            let mut style = match (Some(tab.id) == selected, focused) {
                 (true, true) => Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
                 (true, false) => Style::new().add_modifier(Modifier::REVERSED),
                 _ => Style::new(),
             };
+            if tab.temporary {
+                style = style.add_modifier(Modifier::ITALIC);
+            }
             buf.set_stringn(x, rect.y, &text, usize::from(shown), style);
             self.hits.push((
                 Rect { x, y: rect.y, width: shown, height: 1 },
@@ -260,6 +267,8 @@ impl App {
                 if keys_here && index == tab.focused {
                     self.cursor = cursor;
                 }
+            } else if let Resource::File { workspace, path } = view {
+                self.draw_document(&(workspace.clone(), path.clone()), tab.id, index, body, buf);
             } else {
                 Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(body, buf);
             }
@@ -319,7 +328,7 @@ impl App {
                 lines.push(Line::styled(format!("{} {path}", self.glyphs.get(Glyph::File)), Style::new().bold()));
                 lines.push(Line::from(workspace.clone()));
                 lines.push(Line::from(""));
-                lines.push(Line::styled("Source, Preview and Diff arrive in Phase 04.", dim()));
+                lines.push(Line::styled("Opening…", dim()));
             }
             Resource::Projects | Resource::Attention => {}
         }
@@ -363,8 +372,12 @@ impl App {
                 let to = if self.keys_to_terminal().is_some() { "" } else { " (not running here: keys go to Scry)" };
                 format!("{kind} {label} · {project} · {workspace}{to}")
             }
-            Some(Resource::File { workspace, path }) => {
-                format!("document {} · {workspace}", path.rsplit(['/', '\\']).next().unwrap_or(path))
+            Some(resource @ Resource::File { workspace, path }) => {
+                let shown = self.presentation_of(resource).label();
+                format!(
+                    "document {} · {shown} · {workspace} (↑↓ PgUp PgDn scroll)",
+                    path.rsplit(['/', '\\']).next().unwrap_or(path)
+                )
             }
             None => format!("{} (empty)", self.live.label(&self.focus)),
         }
@@ -445,7 +458,20 @@ impl App {
         let Some(mut overlay) = self.overlay.take() else { return };
         match &mut overlay {
             Overlay::About => {
-                let rect = dialog(area, buf, "About", about::lines(&self.workspaces, &self.glyphs, &self.stats));
+                let mut lines = about::lines(&self.workspaces, &self.glyphs, &self.stats);
+                let protocol = match self.picker.protocol_type() {
+                    ratatui_image::picker::ProtocolType::Halfblocks => "half blocks",
+                    ratatui_image::picker::ProtocolType::Sixel => "Sixel",
+                    ratatui_image::picker::ProtocolType::Kitty => "Kitty",
+                    ratatui_image::picker::ProtocolType::Iterm2 => "iTerm2",
+                };
+                let font = self.picker.font_size();
+                let state = if self.documents.graphics { "inline" } else { "off" };
+                lines.push(Line::from(format!(
+                    "Graphics: {protocol}, {state} · cells {}×{} px",
+                    font.width, font.height
+                )));
+                let rect = dialog(area, buf, "About", lines);
                 self.hits.push((rect, Hit::Overlay));
             }
             Overlay::GlyphCheck { choice, first } => {

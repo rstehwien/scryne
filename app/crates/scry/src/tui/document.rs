@@ -1,0 +1,694 @@
+//! Documents: one per file per workspace, whichever views show it. A
+//! document holds the file's bytes as last read with their revision, a
+//! local generation that every published change bumps, its state
+//! (Following file now; Editing draft arrives with Phase 05's shared
+//! buffer), and what renders it: the Preview layout, highlighted Source and
+//! Diff lines, and pictures for its images and diagrams, each stamped with
+//! what it was made from so a late result never paints over newer text.
+//!
+//! Presentation (Source, Preview, Diff) and tab lifetime (Temporary, Kept)
+//! belong to views, not here. Following file refreshes follow [`Refresh`]:
+//! a quiet period after the latest change, a minimum interval between
+//! automatic refreshes, and a maximum wait counted from the first change
+//! not yet applied.
+//!
+//! Preview rows map back to source bytes through the Markdown layout's
+//! blocks; a [`Target`] names a block by generation and range, and
+//! [`Document::check`] refuses one the text has moved past, so a rendered
+//! edit can never land on another block.
+
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ratatui::text::Line;
+use scryne_protocol::types::{FileVersion, Id, Location};
+use serde::{Deserialize, Serialize};
+
+use super::markdown::{Embed, Kind, Piece, Rendered};
+use super::render::{Cancel, Done, For, Job, Output, Picture, Work};
+
+/// A document's identity: the workspace's connection name and the file's
+/// path on that workspace's host. Equal paths in two workspaces are two
+/// documents.
+pub type DocKey = (String, String);
+
+/// How a view presents its document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Presentation {
+    Source,
+    #[default]
+    Preview,
+    Diff,
+}
+
+impl Presentation {
+    pub const ALL: [Self; 3] = [Self::Source, Self::Preview, Self::Diff];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Preview => "Preview",
+            Self::Diff => "Diff",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Source => 0,
+            Self::Preview => 1,
+            Self::Diff => 2,
+        }
+    }
+}
+
+/// What Diff compares, as `git.diff` names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DiffTarget {
+    /// The saved working tree against HEAD: every change.
+    #[default]
+    Head,
+    /// Staged changes: the index against HEAD.
+    Index,
+    /// Unstaged changes: the saved working tree against the index.
+    Worktree,
+}
+
+impl DiffTarget {
+    pub const ALL: [Self; 3] = [Self::Head, Self::Index, Self::Worktree];
+
+    pub fn param(self) -> &'static str {
+        match self {
+            Self::Head => "head",
+            Self::Index => "index",
+            Self::Worktree => "worktree",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Head => "Saved working tree vs HEAD",
+            Self::Index => "Staged changes (index vs HEAD)",
+            Self::Worktree => "Unstaged changes (working tree vs index)",
+        }
+    }
+}
+
+/// What a file renders as in Preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Markdown,
+    Image {
+        svg: bool,
+    },
+    /// Anything else: Preview shows Source.
+    Text,
+}
+
+fn extension(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// The format a path's extension names.
+pub fn format_of(path: &str) -> Format {
+    match extension(path).as_str() {
+        "md" | "markdown" | "mdown" | "mkd" => Format::Markdown,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => Format::Image { svg: false },
+        "svg" => Format::Image { svg: true },
+        _ => Format::Text,
+    }
+}
+
+/// The syntax hint for a path: its extension, or its name for files such
+/// as `Makefile`.
+pub fn hint_of(path: &str) -> String {
+    let extension = extension(path);
+    if extension.is_empty() { path.rsplit(['/', '\\']).next().unwrap_or(path).to_string() } else { extension }
+}
+
+/// The three Following file refresh timings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timings {
+    /// Quiet after the latest change before refreshing.
+    pub quiet: Duration,
+    /// Between automatic refreshes during repeated bursts.
+    pub min_interval: Duration,
+    /// From the first unapplied change to an attempt, however busy the file.
+    pub max_wait: Duration,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Self { quiet: Duration::from_secs(2), min_interval: Duration::from_secs(15), max_wait: Duration::from_secs(30) }
+    }
+}
+
+impl Timings {
+    /// Finite positive values, quiet and minimum interval no greater than
+    /// the maximum wait.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.quiet.is_zero() || self.min_interval.is_zero() || self.max_wait.is_zero() {
+            return Err("refresh timings must be positive".into());
+        }
+        if self.quiet > self.max_wait || self.min_interval > self.max_wait {
+            return Err("the quiet period and the minimum interval must not exceed the maximum wait".into());
+        }
+        Ok(())
+    }
+}
+
+/// When a Following file document refreshes after change notifications.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refresh {
+    /// The first change not applied yet; later ones never move it.
+    first: Option<Instant>,
+    /// The latest change.
+    latest: Option<Instant>,
+    /// The last automatic attempt.
+    attempted: Option<Instant>,
+}
+
+impl Refresh {
+    /// A change notification at `now`.
+    pub fn changed(&mut self, now: Instant) {
+        self.first.get_or_insert(now);
+        self.latest = Some(now);
+    }
+
+    /// Changes wait to be applied.
+    pub fn pending(&self) -> bool {
+        self.first.is_some()
+    }
+
+    /// When to attempt a refresh: after the quiet period and the minimum
+    /// interval, but no later than the maximum wait from the first change.
+    pub fn due(&self, timings: &Timings) -> Option<Instant> {
+        let first = self.first?;
+        let quiet = self.latest.unwrap_or(first) + timings.quiet;
+        let interval = self.attempted.map_or(quiet, |at| at + timings.min_interval);
+        Some(quiet.max(interval).min(first + timings.max_wait))
+    }
+
+    /// An attempt starts now: changes from here on wait for the next one.
+    pub fn attempt(&mut self, now: Instant) {
+        self.attempted = Some(now);
+        self.first = None;
+        self.latest = None;
+    }
+}
+
+/// The document's edit state; Phase 05 adds Editing draft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    Following,
+}
+
+/// The file's bytes as read, with the version they were read at.
+#[derive(Clone, Debug)]
+pub struct Content {
+    pub version: FileVersion,
+    pub bytes: Arc<Vec<u8>>,
+    /// The bytes as text; `lossy` when they were not valid UTF-8.
+    pub text: Arc<str>,
+    pub lossy: bool,
+}
+
+impl Content {
+    pub fn new(version: FileVersion, bytes: Vec<u8>) -> Self {
+        let (text, lossy) = match String::from_utf8(bytes.clone()) {
+            Ok(text) => (text, false),
+            Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
+        };
+        Self { version, bytes: Arc::new(bytes), text: text.into(), lossy }
+    }
+
+    /// Bytes that look binary: a NUL early on.
+    pub fn binary(&self) -> bool {
+        self.bytes.iter().take(8000).any(|byte| *byte == 0)
+    }
+}
+
+/// A Git diff as read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Patch {
+    pub text: Arc<str>,
+    pub binary: bool,
+    pub untracked: bool,
+}
+
+/// An image a Markdown document embeds, as read from its workspace.
+#[derive(Clone, Debug)]
+pub enum Asset {
+    Reading(u64),
+    Ready(Arc<Vec<u8>>),
+    Failed(String),
+}
+
+/// A picture for a visual: in the works, ready, or why not.
+#[derive(Debug)]
+pub enum Slot {
+    Rendering,
+    Ready(Picture),
+    Failed(String),
+}
+
+/// A job's result, kept with the stamp it was made for.
+#[derive(Debug)]
+pub struct Made<T> {
+    pub stamp: String,
+    pub value: Result<T, String>,
+}
+
+/// One row of a Preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// A laid-out line, by piece.
+    Line(usize),
+    /// A row of a visual's picture.
+    Picture { piece: usize, row: u16 },
+    /// Why a visual shows text instead, or that it is rendering.
+    Note { piece: usize, text: String },
+    /// A line standing in for a visual.
+    Fallback { piece: usize, line: usize },
+}
+
+impl Row {
+    pub fn piece(&self) -> usize {
+        match self {
+            Self::Line(piece)
+            | Self::Picture { piece, .. }
+            | Self::Note { piece, .. }
+            | Self::Fallback { piece, .. } => *piece,
+        }
+    }
+}
+
+/// A block a rendered edit would act on, as of one generation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub generation: u64,
+    pub block: usize,
+    pub source: Range<usize>,
+    pub kind: Kind,
+}
+
+/// The key a visual's picture is kept under: what it shows, not where.
+pub fn visual_key(embed: &Embed) -> String {
+    match embed {
+        Embed::Image { dest, .. } => format!("image {dest}"),
+        Embed::Mermaid { source } => {
+            let mut hasher = DefaultHasher::new();
+            source.hash(&mut hasher);
+            format!("mermaid {:016x}", hasher.finish())
+        }
+    }
+}
+
+/// An image destination that is not a file in the workspace: a URL with a
+/// scheme. Such images are never fetched by themselves.
+pub fn external(dest: &str) -> bool {
+    let scheme = dest.split_once(':').map(|(scheme, _)| scheme);
+    scheme.is_some_and(|scheme| {
+        scheme.len() > 1 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// A relative image destination resolved against the document's folder on
+/// its host: `.` and `..` applied, the URL fragment and query dropped.
+/// `None` when it climbs above the host's root.
+pub fn resolve(document: &str, dest: &str, separator: char) -> Option<String> {
+    let dest = dest.split(['#', '?']).next().unwrap_or(dest);
+    let decoded = dest.replace("%20", " ");
+    let absolute = decoded.starts_with('/') || (separator == '\\' && decoded.get(1..3) == Some(":\\"));
+    let base: Vec<&str> = if absolute {
+        Vec::new()
+    } else {
+        let folder = document.rsplit_once(['/', '\\']).map_or("", |(folder, _)| folder);
+        folder.split(['/', '\\']).collect()
+    };
+    let mut parts: Vec<&str> = base;
+    for part in decoded.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.len() <= 1 {
+                    return None;
+                }
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let joined = parts.join(&separator.to_string());
+    Some(if absolute && separator == '/' { format!("/{}", joined.trim_start_matches('/')) } else { joined })
+}
+
+/// One file's document.
+#[derive(Debug, Default)]
+pub struct Document {
+    /// Where the file is, once the workspace's roots say.
+    pub location: Option<Location>,
+    /// The repository holding it, for Diff.
+    pub repository: Option<Id>,
+    pub separator: char,
+    pub state: State,
+    pub content: Option<Content>,
+    /// Bumped by every change published to the text.
+    pub generation: u64,
+    /// Why there is no content.
+    pub problem: Option<String>,
+    /// Why the content shown may not be current.
+    pub stale: Option<String>,
+    /// A read in flight, by request.
+    pub reading: Option<u64>,
+    /// Read now, past the timings: opened, reconnected, Refresh now.
+    pub recheck: bool,
+    pub watched: bool,
+    pub refresh: Refresh,
+    pub diff_target: DiffTarget,
+    /// A diff read in flight: request and stamp.
+    pub diffing: Option<(u64, String)>,
+    pub patch: Option<Made<Patch>>,
+    pub preview: Option<Made<Rendered>>,
+    pub source: Option<Made<Vec<Line<'static>>>>,
+    pub diff: Option<Made<Vec<Line<'static>>>>,
+    pub assets: BTreeMap<String, Asset>,
+    pub pictures: BTreeMap<String, (String, Slot)>,
+    /// Jobs running, by what they are for: stamp and cancellation.
+    pub jobs: BTreeMap<For, (String, Cancel)>,
+    /// Top row of each presentation.
+    pub scroll: [usize; 3],
+    /// A source position for Preview to return to once it is laid out again.
+    pub anchor: Option<usize>,
+}
+
+impl Document {
+    pub fn new(separator: char) -> Self {
+        Self { separator, recheck: true, ..Self::default() }
+    }
+
+    pub fn scroll(&self, presentation: Presentation) -> usize {
+        self.scroll[presentation.index()]
+    }
+
+    pub fn set_scroll(&mut self, presentation: Presentation, top: usize) {
+        self.scroll[presentation.index()] = top;
+    }
+
+    /// The text, when there is content.
+    pub fn text(&self) -> Option<&Arc<str>> {
+        self.content.as_ref().map(|content| &content.text)
+    }
+
+    /// Publishes newly read bytes: a new generation, the Preview position
+    /// kept by source offset, stale renderings dropped when their jobs
+    /// come back. `top` is Preview's top source offset before.
+    pub fn publish(&mut self, content: Content, top: Option<usize>) {
+        self.content = Some(content);
+        self.generation += 1;
+        self.problem = None;
+        self.stale = None;
+        self.anchor = top;
+        // Pictures stay until their replacements are ready; assets are
+        // read again in case they changed with the document.
+        self.assets.clear();
+    }
+
+    /// Cancels every job, as when the document closes.
+    pub fn cancel_all(&mut self) {
+        for (_, cancel) in std::mem::take(&mut self.jobs).into_values() {
+            cancel.cancel();
+        }
+    }
+
+    /// A job for `what` at `stamp`, unless one is running for it or its
+    /// result is already here. A job for an older stamp is cancelled.
+    pub fn job(
+        &mut self,
+        key: &DocKey,
+        what: For,
+        stamp: &str,
+        made: Option<&str>,
+        work: impl FnOnce() -> Work,
+    ) -> Option<Job> {
+        if made == Some(stamp) || self.jobs.get(&what).is_some_and(|(running, _)| running == stamp) {
+            return None;
+        }
+        if let Some((_, old)) = self.jobs.remove(&what) {
+            old.cancel();
+        }
+        let cancel = Cancel::default();
+        self.jobs.insert(what.clone(), (stamp.to_string(), cancel.clone()));
+        Some(Job { doc: key.clone(), what, stamp: stamp.to_string(), cancel, work: work() })
+    }
+
+    /// Takes a finished job's result if it is still wanted. Returns true
+    /// when the Preview layout changed.
+    pub fn finished(&mut self, done: Done) -> bool {
+        let wanted = self.jobs.get(&done.what).is_some_and(|(stamp, _)| *stamp == done.stamp);
+        if !wanted {
+            return false;
+        }
+        self.jobs.remove(&done.what);
+        let stamp = done.stamp;
+        match (done.what, done.outcome) {
+            (For::Preview, Ok(Output::Preview(rendered))) => {
+                self.preview = Some(Made { stamp, value: Ok(rendered) });
+                return true;
+            }
+            (For::Preview, Err(reason)) => self.preview = Some(Made { stamp, value: Err(reason) }),
+            (For::Source, outcome) => self.source = Some(Made { stamp, value: lines(outcome) }),
+            (For::Diff, outcome) => self.diff = Some(Made { stamp, value: lines(outcome) }),
+            (For::Visual(key), Ok(Output::Picture(picture))) => {
+                self.pictures.insert(key, (stamp, Slot::Ready(picture)));
+            }
+            (For::Visual(key), Err(reason)) => {
+                self.pictures.insert(key, (stamp, Slot::Failed(reason)));
+            }
+            (what, Ok(output)) => {
+                let _ = (what, output);
+            }
+        }
+        false
+    }
+
+    /// The laid-out Preview, if it is ready and still describes this text.
+    pub fn rendered(&self) -> Option<&Rendered> {
+        self.preview.as_ref().and_then(|made| made.value.as_ref().ok())
+    }
+
+    /// The rows of a Preview: lines, picture rows, and for a visual with no
+    /// picture, a note and the lines standing in for it.
+    pub fn rows(&self, rendered: &Rendered) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for (index, piece) in rendered.pieces.iter().enumerate() {
+            match piece {
+                Piece::Line(_) => rows.push(Row::Line(index)),
+                Piece::Visual(visual) => {
+                    let key = visual_key(&visual.embed);
+                    match self.pictures.get(&key).map(|(_, slot)| slot) {
+                        Some(Slot::Ready(picture)) => {
+                            rows.extend((0..picture.rows).map(|row| Row::Picture { piece: index, row }));
+                        }
+                        other => {
+                            let text = match other {
+                                Some(Slot::Failed(reason)) => reason.clone(),
+                                _ => "rendering…".to_string(),
+                            };
+                            rows.push(Row::Note { piece: index, text });
+                            rows.extend((0..visual.fallback.len()).map(|line| Row::Fallback { piece: index, line }));
+                        }
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// The first source byte a Preview row shows.
+    pub fn row_offset(rendered: &Rendered, rows: &[Row], row: usize) -> Option<usize> {
+        let row = rows.get(row)?;
+        if let Row::Fallback { piece, line } = row
+            && let Some(Piece::Visual(visual)) = rendered.pieces.get(*piece)
+            && let Some(source) = visual.fallback.get(*line).and_then(super::markdown::Line::source)
+        {
+            return Some(source.start);
+        }
+        rendered.offset_of(row.piece())
+    }
+
+    /// The first Preview row showing a source byte at or after `offset`.
+    pub fn row_at(rendered: &Rendered, rows: &[Row], offset: usize) -> usize {
+        let Some(piece) = rendered.piece_at(offset) else { return rows.len().saturating_sub(1) };
+        rows.iter().position(|row| row.piece() >= piece).unwrap_or(0)
+    }
+
+    /// The block a Preview row shows, as a target for a rendered edit.
+    pub fn target_at(&self, rendered: &Rendered, rows: &[Row], row: usize) -> Option<Target> {
+        let piece = rendered.pieces.get(rows.get(row)?.piece())?;
+        let block = piece.block()?;
+        let found = rendered.blocks.get(block)?;
+        Some(Target { generation: self.generation, block, source: found.source.clone(), kind: found.kind.clone() })
+    }
+
+    /// The bytes a target acts on, if the text is still the one it was
+    /// taken from: same generation, in bounds and, for a task, its marker
+    /// still there. Otherwise why not; nothing is applied elsewhere.
+    pub fn check(&self, target: &Target) -> Result<Range<usize>, String> {
+        let text = self.text().ok_or("the document has no text")?;
+        if target.generation != self.generation {
+            return Err("the document changed since this was shown; it was refreshed, try again".into());
+        }
+        text.get(target.source.clone()).ok_or("the block is no longer in the document")?;
+        if let Kind::Task { checked, marker } = &target.kind {
+            let mark = text.get(marker.clone()).ok_or("the checkbox is no longer in the document")?;
+            let expected: &[&str] = if *checked { &["[x]", "[X]"] } else { &["[ ]"] };
+            if !expected.contains(&mark) {
+                return Err("the checkbox is not where it was; try again".into());
+            }
+            return Ok(marker.clone());
+        }
+        Ok(target.source.clone())
+    }
+}
+
+fn lines(outcome: Result<Output, String>) -> Result<Vec<Line<'static>>, String> {
+    match outcome {
+        Ok(Output::Lines(lines)) => Ok(lines),
+        Ok(_) => Err("an unexpected rendering".into()),
+        Err(reason) => Err(reason),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::markdown;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn an_isolated_change_refreshes_after_the_quiet_period() {
+        let timings = Timings::default();
+        let start = Instant::now();
+        let mut refresh = Refresh::default();
+        assert_eq!(refresh.due(&timings), None);
+        refresh.changed(start);
+        assert_eq!(refresh.due(&timings), Some(start + ms(2000)));
+        // Another change moves the quiet period, not the first change.
+        refresh.changed(start + ms(1500));
+        assert_eq!(refresh.due(&timings), Some(start + ms(3500)));
+        refresh.attempt(start + ms(3500));
+        assert!(!refresh.pending());
+        assert_eq!(refresh.due(&timings), None);
+    }
+
+    #[test]
+    fn bursts_wait_out_the_minimum_interval_and_never_past_the_maximum_wait() {
+        let timings = Timings::default();
+        let start = Instant::now();
+        let mut refresh = Refresh::default();
+        refresh.changed(start);
+        refresh.attempt(start + ms(2000));
+        // A change right after a refresh waits for the 15-second interval.
+        refresh.changed(start + ms(2500));
+        assert_eq!(refresh.due(&timings), Some(start + ms(17_000)));
+        refresh.attempt(start + ms(17_000));
+        // Continuous changes every second: quiet never comes, so the
+        // 30-second bound from the first unapplied change decides.
+        let first = start + ms(18_000);
+        for second in 0..40 {
+            refresh.changed(first + ms(second * 1000));
+        }
+        assert_eq!(refresh.due(&timings), Some(first + ms(30_000)), "later notifications do not restart it");
+    }
+
+    #[test]
+    fn timings_validate() {
+        assert!(Timings::default().validate().is_ok());
+        let zero = Timings { quiet: Duration::ZERO, ..Timings::default() };
+        assert!(zero.validate().is_err());
+        let backwards = Timings { min_interval: ms(40_000), ..Timings::default() };
+        assert!(backwards.validate().unwrap_err().contains("must not exceed"));
+    }
+
+    #[test]
+    fn image_destinations_resolve_inside_the_host_and_urls_stay_external() {
+        assert_eq!(
+            resolve("/s/atlas/README.md", "images/checker.png", '/').as_deref(),
+            Some("/s/atlas/images/checker.png")
+        );
+        assert_eq!(
+            resolve("/s/atlas/docs/a.md", "../images/x.svg#frag", '/').as_deref(),
+            Some("/s/atlas/images/x.svg")
+        );
+        assert_eq!(resolve("/s/a.md", "./my%20pic.png", '/').as_deref(), Some("/s/my pic.png"));
+        assert_eq!(resolve("/a.md", "../../etc/passwd", '/'), None);
+        assert_eq!(resolve(r"C:\w\a.md", "img/x.png", '\\').as_deref(), Some(r"C:\w\img\x.png"));
+        assert!(external("https://example.com/badge.png") && external("data:image/png;base64,AAAA"));
+        assert!(!external("images/checker.png") && !external(r"C:\w\x.png"));
+    }
+
+    fn version(sha: &[u8]) -> FileVersion {
+        serde_json::from_value(serde_json::json!({
+            "file": {"workspaceId": "w1", "rootId": "r1", "segments": [{"encoding": "utf8", "value": "a.md"}]},
+            "revision": "rev1", "length": "3", "sha256": scryne_protocol::types::Digest::of(sha).hex(),
+            "modifiedAt": null, "mediaType": "text/markdown", "kind": "text", "encodingHint": "utf8",
+            "lineEndings": "lf", "nativeId": null, "consistency": "checked"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn preview_rows_map_to_source_and_stale_targets_are_refused() {
+        let text = "# Notes\n\n- [ ] first\n- [x] second\n\n![pic](p.png)\n\nlast line\n";
+        let mut doc = Document::new('/');
+        doc.publish(Content::new(version(text.as_bytes()), text.as_bytes().to_vec()), None);
+        let rendered = markdown::render(text, 40, false);
+        let rows = doc.rows(&rendered);
+        // The image has no picture yet: a note, then its alt text.
+        assert!(rows.iter().any(|row| matches!(row, Row::Note { text, .. } if text == "rendering…")));
+        let first = text.find("first").unwrap();
+        let row = Document::row_at(&rendered, &rows, first);
+        let target = doc.target_at(&rendered, &rows, row).unwrap();
+        assert!(matches!(target.kind, Kind::Task { checked: false, .. }));
+        assert_eq!(doc.check(&target), Ok(text.find("[ ]").unwrap()..text.find("[ ]").unwrap() + 3));
+        assert!(Document::row_offset(&rendered, &rows, row).unwrap() <= first);
+        // The file changes: the old target is refused, not moved.
+        let moved = format!("# Notes\n\nnew paragraph\n\n{}", &text[9..]);
+        doc.publish(Content::new(version(moved.as_bytes()), moved.into_bytes()), None);
+        assert!(doc.check(&target).unwrap_err().contains("changed since"));
+        // A failed picture shows its reason and keeps its fallback.
+        let key = visual_key(&Embed::Image { dest: "p.png".into(), alt: "pic".into() });
+        doc.pictures.insert(key, ("s".into(), Slot::Failed("no such file".into())));
+        let rows = doc.rows(&rendered);
+        let note = rows.iter().position(|row| matches!(row, Row::Note { text, .. } if text == "no such file")).unwrap();
+        assert!(matches!(rows[note + 1], Row::Fallback { line: 0, .. }));
+    }
+
+    #[test]
+    fn jobs_are_stamped_and_late_results_dropped() {
+        let key: DocKey = ("alpha".into(), "/s/a.md".into());
+        let mut doc = Document::new('/');
+        let work = || Work::Highlight { text: "a".into(), hint: "md".into() };
+        let first = doc.job(&key, For::Source, "g1", None, work).unwrap();
+        assert!(doc.job(&key, For::Source, "g1", None, work).is_none(), "one job per stamp");
+        let second = doc.job(&key, For::Source, "g2", None, work).unwrap();
+        assert!(first.cancel.cancelled(), "the older job is cancelled");
+        let late =
+            Done { doc: key.clone(), what: For::Source, stamp: "g1".into(), outcome: Ok(Output::Lines(Vec::new())) };
+        doc.finished(late);
+        assert!(doc.source.is_none(), "a late result never paints");
+        let done = Done { doc: key, what: For::Source, stamp: "g2".into(), outcome: Ok(Output::Lines(Vec::new())) };
+        doc.finished(done);
+        assert_eq!(doc.source.as_ref().map(|made| made.stamp.as_str()), Some("g2"));
+        assert!(doc.job(&second.doc, For::Source, "g2", Some("g2"), work).is_none(), "already made");
+    }
+}

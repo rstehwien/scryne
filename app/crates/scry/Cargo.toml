@@ -18,11 +18,25 @@ crossterm = { version = "0.29", features = ["osc52"] }
 # panels.
 frizbee = "0.13"
 futures-util.workspace = true
+# `scry tui`'s Preview images: decoding the formats Markdown documents embed,
+# without the threaded and rarely embedded codecs.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# `scry tui`'s Preview diagrams: Mermaid to SVG, rasterized by `resvg`. No CLI
+# and no PNG writer of its own.
+mermaid-rs-renderer = { version = "0.3", default-features = false }
 # `scry tui`'s Open in default app and Show in file manager, on this machine.
 opener = { version = "0.9", features = ["reveal"] }
+# `scry tui`'s Markdown parsing with source byte ranges; Scry renders it.
+pulldown-cmark = { version = "0.13", default-features = false }
 # `scry tui`'s rendering, on the crossterm 0.29 backend. No calendar widget
 # or macros.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
+# `scry tui`'s inline images: Kitty, Sixel and iTerm2 graphics with the
+# half-block fallback. No chafa and no image format defaults.
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
+# `scry tui`'s SVG images and Mermaid diagrams, rasterized with system fonts
+# for their text. Embedded raster images and compressed SVG stay off.
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts"] }
 rpassword.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
@@ -33,11 +47,16 @@ scryne-protocol = { path = "../scryne-protocol" }
 scryned = { path = "../scryned" }
 serde.workspace = true
 serde_json.workspace = true
+# `scry tui`'s highlighting of code blocks, Source and Diff, on the pure-Rust
+# regex engine.
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 # `scry tui`'s client settings, named layouts and client state files.
 toml = "1"
+# Extra syntaxes and themes for `syntect` (TOML, TypeScript and more).
+two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }
 
 # Raw mode and the window size for `scry attach`.
 [target.'cfg(unix)'.dependencies]

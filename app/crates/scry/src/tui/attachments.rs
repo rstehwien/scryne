@@ -84,6 +84,8 @@ pub enum Command {
         method: String,
         params: Value,
     },
+    /// File reads, watches and diffs, which [`super::fetch::Files`] carries.
+    Files(super::fetch::FileCommand),
 }
 
 /// Where a worker's reports go.
@@ -240,7 +242,8 @@ impl Terminals {
         command: Command,
     ) -> Result<(), Ended> {
         match command {
-            Command::Reconnect => {}
+            // The worker gives file commands to its files.
+            Command::Reconnect | Command::Files(_) => {}
             Command::Attach(id) => self.attach(out, session, &id).await?,
             Command::Detach(id) => {
                 if let Some(mut old) = self.attached.remove(&id) {

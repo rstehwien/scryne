@@ -2,7 +2,8 @@
 //! on live workspaces (spec 014).
 //!
 //! Module map. Each phase of plan 014 adds modules beside these; none of
-//! them does I/O except `link` and this one.
+//! them does I/O except `link` and this one, the connection worker's
+//! `attachments` and `fetch`, `host`, and `render`'s job runner.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -25,15 +26,19 @@
 //! | [`persist`] | Client state in `tui-state.toml` | 02 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows; a worker's attachments, input and control | 03 |
 //! | [`host`], [`places`] | The opener and clipboard boundary; files and folders, relative paths, profiles | 03 |
-//! | `document`, `render` | Source, Preview and Diff; Markdown, image and diagram jobs | 04 |
+//! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views | 04 |
+//! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04 |
+//! | [`fetch`] | A worker's file reads, watches and Git diffs | 04 |
 //! | `buffer`, `save` | The shared edit buffer, undo, the light save and its review | 05 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
 //! arrived, then draws, so drawing never waits on a daemon. After each draw
 //! [`app::App::reconcile`] brings terminal attachments in line with the
-//! views; workers carry terminal I/O, and [`host::Host`] alone touches the
-//! clipboard and the desktop.
+//! views and documents with their files; workers carry terminal and file
+//! I/O, [`render::Runner`] renders off the input path, and [`host::Host`]
+//! alone touches the clipboard and the desktop. Terminal graphics are
+//! detected once, before the event loop reads any input.
 
 pub mod about;
 pub mod actions;
@@ -42,17 +47,24 @@ pub mod attachments;
 pub mod attention;
 pub mod commands;
 pub mod config;
+pub mod document;
+pub mod docview;
+pub mod fetch;
 pub mod glyphs;
+pub mod highlight;
 pub mod host;
 pub mod layout;
 pub mod link;
+pub mod markdown;
 pub mod menus;
 pub mod model;
 pub mod navigator;
 pub mod palette;
 pub mod panels;
 pub mod persist;
+pub mod pixels;
 pub mod places;
+pub mod render;
 pub mod screen;
 pub mod summary;
 pub mod terminal;
@@ -74,11 +86,13 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use self::app::{App, Effect};
 use self::config::Settings;
+use self::docview::DocSettings;
 use self::glyphs::GlyphSet;
 use self::host::Host;
 use self::layout::Layouts;
 use self::link::{Command, Dialer};
 use self::model::{Link, Message, Workspace};
+use self::render::{Done, Runner};
 use crate::profiles::{Profiles, Route};
 use crate::run::{self, Context, failed};
 use crate::secrets;
@@ -229,15 +243,41 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check);
     app.configure(layouts, state);
+    let documents = &settings.documents;
+    app.documents = DocSettings {
+        temporary_tabs: documents.temporary_tabs,
+        graphics: documents.inline_graphics,
+        timings: documents.timings(),
+    };
     if !notices.is_empty() {
         app.notice = Some(notices.join("; "));
     }
     let (commands, updates) = connect(dialers);
+    let (runner, rendered) = Runner::new(render::Limits::default());
+    let loops = Loops { commands: &commands, runner: &runner };
     if let Some((width, height)) = options.snapshot {
-        return snapshot(app, updates, &commands, &options, width, height).await;
+        return snapshot(app, updates, rendered, &loops, &options, width, height).await;
     }
     let paths = Paths { settings: path, state: state_path };
-    interactive(app, updates, &commands, &paths).await
+    interactive(app, updates, rendered, &loops, &paths).await
+}
+
+/// Where effects go: the connection workers and the render runner.
+struct Loops<'a> {
+    commands: &'a [UnboundedSender<Command>],
+    runner: &'a Runner,
+}
+
+/// The terminal's graphics: Kitty, Sixel or iTerm2 when it answers the
+/// query, else half blocks. Runs before the event loop reads input, since
+/// the answers arrive on standard input.
+fn detect_graphics() -> ratatui_image::picker::Picker {
+    let options = ratatui_image::picker::cap_parser::QueryStdioOptions {
+        timeout_ms: 1000,
+        ..ratatui_image::picker::cap_parser::QueryStdioOptions::default()
+    };
+    ratatui_image::picker::Picker::from_query_stdio_with_options(options)
+        .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks())
 }
 
 /// Every workspace has connected and synchronized, or failed.
@@ -250,11 +290,13 @@ fn settled(app: &App) -> bool {
 }
 
 /// `--snapshot`: waits for the workspaces to settle and their updates to
-/// go quiet, presses the keys, and prints one screen as text.
+/// go quiet, presses the keys, and prints one screen as text. Pictures
+/// draw as half blocks.
 async fn snapshot(
     mut app: App,
     mut updates: UnboundedReceiver<Message>,
-    commands: &[UnboundedSender<Command>],
+    mut rendered: UnboundedReceiver<Done>,
+    loops: &Loops<'_>,
     options: &Options,
     width: u16,
     height: u16,
@@ -287,13 +329,14 @@ async fn snapshot(
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         effects.extend(app.reconcile());
     }
-    // Sessions start and screens arrive after the keys: keep attaching as
-    // the event loop does until every one has a screen or failed, then
-    // until output goes quiet.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    // Sessions start, screens and documents arrive after the keys: keep
+    // attaching, reading and rendering as the event loop does until every
+    // one has arrived or failed, then until output goes quiet.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let waiting = |app: &App| {
         !app.creating.is_empty()
             || app.terms.values().any(|term| term.replica.is_none() && term.attach == terminal::Attach::Requested)
+            || app.waiting_on_documents()
     };
     let mut asked = false;
     loop {
@@ -301,9 +344,13 @@ async fn snapshot(
             match effect {
                 Effect::Link(index, command) => {
                     asked = true;
-                    if let Some(sender) = commands.get(index) {
+                    if let Some(sender) = loops.commands.get(index) {
                         let _ = sender.send(command);
                     }
+                }
+                Effect::Render(job) => {
+                    asked = true;
+                    loops.runner.submit(*job);
                 }
                 // A snapshot never touches the clipboard or the desktop.
                 Effect::Host(action) => eprintln!("scry: a snapshot does not {}", host::describe(&action)),
@@ -314,9 +361,16 @@ async fn snapshot(
             break;
         }
         let quiet = if waiting(&app) { deadline } else { tokio::time::Instant::now() + Duration::from_millis(300) };
-        match tokio::time::timeout_at(quiet.min(deadline), updates.recv()).await {
-            Ok(Some(message)) => app.apply(message),
-            _ => break,
+        let quiet = quiet.min(deadline);
+        tokio::select! {
+            message = tokio::time::timeout_at(quiet, updates.recv()) => match message {
+                Ok(Some(message)) => app.apply(message),
+                _ => break,
+            },
+            done = tokio::time::timeout_at(quiet, rendered.recv()) => match done {
+                Ok(Some(done)) => app.rendered(done),
+                _ => break,
+            },
         }
         app.now = Instant::now();
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
@@ -336,12 +390,17 @@ struct Paths {
 }
 
 async fn interactive(
-    app: App,
+    mut app: App,
     updates: UnboundedReceiver<Message>,
-    commands: &[UnboundedSender<Command>],
+    rendered: UnboundedReceiver<Done>,
+    loops: &Loops<'_>,
     paths: &Paths,
 ) -> run::Result<()> {
     let terminal = ratatui::try_init().map_err(|error| failed(format!("the terminal: {error}")))?;
+    // Before any input is read: the terminal's answers come on stdin.
+    if app.documents.graphics {
+        app.picker = detect_graphics();
+    }
     let _ = crossterm::execute!(stdout(), EnableBracketedPaste, EnableMouseCapture);
     let (keys, input) = unbounded_channel();
     // Reading blocks, so it has a thread of its own; it ends with the process.
@@ -353,7 +412,7 @@ async fn interactive(
         }
     });
     let result = match reader {
-        Ok(_) => event_loop(app, terminal, input, updates, commands, paths).await,
+        Ok(_) => event_loop(app, terminal, Inputs { input, updates, rendered }, loops, paths).await,
         Err(error) => Err(failed(error)),
     };
     let _ = crossterm::execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
@@ -362,13 +421,8 @@ async fn interactive(
 }
 
 /// Carries out effects; true when the TUI should quit.
-fn perform(
-    app: &mut App,
-    effects: Vec<Effect>,
-    commands: &[UnboundedSender<Command>],
-    paths: &Paths,
-    host: &mut Host,
-) -> bool {
+fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths, host: &mut Host) -> bool {
+    let commands = loops.commands;
     for effect in effects {
         match effect {
             Effect::Link(index, command) => {
@@ -376,6 +430,7 @@ fn perform(
                     let _ = sender.send(command);
                 }
             }
+            Effect::Render(job) => loops.runner.submit(*job),
             Effect::Host(action) => {
                 let outcome = host.perform(&action, &mut stdout());
                 app.hosted(outcome);
@@ -411,16 +466,24 @@ fn save_state(app: &mut App, paths: &Paths) {
     }
 }
 
+/// What the event loop waits on.
+struct Inputs {
+    input: UnboundedReceiver<Event>,
+    updates: UnboundedReceiver<Message>,
+    rendered: UnboundedReceiver<Done>,
+}
+
 async fn event_loop(
     mut app: App,
     mut terminal: ratatui::DefaultTerminal,
-    mut input: UnboundedReceiver<Event>,
-    mut updates: UnboundedReceiver<Message>,
-    commands: &[UnboundedSender<Command>],
+    inputs: Inputs,
+    loops: &Loops<'_>,
     paths: &Paths,
 ) -> run::Result<()> {
-    // Every wake redraws: an input event, a batch of updates, the clock that
-    // counts down a retry, or the Ctrl+K hints coming due.
+    let Inputs { mut input, mut updates, mut rendered } = inputs;
+    // Every wake redraws: an input event, a batch of updates, finished
+    // renderings, the clock that counts down a retry, the Ctrl+K hints or a
+    // document refresh coming due.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut host = Host::default();
     let mut mouse = true;
@@ -430,7 +493,7 @@ async fn event_loop(
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         app.stats.rendered(started.elapsed());
         let effects = app.reconcile();
-        if perform(&mut app, effects, commands, paths, &mut host) {
+        if perform(&mut app, effects, loops, paths, &mut host) {
             return Ok(());
         }
         // The copy dialog's text is selected with the terminal's own mouse.
@@ -458,8 +521,15 @@ async fn event_loop(
                     }
                     _ => Vec::new(),
                 };
-                if perform(&mut app, effects, commands, paths, &mut host) {
+                if perform(&mut app, effects, loops, paths, &mut host) {
                     return Ok(());
+                }
+            }
+            Some(done) = rendered.recv() => {
+                app.now = Instant::now();
+                app.rendered(done);
+                while let Ok(done) = rendered.try_recv() {
+                    app.rendered(done);
                 }
             }
             () = async { if let Some(at) = hints { tokio::time::sleep_until(at).await } else { std::future::pending().await } } => {}

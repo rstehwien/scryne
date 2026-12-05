@@ -11,6 +11,7 @@ use serde_json::json;
 use super::app::{App, Creation, Effect, Overlay, Pick, Point, nav_item};
 use super::attention;
 use super::commands::{Category, Cmd, Item, Needs, Target, context};
+use super::document::{DiffTarget, Presentation};
 use super::glyphs::GlyphSet;
 use super::host::{self, Action};
 use super::layout::{Request, Role};
@@ -216,6 +217,22 @@ impl App {
                     return Err("its view is not on screen, so there is nothing to fit it to".into());
                 }
             }
+            Needs::Document => {
+                let Item::File { workspace, path } = &target.item else {
+                    return Err("select an open document first".into());
+                };
+                let doc = self.docs.get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
+                if matches!(cmd, Cmd::ShowDiff | Cmd::ChooseDiffTarget) && doc.repository.is_none() {
+                    return Err(if doc.location.is_some() {
+                        "the file is not in a Git repository the daemon found".into()
+                    } else {
+                        format!("where it is in {workspace} is not known yet")
+                    });
+                }
+                if cmd == Cmd::RefreshNow && !self.workspace(workspace).is_some_and(super::model::Workspace::live) {
+                    return Err(format!("{workspace} is not connected; it refreshes when it is"));
+                }
+            }
             needs @ (Needs::Tab | Needs::Composite) => {
                 let id = target.tab.ok_or("select a panel first")?;
                 let tab = self.panels.tab(id).ok_or("that panel was closed; choose again")?;
@@ -233,6 +250,9 @@ impl App {
                 Err("nothing to dismiss: it needs no attention".into())
             }
             Cmd::ShowAreas if self.live.hidden.is_empty() => Err("no area is hidden".into()),
+            Cmd::KeepOpen if !target.tab.and_then(|tab| self.panels.tab(tab)).is_some_and(|tab| tab.temporary) => {
+                Err("it is not a Temporary tab".into())
+            }
             Cmd::PreviousView if self.previous.is_none() => Err("no view was focused before".into()),
             Cmd::NextInput if self.next_input().is_none() => Err("nothing needs input".into()),
             _ => Ok(()),
@@ -495,6 +515,69 @@ impl App {
                     return vec![Effect::Link(index, Command::Mutate { method: method.into(), params })];
                 }
             }
+            Cmd::ShowSource | Cmd::ShowPreview | Cmd::ShowDiff => {
+                if let Item::File { workspace, path } = &target.item {
+                    let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
+                    if let Some((tab, view)) = self.panels.find(&resource) {
+                        let presentation = match cmd {
+                            Cmd::ShowSource => Presentation::Source,
+                            Cmd::ShowPreview => Presentation::Preview,
+                            _ => Presentation::Diff,
+                        };
+                        self.present(tab, view, presentation);
+                    }
+                }
+            }
+            Cmd::ChooseDiffTarget => {
+                if let Item::File { workspace, path } = &target.item {
+                    let current = self.docs.get(&(workspace.clone(), path.clone())).map(|doc| doc.diff_target);
+                    let choices = DiffTarget::ALL
+                        .into_iter()
+                        .map(|choice| {
+                            let pick =
+                                Pick::DiffTarget { workspace: workspace.clone(), path: path.clone(), target: choice };
+                            let mut entry = Choice::new(choice.label(), pick);
+                            if current == Some(choice) {
+                                entry.detail = "current".into();
+                            }
+                            entry
+                        })
+                        .collect();
+                    self.picker("Diff against", "Git comparison targets; read only", choices, target);
+                }
+            }
+            Cmd::KeepOpen => {
+                self.keep(tab);
+                self.notice = Some("Kept open".into());
+            }
+            Cmd::RefreshNow => {
+                if let Item::File { workspace, path } = &target.item
+                    && let Some(doc) = self.docs.get_mut(&(workspace.clone(), path.clone()))
+                {
+                    doc.recheck = true;
+                    self.notice = Some("Refreshing".into());
+                }
+            }
+            Cmd::ToggleGraphics => {
+                self.documents.graphics = !self.documents.graphics;
+                for doc in self.docs.values_mut() {
+                    doc.pictures.clear();
+                    for (what, (_, cancel)) in &doc.jobs {
+                        if matches!(what, super::render::For::Visual(_)) {
+                            cancel.cancel();
+                        }
+                    }
+                    doc.jobs.retain(|what, _| !matches!(what, super::render::For::Visual(_)));
+                }
+                self.notice = Some(
+                    if self.documents.graphics {
+                        "Inline graphics on"
+                    } else {
+                        "Inline graphics off: their text shows"
+                    }
+                    .into(),
+                );
+            }
             Cmd::Save | Cmd::NewScratch | Cmd::Undo | Cmd::Redo | Cmd::FindInDocument | Cmd::EndSession => {}
         }
         Vec::new()
@@ -604,6 +687,15 @@ impl App {
                 }
             }
             Pick::Layout(name) => self.switch_layout(&name),
+            Pick::DiffTarget { workspace, path, target: choice } => {
+                let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
+                if let Some(doc) = self.docs.get_mut(&(workspace, path)) {
+                    doc.diff_target = choice;
+                }
+                if let Some((tab, view)) = self.panels.find(&resource) {
+                    self.present(tab, view, Presentation::Diff);
+                }
+            }
             Pick::MoveTo { tab, group } => {
                 if !closed(self, tab) {
                     self.move_tab(tab, &group);
@@ -674,6 +766,7 @@ impl App {
                     if self.panels.find(&resource).is_some() {
                         self.notice = Some("that is already shown; one view per session in this client".into());
                     } else {
+                        self.keep(tab);
                         self.panels.add_view(tab, resource, stacked);
                         let view = self.panels.tab(tab).map_or(0, |found| found.focused);
                         let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();

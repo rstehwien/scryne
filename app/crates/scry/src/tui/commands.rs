@@ -83,9 +83,13 @@ pub enum Cmd {
     CopyRelativePath,
     OpenDefaultApp,
     ShowInFileManager,
+    KeepOpen,
+    RefreshNow,
     Quit,
     Undo,
     Redo,
+    ShowSource,
+    ShowPreview,
     FindInDocument,
     ToggleFocusMode,
     ActivateProject,
@@ -98,6 +102,8 @@ pub enum Cmd {
     FitTerminal,
     EndSession,
     ShowChanges,
+    ShowDiff,
+    ChooseDiffTarget,
     SwitchLayout,
     SplitRight,
     SplitDown,
@@ -119,6 +125,7 @@ pub enum Cmd {
     HideArea,
     ShowAreas,
     ResetPlacement,
+    ToggleGraphics,
     NextInput,
     GoToAttention,
     DismissAttention,
@@ -149,6 +156,8 @@ pub enum Needs {
     Tab,
     /// A tab of views, not the Projects or Attention panel.
     Composite,
+    /// A document open in this client.
+    Document,
     /// Not in this prototype phase, with the reason.
     Later(&'static str),
 }
@@ -200,7 +209,7 @@ pub struct Meta {
 const PHASE_05: &str = "editing arrives in Phase 05";
 
 impl Cmd {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 59] = [
         Self::FindFile,
         Self::Open,
         Self::Save,
@@ -209,9 +218,13 @@ impl Cmd {
         Self::CopyRelativePath,
         Self::OpenDefaultApp,
         Self::ShowInFileManager,
+        Self::KeepOpen,
+        Self::RefreshNow,
         Self::Quit,
         Self::Undo,
         Self::Redo,
+        Self::ShowSource,
+        Self::ShowPreview,
         Self::FindInDocument,
         Self::ToggleFocusMode,
         Self::ActivateProject,
@@ -224,6 +237,8 @@ impl Cmd {
         Self::FitTerminal,
         Self::EndSession,
         Self::ShowChanges,
+        Self::ShowDiff,
+        Self::ChooseDiffTarget,
         Self::SwitchLayout,
         Self::SplitRight,
         Self::SplitDown,
@@ -245,6 +260,7 @@ impl Cmd {
         Self::HideArea,
         Self::ShowAreas,
         Self::ResetPlacement,
+        Self::ToggleGraphics,
         Self::NextInput,
         Self::GoToAttention,
         Self::DismissAttention,
@@ -333,6 +349,21 @@ impl Cmd {
                     "This machine's file manager, with the item selected",
                 )
             },
+            Self::KeepOpen => Meta {
+                aliases: "pin temporary tab",
+                ..m("file.keep-open", "Keep open", Files, 'k', Needs::Tab, "A Temporary tab stays when you browse on")
+            },
+            Self::RefreshNow => Meta {
+                aliases: "reload newer version",
+                ..m(
+                    "file.refresh",
+                    "Refresh now",
+                    Files,
+                    'f',
+                    Needs::Document,
+                    "Read the file again now, past the refresh timings",
+                )
+            },
             Self::Quit => Meta {
                 aliases: "exit close scry",
                 bindings: const { &[Binding::ctrl('q', "Ctrl+Q")] },
@@ -346,6 +377,14 @@ impl Cmd {
                 bindings: const { &[Binding::ctrl('y', "Ctrl+Y")] },
                 ..m("edit.redo", "Redo", Edit, 'r', Needs::Later(PHASE_05), "Redo the undone edit")
             },
+            Self::ShowSource => Meta {
+                aliases: "text raw markdown open source here",
+                ..m("doc.source", "Source", Edit, 's', Needs::Document, "The text, at what Preview showed at its top")
+            },
+            Self::ShowPreview => Meta {
+                aliases: "rendered markdown images diagrams",
+                ..m("doc.preview", "Preview", Edit, 'p', Needs::Document, "Markdown rendered, with images and diagrams")
+            },
             Self::FindInDocument => Meta {
                 bindings: const { &[Binding::ctrl('f', "Ctrl+F")] },
                 ..m(
@@ -353,7 +392,7 @@ impl Cmd {
                     "Find in document",
                     Search,
                     'f',
-                    Needs::Later("documents arrive in Phase 04"),
+                    Needs::Later("finding in a document is not in this prototype"),
                     "Search the focused document",
                 )
             },
@@ -457,6 +496,21 @@ impl Cmd {
                 aliases: "git status diff review",
                 ..m("git.changes", "Show changes", Git, 'c', Needs::Project, "The project's changed files in Projects")
             },
+            Self::ShowDiff => Meta {
+                aliases: "compare changes patch",
+                ..m("doc.diff", "Diff", Git, 'd', Needs::Document, "The file's Git diff; read only")
+            },
+            Self::ChooseDiffTarget => Meta {
+                aliases: "compare against staged head index",
+                ..m(
+                    "doc.diff-target",
+                    "Diff against…",
+                    Git,
+                    't',
+                    Needs::Document,
+                    "HEAD, staged changes or unstaged changes",
+                )
+            },
             Self::SwitchLayout => Meta {
                 aliases: "layout preset arrangement",
                 ..m(
@@ -556,6 +610,17 @@ impl Cmd {
                 Needs::Composite,
                 "Back to the layout's default group",
             ),
+            Self::ToggleGraphics => Meta {
+                aliases: "images diagrams pictures inline",
+                ..m(
+                    "view.graphics",
+                    "Toggle inline graphics",
+                    Views,
+                    'i',
+                    Needs::Nothing,
+                    "Images and diagrams in Preview, or their text",
+                )
+            },
             Self::NextInput => {
                 m("attention.next-input", "Next item needing input", Attention, 'n', Needs::Nothing, "Open it")
             }
@@ -692,9 +757,23 @@ pub fn context(target: &Target) -> Vec<Cmd> {
         Item::Workspace(_) => vec![Reconnect, ReconnectAll],
         Item::Project(..) => vec![ActivateProject, ShowChanges, NewAgentHere, NewShellHere],
         Item::Session { .. } => vec![Open, TakeControl, FitTerminal, DismissAttention, EndSession],
-        Item::Change { .. } | Item::File { .. } => {
+        Item::Change { .. } => {
             vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
         }
+        Item::File { .. } => vec![
+            Cmd::ShowSource,
+            Cmd::ShowPreview,
+            Cmd::ShowDiff,
+            Cmd::ChooseDiffTarget,
+            Cmd::RefreshNow,
+            Cmd::KeepOpen,
+            CopyPath,
+            CopyRelativePath,
+            OpenDefaultApp,
+            ShowInFileManager,
+            NewShellHere,
+            NewAgentHere,
+        ],
         Item::Root { .. } => vec![CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere],
     };
     if target.tab.is_some() {

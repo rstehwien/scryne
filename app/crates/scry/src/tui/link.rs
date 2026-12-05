@@ -26,6 +26,7 @@ use tokio::time::Instant;
 
 pub use super::attachments::{Command, Create};
 use super::attachments::{Ended, Reporter, Terminals};
+use super::fetch::Files;
 use super::model::{ChangedFile, Changes, DaemonInfo, Link, Message, Update, display};
 use crate::native::{Endpoint, OpenError, Session, Woke, describe};
 use crate::profiles::{Profile, Route};
@@ -304,6 +305,7 @@ async fn follow_terminals(
 ) -> Result<std::convert::Infallible, Ended> {
     let mut read: BTreeMap<Id, Value> = BTreeMap::new();
     let mut terminals = Terminals::default();
+    let mut files = Files::default();
     'subscription: loop {
         sync(session, view).await?;
         backoff.ready(elapsed());
@@ -318,6 +320,7 @@ async fn follow_terminals(
             let out = Reporter { index: worker.index, updates: &worker.updates };
             match woke {
                 Woke::Other(None) => return Err(Ended::Quit),
+                Woke::Other(Some(Command::Files(command))) => files.command(&out, session, command).await?,
                 Woke::Other(Some(command)) => terminals.command(&out, session, view, command).await?,
                 Woke::Daemon => {}
             }
@@ -339,6 +342,10 @@ async fn follow_terminals(
                                 continue 'subscription;
                             }
                         },
+                        DaemonEvent::File(event) => files.event(&out, &event)?,
+                        DaemonEvent::ResyncRequired(resync) if files.owns(&resync.subscription_id) => {
+                            files.resync(&out, &resync.subscription_id, resync.reason)?;
+                        }
                         DaemonEvent::ResyncRequired(_) => {
                             view.resync();
                             out.send(Update::Stale)?;
