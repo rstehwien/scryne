@@ -53,6 +53,17 @@ owner checks remain open; specs 009/010 still have owner and macOS checks.
   respecting its CLI's quoting and attachment rules.
 - [ ] Candidate: collect batch diff notes for explicit delivery to an agent,
   retain them for re-review, and offer styled Markdown source/navigation.
+  Fresh keeps diff comments per repository and exports them as Markdown or
+  JSON; see the [comparison](docs/comparison.md#fresh-and-micro-2026-12-05).
+- [ ] Candidate: a command an agent runs to show the user a file range with a
+  note in the running client, as Fresh's `open-file path:10-25@"message"
+  --wait`. It shows and drives nothing.
+- [ ] Candidate: Save All skips files changed on disk and reports which were
+  skipped and why (Fresh).
+- [ ] Candidate: Enter continues Markdown bullets, numbers and checkboxes in
+  Source (Fresh).
+- [ ] Candidate: baseline Source editing keys and mouse: Ctrl+S, Ctrl+Z,
+  double-click selects a word, triple-click a line (micro).
 
 ## File viewers, browser and media
 
@@ -118,7 +129,14 @@ current desktop split. [009](specs/009-previews-plan.md) owns existing checks;
 - [ ] Candidate: hooks rediscover the current protected endpoint on each call;
   no alternate privileged RPC semantics or implicit execution through output.
 - [ ] Candidate: browse recent conversations through each tool's supported
-  interface; distinguish live attach, restart and conversation resume.
+  interface; distinguish live attach, restart and conversation resume. Fresh
+  scans a machine for Claude and Codex transcripts and tmux panes and offers
+  to resume one; see the [comparison](docs/comparison.md#fresh-and-micro-2026-12-05).
+- [ ] Candidate: an Explain state command saying why a session shows as
+  working or waiting, and whether that came from the agent's hooks or was
+  guessed from output (Fresh).
+- [ ] Candidate: Jump to attention (next session needing input) and Jump back
+  to where the user was (Fresh).
 - [ ] Candidate: bounded last-message context in Inbox rows; hibernate only
   finished hidden tools if measurements justify it, never merely hidden work.
 
