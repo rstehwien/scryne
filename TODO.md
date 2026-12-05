@@ -258,7 +258,7 @@ implementation must remain distinguishable in documentation.
   (sandbox, navigator, layouts, terminals, documents, editing, browse/find/New
   file). Phase 08 developer testing waits for 015, so the file workflow and
   crash recovery are tested together; Phase 09 fixes the chosen findings.
-- [ ] [015 file operations](specs/015-file-operations-spec.md): `scryned`
+- [ ] [015 file operations](specs/015-file-operations-spec.md) ([plan](specs/015-file-operations-plan.md), awaiting approval): `scryned`
   `file.mkdir`, `file.rename` (rename and move), `file.copy` and `file.delete`
   to Trash; `scry mkdir`, `mv`, `cp` and `rm`; the same commands in `scry tui`;
   copy and move between workspaces driven by `scry`; and local draft recovery

@@ -1,0 +1,185 @@
+# Plan 015-file-operations
+
+Spec: [015-file-operations-spec.md](015-file-operations-spec.md).
+Status: not started; awaiting approval.
+
+## Run rules
+
+Phases 01–06 run one at a time, each in a fresh subagent; Phase 07 is the
+developer's. Every agent phase follows these rules.
+
+- Pass every check in `AGENTS.md`, including the Windows cross-build and
+  `cargo audit`, before marking a phase complete.
+- The only new dependency is `trash`, added in Phase 01. It and every crate it
+  pulls in carry a license allowed by the 014 spec's dependency rule. The
+  recovery lock uses `std::fs::File::try_lock`; SHA-256 uses the workspace's
+  `sha2`. Stop and report if a dependency fails a check.
+- Tests never touch the user's own daemon, client directories or Trash. Trash
+  sits behind one platform seam; tests use a Trash inside the test's temporary
+  directory, or a seam that reports it unavailable.
+- Daemon tests extend `app/crates/scryned/tests/files.rs`; CLI tests reuse the
+  temporary-daemon harness in `app/crates/scry/tests/cli.rs`; TUI tests use
+  `TestBackend` and the scripted mode in `app/crates/scry/src/tui/scripted.rs`.
+- Each phase ends with an Evidence block under its heading: modules added or
+  changed, tests added, check results, deviations and any developer observations
+  added to Phase 07.
+- A developer observation is never marked passed by an agent and never stops the run.
+
+## Phase 01 - Daemon mkdir, rename and delete
+
+Goal: `scryned` creates folders, renames and moves within one filesystem, and deletes to Trash or permanently, with replace.
+
+### Tasks
+- [ ] Protocol types in `scryne-protocol/src/methods.rs` for `file.mkdir`,
+      `file.rename` and `file.delete`, with `replace` and `permanent`; replace
+      the reserved row in `docs/scryned-protocol.md` with their schemas.
+- [ ] Platform seam for Trash (`trash` crate; macOS through `NSFileManager`, not
+      Finder) and for rename with no-replace semantics, returning a distinct
+      cross-device result.
+- [ ] `file.mkdir`, `file.rename` and `file.delete` as mutations through
+      `ops.rs`: root containment, links as links, conflicts, `replace` through
+      Trash, case-only rename, `expectedRevision` checks.
+- [ ] A rename that reports cross-device fails `unsupported` until Phase 02.
+- [ ] Watches report `renamed` with `to` for these operations.
+
+### Acceptance criteria
+- Tests cover each method's success, conflict, replace, case-only rename,
+  changed revision, outside root, link source, unavailable Trash with and
+  without `permanent`, operation lookup after a dropped reply, and the watch
+  events produced.
+
+### Developer observations (Phase 07)
+- Delete to Trash on Linux without a desktop session, on macOS over SSH, and on
+  Windows; the item appears in that platform's Trash.
+- Case-only rename on macOS and Windows.
+
+### Out of scope
+- Copy, cross-filesystem rename, client and TUI.
+
+### Risks / blockers
+- `trash` on Linux must use `$topdir/.Trash-$uid` for roots on other mounts;
+  confirm, or implement the freedesktop layout in the seam.
+- A case-insensitive volume is not available in Linux tests; test the case rule
+  through `platform::case_sensitive`.
+
+### Notes
+- `files/save.rs` holds the writer lock, link and conflict patterns to reuse.
+
+## Phase 02 - Daemon copy and cross-filesystem move
+
+Goal: `file.copy` copies files and folders as a cancellable job, and `file.rename` moves across filesystems.
+
+### Tasks
+- [ ] `file.copy` protocol type and schema row.
+- [ ] One recursive copy engine: progress, cancellation, links copied as links,
+      partial destination removed on cancel or failure.
+- [ ] `file.copy` with conflict and `replace` rules.
+- [ ] Cross-device `file.rename`: copy, verify, then delete the source
+      permanently; a failure removes the partial destination and keeps the source.
+
+### Acceptance criteria
+- Tests cover file and folder copy, cancellation mid-copy, failure cleanup,
+  replace, progress, and a cross-device move forced through the platform seam;
+  a real tmpfs root is used as well when the host has one.
+
+### Out of scope
+- Moves between workspaces.
+
+### Risks / blockers
+- A source changing during a folder copy; the job reports what it copied and
+  checks each file's revision as it reads it.
+
+## Phase 03 - Client core and CLI
+
+Goal: `scry mkdir`, `mv`, `cp` and `rm` work within and between workspaces, and `scry edit` keeps resumable copies.
+
+### Tasks
+- [ ] Client calls for the four methods with pending-operation records
+      (`scryne-client/src/pending.rs`).
+- [ ] A transfer module in `scry` shared by CLI and TUI: read, `file.mkdir`,
+      create-if-absent saves, SHA-256 check, permanent source delete for a move,
+      skipped non-file entries, temporary storage, conflict and replace.
+- [ ] Subcommands with into-folder TO, trailing-`/` refusal, `cp -r` accepted,
+      `--replace`, `--to-connection`, `--rev`, `--permanent`, exit codes 0–3.
+- [ ] `scry edit`: record workspace, path and revision beside each copy; no path
+      lists kept copies; `--resume ID` saves one.
+
+### Acceptance criteria
+- CLI tests run each subcommand against a temporary daemon, including into-folder,
+  refusal, `--replace`, unknown outcome, and listing and resuming a kept copy.
+- Folder copy and move between two temporary daemons, with an interrupted
+  transfer leaving the source.
+
+### Out of scope
+- TUI.
+
+## Phase 04 - TUI file commands
+
+Goal: every file and folder operation is available in `scry tui`.
+
+### Tasks
+- [ ] New folder, Rename, Move to…, Copy to…, Duplicate and Move to Trash in the
+      navigator context menu, palette and menus (`tui/commands.rs`, `tui/menus.rs`).
+- [ ] New file creates missing folders (`tui/newfile.rs`).
+- [ ] One dialog per command; folder picker across connected workspaces.
+- [ ] Trash confirmation; Delete permanently with a second confirmation.
+- [ ] Conflict dialog with Replace or another name.
+- [ ] Open documents follow renames; deleted ones show Deleted on host with Save
+      and restore.
+- [ ] Progress and cancel for copies, moves and transfers.
+
+### Acceptance criteria
+- Tests cover each dialog, conflict and Replace, document following, Deleted on
+  host, and progress with cancel.
+
+### Developer observations (Phase 07)
+- Each command against the sandbox's second workspace.
+
+### Out of scope
+- Draft recovery.
+
+## Phase 05 - Draft recovery
+
+Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on launch.
+
+### Tasks
+- [ ] Recovery store in the client state directory: per-document records,
+      atomic commits, 1 GiB budget, single-instance lock.
+- [ ] Checkpoints at least every two seconds, at state transitions and on
+      shutdown, driven by an injectable clock.
+- [ ] Restore on launch, connected or not; reconcile through Review.
+- [ ] Release on confirmed save of the current generation or Discard.
+- [ ] Recovery impaired with Save and export; read-only second instance.
+
+### Acceptance criteria
+- Tests cover checkpoint timing, restore, release, budget, write failure and the lock.
+- A test kills `scry tui` mid-edit, restarts it and finds the draft restored.
+
+### Developer observations (Phase 07)
+- Kill the terminal mid-edit and relaunch; start a second `scry tui`.
+
+### Risks / blockers
+- The kill test needs a TUI held running under scripted input; add a hold to
+  scripted mode if it lacks one.
+
+## Phase 06 - Walkthrough
+
+Goal: `docs/tui-walkthrough.md` covers each operation and crash recovery.
+
+### Tasks
+- [ ] A scenario per operation, one for a move between workspaces, one for crash
+      recovery, and CLI equivalents.
+
+### Acceptance criteria
+- Every scenario runs against the sandbox as written.
+
+## Phase 07 - Developer testing
+
+Goal: the developer runs the walkthrough and records observations, together with 014 Phase 08.
+
+### Tasks
+- [ ] Record the observations listed under Phases 01, 04 and 05.
+- [ ] Chosen fixes go to 014 Phase 09.
+
+### Acceptance criteria
+- Every observation is marked passed, failed or deferred by the developer.
