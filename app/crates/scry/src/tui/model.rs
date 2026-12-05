@@ -1,0 +1,403 @@
+//! What the TUI knows about each workspace: its connection, the daemon that
+//! served it last, and the last rows it synchronized. Rows outlive the
+//! connection, so a disconnected workspace keeps its projects and sessions,
+//! shown as stale. Connection workers ([`super::link`]) produce the
+//! [`Update`]s; nothing here does I/O.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use scryne_protocol::events::{Action, RowChange};
+use scryne_protocol::types::{Id, Location, Row, Version};
+use serde_json::Value;
+
+/// A workspace connection's state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Connecting,
+    /// Initialized and synchronized.
+    Connected,
+    /// The daemon, the route or the profile refused; retried only when asked.
+    Refused(String),
+    /// Unreachable or lost; retried after `retry`.
+    Disconnected {
+        reason: String,
+        retry: Option<Duration>,
+    },
+}
+
+/// The daemon behind a workspace, as its initialize reported it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DaemonInfo {
+    pub version: String,
+    pub protocol: Version,
+    pub platform: String,
+    pub workspace_id: Id,
+}
+
+/// One changed file of a repository, as `git.status` lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: String,
+    pub staged: bool,
+    pub unstaged: bool,
+}
+
+/// A repository's changed files; `truncated` when the list stopped short.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub files: Vec<ChangedFile>,
+    pub truncated: bool,
+}
+
+/// What a connection worker reports.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update {
+    Link(Link),
+    Daemon(DaemonInfo),
+    /// A complete view replacing every row.
+    Snapshot(Vec<Row>),
+    /// One journal event's changes.
+    Changes(Vec<RowChange>),
+    /// The view stopped following the journal; a snapshot follows.
+    Stale,
+    /// A repository's changed files, or `None` when they could not be read.
+    Repository {
+        id: Id,
+        changes: Option<Changes>,
+    },
+}
+
+/// An update for the workspace at `workspace` in the TUI's list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub workspace: usize,
+    pub update: Update,
+}
+
+/// One workspace: a connection profile and what it last showed.
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    /// The connection profile's name, which is also its label.
+    pub name: String,
+    pub workspace_id: Id,
+    /// Reached through the local route, so it shares this machine's files.
+    pub local: bool,
+    pub link: Link,
+    /// When the next automatic attempt is due.
+    pub retry_at: Option<Instant>,
+    pub daemon: Option<DaemonInfo>,
+    rows: BTreeMap<(String, Id), Row>,
+    /// The rows are the daemon's current view, not a leftover one.
+    synced: bool,
+    changes: BTreeMap<Id, Option<Changes>>,
+}
+
+fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
+    row.value.get(key).and_then(Value::as_str)
+}
+
+fn id_of(row: &Row, key: &str) -> Option<Id> {
+    text(row, key).and_then(|text| Id::new(text).ok())
+}
+
+/// A location as a relative path for display.
+pub fn display(location: &Location) -> String {
+    location.segments.iter().map(|name| name.value.as_str()).collect::<Vec<_>>().join("/")
+}
+
+impl Workspace {
+    pub fn new(name: &str, workspace_id: Id, local: bool) -> Self {
+        Self {
+            name: name.to_string(),
+            workspace_id,
+            local,
+            link: Link::Connecting,
+            retry_at: None,
+            daemon: None,
+            rows: BTreeMap::new(),
+            synced: false,
+            changes: BTreeMap::new(),
+        }
+    }
+
+    /// Applies one update; `now` dates a retry.
+    pub fn apply(&mut self, update: Update, now: Instant) {
+        match update {
+            Update::Link(link) => {
+                if link != Link::Connected {
+                    self.synced = false;
+                }
+                self.retry_at = match &link {
+                    Link::Disconnected { retry: Some(retry), .. } => Some(now + *retry),
+                    _ => None,
+                };
+                self.link = link;
+            }
+            Update::Daemon(info) => self.daemon = Some(info),
+            Update::Snapshot(rows) => {
+                self.rows = rows.into_iter().map(|row| ((row.kind.clone(), row.id.clone()), row)).collect();
+                let repositories: BTreeSet<Id> = self.rows_of("repository").map(|row| row.id.clone()).collect();
+                self.changes.retain(|id, _| repositories.contains(id));
+                self.synced = true;
+            }
+            Update::Changes(changes) => {
+                for change in changes {
+                    let key = (change.kind.clone(), change.id.clone());
+                    if let (Action::Put, Some(row)) = (change.action, change.row) {
+                        self.rows.insert(key, row);
+                    } else {
+                        if change.kind == "repository" {
+                            self.changes.remove(&change.id);
+                        }
+                        self.rows.remove(&key);
+                    }
+                }
+            }
+            Update::Stale => self.synced = false,
+            Update::Repository { id, changes } => {
+                self.changes.insert(id, changes);
+            }
+        }
+    }
+
+    /// Connected, and the rows are the daemon's current view.
+    pub fn live(&self) -> bool {
+        self.link == Link::Connected && self.synced
+    }
+
+    /// Rows were synchronized at some point, live or not.
+    pub fn known(&self) -> bool {
+        !self.rows.is_empty() || self.synced
+    }
+
+    pub fn rows_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Row> + 'a {
+        self.rows.values().filter(move |row| row.kind == kind)
+    }
+
+    pub fn row(&self, kind: &str, id: &Id) -> Option<&Row> {
+        self.rows.get(&(kind.to_string(), id.clone()))
+    }
+
+    /// Projects by name, then ID.
+    pub fn projects(&self) -> Vec<&Row> {
+        let mut projects: Vec<&Row> = self.rows_of("project").collect();
+        projects.sort_by(|a, b| text(a, "name").cmp(&text(b, "name")).then_with(|| a.id.cmp(&b.id)));
+        projects
+    }
+
+    pub fn project_name(&self, project: &Id) -> String {
+        self.row("project", project).and_then(|row| text(row, "name")).unwrap_or(project.as_str()).to_string()
+    }
+
+    /// The roots a project lists, in its order.
+    pub fn roots_of(&self, project: &Id) -> Vec<&Row> {
+        let Some(row) = self.row("project", project) else { return Vec::new() };
+        let items = row.value.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        items
+            .iter()
+            .filter_map(|item| item.get("rootId").and_then(Value::as_str))
+            .filter_map(|root| Id::new(root).ok())
+            .filter_map(|root| self.row("root", &root))
+            .collect()
+    }
+
+    /// The repositories a project's roots belong to or contain.
+    pub fn repositories_of(&self, project: &Id) -> BTreeSet<Id> {
+        let roots = self.roots_of(project);
+        let mut repositories: BTreeSet<Id> = roots.iter().filter_map(|root| id_of(root, "repositoryId")).collect();
+        let ids: BTreeSet<&Id> = roots.iter().map(|root| &root.id).collect();
+        repositories.extend(
+            self.rows_of("repository")
+                .filter(|row| id_of(row, "rootId").is_some_and(|root| ids.contains(&root)))
+                .map(|row| row.id.clone()),
+        );
+        repositories
+    }
+
+    /// Sessions of a project (`None`: sessions in no project), oldest first.
+    pub fn sessions_of(&self, project: Option<&Id>) -> Vec<&Row> {
+        let mut sessions: Vec<&Row> =
+            self.rows_of("session").filter(|row| id_of(row, "projectId").as_ref() == project).collect();
+        sessions.sort_by(|a, b| text(a, "startedAt").cmp(&text(b, "startedAt")).then_with(|| a.id.cmp(&b.id)));
+        sessions
+    }
+
+    /// The project a session belongs to.
+    pub fn project_of(&self, session: &Id) -> Option<Id> {
+        self.row("session", session).and_then(|row| id_of(row, "projectId"))
+    }
+
+    /// The attention row of a session.
+    pub fn attention(&self, session: &Id) -> Option<&Row> {
+        self.row("attention", session)
+            .or_else(|| self.rows_of("attention").find(|row| id_of(row, "sessionId").as_ref() == Some(session)))
+    }
+
+    /// A repository's changed files: `Some` when known. A repository whose
+    /// row counts nothing has none, read or not.
+    pub fn changes(&self, repository: &Id) -> Option<Changes> {
+        if let Some(known) = self.changes.get(repository) {
+            return known.clone();
+        }
+        let row = self.row("repository", repository)?;
+        let counts = row.value.get("counts")?;
+        let total: u64 = ["staged", "unstaged", "untracked", "conflicts"]
+            .iter()
+            .map(|key| counts.get(key).and_then(Value::as_u64).unwrap_or(0))
+            .sum();
+        (total == 0).then(Changes::default)
+    }
+
+    /// A session's label: the pinned label, the reported title, or its program.
+    pub fn session_label(&self, session: &Row) -> String {
+        if let Some(label) = text(session, "label").or_else(|| text(session, "title")).filter(|text| !text.is_empty()) {
+            return label.to_string();
+        }
+        if let Some(profile) = id_of(session, "profileId").and_then(|id| self.row("profile", &id))
+            && let Some(name) = text(profile, "name")
+        {
+            return name.to_string();
+        }
+        let argv = session.value.get("argv").and_then(Value::as_array);
+        let program = argv.and_then(|argv| argv.first()).and_then(Value::as_str).unwrap_or("session");
+        program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
+    }
+
+    /// Whether a session is an agent's: its attention row or profile says so.
+    pub fn is_agent(&self, session: &Row) -> bool {
+        let attention = self.attention(&session.id).and_then(|row| row.value.get("isAgent")).and_then(Value::as_bool);
+        let profile = id_of(session, "profileId").and_then(|id| self.row("profile", &id));
+        attention == Some(true)
+            || profile.is_some_and(|profile| {
+                profile.value.get("agent").and_then(Value::as_bool) == Some(true)
+                    || text(profile, "kind") == Some("agent")
+            })
+    }
+
+    /// The `icon` a session's profile names, if any.
+    pub fn profile_icon(&self, session: &Row) -> Option<&str> {
+        let profile = id_of(session, "profileId").and_then(|id| self.row("profile", &id))?;
+        text(profile, "icon")
+    }
+}
+
+/// The value of a string field of a row, for views.
+pub fn field<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
+    text(row, key)
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    //! Rows as a daemon sends them, for the TUI's model and view tests.
+
+    use scryne_protocol::types::{Id, Row};
+    use serde_json::{Value, json};
+
+    pub fn id(text: &str) -> Id {
+        Id::new(text).unwrap()
+    }
+
+    pub fn row(kind: &str, id: &str, value: Value) -> Row {
+        let Value::Object(value) = value else { panic!("a row value is an object") };
+        Row { kind: kind.into(), id: self::id(id), revision: self::id("r1"), value }
+    }
+
+    pub fn project(id: &str, name: &str, roots: &[&str]) -> Row {
+        let items: Vec<Value> = roots.iter().map(|root| json!({"kind": "root", "rootId": root})).collect();
+        row("project", id, json!({"name": name, "items": items, "meta": {}, "createdAt": "2026-12-01T00:00:00.000Z"}))
+    }
+
+    pub fn root(id: &str, path: &str, repository: Option<&str>) -> Row {
+        row(
+            "root",
+            id,
+            json!({"displayPath": path, "platform": "unix", "caseSensitive": true, "exists": true, "repositoryId": repository}),
+        )
+    }
+
+    pub fn repository(id: &str, root: &str, counts: [u64; 4], ahead: u64) -> Row {
+        let [staged, unstaged, untracked, conflicts] = counts;
+        row(
+            "repository",
+            id,
+            json!({"rootId": root, "head": "main", "detached": false, "upstream": "origin/main", "ahead": ahead,
+                   "behind": 0, "localOnly": false, "operation": "none",
+                   "counts": {"staged": staged, "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts},
+                   "truncated": false, "observedAt": "2026-12-01T00:00:00.000Z", "slow": false}),
+        )
+    }
+
+    pub fn session(id: &str, project: Option<&str>, state: &str, label: &str) -> Row {
+        row(
+            "session",
+            id,
+            json!({"projectId": project, "profileId": null, "argv": ["/bin/sh"], "label": label, "title": null,
+                   "state": state, "startedAt": format!("2026-12-01T00:00:0{}.000Z", id.len() % 10)}),
+        )
+    }
+
+    pub fn attention(session: &str, status: &str, unread: bool, agent: bool) -> Row {
+        row(
+            "attention",
+            session,
+            json!({"sessionId": session, "status": status, "source": "report", "unread": unread, "isAgent": agent,
+                   "app": null, "message": format!("{status} message"), "since": "2026-12-01T00:00:00.000Z", "exit": null}),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use super::*;
+
+    #[test]
+    fn rows_survive_a_lost_connection_but_are_no_longer_live() {
+        let now = Instant::now();
+        let mut workspace = Workspace::new("alpha", id("w1"), true);
+        assert!(!workspace.live() && !workspace.known());
+        workspace.apply(Update::Snapshot(vec![project("p1", "atlas", &[])]), now);
+        workspace.apply(Update::Link(Link::Connected), now);
+        assert!(workspace.live());
+        let lost = Link::Disconnected { reason: "gone".into(), retry: Some(Duration::from_secs(2)) };
+        workspace.apply(Update::Link(lost), now);
+        assert!(!workspace.live() && workspace.known());
+        assert_eq!(workspace.projects().len(), 1, "the last rows are kept");
+        assert_eq!(workspace.retry_at, Some(now + Duration::from_secs(2)));
+        workspace.apply(Update::Link(Link::Connected), now);
+        assert!(!workspace.live(), "a reconnect is live only after its snapshot");
+    }
+
+    #[test]
+    fn changes_put_and_remove_rows() {
+        let now = Instant::now();
+        let mut workspace = Workspace::new("alpha", id("w1"), true);
+        workspace.apply(Update::Snapshot(vec![project("p1", "atlas", &[])]), now);
+        let put = RowChange {
+            action: Action::Put,
+            kind: "project".into(),
+            id: id("p2"),
+            row: Some(project("p2", "beacon", &[])),
+        };
+        let remove = RowChange { action: Action::Remove, kind: "project".into(), id: id("p1"), row: None };
+        workspace.apply(Update::Changes(vec![put, remove]), now);
+        let names: Vec<String> = workspace.projects().iter().map(|row| workspace.project_name(&row.id)).collect();
+        assert_eq!(names, ["beacon"]);
+    }
+
+    #[test]
+    fn a_clean_repository_has_no_changes_before_any_status_read() {
+        let now = Instant::now();
+        let mut workspace = Workspace::new("alpha", id("w1"), true);
+        workspace.apply(
+            Update::Snapshot(vec![repository("g1", "r1", [0; 4], 0), repository("g2", "r1", [1, 0, 0, 0], 0)]),
+            now,
+        );
+        assert_eq!(workspace.changes(&id("g1")), Some(Changes::default()));
+        assert_eq!(workspace.changes(&id("g2")), None, "unknown until read");
+        workspace.apply(Update::Repository { id: id("g2"), changes: Some(Changes::default()) }, now);
+        assert_eq!(workspace.changes(&id("g2")), Some(Changes::default()));
+    }
+}

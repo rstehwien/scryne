@@ -1,0 +1,143 @@
+//! About: this client's build and platform, and for each workspace the
+//! daemon that serves it. A daemon reached earlier but not now is shown as
+//! stale; one never reached is unavailable. It also shows the event loop's
+//! measurements.
+
+use std::time::Duration;
+
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Line;
+use scryne_protocol::types::VERSION;
+
+use super::glyphs::Glyphs;
+use super::model::{Link, Workspace};
+
+/// The event loop's measurements: how long drawing and applying updates take.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub frames: u64,
+    pub last_render: Duration,
+    pub max_render: Duration,
+    pub updates: u64,
+    pub last_batch: Duration,
+    pub max_batch: Duration,
+}
+
+impl Stats {
+    pub fn rendered(&mut self, took: Duration) {
+        self.frames += 1;
+        self.last_render = took;
+        self.max_render = self.max_render.max(took);
+    }
+
+    pub fn applied(&mut self, updates: u64, took: Duration) {
+        self.updates += updates;
+        self.last_batch = took;
+        self.max_batch = self.max_batch.max(took);
+    }
+}
+
+pub const SITE: &str = "https://scryne.com/";
+
+fn micros(duration: Duration) -> u128 {
+    duration.as_micros()
+}
+
+/// The About text.
+pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats) -> Vec<Line<'static>> {
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    let build = option_env!("SCRYNE_BUILD").unwrap_or("dev");
+    let mut lines = vec![
+        Line::from(format!("Scry {} (build {build})", env!("CARGO_PKG_VERSION"))).style(Style::new().bold()),
+        Line::from(format!(
+            "{}/{} · protocol {}.{} · build date unavailable",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            VERSION.major,
+            VERSION.minor
+        )),
+        Line::styled(SITE, Style::new().underlined()),
+        Line::from(""),
+        Line::from("Workspaces").style(Style::new().bold()),
+    ];
+    if workspaces.is_empty() {
+        lines.push(Line::styled("  none: add one with `scry login`", dim));
+    }
+    for workspace in workspaces {
+        let state = match &workspace.link {
+            Link::Connected => "live",
+            Link::Connecting => "connecting",
+            Link::Refused(_) => "refused",
+            Link::Disconnected { .. } => "disconnected",
+        };
+        let daemon = match &workspace.daemon {
+            Some(daemon) => {
+                let stale = if workspace.link == Link::Connected { "" } else { " (stale)" };
+                format!(
+                    "scryned {} · protocol {}.{} · {}{stale}",
+                    daemon.version, daemon.protocol.major, daemon.protocol.minor, daemon.platform
+                )
+            }
+            None => "scryned version unavailable".into(),
+        };
+        let route = if workspace.local { "local" } else { "remote" };
+        lines.push(Line::from(format!("  {}  {daemon}", workspace.name)));
+        lines.push(Line::styled(format!("    {} · {route} route · {state}", workspace.workspace_id.as_str()), dim));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(format!(
+        "Glyphs: {}{}",
+        glyphs.set().name(),
+        if glyphs.overridden().next().is_some() { " with overrides" } else { "" }
+    )));
+    lines.push(Line::from(format!(
+        "Event loop: {} frames, last {} µs, slowest {} µs; {} updates, last batch {} µs, slowest {} µs",
+        stats.frames,
+        micros(stats.last_render),
+        micros(stats.max_render),
+        stats.updates,
+        micros(stats.last_batch),
+        micros(stats.max_batch)
+    )));
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+
+    use scryne_protocol::types::Version;
+
+    use super::super::glyphs::GlyphSet;
+    use super::super::model::fixtures::id;
+    use super::super::model::{DaemonInfo, Update};
+    use super::super::summary::plain;
+    use super::*;
+
+    #[test]
+    fn about_names_each_workspace_daemon_and_marks_stale_and_unavailable_ones() {
+        let now = Instant::now();
+        let info = |version: &str| DaemonInfo {
+            version: version.into(),
+            protocol: Version { major: 0, minor: 2 },
+            platform: "linux".into(),
+            workspace_id: id("w1"),
+        };
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(Update::Daemon(info("0.0.1")), now);
+        alpha.apply(Update::Link(Link::Connected), now);
+        let mut beta = Workspace::new("beta", id("w2"), false);
+        beta.apply(Update::Daemon(info("0.0.2")), now);
+        beta.apply(Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }), now);
+        let gamma = Workspace::new("gamma", id("w3"), false);
+        let glyphs = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
+        let text: Vec<String> = lines(&[alpha, beta, gamma], &glyphs, &Stats::default()).iter().map(plain).collect();
+        assert!(text[0].starts_with("Scry "), "{text:?}");
+        assert!(text.contains(&SITE.to_string()));
+        assert!(text.contains(&"  alpha  scryned 0.0.1 · protocol 0.2 · linux".to_string()), "{text:?}");
+        assert!(text.contains(&"  beta  scryned 0.0.2 · protocol 0.2 · linux (stale)".to_string()), "{text:?}");
+        assert!(text.contains(&"  gamma  scryned version unavailable".to_string()), "{text:?}");
+        assert!(text.contains(&"    w2 · remote route · disconnected".to_string()), "{text:?}");
+    }
+}

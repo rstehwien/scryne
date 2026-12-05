@@ -132,7 +132,7 @@ pub(crate) fn local(paths: &Paths, start: bool) -> Result<Descriptor> {
     daemon::read_descriptor(paths).map_err(|error| failed(format!("the daemon's descriptor: {error}")))
 }
 
-fn config(profiles: &mut Profiles, workspace_id: Id, secret: String) -> Config {
+pub(crate) fn config(profiles: &mut Profiles, workspace_id: Id, secret: String) -> Config {
     let installation_id = profiles.installation_id.get_or_insert_with(scryned::server::new_id).clone();
     Config {
         workspace_id,

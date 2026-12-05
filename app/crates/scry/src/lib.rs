@@ -11,4 +11,5 @@ pub mod run;
 pub mod secrets;
 pub mod terminal;
 pub mod tty;
+pub mod tui;
 pub mod workspace;

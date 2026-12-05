@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: draft for human review; no phase started.
+Status: Phase 01 complete; Phase 02 not started.
 
 ## Run rules
 
@@ -27,17 +27,17 @@ developer's. Every agent phase follows these rules.
 Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projects navigator.
 
 ### Tasks
-- [ ] `scripts/tui-sandbox.sh` and `.ps1`: two daemons, fixture repository and
+- [x] `scripts/tui-sandbox.sh` and `.ps1`: two daemons, fixture repository and
       projects, shell and fixture-agent profiles, isolated client directory, `--reset`.
-- [ ] `scry tui` subcommand with a Ratatui/Crossterm event loop that keeps
+- [x] `scry tui` subcommand with a Ratatui/Crossterm event loop that keeps
       connection work off the render path.
-- [ ] Connect every Scry connection profile; show connecting, connected, refused
+- [x] Connect every Scry connection profile; show connecting, connected, refused
       and disconnected states, and reconnect.
-- [ ] Projects navigator: workspaces, projects, Sessions/Changes/Files sections,
+- [x] Projects navigator: workspaces, projects, Sessions/Changes/Files sections,
       Focus mode, global attention panel.
-- [ ] Glyph table with `nerd`, `unicode` and `ascii` sets, overrides and first-start
+- [x] Glyph table with `nerd`, `unicode` and `ascii` sets, overrides and first-start
       check; adaptive summaries in the chosen set.
-- [ ] About shows client and per-workspace daemon versions.
+- [x] About shows client and per-workspace daemon versions.
 
 ### Acceptance criteria
 - `scripts/tui-sandbox.sh` and `--reset` work on Linux.
@@ -57,6 +57,76 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
 ### Notes
 - `scripts/smoke.sh:39` already isolates daemon and client directories this way.
 - `app/crates/scry/src/native.rs:20` is the connection the TUI reuses.
+
+### Evidence
+
+- Modules added: `app/crates/scry/src/tui/` (`mod`, `link`, `model`, `summary`,
+  `glyphs`, `config`, `navigator`, `attention`, `about`, `app`); `scry tui` in
+  `main.rs`; `run::config` made `pub(crate)`. Scripts: `scripts/tui-sandbox.sh`,
+  `scripts/tui-sandbox.ps1`, fixtures in `scripts/tui-fixtures/`.
+- TUI module map (also in `tui/mod.rs`); only `mod` and `link` do I/O:
+
+  | Module | Holds | Phase |
+  | --- | --- | --- |
+  | `mod` | Settings, profiles, dialers, terminal, event loop, `--snapshot` | 01 |
+  | `link` | One connection worker per profile: connect, sync, follow, reconnect | 01 |
+  | `model` | Per-workspace link, daemon, last rows, changed files | 01 |
+  | `summary` | Counts and adaptive summary layout | 01 |
+  | `glyphs`, `config` | Glyph table, sets, overrides; `tui.toml` | 01 |
+  | `navigator`, `attention`, `about` | Projects navigator, attention panel, About | 01 |
+  | `app` | Model, keys, screen: panels, status line, overlays | 01 |
+  | `layout`, `commands`, `palette`, `menus`, `persist` | Layouts, routing, command registry, client state | 02 |
+  | `terminal`, `host` | Terminal panels; opener and clipboard boundary | 03 |
+  | `document`, `render` | Source, Preview, Diff; render jobs | 04 |
+  | `buffer`, `save` | Shared buffer, undo, light save and review | 05 |
+
+- Run: `scripts/tui-sandbox.sh` (builds, sets up `app/target/tui-sandbox`, runs
+  `scry tui`, stops the daemons on exit); `--reset`; `--no-tui` (prints the
+  environment for `scry tui` and leaves the daemons up); `--stop [alpha|beta]`;
+  `--keep`. Non-interactive check: `scry tui --snapshot 110x26 [--keys down,enter]
+  [--glyphs unicode]` prints one screen. Phase 01 keys: arrows or `hjkl`, Enter,
+  Tab, `f` Focus mode, `r` reconnect, `a` About, `g` glyph check, `q` quit.
+- Tests added: 30 unit tests in `tui::*` (glyph one-cell widths, emoji and
+  selector refusal, overrides; summary counts with shared-repository and
+  staged+unstaged deduplication; stale and unavailable never zero; word to glyph
+  to wrap fallback measured in cells; Focus mode, selection by identity,
+  stale workspace rendering, scroll anchor; attention order and reveal; About
+  stale and unavailable daemons; first-start glyph check; `TestBackend`
+  screens). `tests/tui.rs` (2): two in-process daemons on the local and a pinned
+  WSS route, changed files counted from `git.status`, stopping beta marks it
+  Disconnected and stale while alpha stays live, Reconnect restores it; refused
+  token, missing daemon and missing token told apart.
+- Sandbox verified on Linux: `--no-tui`, `--snapshot` against both daemons,
+  fixture agent raised needs input, `--stop beta`, `--reset` restored fixtures;
+  interactive run driven through a pty (glyph check, About, `q`), daemons
+  stopped on exit; no processes left.
+- Loop measurement: a full redraw at 200×60 with two workspaces of 20 projects ×
+  25 sessions and 2,000 changed files takes 2.7 ms median, 3.0 ms max (release),
+  19.6/27 ms (debug). About shows live frame and update-batch timings.
+- Checks: fmt, pedantic clippy, `cargo test --workspace`, both wasm builds,
+  Windows clippy and build, `cargo audit` (2 allowed yanked warnings,
+  unchanged) all pass.
+- Dependencies: `ratatui` 0.30.2 (MIT; features `crossterm_0_29`,
+  `layout-cache`, `underline-color`), `crossterm` 0.29.0 (MIT; default
+  features, including `bracketed-paste`), `toml` 1.2.3 (MIT OR Apache-2.0).
+  New transitive crates are MIT, MIT OR Apache-2.0, or Apache-2.0 OR BSL-1.0.
+- Deviations:
+  - Sandbox alpha uses the local route; beta uses a pinned WSS route on
+    loopback, since the local route reads one daemon's descriptor per process.
+    Beta therefore stands in for a remote workspace (Open/Show disabled in
+    Phase 03).
+  - Files lists project roots only; folder browsing comes with Phase 03's file
+    actions. Sessions in no project count in the workspace summary but are not
+    listed.
+  - Review counts repositories ahead of their upstream; there are no review
+    markers yet. A project counts the whole repository its root is in.
+  - `crossterm`'s `osc52` feature and `insta` wait for the phases that use
+    them; rendering tests compare `TestBackend` text.
+  - The TUI skips the CLI's pending-operation settle at connect because it
+    sends no mutations yet; Phase 05 adds it for saves.
+  - Rows of a lost workspace are kept in memory only; a fresh `scry tui` whose
+    daemon is down shows the workspace as unknown, never zero.
+- Developer observations added to Phase 07: below.
 
 ## Phase 02 - Layout, commands and input
 
@@ -190,6 +260,15 @@ Goal: the developer can test every spec area from one guide.
 ## Phase 07 - Developer testing
 
 Goal: the developer runs the walkthrough on real terminals and platforms.
+
+### Developer observations
+- [ ] Phase 01: `scripts/tui-sandbox.sh` on macOS.
+- [ ] Phase 01: `scripts/tui-sandbox.ps1` on Windows (not run by the agent: no
+      PowerShell on the Linux host).
+- [ ] Phase 01: each glyph set, and the first-start glyph check, in each terminal used.
+- [ ] Phase 01: stopping beta with `--stop beta` during a run marks it stale and
+      leaves alpha live; `r` reconnects once `--no-tui` from another terminal
+      restarts it.
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.

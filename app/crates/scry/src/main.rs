@@ -216,6 +216,25 @@ enum Command {
         #[arg(long)]
         title: Option<String>,
     },
+    /// The terminal UI prototype: every connection profile's workspace in
+    /// one Projects navigator, with attention across them. It never starts
+    /// a daemon.
+    Tui {
+        /// Print one screen of this size, such as 100x30, as text and exit
+        /// once the workspaces settle, instead of running interactively.
+        #[arg(long, value_name = "WxH")]
+        snapshot: Option<String>,
+        /// With --snapshot: keys pressed first, comma-separated (down,
+        /// enter, tab, a ...).
+        #[arg(long, requires = "snapshot")]
+        keys: Option<String>,
+        /// With --snapshot: the longest to wait for the workspaces, in seconds.
+        #[arg(long, default_value_t = 10, requires = "snapshot")]
+        wait: u64,
+        /// Draw with this glyph set (nerd, unicode or ascii) this run only.
+        #[arg(long, value_name = "SET")]
+        glyphs: Option<String>,
+    },
 }
 
 /// The route of `scry login`.
@@ -659,6 +678,22 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
             };
             attention::report(&context, report).await
         }
+        Command::Tui { snapshot, keys, wait, glyphs } => {
+            let usage = Error::Usage;
+            let options = scry::tui::Options {
+                snapshot: snapshot.as_deref().map(scry::tui::parse_size).transpose().map_err(usage)?,
+                keys: scry::tui::parse_keys(keys.as_deref().unwrap_or_default()).map_err(usage)?,
+                wait: std::time::Duration::from_secs(wait),
+                glyphs: match glyphs.as_deref() {
+                    None => None,
+                    Some(name) => Some(
+                        scry::tui::glyphs::GlyphSet::parse(name)
+                            .ok_or_else(|| usage(format!("{name} is not nerd, unicode or ascii")))?,
+                    ),
+                },
+            };
+            scry::tui::run(&context, options).await
+        }
     }
 }
 
@@ -678,7 +713,13 @@ fn main() -> ExitCode {
 }
 
 fn run_cli(cli: Cli) -> ExitCode {
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    // The TUI's connection workers run beside its event loop.
+    let mut builder = if matches!(cli.command, Command::Tui { .. }) {
+        tokio::runtime::Builder::new_multi_thread()
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+    };
+    let runtime = match builder.enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => return Error::Failed(error.to_string()).exit(),
     };

@@ -1,0 +1,357 @@
+//! Connection workers: one task per connection profile. Each connects,
+//! synchronizes every row kind, follows the journal, reads changed files
+//! when a repository's counts move, and reconnects with backoff after a
+//! loss. It reports [`Update`]s over a channel and never touches the
+//! terminal, so the render loop never waits on a daemon.
+//!
+//! A worker never starts a daemon. A refusal (a token the daemon does not
+//! accept, another workspace, a protocol mismatch) is retried only when the
+//! user asks; an unreachable or lost daemon is retried after the backoff.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use scryne_client::backoff::Backoff;
+use scryne_client::connection::{Config, Lost};
+use scryne_client::sync::{Applied, View};
+use scryne_protocol::events::DaemonEvent;
+use scryne_protocol::methods::{GitStatusItem, Ready, RowsPage, Subscribed};
+use scryne_protocol::rows::KINDS;
+use scryne_protocol::types::{Id, Page, Row};
+use scryned::paths::Paths;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
+
+use super::model::{ChangedFile, Changes, DaemonInfo, Link, Message, Update, display};
+use crate::native::{Endpoint, OpenError, Session, Woke, describe};
+use crate::profiles::{Profile, Route};
+use crate::{route, run};
+
+/// What the TUI asks of a worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Try now, instead of waiting out the backoff or a refusal.
+    Reconnect,
+}
+
+/// Everything a worker needs to reach one workspace.
+pub struct Dialer {
+    pub name: String,
+    pub profile: Profile,
+    /// The session configuration with its token, or why there is none.
+    pub config: Result<Config, String>,
+    /// The daemon directories the local route reads its descriptor from.
+    pub daemon: Paths,
+}
+
+/// The most changed files read for one repository.
+pub const CHANGED_FILES: usize = 1000;
+/// How long a worker waits for the daemon between checks of its channel.
+const IDLE: Duration = Duration::from_secs(5);
+
+/// Starts the worker for the workspace at `index`; dropping the returned
+/// sender ends it.
+pub fn spawn(index: usize, dialer: Dialer, updates: UnboundedSender<Message>) -> UnboundedSender<Command> {
+    let (commands, received) = unbounded_channel();
+    tokio::spawn(work(Worker { index, dialer, updates, commands: received }));
+    commands
+}
+
+struct Worker {
+    index: usize,
+    dialer: Dialer,
+    updates: UnboundedSender<Message>,
+    commands: UnboundedReceiver<Command>,
+}
+
+/// How one attempt ended.
+enum Ended {
+    /// The TUI went away.
+    Quit,
+    Refused(String),
+    Lost(String),
+}
+
+impl Worker {
+    /// Reports an update; `false` once the TUI has gone.
+    fn send(&self, update: Update) -> bool {
+        self.updates.send(Message { workspace: self.index, update }).is_ok()
+    }
+}
+
+fn random() -> u32 {
+    let bytes = scryned::server::random32();
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+async fn work(mut worker: Worker) {
+    let base = Instant::now();
+    let elapsed = || u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut backoff = Backoff::default();
+    let mut view = View::new(KINDS);
+    loop {
+        if !worker.send(Update::Link(Link::Connecting)) {
+            return;
+        }
+        let wait = match attempt(&mut worker, &mut view, &mut backoff, &elapsed).await {
+            Ended::Quit => return,
+            Ended::Refused(reason) => {
+                worker.send(Update::Link(Link::Refused(reason)));
+                None
+            }
+            Ended::Lost(reason) => {
+                view.resync();
+                let delay = Duration::from_millis(backoff.failed(elapsed(), random()));
+                worker.send(Update::Link(Link::Disconnected { reason, retry: Some(delay) }));
+                Some(delay)
+            }
+        };
+        let woke = match wait {
+            Some(delay) => tokio::time::timeout(delay, worker.commands.recv()).await,
+            None => Ok(worker.commands.recv().await),
+        };
+        if matches!(woke, Ok(None)) {
+            return;
+        }
+    }
+}
+
+/// Where the profile's daemon is. The local route reads the descriptor of
+/// the daemon directories it was given each time and checks its workspace
+/// before anything is sent; nothing starts a daemon.
+async fn endpoint(dialer: &Dialer) -> Result<Endpoint, Ended> {
+    let reason = |error: run::Error| match error {
+        run::Error::Failed(message) | run::Error::Usage(message) | run::Error::Unknown { message, .. } => message,
+    };
+    let profile = &dialer.profile;
+    if profile.route != Route::Local {
+        return route::endpoint(&profile.route, profile.trust.as_ref(), false)
+            .map_err(|error| Ended::Refused(reason(error)));
+    }
+    let paths = dialer.daemon.clone();
+    let descriptor = tokio::task::spawn_blocking(move || run::local(&paths, false))
+        .await
+        .map_err(|error| Ended::Lost(error.to_string()))?
+        .map_err(|error| Ended::Lost(reason(error)))?;
+    if descriptor.workspace_id != profile.workspace_id {
+        return Err(Ended::Refused(format!(
+            "the local daemon serves workspace {}, not {}; nothing was sent",
+            descriptor.workspace_id.as_str(),
+            profile.workspace_id.as_str()
+        )));
+    }
+    Ok(Endpoint::pinned(&descriptor.url, descriptor.spki_sha256))
+}
+
+async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, elapsed: &impl Fn() -> u64) -> Ended {
+    let config = match &worker.dialer.config {
+        Ok(config) => config.clone(),
+        Err(why) => return Ended::Refused(why.clone()),
+    };
+    let endpoint = match endpoint(&worker.dialer).await {
+        Ok(endpoint) => endpoint,
+        Err(ended) => return ended,
+    };
+    let mut session = match Session::open(&endpoint, config).await {
+        Ok(session) => session,
+        Err(OpenError::Lost(lost @ (Lost::Refused(_) | Lost::WrongWorkspace(_) | Lost::Protocol(_)))) => {
+            return Ended::Refused(describe(&lost));
+        }
+        Err(error @ OpenError::Url(_)) => return Ended::Refused(error.to_string()),
+        Err(error) => return Ended::Lost(error.to_string()),
+    };
+    let initialized = session.initialized();
+    let platform = serde_json::to_value(initialized.platform).ok().and_then(|value| value.as_str().map(str::to_string));
+    let info = DaemonInfo {
+        version: initialized.daemon_version.clone(),
+        protocol: initialized.version,
+        platform: platform.unwrap_or_default(),
+        workspace_id: initialized.workspace_id.clone(),
+    };
+    if !worker.send(Update::Daemon(info)) {
+        return Ended::Quit;
+    }
+    let ended = follow(worker, &mut session, view, backoff, elapsed).await;
+    if matches!(ended, Ended::Quit) {
+        session.close().await;
+    }
+    ended
+}
+
+async fn query<T: DeserializeOwned>(session: &mut Session, method: &str, params: Value) -> Result<T, Ended> {
+    match session.call(method, params).await {
+        Ok(Ok(value)) => serde_json::from_value(value)
+            .map_err(|error| Ended::Lost(format!("an unreadable reply to {method}: {error}"))),
+        Ok(Err(error)) => Err(Ended::Lost(format!("{method}: {}", error.message))),
+        Err(lost) => Err(Ended::Lost(describe(&lost))),
+    }
+}
+
+/// Subscribes to every kind: a snapshot, every page, ready.
+async fn sync(session: &mut Session, view: &mut View) -> Result<(), Ended> {
+    let incarnation = session.initialized().incarnation.clone();
+    let subscribed: Subscribed = query(session, "state.subscribe", view.subscribe_params(&incarnation)).await?;
+    let sequence = if let Some(sequence) = view.subscribed(&incarnation, &subscribed) {
+        sequence
+    } else {
+        let mut cursor: Option<Id> = None;
+        loop {
+            let mut params = json!({"snapshotId": subscribed.snapshot_id, "limit": 200});
+            if let Some(cursor) = &cursor {
+                params["cursor"] = json!(cursor);
+            }
+            let page: RowsPage = query(session, "state.page", params).await?;
+            match view.page(page) {
+                Ok(Some(next)) => cursor = Some(next),
+                Ok(None) => return Err(Ended::Lost("a snapshot page without a cursor".into())),
+                Err(sequence) => break sequence,
+            }
+        }
+    };
+    let params =
+        json!({"subscriptionId": subscribed.subscription_id, "sequence": scryne_protocol::types::U64(sequence)});
+    let _: Ready = query(session, "state.ready", params).await?;
+    view.ready(sequence);
+    Ok(())
+}
+
+/// What a repository row says that changes its file list.
+fn fingerprint(row: &Row) -> Value {
+    json!([row.value.get("counts"), row.value.get("head"), row.value.get("operation")])
+}
+
+/// A repository's changed files, one per path, up to [`CHANGED_FILES`].
+async fn changed_files(session: &mut Session, repository: &Id) -> Result<Option<Changes>, Ended> {
+    let mut changes = Changes::default();
+    let mut cursor: Option<Id> = None;
+    loop {
+        let mut params = json!({"repositoryId": repository, "limit": 200});
+        if let Some(cursor) = &cursor {
+            params["cursor"] = json!(cursor);
+        }
+        let page: Page<GitStatusItem> = match session.call("git.status", params).await {
+            Ok(Ok(value)) => match serde_json::from_value(value) {
+                Ok(page) => page,
+                Err(_) => return Ok(None),
+            },
+            // The repository changed between pages or went away: unknown.
+            Ok(Err(_)) => return Ok(None),
+            Err(lost) => return Err(Ended::Lost(describe(&lost))),
+        };
+        for item in page.items {
+            let status = serde_json::to_value(item.status).ok().and_then(|value| value.as_str().map(str::to_string));
+            changes.files.push(ChangedFile {
+                path: display(&item.path),
+                status: status.unwrap_or_default(),
+                staged: item.staged,
+                unstaged: item.unstaged,
+            });
+        }
+        if changes.files.len() >= CHANGED_FILES {
+            changes.files.truncate(CHANGED_FILES);
+            changes.truncated = true;
+            break;
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    changes.files.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.files.dedup_by(|a, b| a.path == b.path);
+    Ok(Some(changes))
+}
+
+/// Reads the changed files of every repository whose row moved since the
+/// last read.
+async fn refresh(
+    worker: &Worker,
+    session: &mut Session,
+    view: &View,
+    read: &mut BTreeMap<Id, Value>,
+) -> Result<(), Ended> {
+    let repositories: Vec<Row> = view.rows().filter(|row| row.kind == "repository").cloned().collect();
+    read.retain(|id, _| repositories.iter().any(|row| &row.id == id));
+    for row in repositories {
+        let print = fingerprint(&row);
+        if read.get(&row.id) == Some(&print) {
+            continue;
+        }
+        let changes = changed_files(session, &row.id).await?;
+        if changes.is_some() {
+            read.insert(row.id.clone(), print);
+        } else {
+            read.remove(&row.id);
+        }
+        if !worker.send(Update::Repository { id: row.id.clone(), changes }) {
+            return Err(Ended::Quit);
+        }
+    }
+    Ok(())
+}
+
+async fn follow(
+    worker: &mut Worker,
+    session: &mut Session,
+    view: &mut View,
+    backoff: &mut Backoff,
+    elapsed: &impl Fn() -> u64,
+) -> Ended {
+    let mut read: BTreeMap<Id, Value> = BTreeMap::new();
+    'subscription: loop {
+        if let Err(ended) = sync(session, view).await {
+            return ended;
+        }
+        backoff.ready(elapsed());
+        if !worker.send(Update::Snapshot(view.rows().cloned().collect())) || !worker.send(Update::Link(Link::Connected))
+        {
+            return Ended::Quit;
+        }
+        read.clear();
+        if let Err(ended) = refresh(worker, session, view, &mut read).await {
+            return ended;
+        }
+        loop {
+            match session.wait(&mut worker.commands, IDLE).await {
+                Err(lost) => return Ended::Lost(describe(&lost)),
+                Ok(Woke::Other(None)) => return Ended::Quit,
+                Ok(Woke::Other(Some(Command::Reconnect)) | Woke::Daemon) => {}
+            }
+            // No terminal is attached; frames are for later phases.
+            session.frames.clear();
+            let mut repositories = false;
+            while let Some(event) = session.events.pop_front() {
+                match event {
+                    DaemonEvent::State(state) => match view.event(&state) {
+                        Applied::Applied => {
+                            repositories |= state.changes.iter().any(|change| change.kind == "repository");
+                            if !worker.send(Update::Changes(state.changes)) {
+                                return Ended::Quit;
+                            }
+                        }
+                        Applied::Ignored => {}
+                        Applied::Gap => {
+                            if !worker.send(Update::Stale) {
+                                return Ended::Quit;
+                            }
+                            continue 'subscription;
+                        }
+                    },
+                    DaemonEvent::ResyncRequired(_) => {
+                        view.resync();
+                        if !worker.send(Update::Stale) {
+                            return Ended::Quit;
+                        }
+                        continue 'subscription;
+                    }
+                    _ => {}
+                }
+            }
+            if repositories && let Err(ended) = refresh(worker, session, view, &mut read).await {
+                return ended;
+            }
+        }
+    }
+}

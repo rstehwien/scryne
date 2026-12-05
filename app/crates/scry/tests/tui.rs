@@ -1,0 +1,338 @@
+//! `scry tui`'s connection workers and navigator against two real daemons in
+//! this process: one on the local route, one on a pinned WSS route, as the
+//! sandbox runs them. Each has its own daemon and client directories under
+//! the temporary directory; nothing touches the user's.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use scry::profiles::{Profile, Route, Trust};
+use scry::tui::app::{App, text};
+use scry::tui::glyphs::GlyphSet;
+use scry::tui::link::{Command as LinkCommand, Dialer};
+use scry::tui::model::{Link, Message, Workspace};
+use scry::tui::summary;
+use scryne_client::connection::Config;
+use scryne_protocol::descriptor::Descriptor;
+use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile, CredentialSource};
+use scryne_protocol::types::{Id, Time};
+use scryned::credentials::Store;
+use scryned::paths::Paths;
+use scryned::settings::Settings;
+use scryned::{daemon, ops};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::oneshot;
+
+static WORLDS: AtomicUsize = AtomicUsize::new(0);
+
+/// Separate daemon and client directories for one daemon.
+struct World {
+    root: PathBuf,
+    paths: Paths,
+    client: PathBuf,
+}
+
+impl World {
+    fn new() -> Self {
+        let n = WORLDS.fetch_add(1, Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!("scry-tui-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = root.join("daemon");
+        let paths = Paths { settings: root.join("settings.jsonc"), runtime: state.join("run"), state };
+        let client = root.join("client");
+        Self { root, paths, client }
+    }
+
+    fn mint(&self) -> String {
+        let mut store = Store::open(&self.paths.state, 64).unwrap();
+        let now = Time::from_unix_millis(ops::system_clock()());
+        store.issue(scryned::server::new_id(), "test", CredentialSource::Cli, now, scryned::server::random32()).unwrap()
+    }
+
+    /// `scry` with this world's directories.
+    fn scry(&self, args: &[&str], stdin: &str) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_scry"))
+            .args(args)
+            .env("HOME", &self.root)
+            .env("SCRYNED_STATE_DIR", &self.paths.state)
+            .env("SCRYNED_CONFIG", &self.paths.settings)
+            .env_remove("SCRYNED_RUNTIME_DIR")
+            .env("SCRYNE_CLIENT_DIR", &self.client)
+            .env("SCRYNE_CREDENTIAL_STORE", "file")
+            .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), stdin.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "scry {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        output
+    }
+
+    fn descriptor(&self) -> Descriptor {
+        daemon::read_descriptor(&self.paths).unwrap()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A real daemon in this process, until dropped.
+struct InProcess {
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for InProcess {
+    fn drop(&mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+fn serve(world: &World, settings: Settings) -> InProcess {
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (stop, stopped) = oneshot::channel();
+    let paths = world.paths.clone();
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async move {
+            let running = daemon::start(&paths, settings, ops::system_clock()).await.unwrap();
+            ready_tx.send(()).unwrap();
+            let _ = stopped.await;
+            drop(running);
+        });
+    });
+    ready_rx.recv().unwrap();
+    InProcess { stop: Some(stop), thread: Some(thread) }
+}
+
+/// `git` in `dir` with a fixed identity and no user configuration.
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
+        .env("GIT_AUTHOR_NAME", "Ada")
+        .env("GIT_AUTHOR_EMAIL", "ada@example.com")
+        .env("GIT_COMMITTER_NAME", "Ada")
+        .env("GIT_COMMITTER_EMAIL", "ada@example.com")
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn first_field(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).split('\t').next().unwrap().trim().to_string()
+}
+
+/// Logs in, registers `dir` as a root and makes a project of it.
+fn project(world: &World, secret: &str, name: &str, dir: &Path) {
+    world.scry(&["login"], &format!("{secret}\n"));
+    // Without the `\\?\` prefix Windows canonical paths carry.
+    let root = first_field(&world.scry(&["root", "add", dir.to_str().unwrap().trim_start_matches(r"\\?\")], ""));
+    world.scry(&["git", "discover", &root], "");
+    world.scry(&["project", "add", name, "--root", &root], "");
+}
+
+fn config(workspace_id: Id, secret: String) -> Config {
+    Config {
+        workspace_id,
+        client: ClientInfo {
+            installation_id: scryned::server::new_id(),
+            instance_id: scryned::server::new_id(),
+            name: "scry tui test".into(),
+            version: "0".into(),
+            kind: ClientKind::Native,
+            profile: ClientProfile::Light,
+        },
+        secret,
+        required_capabilities: Vec::new(),
+        optional_capabilities: Vec::new(),
+    }
+}
+
+/// Applies updates until `done` holds; panics after 30 seconds.
+async fn until(app: &mut App, updates: &mut UnboundedReceiver<Message>, what: &str, done: impl Fn(&App) -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !done(app) {
+        match tokio::time::timeout_at(deadline, updates.recv()).await {
+            Ok(Some(message)) => app.apply(message),
+            Ok(None) => panic!("the workers ended before {what}"),
+            Err(elapsed) => panic!(
+                "no {what} within 30 s ({elapsed}): {:?}",
+                app.workspaces.iter().map(|w| &w.link).collect::<Vec<_>>()
+            ),
+        }
+    }
+}
+
+fn screen(app: &mut App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
+    app.now = std::time::Instant::now();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    text(terminal.backend().buffer()).join("\n")
+}
+
+#[test]
+fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects() {
+    let alpha = World::new();
+    let beta = World::new();
+    let _alpha_daemon = serve(&alpha, Settings::default());
+    let first_beta = serve(&beta, Settings::default());
+    let (alpha_secret, beta_secret) = (alpha.mint(), beta.mint());
+
+    // A repository with a file staged and changed again, and an untracked one.
+    let repo = alpha.root.join("atlas");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("README.md"), "one\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    std::fs::write(repo.join("README.md"), "two\n").unwrap();
+    git(&repo, &["add", "README.md"]);
+    std::fs::write(repo.join("README.md"), "three\n").unwrap();
+    std::fs::write(repo.join("new.md"), "new\n").unwrap();
+    project(&alpha, &alpha_secret, "atlas", &repo);
+    let beacon = beta.root.join("beacon");
+    std::fs::create_dir_all(&beacon).unwrap();
+    project(&beta, &beta_secret, "beacon", &std::fs::canonicalize(&beacon).unwrap());
+
+    // Beta keeps its port across a restart, as the sandbox's does.
+    let descriptor = beta.descriptor();
+    let address = descriptor.url.trim_start_matches("wss://").trim_end_matches("/rpc").to_string();
+    drop(first_beta);
+    let fixed = Settings::parse(&format!(r#"{{"listeners": [{{"address": "{address}"}}]}}"#)).unwrap();
+    let beta_daemon = serve(&beta, fixed.clone());
+
+    let alpha_workspace = alpha.descriptor().workspace_id;
+    let dialers = vec![
+        Dialer {
+            name: "alpha".into(),
+            profile: Profile { route: Route::Local, workspace_id: alpha_workspace.clone(), trust: None },
+            config: Ok(config(alpha_workspace.clone(), alpha_secret)),
+            daemon: alpha.paths.clone(),
+        },
+        Dialer {
+            name: "beta".into(),
+            profile: Profile {
+                route: Route::Wss { url: descriptor.url.clone() },
+                workspace_id: descriptor.workspace_id.clone(),
+                trust: Some(Trust::Pin { spki_sha256: descriptor.spki_sha256 }),
+            },
+            config: Ok(config(descriptor.workspace_id.clone(), beta_secret)),
+            // Never read: the WSS route has no descriptor.
+            daemon: alpha.paths.clone(),
+        },
+    ];
+    let workspaces = vec![
+        Workspace::new("alpha", alpha_workspace, true),
+        Workspace::new("beta", descriptor.workspace_id.clone(), false),
+    ];
+    let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::default(), false);
+    app.color = false;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "two live workspaces with changes read", |app| {
+            app.workspaces.iter().all(|workspace| workspace.live() && !workspace.projects().is_empty())
+                && !summary::for_workspace(&app.workspaces[0]).stale
+        })
+        .await;
+        let atlas = summary::for_workspace(&app.workspaces[0]);
+        assert_eq!(atlas.changed, 2, "README.md staged and unstaged counts once, new.md once: {atlas:?}");
+        let shown = screen(&mut app);
+        assert!(shown.contains("▾ alpha") && shown.contains("▸ atlas   2 changed files"), "{shown}");
+        assert!(shown.contains("▾ beta") && shown.contains("▸ beacon"), "{shown}");
+        assert_eq!(
+            app.workspaces[1].daemon.as_ref().map(|daemon| daemon.protocol),
+            Some(scryne_protocol::types::VERSION)
+        );
+
+        drop(beta_daemon);
+        until(&mut app, &mut updates, "beta disconnected", |app| {
+            matches!(app.workspaces[1].link, Link::Disconnected { .. })
+        })
+        .await;
+        assert!(app.workspaces[0].live(), "alpha is undisturbed");
+        assert!(summary::for_workspace(&app.workspaces[1]).stale);
+        let shown = screen(&mut app);
+        assert!(shown.contains("▾ beta  ⊘ Disconnected"), "{shown}");
+        assert!(shown.contains("▸ beacon   stale"), "{shown}");
+        assert!(shown.contains("▸ atlas   2 changed files"), "{shown}");
+
+        let _beta_again = serve(&beta, fixed);
+        commands[1].send(LinkCommand::Reconnect).unwrap();
+        until(&mut app, &mut updates, "beta reconnected", |app| app.workspaces[1].live()).await;
+        let shown = screen(&mut app);
+        assert!(!shown.contains("Disconnected") && shown.contains("▸ beacon"), "{shown}");
+        drop(commands);
+    });
+}
+
+#[test]
+fn a_refused_token_and_a_missing_daemon_are_told_apart() {
+    let alpha = World::new();
+    let gone = World::new();
+    let daemon = serve(&alpha, Settings::default());
+    let descriptor = alpha.descriptor();
+    let dialers = vec![
+        Dialer {
+            name: "wrong-token".into(),
+            profile: Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone(), trust: None },
+            config: Ok(config(descriptor.workspace_id.clone(), "tk_not_a_token".into())),
+            daemon: alpha.paths.clone(),
+        },
+        Dialer {
+            name: "nobody".into(),
+            profile: Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone(), trust: None },
+            config: Ok(config(descriptor.workspace_id.clone(), "x".into())),
+            daemon: gone.paths.clone(),
+        },
+        Dialer {
+            name: "no-token".into(),
+            profile: Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone(), trust: None },
+            config: Err("no token stored for no-token; run `scry login no-token`".into()),
+            daemon: alpha.paths.clone(),
+        },
+    ];
+    let workspaces =
+        dialers.iter().map(|dialer| Workspace::new(&dialer.name, dialer.profile.workspace_id.clone(), true)).collect();
+    let mut app = App::new(workspaces, GlyphSet::Ascii, BTreeMap::default(), false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (_commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "three outcomes", |app| {
+            app.workspaces.iter().all(|workspace| !matches!(workspace.link, Link::Connecting))
+        })
+        .await;
+    });
+    assert!(matches!(&app.workspaces[0].link, Link::Refused(_)), "{:?}", app.workspaces[0].link);
+    assert!(
+        matches!(&app.workspaces[1].link, Link::Disconnected { reason, retry: Some(_) } if reason.contains("no local daemon")),
+        "{:?}",
+        app.workspaces[1].link
+    );
+    assert!(matches!(&app.workspaces[2].link, Link::Refused(reason) if reason.contains("scry login")));
+    let shown = screen(&mut app);
+    assert!(shown.contains("nobody  offline Disconnected"), "{shown}");
+    assert!(shown.contains("no-token  error Refused"), "{shown}");
+    drop(daemon);
+}

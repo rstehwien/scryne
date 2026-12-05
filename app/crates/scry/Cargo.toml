@@ -9,7 +9,12 @@ description = "The scryned command-line client"
 
 [dependencies]
 clap.workspace = true
+# `scry tui`'s terminal input: keys, mouse, resize and bracketed paste.
+crossterm = "0.29"
 futures-util.workspace = true
+# `scry tui`'s rendering, on the crossterm 0.29 backend. No calendar widget
+# or macros.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
 rpassword.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
@@ -23,6 +28,8 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
+# `scry tui`'s client settings file: the glyph set and its overrides.
+toml = "1"
 
 # Raw mode and the window size for `scry attach`.
 [target.'cfg(unix)'.dependencies]
