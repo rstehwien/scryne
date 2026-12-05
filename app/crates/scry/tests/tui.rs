@@ -26,7 +26,7 @@ use scryned::credentials::Store;
 use scryned::paths::Paths;
 use scryned::settings::Settings;
 use scryned::{daemon, ops};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
 static WORLDS: AtomicUsize = AtomicUsize::new(0);
@@ -182,6 +182,49 @@ async fn until(app: &mut App, updates: &mut UnboundedReceiver<Message>, what: &s
     }
 }
 
+/// Sends what the TUI asks and runs render jobs inline, as the runner
+/// would.
+fn perform(app: &mut App, commands: &[UnboundedSender<LinkCommand>], effects: Vec<scry::tui::app::Effect>) {
+    use scry::tui::app::Effect;
+    use scry::tui::render::{Done, Limits, run};
+    for effect in effects {
+        match effect {
+            Effect::Link(index, command) => commands[index].send(command).unwrap(),
+            Effect::Render(job) => {
+                let job = *job;
+                let outcome = run(job.work, &job.cancel, &Limits::default());
+                app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
+            }
+            Effect::Host(action) => panic!("a test never performs {action:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// Draws, carries out what the TUI asks, and applies updates until `done`
+/// holds; the clock is real, so refresh timings come due as they would.
+async fn drive(
+    app: &mut App,
+    updates: &mut UnboundedReceiver<Message>,
+    commands: &[UnboundedSender<LinkCommand>],
+    what: &str,
+    mut done: impl FnMut(&mut App) -> bool,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let shown = screen(app);
+        let effects = app.reconcile();
+        perform(app, commands, effects);
+        if done(app) {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no {what} within 30 s:\n{shown}");
+        if let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(100), updates.recv()).await {
+            app.apply(message);
+        }
+    }
+}
+
 fn screen(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
     app.now = std::time::Instant::now();
@@ -228,6 +271,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
             profile: Profile { route: Route::Local, workspace_id: alpha_workspace.clone(), trust: None },
             config: Ok(config(alpha_workspace.clone(), alpha_secret)),
             daemon: alpha.paths.clone(),
+            pending: None,
         },
         Dialer {
             name: "beta".into(),
@@ -239,6 +283,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
             config: Ok(config(descriptor.workspace_id.clone(), beta_secret)),
             // Never read: the WSS route has no descriptor.
             daemon: alpha.paths.clone(),
+            pending: None,
         },
     ];
     let workspaces = vec![
@@ -299,18 +344,21 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
             profile: Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone(), trust: None },
             config: Ok(config(descriptor.workspace_id.clone(), "tk_not_a_token".into())),
             daemon: alpha.paths.clone(),
+            pending: None,
         },
         Dialer {
             name: "nobody".into(),
             profile: Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone(), trust: None },
             config: Ok(config(descriptor.workspace_id.clone(), "x".into())),
             daemon: gone.paths.clone(),
+            pending: None,
         },
         Dialer {
             name: "no-token".into(),
             profile: Profile { route: Route::Local, workspace_id: descriptor.workspace_id.clone(), trust: None },
             config: Err("no token stored for no-token; run `scry login no-token`".into()),
             daemon: alpha.paths.clone(),
+            pending: None,
         },
     ];
     let workspaces =
@@ -369,6 +417,7 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
+        pending: None,
     }];
     let mut app =
         App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
@@ -517,6 +566,7 @@ mod terminals {
             profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
             config: Ok(config(workspace_id.clone(), secret.clone())),
             daemon: alpha.paths.clone(),
+            pending: None,
         };
         let new_app = || {
             let mut app = App::new(
@@ -643,47 +693,10 @@ mod terminals {
 /// focus; Diff reads the file's patch from Git.
 #[test]
 fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
-    use scry::tui::app::Effect;
     use scry::tui::commands::{Cmd, Item, Target};
     use scry::tui::document::Timings;
     use scry::tui::docview::DocSettings;
     use scry::tui::panels::{ProjectRef, Resource};
-    use scry::tui::render::{Done, Limits, run};
-
-    /// Draws, sends what the TUI asks, runs render jobs inline as the
-    /// runner would, and applies updates until `done` holds; the clock is
-    /// real, so refresh timings come due as they would.
-    async fn drive(
-        app: &mut App,
-        updates: &mut UnboundedReceiver<Message>,
-        commands: &[tokio::sync::mpsc::UnboundedSender<LinkCommand>],
-        what: &str,
-        done: impl Fn(&mut App) -> bool,
-    ) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let shown = screen(app);
-            for effect in app.reconcile() {
-                match effect {
-                    Effect::Link(index, command) => commands[index].send(command).unwrap(),
-                    Effect::Render(job) => {
-                        let job = *job;
-                        let outcome = run(job.work, &job.cancel, &Limits::default());
-                        app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
-                    }
-                    Effect::Host(action) => panic!("a test never performs {action:?}"),
-                    _ => {}
-                }
-            }
-            if done(app) {
-                return;
-            }
-            assert!(tokio::time::Instant::now() < deadline, "no {what} within 30 s:\n{shown}");
-            if let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(100), updates.recv()).await {
-                app.apply(message);
-            }
-        }
-    }
 
     let alpha = World::new();
     let _daemon = serve(&alpha, Settings::default());
@@ -709,6 +722,7 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
         config: Ok(config(workspace_id.clone(), secret)),
         daemon: alpha.paths.clone(),
+        pending: None,
     }];
     let mut app =
         App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
@@ -762,4 +776,160 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         assert!(patch.contains("-First version.") && patch.contains("+Second version."), "{patch}");
         assert_eq!(app.focus, "projects");
     });
+}
+
+/// Editing and saving against a real daemon: a save checked against the
+/// draft's starting revision writes the file; one against a file an agent
+/// rewrote conflicts and writes nothing, the draft surviving to Review;
+/// a save sent as the daemon stops stays pending in the client directory's
+/// store and is looked up after the daemon restarts; and a record left
+/// from an earlier save is settled from the daemon's journal at connect.
+#[test]
+fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use scry::profiles::PendingFile;
+    use scry::tui::commands::{Cmd, Item, Target};
+    use scry::tui::document::{Presentation, State};
+    use scry::tui::panels::{ProjectRef, Resource};
+    use scryne_client::pending::{Pending, PendingStore};
+
+    fn press(app: &mut App, commands: &[UnboundedSender<LinkCommand>], code: KeyCode, modifiers: KeyModifiers) {
+        let effects = app.key(KeyEvent::new(code, modifiers));
+        perform(app, commands, effects);
+    }
+    fn typed(app: &mut App, commands: &[UnboundedSender<LinkCommand>], text: &str) {
+        for c in text.chars() {
+            press(app, commands, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+    }
+
+    let alpha = World::new();
+    let mut daemon = Some(serve(&alpha, Settings::default()));
+    let secret = alpha.mint();
+    let repo = alpha.root.join("atlas");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    let readme = repo.join("README.md");
+    std::fs::write(&readme, "# Atlas\n\n- [ ] task\n").unwrap();
+    project(&alpha, &secret, "atlas", &repo);
+
+    // The pending-operation store lives in this test's client directory.
+    let state = alpha.client.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let workspace_id = alpha.descriptor().workspace_id;
+    let dialers = vec![Dialer {
+        name: "alpha".into(),
+        profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
+        config: Ok(config(workspace_id.clone(), secret)),
+        daemon: alpha.paths.clone(),
+        pending: Some(state.clone()),
+    }];
+    let mut app = App::new(
+        vec![Workspace::new("alpha", workspace_id.clone(), true)],
+        GlyphSet::Unicode,
+        BTreeMap::default(),
+        false,
+    );
+    app.color = false;
+    let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let key = ("alpha".to_string(), path.clone());
+    let disk = || std::fs::read_to_string(&readme).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "the project", |app| {
+            app.workspaces[0].live() && !app.workspaces[0].projects().is_empty()
+        })
+        .await;
+        let project = app.workspaces[0].projects()[0].id.as_str().to_string();
+        let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
+        app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
+        let tab = app.panels.find(&file).map(|(tab, _)| tab).unwrap();
+        let target =
+            Target { item: Item::File { workspace: "alpha".into(), path: path.clone() }, tab: Some(tab), group: None };
+        drive(&mut app, &mut updates, &commands, "the document", |app| screen(app).contains("[ ] task")).await;
+
+        // Source: type at the end and save.
+        let effects = app.invoke(Cmd::ShowSource, target.clone());
+        perform(&mut app, &commands, effects);
+        assert_eq!(app.presentation_of(&file), Presentation::Source);
+        press(&mut app, &commands, KeyCode::End, KeyModifiers::CONTROL);
+        typed(&mut app, &commands, "First edit.\n");
+        assert_eq!(app.docs[&key].state, State::Editing);
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        let first = app.docs[&key].saving.as_ref().expect("a save").operation.clone();
+        drive(&mut app, &mut updates, &commands, "the first save", |app| app.docs[&key].state == State::Following)
+            .await;
+        assert_eq!(disk(), "# Atlas\n\n- [ ] task\nFirst edit.\n");
+
+        // An agent rewrites the file under a draft: the save conflicts and
+        // writes nothing; the draft survives.
+        typed(&mut app, &commands, "Second edit.\n");
+        let draft = app.docs[&key].text().unwrap().to_string();
+        std::fs::write(&readme, "# Atlas\n\nAgent text.\n").unwrap();
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs[&key].saving.is_none()).await;
+        assert_eq!(disk(), "# Atlas\n\nAgent text.\n", "never overwritten");
+        assert_eq!(app.docs[&key].text().unwrap().as_ref(), draft.as_str());
+        assert_eq!(app.docs[&key].state, State::Editing);
+        drive(&mut app, &mut updates, &commands, "the server's text", |app| app.docs[&key].server.is_some()).await;
+        let effects = app.invoke(Cmd::ReviewChanges, target.clone());
+        perform(&mut app, &commands, effects);
+        let shown = screen(&mut app);
+        assert!(shown.contains("Agent text.") && shown.contains("Second edit."), "{shown}");
+        press(&mut app, &commands, KeyCode::Char('k'), KeyModifiers::NONE);
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the kept draft saved", |app| {
+            app.docs[&key].state == State::Following
+        })
+        .await;
+        assert_eq!(disk(), draft);
+
+        // A record left from the first save, as if the client had stopped
+        // before it heard back.
+        let mut store = PendingFile::new(&state);
+        let record = Pending {
+            workspace_id: workspace_id.clone(),
+            operation_id: first.clone(),
+            method: "file.save".into(),
+            params: serde_json::Map::new(),
+            sent_ms: 0,
+        };
+        store.put(&record).unwrap();
+
+        // The daemon stops; a save sent before the TUI hears of it has no
+        // known outcome, and stays pending.
+        let saved = disk();
+        drop(daemon.take());
+        typed(&mut app, &commands, "Third edit.\n");
+        let draft = app.docs[&key].text().unwrap().to_string();
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the save's outcome unknown", |app| {
+            app.docs[&key].saving.as_ref().is_some_and(|saving| saving.unknown.is_some())
+        })
+        .await;
+        assert_eq!(app.docs[&key].text().unwrap().as_ref(), draft.as_str());
+
+        // It restarts: the earlier record is settled from the journal, and
+        // the unknown save is looked up; it never arrived, so nothing was
+        // written and the draft can be saved again.
+        daemon = Some(serve(&alpha, Settings::default()));
+        commands[0].send(LinkCommand::Reconnect).unwrap();
+        let mut earlier = false;
+        drive(&mut app, &mut updates, &commands, "the lookups", |app| {
+            let notice = app.notice.clone().unwrap_or_default();
+            earlier |= notice.contains(&format!("an earlier save {}: it was saved", first.as_str()));
+            earlier && app.docs[&key].saving.is_none()
+        })
+        .await;
+        assert_eq!(app.docs[&key].state, State::Editing);
+        assert_eq!(disk(), saved, "nothing was written while it was unknown");
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the draft saved", |app| app.docs[&key].state == State::Following)
+            .await;
+        assert_eq!(disk(), draft);
+        assert!(PendingFile::new(&state).list(&workspace_id).unwrap().is_empty(), "no record is left");
+        drop(commands);
+    });
+    drop(daemon);
 }

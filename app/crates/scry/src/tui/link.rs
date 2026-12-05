@@ -28,6 +28,7 @@ pub use super::attachments::{Command, Create};
 use super::attachments::{Ended, Reporter, Terminals};
 use super::fetch::Files;
 use super::model::{ChangedFile, Changes, DaemonInfo, Link, Message, Update, display};
+use super::save::Saves;
 use crate::native::{Endpoint, OpenError, Session, Woke, describe};
 use crate::profiles::{Profile, Route};
 use crate::{route, run};
@@ -40,6 +41,10 @@ pub struct Dialer {
     pub config: Result<Config, String>,
     /// The daemon directories the local route reads its descriptor from.
     pub daemon: Paths,
+    /// The client state directory whose pending-operation store records
+    /// saves; `None` keeps the records in memory, so an outcome left
+    /// unknown does not survive a restart.
+    pub pending: Option<std::path::PathBuf>,
 }
 
 /// The most changed files read for one repository.
@@ -51,7 +56,8 @@ const IDLE: Duration = Duration::from_secs(5);
 /// sender ends it.
 pub fn spawn(index: usize, dialer: Dialer, updates: UnboundedSender<Message>) -> UnboundedSender<Command> {
     let (commands, received) = unbounded_channel();
-    tokio::spawn(work(Worker { index, dialer, updates, commands: received }));
+    let saves = Saves::new(dialer.pending.as_deref());
+    tokio::spawn(work(Worker { index, dialer, updates, commands: received, saves }));
     commands
 }
 
@@ -60,6 +66,7 @@ struct Worker {
     dialer: Dialer,
     updates: UnboundedSender<Message>,
     commands: UnboundedReceiver<Command>,
+    saves: Saves,
 }
 
 impl Worker {
@@ -161,6 +168,11 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
     };
     if !worker.send(Update::Daemon(info)) {
         return Ended::Quit;
+    }
+    // Earlier saves are looked up before anything else; none is replayed.
+    let out = Reporter { index: worker.index, updates: &worker.updates };
+    if let Err(ended) = worker.saves.settle(&out, &mut session).await {
+        return ended;
     }
     let ended = follow(worker, &mut session, view, backoff, elapsed).await;
     if matches!(ended, Ended::Quit) {
@@ -321,6 +333,10 @@ async fn follow_terminals(
             match woke {
                 Woke::Other(None) => return Err(Ended::Quit),
                 Woke::Other(Some(Command::Files(command))) => files.command(&out, session, command).await?,
+                Woke::Other(Some(Command::Save(request))) => worker.saves.save(&out, session, request).await?,
+                Woke::Other(Some(Command::Lookup { operation, sent_ms })) => {
+                    worker.saves.lookup(&out, session, operation, sent_ms).await?;
+                }
                 Woke::Other(Some(command)) => terminals.command(&out, session, view, command).await?,
                 Woke::Daemon => {}
             }

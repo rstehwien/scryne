@@ -1,10 +1,17 @@
 //! Documents: one per file per workspace, whichever views show it. A
-//! document holds the file's bytes as last read with their revision, a
-//! local generation that every published change bumps, its state
-//! (Following file now; Editing draft arrives with Phase 05's shared
-//! buffer), and what renders it: the Preview layout, highlighted Source and
-//! Diff lines, and pictures for its images and diagrams, each stamped with
-//! what it was made from so a late result never paints over newer text.
+//! document holds the file's bytes as last read or saved with their
+//! revision (the base), the shared edit [`Buffer`] that Source and Preview
+//! both change, a local generation that every published change bumps, its
+//! state (Following file or Editing draft), the server's text when it moved
+//! under a draft, a save in flight, and what renders it: the Preview
+//! layout, highlighted Source and Diff lines, and pictures for its images
+//! and diagrams, each stamped with what it was made from so a late result
+//! never paints over newer text.
+//!
+//! The first change enters Editing draft; only a confirmed save of the
+//! current generation returns to Following file, and undoing back to the
+//! base does not. While editing, a read of the server's text becomes a
+//! candidate for review, never the buffer.
 //!
 //! Presentation (Source, Preview, Diff) and tab lifetime (Temporary, Kept)
 //! belong to views, not here. Following file refreshes follow [`Refresh`]:
@@ -27,6 +34,7 @@ use ratatui::text::Line;
 use scryne_protocol::types::{FileVersion, Id, Location};
 use serde::{Deserialize, Serialize};
 
+use super::buffer::Buffer;
 use super::markdown::{Embed, Kind, Piece, Rendered};
 use super::render::{Cancel, Done, For, Job, Output, Picture, Work};
 
@@ -201,11 +209,42 @@ impl Refresh {
     }
 }
 
-/// The document's edit state; Phase 05 adds Editing draft.
+/// The document's edit state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
+    /// The text is the file's, refreshed as it changes.
     #[default]
     Following,
+    /// A local draft: kept until a confirmed save of its current text, or
+    /// an explicit discard; never replaced by the server's text.
+    Editing,
+}
+
+impl State {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Following => "Following file",
+            Self::Editing => "Editing draft",
+        }
+    }
+}
+
+/// A save sent, or one whose outcome is not known yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saving {
+    pub operation: Id,
+    /// The generation whose text was submitted.
+    pub generation: u64,
+    pub bytes: Arc<Vec<u8>>,
+    /// When it was sent, in milliseconds since the Unix epoch.
+    pub sent_ms: u64,
+    /// Why the outcome is unknown: it is looked up after reconnecting.
+    pub unknown: Option<String>,
+    /// A lookup is under way on this connection.
+    pub looking: bool,
+    /// The tab to close, whole or its focused view, once the current text
+    /// is confirmed saved.
+    pub close: Option<(u64, bool)>,
 }
 
 /// The file's bytes as read, with the version they were read at.
@@ -357,7 +396,16 @@ pub struct Document {
     pub repository: Option<Id>,
     pub separator: char,
     pub state: State,
+    /// The base: the file's bytes as last read or saved, with their version.
     pub content: Option<Content>,
+    /// The text Source and Preview show and edit; none for bytes that are
+    /// not UTF-8 text.
+    pub buffer: Option<Buffer>,
+    /// The server's text, read while editing, when it is not the base.
+    pub server: Option<Content>,
+    /// The file changed on the server under the draft.
+    pub changed: bool,
+    pub saving: Option<Saving>,
     /// Bumped by every change published to the text.
     pub generation: u64,
     /// Why there is no content.
@@ -385,6 +433,14 @@ pub struct Document {
     pub scroll: [usize; 3],
     /// A source position for Preview to return to once it is laid out again.
     pub anchor: Option<usize>,
+    /// Preview's selected row, which rendered edits act on.
+    pub selected: usize,
+    /// A source position for the selection to return to once laid out again.
+    pub pick: Option<usize>,
+    /// Source's first column shown, in cells.
+    pub hscroll: usize,
+    /// Source scrolls to show the cursor at the next draw.
+    pub reveal: bool,
 }
 
 impl Document {
@@ -400,16 +456,104 @@ impl Document {
         self.scroll[presentation.index()] = top;
     }
 
-    /// The text, when there is content.
+    /// The text shown: the buffer's, or the bytes as read when they are
+    /// not editable text.
     pub fn text(&self) -> Option<&Arc<str>> {
-        self.content.as_ref().map(|content| &content.text)
+        match &self.buffer {
+            Some(buffer) => Some(buffer.text()),
+            None => self.content.as_ref().map(|content| &content.text),
+        }
+    }
+
+    /// Why the text cannot be edited, if it cannot.
+    pub fn editable(&self) -> Result<(), String> {
+        let content = self.content.as_ref().ok_or("the document has no text yet")?;
+        if content.binary() {
+            return Err("a binary file is not edited here".into());
+        }
+        if content.lossy {
+            return Err("the file is not UTF-8; editing it here would change its bytes".into());
+        }
+        if self.buffer.is_none() {
+            return Err("the document has no text yet".into());
+        }
+        Ok(())
+    }
+
+    /// Changes the buffer with `change`, which says whether the text
+    /// changed. A change bumps the generation and enters Editing draft;
+    /// true when it did.
+    pub fn edit(&mut self, change: impl FnOnce(&mut Buffer) -> bool) -> Result<bool, String> {
+        self.editable()?;
+        let Some(buffer) = self.buffer.as_mut() else { return Err("the document has no text yet".into()) };
+        if !change(buffer) {
+            return Ok(false);
+        }
+        self.generation += 1;
+        self.state = State::Editing;
+        self.reveal = true;
+        Ok(true)
+    }
+
+    /// A confirmed save of the text of `generation`: it becomes the base,
+    /// and when no edits came after it the document follows the file again.
+    pub fn saved(&mut self, version: FileVersion, bytes: &[u8], generation: u64) {
+        self.content = Some(Content::new(version, bytes.to_vec()));
+        if generation == self.generation {
+            self.state = State::Following;
+            self.server = None;
+            self.changed = false;
+        }
+        self.stale = None;
+    }
+
+    /// Review's Take server text: the server's text replaces the draft as
+    /// one undoable change, becomes the base, and the document follows the
+    /// file again. False when there is no server text.
+    pub fn take_server(&mut self) -> bool {
+        let Some(server) = self.server.take() else { return false };
+        if let Some(buffer) = self.buffer.as_mut() {
+            buffer.replace_all(&server.text);
+        } else {
+            self.buffer = Some(Buffer::new(&server.text));
+        }
+        self.content = Some(server);
+        self.generation += 1;
+        self.state = State::Following;
+        self.changed = false;
+        true
+    }
+
+    /// Review's Keep draft: the draft stays, and its save is checked
+    /// against the server's revision reviewed, not the old base. False when
+    /// there is no server text.
+    pub fn keep_draft(&mut self) -> bool {
+        let Some(server) = self.server.take() else { return false };
+        self.content = Some(server);
+        self.changed = false;
+        true
+    }
+
+    /// Generation of the Preview layout, from its stamp.
+    pub fn layout_generation(&self) -> Option<u64> {
+        let made = self.preview.as_ref()?;
+        made.stamp.split(' ').next()?.parse().ok()
     }
 
     /// Publishes newly read bytes: a new generation, the Preview position
     /// kept by source offset, stale renderings dropped when their jobs
-    /// come back. `top` is Preview's top source offset before.
+    /// come back. `top` is Preview's top source offset before. The buffer
+    /// starts again from the new text, its cursor kept in bounds.
     pub fn publish(&mut self, content: Content, top: Option<usize>) {
+        let cursor = self.buffer.as_ref().map_or(0, Buffer::cursor);
+        self.buffer = (!content.lossy && !content.binary()).then(|| {
+            let mut buffer = Buffer::new(&content.text);
+            buffer.set_cursor(cursor);
+            buffer
+        });
         self.content = Some(content);
+        self.server = None;
+        self.changed = false;
         self.generation += 1;
         self.problem = None;
         self.stale = None;
@@ -528,12 +672,12 @@ impl Document {
         rows.iter().position(|row| row.piece() >= piece).unwrap_or(0)
     }
 
-    /// The block a Preview row shows, as a target for a rendered edit.
+    /// The block a Preview row shows, as a target for a rendered edit, as
+    /// of the generation the layout was made from.
     pub fn target_at(&self, rendered: &Rendered, rows: &[Row], row: usize) -> Option<Target> {
         let piece = rendered.pieces.get(rows.get(row)?.piece())?;
         let block = piece.block()?;
-        let found = rendered.blocks.get(block)?;
-        Some(Target { generation: self.generation, block, source: found.source.clone(), kind: found.kind.clone() })
+        target_of(rendered, block, self.layout_generation().unwrap_or(self.generation))
     }
 
     /// The bytes a target acts on, if the text is still the one it was
@@ -555,6 +699,12 @@ impl Document {
         }
         Ok(target.source.clone())
     }
+}
+
+/// A block of a layout as a target, as of `generation`.
+pub fn target_of(rendered: &Rendered, block: usize, generation: u64) -> Option<Target> {
+    let found = rendered.blocks.get(block)?;
+    Some(Target { generation, block, source: found.source.clone(), kind: found.kind.clone() })
 }
 
 fn lines(outcome: Result<Output, String>) -> Result<Vec<Line<'static>>, String> {

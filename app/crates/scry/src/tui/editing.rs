@@ -1,0 +1,1079 @@
+//! Editing in the TUI: Source typing, Preview's checkbox toggles,
+//! comments and replies, undo and redo on the shared buffer, Save with the
+//! revision the draft started from, save outcomes and their lookups,
+//! Review changes, and the Save, Discard or Cancel asked before an
+//! unsaved draft's last view closes or the TUI quits.
+//!
+//! Source and Preview edit one [`super::buffer::Buffer`] per document.
+//! Rendered edits act on a [`Target`] taken from the layout on screen and
+//! checked against the document's generation before anything changes; a
+//! stale one is refused and the view catches up, so an edit never lands on
+//! another block. Comments and replies are ordinary Markdown blockquotes,
+//! typed straight into the buffer: the first character enters Editing
+//! draft, and closing the comment surface leaves the text where it is.
+
+use std::sync::Arc;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
+use scryne_protocol::types::Id;
+
+use super::app::{App, Effect, Hit, Overlay};
+use super::buffer::Motion;
+use super::commands::{Cmd, Item, Target as CmdTarget};
+use super::document::{self, DocKey, Document, Format, Presentation, Saving, State, Target};
+use super::glyphs::width;
+use super::host::Action;
+use super::link::Command;
+use super::markdown::{Kind, Rendered};
+use super::panels::Resource;
+use super::save::{SaveOutcome, SaveRequest};
+use crate::run::wall_ms;
+
+/// How long the daemon may take over a save before it stops.
+pub const SAVE_DEADLINE_MS: u32 = 60_000;
+
+/// The labels a comment can start with; Tab cycles them before typing.
+pub const LABELS: [&str; 5] = ["", "Note", "Question", "Decision", "Reply"];
+
+/// A comment or reply being typed from Preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub key: DocKey,
+    /// The block it goes after, as of the layout it was opened on.
+    pub target: Target,
+    /// Quote depth of the new text: 1 for a comment, one deeper than the
+    /// quote replied to for a reply.
+    pub depth: usize,
+    pub reply: bool,
+    pub label: usize,
+    /// Once typing began: where its text starts, the cursor, and the
+    /// generation after its last keystroke.
+    pub typed: Option<(usize, usize, u64)>,
+}
+
+/// What an answer to a question does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Cancel,
+    Quit,
+    /// Close the tab (or its focused view), dropping its drafts.
+    Discard {
+        tab: u64,
+        whole: bool,
+    },
+    /// Save the draft, and close the tab once it is confirmed saved.
+    SaveClose {
+        key: DocKey,
+        tab: u64,
+        whole: bool,
+    },
+}
+
+/// A question with choices, such as closing an unsaved draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub choices: Vec<(char, String, Answer)>,
+}
+
+fn key_resource(key: &DocKey) -> Resource {
+    Resource::File { workspace: key.0.clone(), path: key.1.clone() }
+}
+
+fn name_of(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Whether a presentation of a file shows its Source.
+pub fn shows_source(presentation: Presentation, path: &str) -> bool {
+    presentation == Presentation::Source
+        || (presentation == Presentation::Preview && document::format_of(path) == Format::Text)
+}
+
+/// The block's nearest enclosing block of a kind, itself included.
+fn enclosing(rendered: &Rendered, block: usize, wanted: impl Fn(&Kind) -> bool) -> Option<usize> {
+    let mut at = Some(block);
+    while let Some(index) = at {
+        let found = rendered.blocks.get(index)?;
+        if wanted(&found.kind) {
+            return Some(index);
+        }
+        at = found.parent;
+    }
+    None
+}
+
+/// The block's outermost enclosing block.
+fn outermost(rendered: &Rendered, block: usize) -> usize {
+    let mut at = block;
+    while let Some(parent) = rendered.blocks.get(at).and_then(|found| found.parent) {
+        at = parent;
+    }
+    at
+}
+
+/// How many quotes enclose a block, itself included.
+fn quote_depth(rendered: &Rendered, block: usize) -> usize {
+    let mut depth = 0;
+    let mut at = Some(block);
+    while let Some(index) = at {
+        let Some(found) = rendered.blocks.get(index) else { break };
+        if found.kind == Kind::Quote {
+            depth += 1;
+        }
+        at = found.parent;
+    }
+    depth
+}
+
+/// The prefix of a quoted line `depth` deep: `> `, `> > `.
+fn quote(depth: usize) -> String {
+    "> ".repeat(depth)
+}
+
+/// Where text after a block goes: the end of the block's last line.
+fn line_end(text: &str, after: usize) -> usize {
+    let from = after.saturating_sub(1).min(text.len());
+    text.get(from..).and_then(|rest| rest.find('\n')).map_or(text.len(), |at| from + at)
+}
+
+/// A dialog with lines and a row of choice buttons; the dialog's area and
+/// each button's, by key.
+pub fn choice_dialog(
+    area: Rect,
+    buf: &mut Buffer,
+    title: &str,
+    mut lines: Vec<Line<'static>>,
+    choices: &[(char, String)],
+) -> (Rect, Vec<(Rect, char)>) {
+    lines.push(Line::from(""));
+    let wide = area.width.saturating_sub(4).min(100);
+    let inner_width = usize::from(wide.saturating_sub(2)).max(1);
+    let wrapped: usize = lines.iter().map(|line| line.width().max(1).div_ceil(inner_width)).sum();
+    let height = u16::try_from(wrapped + 3).unwrap_or(u16::MAX).min(area.height.saturating_sub(2));
+    let rect = Rect {
+        x: area.x + (area.width - wide) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width: wide,
+        height,
+    };
+    Clear.render(rect, buf);
+    let block = Block::bordered().title(title.to_string());
+    let inner = block.inner(rect);
+    block.render(rect, buf);
+    Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
+    let y = inner.bottom().saturating_sub(1);
+    let mut x = inner.x;
+    let mut buttons = Vec::new();
+    for (key, label) in choices {
+        let shown = match key {
+            '\n' => format!(" Enter {label} "),
+            key => format!(" {key} {label} "),
+        };
+        let cells = u16::try_from(width(&shown)).unwrap_or(u16::MAX);
+        if x + cells > inner.right() {
+            break;
+        }
+        buf.set_string(x, y, &shown, Style::new().add_modifier(Modifier::REVERSED));
+        buttons.push((Rect { x, y, width: cells, height: 1 }, *key));
+        x += cells + 1;
+    }
+    (rect, buttons)
+}
+
+impl App {
+    fn doc_index(&self, key: &DocKey) -> Option<usize> {
+        self.workspaces.iter().position(|space| space.name == key.0)
+    }
+
+    /// Every tab showing an edited document becomes Kept.
+    fn edited(&mut self, key: &DocKey) {
+        let resource = key_resource(key);
+        let tabs: Vec<u64> =
+            self.panels.tabs.iter().filter(|tab| tab.views.contains(&resource)).map(|tab| tab.id).collect();
+        for tab in tabs {
+            self.keep(tab);
+        }
+    }
+
+    /// Changes a document's buffer; a refusal is the notice.
+    fn change(&mut self, key: &DocKey, change: impl FnOnce(&mut super::buffer::Buffer) -> bool) -> bool {
+        let Some(doc) = self.docs.get_mut(key) else { return false };
+        match doc.edit(change) {
+            Ok(true) => {
+                self.edited(key);
+                true
+            }
+            Ok(false) => false,
+            Err(reason) => {
+                self.notice = Some(format!("Not edited: {reason}"));
+                false
+            }
+        }
+    }
+
+    /// Keys for a focused document: typing and cursor keys in Source,
+    /// selection and rendered edits in Preview, scrolling elsewhere.
+    pub(super) fn document_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
+        let resource = key_resource(key);
+        let presentation = self.presentation_of(&resource);
+        if shows_source(presentation, &key.1) && self.docs.get(key).is_some_and(|doc| doc.buffer.is_some()) {
+            self.source_key(key, event);
+        } else if presentation == Presentation::Preview
+            && document::format_of(&key.1) == Format::Markdown
+            && self.docs.get(key).is_some_and(|doc| doc.rendered().is_some())
+        {
+            return self.preview_key(key, event);
+        } else {
+            self.scroll_key_document(key, event.code);
+        }
+        Vec::new()
+    }
+
+    fn view_height(&self, key: &DocKey) -> usize {
+        self.shown_documents()
+            .into_iter()
+            .find(|shown| shown.key == *key)
+            .map_or(10, |shown| usize::from(shown.area.height))
+    }
+
+    fn scroll_key_document(&mut self, key: &DocKey, code: KeyCode) {
+        let page = isize::try_from(self.view_height(key)).unwrap_or(10).saturating_sub(1).max(1);
+        let delta = match code {
+            KeyCode::Up => -1,
+            KeyCode::Down => 1,
+            KeyCode::PageUp => -page,
+            KeyCode::PageDown => page,
+            KeyCode::Home => isize::MIN / 2,
+            KeyCode::End => isize::MAX / 2,
+            _ => return,
+        };
+        self.scroll_document(key, delta);
+    }
+
+    /// Source: typed text goes in at the cursor; the cursor keys move it.
+    fn source_key(&mut self, key: &DocKey, event: KeyEvent) {
+        let page = self.view_height(key).saturating_sub(1).max(1);
+        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        let motion = match event.code {
+            KeyCode::Left => Some(Motion::Left),
+            KeyCode::Right => Some(Motion::Right),
+            KeyCode::Up => Some(Motion::Up(1)),
+            KeyCode::Down => Some(Motion::Down(1)),
+            KeyCode::PageUp => Some(Motion::Up(page)),
+            KeyCode::PageDown => Some(Motion::Down(page)),
+            KeyCode::Home if ctrl => Some(Motion::Start),
+            KeyCode::End if ctrl => Some(Motion::Finish),
+            KeyCode::Home => Some(Motion::Home),
+            KeyCode::End => Some(Motion::End),
+            _ => None,
+        };
+        if let Some(motion) = motion {
+            if let Some(doc) = self.docs.get_mut(key)
+                && let Some(buffer) = doc.buffer.as_mut()
+            {
+                buffer.step(motion);
+                doc.reveal = true;
+            }
+            return;
+        }
+        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return;
+        }
+        match event.code {
+            KeyCode::Char(c) => {
+                let text = c.to_string();
+                self.change(key, |buffer| {
+                    buffer.insert(&text);
+                    true
+                });
+            }
+            KeyCode::Enter => {
+                self.change(key, |buffer| {
+                    let newline = buffer.newline();
+                    buffer.insert(newline);
+                    true
+                });
+            }
+            KeyCode::Tab => {
+                self.change(key, |buffer| {
+                    buffer.insert("\t");
+                    true
+                });
+            }
+            KeyCode::Backspace => {
+                self.change(key, super::buffer::Buffer::backspace);
+            }
+            KeyCode::Delete => {
+                self.change(key, super::buffer::Buffer::delete);
+            }
+            _ => {}
+        }
+    }
+
+    /// Preview: the arrows move the selected row; Space toggles its
+    /// checkbox; Enter comments on its block, or replies to its quote.
+    fn preview_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
+        let page = self.view_height(key).saturating_sub(1).max(1);
+        let Some(doc) = self.docs.get_mut(key) else { return Vec::new() };
+        let total = doc.rendered().map_or(0, |rendered| doc.rows(rendered).len());
+        let last = total.saturating_sub(1);
+        let selected = doc.selected.min(last);
+        let moved = match event.code {
+            KeyCode::Up => Some(selected.saturating_sub(1)),
+            KeyCode::Down => Some((selected + 1).min(last)),
+            KeyCode::PageUp => Some(selected.saturating_sub(page)),
+            KeyCode::PageDown => Some((selected + page).min(last)),
+            KeyCode::Home => Some(0),
+            KeyCode::End => Some(last),
+            _ => None,
+        };
+        if let Some(row) = moved {
+            doc.selected = row;
+            doc.reveal = true;
+            return Vec::new();
+        }
+        match event.code {
+            KeyCode::Char(' ') => self.toggle_checkbox(key),
+            KeyCode::Enter => {
+                let quoted = self.selected_quote(key).is_some();
+                self.open_comment(key, quoted);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// The selected Preview block, as a target of the layout on screen.
+    fn selected_target(&self, key: &DocKey) -> Result<(Target, Rendered), String> {
+        let doc = self.docs.get(key).ok_or("the document is not open")?;
+        let rendered = doc.rendered().ok_or("Preview is still laying it out")?;
+        let rows = doc.rows(rendered);
+        let target = doc.target_at(rendered, &rows, doc.selected).ok_or("the selected row is not part of a block")?;
+        Ok((target, rendered.clone()))
+    }
+
+    /// The quote the selected row is in, if any.
+    fn selected_quote(&self, key: &DocKey) -> Option<usize> {
+        let (target, rendered) = self.selected_target(key).ok()?;
+        enclosing(&rendered, target.block, |kind| *kind == Kind::Quote)
+    }
+
+    /// Toggles the selected task's checkbox, checked against the text it
+    /// was shown from; a stale one is refused, never applied elsewhere.
+    pub fn toggle_checkbox(&mut self, key: &DocKey) {
+        let found = self.selected_target(key).and_then(|(target, rendered)| {
+            let task = enclosing(&rendered, target.block, |kind| matches!(kind, Kind::Task { .. }))
+                .ok_or("the selected row is not a task with a checkbox")?;
+            document::target_of(&rendered, task, target.generation).ok_or_else(|| "the task is gone".to_string())
+        });
+        let target = match found {
+            Ok(target) => target,
+            Err(reason) => {
+                self.notice = Some(format!("Toggle checkbox: {reason}"));
+                return;
+            }
+        };
+        let Some(doc) = self.docs.get(key) else { return };
+        let range = match doc.check(&target) {
+            Ok(range) => range,
+            Err(reason) => {
+                self.notice = Some(format!("Toggle checkbox: {reason}"));
+                return;
+            }
+        };
+        let checked = matches!(target.kind, Kind::Task { checked: true, .. });
+        let mark = if checked { "[ ]" } else { "[x]" };
+        if self.change(key, |buffer| {
+            let cursor = buffer.cursor();
+            buffer.replace(range, mark, Some(cursor)).is_some()
+        }) {
+            self.notice = Some(if checked { "Unchecked" } else { "Checked" }.into());
+        }
+    }
+
+    /// Opens the comment surface on the selected block: a reply to its
+    /// quote, or a comment after its outermost block. Nothing changes
+    /// until the first character is typed.
+    pub fn open_comment(&mut self, key: &DocKey, reply: bool) {
+        let (target, rendered) = match self.selected_target(key) {
+            Ok(found) => found,
+            Err(reason) => {
+                self.notice = Some(format!("Comment: {reason}"));
+                return;
+            }
+        };
+        let (anchor, depth) = if reply {
+            let Some(quote) = enclosing(&rendered, target.block, |kind| *kind == Kind::Quote) else {
+                self.notice = Some("Reply: select a quoted comment to reply to".into());
+                return;
+            };
+            (quote, quote_depth(&rendered, quote) + 1)
+        } else {
+            (outermost(&rendered, target.block), 1)
+        };
+        let Some(target) = document::target_of(&rendered, anchor, target.generation) else { return };
+        let label = if reply { 4 } else { 0 };
+        self.overlay =
+            Some(Overlay::Comment(Box::new(Comment { key: key.clone(), target, depth, reply, label, typed: None })));
+    }
+
+    /// Text typed into the comment surface; false when it closed.
+    fn comment_type(&mut self, comment: &mut Comment, text: &str) -> bool {
+        let Some(doc) = self.docs.get(&comment.key) else { return false };
+        let (at, insert) = match comment.typed {
+            None => {
+                // The first character: the block must still be where it was shown.
+                if let Err(reason) = doc.check(&comment.target) {
+                    self.notice = Some(format!("Comment not added: {reason}"));
+                    return false;
+                }
+                let current = doc.text().cloned().unwrap_or_else(|| Arc::from(""));
+                let at = line_end(&current, comment.target.source.end);
+                let label = match LABELS[comment.label] {
+                    "" => String::new(),
+                    label => format!("**{label}:** "),
+                };
+                let head = if comment.reply {
+                    format!("\n{}\n{}{label}", quote(comment.depth - 1).trim_end(), quote(comment.depth))
+                } else {
+                    format!("\n\n{}{label}", quote(comment.depth))
+                };
+                (at, format!("{head}{text}"))
+            }
+            Some((_, cursor, generation)) => {
+                if doc.generation != generation {
+                    self.notice = Some("The document changed under the comment; it is kept as typed".into());
+                    return false;
+                }
+                (cursor, text.to_string())
+            }
+        };
+        let started = comment.typed.is_none();
+        let changed = self.change(&comment.key, |buffer| {
+            buffer.set_cursor(at);
+            buffer.insert(&insert);
+            true
+        });
+        if !changed {
+            return false;
+        }
+        let Some(doc) = self.docs.get_mut(&comment.key) else { return false };
+        let cursor = doc.buffer.as_ref().map_or(at, super::buffer::Buffer::cursor);
+        let start = if started { cursor - text.len() } else { comment.typed.map_or(at, |(start, ..)| start) };
+        comment.typed = Some((start, cursor, doc.generation));
+        doc.pick = Some(cursor.saturating_sub(1));
+        true
+    }
+
+    /// Backspace in the comment surface: within the typed text only, a
+    /// continued line's quote prefix with its line break.
+    fn comment_backspace(&mut self, comment: &mut Comment) -> bool {
+        let Some((start, cursor, generation)) = comment.typed else { return true };
+        let Some(doc) = self.docs.get(&comment.key) else { return false };
+        if doc.generation != generation {
+            self.notice = Some("The document changed under the comment; it is kept as typed".into());
+            return false;
+        }
+        if cursor <= start {
+            return true;
+        }
+        let text = doc.text().cloned().unwrap_or_else(|| Arc::from(""));
+        let continued = format!("\n{}", quote(comment.depth));
+        let before = text.get(..cursor).unwrap_or("");
+        let from = if before.ends_with(&continued) && cursor - continued.len() >= start {
+            cursor - continued.len()
+        } else {
+            before.char_indices().next_back().map_or(start, |(index, _)| index).max(start)
+        };
+        self.change(&comment.key, |buffer| buffer.replace(from..cursor, "", None).is_some());
+        if let Some(doc) = self.docs.get_mut(&comment.key) {
+            comment.typed = Some((start, from, doc.generation));
+            doc.pick = Some(from.saturating_sub(1));
+        }
+        true
+    }
+
+    /// A key for the comment surface. Control keys close it and act as
+    /// they would anywhere, so Ctrl+Z undoes and Ctrl+S saves.
+    pub(super) fn comment_key(&mut self, mut comment: Comment, event: KeyEvent) -> Vec<Effect> {
+        if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return self.key(event);
+        }
+        let open = match event.code {
+            KeyCode::Esc => {
+                if comment.typed.is_some() {
+                    self.notice = Some("The comment stays in the document; Ctrl+Z undoes it".into());
+                }
+                false
+            }
+            KeyCode::Tab if comment.typed.is_none() => {
+                comment.label = (comment.label + 1) % LABELS.len();
+                true
+            }
+            KeyCode::Char(c) => self.comment_type(&mut comment, &c.to_string()),
+            KeyCode::Enter if comment.typed.is_some() => {
+                let newline = format!("\n{}", quote(comment.depth));
+                self.comment_type(&mut comment, &newline)
+            }
+            KeyCode::Backspace => self.comment_backspace(&mut comment),
+            _ => true,
+        };
+        if open {
+            self.overlay = Some(Overlay::Comment(Box::new(comment)));
+        }
+        Vec::new()
+    }
+
+    /// Pasted text for the comment surface or a focused Source; true when
+    /// one took it.
+    pub(super) fn paste_document(&mut self, text: &str) -> bool {
+        if let Some(Overlay::Comment(comment)) = self.overlay.take() {
+            let mut comment = *comment;
+            let flat = text.replace("\r\n", "\n").replace('\n', &format!("\n{}", quote(comment.depth)));
+            if self.comment_type(&mut comment, &flat) {
+                self.overlay = Some(Overlay::Comment(Box::new(comment)));
+            }
+            return true;
+        }
+        let Some(Resource::File { workspace, path }) = self.focused_resource().cloned() else { return false };
+        let key = (workspace, path);
+        let resource = key_resource(&key);
+        if !shows_source(self.presentation_of(&resource), &key.1) {
+            return false;
+        }
+        let text = text.to_string();
+        self.change(&key, |buffer| {
+            let pasted = if buffer.newline() == "\r\n" {
+                text.replace("\r\n", "\n").replace('\n', "\r\n")
+            } else {
+                text.replace("\r\n", "\n")
+            };
+            buffer.insert(&pasted);
+            buffer.seal();
+            true
+        });
+        true
+    }
+
+    pub fn undo(&mut self, key: &DocKey, redo: bool) {
+        let done = self.change(key, |buffer| {
+            buffer.seal();
+            if redo { buffer.redo() } else { buffer.undo() }
+        });
+        if !done && self.notice.is_none() {
+            self.notice = Some(if redo { "Nothing to redo" } else { "Nothing to undo" }.into());
+        }
+    }
+
+    /// Saves a document's text with the revision its draft started from.
+    /// `close`: the tab to close, whole or its view, once confirmed.
+    pub fn save_document(&mut self, key: &DocKey, close: Option<(u64, bool)>) -> Vec<Effect> {
+        let Some(index) = self.doc_index(key) else { return Vec::new() };
+        if !self.workspaces[index].live() {
+            self.notice = Some(format!("{} is not connected; Save when it is. The draft is kept.", key.0));
+            return Vec::new();
+        }
+        let Some(doc) = self.docs.get_mut(key) else { return Vec::new() };
+        if let Err(reason) = doc.editable() {
+            self.notice = Some(format!("Save: {reason}"));
+            return Vec::new();
+        }
+        if let Some(saving) = &doc.saving {
+            self.notice = Some(match &saving.unknown {
+                Some(_) => format!(
+                    "Save: the last save's outcome is not known yet; it is looked up when {} is connected, and Save waits for that",
+                    key.0
+                ),
+                None => "Save: a save is under way".into(),
+            });
+            return Vec::new();
+        }
+        if doc.state == State::Following && close.is_none() {
+            self.notice = Some("Nothing to save: it follows the file".into());
+            return Vec::new();
+        }
+        let (Some(location), Some(content), Some(buffer)) = (&doc.location, &doc.content, &doc.buffer) else {
+            return Vec::new();
+        };
+        let bytes = Arc::new(buffer.text().as_bytes().to_vec());
+        let operation = scryned::server::new_id();
+        let request = SaveRequest {
+            operation: operation.clone(),
+            file: location.clone(),
+            expected: Some(content.version.revision.clone()),
+            bytes: bytes.clone(),
+            deadline_ms: SAVE_DEADLINE_MS,
+        };
+        doc.saving = Some(Saving {
+            operation,
+            generation: doc.generation,
+            bytes,
+            sent_ms: wall_ms(),
+            unknown: None,
+            looking: false,
+            close,
+        });
+        self.notice = Some(format!("Saving {}…", name_of(&key.1)));
+        vec![Effect::Link(index, Command::Save(request))]
+    }
+
+    /// A save's outcome, as sent or looked up.
+    pub(super) fn save_done(&mut self, workspace: &str, operation: &Id, outcome: SaveOutcome) {
+        let found = self.docs.iter_mut().find(|((name, _), doc)| {
+            name == workspace && doc.saving.as_ref().is_some_and(|saving| saving.operation == *operation)
+        });
+        let Some((key, doc)) = found else { return };
+        let key = key.clone();
+        let Some(mut saving) = doc.saving.take() else { return };
+        let file = name_of(&key.1).to_string();
+        let mut close = None;
+        self.notice = Some(match outcome {
+            SaveOutcome::Saved(version) => {
+                doc.saved(*version, &saving.bytes, saving.generation);
+                if doc.state == State::Following {
+                    close = saving.close;
+                    format!("Saved {file}")
+                } else {
+                    format!("Saved {file} as it was when you saved; your later edits stay in Editing draft")
+                }
+            }
+            SaveOutcome::Conflict(_) => {
+                doc.changed = true;
+                doc.recheck = true;
+                format!("{file} changed on the server, so nothing was written; your draft is kept · Review changes")
+            }
+            SaveOutcome::Failed(reason) => format!("{file} was not saved: {reason}; your draft is kept"),
+            SaveOutcome::NotRun(reason) => format!("{file}: {reason}; your draft is kept, and Save sends it again"),
+            SaveOutcome::Unknown { lookup: true, message } => {
+                // A lookup's answer waits for the next connection; a save's is looked up now.
+                saving.unknown = Some(message.clone());
+                doc.saving = Some(saving);
+                format!("{file}: whether it was saved is not known yet ({message}); your draft is kept")
+            }
+            SaveOutcome::Unknown { lookup: false, message } => {
+                doc.changed = true;
+                doc.recheck = true;
+                format!("{file}: whether it was saved is unknown ({message}); your draft is kept · Review changes")
+            }
+        });
+        if let Some((tab, whole)) = close {
+            self.close_view(tab, whole);
+        }
+    }
+
+    /// An earlier save looked up at connect.
+    pub(super) fn earlier(
+        &mut self,
+        workspace: &str,
+        operation: &Id,
+        outcome: SaveOutcome,
+        kept: Option<std::path::PathBuf>,
+    ) {
+        let ours = self.docs.iter().any(|((name, _), doc)| {
+            name == workspace && doc.saving.as_ref().is_some_and(|saving| saving.operation == *operation)
+        });
+        if ours {
+            self.save_done(workspace, operation, outcome);
+            return;
+        }
+        let ended = match &outcome {
+            SaveOutcome::Saved(_) => "it was saved".to_string(),
+            SaveOutcome::Conflict(_) => "it conflicted; nothing was written".to_string(),
+            SaveOutcome::Failed(reason) | SaveOutcome::NotRun(reason) => format!("nothing was written ({reason})"),
+            SaveOutcome::Unknown { message, .. } => format!("its outcome is unknown ({message})"),
+        };
+        let kept = kept.map(|path| format!("; its bytes are kept at {}", path.display())).unwrap_or_default();
+        self.notice = Some(format!("{workspace}: an earlier save {}: {ended}{kept}", operation.as_str()));
+    }
+
+    /// Lookups for saves whose outcome went unknown, once connected.
+    pub(super) fn reconcile_saves(&mut self, effects: &mut Vec<Effect>) {
+        let live: Vec<bool> = self.workspaces.iter().map(super::model::Workspace::live).collect();
+        let names: Vec<String> = self.workspaces.iter().map(|space| space.name.clone()).collect();
+        for ((workspace, _), doc) in &mut self.docs {
+            let Some(index) = names.iter().position(|name| name == workspace) else { continue };
+            if !live[index] {
+                continue;
+            }
+            if let Some(saving) = doc.saving.as_mut()
+                && saving.unknown.is_some()
+                && !saving.looking
+            {
+                saving.looking = true;
+                effects.push(Effect::Link(
+                    index,
+                    Command::Lookup { operation: saving.operation.clone(), sent_ms: saving.sent_ms },
+                ));
+            }
+        }
+    }
+
+    /// The connection went: a save sent on it has an unknown outcome.
+    pub(super) fn saves_lost(&mut self, workspace: &str) {
+        for ((name, _), doc) in &mut self.docs {
+            if name != workspace {
+                continue;
+            }
+            if let Some(saving) = doc.saving.as_mut() {
+                saving.looking = false;
+                if saving.unknown.is_none() {
+                    saving.unknown =
+                        Some("the connection went during the save; it is looked up on reconnecting".into());
+                }
+            }
+        }
+    }
+
+    /// Review changes: the base, your draft and the server's text.
+    pub fn review(&mut self, key: &DocKey) {
+        let Some(doc) = self.docs.get_mut(key) else { return };
+        if doc.server.is_none() {
+            doc.recheck = true;
+        }
+        self.overlay = Some(Overlay::Review { key: key.clone(), top: 0 });
+    }
+
+    pub(super) fn review_key(&mut self, key: DocKey, top: usize, code: KeyCode) -> Vec<Effect> {
+        let mut top = top;
+        match code {
+            KeyCode::Esc => return Vec::new(),
+            KeyCode::Up => top = top.saturating_sub(1),
+            KeyCode::Down => top += 1,
+            KeyCode::PageUp => top = top.saturating_sub(10),
+            KeyCode::PageDown => top += 10,
+            KeyCode::Char('k') => {
+                if self.docs.get_mut(&key).is_some_and(Document::keep_draft) {
+                    self.notice = Some(
+                        "Draft kept: Save now replaces the server text you reviewed, checked against its revision"
+                            .into(),
+                    );
+                    return Vec::new();
+                }
+                self.notice = Some("Keep draft: the server's text has not arrived yet".into());
+            }
+            KeyCode::Char('t') => {
+                if self.docs.get_mut(&key).is_some_and(Document::take_server) {
+                    self.edited(&key);
+                    self.notice = Some("Took the server text; Ctrl+Z brings your draft back".into());
+                    return Vec::new();
+                }
+                self.notice = Some("Take server text: it has not arrived yet".into());
+            }
+            KeyCode::Char('c') => {
+                let local = self.workspace(&key.0).is_some_and(|space| space.local);
+                if let Some(text) = self.docs.get(&key).and_then(Document::text) {
+                    let action = Action::Copy { text: text.to_string(), local, what: "the draft".into() };
+                    self.overlay = Some(Overlay::Review { key, top });
+                    return vec![Effect::Host(action)];
+                }
+            }
+            _ => {}
+        }
+        self.overlay = Some(Overlay::Review { key, top });
+        Vec::new()
+    }
+
+    /// Draws Review changes: base, draft and server side by side, a mark
+    /// where a line differs from the base. No merge is computed.
+    pub(super) fn draw_review(&mut self, key: &DocKey, top: &mut usize, area: Rect, buf: &mut Buffer) {
+        let rect = Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width.saturating_sub(2),
+            height: area.height.saturating_sub(2),
+        };
+        Clear.render(rect, buf);
+        let title = format!("Review changes · {} · nothing is merged", name_of(&key.1));
+        let block = Block::bordered().title(title);
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        self.hits.push((rect, Hit::Overlay));
+        if inner.height < 4 || inner.width < 12 {
+            return;
+        }
+        let Some(doc) = self.docs.get(key) else { return };
+        let base = doc.content.as_ref().map(|content| content.text.clone());
+        let draft = doc.text().cloned();
+        let server = doc.server.as_ref().map(|content| content.text.clone());
+        let revision = |content: Option<&document::Content>| {
+            content.map_or_else(|| "-".to_string(), |content| content.version.revision.as_str().to_string())
+        };
+        let explain = if server.is_some() {
+            "The file changed on the server after your draft started. Keep your draft, take the server's text, or copy your draft; nothing is merged."
+        } else {
+            "Reading the server's text…"
+        };
+        buf.set_stringn(inner.x, inner.y, explain, usize::from(inner.width), Style::new());
+        let column = inner.width / 3;
+        let headers = [
+            format!("Base · {}", revision(doc.content.as_ref())),
+            format!("Your draft · generation {}", doc.generation),
+            format!("Server · {}", revision(doc.server.as_ref())),
+        ];
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        for (index, header) in headers.iter().enumerate() {
+            let x = inner.x + column * u16::try_from(index).unwrap_or(0);
+            buf.set_stringn(x, inner.y + 1, header, usize::from(column.saturating_sub(1)), bold);
+        }
+        let lines = |text: &Option<Arc<str>>| -> Vec<String> {
+            text.as_ref().map(|text| text.lines().map(str::to_string).collect()).unwrap_or_default()
+        };
+        let (base, draft, server) = (lines(&base), lines(&draft), lines(&server));
+        let total = base.len().max(draft.len()).max(server.len());
+        let body = inner.height.saturating_sub(3);
+        *top = (*top).min(total.saturating_sub(usize::from(body)));
+        let differs = Style::new().add_modifier(Modifier::REVERSED);
+        for row in 0..usize::from(body) {
+            let index = *top + row;
+            if index >= total {
+                break;
+            }
+            let y = inner.y + 2 + u16::try_from(row).unwrap_or(0);
+            let base_line = base.get(index).map_or("", String::as_str);
+            for (column_index, side) in [&base, &draft, &server].into_iter().enumerate() {
+                let line = side.get(index).map_or("", String::as_str);
+                let x = inner.x + column * u16::try_from(column_index).unwrap_or(0);
+                let mark = if column_index > 0 && line != base_line { "▌" } else { " " };
+                buf.set_stringn(x, y, mark, 1, differs);
+                buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), Style::new());
+            }
+        }
+        let choices = [('k', "Keep draft"), ('t', "Take server text"), ('c', "Copy draft"), ('\u{1b}', "Close")];
+        let y = inner.bottom().saturating_sub(1);
+        let mut x = inner.x;
+        for (key, label) in choices {
+            let shown = if key == '\u{1b}' { format!(" Esc {label} ") } else { format!(" {key} {label} ") };
+            let cells = u16::try_from(width(&shown)).unwrap_or(u16::MAX);
+            if x + cells > inner.right() {
+                break;
+            }
+            buf.set_string(x, y, &shown, differs);
+            self.hits.push((Rect { x, y, width: cells, height: 1 }, Hit::Choice(key)));
+            x += cells + 1;
+        }
+    }
+
+    /// Draws the comment surface at the bottom of the panels.
+    pub(super) fn draw_comment(&mut self, comment: &Comment, area: Rect, buf: &mut Buffer) {
+        let height = 7.min(area.height);
+        let rect = Rect {
+            x: area.x + 1,
+            y: area.bottom().saturating_sub(height),
+            width: area.width.saturating_sub(2),
+            height,
+        };
+        Clear.render(rect, buf);
+        let what = if comment.reply { "Reply" } else { "Add comment here" };
+        let block = Block::bordered().title(format!("{what} · {}", name_of(&comment.key.1)));
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        self.hits.push((rect, Hit::Overlay));
+        let typed = comment.typed.and_then(|(start, cursor, _)| {
+            let text = self.docs.get(&comment.key)?.text()?.clone();
+            text.get(start..cursor).map(|typed| typed.replace(&format!("\n{}", quote(comment.depth)), " ⏎ "))
+        });
+        let label = match LABELS[comment.label] {
+            "" => "none".to_string(),
+            label => label.to_string(),
+        };
+        let mut lines = Vec::new();
+        if comment.typed.is_none() {
+            lines
+                .push(Line::from(format!("Label: {label} (Tab changes it) · type to add it after the selected block")));
+        }
+        lines.push(Line::from(vec![
+            Span::raw("› "),
+            Span::raw(typed.unwrap_or_default()),
+            Span::styled("▏", Style::new().add_modifier(Modifier::SLOW_BLINK)),
+        ]));
+        lines.push(Line::styled(
+            "It goes into the document as you type · Enter new line · Esc closes, keeping it · Ctrl+Z undoes",
+            Style::new().add_modifier(Modifier::DIM),
+        ));
+        Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
+    }
+
+    pub(super) fn ask_key(&mut self, ask: Ask, code: KeyCode) -> Vec<Effect> {
+        let key = match code {
+            KeyCode::Char(c) => c.to_ascii_lowercase(),
+            KeyCode::Esc => 'c',
+            _ => {
+                self.overlay = Some(Overlay::Ask(Box::new(ask)));
+                return Vec::new();
+            }
+        };
+        let Some((_, _, answer)) = ask.choices.iter().find(|(choice, ..)| *choice == key).cloned() else {
+            self.overlay = Some(Overlay::Ask(Box::new(ask)));
+            return Vec::new();
+        };
+        match answer {
+            Answer::Cancel => Vec::new(),
+            Answer::Quit => vec![Effect::Quit],
+            Answer::Discard { tab, whole } => {
+                self.close_view(tab, whole);
+                self.notice = Some("Closed; the draft was discarded".into());
+                Vec::new()
+            }
+            Answer::SaveClose { key, tab, whole } => self.save_document(&key, Some((tab, whole))),
+        }
+    }
+
+    pub(super) fn draw_ask(&mut self, ask: &Ask, area: Rect, buf: &mut Buffer) {
+        let lines = ask.lines.iter().map(|line| Line::from(line.clone())).collect();
+        let choices: Vec<(char, String)> = ask.choices.iter().map(|(key, label, _)| (*key, label.clone())).collect();
+        let (rect, buttons) = choice_dialog(area, buf, &ask.title, lines, &choices);
+        self.hits.push((rect, Hit::Overlay));
+        self.hits.extend(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+    }
+
+    /// Documents with a draft or a save not settled yet.
+    fn unsettled(&self) -> Vec<DocKey> {
+        self.docs
+            .iter()
+            .filter(|(_, doc)| doc.state == State::Editing || doc.saving.is_some())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Quits, or asks first when drafts would be lost.
+    pub fn quit(&mut self) -> Vec<Effect> {
+        let drafts = self.unsettled();
+        if drafts.is_empty() {
+            return vec![Effect::Quit];
+        }
+        let names: Vec<&str> = drafts.iter().map(|key| name_of(&key.1)).collect();
+        self.overlay = Some(Overlay::Ask(Box::new(Ask {
+            title: "Unsaved drafts".into(),
+            lines: vec![
+                format!("Not saved: {}.", names.join(", ")),
+                "This prototype keeps no draft after it quits.".into(),
+            ],
+            choices: vec![('q', "Quit, losing them".into(), Answer::Quit), ('c', "Cancel".into(), Answer::Cancel)],
+        })));
+        Vec::new()
+    }
+
+    /// Before closing a tab or its view: asks Save, Discard or Cancel when
+    /// a draft's last view would go. True when it asked.
+    pub fn guard_close(&mut self, tab: u64, whole: bool) -> bool {
+        let Some(found) = self.panels.tab(tab) else { return false };
+        let closing: Vec<Resource> =
+            if whole { found.views.clone() } else { found.focused_view().cloned().into_iter().collect() };
+        let mut drafts = Vec::new();
+        for resource in &closing {
+            let Resource::File { workspace, path } = resource else { continue };
+            let views =
+                self.panels.tabs.iter().flat_map(|tab| tab.views.iter()).filter(|view| *view == resource).count();
+            let closed = closing.iter().filter(|view| *view == resource).count();
+            let key = (workspace.clone(), path.clone());
+            if views <= closed && self.unsettled().contains(&key) {
+                drafts.push(key);
+            }
+        }
+        let Some(first) = drafts.first().cloned() else { return false };
+        let mut choices = Vec::new();
+        if drafts.len() == 1 {
+            choices.push(('s', "Save and close".into(), Answer::SaveClose { key: first.clone(), tab, whole }));
+        }
+        choices.push(('d', "Discard and close".into(), Answer::Discard { tab, whole }));
+        choices.push(('c', "Cancel".into(), Answer::Cancel));
+        let names: Vec<&str> = drafts.iter().map(|key| name_of(&key.1)).collect();
+        self.overlay = Some(Overlay::Ask(Box::new(Ask {
+            title: "Close an unsaved draft?".into(),
+            lines: vec![
+                format!("{} has changes in Editing draft.", names.join(", ")),
+                "Save closes it only once the save is confirmed; a conflict or failure keeps it open.".into(),
+            ],
+            choices,
+        })));
+        true
+    }
+
+    /// Why an editing command cannot run on a document now.
+    pub(super) fn check_editing(&self, cmd: Cmd, key: &DocKey) -> Result<(), String> {
+        let doc = self.docs.get(key).ok_or("the document is not open")?;
+        let resource = key_resource(key);
+        let presentation = self.presentation_of(&resource);
+        let preview = presentation == Presentation::Preview && document::format_of(&key.1) == Format::Markdown;
+        match cmd {
+            Cmd::Save => {
+                doc.editable()?;
+                if !self.workspace(&key.0).is_some_and(super::model::Workspace::live) {
+                    return Err(format!("{} is not connected; the draft is kept", key.0));
+                }
+                if doc.saving.as_ref().is_some_and(|saving| saving.unknown.is_some()) {
+                    return Err("the last save's outcome is being looked up".into());
+                }
+                if doc.saving.is_some() {
+                    return Err("a save is under way".into());
+                }
+                if doc.state == State::Following {
+                    return Err("nothing to save: it follows the file".into());
+                }
+            }
+            Cmd::Undo if !doc.buffer.as_ref().is_some_and(super::buffer::Buffer::can_undo) => {
+                return Err("nothing to undo".into());
+            }
+            Cmd::Redo if !doc.buffer.as_ref().is_some_and(super::buffer::Buffer::can_redo) => {
+                return Err("nothing to redo".into());
+            }
+            Cmd::ToggleCheckbox | Cmd::AddComment | Cmd::Reply => {
+                if !preview {
+                    return Err("rendered edits are made in Preview of a Markdown file".into());
+                }
+                doc.editable()?;
+            }
+            Cmd::ReviewChanges if !doc.changed && doc.server.is_none() => {
+                return Err("the file has not changed on the server under a draft".into());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Runs an editing command on a checked target.
+    pub(super) fn run_editing(&mut self, cmd: Cmd, target: &CmdTarget) -> Vec<Effect> {
+        let Item::File { workspace, path } = &target.item else { return Vec::new() };
+        let key = (workspace.clone(), path.clone());
+        match cmd {
+            Cmd::Save => return self.save_document(&key, None),
+            Cmd::Undo => self.undo(&key, false),
+            Cmd::Redo => self.undo(&key, true),
+            Cmd::ToggleCheckbox => self.toggle_checkbox(&key),
+            Cmd::AddComment => self.open_comment(&key, false),
+            Cmd::Reply => self.open_comment(&key, true),
+            Cmd::ReviewChanges => self.review(&key),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// A click in a document: Source puts the cursor there, Preview
+    /// selects the row.
+    pub(super) fn document_click(&mut self, tab: u64, view: usize, row: usize, column: Option<usize>) {
+        let Some(resource) = self.panels.tab(tab).and_then(|found| found.views.get(view)).cloned() else { return };
+        let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+        self.set_focus(super::app::Point { group, tab: Some(tab), view });
+        let Resource::File { workspace, path } = resource else { return };
+        let Some(doc) = self.docs.get_mut(&(workspace, path)) else { return };
+        match column {
+            Some(column) => {
+                if let Some(buffer) = doc.buffer.as_mut() {
+                    let offset = buffer.offset_at(row, column);
+                    buffer.set_cursor(offset);
+                }
+            }
+            None => doc.selected = row,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

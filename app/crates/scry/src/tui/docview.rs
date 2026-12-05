@@ -13,7 +13,6 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -24,7 +23,7 @@ use scryne_protocol::types::{Id, Location, Name};
 
 use super::app::{App, Effect, Hit, Point};
 use super::document::{
-    self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, Timings, visual_key,
+    self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
 };
 use super::fetch::{DiffText, Fetched, FileCommand, FileNews};
 use super::glyphs::Glyph;
@@ -216,11 +215,22 @@ impl App {
                         let line = text.get(..offset).map_or(0, |before| before.matches('\n').count());
                         doc.set_scroll(Presentation::Source, line);
                     }
+                    // Open source here: the cursor goes to the selected block,
+                    // or to the top when the selection was scrolled above it.
+                    let top = doc.scroll(Presentation::Preview);
+                    let offset = if doc.selected >= top { preview_selected(doc) } else { preview_top(doc) };
+                    if let Some(offset) = offset
+                        && let Some(buffer) = doc.buffer.as_mut()
+                    {
+                        buffer.set_cursor(offset);
+                        doc.reveal = true;
+                    }
                 }
                 (Presentation::Source, Presentation::Preview) => {
                     let top = doc.scroll(Presentation::Source);
                     doc.anchor =
                         doc.text().map(|text| text.split_inclusive('\n').take(top).map(str::len).sum::<usize>());
+                    doc.pick = doc.buffer.as_ref().map(super::buffer::Buffer::cursor);
                 }
                 _ => {}
             }
@@ -276,27 +286,6 @@ impl App {
             let top = doc.scroll(presentation).saturating_add_signed(delta);
             doc.set_scroll(presentation, top);
         }
-    }
-
-    /// Keys for a focused document: scrolling. Editing is Phase 05's.
-    pub(super) fn document_key(&mut self, key: &DocKey, code: KeyCode) {
-        let key = key.clone();
-        let height = self
-            .shown_documents()
-            .into_iter()
-            .find(|shown| shown.key == key)
-            .map_or(10, |shown| isize::try_from(shown.area.height).unwrap_or(10));
-        let page = (height - 1).max(1);
-        let delta = match code {
-            KeyCode::Up => -1,
-            KeyCode::Down => 1,
-            KeyCode::PageUp => -page,
-            KeyCode::PageDown => page,
-            KeyCode::Home => isize::MIN / 2,
-            KeyCode::End => isize::MAX / 2,
-            _ => return,
-        };
-        self.scroll_document(&key, delta);
     }
 
     /// Documents are being read or rendered: a snapshot waits for them.
@@ -455,7 +444,7 @@ impl App {
             (Presentation::Preview, Format::Markdown) => {
                 let stamp = format!("{generation} {width} {color}");
                 let made = doc.preview.as_ref().map(|made| made.stamp.clone());
-                let text = content.text.clone();
+                let text = doc.text().cloned().unwrap_or_else(|| content.text.clone());
                 jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Markdown {
                     text,
                     width,
@@ -536,7 +525,7 @@ impl App {
                 if color && !content.binary() {
                     let stamp = generation.to_string();
                     let made = doc.source.as_ref().map(|made| made.stamp.clone());
-                    let text = content.text.clone();
+                    let text = doc.text().cloned().unwrap_or_else(|| content.text.clone());
                     jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight { text, hint }));
                 }
             }
@@ -611,6 +600,10 @@ impl App {
                     return;
                 }
                 doc.reading = None;
+                if doc.state == State::Editing {
+                    candidate(doc, outcome);
+                    return;
+                }
                 match outcome {
                     Ok(Fetched::Same(version)) => {
                         doc.stale = None;
@@ -714,15 +707,33 @@ impl App {
     /// What a document view's header says after its switch.
     fn document_status(&self, key: &DocKey, presentation: Presentation) -> String {
         let Some(doc) = self.docs.get(key) else { return String::new() };
-        let mut parts = vec!["Following file".to_string()];
-        if doc.refresh.pending() || doc.reading.is_some() && doc.content.is_some() {
+        let mut parts = vec![doc.state.label().to_string()];
+        if let Some(saving) = &doc.saving {
+            parts.push(match &saving.unknown {
+                Some(_) => "save outcome unknown: looked up on connecting".into(),
+                None => "saving…".into(),
+            });
+        }
+        if doc.state == State::Editing {
+            if doc.changed {
+                parts.push("File changed on server · Review changes".into());
+            } else if doc.reading.is_some() {
+                parts.push("checking the server's file…".into());
+            }
+        } else if doc.refresh.pending() || doc.reading.is_some() && doc.content.is_some() {
             parts.push(if doc.reading.is_some() { "refreshing…".into() } else { "Newer version available".into() });
+        }
+        if doc.content.is_some()
+            && let Err(reason) = doc.editable()
+            && !doc.content.as_ref().is_some_and(document::Content::binary)
+        {
+            parts.push(format!("read only: {reason}"));
         }
         if let Some(stale) = &doc.stale {
             parts.push(format!("{} {stale}", self.glyphs.get(Glyph::Stale)));
         }
         if doc.content.as_ref().is_some_and(|content| content.lossy) {
-            parts.push("not UTF-8: shown with replacement characters".into());
+            parts.push("shown with replacement characters".into());
         }
         match (presentation, document::format_of(&key.1)) {
             (Presentation::Diff, _) => parts.push(doc.diff_target.label().into()),
@@ -771,6 +782,12 @@ impl App {
         let color = self.color;
         let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
         let format = document::format_of(&key.1);
+        let point = self.point();
+        let focused = self.overlay.is_none()
+            && self.menu.is_none()
+            && point.tab == Some(tab)
+            && point.view == view
+            && self.panels.tab(tab).is_some_and(|found| found.group == self.focus);
         let Some(doc) = self.docs.get_mut(key) else {
             Paragraph::new(Line::styled("Opening…", dim())).render(area, buf);
             return;
@@ -785,12 +802,38 @@ impl App {
             Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
             return;
         }
+        let mut hits = Vec::new();
         match (presentation, format) {
             (Presentation::Diff, _) => draw_diff(doc, area, buf, color),
-            (Presentation::Preview, Format::Markdown) => draw_preview(doc, area, buf, color),
+            (Presentation::Preview, Format::Markdown) => {
+                draw_preview(doc, area, buf, color, focused);
+                hits = (0..area.height)
+                    .map(|y| {
+                        let row = doc.scroll(Presentation::Preview) + usize::from(y);
+                        (Rect { y: area.y + y, height: 1, ..area }, Hit::Doc { tab, view, row, source: None })
+                    })
+                    .collect();
+            }
             (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf),
-            _ => draw_source(doc, area, buf, color),
+            _ => {
+                let (cursor, gutter) = draw_source(doc, area, buf, color);
+                if focused {
+                    self.cursor = cursor;
+                }
+                let doc = &self.docs[key];
+                if doc.buffer.is_some() {
+                    let (top, scrolled) = (doc.scroll(Presentation::Source), doc.hscroll);
+                    hits = (0..area.height)
+                        .map(|y| {
+                            let rect = Rect { y: area.y + y, height: 1, ..area };
+                            let source = Some((area.x + gutter, scrolled));
+                            (rect, Hit::Doc { tab, view, row: top + usize::from(y), source })
+                        })
+                        .collect();
+                }
+            }
         }
+        self.hits.extend(hits);
     }
 }
 
@@ -801,9 +844,19 @@ fn preview_top(doc: &Document) -> Option<usize> {
     Document::row_offset(rendered, &rows, doc.scroll(Presentation::Preview))
 }
 
-/// Puts Preview back at a source position once its layout is current.
+/// The source offset of Preview's selected row.
+fn preview_selected(doc: &Document) -> Option<usize> {
+    let rendered = doc.rendered()?;
+    let rows = doc.rows(rendered);
+    Document::row_offset(rendered, &rows, doc.selected)
+}
+
+/// Puts Preview back at a source position, and its selection on one,
+/// once its layout is current.
 fn settle(doc: &mut Document) {
-    let Some(anchor) = doc.anchor else { return };
+    if doc.anchor.is_none() && doc.pick.is_none() {
+        return;
+    }
     let current = format!("{} ", doc.generation);
     let Some(rendered) =
         doc.preview.as_ref().filter(|made| made.stamp.starts_with(&current)).and_then(|made| made.value.as_ref().ok())
@@ -811,9 +864,56 @@ fn settle(doc: &mut Document) {
         return;
     };
     let rows = doc.rows(rendered);
-    let row = Document::row_at(rendered, &rows, anchor);
-    doc.set_scroll(Presentation::Preview, row);
-    doc.anchor = None;
+    let top = doc.anchor.map(|anchor| Document::row_at(rendered, &rows, anchor));
+    let selected = doc.pick.map(|pick| Document::row_at(rendered, &rows, pick));
+    if let Some(row) = top {
+        doc.set_scroll(Presentation::Preview, row);
+        doc.anchor = None;
+    }
+    if let Some(row) = selected {
+        doc.selected = row;
+        doc.reveal = true;
+        doc.pick = None;
+    }
+}
+
+/// A read that came back while editing: the server's text, when it is not
+/// the base, becomes the candidate for Review; the draft never changes.
+fn candidate(doc: &mut Document, outcome: Result<Fetched, String>) {
+    let base = doc.content.as_ref().map(|content| content.version.sha256);
+    match outcome {
+        Ok(Fetched::Same(version)) => {
+            // The server still has the base: its revision is the one to save against.
+            if let Some(content) = &mut doc.content {
+                content.version = version;
+            }
+            doc.server = None;
+            doc.changed = false;
+            doc.stale = None;
+        }
+        Ok(Fetched::Bytes(version, bytes)) => {
+            if base == Some(version.sha256) {
+                if let Some(content) = &mut doc.content {
+                    content.version = version;
+                }
+                doc.server = None;
+                doc.changed = false;
+            } else {
+                doc.server = Some(Content::new(version, bytes));
+                doc.changed = true;
+            }
+            doc.stale = None;
+        }
+        Ok(Fetched::TooLarge(version)) => {
+            doc.changed = true;
+            doc.stale = Some(format!(
+                "the server's file is {} bytes, past the {} MiB limit",
+                version.length.0,
+                TEXT_LIMIT / 1024 / 1024
+            ));
+        }
+        Err(reason) => doc.stale = Some(format!("the server's file was not read: {reason}")),
+    }
 }
 
 /// Clamps a presentation's top row to its content and returns it.
@@ -829,31 +929,92 @@ fn styled(line: &Line<'static>, color: bool) -> Line<'static> {
     )
 }
 
-fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
-    let Some(content) = doc.content.clone() else { return };
+/// A line's text from the cells scrolled off on, tabs as spaces.
+fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
+    let mut skip = scrolled;
+    let mut spans = Vec::new();
+    for span in &line.spans {
+        let text = span.content.replace('\t', &" ".repeat(super::buffer::TAB));
+        let mut kept = String::new();
+        for c in text.chars() {
+            let cells = super::glyphs::width(c.encode_utf8(&mut [0; 4]));
+            if skip >= cells.max(1) && cells > 0 {
+                skip -= cells;
+            } else if skip > 0 {
+                skip = 0;
+            } else {
+                kept.push(c);
+            }
+        }
+        if !kept.is_empty() {
+            spans.push(Span::styled(kept, span.style));
+        }
+    }
+    Line::from(spans)
+}
+
+/// Draws Source: the buffer's lines, or the bytes as read when they are
+/// not editable text. Returns the cursor's screen position and the
+/// gutter's width.
+fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) -> (Option<(u16, u16)>, u16) {
+    let Some(content) = doc.content.clone() else { return (None, 0) };
     if content.binary() {
         let text = format!(
             "A binary file of {} bytes; Source shows text. Open in default app shows it.",
             content.version.length.0
         );
         Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
-        return;
+        return (None, 0);
     }
-    let total = content.text.lines().count().max(1);
-    let top = clamp(doc, Presentation::Source, total, area.height);
+    let total = doc.buffer.as_ref().map_or_else(|| content.text.lines().count(), super::buffer::Buffer::lines).max(1);
     let gutter = u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2);
-    let current = doc.generation.to_string();
-    let highlighted =
-        doc.source.as_ref().filter(|made| made.stamp == current).and_then(|made| made.value.as_ref().ok());
-    for (row, (number, text)) in content.text.lines().enumerate().skip(top).take(usize::from(area.height)).enumerate() {
+    let room = usize::from(area.width.saturating_sub(gutter)).max(1);
+    let cursor = doc.buffer.as_ref().map(|buffer| buffer.position(buffer.cursor()));
+    if doc.reveal
+        && let Some((line, column)) = cursor
+    {
+        let height = usize::from(area.height).max(1);
+        let top = doc.scroll(Presentation::Source);
+        if line < top {
+            doc.set_scroll(Presentation::Source, line);
+        } else if line >= top + height {
+            doc.set_scroll(Presentation::Source, line + 1 - height);
+        }
+        if column < doc.hscroll {
+            doc.hscroll = column;
+        } else if column >= doc.hscroll + room {
+            doc.hscroll = column + 1 - room;
+        }
+        doc.reveal = false;
+    }
+    let top = clamp(doc, Presentation::Source, total, area.height);
+    let scrolled = doc.hscroll;
+    let highlighted = doc.source.as_ref().and_then(|made| made.value.as_ref().ok());
+    for row in 0..usize::from(area.height) {
+        let number = top + row;
+        if number >= total {
+            break;
+        }
+        let text = match &doc.buffer {
+            Some(buffer) => buffer.line(number),
+            None => content.text.lines().nth(number).unwrap_or("").to_string(),
+        };
         let y = area.y + u16::try_from(row).unwrap_or(0);
         let label = format!("{:>width$} ", number + 1, width = usize::from(gutter.saturating_sub(1)));
         buf.set_stringn(area.x, y, label, usize::from(gutter), dim());
+        // Highlighting from an earlier generation still fits a line whose text is unchanged.
         let line = highlighted
             .and_then(|lines| lines.get(number))
-            .map_or_else(|| Line::from(text.to_string()), |line| styled(line, color));
-        draw_line(line, area.x + gutter, y, area.width.saturating_sub(gutter), buf);
+            .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == text)
+            .map_or_else(|| Line::from(text.clone()), |line| styled(line, color));
+        draw_line(shift(&line, scrolled), area.x + gutter, y, area.width.saturating_sub(gutter), buf);
     }
+    let shown = cursor.and_then(|(line, column)| {
+        let row = line.checked_sub(top).filter(|row| *row < usize::from(area.height))?;
+        let column = column.checked_sub(scrolled).filter(|column| *column < room)?;
+        Some((area.x + gutter + u16::try_from(column).ok()?, area.y + u16::try_from(row).ok()?))
+    });
+    (shown, gutter)
 }
 
 fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
@@ -900,7 +1061,7 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
     }
 }
 
-fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
+fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool, focused: bool) {
     let rows = match doc.preview.as_ref().map(|made| &made.value) {
         Some(Ok(rendered)) => doc.rows(rendered),
         Some(Err(reason)) => {
@@ -913,7 +1074,19 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
             return;
         }
     };
+    doc.selected = doc.selected.min(rows.len().saturating_sub(1));
+    if doc.reveal {
+        let height = usize::from(area.height).max(1);
+        let top = doc.scroll(Presentation::Preview);
+        if doc.selected < top {
+            doc.set_scroll(Presentation::Preview, doc.selected);
+        } else if doc.selected >= top + height {
+            doc.set_scroll(Presentation::Preview, doc.selected + 1 - height);
+        }
+        doc.reveal = false;
+    }
     let top = clamp(doc, Presentation::Preview, rows.len(), area.height);
+    let selected = doc.selected;
     let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return };
     let note = tint(Style::new().fg(Color::Yellow).add_modifier(Modifier::ITALIC), color);
     let mut pictured = BTreeSet::new();
@@ -952,6 +1125,9 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
             }
             _ => {}
         }
+        if focused && row == selected && !matches!(shown, Row::Picture { .. }) {
+            buf.set_style(Rect { y, height: 1, ..area }, Style::new().add_modifier(Modifier::REVERSED));
+        }
     }
 }
 
@@ -975,4 +1151,4 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

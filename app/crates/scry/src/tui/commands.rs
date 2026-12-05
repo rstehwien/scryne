@@ -85,9 +85,13 @@ pub enum Cmd {
     ShowInFileManager,
     KeepOpen,
     RefreshNow,
+    ReviewChanges,
     Quit,
     Undo,
     Redo,
+    ToggleCheckbox,
+    AddComment,
+    Reply,
     ShowSource,
     ShowPreview,
     FindInDocument,
@@ -134,6 +138,7 @@ pub enum Cmd {
     ShortcutHelp,
     About,
     GlyphCheck,
+    Scripted,
 }
 
 /// What a command acts on.
@@ -206,10 +211,10 @@ pub struct Meta {
     pub about: &'static str,
 }
 
-const PHASE_05: &str = "editing arrives in Phase 05";
+const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 64] = [
         Self::FindFile,
         Self::Open,
         Self::Save,
@@ -220,9 +225,13 @@ impl Cmd {
         Self::ShowInFileManager,
         Self::KeepOpen,
         Self::RefreshNow,
+        Self::ReviewChanges,
         Self::Quit,
         Self::Undo,
         Self::Redo,
+        Self::ToggleCheckbox,
+        Self::AddComment,
+        Self::Reply,
         Self::ShowSource,
         Self::ShowPreview,
         Self::FindInDocument,
@@ -269,6 +278,7 @@ impl Cmd {
         Self::ShortcutHelp,
         Self::About,
         Self::GlyphCheck,
+        Self::Scripted,
     ];
 
     pub fn meta(self) -> Meta {
@@ -299,18 +309,18 @@ impl Cmd {
             Self::Open => m("file.open", "Open", Files, 'r', Needs::Openable, "Open or reveal the target's panel"),
             Self::Save => Meta {
                 bindings: const { &[Binding::ctrl('s', "Ctrl+S")] },
-                ..m("file.save", "Save", Files, 's', Needs::Later(PHASE_05), "Save the document")
+                ..m(
+                    "file.save",
+                    "Save",
+                    Files,
+                    's',
+                    Needs::Document,
+                    "Write the draft, checked against the revision it started from",
+                )
             },
             Self::NewScratch => Meta {
                 bindings: const { &[Binding::ctrl('n', "Ctrl+N")] },
-                ..m(
-                    "file.new-scratch",
-                    "New scratch",
-                    Files,
-                    'n',
-                    Needs::Later(PHASE_05),
-                    "A document with no path yet",
-                )
+                ..m("file.new-scratch", "New scratch", Files, 'n', Needs::Later(SCRATCH), "A document with no path yet")
             },
             Self::CopyPath => Meta {
                 aliases: "clipboard",
@@ -364,6 +374,17 @@ impl Cmd {
                     "Read the file again now, past the refresh timings",
                 )
             },
+            Self::ReviewChanges => Meta {
+                aliases: "conflict server changed compare base draft",
+                ..m(
+                    "file.review",
+                    "Review changes",
+                    Files,
+                    'v',
+                    Needs::Document,
+                    "Base, draft and server texts: keep the draft, take the server text or copy the draft",
+                )
+            },
             Self::Quit => Meta {
                 aliases: "exit close scry",
                 bindings: const { &[Binding::ctrl('q', "Ctrl+Q")] },
@@ -371,11 +392,53 @@ impl Cmd {
             },
             Self::Undo => Meta {
                 bindings: const { &[Binding::ctrl('z', "Ctrl+Z")] },
-                ..m("edit.undo", "Undo", Edit, 'u', Needs::Later(PHASE_05), "Undo the last edit")
+                ..m("edit.undo", "Undo", Edit, 'u', Needs::Document, "Undo the last edit, in Source or Preview")
             },
             Self::Redo => Meta {
-                bindings: const { &[Binding::ctrl('y', "Ctrl+Y")] },
-                ..m("edit.redo", "Redo", Edit, 'r', Needs::Later(PHASE_05), "Redo the undone edit")
+                bindings: const {
+                    &[
+                        Binding::ctrl('y', "Ctrl+Y"),
+                        Binding::key(
+                            KeyCode::Char('z'),
+                            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+                            "Ctrl+Shift+Z",
+                        ),
+                    ]
+                },
+                ..m("edit.redo", "Redo", Edit, 'r', Needs::Document, "Redo the undone edit")
+            },
+            Self::ToggleCheckbox => Meta {
+                aliases: "task check tick",
+                ..m(
+                    "edit.toggle-checkbox",
+                    "Toggle checkbox",
+                    Edit,
+                    'x',
+                    Needs::Document,
+                    "The selected task in Preview; also Space",
+                )
+            },
+            Self::AddComment => Meta {
+                aliases: "note question decision blockquote",
+                ..m(
+                    "edit.add-comment",
+                    "Add comment here",
+                    Edit,
+                    'c',
+                    Needs::Document,
+                    "A quoted comment after the selected Preview block; also Enter",
+                )
+            },
+            Self::Reply => Meta {
+                aliases: "answer respond",
+                ..m(
+                    "edit.reply",
+                    "Reply to comment",
+                    Edit,
+                    'a',
+                    Needs::Document,
+                    "A reply inside the selected quoted comment; also Enter on it",
+                )
             },
             Self::ShowSource => Meta {
                 aliases: "text raw markdown open source here",
@@ -662,6 +725,17 @@ impl Cmd {
             },
             Self::About => m("help.about", "About", Help, 'a', Needs::Nothing, "Versions of Scry and each daemon"),
             Self::GlyphCheck => m("help.glyphs", "Glyph check", Help, 'g', Needs::Nothing, "Choose the glyph set"),
+            Self::Scripted => Meta {
+                aliases: "demo save as scratch trash collision restore defaults reset backup",
+                ..m(
+                    "help.scripted",
+                    "Scripted scenarios",
+                    Help,
+                    's',
+                    Needs::Nothing,
+                    "Labeled dialogs for what this prototype does not do; nothing is written",
+                )
+            },
         }
     }
 
@@ -761,6 +835,11 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
         }
         Item::File { .. } => vec![
+            Cmd::Save,
+            Cmd::ReviewChanges,
+            Cmd::ToggleCheckbox,
+            Cmd::AddComment,
+            Cmd::Reply,
             Cmd::ShowSource,
             Cmd::ShowPreview,
             Cmd::ShowDiff,

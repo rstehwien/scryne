@@ -232,6 +232,7 @@ impl App {
                 if cmd == Cmd::RefreshNow && !self.workspace(workspace).is_some_and(super::model::Workspace::live) {
                     return Err(format!("{workspace} is not connected; it refreshes when it is"));
                 }
+                self.check_editing(cmd, &(workspace.clone(), path.clone()))?;
             }
             needs @ (Needs::Tab | Needs::Composite) => {
                 let id = target.tab.ok_or("select a panel first")?;
@@ -281,7 +282,7 @@ impl App {
     pub(super) fn run(&mut self, cmd: Cmd, target: Target) -> Vec<Effect> {
         let tab = target.tab.unwrap_or_default();
         match cmd {
-            Cmd::Quit => return vec![Effect::Quit],
+            Cmd::Quit => return self.quit(),
             Cmd::FindFile => self.file_finder(target),
             Cmd::Open => {
                 self.open_item(&target.item);
@@ -346,8 +347,12 @@ impl App {
                 ];
                 self.picker("Split tab", "Inside this tab", choices, target);
             }
-            Cmd::CloseView => self.close_view(tab, false),
-            Cmd::CloseTab => self.close_view(tab, true),
+            Cmd::CloseView | Cmd::CloseTab => {
+                let whole = cmd == Cmd::CloseTab;
+                if !self.guard_close(tab, whole) {
+                    self.close_view(tab, whole);
+                }
+            }
             Cmd::NextTab => self.cycle_tab(true),
             Cmd::PreviousTab => self.cycle_tab(false),
             Cmd::FocusPicker => self.focus_picker(target),
@@ -578,7 +583,21 @@ impl App {
                     .into(),
                 );
             }
-            Cmd::Save | Cmd::NewScratch | Cmd::Undo | Cmd::Redo | Cmd::FindInDocument | Cmd::EndSession => {}
+            Cmd::Save
+            | Cmd::Undo
+            | Cmd::Redo
+            | Cmd::ToggleCheckbox
+            | Cmd::AddComment
+            | Cmd::Reply
+            | Cmd::ReviewChanges => return self.run_editing(cmd, &target),
+            Cmd::Scripted => {
+                let choices = super::scripted::Scenario::ALL
+                    .into_iter()
+                    .map(|scenario| Choice::new(scenario.label(), Pick::Scripted(scenario)))
+                    .collect();
+                self.picker("Scripted scenarios", "Labeled walk-throughs; nothing is written", choices, target);
+            }
+            Cmd::NewScratch | Cmd::FindInDocument | Cmd::EndSession => {}
         }
         Vec::new()
     }
@@ -687,6 +706,9 @@ impl App {
                 }
             }
             Pick::Layout(name) => self.switch_layout(&name),
+            Pick::Scripted(scenario) => {
+                self.overlay = Some(Overlay::Scripted(Box::new(super::scripted::Script::new(scenario))));
+            }
             Pick::DiffTarget { workspace, path, target: choice } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
                 if let Some(doc) = self.docs.get_mut(&(workspace, path)) {

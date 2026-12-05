@@ -373,10 +373,22 @@ impl App {
                 format!("{kind} {label} · {project} · {workspace}{to}")
             }
             Some(resource @ Resource::File { workspace, path }) => {
-                let shown = self.presentation_of(resource).label();
+                let presentation = self.presentation_of(resource);
+                let editable =
+                    self.docs.get(&(workspace.clone(), path.clone())).is_some_and(|doc| doc.editable().is_ok());
+                let keys = if !editable {
+                    "↑↓ PgUp PgDn scroll"
+                } else if super::editing::shows_source(presentation, path) {
+                    "type to edit · Ctrl+S saves · Ctrl+Z undoes"
+                } else if presentation == super::document::Presentation::Preview {
+                    "↑↓ select · Space checkbox · Enter comment or reply · Ctrl+Z undoes"
+                } else {
+                    "↑↓ PgUp PgDn scroll"
+                };
                 format!(
-                    "document {} · {shown} · {workspace} (↑↓ PgUp PgDn scroll)",
-                    path.rsplit(['/', '\\']).next().unwrap_or(path)
+                    "document {} · {} · {workspace} ({keys})",
+                    path.rsplit(['/', '\\']).next().unwrap_or(path),
+                    presentation.label()
                 )
             }
             None => format!("{} (empty)", self.live.label(&self.focus)),
@@ -515,6 +527,13 @@ impl App {
                 let rect = dialog(area, buf, "Confirm", vec![Line::from(message.clone())]);
                 self.hits.push((rect, Hit::Overlay));
             }
+            Overlay::Review { key, top } => {
+                let key = key.clone();
+                self.draw_review(&key, top, area, buf);
+            }
+            Overlay::Comment(comment) => self.draw_comment(comment, area, buf),
+            Overlay::Ask(ask) => self.draw_ask(ask, area, buf),
+            Overlay::Scripted(script) => self.draw_scripted(script, area, buf),
             Overlay::Resize { .. } => {}
         }
         self.overlay = Some(overlay);

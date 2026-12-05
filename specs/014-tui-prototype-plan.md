@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–04 complete; Phase 05 next.
+Status: Phases 01–05 complete; Phase 06 next.
 
 ## Run rules
 
@@ -78,7 +78,9 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
   | `layout`, `commands`, `palette`, `menus`, `persist` | Layouts, routing, command registry, client state | 02 |
   | `terminal`, `attachments`, `host`, `places` | Terminal panels, worker attachments; opener and clipboard boundary; paths and profiles | 03 |
   | `document`, `render` | Source, Preview, Diff; render jobs | 04 |
-  | `buffer`, `save` | Shared buffer, undo, light save and review | 05 |
+  | `buffer`, `editing` | Shared buffer and undo; Source and Preview edits, comments, Review, close guards | 05 |
+  | `save` | A worker's light saves, pending-operation store, lookups after reconnecting | 05 |
+  | `scripted` | Labeled scripted dialogs; never any effect | 05 |
 
 - Run: `scripts/tui-sandbox.sh` (builds, sets up `app/target/tui-sandbox`, runs
   `scry tui`, stops the daemons on exit); `--reset`; `--no-tui` (prints the
@@ -533,12 +535,15 @@ Goal: documents render with images and diagrams and follow file changes.
 Goal: edits made in Source or Preview save to the workspace safely.
 
 ### Tasks
-- [ ] Shared buffer and undo; comments, replies and checkbox edits from Preview.
-- [ ] Light save with the draft's starting revision; Editing draft notice on change.
-- [ ] Review with base, local and server texts; keep draft, take server, copy draft.
-- [ ] Unknown save outcomes stay pending and resolve after reconnect.
-- [ ] Scripted dialogs: Save as, collisions, Trash, configuration reset, backup failure.
-- [ ] Optional: hybrid active-line experiment, or record it as deferred.
+- [x] Shared buffer and undo; comments, replies and checkbox edits from Preview.
+- [x] Light save with the draft's starting revision; Editing draft notice on change.
+- [x] Review with base, local and server texts; keep draft, take server, copy draft.
+- [x] Unknown save outcomes stay pending and resolve after reconnect.
+- [x] Scripted dialogs: Save as, collisions, Trash, configuration reset, backup failure.
+- [x] Optional: hybrid active-line experiment, or record it as deferred. Deferred:
+      Source and Preview editing had to land first and the phase stays in
+      bounds; the experiment needs Preview rows that re-flow around a
+      Source-styled line, which Phase 08 or the production TUI can take on.
 
 ### Acceptance criteria
 - Source and Preview show the same edits and undo; stale targets never edit another block.
@@ -553,6 +558,119 @@ Goal: edits made in Source or Preview save to the workspace safely.
 
 ### Notes
 - `app/crates/scry/src/files.rs:12` already drives the light save and pending store.
+
+### Developer observations (Phase 07)
+- Typing feel in Source, and Ctrl+S, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z delivery,
+  in each terminal used (tmux and terminals with XON/XOFF may take Ctrl+S).
+- The comment surface and Review's three columns are readable, including in a
+  narrow Documents column.
+
+### Evidence
+- Modules added under `app/crates/scry/src/tui/`:
+  - `buffer`: a `ropey` rope with byte-offset positions, grouped undo and
+    redo (typing and deletes coalesce), CRLF as one character, cursor
+    motions in cells with tabs as 4.
+  - `editing` (`impl App`): Source typing, Preview selection, checkbox, comment
+    and reply edits, Undo and Redo, Save, Review changes, the questions asked
+    before closing or quitting with a draft, and the status-line hints.
+  - `save`, in the connection worker:
+    - The light save with the draft's starting revision, recorded first in
+      the client directory's `pending.json`.
+    - Lookups by operation after reconnecting, and at connect every earlier
+      `file.save` record. An earlier save that stays unknown has its bytes
+      kept in `<state>/saves/<op>.submitted`.
+  - `scripted`: Save as, collision, Trash, configuration reset with a draft and
+    backup failure, each labeled scripted and returning no effect.
+  - Changed:
+    - `document`: Following file and Editing draft, the buffer, server
+      candidate and save state.
+    - `docview`: draws from the buffer with the cursor; a read while editing
+      only sets the candidate.
+    - `link`: runs saves and lookups.
+    - `commands`: Save, Undo and Redo enabled; new Toggle checkbox, Add comment
+      here, Reply, Review changes and Scripted scenarios.
+- Run: `scripts/tui-sandbox.sh`, open atlas › Changes › README.md:
+  - In Preview, ↑↓ selects a row, Space toggles a task, and Enter adds a
+    comment, or a reply inside a quote. Tab picks the comment's label.
+  - Ctrl+K e s shows Source, where typing edits. Ctrl+Z and Ctrl+Y work in
+    either view; Ctrl+S saves.
+  - Rewriting the file in another terminal shows "File changed on server ·
+    Review changes"; Ctrl+K f v opens Review.
+  - Ctrl+K ? s lists the scripted scenarios.
+- Tests added (16):
+  - buffer 4: coalescing, undo and redo; CRLF and wide text; replacement
+    bounds; motions.
+  - editing 9 (`TestBackend`):
+    - Source and Preview share one buffer and one undo history.
+    - A stale Preview target, or a comment whose text moved, edits nothing.
+    - Comments and replies are typed as quotes.
+    - Save sends the starting revision, and only a matching generation goes
+      back to Following file.
+    - Conflict and Review: keep the draft, take the server text (undoable),
+      copy the draft.
+    - An unknown outcome is looked up after reconnecting; a save that never
+      ran can be saved again.
+    - Close and quit with a draft ask first; Save and close waits for the
+      confirmed save.
+    - Scripted dialogs produce no effect.
+    - Following file refreshes as before.
+  - scripted 1: every path ends saying nothing was written; Escape cancels.
+  - mod 1: every scripted path's effects are run through `perform` against a
+    temporary client directory, and nothing is written there.
+  - `tests/tui.rs` 1, against a real daemon and a client directory under the
+    temporary directory:
+    - A Source edit saves.
+    - A file rewritten under a draft conflicts, is not overwritten, and the
+      draft survives; Review's Keep draft then saves.
+    - A save sent as the daemon stops stays pending. After the daemon
+      restarts, the lookup finds it never ran, and it is saved again.
+    - A seeded record of an earlier save is settled from the daemon's journal
+      at connect as saved.
+    - No pending record is left.
+  - Two Phase 02 tests now use New scratch as the unavailable command, since
+    Save is available.
+- Sandbox, on Linux through the real daemons, driving `scry tui` in a pty:
+  - A Source edit and Ctrl+S wrote the fixture README, and the document went
+    back to Following file.
+  - Daemons stopped, `app/target/tui-sandbox` removed, no processes left.
+- Measurements, release build, local route. A save is Ctrl+S until the
+  saved outcome arrives; the record is the pending record, written
+  synchronously in the worker and then removed:
+
+  | Size | Open and lay out | Typing per key | Save | Record (size) |
+  | --- | --- | --- | --- | --- |
+  | 1 MiB | 53 ms | 0.05 ms | 9 ms | 2 ms (2 MiB) |
+  | 4 MiB | 230 ms | 0.17 ms | 37 ms | 9 ms (8 MiB) |
+  | 15 MiB | 870 ms | 1.3 ms | 128 ms | 34 ms (30 MiB) |
+
+  - Each edit also starts a new Preview layout, cancelling the last one,
+    which takes as long as the open does.
+  - Before a fix, saves past the 1 MiB credit window stalled 5 s, because the
+    last credit was not spent until the wait timed out. `scry`'s own
+    `files.rs` upload has the same loop with a 30 s wait. It was left
+    unchanged as out of scope; see the report.
+- Checks: fmt, pedantic clippy, `cargo test --workspace`, both wasm builds,
+  Windows clippy and build, and `cargo audit` pass. `cargo audit` shows the
+  same 8 allowed warnings as before.
+- Dependencies: `ropey` 1.6.1 (MIT), with one new transitive crate,
+  `str_indices` 0.4.4 (MIT OR Apache-2.0). `smallvec` was already in the tree.
+- Deviations:
+  - Editing glue lives in `editing.rs` as `impl App`, as Phase 04 did with
+    `docview.rs`.
+  - `save` does I/O inside the worker, as `fetch` does.
+  - A Dialer gains `pending`, the client state directory; tests pass `None`
+    for an in-memory store or a temporary directory.
+  - A comment is typed straight into the buffer from its first character,
+    after checking its target. It is not composed first. Escape leaves it,
+    and Ctrl+Z undoes it.
+  - Taking the server text is one undoable replacement: Ctrl+Z brings the
+    draft back.
+  - Save and close closes only once the save is confirmed. A failed,
+    conflicting or unknown save keeps the tab open.
+  - Saving while a save is under way, or while one's outcome is unknown, is
+    refused with the reason. Typing goes on meanwhile.
+  - New scratch stays unavailable and points to the scripted scenarios.
+- Developer observations added to Phase 07: below, and under this phase.
 
 ## Phase 06 - Walkthrough guide
 
@@ -592,6 +710,16 @@ Goal: the developer runs the walkthrough on real terminals and platforms.
       focus, "Newer version available" showing while it waits.
 - [ ] Phase 04: fallback reasons are readable in a narrow Documents column
       (they are cut at its width, not wrapped).
+- [ ] Phase 05: typing feel in Source, and Ctrl+S, Ctrl+Z, Ctrl+Y and
+      Ctrl+Shift+Z delivery, in each terminal used (tmux and XON/XOFF may
+      take Ctrl+S).
+- [ ] Phase 05: the comment surface and Review's three columns are readable,
+      including in a narrow Documents column.
+- [ ] Phase 05: after a save, the document's own write shows "Newer version
+      available" briefly until the hash-first read finds it the same; judge
+      whether that is noise.
+- [ ] Phase 05: typing in a large (several MiB) Markdown document stays
+      responsive while Preview lays it out again after each edit.
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.

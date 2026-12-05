@@ -25,6 +25,7 @@ use super::attention::{self, Panel};
 use super::commands::{Cmd, Item, Target};
 use super::document::{DocKey, Document, Presentation};
 use super::docview::{DocSettings, Pending};
+use super::editing::{Ask, Comment};
 use super::glyphs::{GlyphSet, Glyphs};
 use super::host::Action;
 use super::layout::{Arranged, Definition, Divider, Layouts, Live, Request, Role};
@@ -36,6 +37,7 @@ use super::palette::Picker;
 use super::panels::{Filter, Panels, ProjectRef, Resource, Tab};
 use super::persist::{Disclosure, State};
 use super::render::Job;
+use super::scripted::Script;
 use super::summary::Need;
 use super::terminal::{self, Attach, Term};
 
@@ -71,6 +73,17 @@ pub enum Overlay {
         message: String,
         action: Action,
     },
+    /// Review changes: base, draft and server texts, scrolled to `top`.
+    Review {
+        key: DocKey,
+        top: usize,
+    },
+    /// The comment surface, typing into the document.
+    Comment(Box<Comment>),
+    /// A question, such as closing an unsaved draft.
+    Ask(Box<Ask>),
+    /// A scripted scenario's dialog.
+    Scripted(Box<Script>),
 }
 
 impl Overlay {
@@ -84,6 +97,11 @@ impl Overlay {
             Self::Resize { .. } => "Resize split",
             Self::Copy { .. } => "Copy",
             Self::Confirm { .. } => "Confirm",
+            Self::Review { .. } => "Review changes",
+            Self::Comment(comment) if comment.reply => "Reply",
+            Self::Comment(_) => "Add comment here",
+            Self::Ask(_) => "Question",
+            Self::Scripted(_) => "Scripted scenario",
         }
     }
 }
@@ -134,6 +152,8 @@ pub enum Pick {
     },
     /// Start a session with a profile.
     Create(Box<Creation>),
+    /// Walk through a scripted scenario.
+    Scripted(super::scripted::Scenario),
     /// Compare a document against another Git target.
     DiffTarget {
         workspace: String,
@@ -218,6 +238,16 @@ pub enum Hit {
     /// The status line's buttons.
     Commands,
     Palette,
+    /// A dialog's choice button, by its key; `\n` is Enter, `\u{1b}` Escape.
+    Choice(char),
+    /// A row of a document: a Preview row, or a Source line with the
+    /// screen column its first shown cell is at and the cells scrolled off.
+    Doc {
+        tab: u64,
+        view: usize,
+        row: usize,
+        source: Option<(u16, usize)>,
+    },
 }
 
 /// A mouse drag in progress.
@@ -488,6 +518,8 @@ impl App {
             Update::Read { request, outcome } => self.read_done(request, outcome),
             Update::Diff { request, outcome } => self.diff_done(request, outcome),
             Update::File { file, news } => self.file_news(&name, &file, &news),
+            Update::Saved { operation, outcome } => self.save_done(&name, &operation, outcome),
+            Update::Earlier { operation, outcome, kept } => self.earlier(&name, &operation, outcome, kept),
             update => {
                 let link = matches!(update, Update::Link(_));
                 self.workspaces[message.workspace].apply(update, self.now);
@@ -514,6 +546,7 @@ impl App {
             self.reported_focus = None;
         }
         self.documents_lost(name);
+        self.saves_lost(name);
         let lost: Vec<u64> = self
             .creating
             .iter()
@@ -1097,7 +1130,7 @@ impl App {
     fn key_inner(&mut self, key: KeyEvent) -> Vec<Effect> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('q') && self.keys_to_terminal().is_none() {
-            return vec![Effect::Quit];
+            return self.quit();
         }
         if let Some(mut menu) = self.menu {
             return self.menu_key(&mut menu, key);
@@ -1131,7 +1164,7 @@ impl App {
         match self.focused_resource().cloned() {
             Some(Resource::Projects) => self.navigator_key(key.code),
             Some(Resource::Attention) => self.attention_key(key.code),
-            Some(Resource::File { workspace, path }) => self.document_key(&(workspace, path), key.code),
+            Some(Resource::File { workspace, path }) => return self.document_key(&(workspace, path), key),
             Some(Resource::Session { workspace, session })
                 if !self.scroll_key(&workspace, &session, &key)
                     && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
@@ -1212,6 +1245,9 @@ impl App {
             for c in text.chars().filter(|c| !c.is_control()) {
                 picker.push(c);
             }
+            return Vec::new();
+        }
+        if self.paste_document(text) {
             return Vec::new();
         }
         let Some((index, workspace, session)) = self.keys_to_terminal() else {
@@ -1376,6 +1412,10 @@ impl App {
                 }
                 Vec::new()
             }
+            Overlay::Review { key: doc, top } => self.review_key(doc, top, key.code),
+            Overlay::Comment(comment) => self.comment_key(*comment, key),
+            Overlay::Ask(ask) => self.ask_key(*ask, key.code),
+            Overlay::Scripted(script) => self.scripted_key(*script, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
                 KeyCode::Esc | KeyCode::Char('n') => Vec::new(),
@@ -1518,6 +1558,15 @@ impl App {
         let (x, y) = (event.column, event.row);
         let hit = self.hit_at(x, y);
         match event.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if self.overlay.is_none()
+                    && self.menu.is_none()
+                    && let Some(Hit::Doc { tab, view, row, source }) = hit.clone() =>
+            {
+                let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
+                self.document_click(tab, view, row, column);
+                Vec::new()
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let double = self.click.is_some_and(|(at, cx, cy)| {
                     (cx, cy) == (x, y) && self.now.saturating_duration_since(at) <= DOUBLE_CLICK
@@ -1602,6 +1651,14 @@ impl App {
                     self.choose(*picker, target)
                 }
                 (Overlay::Context(menu), Some(Hit::Context(cmd))) => self.invoke(cmd, menu.target),
+                (overlay, Some(Hit::Choice(key))) => {
+                    let code = match key {
+                        '\n' => KeyCode::Enter,
+                        '\u{1b}' => KeyCode::Esc,
+                        key => KeyCode::Char(key),
+                    };
+                    self.overlay_key(overlay, plain(code))
+                }
                 (overlay @ (Overlay::Resize { .. } | Overlay::GlyphCheck { first: true, .. }), _)
                 | (overlay, Some(Hit::Overlay | Hit::Picker(_) | Hit::Context(_))) => {
                     self.overlay = Some(overlay);
@@ -1896,6 +1953,7 @@ impl App {
             }
         }
         self.reconcile_documents(&mut effects);
+        self.reconcile_saves(&mut effects);
         effects
     }
 

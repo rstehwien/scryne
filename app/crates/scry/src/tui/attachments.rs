@@ -86,6 +86,13 @@ pub enum Command {
     },
     /// File reads, watches and diffs, which [`super::fetch::Files`] carries.
     Files(super::fetch::FileCommand),
+    /// A document's light save, which [`super::save::Saves`] carries.
+    Save(super::save::SaveRequest),
+    /// Look up a save whose outcome went unknown, first sent at `sent_ms`.
+    Lookup {
+        operation: Id,
+        sent_ms: u64,
+    },
 }
 
 /// Where a worker's reports go.
@@ -242,8 +249,8 @@ impl Terminals {
         command: Command,
     ) -> Result<(), Ended> {
         match command {
-            // The worker gives file commands to its files.
-            Command::Reconnect | Command::Files(_) => {}
+            // The worker gives file commands to its files and saves to its saves.
+            Command::Reconnect | Command::Files(_) | Command::Save(_) | Command::Lookup { .. } => {}
             Command::Attach(id) => self.attach(out, session, &id).await?,
             Command::Detach(id) => {
                 if let Some(mut old) = self.attached.remove(&id) {

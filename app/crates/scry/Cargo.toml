@@ -37,6 +37,9 @@ ratatui-image = { version = "12", default-features = false, features = ["crosste
 # `scry tui`'s SVG images and Mermaid diagrams, rasterized with system fonts
 # for their text. Embedded raster images and compressed SVG stay off.
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts"] }
+# `scry tui`'s document buffer: the shared edit text, undo and generations
+# that Source and Preview edit.
+ropey = "1.6"
 rpassword.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true

@@ -19,9 +19,9 @@ use crate::tui::model::fixtures::*;
 use crate::tui::model::{Link, Message, Update, Workspace};
 use crate::tui::render::{self, Done, Limits};
 
-const CHECKER: &[u8] = include_bytes!("../../../../../../scripts/tui-fixtures/repo/images/checker.png");
+pub(crate) const CHECKER: &[u8] = include_bytes!("../../../../../../scripts/tui-fixtures/repo/images/checker.png");
 
-fn rows() -> Vec<scryne_protocol::types::Row> {
+pub(crate) fn rows() -> Vec<scryne_protocol::types::Row> {
     vec![
         project("p1", "atlas", &["r1"]),
         project("p2", "notes", &["r2"]),
@@ -31,7 +31,7 @@ fn rows() -> Vec<scryne_protocol::types::Row> {
     ]
 }
 
-fn app() -> App {
+pub(crate) fn app() -> App {
     let now = Instant::now();
     let mut alpha = Workspace::new("alpha", id("w1"), true);
     alpha.apply(Update::Snapshot(rows()), now);
@@ -43,33 +43,33 @@ fn app() -> App {
     app
 }
 
-fn draw(app: &mut App) -> String {
+pub(crate) fn draw(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     text(terminal.backend().buffer()).join("\n")
 }
 
-fn file(path: &str) -> Resource {
+pub(crate) fn file(path: &str) -> Resource {
     Resource::File { workspace: "alpha".into(), path: path.into() }
 }
 
-fn open(app: &mut App, path: &str, project: &str) {
+pub(crate) fn open(app: &mut App, path: &str, project: &str) {
     app.open_document(file(path), Some(ProjectRef { workspace: "alpha".into(), project: project.into() }));
 }
 
-fn tab_of(app: &App, path: &str) -> Option<u64> {
+pub(crate) fn tab_of(app: &App, path: &str) -> Option<u64> {
     app.panels.find(&file(path)).map(|(tab, _)| tab)
 }
 
-fn temporary(app: &App, path: &str) -> bool {
+pub(crate) fn temporary(app: &App, path: &str) -> bool {
     tab_of(app, path).and_then(|tab| app.panels.tab(tab)).is_some_and(|tab| tab.temporary)
 }
 
-fn target(app: &App, path: &str) -> Target {
+pub(crate) fn target(app: &App, path: &str) -> Target {
     Target { item: Item::File { workspace: "alpha".into(), path: path.into() }, tab: tab_of(app, path), group: None }
 }
 
-fn version(text: &str, revision: &str) -> FileVersion {
+pub(crate) fn version(text: &str, revision: &str) -> FileVersion {
     serde_json::from_value(serde_json::json!({
         "file": {"workspaceId": "w1", "rootId": "r1", "segments": [{"encoding": "utf8", "value": "x"}]},
         "revision": revision, "length": text.len().to_string(),
@@ -82,7 +82,7 @@ fn version(text: &str, revision: &str) -> FileVersion {
 
 /// Draws and reconciles, then runs every render job inline until none is
 /// asked for; returns the other effects.
-fn settle(app: &mut App) -> Vec<Effect> {
+pub(crate) fn settle(app: &mut App) -> Vec<Effect> {
     let mut others = Vec::new();
     for _ in 0..10 {
         draw(app);
@@ -107,7 +107,7 @@ fn settle(app: &mut App) -> Vec<Effect> {
     panic!("render jobs never settled")
 }
 
-fn reads(effects: &[Effect]) -> Vec<(u64, Location, Option<scryne_protocol::types::Digest>)> {
+pub(crate) fn reads(effects: &[Effect]) -> Vec<(u64, Location, Option<scryne_protocol::types::Digest>)> {
     effects
         .iter()
         .filter_map(|effect| match effect {
@@ -119,20 +119,20 @@ fn reads(effects: &[Effect]) -> Vec<(u64, Location, Option<scryne_protocol::type
         .collect()
 }
 
-fn segments(location: &Location) -> Vec<String> {
+pub(crate) fn segments(location: &Location) -> Vec<String> {
     location.segments.iter().map(|segment| segment.value.clone()).collect()
 }
 
-fn answer(app: &mut App, request: u64, outcome: Result<Fetched, String>) {
+pub(crate) fn answer(app: &mut App, request: u64, outcome: Result<Fetched, String>) {
     app.apply(Message { workspace: 0, update: Update::Read { request, outcome } });
 }
 
-fn bytes(app: &mut App, request: u64, text: &str, revision: &str) {
+pub(crate) fn bytes(app: &mut App, request: u64, text: &str, revision: &str) {
     answer(app, request, Ok(Fetched::Bytes(version(text, revision), text.as_bytes().to_vec())));
 }
 
 /// Opens `path` and answers its first read with `text`.
-fn opened(app: &mut App, path: &str, text: &str) -> Location {
+pub(crate) fn opened(app: &mut App, path: &str, text: &str) -> Location {
     open(app, path, "p1");
     let effects = settle(app);
     let [(request, location, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };

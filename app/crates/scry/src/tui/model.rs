@@ -124,6 +124,18 @@ pub enum Update {
         request: u64,
         outcome: Result<super::fetch::DiffText, String>,
     },
+    /// How a save the TUI sent, or looked up, ended.
+    Saved {
+        operation: Id,
+        outcome: super::save::SaveOutcome,
+    },
+    /// How an earlier save in the pending-operation store ended, looked
+    /// up at connect; `kept` holds its submitted bytes when that is unknown.
+    Earlier {
+        operation: Id,
+        outcome: super::save::SaveOutcome,
+        kept: Option<std::path::PathBuf>,
+    },
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -222,7 +234,9 @@ impl Workspace {
             | Update::Notice(_)
             | Update::Read { .. }
             | Update::File { .. }
-            | Update::Diff { .. } => {}
+            | Update::Diff { .. }
+            | Update::Saved { .. }
+            | Update::Earlier { .. } => {}
         }
     }
 

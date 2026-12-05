@@ -3,7 +3,7 @@
 //!
 //! Module map. Each phase of plan 014 adds modules beside these; none of
 //! them does I/O except `link` and this one, the connection worker's
-//! `attachments` and `fetch`, `host`, and `render`'s job runner.
+//! `attachments`, `fetch` and `save`, `host`, and `render`'s job runner.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -29,7 +29,9 @@
 //! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views | 04 |
 //! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04 |
 //! | [`fetch`] | A worker's file reads, watches and Git diffs | 04 |
-//! | `buffer`, `save` | The shared edit buffer, undo, the light save and its review | 05 |
+//! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards | 05 |
+//! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
+//! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -45,10 +47,12 @@ pub mod actions;
 pub mod app;
 pub mod attachments;
 pub mod attention;
+pub mod buffer;
 pub mod commands;
 pub mod config;
 pub mod document;
 pub mod docview;
+pub mod editing;
 pub mod fetch;
 pub mod glyphs;
 pub mod highlight;
@@ -65,7 +69,9 @@ pub mod persist;
 pub mod pixels;
 pub mod places;
 pub mod render;
+pub mod save;
 pub mod screen;
+pub mod scripted;
 pub mod summary;
 pub mod terminal;
 
@@ -203,7 +209,8 @@ pub fn dialers(context: &Context, profiles: &mut Profiles) -> run::Result<(Vec<W
             Err(error) => Err(format!("the credential store: {error}")),
         };
         workspaces.push(Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local));
-        dialers.push(Dialer { name, profile, config, daemon: context.daemon.clone() });
+        let pending = Some(context.client.state.clone());
+        dialers.push(Dialer { name, profile, config, daemon: context.daemon.clone(), pending });
     }
     if installation && profiles.installation_id.is_some() {
         profiles.save(&context.client.config).map_err(failed)?;
@@ -572,5 +579,59 @@ mod tests {
         );
         assert_eq!(keys[3].modifiers, KeyModifiers::CONTROL);
         assert!(parse_keys("hyper").is_err() && parse_keys("ctrl+").is_err());
+    }
+
+    /// Every path through every scripted dialog, its effects carried out
+    /// as the event loop would against a temporary client directory:
+    /// nothing is written there, neither a destination nor configuration.
+    #[test]
+    fn scripted_dialogs_write_no_destination_or_configuration_file() {
+        let dir = std::env::temp_dir().join(format!("scry-tui-scripted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths { settings: dir.join("settings.toml"), state: dir.join("state.json") };
+        let (runner, _done) = Runner::new(render::Limits::default());
+        let loops = Loops { commands: &[], runner: &runner };
+        let mut host = Host::default();
+        let mut app = docview::tests::app();
+        let mut walked = 0;
+        // Each path is a list of choice indexes; a path ends when the script does.
+        let mut paths_to_walk: Vec<Vec<usize>> = Vec::new();
+        for scenario in scripted::Scenario::ALL {
+            let mut queue: Vec<Vec<usize>> = vec![Vec::new()];
+            while let Some(path) = queue.pop() {
+                let mut script = scripted::Script::new(scenario);
+                for &index in &path {
+                    let (key, ..) = script.choices()[index];
+                    script.choose(key);
+                }
+                if script.ended.is_some() || path.len() >= 6 {
+                    paths_to_walk.push(path);
+                } else {
+                    queue.extend((0..script.choices().len()).map(|index| [path.clone(), vec![index]].concat()));
+                }
+            }
+            for path in paths_to_walk.drain(..) {
+                app.overlay = Some(app::Overlay::Scripted(Box::new(scripted::Script::new(scenario))));
+                let mut effects = Vec::new();
+                for index in path {
+                    let Some(app::Overlay::Scripted(script)) = &app.overlay else { break };
+                    let (key, ..) = script.choices()[index];
+                    let code = match key {
+                        '\n' => KeyCode::Enter,
+                        '\u{1b}' => KeyCode::Esc,
+                        key => KeyCode::Char(key),
+                    };
+                    effects.extend(app.key(KeyEvent::new(code, KeyModifiers::NONE)));
+                }
+                assert!(effects.is_empty(), "{scenario:?}: {effects:?}");
+                assert!(!perform(&mut app, effects, &loops, &paths, &mut host));
+                walked += 1;
+            }
+        }
+        assert!(walked > 10, "{walked} paths");
+        let written: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(written, Vec::<PathBuf>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -279,23 +279,24 @@ fn the_palette_matches_shows_keys_and_runs_with_the_captured_target() {
 #[test]
 fn unavailable_commands_are_found_with_their_reason_and_never_run() {
     let mut app = app();
-    keys(&mut app, "ctrl+shift+p,s,a,v,e");
+    keys(&mut app, "ctrl+shift+p,n,e,w,s,c,r");
     let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
-    assert_eq!(picker.current().unwrap().label, "Save");
-    assert_eq!(picker.current().unwrap().disabled.as_deref(), Some("editing arrives in Phase 05"));
+    assert_eq!(picker.current().unwrap().label, "New scratch");
+    let reason = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
+    assert_eq!(picker.current().unwrap().disabled.as_deref(), Some(reason));
     press(&mut app, KeyCode::Enter);
     assert!(app.overlay.is_some(), "the palette stays open");
-    assert_eq!(app.notice.as_deref(), Some("Save: editing arrives in Phase 05"));
+    assert_eq!(app.notice, Some(format!("New scratch: {reason}")));
     press(&mut app, KeyCode::Esc);
     // In the progressive menu, too: the menu stays with the reason.
     app.notice = None;
-    keys(&mut app, "ctrl+k,f,s");
+    keys(&mut app, "ctrl+k,f,n");
     assert_eq!(app.menu, Some(Menu::Category { category: super::super::commands::Category::Files, selected: 0 }));
-    assert_eq!(app.notice.as_deref(), Some("Save: editing arrives in Phase 05"));
+    assert_eq!(app.notice, Some(format!("New scratch: {reason}")));
     keys(&mut app, "esc");
     app.notice = None;
     assert_eq!(keys(&mut app, "ctrl+s"), Vec::new(), "the direct binding says why, too");
-    assert_eq!(app.notice.as_deref(), Some("Save: editing arrives in Phase 05"));
+    assert_eq!(app.notice.as_deref(), Some("Save: select an open document first"));
 }
 
 #[test]
