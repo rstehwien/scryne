@@ -336,3 +336,80 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
     assert!(shown.contains("no-token  error Refused"), "{shown}");
     drop(daemon);
 }
+
+/// A live session's view opens where its type routes, follows a layout
+/// switch, and closes, while the daemon's session keeps running and no
+/// session is created.
+#[test]
+fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use scry::tui::app::{Effect, plain};
+    use scry::tui::navigator::Key;
+    use scry::tui::panels::Resource;
+
+    let alpha = World::new();
+    let _daemon = serve(&alpha, Settings::default());
+    let secret = alpha.mint();
+    let work = alpha.root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work = std::fs::canonicalize(&work).unwrap();
+    let work = work.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    alpha.scry(&["login"], &format!("{secret}\n"));
+    let root = first_field(&alpha.scry(&["root", "add", &work], ""));
+    let project = first_field(&alpha.scry(&["project", "add", "atlas", "--root", &root], ""));
+    let program: &[&str] =
+        if cfg!(windows) { &["ping.exe", "-t", "127.0.0.1"] } else { &["/bin/sh", "-c", "exec cat"] };
+    let mut args = vec!["new", "--project", &project, "--cwd", &work, "--label", "worker", "--"];
+    args.extend_from_slice(program);
+    let session = first_field(&alpha.scry(&args, ""));
+
+    let workspace_id = alpha.descriptor().workspace_id;
+    let dialers = vec![Dialer {
+        name: "alpha".into(),
+        profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
+        config: Ok(config(workspace_id.clone(), secret)),
+        daemon: alpha.paths.clone(),
+    }];
+    let mut app =
+        App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
+    app.color = false;
+    let session_id = Id::new(&session).unwrap();
+    let project_id = Id::new(&project).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (_commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "the session", |app| {
+            app.workspaces[0].live() && app.workspaces[0].row("session", &session_id).is_some()
+        })
+        .await;
+        app.nav.activate("alpha", &project_id);
+        app.nav.select(Key::Session("alpha".into(), project_id.clone(), session_id.clone()));
+        screen(&mut app);
+        let effects = app.key(plain(KeyCode::Enter));
+        assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
+        let resource = Resource::Session { workspace: "alpha".into(), session: session.clone() };
+        let group = |app: &App| {
+            app.panels.find(&resource).and_then(|(tab, _)| app.panels.tab(tab)).map(|tab| tab.group.clone())
+        };
+        assert_eq!(group(&app).as_deref(), Some("terminals"), "a shell routes to terminals");
+        let shown = screen(&mut app);
+        assert!(shown.contains("❯ worker") && shown.contains("alpha › atlas · running"), "{shown}");
+
+        app.switch_layout("shared-work");
+        assert_eq!(group(&app).as_deref(), Some("work"));
+        let effects = app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
+        assert_eq!(group(&app), None, "the view closed");
+
+        // Whatever the daemon reports next, the session is still there and running.
+        while let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(300), updates.recv()).await {
+            app.apply(message);
+        }
+        let row = app.workspaces[0].row("session", &session_id).expect("the session is still listed");
+        assert_eq!(row.value.get("state").and_then(serde_json::Value::as_str), Some("running"));
+        assert_eq!(app.workspaces[0].rows_of("session").count(), 1, "no session was created");
+    });
+    let listed = String::from_utf8_lossy(&alpha.scry(&["ls"], "").stdout).to_string();
+    assert_eq!(listed.lines().count(), 1, "{listed}");
+    assert!(listed.contains(&session) && listed.contains("running"), "{listed}");
+}

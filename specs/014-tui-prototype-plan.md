@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phase 01 complete; Phase 02 not started.
+Status: Phases 01–02 complete; Phase 03 next.
 
 ## Run rules
 
@@ -133,13 +133,13 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
 Goal: layouts, routing, focus and the command system work over live resources.
 
 ### Tasks
-- [ ] Load the three named TOML layouts; route by type with remembered placement.
-- [ ] Focus movement, group cycling, focus picker and visible command targets.
-- [ ] Command registry driving palette, Ctrl+K menus, context menus and shortcut
+- [x] Load the three named TOML layouts; route by type with remembered placement.
+- [x] Focus movement, group cycling, focus picker and visible command targets.
+- [x] Command registry driving palette, Ctrl+K menus, context menus and shortcut
       help; target capture and revalidation.
-- [ ] Mouse: tabs, splits, panel moves, context menus; keyboard equivalents for each drag.
-- [ ] Compact collapse and restoration; terminal-too-small state.
-- [ ] Persist layout, placement, open/closed tabs and disclosure in the client directory.
+- [x] Mouse: tabs, splits, panel moves, context menus; keyboard equivalents for each drag.
+- [x] Compact collapse and restoration; terminal-too-small state.
+- [x] Persist layout, placement, open/closed tabs and disclosure in the client directory.
 
 ### Acceptance criteria
 - Closing a view or switching layouts never ends or creates a session.
@@ -154,6 +154,65 @@ Goal: layouts, routing, focus and the command system work over live resources.
 
 ### Risks / blockers
 - Terminals differ in which keys reach the application.
+
+### Evidence
+- Modules added under `app/crates/scry/src/tui/`: `layout` (schema,
+  validation, routing, geometry, compact collapse, resize, splits),
+  `layouts.toml` (the three built-ins), `panels` (tabs, composite views, Focus
+  mode filter, remembered placement), `commands` (the registry: 49 commands,
+  categories, bindings, targets, context actions), `actions` (target capture,
+  revalidation, running commands, pickers), `palette` (frizbee matching and
+  the picker), `menus` (Ctrl+K state machine, context menu), `persist`
+  (client state), `screen` (drawing, status line, overlays, mouse hits);
+  `app` keeps the model, focus, input and mouse, with tests in `app/tests.rs`.
+- Run: `scripts/tui-sandbox.sh`, then Ctrl+K (wait for hints), F1 or
+  Ctrl+Shift+P for the palette, right-click a row, drag a tab or a border.
+  Snapshots: `scry tui --snapshot 150x30 --keys ctrl+k,w,l,d,o,c,enter`.
+- Files: user layouts in `layouts.toml` in the client config directory
+  (replaces same-named built-ins); state in `tui-state.toml` in the client
+  state directory, written atomically on each layout or panel change.
+- Tests added (48): layout 10 (built-ins, routing precedence, validation,
+  user override, geometry, collapse priority and focus protection, hysteresis,
+  manual hiding, resize minimums, split and removal); panels 3; commands 3;
+  palette 3; menus 4; persist 1 (round trip in a temporary directory); app 24
+  (`TestBackend`: routing by type, attention open, layout switch with only
+  `Persist` effects, directional focus, group cycling, composite views, focus
+  picker, palette ranking and captured target, unavailable commands, vanished
+  target with no fallback, Ctrl+K leaks and Ctrl+] never quitting, hint delay,
+  right-click context menu, tab drag move and split, border drag, keyboard
+  equivalents, split removal, Focus mode, compact collapse and restore, too
+  small, manual hide, restart restoring placement and closed tabs, gone
+  session, glyph check and help, reconnect); `tests/tui.rs` 1 daemon-backed
+  (a live `scry new` session opens in Terminals, follows a switch to Shared
+  work, closes; the daemon still lists exactly that one session, running).
+- Sandbox: snapshots of the default layout, project expansion and the Ctrl+K w
+  menu; an interactive pty run switched layouts, opened a context menu by
+  right-click, quit with Ctrl+Q, enabled and disabled mouse capture, wrote
+  `tui-state.toml`; the next start restored Shared work. Daemons stopped,
+  sandbox removed, no processes left.
+- Checks: fmt, pedantic clippy, `cargo test --workspace`, both wasm builds,
+  Windows clippy and build, `cargo audit` (2 allowed yanked warnings,
+  unchanged) all pass.
+- Dependencies: `frizbee` 0.13.0 (MIT; its one dependency, `serde`, was
+  already in the tree).
+- Deviations:
+  - `panels`, `actions` and `screen` are modules beyond the planned list, to
+    keep `app` readable.
+  - A workspace is identified by its connection-profile name in tabs, state
+    and placement keys.
+  - Phase 01's letter keys (`f`, `r`, `a`, `g`, `q`, hjkl, Tab) give way to the
+    registry: Ctrl+K p r reconnects, Ctrl+K ? g checks glyphs, Ctrl+Q quits.
+    Arrows still move in the navigator and Attention.
+  - The mouse wheel moves the selection; scrolling arrives with Phase 03/04
+    views.
+  - Splitting a tab internally is by picker and context menu, not by drag.
+  - Ctrl+K Ctrl+K shows a notice and Ctrl+] is ignored until Phase 03 has a
+    terminal to send them to.
+  - Session and file views are placeholders naming the resource and route.
+  - Projects and Attention cannot be closed; their area can be hidden.
+  - Snapshot mode reads client state but never writes it.
+- Developer observations added to Phase 07: below.
+
 
 ## Phase 03 - Live terminals and file actions
 
@@ -267,8 +326,10 @@ Goal: the developer runs the walkthrough on real terminals and platforms.
       PowerShell on the Linux host).
 - [ ] Phase 01: each glyph set, and the first-start glyph check, in each terminal used.
 - [ ] Phase 01: stopping beta with `--stop beta` during a run marks it stale and
-      leaves alpha live; `r` reconnects once `--no-tui` from another terminal
-      restarts it.
+      leaves alpha live; Ctrl+K p r (`r` before Phase 02) reconnects once
+      `--no-tui` from another terminal restarts it.
+- [ ] Phase 02: key and mouse delivery, including Ctrl+K and right-click, in
+      each terminal used.
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.

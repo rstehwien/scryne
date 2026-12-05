@@ -15,8 +15,14 @@
 //! | [`navigator`] | The Projects navigator: disclosure, Focus mode, selection, drawing | 01 |
 //! | [`attention`] | The global attention panel | 01 |
 //! | [`about`] | About and the event loop's measurements | 01 |
-//! | [`app`] | The model, key handling and the screen: panels, status line, overlays | 01 |
-//! | `layout`, `commands`, `palette`, `menus`, `persist` | Named layouts and routing, the command registry, palette and menus, client state | 02 |
+//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels | 01, 02 |
+//! | [`screen`] | Drawing groups, tabs, views, the status line, overlays; mouse hits | 02 |
+//! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing | 02 |
+//! | [`panels`] | Tabs, composite views, remembered placement, Focus-mode visibility | 02 |
+//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets | 02 |
+//! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers | 02 |
+//! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus | 02 |
+//! | [`persist`] | Client state in `tui-state.toml` | 02 |
 //! | `terminal`, `host` | Terminal panels from screen rows; the opener and clipboard boundary | 03 |
 //! | `document`, `render` | Source, Preview and Diff; Markdown, image and diagram jobs | 04 |
 //! | `buffer`, `save` | The shared edit buffer, undo, the light save and its review | 05 |
@@ -26,20 +32,31 @@
 //! arrived, then draws, so drawing never waits on a daemon.
 
 pub mod about;
+pub mod actions;
 pub mod app;
 pub mod attention;
+pub mod commands;
 pub mod config;
 pub mod glyphs;
+pub mod layout;
 pub mod link;
+pub mod menus;
 pub mod model;
 pub mod navigator;
+pub mod palette;
+pub mod panels;
+pub mod persist;
+pub mod screen;
 pub mod summary;
 
 use std::io::stdout;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent,
+    KeyModifiers,
+};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use scryne_client::connection::Config;
@@ -50,6 +67,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use self::app::{App, Effect};
 use self::config::Settings;
 use self::glyphs::GlyphSet;
+use self::layout::Layouts;
 use self::link::{Command, Dialer};
 use self::model::{Link, Message, Workspace};
 use crate::profiles::{Profiles, Route};
@@ -82,33 +100,59 @@ pub fn parse_size(text: &str) -> Result<(u16, u16), String> {
 }
 
 /// Comma-separated key names, as `--keys` takes them: `up`, `down`, `left`,
-/// `right`, `enter`, `tab`, `esc`, `pageup`, `pagedown`, `home`, `end`, or
-/// one character.
+/// `right`, `enter`, `tab`, `backtab`, `esc`, `backspace`, `space`,
+/// `comma`, `pageup`, `pagedown`, `home`, `end`, `f1` to `f12`, or one
+/// character, each after any of `ctrl+`, `shift+` and `alt+`, such as
+/// `ctrl+k,w,r`.
 pub fn parse_keys(text: &str) -> Result<Vec<KeyEvent>, String> {
     text.split(',')
         .filter(|name| !name.is_empty())
-        .map(|name| {
+        .map(|whole| {
+            let mut modifiers = KeyModifiers::NONE;
+            let mut name = whole;
+            loop {
+                if let Some(rest) = name.strip_prefix("ctrl+") {
+                    modifiers |= KeyModifiers::CONTROL;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("shift+") {
+                    modifiers |= KeyModifiers::SHIFT;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("alt+") {
+                    modifiers |= KeyModifiers::ALT;
+                    name = rest;
+                } else {
+                    break;
+                }
+            }
             let code = match name {
                 "up" => KeyCode::Up,
                 "down" => KeyCode::Down,
                 "left" => KeyCode::Left,
                 "right" => KeyCode::Right,
                 "enter" => KeyCode::Enter,
+                "tab" if modifiers.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
                 "tab" => KeyCode::Tab,
+                "backtab" => KeyCode::BackTab,
                 "esc" => KeyCode::Esc,
+                "backspace" => KeyCode::Backspace,
+                "space" => KeyCode::Char(' '),
+                "comma" => KeyCode::Char(','),
                 "pageup" => KeyCode::PageUp,
                 "pagedown" => KeyCode::PageDown,
                 "home" => KeyCode::Home,
                 "end" => KeyCode::End,
                 _ => {
+                    let function =
+                        name.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).filter(|n| (1..=12).contains(n));
                     let mut chars = name.chars();
-                    match (chars.next(), chars.next()) {
-                        (Some(c), None) => KeyCode::Char(c),
-                        _ => return Err(format!("{name} is not a key name")),
+                    match (function, chars.next(), chars.next()) {
+                        (Some(n), ..) => KeyCode::F(n),
+                        (None, Some(c), None) => KeyCode::Char(c),
+                        _ => return Err(format!("{whole} is not a key name")),
                     }
                 }
             };
-            Ok(KeyEvent::new(code, KeyModifiers::NONE))
+            Ok(KeyEvent::new(code, modifiers))
         })
         .collect()
 }
@@ -156,23 +200,35 @@ pub fn connect(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, Unbounde
 /// `scry tui`.
 pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let path = Settings::path(&context.client.config);
-    let (settings, notice) = match Settings::load(&path) {
-        Ok(settings) => (settings, None),
-        Err(error) => (Settings::default(), Some(format!("settings ignored: {error}"))),
+    let (settings, mut notices) = match Settings::load(&path) {
+        Ok(settings) => (settings, Vec::new()),
+        Err(error) => (Settings::default(), vec![format!("settings ignored: {error}")]),
+    };
+    let (layouts, notice) = Layouts::load(&context.client.config);
+    notices.extend(notice);
+    let state_path = persist::path(&context.client.state);
+    let state = match persist::load(&state_path) {
+        Ok(state) => state,
+        Err(error) => {
+            notices.push(format!("client state ignored: {error}"));
+            None
+        }
     };
     let mut profiles = Profiles::load(&context.client.config).map_err(|error| failed(format!("profiles: {error}")))?;
     let (workspaces, dialers) = dialers(context, &mut profiles)?;
     let set = options.glyphs.unwrap_or_else(|| settings.glyph_set());
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check);
-    if notice.is_some() {
-        app.notice = notice;
+    app.configure(layouts, state);
+    if !notices.is_empty() {
+        app.notice = Some(notices.join("; "));
     }
     let (commands, updates) = connect(dialers);
-    match options.snapshot {
-        Some((width, height)) => snapshot(app, updates, &options, width, height).await,
-        None => interactive(app, updates, &commands, &path).await,
+    if let Some((width, height)) = options.snapshot {
+        return snapshot(app, updates, &options, width, height).await;
     }
+    let paths = Paths { settings: path, state: state_path };
+    interactive(app, updates, &commands, &paths).await
 }
 
 /// Every workspace has connected and synchronized, or failed.
@@ -223,14 +279,20 @@ async fn snapshot(
     Ok(())
 }
 
+/// Where the interactive TUI writes: the settings file and the client state.
+struct Paths {
+    settings: PathBuf,
+    state: PathBuf,
+}
+
 async fn interactive(
     app: App,
     updates: UnboundedReceiver<Message>,
     commands: &[UnboundedSender<Command>],
-    settings: &Path,
+    paths: &Paths,
 ) -> run::Result<()> {
     let terminal = ratatui::try_init().map_err(|error| failed(format!("the terminal: {error}")))?;
-    let _ = crossterm::execute!(stdout(), EnableBracketedPaste);
+    let _ = crossterm::execute!(stdout(), EnableBracketedPaste, EnableMouseCapture);
     let (keys, input) = unbounded_channel();
     // Reading blocks, so it has a thread of its own; it ends with the process.
     let reader = std::thread::Builder::new().name("scry-tui-input".into()).spawn(move || {
@@ -241,12 +303,47 @@ async fn interactive(
         }
     });
     let result = match reader {
-        Ok(_) => event_loop(app, terminal, input, updates, commands, settings).await,
+        Ok(_) => event_loop(app, terminal, input, updates, commands, paths).await,
         Err(error) => Err(failed(error)),
     };
-    let _ = crossterm::execute!(stdout(), DisableBracketedPaste);
+    let _ = crossterm::execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+/// Carries out effects; true when the TUI should quit.
+fn perform(app: &mut App, effects: Vec<Effect>, commands: &[UnboundedSender<Command>], paths: &Paths) -> bool {
+    for effect in effects {
+        match effect {
+            Effect::Quit => {
+                save_state(app, paths);
+                return true;
+            }
+            Effect::Reconnect(Some(index)) => {
+                if let Some(sender) = commands.get(index) {
+                    let _ = sender.send(Command::Reconnect);
+                }
+            }
+            Effect::Reconnect(None) => {
+                for sender in commands {
+                    let _ = sender.send(Command::Reconnect);
+                }
+            }
+            Effect::SaveGlyphs(set) => {
+                if let Err(error) = config::save_glyphs(&paths.settings, set) {
+                    app.notice = Some(format!("the glyph set was not saved: {error}"));
+                }
+            }
+            Effect::Persist => save_state(app, paths),
+        }
+    }
+    false
+}
+
+fn save_state(app: &mut App, paths: &Paths) {
+    if let Err(error) = persist::save(&paths.state, &app.state()) {
+        app.notice = Some(format!("the client state was not saved: {error}"));
+    }
 }
 
 async fn event_loop(
@@ -255,42 +352,31 @@ async fn event_loop(
     mut input: UnboundedReceiver<Event>,
     mut updates: UnboundedReceiver<Message>,
     commands: &[UnboundedSender<Command>],
-    settings: &Path,
+    paths: &Paths,
 ) -> run::Result<()> {
-    // Every wake redraws: a key, a batch of updates, or the clock that
-    // counts down a retry.
+    // Every wake redraws: an input event, a batch of updates, the clock that
+    // counts down a retry, or the Ctrl+K hints coming due.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         app.now = Instant::now();
         let started = Instant::now();
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         app.stats.rendered(started.elapsed());
+        let hints = app.wake_at().map(tokio::time::Instant::from_std);
         tokio::select! {
             event = input.recv() => {
                 let Some(event) = event else { return Ok(()) };
-                if let Event::Key(key) = event {
-                    for effect in app.key(key) {
-                        match effect {
-                            Effect::Quit => return Ok(()),
-                            Effect::Reconnect(Some(index)) => {
-                                if let Some(sender) = commands.get(index) {
-                                    let _ = sender.send(Command::Reconnect);
-                                }
-                            }
-                            Effect::Reconnect(None) => {
-                                for sender in commands {
-                                    let _ = sender.send(Command::Reconnect);
-                                }
-                            }
-                            Effect::SaveGlyphs(set) => {
-                                if let Err(error) = config::save_glyphs(settings, set) {
-                                    app.notice = Some(format!("the glyph set was not saved: {error}"));
-                                }
-                            }
-                        }
-                    }
+                app.now = Instant::now();
+                let effects = match event {
+                    Event::Key(key) => app.key(key),
+                    Event::Mouse(mouse) => app.mouse(mouse),
+                    _ => Vec::new(),
+                };
+                if perform(&mut app, effects, commands, paths) {
+                    return Ok(());
                 }
             }
+            () = async { if let Some(at) = hints { tokio::time::sleep_until(at).await } else { std::future::pending().await } } => {}
             Some(message) = updates.recv() => {
                 let started = Instant::now();
                 app.now = started;
@@ -315,11 +401,20 @@ mod tests {
     fn sizes_and_keys_parse() {
         assert_eq!(parse_size("100x30"), Ok((100, 30)));
         assert!(parse_size("100").is_err() && parse_size("0x3").is_err());
-        let keys = parse_keys("down,enter,a").unwrap();
+        let keys = parse_keys("down,enter,a,ctrl+k,shift+tab,f6,comma").unwrap();
         assert_eq!(
             keys.iter().map(|key| key.code).collect::<Vec<_>>(),
-            [KeyCode::Down, KeyCode::Enter, KeyCode::Char('a')]
+            [
+                KeyCode::Down,
+                KeyCode::Enter,
+                KeyCode::Char('a'),
+                KeyCode::Char('k'),
+                KeyCode::BackTab,
+                KeyCode::F(6),
+                KeyCode::Char(',')
+            ]
         );
-        assert!(parse_keys("hyper").is_err());
+        assert_eq!(keys[3].modifiers, KeyModifiers::CONTROL);
+        assert!(parse_keys("hyper").is_err() && parse_keys("ctrl+").is_err());
     }
 }

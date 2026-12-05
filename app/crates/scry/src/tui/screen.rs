@@ -1,0 +1,521 @@
+//! Drawing the model: groups as laid out by the active layout, their tabs,
+//! the Projects navigator, the attention panel and placeholder views, the
+//! status line with the input destination, overlays and menus. Every
+//! clickable cell is recorded as a [`Hit`] for the mouse.
+//!
+//! The focused group has a heavy border and a ▶ marker; the selected tab is
+//! reversed; the active project is underlined in Projects; overlays name
+//! their target separately, so focus and command target never look alike.
+
+use std::fmt::Write;
+
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
+use scryne_protocol::types::Id;
+
+use super::about;
+use super::app::{App, Drag, Drop, Hit, Overlay};
+use super::attention;
+use super::commands::{Category, Cmd, Needs};
+use super::glyphs::{Glyph, GlyphSet, sample, width};
+use super::menus;
+use super::model::field;
+use super::panels::{Resource, Tab};
+
+/// Below this the TUI shows only that the terminal is too small.
+pub const MIN_WIDTH: u16 = 20;
+pub const MIN_HEIGHT: u16 = 6;
+
+const BUTTONS: [(&str, Hit); 2] = [(" Ctrl+K Commands ", Hit::Commands), (" F1 Palette ", Hit::Palette)];
+
+fn dim() -> Style {
+    Style::new().add_modifier(Modifier::DIM)
+}
+
+fn cells(text: &str) -> u16 {
+    u16::try_from(width(text)).unwrap_or(u16::MAX)
+}
+
+impl App {
+    /// Draws everything into the frame.
+    pub fn render(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        self.draw(area, frame.buffer_mut());
+    }
+
+    /// Draws into a buffer: the groups, the status line, overlays and menus.
+    pub fn draw(&mut self, area: Rect, buf: &mut Buffer) {
+        self.hits.clear();
+        if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+            let text =
+                format!("Terminal too small: {}×{}; Scry needs {MIN_WIDTH}×{MIN_HEIGHT}", area.width, area.height);
+            Paragraph::new(text).wrap(Wrap { trim: true }).render(area, buf);
+            return;
+        }
+        let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+        self.area = main;
+        self.rearrange();
+        for (group, rect) in self.arranged.groups.clone() {
+            self.draw_group(&group, rect, buf);
+        }
+        for divider in self.arranged.dividers.clone() {
+            // A column's boundary is clicked on the upper group's border,
+            // leaving the lower group's tabs to their own clicks.
+            let rect = if divider.row { divider.rect } else { Rect { height: 1, ..divider.rect } };
+            self.hits.push((rect, Hit::Divider(divider)));
+        }
+        if let Some(Overlay::Resize { .. }) = self.overlay {
+            for row in [true, false] {
+                if let Some(divider) = self.edge(row) {
+                    buf.set_style(divider.rect, Style::new().add_modifier(Modifier::REVERSED));
+                }
+            }
+        }
+        self.draw_status(status, buf);
+        self.draw_overlay(main, buf);
+        if let Some(menu) = self.menu
+            && menu.hints_due(self.now)
+        {
+            let target = self.capture();
+            let crumb = self.breadcrumb(&target);
+            let (rect, rows) = menus::render(&menu, main, buf, &crumb, &|cmd| self.check(cmd, &target));
+            self.hits.push((rect, Hit::Overlay));
+            self.hits.extend(rows.into_iter().map(|(row, choice)| (row, Hit::Menu(choice))));
+        }
+    }
+
+    /// A view's short label.
+    pub fn view_label(&self, resource: &Resource) -> String {
+        match resource {
+            Resource::Projects => "Projects".into(),
+            Resource::Attention => "Attention".into(),
+            Resource::Session { workspace, session } => Id::new(session)
+                .ok()
+                .and_then(|id| {
+                    let space = self.workspace(workspace)?;
+                    space.row("session", &id).map(|row| space.session_label(row))
+                })
+                .unwrap_or_else(|| session.clone()),
+            Resource::File { path, .. } => path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
+        }
+    }
+
+    /// A tab's label: its first view's, with a count of the others.
+    pub fn tab_label(&self, tab: &Tab) -> String {
+        let mut label = tab.views.first().map(|view| self.view_label(view)).unwrap_or_default();
+        if tab.views.len() > 1 {
+            label = format!("{label} +{}", tab.views.len() - 1);
+        }
+        if tab.across {
+            label.push_str(" ·all");
+        }
+        label
+    }
+
+    fn draw_group(&mut self, group: &str, rect: Rect, buf: &mut Buffer) {
+        let focused = group == self.focus;
+        let filter = self.filter();
+        let tabs: Vec<Tab> = self.panels.shown(group, &filter).cloned().collect();
+        let selected = self.panels.selected(group, &filter);
+        let block = if focused {
+            Block::bordered().border_type(BorderType::Thick).border_style(Style::new().bold())
+        } else {
+            Block::bordered().border_style(dim())
+        };
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        self.hits.push((rect, Hit::Content { group: group.to_string() }));
+
+        let label = self.live.label(group);
+        let end = rect.right().saturating_sub(1);
+        let mut x = rect.x + 1;
+        if focused && x < end {
+            buf.set_string(x, rect.y, "▶", Style::new().bold());
+            x += 1;
+        }
+        if tabs.is_empty() {
+            buf.set_stringn(x, rect.y, format!(" {label} "), usize::from(end.saturating_sub(x)), dim());
+        }
+        for tab in &tabs {
+            if x >= end {
+                break;
+            }
+            let text = format!(" {} ", self.tab_label(tab));
+            let shown = cells(&text).min(end - x);
+            let style = match (Some(tab.id) == selected, focused) {
+                (true, true) => Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+                (true, false) => Style::new().add_modifier(Modifier::REVERSED),
+                _ => Style::new(),
+            };
+            buf.set_stringn(x, rect.y, &text, usize::from(shown), style);
+            self.hits.push((
+                Rect { x, y: rect.y, width: shown, height: 1 },
+                Hit::Tab { group: group.to_string(), tab: tab.id },
+            ));
+            x += shown;
+        }
+        let current = selected.and_then(|id| tabs.iter().find(|tab| tab.id == id));
+        let right = match current.and_then(Tab::focused_view) {
+            Some(Resource::Projects) => (if self.nav.focus_mode { "Focus mode" } else { "Focus mode off" }).to_string(),
+            Some(Resource::Attention) => attention::items(&self.workspaces).len().to_string(),
+            Some(_) => label.clone(),
+            None => String::new(),
+        };
+        let right_width = cells(&right) + 2;
+        if !right.is_empty() && x + right_width < end {
+            buf.set_string(end - right_width, rect.y, format!(" {right} "), dim());
+        }
+
+        match current {
+            None => self.draw_empty(group, inner, buf),
+            Some(tab) => match tab.views.as_slice() {
+                [Resource::Projects] => {
+                    self.width = usize::from(inner.width.saturating_sub(1));
+                    let entries = self.nav.entries(&self.workspaces, self.look(), self.width);
+                    let rows = self.nav.render(&entries, inner, buf, focused);
+                    for (y, key) in rows {
+                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                        self.hits.push((row, Hit::NavRow { group: group.to_string(), key }));
+                    }
+                }
+                [Resource::Attention] => {
+                    let items = attention::items(&self.workspaces);
+                    let lines: Vec<Line<'static>> = items
+                        .iter()
+                        .map(|item| attention::line(&self.workspaces, item, &self.glyphs, self.color))
+                        .collect();
+                    let rows = self.panel.render(&lines, &items, inner, buf, focused);
+                    for (y, index) in rows {
+                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                        self.hits.push((row, Hit::AttentionRow { group: group.to_string(), index }));
+                    }
+                }
+                _ => {
+                    let tab = tab.clone();
+                    self.draw_views(group, &tab, inner, focused, buf);
+                }
+            },
+        }
+    }
+
+    fn draw_empty(&self, group: &str, inner: Rect, buf: &mut Buffer) {
+        let label = self.live.label(group);
+        let roles: Vec<&str> = self.live.roles_of(group).iter().map(|role| role.plural()).collect();
+        let mut lines = vec![Line::styled(format!("{label} is empty."), dim())];
+        if !roles.is_empty() {
+            lines.push(Line::styled(format!("New {} open here.", roles.join(", ")), dim()));
+        }
+        lines.push(Line::styled("Drag a tab here, or Ctrl+K w m moves the focused one.", dim()));
+        Paragraph::new(lines).wrap(Wrap { trim: true }).render(inner, buf);
+    }
+
+    fn draw_views(&mut self, group: &str, tab: &Tab, inner: Rect, focused: bool, buf: &mut Buffer) {
+        let several = tab.views.len() > 1;
+        for (index, (view, area)) in tab.views.iter().zip(Self::view_rects(tab, inner)).enumerate() {
+            let mut body = area;
+            if several && area.height > 1 {
+                let mark = index == tab.focused;
+                let header = format!("{} {}", if mark { "▸" } else { " " }, self.view_label(view));
+                let style = match (mark, focused) {
+                    (true, true) => Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+                    (true, false) => Style::new().bold(),
+                    _ => dim().add_modifier(Modifier::UNDERLINED),
+                };
+                buf.set_style(Rect { height: 1, ..area }, style);
+                buf.set_stringn(area.x, area.y, header, usize::from(area.width), style);
+                body = Rect { y: area.y + 1, height: area.height - 1, ..area };
+            }
+            Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(body, buf);
+            self.hits.push((area, Hit::View { group: group.to_string(), tab: tab.id, view: index }));
+        }
+    }
+
+    /// A placeholder view: what it shows and where, until terminal and
+    /// document rendering arrive.
+    fn view_lines(&self, view: &Resource, tab: &Tab) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        match view {
+            Resource::Session { workspace, session } => {
+                let space = self.workspace(workspace);
+                let row = Id::new(session).ok().and_then(|id| space.and_then(|space| space.row("session", &id)));
+                if let (Some(space), Some(row)) = (space, row) {
+                    let glyph = if space.is_agent(row) { Glyph::Agent } else { Glyph::Shell };
+                    let title = format!("{} {}", self.glyphs.get(glyph), space.session_label(row));
+                    lines.push(Line::styled(title, Style::new().bold()));
+                    let project =
+                        space.project_of(&row.id).map_or_else(|| "no project".into(), |id| space.project_name(&id));
+                    let mut state = format!("{workspace} › {project} · {}", field(row, "state").unwrap_or("unknown"));
+                    if !space.live() {
+                        let _ = write!(state, " · {} stale", self.glyphs.get(Glyph::Stale));
+                    }
+                    lines.push(Line::from(state));
+                } else {
+                    lines.push(Line::styled(session.clone(), Style::new().bold()));
+                    lines.push(Line::styled(
+                        format!("Not among {workspace}'s sessions now: it ended or was removed, or the workspace has not synchronized yet. Nothing is relaunched."),
+                        dim(),
+                    ));
+                }
+                lines.push(Line::from(""));
+                lines.push(Line::styled(
+                    "Terminal panels arrive in Phase 03. Closing this view leaves the session running.",
+                    dim(),
+                ));
+            }
+            Resource::File { workspace, path } => {
+                lines.push(Line::styled(format!("{} {path}", self.glyphs.get(Glyph::File)), Style::new().bold()));
+                lines.push(Line::from(workspace.clone()));
+                lines.push(Line::from(""));
+                lines.push(Line::styled("Source, Preview and Diff arrive in Phase 04.", dim()));
+            }
+            Resource::Projects | Resource::Attention => {}
+        }
+        let mut routing = format!("Routed as {} · in {}", tab.role.name(), self.live.label(&tab.group));
+        if tab.across {
+            routing.push_str(" · shown across projects");
+        }
+        lines.push(Line::styled(routing, dim()));
+        lines
+    }
+
+    /// Where typed keys go now.
+    fn destination(&self) -> String {
+        if self.menu.is_some() {
+            return "Ctrl+K menu".into();
+        }
+        if let Some(overlay) = &self.overlay {
+            return match overlay {
+                Overlay::Picker(picker, target) => format!("{} · target {}", picker.title, self.breadcrumb(target)),
+                Overlay::Context(menu) => format!("Context actions · target {}", self.breadcrumb(&menu.target)),
+                other => other.name().into(),
+            };
+        }
+        match self.focused_resource() {
+            Some(Resource::Projects) => "Projects navigator".into(),
+            Some(Resource::Attention) => "Attention".into(),
+            Some(Resource::Session { workspace, session }) => {
+                let target = self.capture();
+                let kind = self.selected_tab(&self.focus).map_or("terminal", |tab| match tab.role {
+                    super::layout::Role::Agent => "agent",
+                    _ => "terminal",
+                });
+                let project = match &target.item {
+                    super::commands::Item::Session { project: Some(project), .. } => self
+                        .workspace(workspace)
+                        .map_or_else(|| project.as_str().to_string(), |space| space.project_name(project)),
+                    _ => "no project".into(),
+                };
+                let label =
+                    self.view_label(&Resource::Session { workspace: workspace.clone(), session: session.clone() });
+                format!("{kind} {label} · {project} · {workspace}")
+            }
+            Some(Resource::File { workspace, path }) => {
+                format!("document {} · {workspace}", path.rsplit(['/', '\\']).next().unwrap_or(path))
+            }
+            None => format!("{} (empty)", self.live.label(&self.focus)),
+        }
+    }
+
+    /// The status line: what keys reach and any notice on the left;
+    /// compact and attention indicators on the right.
+    fn status_text(&self) -> (String, String) {
+        if let Some(drop) = &self.drop {
+            let text = match drop {
+                Drop::Move(group) => format!("Drop: move to {}", self.live.label(group)),
+                Drop::Split { group, right } => {
+                    format!("Drop: split {} {}", self.live.label(group), if *right { "right" } else { "down" })
+                }
+            };
+            return (text, String::new());
+        }
+        if let Some(Drag::Tab { moved: true, .. }) = self.drag {
+            return (
+                "Drag onto a group to move the tab there; its right or bottom edge splits it".into(),
+                String::new(),
+            );
+        }
+        let mut left = Vec::new();
+        if let Some(notice) = &self.notice {
+            left.push(notice.clone());
+        }
+        if let Some(menus::Menu::Pending { .. }) = self.menu {
+            left.push("Ctrl+K …".into());
+        }
+        left.push(format!("Input → {}", self.destination()));
+        if let Some(Overlay::Resize { .. }) = self.overlay {
+            left.push(format!(
+                "Resize {}: ←→ its side · ↑↓ its top or bottom · Enter keep · Esc undo",
+                self.live.label(&self.focus)
+            ));
+        }
+        let mut right = Vec::new();
+        if !self.arranged.auto_hidden.is_empty() {
+            right.push(format!("Compact: {} hidden", self.arranged.auto_hidden.join(", ")));
+        }
+        let attention_shown = self.arranged.groups.iter().any(|(group, _)| {
+            self.selected_tab(group).is_some_and(|tab| tab.views.first() == Some(&Resource::Attention))
+        });
+        let waiting = attention::items(&self.workspaces).len();
+        if !attention_shown && waiting > 0 {
+            right.push(format!("{} {waiting} need you", self.glyphs.get(Glyph::Input)));
+        }
+        (left.join(" · "), right.join(" · "))
+    }
+
+    fn draw_status(&mut self, status: Rect, buf: &mut Buffer) {
+        let reversed = Style::new().add_modifier(Modifier::REVERSED);
+        buf.set_style(status, reversed);
+        let (left, right) = self.status_text();
+        let mut end = status.right();
+        // The buttons go first when space is short; the indicators stay.
+        let buttons: u16 = BUTTONS.iter().map(|(label, _)| cells(label) + 1).sum();
+        let indicators = if right.is_empty() { 0 } else { cells(&right) + 2 };
+        if status.width >= buttons + indicators + 30 {
+            let mut x = end - buttons;
+            end = x;
+            for (label, hit) in BUTTONS {
+                buf.set_string(x, status.y, "│", reversed);
+                buf.set_string(x + 1, status.y, label, reversed.add_modifier(Modifier::BOLD));
+                self.hits.push((Rect { x: x + 1, y: status.y, width: cells(label), height: 1 }, hit));
+                x += cells(label) + 1;
+            }
+        }
+        if indicators > 0 && end >= status.x + indicators + 10 {
+            end -= indicators;
+            buf.set_string(end, status.y, format!("│{right} "), reversed.add_modifier(Modifier::BOLD));
+        }
+        buf.set_stringn(status.x, status.y, left, usize::from(end - status.x), reversed);
+    }
+
+    fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
+        let Some(mut overlay) = self.overlay.take() else { return };
+        match &mut overlay {
+            Overlay::About => {
+                let rect = dialog(area, buf, "About", about::lines(&self.workspaces, &self.glyphs, &self.stats));
+                self.hits.push((rect, Hit::Overlay));
+            }
+            Overlay::GlyphCheck { choice, first } => {
+                let rect = dialog(area, buf, "Glyph check", glyph_check(*choice, *first));
+                self.hits.push((rect, Hit::Overlay));
+            }
+            Overlay::Help { top } => {
+                let lines = help_lines();
+                let room = usize::from(area.height.saturating_sub(4));
+                *top = (*top).min(lines.len().saturating_sub(room));
+                let shown: Vec<Line<'static>> = lines.into_iter().skip(*top).collect();
+                let rect = dialog(area, buf, "Keyboard shortcuts · ↑↓ scroll · Esc close", shown);
+                self.hits.push((rect, Hit::Overlay));
+            }
+            Overlay::Picker(picker, target) => {
+                let crumb = self.breadcrumb(target);
+                let (rect, rows) = picker.render(area, buf, Some(&crumb));
+                self.hits.push((rect, Hit::Overlay));
+                self.hits.extend(rows.into_iter().map(|(row, n)| (row, Hit::Picker(n))));
+            }
+            Overlay::Context(menu) => {
+                let crumb = self.breadcrumb(&menu.target);
+                let target = menu.target.clone();
+                let (rect, rows) = menu.render(area, buf, &crumb, &|cmd| self.check(cmd, &target));
+                self.hits.push((rect, Hit::Overlay));
+                self.hits.extend(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
+            }
+            Overlay::Resize { .. } => {}
+        }
+        self.overlay = Some(overlay);
+    }
+}
+
+/// Shortcut help, generated from the registry.
+pub fn help_lines() -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::styled("Ctrl+K opens commands everywhere, terminals included.", Style::new().bold()),
+        Line::from(
+            "Ctrl+K then an arrow moves focus · Ctrl+K Tab cycles groups · Ctrl+K Enter browses · Ctrl+K / searches · Ctrl+K . context actions.",
+        ),
+        Line::from(
+            "Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal. Ctrl+] never quits the TUI; only standalone `scry attach` detaches with it.",
+        ),
+        Line::from(
+            "Mouse: click a tab or view to focus it; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a border to resize; right-click for context actions.",
+        ),
+        Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
+    ];
+    for category in Category::ALL {
+        lines.push(Line::from(""));
+        lines.push(Line::styled(format!("{}  {}", category.key(), category.label()), Style::new().bold()));
+        for cmd in Cmd::in_category(category) {
+            let meta = cmd.meta();
+            let mut spans = vec![Span::raw(format!("  {:<28} {}", cmd.keys(), meta.label))];
+            if let Needs::Later(reason) = meta.needs {
+                spans.push(Span::styled(format!("  {reason}"), dim()));
+            } else {
+                spans.push(Span::styled(format!("  {}", meta.about), dim()));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
+    lines
+}
+
+/// The glyph check: a sample row in each set, the highlighted one marked.
+fn glyph_check(choice: usize, first: bool) -> Vec<Line<'static>> {
+    let mut lines =
+        vec![Line::from("Pick the row whose marks each fill one cell, with the bars in line."), Line::from("")];
+    for (index, set) in GlyphSet::ALL.iter().enumerate() {
+        let caret = if index == choice { "›" } else { " " };
+        let text = format!("{caret} {} {:<8} {}", index + 1, set.name(), sample(*set));
+        let style = if index == choice { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
+        lines.push(Line::styled(text, style));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::styled(
+        "nerd needs a Nerd Font Mono font. Use ascii if your terminal draws ambiguous-width characters double-wide.",
+        dim(),
+    ));
+    let escape = if first { "Esc keeps nerd" } else { "Esc cancels" };
+    lines.push(Line::from(format!("↑↓ or 1–3 choose · Enter use · {escape} · Help › Glyph check reopens this")));
+    lines
+}
+
+/// A centred dialog with `lines`, clearing what is under it.
+fn dialog(area: Rect, buf: &mut Buffer, title: &str, lines: Vec<Line<'static>>) -> Rect {
+    let width = area.width.saturating_sub(4).min(110);
+    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2).min(area.height.saturating_sub(2));
+    let rect = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+    Clear.render(rect, buf);
+    let block = Block::bordered().title(title.to_string());
+    let inner = block.inner(rect);
+    block.render(rect, buf);
+    Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
+    rect
+}
+
+/// A buffer's text, row by row, wide characters counted once.
+pub fn text(buf: &Buffer) -> Vec<String> {
+    let area = buf.area;
+    (area.top()..area.bottom())
+        .map(|y| {
+            let mut row = String::new();
+            let mut skip = 0;
+            for x in area.left()..area.right() {
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let symbol = buf[(x, y)].symbol();
+                skip = width(symbol).saturating_sub(1);
+                row.push_str(symbol);
+            }
+            row.trim_end().to_string()
+        })
+        .collect()
+}

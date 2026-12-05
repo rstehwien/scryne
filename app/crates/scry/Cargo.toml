@@ -11,6 +11,9 @@ description = "The scryned command-line client"
 clap.workspace = true
 # `scry tui`'s terminal input: keys, mouse, resize and bracketed paste.
 crossterm = "0.29"
+# `scry tui`'s palette and pickers: fuzzy matching of commands, files and
+# panels.
+frizbee = "0.13"
 futures-util.workspace = true
 # `scry tui`'s rendering, on the crossterm 0.29 backend. No calendar widget
 # or macros.
@@ -28,7 +31,7 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
-# `scry tui`'s client settings file: the glyph set and its overrides.
+# `scry tui`'s client settings, named layouts and client state files.
 toml = "1"
 
 # Raw mode and the window size for `scry attach`.

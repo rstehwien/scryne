@@ -31,9 +31,13 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::Sessions, Self::Changes, Self::Files];
+    pub const ALL: [Self; 3] = [Self::Sessions, Self::Changes, Self::Files];
 
-    fn label(self) -> &'static str {
+    pub fn parse(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|section| section.label() == label)
+    }
+
+    pub fn label(self) -> &'static str {
         match self {
             Self::Sessions => "Sessions",
             Self::Changes => "Changes",
@@ -519,9 +523,11 @@ impl Navigator {
 
     /// Draws the rows into `area`, the selected one marked by a caret (and
     /// reversed while the navigator has focus), keeping the scroll anchor.
-    pub fn render(&mut self, entries: &[Entry], area: Rect, buf: &mut Buffer, focused: bool) {
+    /// Returns each drawn line's row and the entry it belongs to.
+    pub fn render(&mut self, entries: &[Entry], area: Rect, buf: &mut Buffer, focused: bool) -> Vec<(u16, Key)> {
+        let mut rows = Vec::new();
         if area.height == 0 || area.width == 0 || entries.is_empty() {
-            return;
+            return rows;
         }
         let selected = self.resolve(entries);
         let height = usize::from(area.height);
@@ -548,8 +554,9 @@ impl Navigator {
         for (index, entry) in entries.iter().enumerate().skip(first) {
             for (n, line) in entry.lines.iter().enumerate() {
                 if y >= bottom {
-                    return;
+                    return rows;
                 }
+                rows.push((y, entry.key.clone()));
                 let caret = if index == selected && n == 0 { "›" } else { " " };
                 buf.set_string(area.x, y, caret, Style::new().bold());
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
@@ -560,6 +567,7 @@ impl Navigator {
                 y += 1;
             }
         }
+        rows
     }
 }
 
@@ -829,11 +837,19 @@ mod tests {
         nav.select(Key::Project("beta".into(), id("p9")));
         let mut terminal = Terminal::new(TestBackend::new(30, 4)).unwrap();
         let entries = nav.entries(&workspaces, look(&glyphs), 29);
-        terminal.draw(|frame| nav.render(&entries, frame.area(), frame.buffer_mut(), true)).unwrap();
+        terminal
+            .draw(|frame| {
+                nav.render(&entries, frame.area(), frame.buffer_mut(), true);
+            })
+            .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", " ▾ beta", "›  ▸ beacon"]);
         // Moving up within view keeps the top row.
         nav.select(Key::Workspace("beta".into()));
-        terminal.draw(|frame| nav.render(&entries, frame.area(), frame.buffer_mut(), true)).unwrap();
+        terminal
+            .draw(|frame| {
+                nav.render(&entries, frame.area(), frame.buffer_mut(), true);
+            })
+            .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", "›▾ beta", "   ▸ beacon"]);
     }
 

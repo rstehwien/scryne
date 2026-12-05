@@ -1,0 +1,119 @@
+//! Client state: `tui-state.toml` in the client state directory. It holds
+//! the active layout as the user adjusted it, hidden areas, remembered
+//! placement, the open tabs (explicitly closed ones are simply absent),
+//! focus, navigator disclosure and recent commands. The daemon never sees
+//! it; two clients keep their own.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::layout::Definition;
+use super::panels::Panels;
+
+/// The navigator's disclosure: Focus mode, the active project and what is
+/// expanded or collapsed, by workspace connection name and IDs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Disclosure {
+    pub focus_mode: Option<bool>,
+    pub active: Option<(String, String)>,
+    pub collapsed_workspaces: Vec<String>,
+    pub expanded_projects: Vec<(String, String)>,
+    /// Workspace, project and section name.
+    pub collapsed_sections: Vec<(String, String, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct State {
+    pub version: u32,
+    /// The active named layout.
+    pub layout: Option<String>,
+    /// Its runtime geometry: sizes, splits and destination changes.
+    pub definition: Option<Definition>,
+    pub hidden_areas: Vec<String>,
+    pub splits: u32,
+    pub panels: Panels,
+    pub focus: Option<String>,
+    pub navigator: Disclosure,
+    /// Recent command IDs, newest first.
+    pub recent: Vec<String>,
+}
+
+pub fn path(state: &Path) -> PathBuf {
+    state.join("tui-state.toml")
+}
+
+/// The saved state; none when there is no file yet.
+pub fn load(path: &Path) -> Result<Option<State>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map(Some).map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+pub fn to_text(state: &State) -> Result<String, String> {
+    toml::to_string(state).map_err(|error| error.to_string())
+}
+
+/// Writes the state through a temporary file, so a crash leaves the old
+/// state or the new one.
+pub fn save(path: &Path, state: &State) -> io::Result<()> {
+    let text = to_text(state).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let partial = path.with_extension("toml.partial");
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::layout::{Layouts, Role};
+    use super::super::panels::{ProjectRef, Resource};
+    use super::*;
+
+    #[test]
+    fn state_round_trips_through_a_file() {
+        let layouts = Layouts::built_in();
+        let mut panels = Panels::default();
+        let tab = panels.open(
+            "agents",
+            Role::Agent,
+            Some(ProjectRef { workspace: "alpha".into(), project: "p1".into() }),
+            Resource::Session { workspace: "alpha".into(), session: "s1".into() },
+        );
+        panels.add_view(tab, Resource::File { workspace: "alpha".into(), path: "/s/a.md".into() }, true);
+        panels.move_tab(tab, "documents", true);
+        let state = State {
+            version: 1,
+            layout: Some("agents-centered".into()),
+            definition: Some(layouts.layouts["agents-centered"].clone()),
+            hidden_areas: vec!["terminals".into()],
+            splits: 2,
+            panels,
+            focus: Some("documents".into()),
+            navigator: Disclosure {
+                focus_mode: Some(true),
+                active: Some(("alpha".into(), "p1".into())),
+                collapsed_workspaces: vec!["beta".into()],
+                expanded_projects: Vec::new(),
+                collapsed_sections: vec![("alpha".into(), "p1".into(), "Files".into())],
+            },
+            recent: vec!["view.split-right".into()],
+        };
+        let dir = std::env::temp_dir().join(format!("scry-tui-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = path(&dir);
+        assert_eq!(load(&file).unwrap(), None);
+        save(&file, &state).unwrap();
+        assert_eq!(load(&file).unwrap(), Some(state));
+        std::fs::write(&file, "version = 1\nsurprise = true\n").unwrap();
+        assert!(load(&file).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

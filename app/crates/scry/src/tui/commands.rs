@@ -1,0 +1,708 @@
+//! The command registry: one table of stable IDs, labels, aliases,
+//! categories, progressive keys, direct bindings and the targets each
+//! command needs. The palette, the Ctrl+K menus, context menus and shortcut
+//! help are all generated from it; [`super::app::App::run`] carries a
+//! command out against a captured [`Target`].
+//!
+//! Commands that later prototype phases implement are listed already,
+//! unavailable with the reason, so they can be found.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use scryne_protocol::types::Id;
+
+/// The progressive menu's categories, in their stable order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Category {
+    Files,
+    Edit,
+    Search,
+    Projects,
+    Agents,
+    Git,
+    Views,
+    Attention,
+    Help,
+}
+
+impl Category {
+    pub const ALL: [Self; 9] = [
+        Self::Files,
+        Self::Edit,
+        Self::Search,
+        Self::Projects,
+        Self::Agents,
+        Self::Git,
+        Self::Views,
+        Self::Attention,
+        Self::Help,
+    ];
+
+    pub fn key(self) -> char {
+        match self {
+            Self::Files => 'f',
+            Self::Edit => 'e',
+            Self::Search => 's',
+            Self::Projects => 'p',
+            Self::Agents => 'a',
+            Self::Git => 'g',
+            Self::Views => 'w',
+            Self::Attention => 'i',
+            Self::Help => '?',
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Files => "Files",
+            Self::Edit => "Edit",
+            Self::Search => "Search",
+            Self::Projects => "Projects and workspaces",
+            Self::Agents => "Agents and sessions",
+            Self::Git => "Git and review",
+            Self::Views => "Views and layout",
+            Self::Attention => "Attention",
+            Self::Help => "Help",
+        }
+    }
+
+    pub fn by_key(key: char) -> Option<Self> {
+        Self::ALL.into_iter().find(|category| category.key() == key)
+    }
+}
+
+/// Every command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cmd {
+    FindFile,
+    Open,
+    Save,
+    NewScratch,
+    CopyPath,
+    CopyRelativePath,
+    OpenDefaultApp,
+    ShowInFileManager,
+    Quit,
+    Undo,
+    Redo,
+    FindInDocument,
+    ToggleFocusMode,
+    ActivateProject,
+    GoToWorkspace,
+    Reconnect,
+    ReconnectAll,
+    NewAgentHere,
+    NewShellHere,
+    EndSession,
+    ShowChanges,
+    SwitchLayout,
+    SplitRight,
+    SplitDown,
+    MovePanel,
+    SplitTab,
+    CloseView,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    FocusPicker,
+    PreviousView,
+    NextGroup,
+    PreviousGroup,
+    ResizeSplit,
+    OpenPanel,
+    UseGroup,
+    TreatAs,
+    AcrossProjects,
+    HideArea,
+    ShowAreas,
+    ResetPlacement,
+    NextInput,
+    GoToAttention,
+    Palette,
+    ContextActions,
+    ShortcutHelp,
+    About,
+    GlyphCheck,
+}
+
+/// What a command acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    Nothing,
+    Workspace,
+    /// A project; with none resolved, a project picker opens.
+    Project,
+    Session,
+    /// A session, a changed file or an open file.
+    Openable,
+    /// A file or folder: a changed file, a project root or an open file.
+    Path,
+    /// A tab.
+    Tab,
+    /// A tab of views, not the Projects or Attention panel.
+    Composite,
+    /// Not in this prototype phase, with the reason.
+    Later(&'static str),
+}
+
+/// A direct key binding.
+#[derive(Clone, Copy, Debug)]
+pub struct Binding {
+    pub code: KeyCode,
+    pub modifiers: KeyModifiers,
+    pub label: &'static str,
+}
+
+impl Binding {
+    const fn ctrl(c: char, label: &'static str) -> Self {
+        Self { code: KeyCode::Char(c), modifiers: KeyModifiers::CONTROL, label }
+    }
+
+    const fn key(code: KeyCode, modifiers: KeyModifiers, label: &'static str) -> Self {
+        Self { code, modifiers, label }
+    }
+
+    /// The key matches, ignoring the case of a letter, which terminals
+    /// report differently with Shift.
+    pub fn matches(&self, key: &KeyEvent) -> bool {
+        let mods = key.modifiers & (KeyModifiers::CONTROL | KeyModifiers::SHIFT | KeyModifiers::ALT);
+        let code = match key.code {
+            KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
+            code => code,
+        };
+        code == self.code && mods == self.modifiers
+    }
+}
+
+/// A command's registry entry.
+#[derive(Clone, Copy, Debug)]
+pub struct Meta {
+    /// Stable ID, as recent commands are saved under.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: Category,
+    /// The key after the category in the Ctrl+K menu.
+    pub key: char,
+    pub aliases: &'static str,
+    pub bindings: &'static [Binding],
+    pub needs: Needs,
+    pub about: &'static str,
+}
+
+const PHASE_03_FILES: &str = "file actions arrive in Phase 03";
+const PHASE_03_SESSIONS: &str = "starting sessions arrives in Phase 03";
+const PHASE_05: &str = "editing arrives in Phase 05";
+
+impl Cmd {
+    pub const ALL: [Self; 49] = [
+        Self::FindFile,
+        Self::Open,
+        Self::Save,
+        Self::NewScratch,
+        Self::CopyPath,
+        Self::CopyRelativePath,
+        Self::OpenDefaultApp,
+        Self::ShowInFileManager,
+        Self::Quit,
+        Self::Undo,
+        Self::Redo,
+        Self::FindInDocument,
+        Self::ToggleFocusMode,
+        Self::ActivateProject,
+        Self::GoToWorkspace,
+        Self::Reconnect,
+        Self::ReconnectAll,
+        Self::NewAgentHere,
+        Self::NewShellHere,
+        Self::EndSession,
+        Self::ShowChanges,
+        Self::SwitchLayout,
+        Self::SplitRight,
+        Self::SplitDown,
+        Self::MovePanel,
+        Self::SplitTab,
+        Self::CloseView,
+        Self::CloseTab,
+        Self::NextTab,
+        Self::PreviousTab,
+        Self::FocusPicker,
+        Self::PreviousView,
+        Self::NextGroup,
+        Self::PreviousGroup,
+        Self::ResizeSplit,
+        Self::OpenPanel,
+        Self::UseGroup,
+        Self::TreatAs,
+        Self::AcrossProjects,
+        Self::HideArea,
+        Self::ShowAreas,
+        Self::ResetPlacement,
+        Self::NextInput,
+        Self::GoToAttention,
+        Self::Palette,
+        Self::ContextActions,
+        Self::ShortcutHelp,
+        Self::About,
+        Self::GlyphCheck,
+    ];
+
+    pub fn meta(self) -> Meta {
+        use Category::{Agents, Attention, Edit, Files, Git, Help, Projects, Search, Views};
+        let m = |id, label, category, key, needs, about| Meta {
+            id,
+            label,
+            category,
+            key,
+            aliases: "",
+            bindings: &[],
+            needs,
+            about,
+        };
+        match self {
+            Self::FindFile => Meta {
+                aliases: "open file go to file finder",
+                bindings: const { &[Binding::ctrl('p', "Ctrl+P")] },
+                ..m(
+                    "file.find",
+                    "Find file",
+                    Files,
+                    'o',
+                    Needs::Nothing,
+                    "Changed files and folders of the active project",
+                )
+            },
+            Self::Open => m("file.open", "Open", Files, 'r', Needs::Openable, "Open or reveal the target's panel"),
+            Self::Save => Meta {
+                bindings: const { &[Binding::ctrl('s', "Ctrl+S")] },
+                ..m("file.save", "Save", Files, 's', Needs::Later(PHASE_05), "Save the document")
+            },
+            Self::NewScratch => Meta {
+                bindings: const { &[Binding::ctrl('n', "Ctrl+N")] },
+                ..m(
+                    "file.new-scratch",
+                    "New scratch",
+                    Files,
+                    'n',
+                    Needs::Later(PHASE_05),
+                    "A document with no path yet",
+                )
+            },
+            Self::CopyPath => {
+                m("file.copy-path", "Copy path", Files, 'c', Needs::Later(PHASE_03_FILES), "The host's absolute path")
+            }
+            Self::CopyRelativePath => m(
+                "file.copy-relative-path",
+                "Copy relative path",
+                Files,
+                'l',
+                Needs::Later(PHASE_03_FILES),
+                "Relative to the project root",
+            ),
+            Self::OpenDefaultApp => m(
+                "file.open-default-app",
+                "Open in default app",
+                Files,
+                'a',
+                Needs::Later(PHASE_03_FILES),
+                "The host's default application",
+            ),
+            Self::ShowInFileManager => Meta {
+                aliases: "reveal show in finder show in explorer folder",
+                ..m(
+                    "file.show-in-file-manager",
+                    "Show in file manager",
+                    Files,
+                    'm',
+                    Needs::Later(PHASE_03_FILES),
+                    "The host's file manager, with the item selected",
+                )
+            },
+            Self::Quit => Meta {
+                aliases: "exit close scry",
+                bindings: const { &[Binding::ctrl('q', "Ctrl+Q")] },
+                ..m("app.quit", "Quit", Files, 'q', Needs::Nothing, "Leave the TUI; sessions keep running")
+            },
+            Self::Undo => Meta {
+                bindings: const { &[Binding::ctrl('z', "Ctrl+Z")] },
+                ..m("edit.undo", "Undo", Edit, 'u', Needs::Later(PHASE_05), "Undo the last edit")
+            },
+            Self::Redo => Meta {
+                bindings: const { &[Binding::ctrl('y', "Ctrl+Y")] },
+                ..m("edit.redo", "Redo", Edit, 'r', Needs::Later(PHASE_05), "Redo the undone edit")
+            },
+            Self::FindInDocument => Meta {
+                bindings: const { &[Binding::ctrl('f', "Ctrl+F")] },
+                ..m(
+                    "search.in-document",
+                    "Find in document",
+                    Search,
+                    'f',
+                    Needs::Later("documents arrive in Phase 04"),
+                    "Search the focused document",
+                )
+            },
+            Self::ToggleFocusMode => Meta {
+                aliases: "filter projects",
+                ..m(
+                    "project.focus-mode",
+                    "Toggle Focus mode",
+                    Projects,
+                    'f',
+                    Needs::Nothing,
+                    "Show only the active project's work",
+                )
+            },
+            Self::ActivateProject => Meta {
+                aliases: "switch project",
+                ..m(
+                    "project.activate",
+                    "Activate project",
+                    Projects,
+                    'a',
+                    Needs::Project,
+                    "Expand it and show its tabs",
+                )
+            },
+            Self::GoToWorkspace => {
+                m("workspace.go-to", "Go to workspace", Projects, 'w', Needs::Nothing, "Select a workspace in Projects")
+            }
+            Self::Reconnect => Meta {
+                aliases: "connect retry",
+                ..m(
+                    "workspace.reconnect",
+                    "Reconnect workspace",
+                    Projects,
+                    'r',
+                    Needs::Workspace,
+                    "Retry its connection now",
+                )
+            },
+            Self::ReconnectAll => m(
+                "workspace.reconnect-all",
+                "Reconnect all workspaces",
+                Projects,
+                'c',
+                Needs::Nothing,
+                "Retry every connection now",
+            ),
+            Self::NewAgentHere => m(
+                "session.new-agent",
+                "New agent here",
+                Agents,
+                'n',
+                Needs::Later(PHASE_03_SESSIONS),
+                "Start an agent profile here",
+            ),
+            Self::NewShellHere => m(
+                "session.new-shell",
+                "New shell here",
+                Agents,
+                't',
+                Needs::Later(PHASE_03_SESSIONS),
+                "Start a shell profile here",
+            ),
+            Self::EndSession => m(
+                "session.end",
+                "End session",
+                Agents,
+                'e',
+                Needs::Later("the prototype never ends sessions; closing a view leaves them running"),
+                "Terminate the session's process",
+            ),
+            Self::ShowChanges => Meta {
+                aliases: "git status diff review",
+                ..m("git.changes", "Show changes", Git, 'c', Needs::Project, "The project's changed files in Projects")
+            },
+            Self::SwitchLayout => Meta {
+                aliases: "layout preset arrangement",
+                ..m(
+                    "view.switch-layout",
+                    "Switch layout",
+                    Views,
+                    'l',
+                    Needs::Nothing,
+                    "Route every panel by the chosen layout",
+                )
+            },
+            Self::SplitRight => m(
+                "view.split-right",
+                "Split group right",
+                Views,
+                'r',
+                Needs::Tab,
+                "A new group to the right, with this tab",
+            ),
+            Self::SplitDown => {
+                m("view.split-down", "Split group down", Views, 'd', Needs::Tab, "A new group below, with this tab")
+            }
+            Self::MovePanel => Meta {
+                aliases: "drag tab move to group",
+                ..m("view.move", "Move panel to group", Views, 'm', Needs::Tab, "Remembered for this resource")
+            },
+            Self::SplitTab => Meta {
+                aliases: "internal split composite",
+                ..m("view.split-tab", "Split tab", Views, 'v', Needs::Composite, "Another view inside this tab")
+            },
+            Self::CloseView => Meta {
+                bindings: const { &[Binding::ctrl('w', "Ctrl+W")] },
+                ..m("view.close", "Close view", Views, 'c', Needs::Tab, "Sessions keep running")
+            },
+            Self::CloseTab => {
+                m("view.close-tab", "Close tab", Views, 'x', Needs::Tab, "Every view of the tab; sessions keep running")
+            }
+            Self::NextTab => m("view.next-tab", "Next tab", Views, ']', Needs::Nothing, "In the focused group"),
+            Self::PreviousTab => {
+                m("view.previous-tab", "Previous tab", Views, '[', Needs::Nothing, "In the focused group")
+            }
+            Self::FocusPicker => Meta {
+                aliases: "go to group view",
+                ..m("view.focus-picker", "Focus view", Views, 'f', Needs::Nothing, "Choose a group or view by name")
+            },
+            Self::PreviousView => {
+                m("view.previous", "Previous view", Views, 'b', Needs::Nothing, "Back to the view focused before")
+            }
+            Self::NextGroup => Meta {
+                bindings: const { &[Binding::key(KeyCode::F(6), KeyModifiers::NONE, "F6")] },
+                ..m("view.next-group", "Next group", Views, 'n', Needs::Nothing, "Also Ctrl+K Tab")
+            },
+            Self::PreviousGroup => Meta {
+                bindings: const { &[Binding::key(KeyCode::F(6), KeyModifiers::SHIFT, "Shift+F6")] },
+                ..m("view.previous-group", "Previous group", Views, 'p', Needs::Nothing, "Also Ctrl+K Shift+Tab")
+            },
+            Self::ResizeSplit => Meta {
+                aliases: "resize divider grow shrink",
+                ..m("view.resize", "Resize split", Views, 's', Needs::Nothing, "Move the focused group's boundaries")
+            },
+            Self::OpenPanel => {
+                m("view.open-panel", "Open panel picker", Views, 'o', Needs::Nothing, "Every open panel")
+            }
+            Self::UseGroup => m(
+                "view.use-group",
+                "Use this group for new…",
+                Views,
+                'u',
+                Needs::Nothing,
+                "Where new panels of a type open",
+            ),
+            Self::TreatAs => m("view.treat-as", "Treat tab as…", Views, 'a', Needs::Composite, "Its routing role"),
+            Self::AcrossProjects => Meta {
+                aliases: "pin",
+                ..m(
+                    "view.across-projects",
+                    "Show across projects",
+                    Views,
+                    'g',
+                    Needs::Composite,
+                    "Exempt from Focus mode",
+                )
+            },
+            Self::HideArea => Meta {
+                aliases: "collapse",
+                ..m("view.hide-area", "Hide area", Views, 'h', Needs::Nothing, "Collapse an area until shown again")
+            },
+            Self::ShowAreas => Meta {
+                aliases: "expand restore",
+                ..m("view.show-areas", "Show hidden areas", Views, 'e', Needs::Nothing, "Every area you hid")
+            },
+            Self::ResetPlacement => m(
+                "view.reset-placement",
+                "Reset placement",
+                Views,
+                'z',
+                Needs::Composite,
+                "Back to the layout's default group",
+            ),
+            Self::NextInput => {
+                m("attention.next-input", "Next item needing input", Attention, 'n', Needs::Nothing, "Open it")
+            }
+            Self::GoToAttention => {
+                m("attention.go-to", "Go to attention", Attention, 'a', Needs::Nothing, "Focus the attention panel")
+            }
+            Self::Palette => Meta {
+                aliases: "commands search",
+                bindings: const {
+                    &[
+                        Binding::key(KeyCode::F(1), KeyModifiers::NONE, "F1"),
+                        Binding::key(
+                            KeyCode::Char('p'),
+                            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+                            "Ctrl+Shift+P",
+                        ),
+                    ]
+                },
+                ..m("help.palette", "Command palette", Help, 'p', Needs::Nothing, "Also Ctrl+K /")
+            },
+            Self::ContextActions => Meta {
+                bindings: const { &[Binding::key(KeyCode::F(10), KeyModifiers::SHIFT, "Shift+F10")] },
+                ..m("help.context", "Context actions", Help, 'c', Needs::Nothing, "Also Ctrl+K . and right-click")
+            },
+            Self::ShortcutHelp => Meta {
+                aliases: "keys keybindings help",
+                ..m("help.shortcuts", "Keyboard shortcuts", Help, 'k', Needs::Nothing, "Every command and its keys")
+            },
+            Self::About => m("help.about", "About", Help, 'a', Needs::Nothing, "Versions of Scry and each daemon"),
+            Self::GlyphCheck => m("help.glyphs", "Glyph check", Help, 'g', Needs::Nothing, "Choose the glyph set"),
+        }
+    }
+
+    pub fn by_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|cmd| cmd.meta().id == id)
+    }
+
+    /// The command a direct binding runs.
+    pub fn bound_to(key: &KeyEvent) -> Option<Self> {
+        Self::ALL.into_iter().find(|cmd| cmd.meta().bindings.iter().any(|binding| binding.matches(key)))
+    }
+
+    /// The category's commands in menu order.
+    pub fn in_category(category: Category) -> Vec<Self> {
+        Self::ALL.into_iter().filter(|cmd| cmd.meta().category == category).collect()
+    }
+
+    /// Its keys: the Ctrl+K sequence, then any direct binding.
+    pub fn keys(self) -> String {
+        let meta = self.meta();
+        let mut keys = format!("Ctrl+K {} {}", meta.category.key(), meta.key);
+        for binding in meta.bindings {
+            keys.push_str(" · ");
+            keys.push_str(binding.label);
+        }
+        keys
+    }
+}
+
+/// The resource a command acts on, by stable identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    None,
+    Workspace(String),
+    Project(String, Id),
+    Session { workspace: String, project: Option<Id>, session: Id },
+    Change { workspace: String, project: Id, repository: Id, path: String },
+    Root { workspace: String, project: Id, root: Id },
+    File { workspace: String, path: String },
+}
+
+impl Item {
+    pub fn workspace(&self) -> Option<&str> {
+        match self {
+            Self::None => None,
+            Self::Workspace(workspace)
+            | Self::Project(workspace, _)
+            | Self::Session { workspace, .. }
+            | Self::Change { workspace, .. }
+            | Self::Root { workspace, .. }
+            | Self::File { workspace, .. } => Some(workspace),
+        }
+    }
+
+    /// The project the item belongs to, when it says.
+    pub fn project(&self) -> Option<(&str, &Id)> {
+        match self {
+            Self::Project(workspace, project)
+            | Self::Change { workspace, project, .. }
+            | Self::Root { workspace, project, .. }
+            | Self::Session { workspace, project: Some(project), .. } => Some((workspace, project)),
+            _ => None,
+        }
+    }
+}
+
+/// What a command was opened on: captured when a palette, menu or context
+/// menu opens, and revalidated when the command runs. Background updates
+/// never change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub item: Item,
+    /// The tab the command came from or the item is shown in.
+    pub tab: Option<u64>,
+    /// The group the command came from.
+    pub group: Option<String>,
+}
+
+impl Target {
+    pub fn none() -> Self {
+        Self { item: Item::None, tab: None, group: None }
+    }
+}
+
+/// The commands a context menu offers for a target, in the design's order.
+pub fn context(target: &Target) -> Vec<Cmd> {
+    use Cmd::{
+        ActivateProject, CopyPath, CopyRelativePath, EndSession, NewAgentHere, NewShellHere, Open, OpenDefaultApp,
+        Reconnect, ReconnectAll, ShowChanges, ShowInFileManager,
+    };
+    let mut commands = match &target.item {
+        Item::None => Vec::new(),
+        Item::Workspace(_) => vec![Reconnect, ReconnectAll],
+        Item::Project(..) => vec![ActivateProject, ShowChanges, NewAgentHere, NewShellHere],
+        Item::Session { .. } => vec![Open, EndSession],
+        Item::Change { .. } | Item::File { .. } => {
+            vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
+        }
+        Item::Root { .. } => vec![CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere],
+    };
+    if target.tab.is_some() {
+        commands.extend([
+            Cmd::MovePanel,
+            Cmd::SplitRight,
+            Cmd::SplitDown,
+            Cmd::SplitTab,
+            Cmd::TreatAs,
+            Cmd::AcrossProjects,
+            Cmd::ResetPlacement,
+            Cmd::CloseView,
+            Cmd::CloseTab,
+        ]);
+    }
+    commands
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn ids_and_menu_keys_are_unique_and_every_command_is_listed() {
+        let ids: BTreeSet<&str> = Cmd::ALL.iter().map(|cmd| cmd.meta().id).collect();
+        assert_eq!(ids.len(), Cmd::ALL.len());
+        for category in Category::ALL {
+            let keys: Vec<char> = Cmd::in_category(category).iter().map(|cmd| cmd.meta().key).collect();
+            let unique: BTreeSet<&char> = keys.iter().collect();
+            assert_eq!(unique.len(), keys.len(), "{category:?} reuses a key: {keys:?}");
+        }
+        assert_eq!(Cmd::by_id("view.split-right"), Some(Cmd::SplitRight));
+    }
+
+    #[test]
+    fn direct_bindings_resolve_without_clashing() {
+        let key = |code, modifiers| KeyEvent::new(code, modifiers);
+        assert_eq!(Cmd::bound_to(&key(KeyCode::Char('w'), KeyModifiers::CONTROL)), Some(Cmd::CloseView));
+        assert_eq!(Cmd::bound_to(&key(KeyCode::Char('p'), KeyModifiers::CONTROL)), Some(Cmd::FindFile));
+        let palette = key(KeyCode::Char('P'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        assert_eq!(Cmd::bound_to(&palette), Some(Cmd::Palette));
+        assert_eq!(Cmd::bound_to(&key(KeyCode::F(6), KeyModifiers::SHIFT)), Some(Cmd::PreviousGroup));
+        assert_eq!(Cmd::bound_to(&key(KeyCode::Char(']'), KeyModifiers::CONTROL)), None, "Ctrl+] runs nothing");
+        assert_eq!(Cmd::bound_to(&key(KeyCode::Char('k'), KeyModifiers::CONTROL)), None, "Ctrl+K is the prefix");
+        let mut seen = BTreeSet::new();
+        for cmd in Cmd::ALL {
+            for binding in cmd.meta().bindings {
+                assert!(seen.insert(binding.label), "{} is bound twice", binding.label);
+            }
+        }
+        assert_eq!(Cmd::CloseView.keys(), "Ctrl+K w c · Ctrl+W");
+    }
+
+    #[test]
+    fn context_menus_name_distinct_consequences() {
+        let session = Target {
+            item: Item::Session { workspace: "alpha".into(), project: None, session: Id::new("s1").unwrap() },
+            tab: Some(1),
+            group: None,
+        };
+        let commands = context(&session);
+        assert!(commands.contains(&Cmd::CloseView) && commands.contains(&Cmd::EndSession));
+        assert!(commands.iter().all(|cmd| !cmd.meta().label.eq_ignore_ascii_case("delete")));
+    }
+}

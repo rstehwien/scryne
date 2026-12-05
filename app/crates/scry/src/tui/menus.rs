@@ -1,0 +1,404 @@
+//! The Ctrl+K progressive menu and context menus.
+//!
+//! Ctrl+K shows a pending indicator at once and hints after about 300 ms;
+//! the delay never changes what a key does. At the pending root an arrow
+//! moves focus, Tab cycles groups, Enter starts browsing the root menu, a
+//! category letter opens that category (where arrows then browse), `/`
+//! searches, `.` opens context actions and Ctrl+K sends one literal Ctrl+K
+//! to the focused terminal. Backspace goes up one level, Escape cancels, and
+//! a key that means nothing is reported without leaking anywhere.
+
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Widget};
+
+use super::commands::{Category, Cmd, Target};
+use super::glyphs::width;
+
+/// How long after Ctrl+K the hints appear.
+pub const HINT_DELAY: Duration = Duration::from_millis(300);
+
+/// Where focus moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The progressive menu's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    /// Ctrl+K pressed; nothing chosen yet.
+    Pending {
+        since: Instant,
+    },
+    /// Browsing the categories, entered explicitly.
+    Root {
+        selected: usize,
+    },
+    Category {
+        category: Category,
+        selected: usize,
+    },
+}
+
+/// What a key in the menu asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Stay,
+    Close,
+    Run(Cmd),
+    Focus(Direction),
+    /// Next group, or previous.
+    Cycle(bool),
+    /// The palette, within a category or across all.
+    Search(Option<Category>),
+    Context,
+    /// Ctrl+K Ctrl+K.
+    PassThrough,
+    /// A key that means nothing here, with the feedback to show.
+    Invalid(String),
+}
+
+/// A key's name for feedback.
+pub fn key_name(key: &KeyEvent) -> String {
+    let mut name = String::new();
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        name.push_str("Ctrl+");
+    }
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        name.push_str("Alt+");
+    }
+    match key.code {
+        KeyCode::Char(c) => name.push(c),
+        code => {
+            let _ = write!(name, "{code}");
+        }
+    }
+    name
+}
+
+impl Menu {
+    pub fn hints_due(&self, now: Instant) -> bool {
+        match self {
+            Self::Pending { since } => now.saturating_duration_since(*since) >= HINT_DELAY,
+            _ => true,
+        }
+    }
+
+    /// When the hints are due, while they are not shown yet.
+    pub fn wake_at(&self) -> Option<Instant> {
+        match self {
+            Self::Pending { since } => Some(*since + HINT_DELAY),
+            _ => None,
+        }
+    }
+
+    pub fn key(&mut self, key: KeyEvent) -> Outcome {
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if key.code == KeyCode::Esc {
+            return Outcome::Close;
+        }
+        match *self {
+            Self::Pending { .. } => match key.code {
+                KeyCode::Char('k') if key.modifiers.contains(KeyModifiers::CONTROL) => Outcome::PassThrough,
+                KeyCode::Left => Outcome::Focus(Direction::Left),
+                KeyCode::Right => Outcome::Focus(Direction::Right),
+                KeyCode::Up => Outcome::Focus(Direction::Up),
+                KeyCode::Down => Outcome::Focus(Direction::Down),
+                KeyCode::Tab => Outcome::Cycle(true),
+                KeyCode::BackTab => Outcome::Cycle(false),
+                KeyCode::Enter => {
+                    *self = Self::Root { selected: 0 };
+                    Outcome::Stay
+                }
+                KeyCode::Backspace => Outcome::Close,
+                _ => self.shared(key, plain),
+            },
+            Self::Root { selected } => match key.code {
+                KeyCode::Up => {
+                    *self = Self::Root { selected: selected.saturating_sub(1) };
+                    Outcome::Stay
+                }
+                KeyCode::Down => {
+                    *self = Self::Root { selected: (selected + 1).min(Category::ALL.len() - 1) };
+                    Outcome::Stay
+                }
+                KeyCode::Enter | KeyCode::Right => {
+                    *self = Self::Category { category: Category::ALL[selected], selected: 0 };
+                    Outcome::Stay
+                }
+                KeyCode::Backspace | KeyCode::Left => Outcome::Close,
+                _ => self.shared(key, plain),
+            },
+            Self::Category { category, selected } => {
+                let commands = Cmd::in_category(category);
+                match key.code {
+                    KeyCode::Up => {
+                        *self = Self::Category { category, selected: selected.saturating_sub(1) };
+                        Outcome::Stay
+                    }
+                    KeyCode::Down => {
+                        *self = Self::Category { category, selected: (selected + 1).min(commands.len() - 1) };
+                        Outcome::Stay
+                    }
+                    KeyCode::Enter => Outcome::Run(commands[selected]),
+                    KeyCode::Backspace | KeyCode::Left => {
+                        let index = Category::ALL.iter().position(|c| *c == category).unwrap_or(0);
+                        *self = Self::Root { selected: index };
+                        Outcome::Stay
+                    }
+                    KeyCode::Char('/') if plain => Outcome::Search(Some(category)),
+                    KeyCode::Char(c) if plain => match commands.iter().find(|cmd| cmd.meta().key == c) {
+                        Some(cmd) => Outcome::Run(*cmd),
+                        None => Outcome::Invalid(format!("{} has no command {c}", category.label())),
+                    },
+                    _ => Outcome::Invalid(format!("{} is not a command here", key_name(&key))),
+                }
+            }
+        }
+    }
+
+    /// Keys the pending root and root browsing share.
+    fn shared(&mut self, key: KeyEvent, plain: bool) -> Outcome {
+        match key.code {
+            KeyCode::Char('/') if plain => Outcome::Search(None),
+            KeyCode::Char('.') if plain => Outcome::Context,
+            KeyCode::Char(c) if plain => match Category::by_key(c) {
+                Some(category) => {
+                    *self = Self::Category { category, selected: 0 };
+                    Outcome::Stay
+                }
+                None => Outcome::Invalid(format!("Ctrl+K {c} is not a command")),
+            },
+            _ => Outcome::Invalid(format!("Ctrl+K {} is not a command", key_name(&key))),
+        }
+    }
+}
+
+/// A row of a drawn menu that a click chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Category(usize),
+    Command(Cmd),
+}
+
+/// Draws the menu above the bottom of `area`; `available` gives each
+/// command's reason when it cannot run. Returns the menu's rect and its rows.
+pub fn render(
+    menu: &Menu,
+    area: Rect,
+    buf: &mut Buffer,
+    target: &str,
+    available: &dyn Fn(Cmd) -> Result<(), String>,
+) -> (Rect, Vec<(Rect, Row)>) {
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    let (title, mut lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
+        match *menu {
+            Menu::Pending { .. } | Menu::Root { .. } => {
+                let lines = Category::ALL
+                    .iter()
+                    .map(|category| Line::from(format!(" {}  {}", category.key(), category.label())))
+                    .collect();
+                let rows = (0..Category::ALL.len()).map(Row::Category).collect();
+                let (selected, footer) = match menu {
+                    Menu::Root { selected } => (Some(*selected), "↑↓ choose · Enter open · / search · Esc cancel"),
+                    _ => (None, "Arrows: move focus · Enter: browse commands · / search · . context · Esc cancel"),
+                };
+                ("Ctrl+K".to_string(), lines, rows, selected, footer)
+            }
+            Menu::Category { category, selected } => {
+                let commands = Cmd::in_category(category);
+                let lines = commands
+                    .iter()
+                    .map(|cmd| {
+                        let meta = cmd.meta();
+                        let mut spans = vec![Span::raw(format!(" {}  {}", meta.key, meta.label))];
+                        if let Err(reason) = available(*cmd) {
+                            spans[0].style = dim;
+                            spans.push(Span::styled(format!("  {reason}"), dim));
+                        }
+                        Line::from(spans)
+                    })
+                    .collect();
+                let rows = commands.into_iter().map(Row::Command).collect();
+                let title = format!("Ctrl+K {} {}", category.key(), category.label());
+                (
+                    title,
+                    lines,
+                    rows,
+                    Some(selected),
+                    "↑↓ choose · Enter run · Backspace up · / search here · Esc cancel",
+                )
+            }
+        };
+    lines.insert(0, Line::from(vec![Span::styled("Target: ", dim), Span::raw(target.to_string())]));
+    lines.push(Line::styled(footer, dim));
+    if matches!(menu, Menu::Pending { .. }) {
+        lines.push(Line::styled("Ctrl+K Ctrl+K: a literal Ctrl+K to the terminal", dim));
+    }
+    let widest = lines.iter().map(|line| width(&super::summary::plain(line))).max().unwrap_or(10);
+    let width = u16::try_from(widest + 4).unwrap_or(u16::MAX).min(area.width);
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height);
+    let rect = Rect { x: area.x, y: area.bottom().saturating_sub(height + 1), width, height };
+    Clear.render(rect, buf);
+    let block = Block::bordered().title(format!(" {title} "));
+    let inner = block.inner(rect);
+    block.render(rect, buf);
+    let mut hits = Vec::new();
+    for (n, line) in lines.iter().enumerate() {
+        let Ok(offset) = u16::try_from(n) else { break };
+        let y = inner.y + offset;
+        if y >= inner.bottom() {
+            break;
+        }
+        buf.set_line(inner.x, y, line, inner.width);
+        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+        if let Some(choice) = n.checked_sub(1).and_then(|index| rows.get(index)) {
+            if selected == n.checked_sub(1) {
+                buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+            }
+            hits.push((row, *choice));
+        }
+    }
+    (rect, hits)
+}
+
+/// A context menu: the target it was opened on and its commands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextMenu {
+    pub target: Target,
+    pub commands: Vec<Cmd>,
+    pub selected: usize,
+    /// Where it opened: the pointer, or the selected row.
+    pub at: (u16, u16),
+}
+
+impl ContextMenu {
+    pub fn step(&mut self, delta: isize) {
+        let last = self.commands.len().saturating_sub(1);
+        self.selected = self.selected.saturating_add_signed(delta).min(last);
+    }
+
+    /// Draws the menu at its position, kept on screen; returns its rect and rows.
+    pub fn render(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        breadcrumb: &str,
+        available: &dyn Fn(Cmd) -> Result<(), String>,
+    ) -> (Rect, Vec<(Rect, Cmd)>) {
+        let dim = Style::new().add_modifier(Modifier::DIM);
+        let mut lines = vec![Line::styled(breadcrumb.to_string(), Style::new().bold())];
+        for cmd in &self.commands {
+            let meta = cmd.meta();
+            match available(*cmd) {
+                Ok(()) => lines.push(Line::from(format!(" {}", meta.label))),
+                Err(reason) => {
+                    lines.push(Line::from(vec![
+                        Span::styled(format!(" {}", meta.label), dim),
+                        Span::styled(format!("  {reason}"), dim),
+                    ]));
+                }
+            }
+        }
+        let widest = lines.iter().map(|line| width(&super::summary::plain(line))).max().unwrap_or(10);
+        let width = u16::try_from(widest + 3).unwrap_or(u16::MAX).min(area.width);
+        let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height);
+        let x = self.at.0.min(area.right().saturating_sub(width));
+        let y = self.at.1.min(area.bottom().saturating_sub(height));
+        let rect = Rect { x, y, width, height };
+        Clear.render(rect, buf);
+        let block = Block::bordered();
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        let mut hits = Vec::new();
+        for (n, line) in lines.iter().enumerate() {
+            let Ok(offset) = u16::try_from(n) else { break };
+            let y = inner.y + offset;
+            if y >= inner.bottom() {
+                break;
+            }
+            buf.set_line(inner.x, y, line, inner.width);
+            if let Some(index) = n.checked_sub(1) {
+                let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                if index == self.selected {
+                    buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+                }
+                hits.push((row, self.commands[index]));
+            }
+        }
+        (rect, hits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn pending() -> Menu {
+        Menu::Pending { since: Instant::now() }
+    }
+
+    #[test]
+    fn root_arrows_move_focus_and_enter_browses_whatever_the_delay() {
+        let mut menu = pending();
+        assert_eq!(menu.key(key(KeyCode::Left)), Outcome::Focus(Direction::Left));
+        let mut late = Menu::Pending { since: Instant::now().checked_sub(Duration::from_secs(5)).unwrap() };
+        assert!(late.hints_due(Instant::now()));
+        assert_eq!(late.key(key(KeyCode::Down)), Outcome::Focus(Direction::Down), "the popup never changes a key");
+        assert_eq!(menu.key(key(KeyCode::Tab)), Outcome::Cycle(true));
+        assert_eq!(menu.key(key(KeyCode::BackTab)), Outcome::Cycle(false));
+        assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Stay);
+        assert_eq!(menu, Menu::Root { selected: 0 });
+        assert_eq!(menu.key(key(KeyCode::Down)), Outcome::Stay, "browsing: arrows choose");
+        assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Stay);
+        assert_eq!(menu, Menu::Category { category: Category::Edit, selected: 0 });
+    }
+
+    #[test]
+    fn a_category_letter_then_a_command_letter_runs_it() {
+        let mut menu = pending();
+        assert_eq!(menu.key(key(KeyCode::Char('w'))), Outcome::Stay);
+        assert_eq!(menu.key(key(KeyCode::Down)), Outcome::Stay, "arrows browse an entered category");
+        assert_eq!(menu, Menu::Category { category: Category::Views, selected: 1 });
+        assert_eq!(menu.key(key(KeyCode::Char('r'))), Outcome::Run(Cmd::SplitRight));
+        let mut menu = pending();
+        menu.key(key(KeyCode::Char('w')));
+        assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Run(Cmd::SwitchLayout));
+    }
+
+    #[test]
+    fn backspace_goes_up_slash_searches_and_nonsense_stays_in_the_menu() {
+        let mut menu = pending();
+        menu.key(key(KeyCode::Char('w')));
+        assert_eq!(menu.key(key(KeyCode::Char('/'))), Outcome::Search(Some(Category::Views)));
+        assert_eq!(menu.key(key(KeyCode::Char('9'))), Outcome::Invalid("Views and layout has no command 9".into()));
+        assert_eq!(menu, Menu::Category { category: Category::Views, selected: 0 }, "still in the menu");
+        menu.key(key(KeyCode::Backspace));
+        assert_eq!(menu, Menu::Root { selected: 6 });
+        let mut menu = pending();
+        assert_eq!(menu.key(key(KeyCode::Char('/'))), Outcome::Search(None));
+        assert_eq!(menu.key(key(KeyCode::Char('.'))), Outcome::Context);
+        assert!(matches!(menu.key(key(KeyCode::Char('z'))), Outcome::Invalid(_)));
+        assert_eq!(menu.key(key(KeyCode::Esc)), Outcome::Close);
+    }
+
+    #[test]
+    fn ctrl_k_twice_passes_one_ctrl_k_through() {
+        let mut menu = pending();
+        assert_eq!(menu.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)), Outcome::PassThrough);
+    }
+}

@@ -1,0 +1,192 @@
+# Scry's built-in named layouts (spec 014, docs/tui-design.md). Put a
+# `layouts.toml` in the client configuration directory to change them or add
+# your own: a layout there replaces the built-in one of the same name, and its
+# top-level settings replace these.
+#
+# A row places its children left to right, a column top to bottom. Weights
+# share space among siblings; a child with `size` takes that many cells
+# instead. `min_width` and `min_height` are a group's smallest usable size;
+# when the window cannot give every shown group its minimum, the areas with a
+# `collapse` priority hide, lowest first, and return as space comes back. The
+# focused group is never hidden.
+
+version = 1
+default_layout = "documents-centered"
+focus_mode = true
+restore_layout = true
+remember_panel_placement = true
+
+# Documents centered: attention above projects, documents above terminals,
+# agents on the right.
+[layouts.documents-centered]
+label = "Documents centered"
+root = "screen"
+fallback_group = "documents"
+
+[layouts.documents-centered.nodes.screen]
+kind = "row"
+children = ["navigation", "center", "agents"]
+weights = [2, 5, 4]
+
+[layouts.documents-centered.nodes.navigation]
+kind = "column"
+area = "navigation"
+size = 38
+collapse = 1
+children = ["attention", "projects"]
+weights = [1, 3]
+
+[layouts.documents-centered.nodes.attention]
+kind = "group"
+label = "Attention"
+min_height = 3
+
+[layouts.documents-centered.nodes.projects]
+kind = "group"
+label = "Projects"
+min_width = 28
+
+[layouts.documents-centered.nodes.center]
+kind = "column"
+children = ["documents", "terminals"]
+weights = [3, 2]
+
+[layouts.documents-centered.nodes.documents]
+kind = "group"
+label = "Documents"
+area = "documents"
+min_width = 24
+
+[layouts.documents-centered.nodes.terminals]
+kind = "group"
+label = "Terminals"
+area = "terminals"
+collapse = 2
+
+[layouts.documents-centered.nodes.agents]
+kind = "group"
+label = "Agents"
+area = "agents"
+collapse = 3
+min_width = 24
+
+[layouts.documents-centered.destinations]
+attention = "attention"
+projects = "projects"
+agent = "agents"
+document = "documents"
+scratch = "documents"
+terminal = "terminals"
+
+# Agents centered: agents in the middle, documents above terminals on the
+# right.
+[layouts.agents-centered]
+label = "Agents centered"
+root = "screen"
+fallback_group = "documents"
+
+[layouts.agents-centered.nodes.screen]
+kind = "row"
+children = ["navigation", "agents", "reference"]
+weights = [2, 5, 5]
+
+[layouts.agents-centered.nodes.navigation]
+kind = "column"
+area = "navigation"
+size = 38
+collapse = 1
+children = ["attention", "projects"]
+weights = [1, 3]
+
+[layouts.agents-centered.nodes.attention]
+kind = "group"
+label = "Attention"
+min_height = 3
+
+[layouts.agents-centered.nodes.projects]
+kind = "group"
+label = "Projects"
+min_width = 28
+
+[layouts.agents-centered.nodes.agents]
+kind = "group"
+label = "Agents"
+area = "agents"
+min_width = 24
+
+[layouts.agents-centered.nodes.reference]
+kind = "column"
+area = "reference"
+collapse = 3
+children = ["documents", "terminals"]
+weights = [3, 2]
+
+[layouts.agents-centered.nodes.documents]
+kind = "group"
+label = "Documents"
+min_width = 24
+
+[layouts.agents-centered.nodes.terminals]
+kind = "group"
+label = "Terminals"
+area = "terminals"
+collapse = 2
+
+[layouts.agents-centered.destinations]
+attention = "attention"
+projects = "projects"
+agent = "agents"
+document = "documents"
+scratch = "documents"
+terminal = "terminals"
+
+# Shared work tabs: agents in the middle, documents and terminals as tabs of
+# one group on the right.
+[layouts.shared-work]
+label = "Shared work tabs"
+root = "screen"
+fallback_group = "work"
+
+[layouts.shared-work.nodes.screen]
+kind = "row"
+children = ["navigation", "agents", "work"]
+weights = [2, 5, 5]
+
+[layouts.shared-work.nodes.navigation]
+kind = "column"
+area = "navigation"
+size = 38
+collapse = 1
+children = ["attention", "projects"]
+weights = [1, 3]
+
+[layouts.shared-work.nodes.attention]
+kind = "group"
+label = "Attention"
+min_height = 3
+
+[layouts.shared-work.nodes.projects]
+kind = "group"
+label = "Projects"
+min_width = 28
+
+[layouts.shared-work.nodes.agents]
+kind = "group"
+label = "Agents"
+area = "agents"
+min_width = 24
+
+[layouts.shared-work.nodes.work]
+kind = "group"
+label = "Work"
+area = "work"
+collapse = 3
+min_width = 24
+
+[layouts.shared-work.destinations]
+attention = "attention"
+projects = "projects"
+agent = "agents"
+document = "work"
+scratch = "work"
+terminal = "work"

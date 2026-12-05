@@ -112,13 +112,22 @@ impl Panel {
         self.index(items).map(|index| &items[index])
     }
 
-    pub fn render(&mut self, lines: &[Line<'static>], items: &[Item], area: Rect, buf: &mut Buffer, focused: bool) {
+    /// Draws the items; returns each drawn row and its item's index.
+    pub fn render(
+        &mut self,
+        lines: &[Line<'static>],
+        items: &[Item],
+        area: Rect,
+        buf: &mut Buffer,
+        focused: bool,
+    ) -> Vec<(u16, usize)> {
+        let mut rows = Vec::new();
         if area.height == 0 {
-            return;
+            return rows;
         }
         if lines.is_empty() {
             buf.set_string(area.x + 1, area.y, "Nothing needs you.", Style::new().add_modifier(Modifier::DIM));
-            return;
+            return rows;
         }
         let height = usize::from(area.height);
         let selected = self.index(items);
@@ -132,6 +141,7 @@ impl Panel {
         self.top = self.top.min(lines.len().saturating_sub(1));
         for (row, (index, line)) in lines.iter().enumerate().skip(self.top).take(height).enumerate() {
             let y = area.y + u16::try_from(row).expect("a row of the area fits u16");
+            rows.push((y, index));
             let chosen = selected == Some(index);
             buf.set_string(area.x, y, if chosen { "›" } else { " " }, Style::new().bold());
             buf.set_line(area.x + 1, y, line, area.width.saturating_sub(1));
@@ -141,6 +151,14 @@ impl Panel {
                     Style::new().add_modifier(Modifier::REVERSED),
                 );
             }
+        }
+        rows
+    }
+
+    /// Selects an item by its index in `items`.
+    pub fn choose(&mut self, items: &[Item], index: usize) {
+        if let Some(item) = items.get(index) {
+            self.selected = Some((item.workspace, item.session.clone()));
         }
     }
 }
