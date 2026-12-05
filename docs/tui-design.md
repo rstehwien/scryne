@@ -316,6 +316,61 @@ Ctrl+N creates a scratch, not an implicitly located disk file. Ctrl+W closes a v
 
 Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. If a terminal cannot distinguish Ctrl+P from Ctrl+Shift+P, retain file-finder behavior and expose palette through F1, the prefix, and mouse controls.
 
+### Terminal emulator collisions
+
+Notes from 2026-12-05, against the 014 prototype's bindings (`app/crates/scry/src/tui/commands.rs`).
+
+**Every terminal, today.** Scry enables bracketed paste and mouse capture, but no keyboard enhancement (kitty keyboard protocol) flags. In legacy encoding, Ctrl+Shift+letter sends the same byte as Ctrl+letter, so:
+
+- Ctrl+Shift+P arrives as Ctrl+P and opens the file finder, not the palette.
+- Ctrl+Shift+Z arrives as Ctrl+Z and **undoes** instead of redoing. This is worse than having no binding.
+- Ctrl+Shift+F, when project text search is bound, would arrive as Ctrl+F.
+
+Candidate fix: push `DISAMBIGUATE_ESCAPE_CODES` when crossterm's `supports_keyboard_enhancement()` reports support (kitty, Ghostty, foot, WezTerm with `enable_kitty_keyboard`, Alacritty ≥ 0.13), and pop it on exit and suspend. Then check that embedded-terminal encoding (`terminal.rs`) still sends children legacy bytes. Under tmux this also needs `extended-keys`. Where enhancement is unavailable, drop the Ctrl+Shift+Z alias or ignore it rather than letting it undo.
+
+**Ghostty** (checked with `ghostty +list-keybinds --default` on Linux). Ghostty consumes these before Scry sees them:
+
+| Key | Ghostty action | Scry use | Workaround |
+| --- | --- | --- | --- |
+| Ctrl+Shift+P | command palette | Command palette | F1 or Ctrl+K / |
+| Ctrl+Shift+F | search | proposed project text search | Ctrl+K s p |
+| Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel; check whether Ghostty passes these through on the alternate screen |
+| Shift+Home / End | scroll to top / bottom | proposed Shift+movement selection | — |
+| Shift+arrows | adjust selection (only while a Ghostty selection exists) | proposed Shift+movement selection | usually harmless |
+
+Ghostty also binds Ctrl+Shift+C/V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+Enter, Ctrl+Shift+Enter, Alt+1–9, Ctrl+, and Ctrl+=/−/0. Scry uses none of these today. Ctrl+Shift+Z is not a Ghostty binding; it fails for the legacy-encoding reason above. To select text with Ghostty's own selection while Scry has mouse capture, hold Shift.
+
+**Other terminals.** These are the documented defaults, read on 2026-12-05 from each project's docs or default config: kitty conf, foot.ini, the Alacritty bindings page, the WezTerm default-keys page, Windows Terminal `defaults.json`, the GNOME Terminal help and the Konsole handbook. Items marked † come from a partial read and still need checking. None of these has been tried by hand yet.
+
+| Key | Taken by default in | Scry use |
+| --- | --- | --- |
+| Ctrl+Shift+P | Ghostty, WezTerm, Windows Terminal (palettes); Konsole (print screen); kitty (hints prefix †) | palette alias |
+| Ctrl+Shift+F | Ghostty, WezTerm, Windows Terminal, GNOME Terminal, Konsole, Alacritty (find); kitty (move window) | proposed project search |
+| Ctrl+Shift+Z | WezTerm (pane zoom); kitty, foot (previous prompt) | redo alias |
+| Shift+PageUp / PageDown | Ghostty, WezTerm, GNOME Terminal (not rebindable), foot; Alacritty on the normal screen only (`~Alt`) | terminal history scroll |
+| Shift+Home / End | Ghostty, GNOME Terminal; Alacritty on the normal screen only | proposed selection |
+| Shift+Left / Right | Konsole (previous / next tab); Ghostty (only while it has a selection) | proposed selection |
+| Alt+1–9 | Ghostty, GNOME Terminal (go to tab) | none; embedded shells lose them |
+| Ctrl+Tab | Ghostty, WezTerm, Windows Terminal, kitty, Terminal.app | none; embedded programs lose it |
+| Alt+Enter | WezTerm, Windows Terminal (fullscreen) | none; embedded programs lose it |
+| Right-click | Ghostty (context menu); Windows Terminal (copy or paste); kitty, foot, Alacritty (extend selection, when the app has not captured the mouse) | context actions |
+
+None of these terminals binds plain Ctrl+letter, F1, F6, Shift+F6, Shift+F10 or Ctrl+] by default. Windows Terminal binds plain Enter to copy, which presumably acts only while there is a selection. GNOME Terminal's F10 menu accelerator works only while its menubar is shown.
+
+To override mouse capture, hold Shift in Ghostty, kitty, foot, Alacritty, WezTerm, GNOME Terminal and Konsole. Ghostty sets this with `mouse-shift-capture` and WezTerm with `bypass_mouse_reporting_modifiers`.
+
+Platform notes:
+- The native Windows console reports Ctrl+Shift+letter distinctly, so the legacy-encoding problem does not apply there.
+- On macOS, the top row sends media keys unless Fn is held or the system setting is changed. That makes F1 and F6 awkward on a Mac.
+- macOS Option does not act as Alt or Meta by default in Terminal.app or iTerm2.
+- Terminal.app's "Control-K" and "Control-W" shortcuts are the shell's line editing, so they reach the program.
+
+Under multiplexers:
+- tmux passes Ctrl+Shift+letter only with `extended-keys`, and holds Esc for `escape-time`.
+- Zellij's default preset binds plain Ctrl+P, Ctrl+N, Ctrl+S, Ctrl+O, Ctrl+Q, Ctrl+T, Ctrl+G and Ctrl+H to its modes. This is from memory; check it with `zellij setup --dump-keybinds default`. Zellij also opens a context menu on right-click and resizes panes on Ctrl+wheel.
+
+Taken together, the dependable defaults are F1, the Ctrl+K prefix and plain Ctrl+letters, except under Zellij. A Ctrl+Shift chord is dependable only as an alias, and history scroll needs a non-Shift path. These notes feed the 014 by-hand checks for key delivery in each terminal used. `python3 -I scripts/keyprobe.py` (add `--kitty` for the disambiguated encoding) enters the alternate screen with mouse reporting as Scry does and names every key, click and paste it receives; a key that prints nothing was kept by the terminal.
+
 ## Progressive command tree
 
 Proposed categories: f Files, e Edit, s Search, p Projects and workspaces, a Agents and sessions, g Git and review, w Views and layout, i Attention, ? Help. Dot opens target-specific actions; slash enters command search.

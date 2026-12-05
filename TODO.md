@@ -281,6 +281,11 @@ implementation must remain distinguishable in documentation.
   to Trash; `scry mkdir`, `mv`, `cp` and `rm`; the same commands in `scry tui`;
   copy and move between workspaces driven by `scry`; and local draft recovery
   (Editing draft checkpoints restored after a crash or quit) in `scry tui`.
+- [ ] Terminal key collisions ([notes](docs/tui-design.md#terminal-emulator-collisions)):
+  Ctrl+Shift+Z undoes instead of redoing in legacy key encoding, and
+  Ctrl+Shift+P opens the file finder. Ghostty and others take Ctrl+Shift+P,
+  Ctrl+Shift+F and Shift+PageUp/PageDown. Candidate fix: enable kitty keyboard
+  disambiguation where supported (fold into 014 Phase 09 if chosen).
 - [ ] Later spec: a Merge choice in Review that combines base, draft and server
   text like a standard three-way merge, as [client editing](docs/client-editing.md)
   designs it.
