@@ -5,9 +5,11 @@
 //! [`Effect`] for the event loop, so everything here is testable with a
 //! `TestBackend`.
 //!
-//! Keys reach, in order: Ctrl+Q; Ctrl+K and the progressive menu; an open
-//! overlay; the registry's direct bindings; then the focused panel's own
-//! keys (arrows and Enter in Projects and Attention).
+//! Keys reach, in order: the progressive menu while it is open; Ctrl+K; an
+//! open overlay; a focused running terminal, which takes every other key,
+//! Ctrl+C, Ctrl+Q and Ctrl+] included; Ctrl+Q; the registry's direct
+//! bindings; then the focused panel's own keys (arrows and Enter in
+//! Projects and Attention).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -16,18 +18,23 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButto
 use ratatui::layout::{Constraint, Layout, Rect};
 use scryne_protocol::types::Id;
 
+use scryne_protocol::types::{Location, Size};
+
 use super::about::Stats;
 use super::attention::{self, Panel};
 use super::commands::{Cmd, Item, Target};
 use super::glyphs::{GlyphSet, Glyphs};
+use super::host::Action;
 use super::layout::{Arranged, Definition, Divider, Layouts, Live, Request, Role};
+use super::link::Command;
 use super::menus::{ContextMenu, Direction, Menu, Outcome, Row};
-use super::model::{Message, Workspace, field};
+use super::model::{Link, Message, Term as TermEvent, Update, Workspace, field};
 use super::navigator::{Key, Look, Navigator, Section};
 use super::palette::Picker;
 use super::panels::{Filter, Panels, ProjectRef, Resource, Tab};
 use super::persist::{Disclosure, State};
 use super::summary::Need;
+use super::terminal::{self, Attach, Term};
 
 pub use super::screen::text;
 
@@ -51,6 +58,16 @@ pub enum Overlay {
     Resize {
         before: Box<Definition>,
     },
+    /// Text to copy by hand, selected, when no clipboard took it.
+    Copy {
+        text: String,
+        reason: String,
+    },
+    /// A host action that asks first, such as opening a program.
+    Confirm {
+        message: String,
+        action: Action,
+    },
 }
 
 impl Overlay {
@@ -62,6 +79,8 @@ impl Overlay {
             Self::Context(_) => "Context actions",
             Self::Help { .. } => "Keyboard shortcuts",
             Self::Resize { .. } => "Resize split",
+            Self::Copy { .. } => "Copy",
+            Self::Confirm { .. } => "Confirm",
         }
     }
 }
@@ -72,17 +91,58 @@ pub enum Pick {
     Command(Cmd),
     Focus(Point),
     Layout(String),
-    MoveTo { tab: u64, group: String },
-    SplitInto { tab: u64, group: String, right: bool },
-    UseGroup { group: String, role: Role },
-    TreatAs { tab: u64, role: Role },
+    MoveTo {
+        tab: u64,
+        group: String,
+    },
+    SplitInto {
+        tab: u64,
+        group: String,
+        right: bool,
+    },
+    UseGroup {
+        group: String,
+        role: Role,
+    },
+    TreatAs {
+        tab: u64,
+        role: Role,
+    },
     HideArea(String),
     Reveal(u64),
     Open(Item),
     Project(String, Id),
     Workspace(String),
-    SplitDirection { tab: u64, stacked: bool },
-    AddView { tab: u64, item: Item, stacked: bool },
+    SplitDirection {
+        tab: u64,
+        stacked: bool,
+    },
+    AddView {
+        tab: u64,
+        item: Item,
+        stacked: bool,
+    },
+    /// Context actions for an item, such as a folder in the file finder.
+    Context(Item),
+    Copy {
+        text: String,
+        local: bool,
+        what: String,
+    },
+    /// Start a session with a profile.
+    Create(Box<Creation>),
+}
+
+/// A session to start: where, with which profile, and how it opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Creation {
+    pub workspace: String,
+    pub profile: scryne_protocol::types::Id,
+    pub label: String,
+    pub project: Option<Id>,
+    pub cwd: Location,
+    pub folder: String,
+    pub role: Role,
 }
 
 /// A focusable place: a group, its selected tab and a view of it.
@@ -103,6 +163,10 @@ pub enum Effect {
     SaveGlyphs(GlyphSet),
     /// Write the client state.
     Persist,
+    /// Ask a workspace's connection worker for something.
+    Link(usize, Command),
+    /// Copy, open or reveal on this machine.
+    Host(Action),
 }
 
 /// What a screen cell holds for the mouse, recorded while drawing.
@@ -185,6 +249,17 @@ pub struct App {
     click: Option<(Instant, u16, u16)>,
     pub recent: Vec<Cmd>,
     pub(super) dirty: bool,
+    /// Terminals of open session views, by workspace name and session ID.
+    pub terms: BTreeMap<(String, String), Term>,
+    /// The terminal whose focus the daemon was told of.
+    pub(super) reported_focus: Option<(String, String)>,
+    /// A deliberate resize happened: fit visible terminals after drawing.
+    pub fit_pending: bool,
+    /// Sessions asked for and not started yet, by request number.
+    pub(super) creating: BTreeMap<u64, (String, Role, Option<ProjectRef>)>,
+    pub(super) next_request: u64,
+    /// Where the focused terminal's cursor is, from the last draw.
+    pub(super) cursor: Option<(u16, u16)>,
 }
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -232,6 +307,12 @@ impl App {
             click: None,
             recent: Vec::new(),
             dirty: false,
+            terms: BTreeMap::new(),
+            reported_focus: None,
+            fit_pending: false,
+            creating: BTreeMap::new(),
+            next_request: 0,
+            cursor: None,
         };
         app.fresh();
         app
@@ -369,8 +450,132 @@ impl App {
 
     /// Applies one connection update.
     pub fn apply(&mut self, message: Message) {
-        if let Some(workspace) = self.workspaces.get_mut(message.workspace) {
-            workspace.apply(message.update, self.now);
+        let Some(name) = self.workspaces.get(message.workspace).map(|workspace| workspace.name.clone()) else {
+            return;
+        };
+        match message.update {
+            Update::Terminal { session, event } => self.terminal_event(&name, session.as_str(), event),
+            Update::Created { request, outcome } => self.created(request, outcome),
+            Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
+            update => {
+                let link = matches!(update, Update::Link(_));
+                self.workspaces[message.workspace].apply(update, self.now);
+                if link && self.workspaces[message.workspace].link != Link::Connected {
+                    self.connection_lost(&name);
+                }
+            }
+        }
+    }
+
+    /// A workspace's connection went: its attachments went with it.
+    fn connection_lost(&mut self, name: &str) {
+        for ((workspace, _), term) in &mut self.terms {
+            if workspace == name && !matches!(term.attach, Attach::Ended) {
+                term.attach = Attach::None;
+                term.asked = None;
+                term.fetching = None;
+                if term.replica.is_some() {
+                    term.stale = Some("the workspace is not connected".into());
+                }
+            }
+        }
+        if self.reported_focus.as_ref().is_some_and(|(workspace, _)| workspace == name) {
+            self.reported_focus = None;
+        }
+        let lost: Vec<u64> = self
+            .creating
+            .iter()
+            .filter(|(_, (workspace, ..))| workspace == name)
+            .map(|(request, _)| *request)
+            .collect();
+        for request in lost {
+            self.creating.remove(&request);
+            self.notice = Some(format!(
+                "{name} went away while a session was starting; look in Projects before starting another"
+            ));
+        }
+    }
+
+    fn terminal_event(&mut self, workspace: &str, session: &str, event: TermEvent) {
+        let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return };
+        match event {
+            TermEvent::Attached { limitations, .. } => {
+                term.limitations = limitations;
+                if term.attach == Attach::None {
+                    term.attach = Attach::Requested;
+                }
+            }
+            TermEvent::Checkpoint(replica) => {
+                term.replica = Some(*replica);
+                term.attach = Attach::Ready;
+                term.stale = None;
+                term.renewed();
+            }
+            TermEvent::Output(updates) => {
+                if let Some(replica) = &mut term.replica {
+                    for update in &updates {
+                        if let Err(broken) = replica.apply(update) {
+                            // The worker attaches again for a new checkpoint.
+                            term.stale = Some(broken.to_string());
+                            term.attach = Attach::None;
+                            break;
+                        }
+                    }
+                }
+            }
+            TermEvent::Reset(reason) => {
+                term.stale = Some(reason);
+                term.attach = Attach::Requested;
+            }
+            TermEvent::Ended => {
+                term.attach = Attach::Ended;
+                term.stale = None;
+            }
+            TermEvent::Failed(reason) => {
+                self.notice = Some(format!(
+                    "{}: {reason}",
+                    self.view_label(&Resource::Session {
+                        workspace: workspace.to_string(),
+                        session: session.to_string(),
+                    })
+                ));
+                if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
+                    term.attach = Attach::Failed(reason);
+                }
+            }
+            TermEvent::Notice(text) => self.notice = Some(text),
+            TermEvent::History { from, rows, base } => {
+                term.fetching = None;
+                for (index, row) in (from..).zip(rows) {
+                    term.older.insert(index, row);
+                }
+                term.floor = term.floor.max(base);
+            }
+            TermEvent::Occupied(size) => {
+                term.asked = None;
+                term.desired = Some(size);
+                self.notice = Some(format!(
+                    "Another client has control, so the terminal stays its size; {}×{} applies when you type here, or Ctrl+K a c takes control",
+                    size.cols, size.rows
+                ));
+            }
+            TermEvent::ResizeFailed(reason) => {
+                term.asked = None;
+                self.notice = Some(reason);
+            }
+        }
+    }
+
+    /// A session asked for started, or did not.
+    fn created(&mut self, request: u64, outcome: Result<scryne_protocol::types::Id, String>) {
+        let Some((workspace, role, home)) = self.creating.remove(&request) else { return };
+        match outcome {
+            Ok(session) => {
+                let resource = Resource::Session { workspace, session: session.as_str().to_string() };
+                self.open_resource(resource, role, home, None);
+                self.notice = Some("Started".into());
+            }
+            Err(reason) => self.notice = Some(format!("Starting the session failed: {reason}")),
         }
     }
 
@@ -672,11 +877,18 @@ impl App {
     pub fn change_path(&self, workspace: &str, repository: &Id, path: &str) -> String {
         let root = self.workspace(workspace).and_then(|space| {
             let repo = space.row("repository", repository)?;
-            let root = Id::new(field(repo, "rootId")?).ok()?;
-            field(space.row("root", &root)?, "displayPath").map(str::to_string)
+            let root = space.row("root", &Id::new(field(repo, "rootId")?).ok()?)?;
+            Some((field(root, "displayPath")?.to_string(), super::places::separator(root)))
         });
         match root {
-            Some(root) => format!("{}/{path}", root.trim_end_matches(['/', '\\'])),
+            Some((root, '/')) => format!("{}/{path}", root.trim_end_matches(['/', '\\'])),
+            Some((root, separator)) => {
+                format!(
+                    "{}{separator}{}",
+                    root.trim_end_matches(['/', '\\']),
+                    path.replace('/', &separator.to_string())
+                )
+            }
             None => path.to_string(),
         }
     }
@@ -841,7 +1053,7 @@ impl App {
 
     fn key_inner(&mut self, key: KeyEvent) -> Vec<Effect> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && key.code == KeyCode::Char('q') {
+        if ctrl && key.code == KeyCode::Char('q') && self.keys_to_terminal().is_none() {
             return vec![Effect::Quit];
         }
         if let Some(mut menu) = self.menu {
@@ -857,13 +1069,16 @@ impl App {
         if let Some(overlay) = self.overlay.take() {
             return self.overlay_key(overlay, key);
         }
+        if let Some((index, workspace, session)) = self.keys_to_terminal() {
+            return self.terminal_key(index, &workspace, &session, key);
+        }
         if let Some(cmd) = Cmd::bound_to(&key) {
             let target = self.capture();
             return self.invoke(cmd, target);
         }
         if ctrl && matches!(key.code, KeyCode::Char(']' | '5')) {
             // Ctrl+] detaches only standalone `scry attach`; here it is a
-            // terminal's input, and terminal panels arrive in Phase 03.
+            // running terminal's input, and nothing else's.
             return Vec::new();
         }
         if key.code == KeyCode::Esc {
@@ -873,9 +1088,104 @@ impl App {
         match self.focused_resource().cloned() {
             Some(Resource::Projects) => self.navigator_key(key.code),
             Some(Resource::Attention) => self.attention_key(key.code),
+            Some(Resource::Session { workspace, session })
+                if !self.scroll_key(&workspace, &session, &key)
+                    && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+            {
+                self.notice = Some("The session is not running here, so keys are not sent to it".into());
+            }
             _ => {}
         }
         Vec::new()
+    }
+
+    /// The focused view's running terminal, which takes the keys: the
+    /// workspace's index and name and the session. None while a menu or an
+    /// overlay owns the keys.
+    pub fn keys_to_terminal(&self) -> Option<(usize, String, String)> {
+        if self.overlay.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let Some(Resource::Session { workspace, session }) = self.focused_resource() else { return None };
+        let index = self.workspaces.iter().position(|space| space.name == *workspace)?;
+        let space = &self.workspaces[index];
+        let row = space.row("session", &Id::new(session).ok()?)?;
+        let term = self.terms.get(&(workspace.clone(), session.clone()))?;
+        let attached = matches!(term.attach, Attach::Requested | Attach::Ready);
+        (space.live() && attached && field(row, "state") == Some("running"))
+            .then(|| (index, workspace.clone(), session.clone()))
+    }
+
+    /// Shift+PageUp and Shift+PageDown scroll a terminal's history; true
+    /// when the key did.
+    fn scroll_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> bool {
+        if !key.modifiers.contains(KeyModifiers::SHIFT) || !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
+            return false;
+        }
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        let height = self.pane(&resource).map_or(10, |rect| rect.height);
+        if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
+            let page = i64::from(height.saturating_sub(1).max(1));
+            term.scroll(if key.code == KeyCode::PageUp { -page } else { page }, height);
+        }
+        true
+    }
+
+    /// A key for a running terminal: history scrolling, or the program's input.
+    fn terminal_key(&mut self, index: usize, workspace: &str, session: &str, key: KeyEvent) -> Vec<Effect> {
+        if self.scroll_key(workspace, session, &key) {
+            return Vec::new();
+        }
+        let modes = self
+            .terms
+            .get(&(workspace.to_string(), session.to_string()))
+            .and_then(|term| term.replica.as_ref())
+            .map_or_else(terminal::default_modes, |replica| replica.screen.modes.clone());
+        match terminal::encode_key(&key, &modes) {
+            Some(bytes) => self.send_input(index, workspace, session, bytes),
+            None => Vec::new(),
+        }
+    }
+
+    /// Input for a session's program. A refused resize kept for it rides
+    /// along, to apply once this client holds control.
+    pub fn send_input(&mut self, index: usize, workspace: &str, session: &str, bytes: Vec<u8>) -> Vec<Effect> {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        let pane = self.pane_size(&resource);
+        let Ok(id) = Id::new(session) else { return Vec::new() };
+        let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return Vec::new() };
+        term.follow();
+        let fit = term.desired.take().and(pane).filter(|pane| Some(*pane) != term.size());
+        if fit.is_some() {
+            term.asked = fit;
+        }
+        vec![Effect::Link(index, Command::Input { session: id, bytes, fit })]
+    }
+
+    /// Pasted text: the focused terminal's, as one paste; a picker's query.
+    pub fn paste(&mut self, text: &str) -> Vec<Effect> {
+        if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+            for c in text.chars().filter(|c| !c.is_control()) {
+                picker.push(c);
+            }
+            return Vec::new();
+        }
+        let Some((index, workspace, session)) = self.keys_to_terminal() else {
+            self.notice = Some("Nothing focused takes a paste".into());
+            return Vec::new();
+        };
+        let modes = self
+            .terms
+            .get(&(workspace.clone(), session.clone()))
+            .and_then(|term| term.replica.as_ref())
+            .map_or_else(terminal::default_modes, |replica| replica.screen.modes.clone());
+        self.send_input(index, &workspace, &session, terminal::encode_paste(text, &modes))
+    }
+
+    /// The terminal window was resized: a deliberate resize, so the
+    /// terminals shown fit their views after the next draw.
+    pub fn resized(&mut self) {
+        self.fit_pending = true;
     }
 
     fn close_overlay(&mut self) {
@@ -922,12 +1232,11 @@ impl App {
             }
             Outcome::PassThrough => {
                 self.menu = None;
-                self.notice = Some(match self.focused_resource() {
-                    Some(Resource::Session { .. }) => {
-                        "Ctrl+K Ctrl+K sends a literal Ctrl+K once terminal panels arrive in Phase 03".into()
-                    }
-                    _ => "Ctrl+K Ctrl+K sends a literal Ctrl+K to a focused terminal; none has focus".into(),
-                });
+                if let Some((index, workspace, session)) = self.keys_to_terminal() {
+                    return self.send_input(index, &workspace, &session, vec![terminal::CTRL_K]);
+                }
+                self.notice =
+                    Some("Ctrl+K Ctrl+K sends a literal Ctrl+K to a focused running terminal; none has focus".into());
             }
         }
         Vec::new()
@@ -983,6 +1292,8 @@ impl App {
                     }
                     KeyCode::Enter => {
                         self.dirty = true;
+                        // A deliberate resize: terminals fit their new views.
+                        self.fit_pending = true;
                         return Vec::new();
                     }
                     KeyCode::Left => self.nudge(true, -2),
@@ -1015,6 +1326,20 @@ impl App {
                 self.overlay = Some(Overlay::Context(menu));
                 Vec::new()
             }
+            Overlay::Copy { text, reason } => {
+                if !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                    self.overlay = Some(Overlay::Copy { text, reason });
+                }
+                Vec::new()
+            }
+            Overlay::Confirm { message, action } => match key.code {
+                KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
+                KeyCode::Esc | KeyCode::Char('n') => Vec::new(),
+                _ => {
+                    self.overlay = Some(Overlay::Confirm { message, action });
+                    Vec::new()
+                }
+            },
             Overlay::Picker(mut picker, target) => {
                 match key.code {
                     KeyCode::Esc => return Vec::new(),
@@ -1078,7 +1403,10 @@ impl App {
             (Some(Key::Session(..) | Key::Change(..)), _) => {
                 self.open_item(&item);
             }
-            (Some(Key::Root(..)), _) => self.notice = Some("Folders open with file actions in Phase 03".into()),
+            (Some(Key::Root(..)), _) => {
+                let target = self.capture();
+                self.open_context(target, None);
+            }
             _ => self.nav.enter(),
         }
     }
@@ -1180,7 +1508,11 @@ impl App {
                         Some(Drop::Split { group, right }) => self.split_into(tab, &group, right),
                         None => {}
                     },
-                    Some(Drag::Divider(_)) => self.dirty = true,
+                    Some(Drag::Divider(_)) => {
+                        self.dirty = true;
+                        // A deliberate resize: terminals fit their new views.
+                        self.fit_pending = true;
+                    }
                     _ => {}
                 }
                 self.drop = None;
@@ -1189,6 +1521,15 @@ impl App {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let delta = if event.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
                 self.scroll(hit, delta);
+                Vec::new()
+            }
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
+                if let Some((key, rect)) = self.terminal_at(hit) {
+                    let delta = if event.kind == MouseEventKind::ScrollLeft { -4 } else { 4 };
+                    if let Some(term) = self.terms.get_mut(&key) {
+                        term.pan(delta, rect.width);
+                    }
+                }
                 Vec::new()
             }
             _ => Vec::new(),
@@ -1325,7 +1666,186 @@ impl App {
                 let items = attention::items(&self.workspaces);
                 self.panel.step(&items, delta.signum());
             }
+            (None, hit @ Some(Hit::View { .. } | Hit::Content { .. })) => {
+                if let Some((key, rect)) = self.terminal_at(hit)
+                    && let Some(term) = self.terms.get_mut(&key)
+                {
+                    term.scroll(i64::try_from(delta).unwrap_or_default(), rect.height);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// The terminal under the pointer and its view: scrolling it moves no focus.
+    fn terminal_at(&self, hit: Option<Hit>) -> Option<((String, String), Rect)> {
+        let resource = match hit? {
+            Hit::View { tab, view, .. } => self.panels.tab(tab)?.views.get(view)?.clone(),
+            Hit::Content { group } => self.selected_tab(&group)?.focused_view()?.clone(),
+            _ => return None,
+        };
+        let rect = self.pane(&resource)?;
+        match resource {
+            Resource::Session { workspace, session } => Some(((workspace, session), rect)),
+            _ => None,
+        }
+    }
+
+    /// Each view of a tab inside `inner`, and its body under the header a
+    /// composite's views have.
+    pub fn view_bodies(tab: &Tab, inner: Rect) -> Vec<(Rect, Rect)> {
+        let several = tab.views.len() > 1;
+        Self::view_rects(tab, inner)
+            .into_iter()
+            .map(|area| {
+                let body = if several && area.height > 1 {
+                    Rect { y: area.y + 1, height: area.height - 1, ..area }
+                } else {
+                    area
+                };
+                (area, body)
+            })
+            .collect()
+    }
+
+    /// The session views on screen now, with the body each one's terminal
+    /// has, as last laid out.
+    pub fn shown_terminals(&self) -> Vec<(Resource, Rect)> {
+        let mut shown = Vec::new();
+        for (group, rect) in &self.arranged.groups {
+            let Some(tab) = self.selected_tab(group) else { continue };
+            let inner = Rect {
+                x: rect.x + 1,
+                y: rect.y + 1,
+                width: rect.width.saturating_sub(2),
+                height: rect.height.saturating_sub(2),
+            };
+            for (view, (_, body)) in tab.views.iter().zip(Self::view_bodies(tab, inner)) {
+                if matches!(view, Resource::Session { .. }) && body.width > 0 && body.height > 0 {
+                    shown.push((view.clone(), body));
+                }
+            }
+        }
+        shown
+    }
+
+    /// The body a resource's view has on screen.
+    pub fn pane(&self, resource: &Resource) -> Option<Rect> {
+        self.shown_terminals().into_iter().find(|(view, _)| view == resource).map(|(_, rect)| rect)
+    }
+
+    /// The terminal size a resource's view has room for.
+    pub fn pane_size(&self, resource: &Resource) -> Option<Size> {
+        self.pane(resource).and_then(|rect| Size::new(u32::from(rect.width), u32::from(rect.height)))
+    }
+
+    /// A resize of a shown terminal to its view, when its screen is another
+    /// size and no resize to that size is in flight.
+    pub fn fit(&mut self, workspace: &str, session: &str) -> Option<Effect> {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        let size = self.pane_size(&resource)?;
+        let index = self.workspaces.iter().position(|space| space.name == workspace)?;
+        let id = Id::new(session).ok()?;
+        let term = self.terms.get_mut(&(workspace.to_string(), session.to_string()))?;
+        if term.attach != Attach::Ready || term.size() == Some(size) || term.asked == Some(size) {
+            return None;
+        }
+        term.asked = Some(size);
+        term.desired = None;
+        Some(Effect::Link(index, Command::Resize { session: id, size }))
+    }
+
+    /// Brings connections in line with the views, after a draw: attaches
+    /// session views of live workspaces, detaches closed ones, reports
+    /// which terminal has focus, fits terminals after a deliberate resize
+    /// and fetches history scrolled into. Nothing else resizes: focus,
+    /// attaching, reconnecting, server sizes and automatic collapse never do.
+    pub fn reconcile(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let wanted: BTreeSet<(String, String)> = self
+            .panels
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.views.iter())
+            .filter_map(|view| match view {
+                Resource::Session { workspace, session } => Some((workspace.clone(), session.clone())),
+                _ => None,
+            })
+            .collect();
+        let index_of = |workspaces: &[Workspace], name: &str| workspaces.iter().position(|space| space.name == name);
+        let gone: Vec<(String, String)> = self.terms.keys().filter(|key| !wanted.contains(*key)).cloned().collect();
+        for key in gone {
+            let Some(term) = self.terms.remove(&key) else { continue };
+            if self.reported_focus.as_ref() == Some(&key) {
+                self.reported_focus = None;
+            }
+            if matches!(term.attach, Attach::Requested | Attach::Ready)
+                && let Some(index) = index_of(&self.workspaces, &key.0)
+                && let Ok(id) = Id::new(&key.1)
+            {
+                effects.push(Effect::Link(index, Command::Detach(id)));
+            }
+        }
+        for key in wanted {
+            let Some(index) = index_of(&self.workspaces, &key.0) else { continue };
+            let Ok(id) = Id::new(&key.1) else { continue };
+            let space = &self.workspaces[index];
+            if !space.live() || space.row("session", &id).is_none() {
+                continue;
+            }
+            let term = self.terms.entry(key).or_default();
+            if term.attach == Attach::None {
+                term.attach = Attach::Requested;
+                effects.push(Effect::Link(index, Command::Attach(id)));
+            }
+        }
+        let focused = match self.focused_resource() {
+            Some(Resource::Session { workspace, session }) => Some((workspace.clone(), session.clone())),
+            _ => None,
+        }
+        .filter(|key| self.terms.get(key).is_some_and(|term| term.attach == Attach::Ready));
+        if focused != self.reported_focus {
+            for (key, now) in [(self.reported_focus.clone(), false), (focused.clone(), true)] {
+                if let Some((workspace, session)) = key
+                    && let Some(index) = index_of(&self.workspaces, &workspace)
+                    && let Ok(id) = Id::new(&session)
+                {
+                    effects.push(Effect::Link(index, Command::Focus { session: id, focused: now }));
+                }
+            }
+            self.reported_focus = focused;
+        }
+        let shown = self.shown_terminals();
+        if std::mem::take(&mut self.fit_pending) {
+            for (resource, _) in &shown {
+                if let Resource::Session { workspace, session } = resource
+                    && let Some(effect) = self.fit(workspace, session)
+                {
+                    effects.push(effect);
+                }
+            }
+        }
+        for (resource, body) in &shown {
+            let Resource::Session { workspace, session } = resource else { continue };
+            let Some(index) = index_of(&self.workspaces, workspace) else { continue };
+            let Ok(id) = Id::new(session) else { continue };
+            let Some(term) = self.terms.get_mut(&(workspace.clone(), session.clone())) else { continue };
+            if term.attach != Attach::Ready {
+                continue;
+            }
+            if let Some((from, limit)) = term.wanted(body.height) {
+                term.fetching = Some(from);
+                effects.push(Effect::Link(index, Command::Scrollback { session: id, from, limit }));
+            }
+        }
+        effects
+    }
+
+    /// What became of a host action.
+    pub fn hosted(&mut self, outcome: super::host::Outcome) {
+        match outcome {
+            super::host::Outcome::Done(text) | super::host::Outcome::Failed(text) => self.notice = Some(text),
+            super::host::Outcome::Dialog { text, reason } => self.overlay = Some(Overlay::Copy { text, reason }),
         }
     }
 }

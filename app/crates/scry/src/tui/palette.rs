@@ -255,11 +255,11 @@ mod tests {
     fn aliases_match_and_unavailable_choices_stay_findable() {
         let mut choices = choices();
         choices[4].aliases = "reveal finder explorer".into();
-        choices[4].disabled = Some("arrives in Phase 03".into());
+        choices[4].disabled = Some("arrives later".into());
         let mut picker = Picker::new("Commands", "All", choices);
         picker.set_query("reveal");
         assert_eq!(picker.labels(), ["Show in file manager"]);
-        assert_eq!(picker.current().unwrap().disabled.as_deref(), Some("arrives in Phase 03"));
+        assert_eq!(picker.current().unwrap().disabled.as_deref(), Some("arrives later"));
         picker.set_query("");
         picker.step(2);
         assert_eq!(picker.current().unwrap().label, "Switch layout");

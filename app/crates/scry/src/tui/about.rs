@@ -123,6 +123,7 @@ mod tests {
             protocol: Version { major: 0, minor: 2 },
             platform: "linux".into(),
             workspace_id: id("w1"),
+            connection_id: id("c1"),
         };
         let mut alpha = Workspace::new("alpha", id("w1"), true);
         alpha.apply(Update::Daemon(info("0.0.1")), now);

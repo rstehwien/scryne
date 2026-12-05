@@ -23,21 +23,27 @@
 //! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers | 02 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus | 02 |
 //! | [`persist`] | Client state in `tui-state.toml` | 02 |
-//! | `terminal`, `host` | Terminal panels from screen rows; the opener and clipboard boundary | 03 |
+//! | [`terminal`], [`attachments`] | Terminal panels from screen rows; a worker's attachments, input and control | 03 |
+//! | [`host`], [`places`] | The opener and clipboard boundary; files and folders, relative paths, profiles | 03 |
 //! | `document`, `render` | Source, Preview and Diff; Markdown, image and diagram jobs | 04 |
 //! | `buffer`, `save` | The shared edit buffer, undo, the light save and its review | 05 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
-//! arrived, then draws, so drawing never waits on a daemon.
+//! arrived, then draws, so drawing never waits on a daemon. After each draw
+//! [`app::App::reconcile`] brings terminal attachments in line with the
+//! views; workers carry terminal I/O, and [`host::Host`] alone touches the
+//! clipboard and the desktop.
 
 pub mod about;
 pub mod actions;
 pub mod app;
+pub mod attachments;
 pub mod attention;
 pub mod commands;
 pub mod config;
 pub mod glyphs;
+pub mod host;
 pub mod layout;
 pub mod link;
 pub mod menus;
@@ -46,8 +52,10 @@ pub mod navigator;
 pub mod palette;
 pub mod panels;
 pub mod persist;
+pub mod places;
 pub mod screen;
 pub mod summary;
+pub mod terminal;
 
 use std::io::stdout;
 use std::path::PathBuf;
@@ -67,6 +75,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use self::app::{App, Effect};
 use self::config::Settings;
 use self::glyphs::GlyphSet;
+use self::host::Host;
 use self::layout::Layouts;
 use self::link::{Command, Dialer};
 use self::model::{Link, Message, Workspace};
@@ -225,7 +234,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     }
     let (commands, updates) = connect(dialers);
     if let Some((width, height)) = options.snapshot {
-        return snapshot(app, updates, &options, width, height).await;
+        return snapshot(app, updates, &commands, &options, width, height).await;
     }
     let paths = Paths { settings: path, state: state_path };
     interactive(app, updates, &commands, &paths).await
@@ -245,6 +254,7 @@ fn settled(app: &App) -> bool {
 async fn snapshot(
     mut app: App,
     mut updates: UnboundedReceiver<Message>,
+    commands: &[UnboundedSender<Command>],
     options: &Options,
     width: u16,
     height: u16,
@@ -267,10 +277,50 @@ async fn snapshot(
     app.now = Instant::now();
     // The first draw lays the navigator out at this width for the keys.
     terminal.draw(|frame| app.render(frame)).map_err(failed)?;
+    let mut effects = app.reconcile();
     for key in &options.keys {
-        if app.key(*key).contains(&Effect::Quit) {
+        let pressed = app.key(*key);
+        if pressed.contains(&Effect::Quit) {
             break;
         }
+        effects.extend(pressed);
+        terminal.draw(|frame| app.render(frame)).map_err(failed)?;
+        effects.extend(app.reconcile());
+    }
+    // Sessions start and screens arrive after the keys: keep attaching as
+    // the event loop does until every one has a screen or failed, then
+    // until output goes quiet.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let waiting = |app: &App| {
+        !app.creating.is_empty()
+            || app.terms.values().any(|term| term.replica.is_none() && term.attach == terminal::Attach::Requested)
+    };
+    let mut asked = false;
+    loop {
+        for effect in std::mem::take(&mut effects) {
+            match effect {
+                Effect::Link(index, command) => {
+                    asked = true;
+                    if let Some(sender) = commands.get(index) {
+                        let _ = sender.send(command);
+                    }
+                }
+                // A snapshot never touches the clipboard or the desktop.
+                Effect::Host(action) => eprintln!("scry: a snapshot does not {}", host::describe(&action)),
+                _ => {}
+            }
+        }
+        if !asked {
+            break;
+        }
+        let quiet = if waiting(&app) { deadline } else { tokio::time::Instant::now() + Duration::from_millis(300) };
+        match tokio::time::timeout_at(quiet.min(deadline), updates.recv()).await {
+            Ok(Some(message)) => app.apply(message),
+            _ => break,
+        }
+        app.now = Instant::now();
+        terminal.draw(|frame| app.render(frame)).map_err(failed)?;
+        effects = app.reconcile();
     }
     terminal.draw(|frame| app.render(frame)).map_err(failed)?;
     for line in app::text(terminal.backend().buffer()) {
@@ -312,9 +362,24 @@ async fn interactive(
 }
 
 /// Carries out effects; true when the TUI should quit.
-fn perform(app: &mut App, effects: Vec<Effect>, commands: &[UnboundedSender<Command>], paths: &Paths) -> bool {
+fn perform(
+    app: &mut App,
+    effects: Vec<Effect>,
+    commands: &[UnboundedSender<Command>],
+    paths: &Paths,
+    host: &mut Host,
+) -> bool {
     for effect in effects {
         match effect {
+            Effect::Link(index, command) => {
+                if let Some(sender) = commands.get(index) {
+                    let _ = sender.send(command);
+                }
+            }
+            Effect::Host(action) => {
+                let outcome = host.perform(&action, &mut stdout());
+                app.hosted(outcome);
+            }
             Effect::Quit => {
                 save_state(app, paths);
                 return true;
@@ -357,11 +422,27 @@ async fn event_loop(
     // Every wake redraws: an input event, a batch of updates, the clock that
     // counts down a retry, or the Ctrl+K hints coming due.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut host = Host::default();
+    let mut mouse = true;
     loop {
         app.now = Instant::now();
         let started = Instant::now();
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         app.stats.rendered(started.elapsed());
+        let effects = app.reconcile();
+        if perform(&mut app, effects, commands, paths, &mut host) {
+            return Ok(());
+        }
+        // The copy dialog's text is selected with the terminal's own mouse.
+        let wanted = !matches!(app.overlay, Some(app::Overlay::Copy { .. }));
+        if wanted != mouse {
+            let _ = if wanted {
+                crossterm::execute!(stdout(), EnableMouseCapture)
+            } else {
+                crossterm::execute!(stdout(), DisableMouseCapture)
+            };
+            mouse = wanted;
+        }
         let hints = app.wake_at().map(tokio::time::Instant::from_std);
         tokio::select! {
             event = input.recv() => {
@@ -370,9 +451,14 @@ async fn event_loop(
                 let effects = match event {
                     Event::Key(key) => app.key(key),
                     Event::Mouse(mouse) => app.mouse(mouse),
+                    Event::Paste(text) => app.paste(&text),
+                    Event::Resize(..) => {
+                        app.resized();
+                        Vec::new()
+                    }
                     _ => Vec::new(),
                 };
-                if perform(&mut app, effects, commands, paths) {
+                if perform(&mut app, effects, commands, paths, &mut host) {
                     return Ok(());
                 }
             }

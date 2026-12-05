@@ -24,17 +24,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 
+pub use super::attachments::{Command, Create};
+use super::attachments::{Ended, Reporter, Terminals};
 use super::model::{ChangedFile, Changes, DaemonInfo, Link, Message, Update, display};
 use crate::native::{Endpoint, OpenError, Session, Woke, describe};
 use crate::profiles::{Profile, Route};
 use crate::{route, run};
-
-/// What the TUI asks of a worker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    /// Try now, instead of waiting out the backoff or a refusal.
-    Reconnect,
-}
 
 /// Everything a worker needs to reach one workspace.
 pub struct Dialer {
@@ -64,14 +59,6 @@ struct Worker {
     dialer: Dialer,
     updates: UnboundedSender<Message>,
     commands: UnboundedReceiver<Command>,
-}
-
-/// How one attempt ended.
-enum Ended {
-    /// The TUI went away.
-    Quit,
-    Refused(String),
-    Lost(String),
 }
 
 impl Worker {
@@ -169,6 +156,7 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         protocol: initialized.version,
         platform: platform.unwrap_or_default(),
         workspace_id: initialized.workspace_id.clone(),
+        connection_id: initialized.connection_id.clone(),
     };
     if !worker.send(Update::Daemon(info)) {
         return Ended::Quit;
@@ -299,58 +287,70 @@ async fn follow(
     backoff: &mut Backoff,
     elapsed: &impl Fn() -> u64,
 ) -> Ended {
+    match follow_terminals(worker, session, view, backoff, elapsed).await {
+        Ok(never) => match never {},
+        Err(ended) => ended,
+    }
+}
+
+/// Follows the journal and carries the terminals' frames, events and
+/// commands; returns only how the attempt ended.
+async fn follow_terminals(
+    worker: &mut Worker,
+    session: &mut Session,
+    view: &mut View,
+    backoff: &mut Backoff,
+    elapsed: &impl Fn() -> u64,
+) -> Result<std::convert::Infallible, Ended> {
     let mut read: BTreeMap<Id, Value> = BTreeMap::new();
+    let mut terminals = Terminals::default();
     'subscription: loop {
-        if let Err(ended) = sync(session, view).await {
-            return ended;
-        }
+        sync(session, view).await?;
         backoff.ready(elapsed());
         if !worker.send(Update::Snapshot(view.rows().cloned().collect())) || !worker.send(Update::Link(Link::Connected))
         {
-            return Ended::Quit;
+            return Err(Ended::Quit);
         }
         read.clear();
-        if let Err(ended) = refresh(worker, session, view, &mut read).await {
-            return ended;
-        }
+        refresh(worker, session, view, &mut read).await?;
         loop {
-            match session.wait(&mut worker.commands, IDLE).await {
-                Err(lost) => return Ended::Lost(describe(&lost)),
-                Ok(Woke::Other(None)) => return Ended::Quit,
-                Ok(Woke::Other(Some(Command::Reconnect)) | Woke::Daemon) => {}
+            let woke = session.wait(&mut worker.commands, IDLE).await.map_err(|lost| Ended::Lost(describe(&lost)))?;
+            let out = Reporter { index: worker.index, updates: &worker.updates };
+            match woke {
+                Woke::Other(None) => return Err(Ended::Quit),
+                Woke::Other(Some(command)) => terminals.command(&out, session, view, command).await?,
+                Woke::Daemon => {}
             }
-            // No terminal is attached; frames are for later phases.
-            session.frames.clear();
             let mut repositories = false;
-            while let Some(event) = session.events.pop_front() {
-                match event {
-                    DaemonEvent::State(state) => match view.event(&state) {
-                        Applied::Applied => {
-                            repositories |= state.changes.iter().any(|change| change.kind == "repository");
-                            if !worker.send(Update::Changes(state.changes)) {
-                                return Ended::Quit;
+            // Calls made here can keep more frames and events; take them all
+            // before waiting again.
+            while !session.frames.is_empty() || !session.events.is_empty() {
+                terminals.frames(&out, session).await?;
+                while let Some(event) = session.events.pop_front() {
+                    match event {
+                        DaemonEvent::State(state) => match view.event(&state) {
+                            Applied::Applied => {
+                                repositories |= state.changes.iter().any(|change| change.kind == "repository");
+                                out.send(Update::Changes(state.changes))?;
                             }
-                        }
-                        Applied::Ignored => {}
-                        Applied::Gap => {
-                            if !worker.send(Update::Stale) {
-                                return Ended::Quit;
+                            Applied::Ignored => {}
+                            Applied::Gap => {
+                                out.send(Update::Stale)?;
+                                continue 'subscription;
                             }
+                        },
+                        DaemonEvent::ResyncRequired(_) => {
+                            view.resync();
+                            out.send(Update::Stale)?;
                             continue 'subscription;
                         }
-                    },
-                    DaemonEvent::ResyncRequired(_) => {
-                        view.resync();
-                        if !worker.send(Update::Stale) {
-                            return Ended::Quit;
-                        }
-                        continue 'subscription;
+                        other => terminals.event(&out, session, other).await?,
                     }
-                    _ => {}
                 }
             }
-            if repositories && let Err(ended) = refresh(worker, session, view, &mut read).await {
-                return ended;
+            terminals.flush(&out, session, view).await?;
+            if repositories {
+                refresh(worker, session, view, &mut read).await?;
             }
         }
     }

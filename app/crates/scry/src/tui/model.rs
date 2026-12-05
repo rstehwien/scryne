@@ -7,8 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+use scryne_client::terminal::Replica;
 use scryne_protocol::events::{Action, RowChange};
-use scryne_protocol::types::{Id, Location, Row, Version};
+use scryne_protocol::screen::{RowData, Update as ScreenUpdate};
+use scryne_protocol::types::{Id, Location, Row, Size, Version};
 use serde_json::Value;
 
 /// A workspace connection's state.
@@ -33,6 +35,8 @@ pub struct DaemonInfo {
     pub protocol: Version,
     pub platform: String,
     pub workspace_id: Id,
+    /// This client's connection, which a session's control names.
+    pub connection_id: Id,
 }
 
 /// One changed file of a repository, as `git.status` lists it.
@@ -51,6 +55,32 @@ pub struct Changes {
     pub truncated: bool,
 }
 
+/// What became of a terminal attachment, as a worker reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Term {
+    /// Attached; the checkpoint is on its way.
+    Attached { limitations: Vec<String>, history_gap: bool },
+    /// The checkpoint, verified; output follows from its sequence.
+    Checkpoint(Box<Replica>),
+    /// Output updates, in sequence.
+    Output(Vec<ScreenUpdate>),
+    /// The daemon replaced the attachment (a resize, a gap); the worker
+    /// attaches again and the old screen stays, stale, until then.
+    Reset(String),
+    /// The output ended: the session exited.
+    Ended,
+    /// The daemon would not attach.
+    Failed(String),
+    /// Input, control or resize news for the user.
+    Notice(String),
+    /// History rows from `from`; rows before `base` are gone.
+    History { from: u64, rows: Vec<RowData>, base: u64 },
+    /// A deliberate resize met another client's control and was not made.
+    Occupied(Size),
+    /// A resize failed for another reason.
+    ResizeFailed(String),
+}
+
 /// What a connection worker reports.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
@@ -67,6 +97,18 @@ pub enum Update {
         id: Id,
         changes: Option<Changes>,
     },
+    /// A session's terminal.
+    Terminal {
+        session: Id,
+        event: Term,
+    },
+    /// The outcome of a `terminal.create` the TUI asked for by number.
+    Created {
+        request: u64,
+        outcome: Result<Id, String>,
+    },
+    /// Something the user should read, such as a failed mutation.
+    Notice(String),
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -159,6 +201,8 @@ impl Workspace {
             Update::Repository { id, changes } => {
                 self.changes.insert(id, changes);
             }
+            // The app keeps terminals, creations and notices.
+            Update::Terminal { .. } | Update::Created { .. } | Update::Notice(_) => {}
         }
     }
 

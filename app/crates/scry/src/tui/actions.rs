@@ -3,18 +3,25 @@
 //! each command's handler and pickers. A target that changed or vanished is
 //! explained and never replaced by another.
 
-use scryne_protocol::types::Id;
+use std::path::PathBuf;
 
-use super::app::{App, Effect, Overlay, Pick, Point, nav_item};
+use scryne_protocol::types::{Id, Size};
+use serde_json::json;
+
+use super::app::{App, Creation, Effect, Overlay, Pick, Point, nav_item};
 use super::attention;
 use super::commands::{Category, Cmd, Item, Needs, Target, context};
 use super::glyphs::GlyphSet;
-use super::layout::Role;
+use super::host::{self, Action};
+use super::layout::{Request, Role};
+use super::link::{Command, Create};
 use super::menus::ContextMenu;
 use super::model::field;
 use super::navigator::{Key, Section};
 use super::palette::{Choice, Picker};
-use super::panels::Resource;
+use super::panels::{ProjectRef, Resource};
+use super::places::Place;
+use super::terminal::Attach;
 
 /// Roles a user can route or treat a tab as.
 const ROLES: [Role; 4] = [Role::Agent, Role::Document, Role::Terminal, Role::Scratch];
@@ -163,6 +170,51 @@ impl App {
                 if !matches!(target.item, Item::Change { .. } | Item::Root { .. } | Item::File { .. }) {
                     return Err("select a file or folder first".into());
                 }
+                let place = self.place(&target.item).ok_or_else(|| {
+                    format!(
+                        "where {} is on its host is not known yet; wait for it to synchronize",
+                        self.breadcrumb(target)
+                    )
+                })?;
+                let local = self.workspace(&place.workspace).is_some_and(|space| space.local);
+                if matches!(cmd, Cmd::OpenDefaultApp | Cmd::ShowInFileManager) && !local {
+                    return Err(format!(
+                        "{} is not on this machine; opening on its host needs the daemon's host open request, which the next protocol adds",
+                        place.workspace
+                    ));
+                }
+                if cmd == Cmd::CopyRelativePath && self.relative_paths(&place).is_empty() {
+                    return Err("a project root has no path relative to itself".into());
+                }
+            }
+            Needs::Place => {
+                let place = self.place_of(target).ok_or("select a file, folder or project first")?;
+                if !self.workspace(&place.workspace).is_some_and(super::model::Workspace::live) {
+                    return Err(format!("{} is not connected", place.workspace));
+                }
+                let agent = cmd == Cmd::NewAgentHere;
+                if self.profiles(&place.workspace, agent).is_empty() {
+                    let kind = if agent { "agent" } else { "shell" };
+                    return Err(format!("{} has no {kind} profiles in its daemon settings", place.workspace));
+                }
+            }
+            Needs::Terminal => {
+                let Item::Session { workspace, session, .. } = &target.item else {
+                    return Err("select a terminal first".into());
+                };
+                if !self.session_exists(workspace, session) {
+                    return Err(gone());
+                }
+                let key = (workspace.clone(), session.as_str().to_string());
+                let attached = self.terms.get(&key).is_some_and(|term| term.attach == Attach::Ready);
+                if !attached || !self.workspace(workspace).is_some_and(super::model::Workspace::live) {
+                    return Err("its terminal is not open and attached in this client".into());
+                }
+                let resource =
+                    Resource::Session { workspace: workspace.clone(), session: session.as_str().to_string() };
+                if cmd == Cmd::FitTerminal && self.pane_size(&resource).is_none() {
+                    return Err("its view is not on screen, so there is nothing to fit it to".into());
+                }
             }
             needs @ (Needs::Tab | Needs::Composite) => {
                 let id = target.tab.ok_or("select a panel first")?;
@@ -177,6 +229,9 @@ impl App {
             }
         }
         match cmd {
+            Cmd::DismissAttention if self.dismissal(&target.item).is_none() => {
+                Err("nothing to dismiss: it needs no attention".into())
+            }
             Cmd::ShowAreas if self.live.hidden.is_empty() => Err("no area is hidden".into()),
             Cmd::PreviousView if self.previous.is_none() => Err("no view was focused before".into()),
             Cmd::NextInput if self.next_input().is_none() => Err("nothing needs input".into()),
@@ -372,20 +427,164 @@ impl App {
                 let choice = GlyphSet::ALL.iter().position(|set| *set == self.glyphs.set()).unwrap_or(0);
                 self.overlay = Some(Overlay::GlyphCheck { choice, first: false });
             }
-            Cmd::Save
-            | Cmd::NewScratch
-            | Cmd::CopyPath
-            | Cmd::CopyRelativePath
-            | Cmd::OpenDefaultApp
-            | Cmd::ShowInFileManager
-            | Cmd::Undo
-            | Cmd::Redo
-            | Cmd::FindInDocument
-            | Cmd::NewAgentHere
-            | Cmd::NewShellHere
-            | Cmd::EndSession => {}
+            Cmd::CopyPath => {
+                if let Some(place) = self.place(&target.item) {
+                    let local = self.workspace(&place.workspace).is_some_and(|space| space.local);
+                    return vec![Effect::Host(Action::Copy { text: place.path, local, what: "the path".into() })];
+                }
+            }
+            Cmd::CopyRelativePath => {
+                if let Some(place) = self.place(&target.item) {
+                    let local = self.workspace(&place.workspace).is_some_and(|space| space.local);
+                    let mut paths = self.relative_paths(&place);
+                    if paths.len() == 1 {
+                        let (_, text) = paths.remove(0);
+                        return vec![Effect::Host(Action::Copy { text, local, what: "the relative path".into() })];
+                    }
+                    let choices = paths
+                        .into_iter()
+                        .map(|(root, text)| {
+                            let mut choice =
+                                Choice::new(text.clone(), Pick::Copy { text, local, what: "the relative path".into() });
+                            choice.detail = format!("relative to {root}");
+                            choice
+                        })
+                        .collect();
+                    self.picker("Copy relative path", "Roots holding it", choices, target);
+                }
+            }
+            Cmd::OpenDefaultApp => {
+                if let Some(place) = self.place(&target.item) {
+                    let action = Action::Open(PathBuf::from(&place.path));
+                    if let Some(reason) = host::runs_program(&place.path) {
+                        self.overlay = Some(Overlay::Confirm {
+                            message: format!(
+                                "{}: {reason}, so opening it may run it. Enter opens it · Esc cancels",
+                                place.path
+                            ),
+                            action,
+                        });
+                    } else {
+                        return vec![Effect::Host(action)];
+                    }
+                }
+            }
+            Cmd::ShowInFileManager => {
+                if let Some(place) = self.place(&target.item) {
+                    return vec![Effect::Host(Action::Reveal(PathBuf::from(&place.path)))];
+                }
+            }
+            Cmd::NewAgentHere | Cmd::NewShellHere => self.profile_picker(cmd == Cmd::NewAgentHere, target),
+            Cmd::TakeControl => {
+                if let Item::Session { workspace, session, .. } = &target.item
+                    && let Some(index) = self.workspaces.iter().position(|space| space.name == *workspace)
+                {
+                    return vec![Effect::Link(index, Command::TakeControl(session.clone()))];
+                }
+            }
+            Cmd::FitTerminal => {
+                if let Item::Session { workspace, session, .. } = &target.item {
+                    match self.fit(workspace, session.as_str()) {
+                        Some(effect) => return vec![effect],
+                        None => self.notice = Some("It already fits its view, or a resize is under way".into()),
+                    }
+                }
+            }
+            Cmd::DismissAttention => {
+                if let Some((index, method, params)) = self.dismissal(&target.item) {
+                    return vec![Effect::Link(index, Command::Mutate { method: method.into(), params })];
+                }
+            }
+            Cmd::Save | Cmd::NewScratch | Cmd::Undo | Cmd::Redo | Cmd::FindInDocument | Cmd::EndSession => {}
         }
         Vec::new()
+    }
+
+    /// The attention action for a session: dismissing a completion, or
+    /// clearing a request or an error by hand.
+    fn dismissal(&self, item: &Item) -> Option<(usize, &'static str, serde_json::Value)> {
+        let Item::Session { workspace, session, .. } = item else { return None };
+        let index = self.workspaces.iter().position(|space| space.name == *workspace)?;
+        let row = self.workspaces[index].attention(session)?;
+        let method = match field(row, "status")? {
+            "done" | "exited" => "attention.dismiss",
+            "needsPermission" | "needsInput" | "needsAuth" | "error" => "attention.clear",
+            _ => return None,
+        };
+        Some((index, method, json!({"sessionId": session, "expectedRevision": row.revision})))
+    }
+
+    /// Where a new session would start for a target: its file or folder,
+    /// or with nothing selected the active project.
+    pub fn place_of(&self, target: &Target) -> Option<Place> {
+        match &target.item {
+            Item::None => {
+                let (workspace, project) = self.resolve_project(target)?;
+                self.place(&Item::Project(workspace, project))
+            }
+            item => self.place(item),
+        }
+    }
+
+    /// The workspace's profiles of a kind, to start one in the target's folder.
+    fn profile_picker(&mut self, agent: bool, target: Target) {
+        let Some(place) = self.place_of(&target) else { return };
+        let Some(space) = self.workspace(&place.workspace) else { return };
+        let cwd = place.cwd(&space.workspace_id);
+        let folder = place.folder_path();
+        let role = if agent { Role::Agent } else { Role::Terminal };
+        let choices = self
+            .profiles(&place.workspace, agent)
+            .into_iter()
+            .map(|(profile, name, detail)| {
+                let creation = Creation {
+                    workspace: place.workspace.clone(),
+                    profile,
+                    label: name.clone(),
+                    project: place.project.clone(),
+                    cwd: cwd.clone(),
+                    folder: folder.clone(),
+                    role,
+                };
+                let mut choice = Choice::new(name, Pick::Create(Box::new(creation)));
+                choice.detail = detail;
+                choice
+            })
+            .collect();
+        let project =
+            place.project.as_ref().map_or_else(|| "no project".into(), |id| self.project_label(&place.workspace, id));
+        let title = if agent { "New agent here" } else { "New shell here" };
+        self.picker(title, &format!("{} › {project} › {folder}", place.workspace), choices, target);
+    }
+
+    /// The size a new session's view would have where its role routes.
+    fn size_for(&mut self, role: Role, workspace: &str) -> Size {
+        let request = Request { role, workspace: Some(workspace), project: None, profile: None };
+        let (group, _) = self.live.route(&request, None, None);
+        self.arranged
+            .rect(&group)
+            .and_then(|rect| {
+                Size::new(u32::from(rect.width.saturating_sub(2)), u32::from(rect.height.saturating_sub(2)))
+            })
+            .unwrap_or(Size { cols: 80, rows: 24 })
+    }
+
+    /// Asks the workspace to start a session; it opens once started.
+    fn create(&mut self, creation: Creation) -> Vec<Effect> {
+        let Some(index) = self.workspaces.iter().position(|space| space.name == creation.workspace) else {
+            return Vec::new();
+        };
+        self.next_request += 1;
+        let request = self.next_request;
+        let size = self.size_for(creation.role, &creation.workspace);
+        let home = creation
+            .project
+            .as_ref()
+            .map(|project| ProjectRef { workspace: creation.workspace.clone(), project: project.as_str().to_string() });
+        self.creating.insert(request, (creation.workspace.clone(), creation.role, home));
+        self.notice = Some(format!("Starting {} in {}…", creation.label, creation.folder));
+        let create = Create { request, profile: creation.profile, project: creation.project, cwd: creation.cwd, size };
+        vec![Effect::Link(index, Command::Create(create))]
     }
 
     /// Carries out a picker's choice.
@@ -448,6 +647,15 @@ impl App {
             }
             Pick::Open(item) => {
                 self.open_item(&item);
+            }
+            Pick::Context(item) => {
+                let target = Target { item, tab: None, group: target.group };
+                self.open_context(target, None);
+            }
+            Pick::Copy { text, local, what } => return vec![Effect::Host(Action::Copy { text, local, what })],
+            Pick::Create(creation) => {
+                self.dirty = true;
+                return self.create(*creation);
             }
             Pick::Project(workspace, project) => self.activate(&workspace, &project),
             Pick::Workspace(workspace) => {
@@ -693,12 +901,9 @@ impl App {
             .files_of_active()
             .into_iter()
             .map(|(label, detail, item)| {
-                let folder = matches!(item, Item::Root { .. });
-                let mut choice = Choice::new(label, Pick::Open(item));
+                let pick = if matches!(item, Item::Root { .. }) { Pick::Context(item) } else { Pick::Open(item) };
+                let mut choice = Choice::new(label, pick);
                 choice.detail = detail;
-                if folder {
-                    choice.disabled = Some("folders open with file actions in Phase 03".into());
-                }
                 choice
             })
             .collect();

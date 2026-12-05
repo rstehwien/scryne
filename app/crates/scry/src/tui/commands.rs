@@ -10,6 +10,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use scryne_protocol::types::Id;
 
+use super::host::Platform;
+
 /// The progressive menu's categories, in their stable order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
@@ -92,6 +94,8 @@ pub enum Cmd {
     ReconnectAll,
     NewAgentHere,
     NewShellHere,
+    TakeControl,
+    FitTerminal,
     EndSession,
     ShowChanges,
     SwitchLayout,
@@ -117,6 +121,7 @@ pub enum Cmd {
     ResetPlacement,
     NextInput,
     GoToAttention,
+    DismissAttention,
     Palette,
     ContextActions,
     ShortcutHelp,
@@ -136,6 +141,10 @@ pub enum Needs {
     Openable,
     /// A file or folder: a changed file, a project root or an open file.
     Path,
+    /// Where a new session starts: a file or folder, or a project.
+    Place,
+    /// A session whose terminal this client shows.
+    Terminal,
     /// A tab.
     Tab,
     /// A tab of views, not the Projects or Attention panel.
@@ -188,12 +197,10 @@ pub struct Meta {
     pub about: &'static str,
 }
 
-const PHASE_03_FILES: &str = "file actions arrive in Phase 03";
-const PHASE_03_SESSIONS: &str = "starting sessions arrives in Phase 03";
 const PHASE_05: &str = "editing arrives in Phase 05";
 
 impl Cmd {
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 52] = [
         Self::FindFile,
         Self::Open,
         Self::Save,
@@ -213,6 +220,8 @@ impl Cmd {
         Self::ReconnectAll,
         Self::NewAgentHere,
         Self::NewShellHere,
+        Self::TakeControl,
+        Self::FitTerminal,
         Self::EndSession,
         Self::ShowChanges,
         Self::SwitchLayout,
@@ -238,6 +247,7 @@ impl Cmd {
         Self::ResetPlacement,
         Self::NextInput,
         Self::GoToAttention,
+        Self::DismissAttention,
         Self::Palette,
         Self::ContextActions,
         Self::ShortcutHelp,
@@ -286,34 +296,41 @@ impl Cmd {
                     "A document with no path yet",
                 )
             },
-            Self::CopyPath => {
-                m("file.copy-path", "Copy path", Files, 'c', Needs::Later(PHASE_03_FILES), "The host's absolute path")
-            }
-            Self::CopyRelativePath => m(
-                "file.copy-relative-path",
-                "Copy relative path",
-                Files,
-                'l',
-                Needs::Later(PHASE_03_FILES),
-                "Relative to the project root",
-            ),
-            Self::OpenDefaultApp => m(
-                "file.open-default-app",
-                "Open in default app",
-                Files,
-                'a',
-                Needs::Later(PHASE_03_FILES),
-                "The host's default application",
-            ),
+            Self::CopyPath => Meta {
+                aliases: "clipboard",
+                ..m("file.copy-path", "Copy path", Files, 'c', Needs::Path, "The host's absolute path")
+            },
+            Self::CopyRelativePath => Meta {
+                aliases: "clipboard",
+                ..m(
+                    "file.copy-relative-path",
+                    "Copy relative path",
+                    Files,
+                    'l',
+                    Needs::Path,
+                    "Relative to the project root",
+                )
+            },
+            Self::OpenDefaultApp => Meta {
+                aliases: "launch external",
+                ..m(
+                    "file.open-default-app",
+                    "Open in default app",
+                    Files,
+                    'a',
+                    Needs::Path,
+                    "This machine's default application",
+                )
+            },
             Self::ShowInFileManager => Meta {
-                aliases: "reveal show in finder show in explorer folder",
+                aliases: "reveal show in finder show in explorer show in file manager folder",
                 ..m(
                     "file.show-in-file-manager",
-                    "Show in file manager",
+                    Platform::THIS.reveal_label(),
                     Files,
                     'm',
-                    Needs::Later(PHASE_03_FILES),
-                    "The host's file manager, with the item selected",
+                    Needs::Path,
+                    "This machine's file manager, with the item selected",
                 )
             },
             Self::Quit => Meta {
@@ -384,22 +401,50 @@ impl Cmd {
                 Needs::Nothing,
                 "Retry every connection now",
             ),
-            Self::NewAgentHere => m(
-                "session.new-agent",
-                "New agent here",
-                Agents,
-                'n',
-                Needs::Later(PHASE_03_SESSIONS),
-                "Start an agent profile here",
-            ),
-            Self::NewShellHere => m(
-                "session.new-shell",
-                "New shell here",
-                Agents,
-                't',
-                Needs::Later(PHASE_03_SESSIONS),
-                "Start a shell profile here",
-            ),
+            Self::NewAgentHere => Meta {
+                aliases: "launch start session",
+                ..m(
+                    "session.new-agent",
+                    "New agent here",
+                    Agents,
+                    'n',
+                    Needs::Place,
+                    "Start an agent profile in the item's folder and project",
+                )
+            },
+            Self::NewShellHere => Meta {
+                aliases: "launch start terminal session",
+                ..m(
+                    "session.new-shell",
+                    "New shell here",
+                    Agents,
+                    't',
+                    Needs::Place,
+                    "Start a shell profile in the item's folder and project",
+                )
+            },
+            Self::TakeControl => Meta {
+                aliases: "control lease input",
+                ..m(
+                    "session.take-control",
+                    "Take control",
+                    Agents,
+                    'c',
+                    Needs::Terminal,
+                    "Type and resize here; another client becomes view only",
+                )
+            },
+            Self::FitTerminal => Meta {
+                aliases: "resize terminal size",
+                ..m(
+                    "session.fit",
+                    "Fit terminal to panel",
+                    Agents,
+                    'f',
+                    Needs::Terminal,
+                    "Resize the session to this view; never takes another client's control",
+                )
+            },
             Self::EndSession => m(
                 "session.end",
                 "End session",
@@ -517,6 +562,17 @@ impl Cmd {
             Self::GoToAttention => {
                 m("attention.go-to", "Go to attention", Attention, 'a', Needs::Nothing, "Focus the attention panel")
             }
+            Self::DismissAttention => Meta {
+                aliases: "clear resolve mark done",
+                ..m(
+                    "attention.dismiss",
+                    "Dismiss attention",
+                    Attention,
+                    'd',
+                    Needs::Session,
+                    "Back to idle: a completion, an error or a request you handled",
+                )
+            },
             Self::Palette => Meta {
                 aliases: "commands search",
                 bindings: const {
@@ -628,14 +684,14 @@ impl Target {
 /// The commands a context menu offers for a target, in the design's order.
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
-        ActivateProject, CopyPath, CopyRelativePath, EndSession, NewAgentHere, NewShellHere, Open, OpenDefaultApp,
-        Reconnect, ReconnectAll, ShowChanges, ShowInFileManager,
+        ActivateProject, CopyPath, CopyRelativePath, DismissAttention, EndSession, FitTerminal, NewAgentHere,
+        NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, ShowChanges, ShowInFileManager, TakeControl,
     };
     let mut commands = match &target.item {
         Item::None => Vec::new(),
         Item::Workspace(_) => vec![Reconnect, ReconnectAll],
         Item::Project(..) => vec![ActivateProject, ShowChanges, NewAgentHere, NewShellHere],
-        Item::Session { .. } => vec![Open, EndSession],
+        Item::Session { .. } => vec![Open, TakeControl, FitTerminal, DismissAttention, EndSession],
         Item::Change { .. } | Item::File { .. } => {
             vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
         }
@@ -703,6 +759,7 @@ mod tests {
         };
         let commands = context(&session);
         assert!(commands.contains(&Cmd::CloseView) && commands.contains(&Cmd::EndSession));
+        assert!(commands.contains(&Cmd::TakeControl) && commands.contains(&Cmd::FitTerminal));
         assert!(commands.iter().all(|cmd| !cmd.meta().label.eq_ignore_ascii_case("delete")));
     }
 }

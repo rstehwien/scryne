@@ -8,13 +8,18 @@ publish = false
 description = "The scryned command-line client"
 
 [dependencies]
+# `scry tui`'s local clipboard for Copy path, text only.
+arboard = { version = "3.7", default-features = false }
 clap.workspace = true
-# `scry tui`'s terminal input: keys, mouse, resize and bracketed paste.
-crossterm = "0.29"
+# `scry tui`'s terminal input: keys, mouse, resize and bracketed paste; OSC
+# 52 copies when the clipboard is not this machine's.
+crossterm = { version = "0.29", features = ["osc52"] }
 # `scry tui`'s palette and pickers: fuzzy matching of commands, files and
 # panels.
 frizbee = "0.13"
 futures-util.workspace = true
+# `scry tui`'s Open in default app and Show in file manager, on this machine.
+opener = { version = "0.9", features = ["reveal"] }
 # `scry tui`'s rendering, on the crossterm 0.29 backend. No calendar widget
 # or macros.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }

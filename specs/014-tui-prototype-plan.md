@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–02 complete; Phase 03 next.
+Status: Phases 01–03 complete; Phase 04 next.
 
 ## Run rules
 
@@ -76,7 +76,7 @@ Goal: `scry tui` connects to two sandbox workspaces and shows them in the Projec
   | `navigator`, `attention`, `about` | Projects navigator, attention panel, About | 01 |
   | `app` | Model, keys, screen: panels, status line, overlays | 01 |
   | `layout`, `commands`, `palette`, `menus`, `persist` | Layouts, routing, command registry, client state | 02 |
-  | `terminal`, `host` | Terminal panels; opener and clipboard boundary | 03 |
+  | `terminal`, `attachments`, `host`, `places` | Terminal panels, worker attachments; opener and clipboard boundary; paths and profiles | 03 |
   | `document`, `render` | Source, Preview, Diff; render jobs | 04 |
   | `buffer`, `save` | Shared buffer, undo, light save and review | 05 |
 
@@ -219,14 +219,14 @@ Goal: layouts, routing, focus and the command system work over live resources.
 Goal: agent and shell sessions run in TUI panels, and file actions work.
 
 ### Tasks
-- [ ] Terminal panel from screen rows: attach, input, take control, scrollback.
-- [ ] Ctrl+K Ctrl+K pass-through; Ctrl+] forwarded; bracketed paste.
-- [ ] Resize only on deliberate resize or fit; passive padding and scrolling.
-- [ ] One view per session per instance; a second instance observes.
-- [ ] Opener and clipboard boundary; Copy path and Copy relative path with the
+- [x] Terminal panel from screen rows: attach, input, take control, scrollback.
+- [x] Ctrl+K Ctrl+K pass-through; Ctrl+] forwarded; bracketed paste.
+- [x] Resize only on deliberate resize or fit; passive padding and scrolling.
+- [x] One view per session per instance; a second instance observes.
+- [x] Opener and clipboard boundary; Copy path and Copy relative path with the
       copy-dialog fallback; Open and Show for local routes, disabled with the
       reason for remote ones.
-- [ ] New shell here and New agent here through `terminal.create` by profile.
+- [x] New shell here and New agent here through `terminal.create` by profile.
 
 ### Acceptance criteria
 - The fixture agent's input request and completion appear as attention and clear.
@@ -237,6 +237,16 @@ Goal: agent and shell sessions run in TUI panels, and file actions work.
 - Show in file manager selects the item, and Open uses the default app, per platform.
 - Copy reaches the system clipboard locally and over SSH.
 - A real agent CLI works in a panel, including the prefix pass-through.
+- Ctrl+Q, Ctrl+C and F1 reach the program in a focused terminal; quitting is
+  Ctrl+K f q there. Is that discoverable enough?
+- The copy dialog's text can be selected with the terminal's own mouse (Scry
+  releases mouse capture while it is open), inside tmux without
+  `set-clipboard on`, in GNU screen and on the Linux console.
+- A terminal opened in a small view stays its size, padded or clipped, until a
+  window resize, a border drag, Resize split or Ctrl+K a f; with another
+  client in control, the size applies on the next keys typed here.
+- Shift+PageUp/PageDown and the wheel scroll history, and older rows load from
+  the daemon as you scroll; typing returns to the live screen.
 
 ### Out of scope
 - Host open for remote workspaces; detected profiles.
@@ -246,6 +256,86 @@ Goal: agent and shell sessions run in TUI panels, and file actions work.
 
 ### Notes
 - `app/crates/scry/src/terminal.rs:1` is standalone attach; reuse its input encoding, not its screen loop.
+
+### Evidence
+- Modules added under `app/crates/scry/src/tui/`: `terminal` (a terminal
+  view from screen rows: padding and clipping at the upper left, history by
+  absolute row with older rows fetched in pages, status, key and paste
+  encoding by the screen's modes), `attachments` (a connection worker's
+  attachments: attach and checkpoint verification, output credit, input
+  stream, reattach on reset, take control, resize, scrollback, focus,
+  `terminal.create` by profile, attention mutations), `host` (the one boundary
+  for the clipboard and the desktop: arboard locally, OSC 52 otherwise, a copy
+  dialog when the terminal drops OSC 52; `opener` open and reveal; per-platform
+  command descriptions; programs asked about first), `places` (an item's host
+  path, root and components, project, relative paths, launch profiles).
+  `link` now runs its terminals through `attachments`; `app::reconcile`, run
+  after each draw, attaches open session views, detaches closed ones, reports
+  focus, fits after a deliberate resize and fetches history.
+- Commands: Copy path, Copy relative path, Open in default app and Show in
+  Finder / Explorer / file manager are live; New agent here and New shell here
+  pick a profile and open the started session where its role routes; added
+  Take control (Ctrl+K a c), Fit terminal to panel (Ctrl+K a f) and Dismiss
+  attention (Ctrl+K i d). Folders in Projects and the file finder open their
+  context actions. 52 commands.
+- Run: `scripts/tui-sandbox.sh`, select atlas, Ctrl+K a n, Enter starts the
+  fixture agent; answer `y` in its panel. Snapshots drive attaching too:
+  `scry tui --snapshot 150x34 --keys down,ctrl+k,a,n,enter`; host actions are
+  printed to stderr, never performed.
+- Tests added (25): terminal 5 (key encoding by mode, Ctrl+C, Alt, SS3 in
+  application cursor mode; bracketed paste that cannot end early; pad, clip,
+  scroll and pan; history from the replica then fetched pages; wide cells and
+  attributes); host 5 (open and reveal command per platform, OSC 52 bytes,
+  copy routes for local, remote, tmux, screen and the Linux console, program
+  extensions, snapshot descriptions); places 2; app 12 (`TestBackend`: screen,
+  status and cursor; attach, focus and automatic collapse send no resize while
+  a window resize fits once; Fit, a refused size kept until typing here, Take
+  control; every key but Ctrl+K to the terminal, Ctrl+K Ctrl+K, Ctrl+], paste,
+  history scrolling; lost connection marks stale and sends nothing; close
+  detaches; Copy path and relative path, Open and Show effects, copy dialog;
+  a program asks first; a remote workspace disables Open and Show with the
+  reason; New shell here picker, create size and opening; dismissal revision;
+  control holder). `tests/tui.rs` 1 daemon-backed (Unix): the fixture agent
+  started by New agent here asks, a second client attaches at another size
+  and sends no resize while the first fits deliberately and the second
+  follows, `y` typed in the panel clears the request, the agent finishes, and
+  Dismiss returns attention to idle.
+- Measured: drawing a busy screen (every cell its own run with RGB
+  foreground, indexed background and attributes), release build: 160×48
+  0.08 ms, 300×100 0.31 ms, 400×120 0.50 ms per draw. Not a risk at these
+  sizes.
+- Sandbox: New agent here started the fixture agent and showed its live
+  screen; the question raised attention; `y` typed through a snapshot reached
+  it, attention cleared, the agent finished and the panel showed it exited.
+  The panel kept the size it was created at (48×31) on later attaches.
+  Daemons stopped, sandbox removed, no processes left.
+- Checks: fmt, pedantic clippy, `cargo test --workspace` (472 passed), both
+  wasm builds, Windows clippy and build, `cargo audit` (5 allowed warnings:
+  the 2 yanked ones as before, and `zbus_names`, `zvariant` and
+  `zvariant_derive` unmaintained, RUSTSEC-2026-0370/0371/0372, through
+  `opener`'s `reveal` on Linux) all pass.
+- Dependencies: `arboard` 3.7.0 without default features (MIT OR Apache-2.0),
+  `opener` 0.9.0 with `reveal` (MIT OR Apache-2.0; `zbus` 5 on Linux, MIT),
+  crossterm's `osc52` feature. New transitive licenses are within the spec's
+  list (MIT, Apache-2.0, Zlib, Unicode-3.0, BSL-1.0 for `clipboard-win` and
+  `error-code`).
+- Deviations:
+  - The per-platform opener commands the tests check are descriptions of
+    what `opener` does (`open`/`open -R`, `cmd /c start`/`explorer /select,`,
+    `xdg-open`/`FileManager1.ShowItems`); the real calls go through `opener`,
+    which on Linux reveals over D-Bus directly.
+  - Mouse events are not forwarded to programs that ask for them; the wheel
+    scrolls history and Scry keeps clicks.
+  - Quitting from a focused terminal is Ctrl+K f q: Ctrl+Q is the program's.
+  - Keys typed while a terminal is attaching are queued behind the attach.
+  - A connection loss marks the screen stale and reattaches when live again;
+    a pending New shell/agent tells the user to look in Projects rather than
+    retry.
+  - The fixture-agent test is Unix only (`/bin/sh`); Windows runs the rest.
+  - Beyond `mod` and `link`, I/O now happens in `attachments` (inside the
+    link worker) and `host` (called only from the event loop).
+- Developer observations added to Phase 07: above.
+
 
 ## Phase 04 - Documents and visual rendering
 

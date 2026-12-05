@@ -413,3 +413,226 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
     assert_eq!(listed.lines().count(), 1, "{listed}");
     assert!(listed.contains(&session) && listed.contains("running"), "{listed}");
 }
+
+/// Live terminals with the sandbox's fixture agent, a POSIX shell script.
+#[cfg(unix)]
+mod terminals {
+    use super::*;
+
+    /// Sends what the TUI asks of its workers; host actions never run here.
+    fn send(effects: Vec<scry::tui::app::Effect>, commands: &[tokio::sync::mpsc::UnboundedSender<LinkCommand>]) {
+        for effect in effects {
+            match effect {
+                scry::tui::app::Effect::Link(index, command) => commands[index].send(command).unwrap(),
+                scry::tui::app::Effect::Host(action) => panic!("a test never performs {action:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Draws at `size`, attaches and fits as the event loop does, and applies
+    /// updates until `done` holds; panics after 30 seconds.
+    async fn drive(
+        app: &mut App,
+        updates: &mut UnboundedReceiver<Message>,
+        commands: &[tokio::sync::mpsc::UnboundedSender<LinkCommand>],
+        size: (u16, u16),
+        what: &str,
+        done: impl Fn(&App) -> bool,
+    ) -> Vec<scry::tui::app::Effect> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let mut sent = Vec::new();
+        loop {
+            let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+            app.now = std::time::Instant::now();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            let effects = app.reconcile();
+            sent.extend(effects.iter().cloned());
+            send(effects, commands);
+            if done(app) {
+                return sent;
+            }
+            match tokio::time::timeout_at(deadline, updates.recv()).await {
+                Ok(Some(message)) => app.apply(message),
+                Ok(None) => panic!("the workers ended before {what}"),
+                Err(_) => {
+                    let notice = app.notice.clone();
+                    panic!("no {what} within 30 s ({notice:?}):\n{}", screen(app))
+                }
+            }
+        }
+    }
+
+    fn attention_status(app: &App, session: &Id) -> Option<String> {
+        app.workspaces[0].attention(session).and_then(|row| row.value.get("status")?.as_str().map(str::to_string))
+    }
+
+    /// The terminal a TUI shows for a session.
+    fn term<'a>(app: &'a App, session: &Id) -> Option<&'a scry::tui::terminal::Term> {
+        app.terms.get(&("alpha".to_string(), session.as_str().to_string()))
+    }
+
+    fn screen_text(app: &App, session: &Id) -> String {
+        let Some(replica) = term(app, session).and_then(|term| term.replica.as_ref()) else { return String::new() };
+        let rows = match replica.screen.active {
+            scryne_protocol::screen::ScreenName::Primary => &replica.screen.primary,
+            scryne_protocol::screen::ScreenName::Alternate => &replica.screen.alternate,
+        };
+        rows.iter()
+            .map(|row| row.runs.iter().filter_map(|run| run.text.as_deref()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The sandbox's fixture agent started with New agent here asks a
+    /// question; a second client watches without resizing while the first
+    /// fits it deliberately; typing the answer here clears the attention,
+    /// the agent finishes, and dismissing returns it to idle.
+    #[test]
+    fn an_agent_started_here_is_answered_in_its_terminal_and_a_second_client_never_resizes() {
+        use crossterm::event::KeyCode;
+        use scry::tui::app::{Effect, plain};
+        use scry::tui::commands::{Cmd, Item, Target};
+        use scry::tui::navigator::Key;
+
+        let alpha = World::new();
+        let work = alpha.root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let work = std::fs::canonicalize(&work).unwrap();
+        let agent = alpha.root.join("fixture-agent.sh");
+        std::fs::write(&agent, include_str!("../../../../scripts/tui-fixtures/fixture-agent.sh")).unwrap();
+        let settings = Settings::parse(&format!(
+            r#"{{"profiles": {{"fixture-agent": {{"name": "Fixture agent", "kind": "program",
+                "program": ["/bin/sh", "{}"], "agent": true}}}}}}"#,
+            agent.display()
+        ))
+        .unwrap();
+        let _daemon = serve(&alpha, settings);
+        let secret = alpha.mint();
+        project(&alpha, &secret, "atlas", &work);
+
+        let workspace_id = alpha.descriptor().workspace_id;
+        let dialer = || Dialer {
+            name: "alpha".into(),
+            profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
+            config: Ok(config(workspace_id.clone(), secret.clone())),
+            daemon: alpha.paths.clone(),
+        };
+        let new_app = || {
+            let mut app = App::new(
+                vec![Workspace::new("alpha", workspace_id.clone(), true)],
+                GlyphSet::Unicode,
+                BTreeMap::default(),
+                false,
+            );
+            app.color = false;
+            app
+        };
+        let (mut app, mut watcher) = (new_app(), new_app());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let (commands, mut updates) = scry::tui::connect(vec![dialer()]);
+            let big = (160, 40);
+            drive(&mut app, &mut updates, &commands, big, "the project and profile", |app| {
+                app.workspaces[0].live()
+                    && !app.workspaces[0].projects().is_empty()
+                    && app.workspaces[0].rows_of("profile").count() == 1
+            })
+            .await;
+            let project = app.workspaces[0].projects()[0].id.clone();
+            app.nav.activate("alpha", &project);
+            app.nav.select(Key::Project("alpha".into(), project.clone()));
+            let target = Target { item: Item::Project("alpha".into(), project.clone()), tab: None, group: None };
+            assert_eq!(
+                app.check(Cmd::NewShellHere, &target).unwrap_err(),
+                "alpha has no shell profiles in its daemon settings"
+            );
+            assert!(app.invoke(Cmd::NewAgentHere, target).is_empty(), "a profile picker opens");
+            let effects = app.key(plain(KeyCode::Enter));
+            assert!(
+                effects.iter().any(|effect| matches!(effect, Effect::Link(0, LinkCommand::Create(_)))),
+                "{effects:?}"
+            );
+            send(effects, &commands);
+            drive(&mut app, &mut updates, &commands, big, "the agent's question", |app| {
+                app.workspaces[0].rows_of("session").next().is_some_and(|row| {
+                    attention_status(app, &row.id).as_deref() == Some("needsInput")
+                        && screen_text(app, &row.id).contains("Continue? [y/n]")
+                })
+            })
+            .await;
+            let session = app.workspaces[0].rows_of("session").next().unwrap().id.clone();
+            let shown = screen(&mut app);
+            assert!(shown.contains("Continue? [y/n]"), "{shown}");
+            let original = term(&app, &session).unwrap().size().unwrap();
+
+            // A second client attaches at another size and sends no resize.
+            let (watcher_commands, mut watcher_updates) = scry::tui::connect(vec![dialer()]);
+            drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the session", |app| {
+                app.workspaces[0].live() && app.workspaces[0].row("session", &session).is_some()
+            })
+            .await;
+            watcher.nav.activate("alpha", &project);
+            watcher.nav.select(Key::Session("alpha".into(), project.clone(), session.clone()));
+            send(watcher.key(plain(KeyCode::Enter)), &watcher_commands);
+            let mut watched =
+                drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "its screen", |app| {
+                    screen_text(app, &session).contains("Continue? [y/n]")
+                })
+                .await;
+            assert_eq!(term(&watcher, &session).unwrap().size(), Some(original), "attaching resized nothing");
+
+            // The first fits it deliberately; the watcher follows the new size.
+            app.resized();
+            let fitted = drive(&mut app, &mut updates, &commands, (150, 36), "the fit", |app| {
+                term(app, &session).and_then(scry::tui::terminal::Term::size) != Some(original)
+            })
+            .await;
+            let size = term(&app, &session).unwrap().size().unwrap();
+            assert!(fitted.iter().any(|effect| matches!(effect, Effect::Link(_, LinkCommand::Resize { .. }))));
+            watched.extend(
+                drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the new size", |app| {
+                    term(app, &session).and_then(scry::tui::terminal::Term::size) == Some(size)
+                })
+                .await,
+            );
+            assert!(
+                !watched.iter().any(|effect| matches!(effect, Effect::Link(_, LinkCommand::Resize { .. }))),
+                "{watched:?}"
+            );
+            drop(watcher_commands);
+
+            // Answering in the terminal clears the question.
+            for key in [plain(KeyCode::Char('y')), plain(KeyCode::Enter)] {
+                send(app.key(key), &commands);
+            }
+            drive(&mut app, &mut updates, &commands, big, "the agent finishing", |app| {
+                matches!(attention_status(app, &session).as_deref(), Some("done" | "exited"))
+                    && app.workspaces[0].row("session", &session).is_some_and(|row| {
+                        row.value.get("state").and_then(serde_json::Value::as_str) != Some("running")
+                    })
+            })
+            .await;
+            assert!(screen_text(&app, &session).contains("you answered 'y'"), "{}", screen_text(&app, &session));
+            // The exit updates attention after the session row; dismiss what is final.
+            while let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(500), updates.recv()).await {
+                app.apply(message);
+            }
+            let target = Target {
+                item: Item::Session {
+                    workspace: "alpha".into(),
+                    project: Some(project.clone()),
+                    session: session.clone(),
+                },
+                tab: None,
+                group: None,
+            };
+            send(app.invoke(Cmd::DismissAttention, target), &commands);
+            drive(&mut app, &mut updates, &commands, big, "the dismissal", |app| {
+                attention_status(app, &session).as_deref() == Some("idle")
+            })
+            .await;
+            drop(commands);
+        });
+    }
+}

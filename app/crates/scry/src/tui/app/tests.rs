@@ -380,7 +380,10 @@ fn right_click_opens_context_actions_for_the_row_without_moving_focus() {
     assert_eq!(app.nav.selected, selected);
     let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
     assert_eq!(app.breadcrumb(&menu.target), "alpha › atlas › fixture agent");
-    assert_eq!(menu.commands[..2], [Cmd::Open, Cmd::EndSession]);
+    assert_eq!(
+        menu.commands[..5],
+        [Cmd::Open, Cmd::TakeControl, Cmd::FitTerminal, Cmd::DismissAttention, Cmd::EndSession]
+    );
     let all = shown(&mut app);
     assert!(all.contains("End session  the prototype never ends sessions"), "{all}");
     press(&mut app, KeyCode::Enter);
@@ -582,6 +585,10 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     keys(&mut app, "ctrl+k,?,k");
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
+    for _ in 0..10 {
+        press(&mut app, KeyCode::Down);
+    }
+    let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K w c · Ctrl+W") && all.contains("Close view"), "{all}");
 }
 
@@ -591,4 +598,304 @@ fn reconnect_targets_the_selected_workspace() {
     app.nav.select(Key::Workspace("beta".into()));
     assert_eq!(keys(&mut app, "ctrl+k,p,r")[0], Effect::Reconnect(Some(1)));
     assert_eq!(keys(&mut app, "ctrl+k,p,c")[0], Effect::Reconnect(None));
+}
+
+// Live terminals and file actions.
+
+use crate::tui::host::Action as HostAction;
+use crate::tui::link::Command;
+use crate::tui::model::{DaemonInfo, Message, Term as TermEvent};
+use crate::tui::terminal::{Attach, CTRL_K};
+use scryne_protocol::types::{Size, Version};
+
+fn put(row: scryne_protocol::types::Row) -> RowChange {
+    RowChange { action: Action::Put, kind: row.kind.clone(), id: row.id.clone(), row: Some(row) }
+}
+
+fn terminal_event(app: &mut App, session: &str, event: TermEvent) {
+    app.apply(Message { workspace: 0, update: Update::Terminal { session: id(session), event } });
+}
+
+/// Opens a session's view and attaches it with a `cols`×`rows` screen.
+fn attached(app: &mut App, session: &str, cols: u32, rows: u32) {
+    select_session(app, session);
+    press(app, KeyCode::Enter);
+    screen(app, 160, 40);
+    let effects = app.reconcile();
+    assert!(effects.contains(&Effect::Link(0, Command::Attach(id(session)))), "{effects:?}");
+    let replica = crate::tui::terminal::tests::term(cols, rows, 30).replica.unwrap();
+    terminal_event(app, session, TermEvent::Checkpoint(Box::new(replica)));
+    screen(app, 160, 40);
+}
+
+/// Effects other than saving the client state.
+fn io(effects: Vec<Effect>) -> Vec<Effect> {
+    effects.into_iter().filter(|effect| *effect != Effect::Persist).collect()
+}
+
+fn resizes(effects: &[Effect]) -> Vec<Size> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(_, Command::Resize { size, .. }) => Some(*size),
+            _ => None,
+        })
+        .collect()
+}
+
+fn input(effects: &[Effect]) -> Vec<(Vec<u8>, Option<Size>)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(_, Command::Input { bytes, fit, .. }) => Some((bytes.clone(), *fit)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_terminal_view_draws_the_daemons_screen_with_its_status_and_cursor() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    let all = shown(&mut app);
+    assert!(all.contains("s0") && all.contains("s4"), "{all}");
+    assert!(all.contains("20×5 padded") && all.contains("Ctrl+K commands"), "{all}");
+    assert!(all.contains("Input → terminal build shell"), "{all}");
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let body = app.pane(&session_resource("s2")).unwrap();
+    assert_eq!(app.cursor, Some((body.x + 2, body.y + 1)), "the screen's cursor, in the view");
+}
+
+#[test]
+fn attaching_focus_and_automatic_collapse_never_resize_only_deliberate_resizes_do() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    let effects = app.reconcile();
+    assert!(resizes(&effects).is_empty(), "attaching keeps the daemon's size: {effects:?}");
+    assert!(effects.contains(&Effect::Link(0, Command::Focus { session: id("s2"), focused: true })));
+    keys(&mut app, "ctrl+k,w,n");
+    screen(&mut app, 160, 40);
+    let effects = app.reconcile();
+    assert!(resizes(&effects).is_empty(), "moving focus: {effects:?}");
+    assert!(effects.contains(&Effect::Link(0, Command::Focus { session: id("s2"), focused: false })));
+    screen(&mut app, 90, 24);
+    assert!(resizes(&app.reconcile()).is_empty(), "automatic collapse");
+    screen(&mut app, 160, 40);
+    app.resized();
+    screen(&mut app, 160, 40);
+    let pane = app.pane_size(&session_resource("s2")).unwrap();
+    assert_eq!(resizes(&app.reconcile()), [pane], "a window resize fits the view");
+    assert!(resizes(&app.reconcile()).is_empty(), "once, while it is under way");
+}
+
+#[test]
+fn fit_and_a_refused_resize_kept_until_typing_here() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    app.reconcile();
+    let pane = app.pane_size(&session_resource("s2")).unwrap();
+    assert_eq!(resizes(&keys(&mut app, "ctrl+k,a,f")), [pane]);
+    terminal_event(&mut app, "s2", TermEvent::Occupied(pane));
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.contains("Another client has control")));
+    assert!(resizes(&app.reconcile()).is_empty(), "never retried by itself");
+    assert_eq!(input(&keys(&mut app, "x")), [(b"x".to_vec(), Some(pane))], "typing here applies it");
+    assert_eq!(input(&keys(&mut app, "y")), [(b"y".to_vec(), None)], "once");
+    assert_eq!(io(keys(&mut app, "ctrl+k,a,c")), [Effect::Link(0, Command::TakeControl(id("s2")))]);
+}
+
+#[test]
+fn a_running_terminal_takes_every_key_but_ctrl_k() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    assert_eq!(input(&keys(&mut app, "a")), [(b"a".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "ctrl+c")), [(vec![0x03], None)]);
+    assert_eq!(input(&keys(&mut app, "ctrl+q")), [(vec![0x11], None)], "Ctrl+Q is the program's");
+    assert_eq!(input(&keys(&mut app, "ctrl+]")), [(vec![0x1d], None)], "and so is Ctrl+]");
+    assert_eq!(input(&keys(&mut app, "f1")), [(b"\x1bOP".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "ctrl+k,ctrl+k")), [(vec![CTRL_K], None)], "a literal Ctrl+K");
+    assert_eq!(input(&app.paste("one\ntwo")), [(b"one\rtwo".to_vec(), None)]);
+    assert_eq!(keys(&mut app, "ctrl+k,f,q")[0], Effect::Quit, "Ctrl+K still reaches Scry");
+    // History scrolls by page here, and typing returns to the live screen.
+    assert_eq!(keys(&mut app, "shift+pageup"), Vec::new());
+    let term = &app.terms[&("alpha".to_string(), "s2".to_string())];
+    assert!(term.top.is_some(), "scrolled into history");
+    keys(&mut app, "z");
+    assert_eq!(app.terms[&("alpha".to_string(), "s2".to_string())].top, None);
+}
+
+#[test]
+fn a_session_not_running_or_a_lost_connection_sends_no_keys() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    app.apply(Message { workspace: 0, update: Update::Link(Link::Connecting) });
+    let term = &app.terms[&("alpha".to_string(), "s2".to_string())];
+    assert_eq!(term.attach, Attach::None);
+    assert!(term.stale.is_some() && term.replica.is_some(), "the last screen stays, marked stale");
+    assert_eq!(input(&keys(&mut app, "a")), Vec::new());
+    assert!(shown(&mut app).contains("not connected"));
+    assert!(app.reconcile().iter().all(|effect| !matches!(effect, Effect::Link(_, Command::Attach(_)))));
+}
+
+#[test]
+fn closing_a_view_detaches_and_ending_leaves_the_last_screen() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    app.reconcile();
+    terminal_event(&mut app, "s2", TermEvent::Ended);
+    assert!(input(&keys(&mut app, "a")).is_empty(), "an ended session takes no keys");
+    assert!(shown(&mut app).contains("s0"));
+    let mut app = self::app();
+    attached(&mut app, "s2", 20, 5);
+    keys(&mut app, "ctrl+k,w,c");
+    screen(&mut app, 160, 40);
+    let effects = app.reconcile();
+    assert!(effects.contains(&Effect::Link(0, Command::Detach(id("s2")))), "{effects:?}");
+    assert!(app.terms.is_empty());
+}
+
+fn change_target() -> Target {
+    Target {
+        item: Item::Change {
+            workspace: "alpha".into(),
+            project: id("p1"),
+            repository: id("g1"),
+            path: "README.md".into(),
+        },
+        tab: None,
+        group: None,
+    }
+}
+
+#[test]
+fn file_actions_copy_open_and_reveal_through_the_host_boundary() {
+    let mut app = app();
+    let copy = app.invoke(Cmd::CopyPath, change_target());
+    assert_eq!(
+        copy,
+        [Effect::Host(HostAction::Copy { text: "/s/atlas/README.md".into(), local: true, what: "the path".into() })]
+    );
+    let relative = app.invoke(Cmd::CopyRelativePath, change_target());
+    assert!(
+        matches!(&relative[..], [Effect::Host(HostAction::Copy { text, .. })] if text == "README.md"),
+        "{relative:?}"
+    );
+    let open = app.invoke(Cmd::OpenDefaultApp, change_target());
+    assert_eq!(open, [Effect::Host(HostAction::Open("/s/atlas/README.md".into()))]);
+    let reveal = app.invoke(Cmd::ShowInFileManager, change_target());
+    assert_eq!(reveal, [Effect::Host(HostAction::Reveal("/s/atlas/README.md".into()))]);
+    let root =
+        Target { item: Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") }, ..Target::none() };
+    assert_eq!(app.invoke(Cmd::CopyPath, root.clone()).len(), 1);
+    assert!(app.check(Cmd::CopyRelativePath, &root).unwrap_err().contains("no path relative"));
+    app.hosted(crate::tui::host::Outcome::Dialog { text: "/s/atlas".into(), reason: "tmux".into() });
+    assert!(shown(&mut app).contains("No clipboard took the copy: tmux"));
+    keys(&mut app, "esc");
+    assert!(app.overlay.is_none());
+}
+
+#[test]
+fn opening_a_program_asks_first() {
+    let mut app = app();
+    let file =
+        Target { item: Item::File { workspace: "alpha".into(), path: "/s/atlas/run.sh".into() }, ..Target::none() };
+    assert_eq!(app.invoke(Cmd::OpenDefaultApp, file), Vec::new());
+    assert!(shown(&mut app).contains("opening it may run it"));
+    assert_eq!(io(press(&mut app, KeyCode::Enter)), [Effect::Host(HostAction::Open("/s/atlas/run.sh".into()))]);
+}
+
+#[test]
+fn a_remote_workspace_disables_open_and_show_with_the_reason() {
+    let now = Instant::now();
+    let mut spaces = workspaces();
+    spaces[1].apply(Update::Snapshot(vec![project("q1", "remote", &["r9"]), root("r9", "/home/me/remote", None)]), now);
+    spaces[1].apply(Update::Link(Link::Connected), now);
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false);
+    let root =
+        Target { item: Item::Root { workspace: "beta".into(), project: id("q1"), root: id("r9") }, ..Target::none() };
+    for cmd in [Cmd::OpenDefaultApp, Cmd::ShowInFileManager] {
+        let reason = app.check(cmd, &root).unwrap_err();
+        assert!(reason.contains("not on this machine") && reason.contains("next protocol"), "{reason}");
+    }
+    let copy = app.invoke(Cmd::CopyPath, root);
+    assert_eq!(
+        copy,
+        [Effect::Host(HostAction::Copy { text: "/home/me/remote".into(), local: false, what: "the path".into() })]
+    );
+}
+
+fn profile(id: &str, name: &str, agent: bool) -> scryne_protocol::types::Row {
+    row(
+        "profile",
+        id,
+        serde_json::json!({"name": name, "kind": "command", "command": name, "program": null, "shell": null,
+                           "agent": agent}),
+    )
+}
+
+#[test]
+fn new_shell_here_picks_a_profile_and_opens_the_started_session() {
+    let now = Instant::now();
+    let mut app = app();
+    app.workspaces[0]
+        .apply(Update::Changes(vec![put(profile("pa", "claude", true)), put(profile("ps", "bash", false))]), now);
+    let effects = app.invoke(Cmd::NewShellHere, change_target());
+    assert_eq!(effects, Vec::new());
+    let all = shown(&mut app);
+    assert!(all.contains("New shell here") && all.contains("bash") && !all.contains("claude  "), "{all}");
+    let effects = io(press(&mut app, KeyCode::Enter));
+    let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!(create.profile, id("ps"));
+    assert_eq!(create.project, Some(id("p1")));
+    assert!(create.cwd.segments.is_empty(), "README.md's folder is the root");
+    let terminals = app.arranged.rect("terminals").unwrap();
+    assert_eq!(
+        create.size,
+        Size::new(u32::from(terminals.width - 2), u32::from(terminals.height - 2)).unwrap(),
+        "the size its view will have"
+    );
+    app.workspaces[0].apply(Update::Changes(vec![put(session("s9", Some("p1"), "running", "bash"))]), now);
+    app.apply(Message { workspace: 0, update: Update::Created { request: create.request, outcome: Ok(id("s9")) } });
+    assert_eq!(group_of(&app, &session_resource("s9")).as_deref(), Some("terminals"));
+    assert_eq!(app.reconcile().first(), Some(&Effect::Link(0, Command::Attach(id("s9")))));
+}
+
+#[test]
+fn dismissing_attention_sends_the_attention_rows_revision() {
+    let mut app = app();
+    select_session(&mut app, "s1");
+    let effects = io(keys(&mut app, "ctrl+k,i,d"));
+    let [Effect::Link(0, Command::Mutate { method, params })] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!(method, "attention.clear");
+    assert_eq!(params["sessionId"], "s1");
+    assert_eq!(params["expectedRevision"], "r1");
+    select_session(&mut app, "s3");
+    keys(&mut app, "ctrl+k,i,d");
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.contains("nothing to dismiss")), "{:?}", app.notice);
+}
+
+#[test]
+fn the_daemon_connection_names_who_holds_control() {
+    let mut app = app();
+    let info = DaemonInfo {
+        version: "0.0.1".into(),
+        protocol: Version { major: 0, minor: 2 },
+        platform: "linux".into(),
+        workspace_id: id("w1"),
+        connection_id: id("c1"),
+    };
+    app.apply(Message { workspace: 0, update: Update::Daemon(info) });
+    attached(&mut app, "s2", 20, 5);
+    let held = |holder: &str| {
+        let mut row = session("s2", Some("p1"), "running", "build shell");
+        row.value.insert(
+            "control".into(),
+            serde_json::json!({"generation": "3", "holder": holder, "leaseRemainingMs": 1000}),
+        );
+        row
+    };
+    app.workspaces[0].apply(Update::Changes(vec![put(held("c1"))]), Instant::now());
+    assert!(shown(&mut app).contains("control yours"));
+    app.workspaces[0].apply(Update::Changes(vec![put(held("c2"))]), Instant::now());
+    assert!(shown(&mut app).contains("view only"));
 }

@@ -1,7 +1,8 @@
 //! Drawing the model: groups as laid out by the active layout, their tabs,
-//! the Projects navigator, the attention panel and placeholder views, the
-//! status line with the input destination, overlays and menus. Every
-//! clickable cell is recorded as a [`Hit`] for the mouse.
+//! the Projects navigator, the attention panel, terminal views from the
+//! daemon's screen rows and placeholder document views, the status line
+//! with the input destination, overlays and menus. Every clickable cell is
+//! recorded as a [`Hit`] for the mouse.
 //!
 //! The focused group has a heavy border and a ▶ marker; the selected tab is
 //! reversed; the active project is underlined in Projects; overlays name
@@ -25,6 +26,7 @@ use super::glyphs::{Glyph, GlyphSet, sample, width};
 use super::menus;
 use super::model::field;
 use super::panels::{Resource, Tab};
+use super::terminal::{self, Attach};
 
 /// Below this the TUI shows only that the terminal is too small.
 pub const MIN_WIDTH: u16 = 20;
@@ -45,11 +47,15 @@ impl App {
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.draw(area, frame.buffer_mut());
+        if let Some(position) = self.cursor {
+            frame.set_cursor_position(position);
+        }
     }
 
     /// Draws into a buffer: the groups, the status line, overlays and menus.
     pub fn draw(&mut self, area: Rect, buf: &mut Buffer) {
         self.hits.clear();
+        self.cursor = None;
         if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
             let text =
                 format!("Terminal too small: {}×{}; Scry needs {MIN_WIDTH}×{MIN_HEIGHT}", area.width, area.height);
@@ -215,11 +221,15 @@ impl App {
 
     fn draw_views(&mut self, group: &str, tab: &Tab, inner: Rect, focused: bool, buf: &mut Buffer) {
         let several = tab.views.len() > 1;
-        for (index, (view, area)) in tab.views.iter().zip(Self::view_rects(tab, inner)).enumerate() {
-            let mut body = area;
+        let keys_here = focused && self.overlay.is_none() && self.menu.is_none();
+        for (index, (view, (area, body))) in tab.views.iter().zip(Self::view_bodies(tab, inner)).enumerate() {
+            let status = self.terminal_status(view, body);
             if several && area.height > 1 {
                 let mark = index == tab.focused;
-                let header = format!("{} {}", if mark { "▸" } else { " " }, self.view_label(view));
+                let mut header = format!("{} {}", if mark { "▸" } else { " " }, self.view_label(view));
+                if let Some(status) = &status {
+                    header = format!("{header} · {status}");
+                }
                 let style = match (mark, focused) {
                     (true, true) => Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
                     (true, false) => Style::new().bold(),
@@ -227,15 +237,50 @@ impl App {
                 };
                 buf.set_style(Rect { height: 1, ..area }, style);
                 buf.set_stringn(area.x, area.y, header, usize::from(area.width), style);
-                body = Rect { y: area.y + 1, height: area.height - 1, ..area };
+            } else if let Some(status) = &status
+                && inner.width > 4
+            {
+                // A single view's status sits on the group's bottom border.
+                buf.set_stringn(
+                    inner.x + 1,
+                    inner.bottom(),
+                    format!(" {status} "),
+                    usize::from(inner.width - 2),
+                    dim(),
+                );
             }
-            Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(body, buf);
+            let term = match view {
+                Resource::Session { workspace, session } => {
+                    self.terms.get(&(workspace.clone(), session.clone())).filter(|term| term.replica.is_some())
+                }
+                _ => None,
+            };
+            if let Some(term) = term {
+                let cursor = terminal::draw(term, body, buf, self.color);
+                if keys_here && index == tab.focused {
+                    self.cursor = cursor;
+                }
+            } else {
+                Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(body, buf);
+            }
             self.hits.push((area, Hit::View { group: group.to_string(), tab: tab.id, view: index }));
         }
     }
 
-    /// A placeholder view: what it shows and where, until terminal and
-    /// document rendering arrive.
+    /// A terminal view's status: attachment, control, size, history.
+    fn terminal_status(&self, view: &Resource, body: Rect) -> Option<String> {
+        let Resource::Session { workspace, session } = view else { return None };
+        let term = self.terms.get(&(workspace.clone(), session.clone()))?;
+        let space = self.workspace(workspace)?;
+        let row = Id::new(session).ok().and_then(|id| space.row("session", &id));
+        let connection = space.daemon.as_ref().map(|daemon| &daemon.connection_id);
+        let control = terminal::control(row, connection);
+        let size = scryne_protocol::types::Size::new(u32::from(body.width.max(1)), u32::from(body.height.max(1)))?;
+        Some(terminal::status(term, &control, size))
+    }
+
+    /// A placeholder view: what it shows and where, while a terminal has no
+    /// screen yet and until documents arrive.
     fn view_lines(&self, view: &Resource, tab: &Tab) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         match view {
@@ -253,6 +298,14 @@ impl App {
                         let _ = write!(state, " · {} stale", self.glyphs.get(Glyph::Stale));
                     }
                     lines.push(Line::from(state));
+                    lines.push(Line::from(""));
+                    let attach = self.terms.get(&(workspace.clone(), session.clone())).map(|term| term.attach.clone());
+                    let note = match attach {
+                        _ if !space.live() => "Its screen appears once the workspace is connected.".to_string(),
+                        Some(Attach::Failed(reason)) => format!("The daemon would not attach: {reason}"),
+                        _ => "Attaching…".to_string(),
+                    };
+                    lines.push(Line::styled(note, dim()));
                 } else {
                     lines.push(Line::styled(session.clone(), Style::new().bold()));
                     lines.push(Line::styled(
@@ -260,11 +313,7 @@ impl App {
                         dim(),
                     ));
                 }
-                lines.push(Line::from(""));
-                lines.push(Line::styled(
-                    "Terminal panels arrive in Phase 03. Closing this view leaves the session running.",
-                    dim(),
-                ));
+                lines.push(Line::styled("Closing this view leaves the session running.", dim()));
             }
             Resource::File { workspace, path } => {
                 lines.push(Line::styled(format!("{} {path}", self.glyphs.get(Glyph::File)), Style::new().bold()));
@@ -311,7 +360,8 @@ impl App {
                 };
                 let label =
                     self.view_label(&Resource::Session { workspace: workspace.clone(), session: session.clone() });
-                format!("{kind} {label} · {project} · {workspace}")
+                let to = if self.keys_to_terminal().is_some() { "" } else { " (not running here: keys go to Scry)" };
+                format!("{kind} {label} · {project} · {workspace}{to}")
             }
             Some(Resource::File { workspace, path }) => {
                 format!("document {} · {workspace}", path.rsplit(['/', '\\']).next().unwrap_or(path))
@@ -423,6 +473,22 @@ impl App {
                 self.hits.push((rect, Hit::Overlay));
                 self.hits.extend(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
             }
+            Overlay::Copy { text, reason } => {
+                let lines = vec![
+                    Line::from(format!("No clipboard took the copy: {reason}.")),
+                    Line::from("Select the text below to copy it; most terminals select with Shift+drag."),
+                    Line::from(""),
+                    Line::styled(text.clone(), Style::new().add_modifier(Modifier::REVERSED)),
+                    Line::from(""),
+                    Line::styled("Esc or Enter closes", dim()),
+                ];
+                let rect = dialog(area, buf, "Copy", lines);
+                self.hits.push((rect, Hit::Overlay));
+            }
+            Overlay::Confirm { message, .. } => {
+                let rect = dialog(area, buf, "Confirm", vec![Line::from(message.clone())]);
+                self.hits.push((rect, Hit::Overlay));
+            }
             Overlay::Resize { .. } => {}
         }
         self.overlay = Some(overlay);
@@ -437,7 +503,10 @@ pub fn help_lines() -> Vec<Line<'static>> {
             "Ctrl+K then an arrow moves focus · Ctrl+K Tab cycles groups · Ctrl+K Enter browses · Ctrl+K / searches · Ctrl+K . context actions.",
         ),
         Line::from(
-            "Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal. Ctrl+] never quits the TUI; only standalone `scry attach` detaches with it.",
+            "Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal, which takes every other key, Ctrl+C, Ctrl+Q, F1 and Ctrl+] included. Shift+PageUp/PageDown and the wheel scroll its history; typing returns to the live screen.",
+        ),
+        Line::from(
+            "Terminals keep their size until you resize the window, drag a border, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
         ),
         Line::from(
             "Mouse: click a tab or view to focus it; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a border to resize; right-click for context actions.",
