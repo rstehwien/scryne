@@ -989,7 +989,8 @@ each as passed, failed or not observed, with the terminal and platform.
 - No overall visual design yet: the UI elements, their states and a theme
   were not chosen up front, as a framework and theme would be in a web or
   native app. Candidates: semantic style roles modelled on Fresh's theme keys,
-  palettes from `ratatui-themes` (MIT), and Fresh's own themes.
+  palettes from `ratatui-themes` (MIT), and Fresh's own themes. Draft: [Visual design](../docs/tui-design.md#visual-design),
+  with open questions V1–V10.
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.

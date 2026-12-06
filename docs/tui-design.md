@@ -540,6 +540,142 @@ Include a user-activated link to [Scryne](https://scryne.com/) and a copyable UR
 
 Basic guidance and actionable empty states are MVP requirements. A guided tutorial and richer web documentation can follow later. Configuration and Help remain usable without daemon connectivity. About information distinguishes client build, per-workspace daemon build, matching protocol version, and local rendering/platform limitations; it does not present negotiated application capabilities.
 
+# Visual design
+
+Draft, 2026-12-05, from the first Phase 08 findings. Open questions V1–V10 close this section; answers fold back into it.
+
+## Direction
+
+Modern minimalist workbench, in the manner of lazygit, yazi and Fresh. Structure comes from background shades and one accent colour rather than heavy borders. Scry is an IDE-style client (tree, tabs, palette, status line), not a dashboard and not a retro or neon console.
+
+- **One accent.** The focused panel, the active tab and the selected row use the accent; everything else is neutral. The focused panel's highlight and arrow stay as they are.
+- **Quiet chrome.** Unfocused borders and dividers are muted. Panels are told apart by shade and a title row more than by boxes, which also saves rows and columns.
+- **Looks clickable, answers the pointer.** Anything that can be clicked or dragged looks like a control (tab, button, segmented switch, grip), highlights on hover, and shows a pressed or dragging state. A drag always shows where it will land. Hover also names the control in the status line, since a terminal has no tooltips.
+- **Icons first.** With the `nerd` glyph set, chrome uses icons where today it mixes icons and words; words remain in the `ascii` set, in hover names and in the Help legend. Shape carries meaning and colour reinforces it, as for glyphs.
+- **Degrades cleanly.** Every theme reads in 16 colours and under `NO_COLOR` (modifiers only); truecolor adds shades, not meaning.
+
+## Widgets
+
+Every interactive or stateful element, the states it draws, and the reference to follow. States: normal, hover, pressed, focused, selected, active, disabled, dragging, stale.
+
+| Widget | Where | States | Reference and notes |
+| --- | --- | --- | --- |
+| Panel frame and title row | every panel | normal, focused, stale | lazygit's title-in-border; focused uses the accent |
+| Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover; overflow arrows | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `<` `>` scroll caps, shortest unique names |
+| Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a segmented control with icons, not dim underlined words |
+| Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
+| Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
+| Scrollbar | documents, tree, lists, terminal history | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), click jumps, thumb drags; shown on overflow |
+| Tree | Projects panel | workspace, project, folder, file, session rows; hover, selected, expanded; Git status; filtered | one Files tree with status and filters (Phase 08 finding) |
+| Filter bar | top of the tree | off, Changed only, text filter | replaces the separate Changes section |
+| Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click |
+| Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
+| Preview | Markdown, images, diagrams; later media (below) | loading, fallback reason | |
+| Menu | Ctrl+K, context menus | item normal, hover, selected, disabled with reason, key hint | a visible "Command palette  /" row at the Ctrl+K root |
+| Palette and pickers | palette, Find file, panel picker, Theme | input, scope chips, results with match highlight, hints line | Fresh's one palette: `>` for commands, no prefix for files |
+| Dialog and prompt | confirm, New file, Review | buttons normal, hover, default, focused | buttons drawn as buttons |
+| Button and checkbox | dialogs, empty states, task lists | normal, hover, pressed, disabled | |
+| Badge | summaries, counts, connection | per attention role | from the glyph table |
+| Status line | bottom | input destination, notice, hover name, attention, modes (history view, drag) | |
+| Empty state | any empty panel or section | | says what goes here and offers the action (below) |
+
+## Style roles
+
+Scry styles everything through named roles; no widget names a colour. A theme assigns each role a foreground, background and modifiers. Roles follow Fresh's theme keys (`themes/*.json` there), reduced to what Scry draws.
+
+| Group | Roles |
+| --- | --- |
+| Surfaces | `surface`, `surface.raised` (menus, palette, dialogs), `surface.strip` (tab strip and status line ground), `surface.hover`, `surface.selected` |
+| Text | `text`, `text.muted`, `text.disabled`, `text.accent`, `text.on-accent` |
+| Structure | `border`, `border.focused`, `divider`, `divider.hover`, `title`, `title.focused` |
+| Tabs | `tab.active`, `tab.active.unfocused`, `tab.inactive`, `tab.hover`, `tab.close.hover`, `tab.modified` |
+| Controls | `button`, `button.hover`, `button.default`, `input`, `input.selection`, `match` (fuzzy match characters) |
+| Scrolling and drag | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover`, `dropzone`, `dropzone.border` |
+| Text views | `cursor`, `selection`, `search.match`, `gutter`, `line.current` |
+| Git | `git.added`, `git.modified`, `git.deleted`, `git.renamed`, `git.untracked`, `git.conflict`, `git.ignored`, `diff.added`, `diff.removed`, `diff.word` |
+| Attention | `attention.input`, `attention.error`, `attention.finished`, `attention.review`, `attention.running`, `attention.stale` |
+| Workspaces | `workspace.connected`, `workspace.disconnected` |
+
+Syntax colours come from the highlighter's theme, paired with each Scry theme (V3).
+
+## Themes and configuration
+
+- Client setting `theme`, beside `glyphs`: `"terminal"` or a built-in or user theme name. Scry draws all chrome locally, so a remote workspace never affects it.
+- **`terminal`** uses only the terminal's 16 colours and modifiers, as Fresh's `terminal.json` does: chrome follows the terminal's own theme (Ghostty's, for instance), and syntax uses `two-face`'s ANSI theme, as today. It is the fallback when the terminal does not report truecolor (`COLORTERM` is not `truecolor` or `24bit`) and the base under `NO_COLOR`.
+- **Built-in RGB themes:** a neutral dark and light, plus Catppuccin (Mocha, Latte), Tokyo Night, Nord, Gruvbox, Dracula and a high-contrast theme. Sources: Fresh's theme files (GPL-3.0-or-later, adapted with their notice) for chrome roles, and palette values from `ratatui-themes` (MIT, Ratatui 0.30) where useful. `two-face` already embeds matching syntax themes for Catppuccin, Dracula, Gruvbox, Nord, Solarized and OneHalf; Tokyo Night needs a `.tmTheme`.
+- **Overrides:** a `[theme.roles]` table in client configuration overrides single roles, as glyph overrides do. User themes are TOML files in the client configuration directory naming the same roles.
+- **Switching:** a Theme… palette command lists themes and previews each as the selection moves; Enter keeps it, Escape restores the previous one. A theme never changes layout, only drawing.
+
+## Icons
+
+Extend the glyph table so chrome uses icons consistently in the `nerd` set (classes to confirm with Help › Glyph check). Each entry keeps `unicode` and `ascii` forms.
+
+| Name | Meaning | `nerd` candidate |
+| --- | --- | --- |
+| `workspace-local` / `workspace-remote` / `workspace-container` | workspace by route | `nf-md-laptop` / `nf-md-server` / `nf-md-docker` |
+| `project` | project | `nf-oct-repo` or `nf-md-briefcase` |
+| `branch` | current branch | `nf-dev-git_branch` |
+| `folder-open` | expanded folder | `nf-md-folder_open` |
+| file types | by extension, as yazi and Fresh do | Devicons and Seti classes |
+| `source` / `preview` / `diff` | presentation switch | `nf-md-code_braces` / `nf-md-eye` / `nf-md-file_compare` |
+| `close` / `modified` | tab | `nf-md-close` / `nf-md-circle_medium` |
+| `filter` / `search` | filter bar, pickers | `nf-md-filter` / `nf-md-magnify` |
+| `history` | terminal history view | `nf-md-history` |
+| Git status | added, modified, deleted, renamed, untracked, conflict | letters (A M D R ? !) coloured by role, or icons (V5) |
+
+**Workspaces must not read as folders.** A workspace row is a header band, not a tree row: its route icon, label, host and connection state on `surface.strip`, with projects beneath. Folders never use that band.
+
+## Previews
+
+Today Preview shows Markdown, images and Mermaid. yazi shows that a file browser can preview much more; candidates, each with a fallback naming the reason:
+
+- Video: a frame thumbnail plus duration, resolution and codec. Playing video is out of scope; Open with the default app (`host.open`, protocol-next) plays it.
+- PDF first page; archives as a listing; fonts as a sample; audio as metadata; JSON and YAML pretty-printed; CSV as a table.
+
+Video, PDF and audio need tools (`ffmpeg`/`ffprobe`, `pdftoppm`) where the file is, which for a remote workspace is the daemon's host: thumbnails are a daemon or protocol question (V8).
+
+## Empty states and first run
+
+From an empty start (no connection profiles), each level explains itself and offers its next action:
+
+1. No workspaces: what a workspace is (a `scryned` daemon on this machine, in a container or on a remote host), with Add workspace… and, when one is found locally, Connect.
+2. A workspace with no projects: New project… and Open folder as project….
+3. A project with no folders or sessions: Add folder…, New agent here, New terminal here.
+
+Every empty panel says what goes there and offers its action as a button. The sandbox gains an empty mode so this can be walked from ground zero (V9).
+
+## Open questions
+
+### V1 Default theme
+**Recommendation:** a neutral dark RGB theme when truecolor is reported, `terminal` otherwise; one palette command switches. **If wrong:** default to `terminal` so Scry matches the terminal's theme until the user picks one.
+
+### V2 Theme sources
+**Recommendation:** Scry's own roles and theme files; adapt Fresh's themes for the chrome roles, take palette values from `ratatui-themes` only where Fresh lacks a theme. `opaline` is more engine than Scry needs. **If wrong:** depend on `ratatui-themes` directly and derive roles from its seven colours, accepting fewer distinct shades.
+
+### V3 Syntax colours
+**Recommendation:** each built-in theme names a `two-face` syntax theme; `terminal` keeps the ANSI one. **If wrong:** keep ANSI syntax under every theme, which can clash with RGB backgrounds.
+
+### V4 Borders
+**Recommendation:** no full boxes around panels: a title row, background shade and single-cell dividers, with the accent on the focused panel's title and edge. Saves two columns and rows per panel. **If wrong:** rounded single-line boxes (lazygit), muted when unfocused.
+
+### V5 Git status in the tree
+**Recommendation:** status letters coloured by role, as spec 007 and the GPUI client do, with the folder above a change marked. **If wrong:** icons per status in the `nerd` set.
+
+### V6 File-type icons
+**Recommendation:** yes, in the tree, tabs and Find file, with the `nerd` set only. **If wrong:** the generic file icon everywhere.
+
+### V7 Hover
+**Recommendation:** hover highlight on every control and row, and its name in the status line. Scry already receives pointer motion; redraw only when the hovered target changes. **If wrong:** hover on dividers, tabs and buttons only.
+
+### V8 Media previews
+**Recommendation:** record them for the production TUI spec, with thumbnails made by the daemon on request; the prototype adds none. **If wrong:** a client-side video thumbnail for local workspaces only, in Phase 09.
+
+### V9 Empty start
+**Recommendation:** add `--empty` to `scripts/tui-sandbox.sh` (daemons running, no connection profiles or projects) and a walkthrough scenario, and judge the empty states in Phase 08. **If wrong:** design the empty states on paper first.
+
+### V10 Where the work lands
+**Recommendation:** roles, the `terminal` theme and one dark theme, tabs, presentation switch, dividers, drop zones, scrollbars, hover and workspace bands in 014 Phase 09; more themes, file-type icons, media previews and user theme files in the production TUI spec. **If wrong:** everything visual moves to the production spec and Phase 09 fixes only behaviour.
+
 # Client state and implementation boundaries
 
 The [target protocol draft](scryned-protocol-next.md) captures accepted changes
