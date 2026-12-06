@@ -953,6 +953,44 @@ each as passed, failed or not observed, with the terminal and platform.
 - [ ] Phase 07 (Scenario 6.4): drafting a spec with New file here and handing
       it to New agent here in the same folder works without an outside editor.
 
+### Findings
+
+2026-12-05, Ghostty 1.3.0-dev on Linux, through remote desktop from a Mac.
+
+- Keys: Ghostty keeps Ctrl+Shift+P, Ctrl+Shift+F, Shift+PageUp/PageDown and
+  Shift+Home/End; see [tui-design](../docs/tui-design.md#terminal-emulator-collisions).
+  Phase 09 has the keyboard-disambiguation and history-view tasks.
+- Palette: with Ctrl+Shift+P taken, the palette is hard to reach. The Ctrl+K
+  root lists only categories; the palette is "/ search" in its hint line and
+  Ctrl+K ? p. Wanted: Ctrl+P opens the palette, as in Fresh (its Ctrl+P
+  palette opens with `>` typed for commands; deleting it gives the file
+  finder), and a visible palette row in the Ctrl+K menu. Changes the spec
+  (Ctrl+P is Find file).
+- Liked: the focused panel's highlight and arrow.
+- Documents have no scrollbars.
+- Nothing can be selected in a document: no mouse or Shift selection, and no
+  copy from Source or Preview.
+- Switching Source, Preview and Diff was not clear; mouse clicking should
+  work. The clickable strip on the document's first row (active reversed,
+  others dim and underlined) did not read as controls.
+- Tabs and drag and drop: tabs do not look like tabs; while dragging a tab
+  only the status line names the drop target, nothing on screen; dividers
+  give no sign they can be dragged or are being dragged. Fresh does all
+  three better (its `view/shell/tabs.rs`, `app/tab_drag.rs`,
+  `view/shell/splits.rs`; Fresh is GPL-3.0-or-later, so code may be adapted
+  with its notice).
+- Changes and Files are separate sections. The GPUI client (spec 007) shows
+  Git status in the one Files tree with a Changed only filter, so there is
+  one place to look, as Source, Preview and Diff share one panel. Separate
+  sections also cost a lot of vertical space. Developer's direction: one Files
+  tree with status, filtered to changed files (and possibly other filters or a
+  search). Changes the spec and docs/tui-design.md (Sessions, Changes, Files
+  sections).
+- No overall visual design yet: the UI elements, their states and a theme
+  were not chosen up front, as a framework and theme would be in a web or
+  native app. Candidates: semantic style roles modelled on Fresh's theme keys,
+  palettes from `ratatui-themes` (MIT), and Fresh's own themes.
+
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.
 - [ ] Record each observation as passed, failed or not observed, with the terminal.
@@ -971,6 +1009,24 @@ Goal: fix the findings the developer chose and hand off to the production TUI sp
 
 ### Tasks
 - [ ] One task per chosen Phase 08 finding, written at the end of Phase 08.
+- [ ] Keyboard disambiguation ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
+      push kitty `DISAMBIGUATE_ESCAPE_CODES` after `ratatui::try_init()` and
+      pop it before `ratatui::restore()` (`tui/mod.rs`), without probing, as
+      Fresh's `services/terminal_modes.rs` does; a setting turns it off.
+      Ctrl+Shift+Z then redoes and Ctrl+Shift+P opens the palette wherever the
+      terminal delivers them. Embedded terminals still get legacy bytes
+      (`terminal.rs`). Tests: CSI u Ctrl+Shift+Z resolves to Redo, legacy
+      0x1A to Undo; the push and pop bytes bracket the session. By hand:
+      `scripts/keyprobe.py --kitty` and scry in Ghostty, kitty, foot,
+      GNOME Terminal (no delay at startup) and under tmux.
+- [ ] Terminal history view ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
+      a Scroll history command (Prefix and palette) puts the focused terminal
+      view into a history view, marked in its status line, where
+      PageUp/PageDown, the arrows and Ctrl+Home/End scroll; typing returns to
+      the live screen and goes to the program; Escape returns without sending
+      anything. Wheel-up and Shift+PageUp enter the same view. Per view, as in
+      Fresh's scrollback mode. Tests: the command enters it, keys scroll it,
+      typing and Escape leave it as described, another view keeps following.
 - [ ] Record chosen libraries, limitations and the protocol-next items the TUI needs.
 
 ### Acceptance criteria

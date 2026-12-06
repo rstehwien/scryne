@@ -294,18 +294,18 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 
 | Action | Default | Progressive alternative |
 | --- | --- | --- |
-| Command palette | Ctrl+Shift+P or F1 | Prefix / |
+| Command palette | F1; Ctrl+Shift+P alias | Prefix / |
 | File finder | Ctrl+P | Prefix f o |
 | Browse commands | Ctrl+K then Enter | Prefix category letter opens a category; arrows browse after explicit entry |
 | Save document | Ctrl+S | Prefix f s |
 | New scratch | Ctrl+N | Prefix f n |
 | Close panel | Ctrl+W | Prefix w c |
 | Find in document | Ctrl+F | Prefix s f |
-| Project text search | Ctrl+Shift+F | Prefix s p |
+| Project text search | — (terminals take Ctrl+Shift+F) | Prefix s p |
 | Copy/cut/paste | Ctrl+C / Ctrl+X / Ctrl+V | Edit group |
 | Undo/redo | Ctrl+Z / Ctrl+Y; Ctrl+Shift+Z alias | Edit group |
 | Select all | Ctrl+A | Edit group |
-| Extend selection | Shift+movement | Edit group |
+| Extend selection | Shift+movement, where delivered | Edit group; mouse drag |
 | Next/previous group | Optional F6 / Shift+F6 in Scry-owned views | Prefix Tab / Prefix Shift+Tab; Prefix arrow focuses directionally; Prefix w f chooses a target; Prefix w b returns to previous view |
 | Context actions | Shift+F10, where delivered | Prefix . |
 | Open panel picker | — | Prefix w o |
@@ -314,7 +314,7 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 
 Ctrl+N creates a scratch, not an implicitly located disk file. Ctrl+W closes a view, not a running process. Tab indents in Source and navigates controls in forms. Escape dismisses the nearest transient UI; it does not end sessions or close documents.
 
-Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. If a terminal cannot distinguish Ctrl+P from Ctrl+Shift+P, retain file-finder behavior and expose palette through F1, the prefix, and mouse controls.
+Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. If a terminal cannot distinguish Ctrl+P from Ctrl+Shift+P, retain file-finder behavior and expose palette through F1, the prefix, and mouse controls. Prefix / is the palette key that works in every terminal; on macOS, F1 needs Fn. A Ctrl+Shift chord is only ever an alias, never the sole binding, and terminal history scroll has a prefix path as well as Shift+PageUp/PageDown and the wheel (see below).
 
 ### Terminal emulator collisions
 
@@ -326,18 +326,23 @@ Notes from 2026-12-05, against the 014 prototype's bindings (`app/crates/scry/sr
 - Ctrl+Shift+Z arrives as Ctrl+Z and **undoes** instead of redoing. This is worse than having no binding.
 
 Ghostty is an exception: without any flags pushed it sends Ctrl+Shift+letter, and other keys with no legacy byte such as Ctrl++, as CSI u (`ESC [ 122 ; 6 u` for Ctrl+Shift+Z). crossterm 0.29 parses CSI u whether or not flags were pushed, and `Binding::matches` ignores letter case, so in Ghostty these bindings already work today.
-- Ctrl+Shift+F, when project text search is bound, would arrive as Ctrl+F.
 
-Candidate fix: push `DISAMBIGUATE_ESCAPE_CODES` when crossterm's `supports_keyboard_enhancement()` reports support (kitty, Ghostty, foot, WezTerm with `enable_kitty_keyboard`, Alacritty ≥ 0.13), and pop it on exit and suspend. Then check that embedded-terminal encoding (`terminal.rs`) still sends children legacy bytes. Under tmux this also needs `extended-keys`. Where enhancement is unavailable, drop the Ctrl+Shift+Z alias or ignore it rather than letting it undo.
+Fix, planned in 014 Phase 09: push `DISAMBIGUATE_ESCAPE_CODES` (kitty, Ghostty, foot, WezTerm with `enable_kitty_keyboard`, Alacritty ≥ 0.13; iTerm2 with "Report keys using CSI u"). As Fresh does (`crates/fresh-editor/src/services/terminal_modes.rs`):
+
+- Push without probing. Terminals that lack the protocol ignore push and pop, and crossterm 0.29's `supports_keyboard_enhancement()` waits up to 2 s in terminals that answer the device-attributes query but not the kitty one (GNOME Terminal, Konsole, xterm, Terminal.app, tmux).
+- Push after entering the alternate screen and pop before leaving it: the main and alternate screens keep separate flag stacks, so the other order leaves the user's shell with the flags set. In Scry that means after `ratatui::try_init()` and before `ratatui::restore()`.
+- Keep a setting to turn it off.
+
+Embedded-terminal encoding (`terminal.rs`) keeps sending children legacy bytes. Under tmux this also needs `extended-keys`.
 
 **Ghostty** (checked with `ghostty +list-keybinds --default` on Linux). Ghostty consumes these before Scry sees them:
 
 | Key | Ghostty action | Scry use | Workaround |
 | --- | --- | --- | --- |
 | Ctrl+Shift+P | command palette | Command palette | F1 or Ctrl+K / |
-| Ctrl+Shift+F | search | proposed project text search | Ctrl+K s p |
-| Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel, which reaches the app; Ghostty keeps these keys on the alternate screen too |
-| Shift+Home / End | scroll to top / bottom | proposed Shift+movement selection | — |
+| Ctrl+Shift+F | search | none; project search is Ctrl+K s p | — |
+| Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel, which reaches the app, or the history view (below); Ghostty keeps these keys on the alternate screen too |
+| Shift+Home / End | scroll to top / bottom | proposed Shift+movement selection | mouse drag; Edit group |
 | Shift+arrows | adjust selection (only while a Ghostty selection exists) | proposed Shift+movement selection | reach the app when Ghostty has no selection |
 
 Ghostty also binds Ctrl+Shift+C/V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+Enter, Ctrl+Shift+Enter, Alt+1–9, Ctrl+, and Ctrl+=/−/0. Scry uses none of these today. Ctrl+Shift+Z is not a Ghostty binding, and Ghostty sends it distinctly (above). To select text with Ghostty's own selection while Scry has mouse capture, hold Shift.
@@ -349,7 +354,7 @@ Checked by hand on 2026-12-05 with `scripts/keyprobe.py`, with and without `--ki
 | Key | Taken by default in | Scry use |
 | --- | --- | --- |
 | Ctrl+Shift+P | Ghostty, WezTerm, Windows Terminal (palettes); Konsole (print screen); kitty (hints prefix †) | palette alias |
-| Ctrl+Shift+F | Ghostty, WezTerm, Windows Terminal, GNOME Terminal, Konsole, Alacritty (find); kitty (move window) | proposed project search |
+| Ctrl+Shift+F | Ghostty, WezTerm, Windows Terminal, GNOME Terminal, Konsole, Alacritty (find); kitty (move window) | none; project search is Ctrl+K s p |
 | Ctrl+Shift+Z | WezTerm (pane zoom); kitty, foot (previous prompt) | redo alias |
 | Shift+PageUp / PageDown | Ghostty, WezTerm, GNOME Terminal (not rebindable), foot; Alacritty on the normal screen only (`~Alt`) | terminal history scroll |
 | Shift+Home / End | Ghostty, GNOME Terminal; Alacritty on the normal screen only | proposed selection |
@@ -368,12 +373,17 @@ Platform notes:
 - On macOS, the top row sends media keys unless Fn is held or the system setting is changed. That makes F1 and F6 awkward on a Mac.
 - macOS Option does not act as Alt or Meta by default in Terminal.app or iTerm2.
 - Terminal.app's "Control-K" and "Control-W" shortcuts are the shell's line editing, so they reach the program.
+- Fresh's keyboard docs (`docs/configuration/keyboard.md`) add: some macOS terminals turn Ctrl+Shift+Z into a caron (ˇ) rather than a chord; Home and End scroll the terminal's buffer instead of reaching the program; Ctrl+arrows go to Mission Control. Fresh's macOS keymap uses Ctrl+Alt in place of Ctrl+Shift.
 
 Under multiplexers:
 - tmux passes Ctrl+Shift+letter only with `extended-keys`, and holds Esc for `escape-time`.
 - Zellij's default preset binds plain Ctrl+P, Ctrl+N, Ctrl+S, Ctrl+O, Ctrl+Q, Ctrl+T, Ctrl+G and Ctrl+H to its modes. This is from memory; check it with `zellij setup --dump-keybinds default`. Zellij also opens a context menu on right-click and resizes panes on Ctrl+wheel.
 
-Taken together, the dependable defaults are F1, the Ctrl+K prefix and plain Ctrl+letters, except under Zellij. A Ctrl+Shift chord is dependable only as an alias, and history scroll needs a non-Shift path. These notes feed the 014 by-hand checks for key delivery in each terminal used. `python3 -I scripts/keyprobe.py` (add `--kitty` for the disambiguated encoding) enters the alternate screen with mouse reporting as Scry does and names every key, click and paste it receives; a key that prints nothing was kept by the terminal.
+Taken together, the dependable defaults are F1, the Ctrl+K prefix and plain Ctrl+letters, except under Zellij. A Ctrl+Shift chord is dependable only as an alias, and history scroll needs a non-Shift path.
+
+**Terminal history without Shift+PageUp.** Planned in 014 Phase 09, after Fresh's scrollback mode (`docs/features/terminal.md` there): a Scroll history command (Prefix and palette) puts the focused terminal view into a history view, marked in its status line, where PageUp/PageDown, the arrows and Ctrl+Home/End scroll. Typing returns to the live screen and the keys go to the program; Escape returns without sending anything. Wheel-up and Shift+PageUp enter the same view. It is per view, so another client or view of the session keeps following output.
+
+These notes feed the 014 by-hand checks for key delivery in each terminal used. `python3 -I scripts/keyprobe.py` (add `--kitty` for the disambiguated encoding) enters the alternate screen with mouse reporting as Scry does and names every key, click and paste it receives; a key that prints nothing was kept by the terminal.
 
 ## Progressive command tree
 

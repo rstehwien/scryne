@@ -284,9 +284,8 @@ implementation must remain distinguishable in documentation.
 - [ ] Terminal key collisions ([notes](docs/tui-design.md#terminal-emulator-collisions)):
   Ctrl+Shift+Z undoes instead of redoing in legacy key encoding, and
   Ctrl+Shift+P opens the file finder (Ghostty sends CSI u, so not there).
-  Ghostty and others take Ctrl+Shift+P,
-  Ctrl+Shift+F and Shift+PageUp/PageDown. Candidate fix: enable kitty keyboard
-  disambiguation where supported (fold into 014 Phase 09 if chosen).
+  Ghostty and others take Ctrl+Shift+P, Ctrl+Shift+F and Shift+PageUp/PageDown.
+  Keyboard disambiguation and a terminal history view are tasks in [014 Phase 09](specs/014-tui-prototype-plan.md#phase-09---adjustments-and-handoff).
 - [ ] Later spec: a Merge choice in Review that combines base, draft and server
   text like a standard three-way merge, as [client editing](docs/client-editing.md)
   designs it.
