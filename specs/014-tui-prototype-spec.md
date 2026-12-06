@@ -58,7 +58,8 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
    connection profiles for both in an isolated client directory, and launch
    `scry tui`. Rerunning with `--reset` restores the fixtures.
 2. The fixture repository holds Markdown with images, Mermaid diagrams, comments
-   and checkboxes, plus staged, unstaged and untracked changes and an unpushed commit.
+   and checkboxes, Rust and Python source files, plus staged, unstaged and
+   untracked changes and an unpushed commit.
 3. The sandbox never reads or changes the user's own daemon settings, workspaces,
    connection profiles or credentials.
 4. The fixture daemons' settings define a shell profile and an agent profile whose
@@ -67,29 +68,39 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
 
 ## Layout and discovery
 
-1. Named TOML layouts demonstrate documents-centered, agents-centered and shared
-   document/terminal tabs. Type routing, remembered placement, manual moves,
+1. Named TOML layouts demonstrate documents-centered and agents-centered work.
+   A tab holds one view. Type routing, remembered placement, manual moves,
    resizing, compact collapse and restoration work independently of keyboard focus.
 2. Focus mode starts enabled. The Projects navigator shows both sandbox workspaces,
-   their projects, sessions, changes, and each root's folders and files, browsed on
-   expansion, with adaptive summaries in the
+   their projects, agents, shells, changes, and each root's folders and files,
+   browsed on expansion, with adaptive summaries in the
    configured glyph set. Summaries wrap without changing selection or expanding
    inactive projects; unknown or disconnected state shows as stale, never zero.
 3. A common command registry drives the searchable palette, progressive menus,
    context menus and shortcut help. Focus and command targets are visibly distinct.
-4. Ctrl+K invokes commands everywhere. Root arrows move focus; Enter enables menu
-   browsing. Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal.
-   Ctrl+] does not exit the TUI. Mouse and keyboard can move, split and resize views.
-5. Outer geometry is shared across projects. Composite tabs retain internal splits
-   and an explicit routing role. Layout switches route whole composites to new
-   defaults; ordinary restart preserves manual placement and explicitly closed tabs.
-6. The glyph sets, first-start glyph check and per-entry overrides follow the
+   Right-click selects the row or block under the pointer before its menu opens.
+   The UI names sessions Agent or Shell, never Session.
+4. Ctrl+K invokes commands everywhere; its root offers Command palette. Ctrl+P
+   opens the palette with `>` typed for commands; deleting `>` finds files by
+   name. Root arrows move focus; Enter enables menu browsing. Ctrl+K Ctrl+K
+   sends one literal Ctrl+K to the focused terminal. Ctrl+] does not exit the
+   TUI. Mouse and keyboard can move, split and resize groups.
+5. While running, Scry requests the kitty keyboard protocol's disambiguated
+   keys without probing and restores the terminal on exit; embedded terminals
+   receive legacy key bytes.
+6. Outer geometry is shared across projects. Layout switches route tabs to the
+   new defaults; ordinary restart preserves manual placement and explicitly
+   closed tabs. A tab's title is its item's name; a terminal's adds its last
+   folder, never the full path.
+7. The glyph sets, first-start glyph check and per-entry overrides follow the
    design's glyph table.
 
 ## Terminals and file actions
 
 1. Agent and terminal panels render the daemon's screen rows, send input, take
-   control and scroll history. One view per session per TUI instance; a second TUI
+   control and scroll history. A per-view history view, entered by command,
+   wheel or Shift+PageUp, scrolls with PageUp/PageDown, arrows and
+   Ctrl+Home/End; typing returns to the live screen. One view per session per TUI instance; a second TUI
    instance observes the same session, padding and scrolling the canonical screen.
 2. The TUI sends a resize only for a deliberate user resize or fit. Focus, attach,
    reconnect, server-size changes and automatic collapse send none.
@@ -98,7 +109,8 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
    Open and Show act on the real file when the workspace's route is local; for a
    remote workspace they are disabled with the reason.
 4. New shell here and New agent here list the workspace's profiles of that kind and
-   create the session in the item's folder and project.
+   create the session in the item's folder and project; with one profile of
+   that kind it is created without asking.
 5. Any file under a root opens. Find file matches every file under the project's
    roots by name through the daemon's name index.
 6. Folders, roots and the palette offer New file here. It asks for a name and opens
@@ -108,8 +120,9 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
 
 ## Documents and visual rendering
 
-1. Source, Preview and Diff present one document identity. Diff uses the daemon's
-   Git diff for the file. Git is read-only.
+1. Source, Preview and Diff present one document identity, switched by a
+   one-row segmented control that reads as a control, not as text or tabs.
+   Diff uses the daemon's Git diff for the file. Git is read-only.
 2. Preview displays representative images and Mermaid diagrams visually where the
    terminal supports it. Unsupported content shows source or alt text and the reason.
    External assets never fetch automatically. Render jobs enforce input/output,
@@ -125,7 +138,7 @@ is allowed; nothing whose only option is MPL-2.0 or another license is added.
 1. Source and Preview edit one buffer with shared undo. Comments, replies and
    checkbox changes are source edits; rendered edits validate generation and source
    mapping so a stale target never edits another block. Temporary tabs become Kept
-   on editing, moving or splitting and stay Kept after saving.
+   on editing or moving and stay Kept after saving.
 2. Save sends the light save with the revision the draft started from. A changed
    server file puts the draft in Editing draft with File changed on server · Review
    changes. Review shows the base, local and server texts and offers keeping the

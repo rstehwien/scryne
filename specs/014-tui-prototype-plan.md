@@ -1103,8 +1103,8 @@ to have); and at least two styles, to prove theming.
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.
 - [ ] Record each observation as passed, failed or not observed, with the terminal.
 - [ ] Record usability findings, including layout, glyph and readability judgments.
-- [-] Decide which findings Phase 09 takes on and whether any change the spec:
-      [questions 03](014-tui-prototype-questions-03.md).
+- [x] Decide which findings Phase 09 takes on and whether any change the spec:
+      [questions 03](014-tui-prototype-questions-03.md), folded 2026-12-06.
 
 ### Acceptance criteria
 - Every observation has a result; nothing unobserved is marked passed.
@@ -1114,10 +1114,26 @@ to have); and at least two styles, to prove theming.
 
 ## Phase 09 - Adjustments and handoff
 
-Goal: fix the findings the developer chose and hand off to the production TUI spec.
+Goal: fix the findings the developer chose and hand off to the daily-use spec.
 
 ### Tasks
-- [ ] One task per chosen Phase 08 finding, written at the end of Phase 08.
+- [ ] Ctrl+P opens the palette with `>` typed; deleting `>` gives Find file
+      (Fresh `docs/features/command-palette.md`). Ctrl+K's root gets a Command
+      palette row. Tests: Ctrl+P, the `>` toggle, the root row.
+- [ ] Source, Preview and Diff as a one-row segmented control, distinct from
+      text and from tabs, with mouse hover and click. Test: a click switches.
+- [ ] Right-click selects the row or block under the pointer before the menu
+      opens, so Toggle checkbox, Add comment and Reply act on it. Test.
+- [ ] New shell here and New agent here create directly with one profile; the
+      picker's filter prompt no longer uses the selection's `>`. Tests.
+- [ ] Tab titles: the item's name; a terminal's adds its last folder, never
+      the full path. Test.
+- [ ] Labels say Agent or Shell, never Session (commands, menus, navigator,
+      status). Test: no visible label contains "Session".
+- [ ] Remove Split tab and Treat tab as: a tab holds one view; saved state
+      with internal splits restores each view as its own tab. Tests.
+- [ ] Add a Rust and a Python file to `scripts/tui-fixtures/repo`; update the
+      walkthrough.
 - [ ] Keyboard disambiguation ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
       push kitty `DISAMBIGUATE_ESCAPE_CODES` after `ratatui::try_init()` and
       pop it before `ratatui::restore()` (`tui/mod.rs`), without probing, as

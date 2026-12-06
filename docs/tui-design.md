@@ -132,7 +132,7 @@ Store user configuration separately from application-written layout state. Named
 
 # Composite tabs and responsive layout
 
-Layout splits arrange tab groups. Tab-internal splits arrange views under one tab.
+Decision (014 questions 03): until composite tabs get their own spec, a tab holds one view and Scry offers no Split tab; this section is the plan for that spec. Layout splits arrange tab groups. Tab-internal splits arrange views under one tab.
 
 A terminal composite can contain a grid of independent sessions, such as an API server, frontend server, tests, and a tunnel. Adding a terminal split asks whether to attach an existing session or launch a new one, with project, environment, profile, and cwd shown. Splitting a terminal must not ambiguously clone a running process. Each composite has a home project, defaulting to the active project when created. Its views may reference sessions from other projects or workspaces without changing session ownership. Focus mode shows or hides the whole composite by its home project; it never filters or rearranges individual internal views. Show across projects is optional, including for mixed-project composites. Each leaf labels its actual workspace/project, and commands target the focused leaf’s resource rather than assuming the home project.
 
@@ -148,7 +148,7 @@ Drag targets and keyboard Move/Split commands must distinguish group-level split
 
 Use a shallow accordion navigator rather than a deeply indented workspace/project/resource tree. Collections are optional, client-local labels grouping multiple workspaces, such as Work, Personal, or Client A. They do not create another daemon or ownership boundary. Support at most one collection level; do not allow nested collections. No collection is required: users with one or two workspaces see workspace headers directly, with no compulsory collection wrapper. Collection headers, when used, can expand independently and retain aggregate attention/change indicators while collapsed.
 
-Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows sections for Sessions, Changes, Files, and Scratch. Files may use a conventional tree inside their section.
+Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows groups for Agents, Shells, Files and Scratch, each hidden while empty; the project's menu and commands always offer New agent, New shell, New file and New folder. Files is one tree of the project's folders with Git status on every entry, coloured by status in every mode, and a filter bar: All, Changed (changed files and the folders above them) and a name filter. There is no separate Changes group. Rows show names, never full paths; the status line shows the full path of the selected or hovered row.
 
 Decision: multiple workspaces may be expanded simultaneously, but only one project is expanded in Focus mode across the client window. Workspace disclosure is a browsing operation; expanding one workspace does not collapse another or switch the active project. Activating a project collapses the previously active project, including across workspaces. Browsing or selecting a row must not silently activate another project; Enter or an explicit open activates it when needed. Collapsing a workspace or collection hides navigator contents without changing the active project or its panels. Preserve disclosure state across restarts; background events never expand it. With Focus mode off, multiple projects may be expanded.
 
@@ -294,8 +294,8 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 
 | Action | Default | Progressive alternative |
 | --- | --- | --- |
-| Command palette | F1; Ctrl+Shift+P alias | Prefix / |
-| File finder | Ctrl+P | Prefix f o |
+| Command palette | Ctrl+P (opens with `>` typed); F1 and Ctrl+Shift+P aliases | Prefix /; Command palette row in the Ctrl+K root |
+| File finder | Ctrl+P, then delete `>` | Prefix f o |
 | Browse commands | Ctrl+K then Enter | Prefix category letter opens a category; arrows browse after explicit entry |
 | Save document | Ctrl+S | Prefix f s |
 | New scratch | Ctrl+N | Prefix f n |
@@ -339,7 +339,7 @@ Embedded-terminal encoding (`terminal.rs`) keeps sending children legacy bytes. 
 
 | Key | Ghostty action | Scry use | Workaround |
 | --- | --- | --- | --- |
-| Ctrl+Shift+P | command palette | Command palette | F1 or Ctrl+K / |
+| Ctrl+Shift+P | command palette | Command palette alias | Ctrl+P, F1 or Ctrl+K / |
 | Ctrl+Shift+F | search | none; project search is Ctrl+K s p | — |
 | Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel, which reaches the app, or the history view (below); Ghostty keeps these keys on the alternate screen too |
 | Shift+Home / End | scroll to top / bottom | proposed Shift+movement selection | mouse drag; Edit group |
@@ -542,7 +542,7 @@ Basic guidance and actionable empty states are MVP requirements. A guided tutori
 
 # Visual design
 
-Draft, 2026-12-05, from the first Phase 08 findings. Its open questions V1–V10 are in [014 questions 03](../specs/014-tui-prototype-questions-03.md#visual-design); answers fold back into it.
+Decided for the daily-use spec, from the Phase 08 findings and [014 questions 03](../specs/014-tui-prototype-questions-03.md) (V1–V10 are its questions 19–28).
 
 ## Direction
 
@@ -562,7 +562,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 | --- | --- | --- | --- |
 | Panel frame and title row | every panel | normal, focused, stale | lazygit's title-in-border; focused uses the accent |
 | Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover; overflow arrows | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `<` `>` scroll caps, shortest unique names |
-| Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a segmented control with icons, not dim underlined words |
+| Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag |
 | Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
 | Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
 | Scrollbar | documents, tree, lists, terminal history | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), click jumps, thumb drags; shown on overflow |
@@ -623,7 +623,7 @@ Extend the glyph table so chrome uses icons consistently in the `nerd` set (clas
 | `history` | terminal history view | `nf-md-history` |
 | Git status | added, modified, deleted, renamed, untracked, conflict | letters (A M D R ? !) coloured by role, or icons (V5) |
 
-**Workspaces must not read as folders.** A workspace row is a header band, not a tree row: its route icon, label, host and connection state on `surface.strip`, with projects beneath. Folders never use that band.
+**Workspaces must not read as folders.** The navigator is an accordion, not one tree: a workspace is a full-width header band (route icon, label, host and connection state on `surface.strip`); a project is a sub-header with its own shade and icon; Agents, Shells and Files are labelled groups beneath it, and only Files is an indented tree. Folders never use a band.
 
 ## Previews
 
@@ -644,10 +644,35 @@ From an empty start (no connection profiles), each level explains itself and off
 
 Every empty panel says what goes there and offers its action as a button. The sandbox gains an empty mode so this can be walked from ground zero (V9).
 
-## Open questions
+## Decisions
 
-V1–V10 are questions 19–28 in
-[014 questions 03](../specs/014-tui-prototype-questions-03.md#visual-design).
+| | Decision |
+| --- | --- |
+| V1 Default theme | Neutral dark RGB theme when truecolor is reported, `terminal` otherwise; one palette command switches |
+| V2 Theme sources | Scry's own roles and theme files; Fresh's themes adapted for chrome roles; `ratatui-themes` palette values only where Fresh lacks a theme; no `opaline` |
+| V3 Syntax colours | Each built-in theme names a `two-face` syntax theme; `terminal` keeps the ANSI one |
+| V4 Borders | No full boxes: title row, background shade, single-cell dividers; accent on the focused panel's title and edge |
+| V5 Git status | Status letters coloured by role; folders above a change marked; colours show in every filter mode |
+| V6 File-type icons | In the tree, tabs and Find file |
+| V7 Hover | Every control and row, named in the status line; redraw only when the hovered target changes |
+| V8 Media previews | Daily-use spec; thumbnails made by the daemon on request |
+| V9 Empty start | `scripts/tui-sandbox.sh --empty` and a walkthrough scenario, in the daily-use spec |
+| V10 Where it lands | All visual work in the daily-use spec; 014 Phase 09 fixes behaviour only |
+
+## Other daily-use decisions
+
+| Area | Decision |
+| --- | --- |
+| Terminal support | README and `scry tui --help` recommend Ghostty, kitty, WezTerm or iTerm2 with a Nerd Font such as `JetBrainsMono Nerd Font Mono`, images on; each checked with `scripts/keyprobe.py`. New icons are designed for Nerd only, with a generic fallback |
+| Kitty keyboard check | The startup terminal query asks for kitty keyboard support beside graphics; when missing, a one-time notice names the keys that will not work and the recommended terminals, and About keeps the line. Scry still runs |
+| First-start check | Beside the glyph samples, a small image with the detected protocol and "does this show?"; no turns images off, a setting undoes it |
+| Management | Add, rename and remove workspaces (connection profiles), projects and project folders from right-click and the palette; removal confirms and says what it affects (a project's removal affects every client, deletes no files) |
+| Agents and shells | End terminates (confirmed while running), Remove clears an exited one, Rename sets the name shown in tabs |
+| New file | Opens an untitled scratch draft without a name; the first Save asks for the name, starting in the folder where New file ran; the file then shows in the tree |
+| Context menus | About eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target |
+| Tab overflow | Arrows at the strip's ends scroll it; the active tab stays visible; Go to tab lists all |
+| Arrangement | A Layout button in the status line and the tab's right-click offer Switch layout, Split right, Split down and Join; Join merges a group into its neighbour, also offered when dragging out a group's last tab. Candidate: maximize a panel to fill everything but the navigator, as Fresh and the GPUI client do |
+| Git | Status in the tree and the Changed filter; Git operations run in a shell. Fuller Git work, worktrees included, is a later spec |
 
 # Client state and implementation boundaries
 

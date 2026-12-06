@@ -282,10 +282,41 @@ implementation must remain distinguishable in documentation.
   copy and move between workspaces driven by `scry`; and local draft recovery
   (Editing draft checkpoints restored after a crash or quit) in `scry tui`.
 - [ ] Next spec: daily use of `scry tui`, so the developer can work in it
-  every day. Its scope comes from 014's Phase 08 findings and
-  [questions 03](specs/014-tui-prototype-questions-03.md) (visual design,
-  one Files tree, workspace and project management, previews, terminal
-  check); 014 itself takes no new features.
+  every day. Scope, from [questions 03](specs/014-tui-prototype-questions-03.md)
+  question 2 and the decisions in [tui-design](docs/tui-design.md#decisions):
+  visual design (roles, themes, tabs, dividers, drop zones, scrollbars,
+  hover, icons); the accordion navigator with Agents, Shells and one Files
+  tree with Git status and filters; workspace, project and project-folder
+  management; naming, ending and removing agents and shells; New file as
+  scratch until saved; previews; shorter context menus and tab overflow;
+  the terminal and image checks at startup and `--empty` start; plus
+  arrangements, attention, Markdown preview, focus and follow modes, and
+  editing with highlighting. Git stays status, the Changed filter and a
+  shell. 014 itself takes no new features.
+- [ ] Later spec: Markdown. Hybrid editing (as in edamame and
+  markdown-reader) beside the existing block edits, which become commands on
+  the block under the cursor; Mermaid drawn as text or as images on the
+  theme's background.
+- [ ] Later spec: code editing. Editor quality for small and large edits;
+  completion and LSP later.
+- [ ] Later spec: Git in the TUI beyond status, so fewer trips to a shell,
+  including worktrees across every project folder (the `git.write-v1` item
+  under Worktrees).
+- [ ] Later spec: agent conversations. List a tool's past conversations,
+  start an agent from one, and reopen the latest rather than the original.
+  The GPUI client reopens an agent's original conversation even after it
+  was switched.
+- [ ] Later spec: split tabs (several views in one tab). Removed from 014 in
+  Phase 09 until then; [tui-design](docs/tui-design.md#composite-tabs-and-responsive-layout)
+  keeps the plan.
+- [ ] Candidate: paste images (and drop files) into an agent that runs on the
+  daemon's host. The agent CLI reads its own host's clipboard and paths, so
+  the client must take the image from its local clipboard, upload it to the
+  workspace, and paste the uploaded file's path into the terminal. Needs a
+  daemon-managed uploads folder per workspace with retention, an upload
+  purpose beside `file` in the protocol, and a Paste image command in the
+  TUI and GPUI clients. Decide alongside the other daemon-managed locations:
+  the worktree root, and whether scratch files stay client-local.
 - [ ] Terminal key collisions ([notes](docs/tui-design.md#terminal-emulator-collisions)):
   Ctrl+Shift+Z undoes instead of redoing in legacy key encoding, and
   Ctrl+Shift+P opens the file finder (Ghostty sends CSI u, so not there).
