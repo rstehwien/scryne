@@ -292,7 +292,15 @@ implementation must remain distinguishable in documentation.
   the terminal and image checks at startup and `--empty` start; plus
   arrangements, attention, Markdown preview, focus and follow modes, and
   editing with highlighting. Git stays status, the Changed filter and a
-  shell. 014 itself takes no new features.
+  shell. 014 itself takes no new features. Also from the 014 Phase 09
+  review: right-click on a document, agent, shell or a panel's empty area
+  offers New file, New agent and New shell (today only file and folder
+  rows do, and agents, shells and empty areas offer none); with no
+  profiles of a kind, New agent or New shell explains how to add one
+  rather than only being disabled; and a panel area can be closed per
+  project to give its space to the others, coming back when something
+  routes to it (Fresh and the GPUI client do this), beside the maximize
+  candidate.
 - [ ] Later spec: Markdown. Hybrid editing (as in edamame and
   markdown-reader) beside the existing block edits, which become commands on
   the block under the cursor; Mermaid drawn as text or as images on the
