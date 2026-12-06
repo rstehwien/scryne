@@ -26,7 +26,7 @@ use super::document::{
     self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
 };
 use super::fetch::{DiffText, Fetched, FileCommand, FileNews};
-use super::glyphs::Glyph;
+use super::glyphs::{Glyph, GlyphSet};
 use super::layout::Role;
 use super::link::Command;
 use super::markdown::{Embed, Piece};
@@ -244,26 +244,25 @@ impl App {
         let mut shown = Vec::new();
         for (group, rect) in &self.arranged.groups {
             let Some(tab) = self.selected_tab(group) else { continue };
-            let inner = Rect {
+            let body = Rect {
                 x: rect.x + 1,
                 y: rect.y + 1,
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
             };
-            for (index, (view, (_, body))) in tab.views.iter().zip(Self::view_bodies(tab, inner)).enumerate() {
-                let Some(key) = key_of(view) else { continue };
-                if body.width == 0 || body.height < 2 {
-                    continue;
-                }
-                shown.push(Shown {
-                    key,
-                    presentation: self.presentation_of(view),
-                    tab: tab.id,
-                    view: index,
-                    header: Rect { height: 1, ..body },
-                    area: Rect { y: body.y + 1, height: body.height - 1, ..body },
-                });
+            let Some(view) = tab.focused_view() else { continue };
+            let Some(key) = key_of(view) else { continue };
+            if body.width == 0 || body.height < 2 {
+                continue;
             }
+            shown.push(Shown {
+                key,
+                presentation: self.presentation_of(view),
+                tab: tab.id,
+                view: tab.focused,
+                header: Rect { height: 1, ..body },
+                area: Rect { y: body.y + 1, height: body.height - 1, ..body },
+            });
         }
         shown
     }
@@ -271,7 +270,9 @@ impl App {
     /// The document under the pointer: scrolling it moves no focus.
     pub(super) fn document_at(&self, hit: Option<Hit>) -> Option<DocKey> {
         let resource = match hit? {
-            Hit::View { tab, view, .. } => self.panels.tab(tab)?.views.get(view)?.clone(),
+            Hit::View { tab, view, .. } | Hit::Doc { tab, view, .. } | Hit::Presentation { tab, view, .. } => {
+                self.panels.tab(tab)?.views.get(view)?.clone()
+            }
             Hit::Content { group } => self.selected_tab(&group)?.focused_view()?.clone(),
             _ => return None,
         };
@@ -706,6 +707,68 @@ impl App {
         }
     }
 
+    /// Why a tab's document cannot be shown as `presentation` now, if it
+    /// cannot: the reason its command would give.
+    pub fn switch_unavailable(&self, tab: u64, presentation: Presentation) -> Option<String> {
+        let Some(Resource::File { workspace, path }) = self.panels.tab(tab).and_then(Tab::focused_view) else {
+            return Some("not a document".into());
+        };
+        let cmd = match presentation {
+            Presentation::Source => super::commands::Cmd::ShowSource,
+            Presentation::Preview => super::commands::Cmd::ShowPreview,
+            Presentation::Diff => super::commands::Cmd::ShowDiff,
+        };
+        let item = super::commands::Item::File { workspace: workspace.clone(), path: path.clone() };
+        self.check(cmd, &super::commands::Target { item, tab: Some(tab), group: None }).err()
+    }
+
+    /// Draws the one-row Source, Preview and Diff control: a bracketed
+    /// button group, unlike a tab strip or text. Each segment is normal,
+    /// hovered (underlined), active (reversed) or unavailable (dim).
+    /// Returns where the status text may start.
+    fn draw_switch(&mut self, key: &DocKey, tab: u64, view: usize, body: Rect, buf: &mut Buffer) -> u16 {
+        let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
+        let presentation = self.presentation_of(&resource);
+        let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+        let separator = if self.glyphs.set() == GlyphSet::Ascii { "|" } else { "│" };
+        let end = body.right();
+        let mut x = body.x;
+        let put = |x: &mut u16, text: &str, style: Style, buf: &mut Buffer| -> Option<Rect> {
+            let width = u16::try_from(super::glyphs::width(text)).unwrap_or(u16::MAX).min(end.saturating_sub(*x));
+            if width == 0 {
+                return None;
+            }
+            buf.set_stringn(*x, body.y, text, usize::from(width), style);
+            let rect = Rect { x: *x, y: body.y, width, height: 1 };
+            *x += width;
+            Some(rect)
+        };
+        put(&mut x, "[", dim(), buf);
+        for (index, choice) in Presentation::ALL.into_iter().enumerate() {
+            if index > 0 {
+                put(&mut x, separator, dim(), buf);
+            }
+            let label = format!(" {} ", choice.label());
+            let width = u16::try_from(label.len()).unwrap_or(u16::MAX);
+            let rect = Rect { x, y: body.y, width, height: 1 };
+            let hovered = self.pointer.is_some_and(|(px, py)| rect.contains((px, py).into()));
+            let style = if choice == presentation {
+                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+            } else if self.switch_unavailable(tab, choice).is_some() {
+                dim()
+            } else if hovered {
+                Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            } else {
+                Style::new()
+            };
+            let Some(rect) = put(&mut x, &label, style, buf) else { break };
+            let hit = Hit::Presentation { group: group.clone(), tab, view, presentation: choice };
+            self.hits.push((rect, hit));
+        }
+        put(&mut x, "]", dim(), buf);
+        x
+    }
+
     /// What a document view's header says after its switch.
     fn document_status(&self, key: &DocKey, presentation: Presentation) -> String {
         let Some(doc) = self.docs.get(key) else { return String::new() };
@@ -758,24 +821,8 @@ impl App {
         }
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
-        let mut x = body.x;
+        let x = self.draw_switch(key, tab, view, body, buf);
         let end = body.right();
-        for choice in Presentation::ALL {
-            if x >= end {
-                break;
-            }
-            let label = format!(" {} ", choice.label());
-            let width = u16::try_from(label.len()).unwrap_or(u16::MAX).min(end - x);
-            let style = if choice == presentation {
-                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-            } else {
-                dim().add_modifier(Modifier::UNDERLINED)
-            };
-            buf.set_stringn(x, body.y, &label, usize::from(width), style);
-            self.hits
-                .push((Rect { x, y: body.y, width, height: 1 }, Hit::Presentation { tab, view, presentation: choice }));
-            x += width;
-        }
         if x + 1 < end {
             let status = self.document_status(key, presentation);
             buf.set_stringn(x + 1, body.y, status, usize::from(end - x - 1), dim());

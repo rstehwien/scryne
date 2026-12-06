@@ -59,7 +59,7 @@ impl Category {
             Self::Edit => "Edit",
             Self::Search => "Search",
             Self::Projects => "Projects and workspaces",
-            Self::Agents => "Agents and sessions",
+            Self::Agents => "Agents and shells",
             Self::Git => "Git and review",
             Self::Views => "Views and layout",
             Self::Attention => "Attention",
@@ -69,6 +69,11 @@ impl Category {
 
     pub fn by_key(key: char) -> Option<Self> {
         Self::ALL.into_iter().find(|category| category.key() == key)
+    }
+
+    /// Its position in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|category| *category == self).unwrap_or(0)
     }
 }
 
@@ -105,6 +110,7 @@ pub enum Cmd {
     NewShellHere,
     TakeControl,
     FitTerminal,
+    ScrollHistory,
     EndSession,
     ShowChanges,
     ShowDiff,
@@ -113,7 +119,6 @@ pub enum Cmd {
     SplitRight,
     SplitDown,
     MovePanel,
-    SplitTab,
     CloseView,
     CloseTab,
     NextTab,
@@ -125,7 +130,6 @@ pub enum Cmd {
     ResizeSplit,
     OpenPanel,
     UseGroup,
-    TreatAs,
     AcrossProjects,
     HideArea,
     ShowAreas,
@@ -149,12 +153,13 @@ pub enum Needs {
     Workspace,
     /// A project; with none resolved, a project picker opens.
     Project,
+    /// An agent or shell.
     Session,
-    /// A session, a changed file or an open file.
+    /// An agent or shell, a changed file or an open file.
     Openable,
     /// A file or folder: a changed file, a project root or an open file.
     Path,
-    /// Where a new session starts: a file or folder, or a project.
+    /// Where a new agent or shell starts: a file or folder, or a project.
     Place,
     /// A folder to create a file in: a folder or root, a file's folder, or
     /// a project's first root.
@@ -163,7 +168,7 @@ pub enum Needs {
     Terminal,
     /// A tab.
     Tab,
-    /// A tab of views, not the Projects or Attention panel.
+    /// A tab of a resource, not the Projects or Attention panel.
     Composite,
     /// A document open in this client.
     Document,
@@ -218,7 +223,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 64] = [
         Self::FindFile,
         Self::NewFileHere,
         Self::Open,
@@ -249,6 +254,7 @@ impl Cmd {
         Self::NewShellHere,
         Self::TakeControl,
         Self::FitTerminal,
+        Self::ScrollHistory,
         Self::EndSession,
         Self::ShowChanges,
         Self::ShowDiff,
@@ -257,7 +263,6 @@ impl Cmd {
         Self::SplitRight,
         Self::SplitDown,
         Self::MovePanel,
-        Self::SplitTab,
         Self::CloseView,
         Self::CloseTab,
         Self::NextTab,
@@ -269,7 +274,6 @@ impl Cmd {
         Self::ResizeSplit,
         Self::OpenPanel,
         Self::UseGroup,
-        Self::TreatAs,
         Self::AcrossProjects,
         Self::HideArea,
         Self::ShowAreas,
@@ -301,14 +305,13 @@ impl Cmd {
         match self {
             Self::FindFile => Meta {
                 aliases: "open file go to file finder",
-                bindings: const { &[Binding::ctrl('p', "Ctrl+P")] },
                 ..m(
                     "file.find",
                     "Find file",
                     Files,
                     'o',
                     Needs::Nothing,
-                    "Every file under the active project's roots, by name, and its changes",
+                    "Every file under the active project's roots, by name, and its changes; also Ctrl+P, Backspace",
                 )
             },
             Self::NewFileHere => Meta {
@@ -404,7 +407,7 @@ impl Cmd {
             Self::Quit => Meta {
                 aliases: "exit close scry",
                 bindings: const { &[Binding::ctrl('q', "Ctrl+Q")] },
-                ..m("app.quit", "Quit", Files, 'q', Needs::Nothing, "Leave the TUI; sessions keep running")
+                ..m("app.quit", "Quit", Files, 'q', Needs::Nothing, "Leave the TUI; agents and shells keep running")
             },
             Self::Undo => Meta {
                 bindings: const { &[Binding::ctrl('z', "Ctrl+Z")] },
@@ -560,16 +563,27 @@ impl Cmd {
                     Agents,
                     'f',
                     Needs::Terminal,
-                    "Resize the session to this view; never takes another client's control",
+                    "Resize the terminal to this view; never takes another client's control",
+                )
+            },
+            Self::ScrollHistory => Meta {
+                aliases: "scrollback history scroll back output",
+                ..m(
+                    "session.scroll-history",
+                    "Scroll history",
+                    Agents,
+                    'h',
+                    Needs::Terminal,
+                    "PgUp/PgDn, arrows, Ctrl+Home/End scroll its output; Esc or typing goes live",
                 )
             },
             Self::EndSession => m(
                 "session.end",
-                "End session",
+                "End agent or shell",
                 Agents,
                 'e',
-                Needs::Later("the prototype never ends sessions; closing a view leaves them running"),
-                "Terminate the session's process",
+                Needs::Later("the prototype never ends agents or shells; closing a view leaves them running"),
+                "Terminate its process",
             ),
             Self::ShowChanges => Meta {
                 aliases: "git status diff review",
@@ -616,16 +630,12 @@ impl Cmd {
                 aliases: "drag tab move to group",
                 ..m("view.move", "Move panel to group", Views, 'm', Needs::Tab, "Remembered for this resource")
             },
-            Self::SplitTab => Meta {
-                aliases: "internal split composite",
-                ..m("view.split-tab", "Split tab", Views, 'v', Needs::Composite, "Another view inside this tab")
-            },
             Self::CloseView => Meta {
                 bindings: const { &[Binding::ctrl('w', "Ctrl+W")] },
-                ..m("view.close", "Close view", Views, 'c', Needs::Tab, "Sessions keep running")
+                ..m("view.close", "Close view", Views, 'c', Needs::Tab, "Agents and shells keep running")
             },
             Self::CloseTab => {
-                m("view.close-tab", "Close tab", Views, 'x', Needs::Tab, "Every view of the tab; sessions keep running")
+                m("view.close-tab", "Close tab", Views, 'x', Needs::Tab, "Agents and shells keep running")
             }
             Self::NextTab => m("view.next-tab", "Next tab", Views, ']', Needs::Nothing, "In the focused group"),
             Self::PreviousTab => {
@@ -661,7 +671,6 @@ impl Cmd {
                 Needs::Nothing,
                 "Where new panels of a type open",
             ),
-            Self::TreatAs => m("view.treat-as", "Treat tab as…", Views, 'a', Needs::Composite, "Its routing role"),
             Self::AcrossProjects => Meta {
                 aliases: "pin",
                 ..m(
@@ -722,6 +731,7 @@ impl Cmd {
                 bindings: const {
                     &[
                         Binding::key(KeyCode::F(1), KeyModifiers::NONE, "F1"),
+                        Binding::ctrl('p', "Ctrl+P"),
                         Binding::key(
                             KeyCode::Char('p'),
                             KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
@@ -729,7 +739,14 @@ impl Cmd {
                         ),
                     ]
                 },
-                ..m("help.palette", "Command palette", Help, 'p', Needs::Nothing, "Also Ctrl+K /")
+                ..m(
+                    "help.palette",
+                    "Command palette",
+                    Help,
+                    'p',
+                    Needs::Nothing,
+                    "Also Ctrl+K /; Backspace past its > finds files",
+                )
             },
             Self::ContextActions => Meta {
                 bindings: const { &[Binding::key(KeyCode::F(10), KeyModifiers::SHIFT, "Shift+F10")] },
@@ -866,14 +883,14 @@ impl Target {
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
         ActivateProject, CopyPath, CopyRelativePath, DismissAttention, EndSession, FitTerminal, NewAgentHere,
-        NewFileHere, NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, ShowChanges, ShowInFileManager,
-        TakeControl,
+        NewFileHere, NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, ScrollHistory, ShowChanges,
+        ShowInFileManager, TakeControl,
     };
     let mut commands = match &target.item {
         Item::None => Vec::new(),
         Item::Workspace(_) => vec![Reconnect, ReconnectAll],
         Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewAgentHere, NewShellHere],
-        Item::Session { .. } => vec![Open, TakeControl, FitTerminal, DismissAttention, EndSession],
+        Item::Session { .. } => vec![Open, TakeControl, FitTerminal, ScrollHistory, DismissAttention, EndSession],
         Item::Change { .. } | Item::Entry { folder: false, .. } => {
             vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
         }
@@ -908,8 +925,6 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             Cmd::MovePanel,
             Cmd::SplitRight,
             Cmd::SplitDown,
-            Cmd::SplitTab,
-            Cmd::TreatAs,
             Cmd::AcrossProjects,
             Cmd::ResetPlacement,
             Cmd::CloseView,
@@ -941,7 +956,7 @@ mod tests {
     fn direct_bindings_resolve_without_clashing() {
         let key = |code, modifiers| KeyEvent::new(code, modifiers);
         assert_eq!(Cmd::bound_to(&key(KeyCode::Char('w'), KeyModifiers::CONTROL)), Some(Cmd::CloseView));
-        assert_eq!(Cmd::bound_to(&key(KeyCode::Char('p'), KeyModifiers::CONTROL)), Some(Cmd::FindFile));
+        assert_eq!(Cmd::bound_to(&key(KeyCode::Char('p'), KeyModifiers::CONTROL)), Some(Cmd::Palette));
         let palette = key(KeyCode::Char('P'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
         assert_eq!(Cmd::bound_to(&palette), Some(Cmd::Palette));
         assert_eq!(Cmd::bound_to(&key(KeyCode::F(6), KeyModifiers::SHIFT)), Some(Cmd::PreviousGroup));

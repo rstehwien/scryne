@@ -48,6 +48,10 @@ pub struct Term {
     /// The absolute index of the first row shown; `None` is the screen's
     /// first row, at the view's top.
     pub top: Option<u64>,
+    /// The view is in its history view: the paging keys and arrows scroll,
+    /// Escape returns to the live screen, and other keys return to it and
+    /// go to the program.
+    pub history: bool,
     /// Columns scrolled past on the left, for a screen wider than the view.
     pub left: u32,
     /// A resize to this size is in flight.
@@ -147,9 +151,10 @@ impl Term {
         self.left = u32::try_from((i64::from(self.left) + delta).clamp(0, most)).unwrap_or_default();
     }
 
-    /// Back to the screen, as typing does.
+    /// Back to the live screen, out of the history view, as typing does.
     pub fn follow(&mut self) {
         self.top = None;
+        self.history = false;
     }
 
     /// The history rows to fetch for a view `height` rows high: some are
@@ -343,8 +348,12 @@ pub fn status(term: &Term, control: &Control, view: Size) -> String {
     if let Some(desired) = term.desired {
         parts.push(format!("resize to {}×{} refused; it applies when you type here", desired.cols, desired.rows));
     }
-    if term.top.is_some_and(|top| top < term.screen_start()) {
-        parts.push(format!("history −{}", term.screen_start() - term.top.unwrap_or_default()));
+    let back = term.top.filter(|top| *top < term.screen_start()).map(|top| term.screen_start() - top);
+    if term.history {
+        let at = back.map_or_else(|| "at the end".to_string(), |back| format!("−{back}"));
+        parts.push(format!("History view {at}: PgUp/PgDn ↑↓ Ctrl+Home/End scroll, Esc or typing goes live"));
+    } else if let Some(back) = back {
+        parts.push(format!("history −{back}"));
     }
     parts.push("Ctrl+K commands".into());
     parts.join(" · ")
@@ -393,7 +402,9 @@ fn tilde_key(code: u8, m: u8) -> Vec<u8> {
 }
 
 /// The bytes a key sends to the program, by the screen's modes; `None`
-/// for keys a terminal does not send.
+/// for keys a terminal does not send. Always the legacy encoding, whatever
+/// encoding the key arrived in: keys disambiguated by the kitty keyboard
+/// protocol, such as Ctrl+Shift+Z or Ctrl+I, send what they would have.
 pub fn encode_key(key: &KeyEvent, modes: &Modes) -> Option<Vec<u8>> {
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -409,6 +420,11 @@ pub fn encode_key(key: &KeyEvent, modes: &Modes) -> Option<Vec<u8>> {
             Some(byte) => escaped(vec![byte]),
             None => escaped(c.to_string().into_bytes()),
         },
+        // Disambiguated, Alt+Shift+a arrives as `a` with Shift: the
+        // letter's case is the program's.
+        KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::SHIFT) => {
+            escaped(c.to_uppercase().collect::<String>().into_bytes())
+        }
         KeyCode::Char(c) => escaped(c.to_string().into_bytes()),
         KeyCode::Enter => escaped(b"\r".to_vec()),
         KeyCode::Tab => escaped(b"\t".to_vec()),
@@ -421,6 +437,7 @@ pub fn encode_key(key: &KeyEvent, modes: &Modes) -> Option<Vec<u8>> {
         KeyCode::Left => Some(cursor_key('D', m, modes.application_cursor)),
         KeyCode::Home => Some(cursor_key('H', m, modes.application_cursor)),
         KeyCode::End => Some(cursor_key('F', m, modes.application_cursor)),
+        KeyCode::KeypadBegin => Some(cursor_key('E', m, modes.application_cursor)),
         KeyCode::Insert => Some(tilde_key(2, m)),
         KeyCode::Delete => Some(tilde_key(3, m)),
         KeyCode::PageUp => Some(tilde_key(5, m)),
@@ -550,6 +567,40 @@ pub(crate) mod tests {
         assert_eq!(encode(key(KeyCode::F(5), none), &normal), b"\x1b[15~");
         assert_eq!(encode(key(KeyCode::F(12), KeyModifiers::SHIFT), &normal), b"\x1b[24;2~");
         assert_eq!(encode_key(&key(KeyCode::CapsLock, none), &normal), None);
+    }
+
+    /// With the kitty keyboard protocol's disambiguation pushed, keys that
+    /// used to share a byte arrive apart; the program still gets the
+    /// legacy bytes.
+    #[test]
+    fn disambiguated_keys_still_send_legacy_bytes() {
+        let key = |code, modifiers| KeyEvent::new(code, modifiers);
+        let normal = modes(false, false);
+        let encode = |k: KeyEvent| encode_key(&k, &normal).unwrap();
+        let ctrl = KeyModifiers::CONTROL;
+        let shift = KeyModifiers::SHIFT;
+        let alt = KeyModifiers::ALT;
+        assert_eq!(encode(key(KeyCode::Char('z'), ctrl | shift)), [0x1a], "Ctrl+Shift+Z is Ctrl+Z");
+        assert_eq!(encode(key(KeyCode::Char('p'), ctrl | shift)), [0x10]);
+        assert_eq!(encode(key(KeyCode::Char('z'), ctrl | shift | alt)), [0x1b, 0x1a]);
+        assert_eq!(encode(key(KeyCode::Char('i'), ctrl)), b"\t", "Ctrl+I is Tab");
+        assert_eq!(encode(key(KeyCode::Char('m'), ctrl)), b"\r", "Ctrl+M is Enter");
+        assert_eq!(encode(key(KeyCode::Char('['), ctrl)), [0x1b], "Ctrl+[ is Escape");
+        assert_eq!(encode(key(KeyCode::Char(' '), ctrl)), [0]);
+        assert_eq!(encode(key(KeyCode::Char('a'), alt | shift)), b"\x1bA", "Alt+Shift+A keeps its case");
+        assert_eq!(encode(key(KeyCode::Char('a'), shift)), b"A");
+        assert_eq!(encode(key(KeyCode::Esc, shift)), [0x1b]);
+        assert_eq!(encode(key(KeyCode::Esc, alt)), [0x1b, 0x1b]);
+        assert_eq!(encode(key(KeyCode::Enter, shift)), b"\r");
+        assert_eq!(encode(key(KeyCode::Enter, ctrl)), b"\r");
+        assert_eq!(encode(key(KeyCode::Tab, ctrl)), b"\t");
+        assert_eq!(encode(key(KeyCode::BackTab, shift)), b"\x1b[Z");
+        assert_eq!(encode(key(KeyCode::Backspace, ctrl)), [0x08]);
+        assert_eq!(encode(key(KeyCode::KeypadBegin, none())), b"\x1b[E", "the keypad's 5");
+    }
+
+    fn none() -> KeyModifiers {
+        KeyModifiers::NONE
     }
 
     #[test]

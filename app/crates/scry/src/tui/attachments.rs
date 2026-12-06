@@ -217,7 +217,7 @@ fn created(operation: &Operation) -> Result<Id, String> {
         .get("sessionId")
         .and_then(Value::as_str)
         .and_then(|id| Id::new(id).ok())
-        .ok_or_else(|| "the daemon named no session".into())
+        .ok_or_else(|| "the daemon's reply named nothing it started".into())
 }
 
 fn cells(row: &scryne_protocol::types::Row) -> Option<Size> {

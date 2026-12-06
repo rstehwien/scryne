@@ -181,7 +181,7 @@ const CONFIG_RESET: &[Step] = &[
     Step {
         title: "Restore defaults · preferences",
         lines: &[
-            "Backs up tui.toml, then writes default preferences. Connections, credentials, drafts, scratches, Trash, projects and sessions stay.",
+            "Backs up tui.toml, then writes default preferences. Connections, credentials, drafts, scratches, Trash, projects, agents and shells stay.",
             "tui.toml is open in Editing draft (even with no differences left): resolve it first.",
         ],
         choices: &[

@@ -87,7 +87,12 @@ mod tests {
             Some(ProjectRef { workspace: "alpha".into(), project: "p1".into() }),
             Resource::Session { workspace: "alpha".into(), session: "s1".into() },
         );
-        panels.add_view(tab, Resource::File { workspace: "alpha".into(), path: "/s/a.md".into() }, true);
+        panels.open(
+            "documents",
+            Role::Document,
+            None,
+            Resource::File { workspace: "alpha".into(), path: "/s/a.md".into() },
+        );
         panels.move_tab(tab, "documents", true);
         let state = State {
             version: 1,

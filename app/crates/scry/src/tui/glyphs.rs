@@ -69,7 +69,7 @@ const TABLE: [(Glyph, &str, &str, &str, &str, &str); 15] = [
     // nf-md-source_commit
     (Glyph::Review, "review", "Commits awaiting review", "\u{f0718}", "◇", "review"),
     // nf-md-play_circle
-    (Glyph::Running, "running", "Running sessions", "\u{f040c}", "↻", "run"),
+    (Glyph::Running, "running", "Running agents and shells", "\u{f040c}", "↻", "run"),
     // nf-md-cloud_question
     (Glyph::Stale, "stale", "Stale or unknown state", "\u{f0a39}", "◌", "stale"),
     // nf-md-lan_disconnect
@@ -79,9 +79,9 @@ const TABLE: [(Glyph, &str, &str, &str, &str, &str); 15] = [
     // nf-md-arrow_down
     (Glyph::Behind, "behind", "Branch behind upstream", "\u{f0045}", "↓", "behind"),
     // nf-md-robot
-    (Glyph::Agent, "agent", "Agent session or profile", "\u{f06a9}", "◆", "agent"),
+    (Glyph::Agent, "agent", "Agent or agent profile", "\u{f06a9}", "◆", "agent"),
     // nf-oct-terminal
-    (Glyph::Shell, "shell", "Shell session or profile", "\u{f489}", "❯", "shell"),
+    (Glyph::Shell, "shell", "Shell or shell profile", "\u{f489}", "❯", "shell"),
     // nf-md-folder
     (Glyph::Folder, "folder", "Folder", "\u{f024b}", "▸", ">"),
     // nf-md-file

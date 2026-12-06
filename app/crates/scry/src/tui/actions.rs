@@ -24,8 +24,10 @@ use super::panels::{ProjectRef, Resource};
 use super::places::Place;
 use super::terminal::Attach;
 
-/// Roles a user can route or treat a tab as.
+/// Roles a user can route a group's new tabs by.
 const ROLES: [Role; 4] = [Role::Agent, Role::Document, Role::Terminal, Role::Scratch];
+/// The command palette's title.
+pub const PALETTE: &str = "Command palette";
 
 impl App {
     /// The target of a command opened from the focused panel: the selected
@@ -156,7 +158,7 @@ impl App {
             Needs::Session => match &target.item {
                 Item::Session { workspace, session, .. } if self.session_exists(workspace, session) => {}
                 Item::Session { .. } => return Err(gone()),
-                _ => return Err("select a session first".into()),
+                _ => return Err("select an agent or shell first".into()),
             },
             Needs::Openable => match &target.item {
                 Item::Session { workspace, session, .. } if !self.session_exists(workspace, session) => {
@@ -171,7 +173,7 @@ impl App {
                     return Err("a folder opens in Projects: Enter or → shows what is in it".into());
                 }
                 Item::Session { .. } | Item::Change { .. } | Item::File { .. } | Item::Entry { .. } => {}
-                _ => return Err("select a session or a file first".into()),
+                _ => return Err("select an agent, a shell or a file first".into()),
             },
             Needs::Path => {
                 if !matches!(
@@ -222,12 +224,23 @@ impl App {
                     return Err(gone());
                 }
                 let key = (workspace.clone(), session.as_str().to_string());
-                let attached = self.terms.get(&key).is_some_and(|term| term.attach == Attach::Ready);
+                let term = self.terms.get(&key);
+                let resource =
+                    Resource::Session { workspace: workspace.clone(), session: session.as_str().to_string() };
+                if cmd == Cmd::ScrollHistory {
+                    // An exited program's last screen and history stay readable.
+                    if term.is_none_or(|term| term.replica.is_none()) {
+                        return Err("its terminal is not open in this client".into());
+                    }
+                    if self.pane(&resource).is_none() {
+                        return Err("its view is not on screen".into());
+                    }
+                    return Ok(());
+                }
+                let attached = term.is_some_and(|term| term.attach == Attach::Ready);
                 if !attached || !self.workspace(workspace).is_some_and(super::model::Workspace::live) {
                     return Err("its terminal is not open and attached in this client".into());
                 }
-                let resource =
-                    Resource::Session { workspace: workspace.clone(), session: session.as_str().to_string() };
                 if cmd == Cmd::FitTerminal && self.pane_size(&resource).is_none() {
                     return Err("its view is not on screen, so there is nothing to fit it to".into());
                 }
@@ -237,6 +250,9 @@ impl App {
                     return Err("select an open document first".into());
                 };
                 let doc = self.docs.get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
+                if cmd == Cmd::ShowPreview && super::document::format_of(path) == super::document::Format::Text {
+                    return Err("Preview renders Markdown and images; this file shows as Source".into());
+                }
                 if matches!(cmd, Cmd::ShowDiff | Cmd::ChooseDiffTarget) && doc.repository.is_none() {
                     return Err(if doc.location.is_some() {
                         "the file is not in a Git repository the daemon found".into()
@@ -356,13 +372,6 @@ impl App {
                 }
             }
             Cmd::MovePanel => self.move_picker(tab, target),
-            Cmd::SplitTab => {
-                let choices = vec![
-                    Choice::new("Beside: views side by side", Pick::SplitDirection { tab, stacked: false }),
-                    Choice::new("Below: views stacked", Pick::SplitDirection { tab, stacked: true }),
-                ];
-                self.picker("Split tab", "Inside this tab", choices, target);
-            }
             Cmd::CloseView | Cmd::CloseTab => {
                 let whole = cmd == Cmd::CloseTab;
                 if !self.guard_close(tab, whole) {
@@ -406,21 +415,6 @@ impl App {
                     })
                     .collect();
                 self.picker("Use this group for new…", &label, choices, target);
-            }
-            Cmd::TreatAs => {
-                let current = self.panels.tab(tab).map(|found| found.role);
-                let choices = ROLES
-                    .iter()
-                    .map(|role| {
-                        let mut choice =
-                            Choice::new(format!("Treat as {}", role.name()), Pick::TreatAs { tab, role: *role });
-                        if current == Some(*role) {
-                            choice.detail = "current".into();
-                        }
-                        choice
-                    })
-                    .collect();
-                self.picker("Treat tab as", "Routing role", choices, target);
             }
             Cmd::AcrossProjects => {
                 if let Some(found) = self.panels.tab_mut(tab) {
@@ -515,12 +509,17 @@ impl App {
                     return vec![Effect::Host(Action::Reveal(PathBuf::from(&place.path)))];
                 }
             }
-            Cmd::NewAgentHere | Cmd::NewShellHere => self.profile_picker(cmd == Cmd::NewAgentHere, target),
+            Cmd::NewAgentHere | Cmd::NewShellHere => return self.profile_picker(cmd == Cmd::NewAgentHere, target),
             Cmd::TakeControl => {
                 if let Item::Session { workspace, session, .. } = &target.item
                     && let Some(index) = self.workspaces.iter().position(|space| space.name == *workspace)
                 {
                     return vec![Effect::Link(index, Command::TakeControl(session.clone()))];
+                }
+            }
+            Cmd::ScrollHistory => {
+                if let Item::Session { workspace, session, .. } = &target.item {
+                    self.enter_history(workspace, session.as_str());
                 }
             }
             Cmd::FitTerminal => {
@@ -644,14 +643,15 @@ impl App {
         }
     }
 
-    /// The workspace's profiles of a kind, to start one in the target's folder.
-    fn profile_picker(&mut self, agent: bool, target: Target) {
-        let Some(place) = self.place_of(&target) else { return };
-        let Some(space) = self.workspace(&place.workspace) else { return };
+    /// The workspace's profiles of a kind, to start one in the target's
+    /// folder; with only one, it starts without asking.
+    fn profile_picker(&mut self, agent: bool, target: Target) -> Vec<Effect> {
+        let Some(place) = self.place_of(&target) else { return Vec::new() };
+        let Some(space) = self.workspace(&place.workspace) else { return Vec::new() };
         let cwd = place.cwd(&space.workspace_id);
         let folder = place.folder_path();
         let role = if agent { Role::Agent } else { Role::Terminal };
-        let choices = self
+        let mut choices: Vec<Choice<Pick>> = self
             .profiles(&place.workspace, agent)
             .into_iter()
             .map(|(profile, name, detail)| {
@@ -669,10 +669,17 @@ impl App {
                 choice
             })
             .collect();
+        if choices.len() == 1
+            && let Some(Choice { value: Pick::Create(creation), .. }) = choices.pop()
+        {
+            self.dirty = true;
+            return self.create(*creation);
+        }
         let project =
             place.project.as_ref().map_or_else(|| "no project".into(), |id| self.project_label(&place.workspace, id));
         let title = if agent { "New agent here" } else { "New shell here" };
         self.picker(title, &format!("{} › {project} › {folder}", place.workspace), choices, target);
+        Vec::new()
     }
 
     /// The size a new session's view would have where its role routes.
@@ -748,13 +755,6 @@ impl App {
                 self.live.def.destinations.insert(role.name().to_string(), group.clone());
                 self.notice = Some(format!("New {} open in {}", role.plural(), self.live.label(&group)));
             }
-            Pick::TreatAs { tab, role } => {
-                if !closed(self, tab)
-                    && let Some(found) = self.panels.tab_mut(tab)
-                {
-                    found.role = role;
-                }
-            }
             Pick::HideArea(id) => {
                 self.live.hidden.insert(id.clone());
                 if self.live.contains(&id, &self.focus)
@@ -792,26 +792,6 @@ impl App {
                 self.nav.select(Key::Workspace(workspace));
                 self.reveal(&Resource::Projects);
             }
-            Pick::SplitDirection { tab, stacked } => {
-                if !closed(self, tab) {
-                    self.view_picker(tab, stacked, target);
-                }
-            }
-            Pick::AddView { tab, item, stacked } => {
-                if !closed(self, tab)
-                    && let Some((resource, ..)) = self.openable(&item)
-                {
-                    if self.panels.find(&resource).is_some() {
-                        self.notice = Some("that is already shown; one view per session in this client".into());
-                    } else {
-                        self.keep(tab);
-                        self.panels.add_view(tab, resource, stacked);
-                        let view = self.panels.tab(tab).map_or(0, |found| found.focused);
-                        let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
-                        self.set_focus(Point { group, tab: Some(tab), view });
-                    }
-                }
-            }
         }
         self.dirty = true;
         Vec::new()
@@ -843,7 +823,42 @@ impl App {
             .collect();
         let scope =
             category.map_or_else(|| "Commands".to_string(), |category| format!("Commands › {}", category.label()));
-        self.picker("Command palette", &scope, choices, target);
+        let mut picker = Picker::new(PALETTE, scope, choices);
+        if category.is_none() {
+            // As in Fresh: `>` for commands; deleting it finds files.
+            picker.prefix = Some('>');
+            picker.set_query(">");
+            picker.note = "Backspace past > finds files".into();
+        }
+        self.overlay = Some(Overlay::Picker(Box::new(picker), target));
+    }
+
+    /// The palette's query changed: deleting its `>` turns it into Find
+    /// file, and `>` typed into Find file turns it back, the target kept.
+    pub(super) fn switch_palette(&mut self) {
+        let Some(Overlay::Picker(picker, target)) = &self.overlay else { return };
+        let (query, target) = (picker.query.clone(), target.clone());
+        let palette = picker.title == PALETTE && picker.prefix == Some('>');
+        let finder = picker.title == super::browse::FIND_FILE && self.finder.is_some();
+        if palette && !query.starts_with('>') {
+            if self.nav.active.is_none() {
+                self.notice = Some("Activate a project first: Find file searches the active project".into());
+                if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+                    picker.set_query(&format!(">{query}"));
+                }
+                return;
+            }
+            self.file_finder(target);
+            if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+                picker.set_query(&query);
+            }
+        } else if finder && query.starts_with('>') {
+            self.finder = None;
+            self.open_palette(target, None);
+            if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+                picker.set_query(&query);
+            }
+        }
     }
 
     /// Context actions for a target, at a cell or by the focused group.
@@ -920,16 +935,11 @@ impl App {
                 choices.push(choice);
             }
             for tab in tabs {
-                for (view, resource) in tab.views.iter().enumerate() {
-                    let mut name = format!("{label} › {}", self.tab_label(&tab));
-                    if tab.views.len() > 1 {
-                        name = format!("{name} › {}", self.view_label(resource));
-                    }
-                    let mut choice =
-                        Choice::new(name, Pick::Focus(Point { group: group.clone(), tab: Some(tab.id), view }));
-                    choice.detail = hidden.into();
-                    choices.push(choice);
-                }
+                let name = format!("{label} › {}", self.tab_label(&tab));
+                let mut choice =
+                    Choice::new(name, Pick::Focus(Point { group: group.clone(), tab: Some(tab.id), view: 0 }));
+                choice.detail = hidden.into();
+                choices.push(choice);
             }
         }
         self.picker("Focus view", "Groups and views", choices, target);
@@ -957,41 +967,6 @@ impl App {
             })
             .collect();
         self.picker("Open panel", "Open panels", choices, target);
-    }
-
-    /// Sessions and changed files not shown anywhere yet, for a new view.
-    fn view_picker(&mut self, tab: u64, stacked: bool, target: Target) {
-        let mut choices = Vec::new();
-        for workspace in &self.workspaces {
-            for project in workspace.projects() {
-                for session in workspace.sessions_of(Some(&project.id)) {
-                    let item = Item::Session {
-                        workspace: workspace.name.clone(),
-                        project: Some(project.id.clone()),
-                        session: session.id.clone(),
-                    };
-                    let shown =
-                        self.openable(&item).is_some_and(|(resource, ..)| self.panels.find(&resource).is_some());
-                    if !shown {
-                        let mut choice =
-                            Choice::new(workspace.session_label(session), Pick::AddView { tab, item, stacked });
-                        choice.detail = format!("{} › {}", workspace.name, workspace.project_name(&project.id));
-                        choices.push(choice);
-                    }
-                }
-            }
-        }
-        let files = self.files_of_active();
-        for (label, detail, item) in files {
-            let shown = self.openable(&item).is_some_and(|(resource, ..)| self.panels.find(&resource).is_some());
-            if !shown && matches!(item, Item::Change { .. }) {
-                let mut choice = Choice::new(label, Pick::AddView { tab, item, stacked });
-                choice.detail = detail;
-                choices.push(choice);
-            }
-        }
-        let side = if stacked { "below" } else { "beside" };
-        self.picker(&format!("Add a view {side}"), "Sessions and changed files not shown", choices, target);
     }
 
     /// The active project's changed files and folders: label, detail, item.
@@ -1050,6 +1025,8 @@ impl App {
             wanted: None,
             answered: None,
         });
-        self.picker(super::browse::FIND_FILE, &scope, choices, target);
+        let mut picker = Picker::new(super::browse::FIND_FILE, scope, choices);
+        picker.note = "> lists commands".into();
+        self.overlay = Some(Overlay::Picker(Box::new(picker), target));
     }
 }

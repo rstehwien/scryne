@@ -80,13 +80,14 @@ pub mod scripted;
 pub mod summary;
 pub mod terminal;
 
-use std::io::stdout;
+use std::io::{Write, stdout};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent,
-    KeyModifiers,
+    KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -271,7 +272,76 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         return snapshot(app, updates, rendered, &loops, &options, width, height).await;
     }
     let paths = Paths { settings: path, state: state_path };
-    interactive(app, updates, rendered, &loops, &paths).await
+    interactive(app, updates, rendered, &loops, &paths, disambiguates(&settings, cfg!(windows))).await
+}
+
+/// Whether to push the keyboard flags: the setting, except on Windows,
+/// whose console reports Ctrl+Shift+letter apart already and which
+/// crossterm reads through the console API, not escape sequences.
+fn disambiguates(settings: &Settings, windows: bool) -> bool {
+    settings.keyboard.disambiguate && !windows
+}
+
+/// The kitty keyboard protocol's `DISAMBIGUATE_ESCAPE_CODES`, pushed once
+/// the alternate screen is entered and popped before it is left: the two
+/// screens keep separate flag stacks, so the other order would leave the
+/// user's shell with the flag set. Pushed without asking whether the
+/// terminal supports it, as Fresh does (`services/terminal_modes.rs`):
+/// terminals without the protocol ignore push and pop, and crossterm's
+/// `supports_keyboard_enhancement` waits up to two seconds in terminals
+/// that answer only the device-attributes query. Popped at most once, by
+/// the normal exit or the panic hook, whichever comes first.
+pub struct KeyboardFlags {
+    pushed: AtomicBool,
+}
+
+/// The session's flags, which the panic hook pops.
+static KEYBOARD: KeyboardFlags = KeyboardFlags::new();
+
+impl KeyboardFlags {
+    pub const fn new() -> Self {
+        Self { pushed: AtomicBool::new(false) }
+    }
+
+    /// Writes the push; it counts as pushed once written.
+    pub fn push(&self, out: &mut impl Write) {
+        let flags = PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES);
+        if write_ansi(out, &flags).is_ok() {
+            self.pushed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Writes the pop if the push was written and not popped yet.
+    pub fn pop(&self, out: &mut impl Write) {
+        if self.pushed.swap(false, Ordering::SeqCst) {
+            let _ = write_ansi(out, &PopKeyboardEnhancementFlags);
+        }
+    }
+}
+
+impl Default for KeyboardFlags {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A crossterm command's escape sequence, written and flushed whatever the
+/// platform (crossterm's own `execute!` takes the console API on Windows).
+fn write_ansi(out: &mut impl Write, command: &impl crossterm::Command) -> std::io::Result<()> {
+    let mut text = String::new();
+    command.write_ansi(&mut text).map_err(std::io::Error::other)?;
+    out.write_all(text.as_bytes())?;
+    out.flush()
+}
+
+/// Pops the keyboard flags on a panic, before Ratatui's own hook leaves
+/// the alternate screen.
+fn pop_keyboard_on_panic() {
+    let restore = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        KEYBOARD.pop(&mut stdout());
+        restore(info);
+    }));
 }
 
 /// Where effects go: the connection workers and the render runner.
@@ -408,11 +478,17 @@ async fn interactive(
     rendered: UnboundedReceiver<Done>,
     loops: &Loops<'_>,
     paths: &Paths,
+    disambiguate: bool,
 ) -> run::Result<()> {
     let terminal = ratatui::try_init().map_err(|error| failed(format!("the terminal: {error}")))?;
     // Before any input is read: the terminal's answers come on stdin.
     if app.documents.graphics {
         app.picker = detect_graphics();
+    }
+    if disambiguate {
+        // After Ratatui's hook is installed, so this one runs first.
+        pop_keyboard_on_panic();
+        KEYBOARD.push(&mut stdout());
     }
     let _ = crossterm::execute!(stdout(), EnableBracketedPaste, EnableMouseCapture);
     let (keys, input) = unbounded_channel();
@@ -429,6 +505,7 @@ async fn interactive(
         Err(error) => Err(failed(error)),
     };
     let _ = crossterm::execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
+    KEYBOARD.pop(&mut stdout());
     ratatui::restore();
     result
 }
@@ -585,6 +662,28 @@ mod tests {
         );
         assert_eq!(keys[3].modifiers, KeyModifiers::CONTROL);
         assert!(parse_keys("hyper").is_err() && parse_keys("ctrl+").is_err());
+    }
+
+    /// The push is written once the alternate screen is entered and the pop
+    /// before it is left, once, even when the panic hook pops as well; with
+    /// the setting off or on Windows, nothing is pushed.
+    #[test]
+    fn the_keyboard_push_and_pop_bracket_the_session() {
+        let flags = KeyboardFlags::new();
+        let mut out = b"\x1b[?1049h".to_vec();
+        flags.push(&mut out);
+        out.extend_from_slice(b"session");
+        flags.pop(&mut out);
+        flags.pop(&mut out);
+        out.extend_from_slice(b"\x1b[?1049l");
+        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[?1049h\x1b[>1usession\x1b[<1u\x1b[?1049l");
+        let mut never = Vec::new();
+        KeyboardFlags::new().pop(&mut never);
+        assert!(never.is_empty(), "nothing pushed, nothing popped");
+        let on = Settings::default();
+        let off = Settings::parse("[keyboard]\ndisambiguate = false").unwrap();
+        assert!(disambiguates(&on, false));
+        assert!(!disambiguates(&off, false) && !disambiguates(&on, true));
     }
 
     /// Every path through every scripted dialog, its effects carried out

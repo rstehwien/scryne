@@ -161,7 +161,6 @@ fn switching_layouts_routes_whole_tabs_and_closing_never_ends_a_session() {
     select_session(&mut app, "s2");
     press(&mut app, KeyCode::Enter);
     let tab = app.panels.find(&session_resource("s2")).unwrap().0;
-    app.panels.add_view(tab, session_resource("s1"), true);
     assert_eq!(group_of(&app, &session_resource("s2")).as_deref(), Some("terminals"));
     app.focus_group("projects");
     let effects = keys(&mut app, "ctrl+k,w,l");
@@ -171,16 +170,11 @@ fn switching_layouts_routes_whole_tabs_and_closing_never_ends_a_session() {
     assert_eq!(app.live.name, "shared-work");
     assert_eq!(group_of(&app, &session_resource("s2")).as_deref(), Some("work"));
     let moved = app.panels.tab(tab).unwrap();
-    assert_eq!(
-        (moved.views.len(), moved.stacked, moved.role),
-        (2, true, Role::Terminal),
-        "internal split and role kept"
-    );
-    // Closing views sends nothing to the daemon and the sessions stay.
+    assert_eq!((moved.views.len(), moved.role), (1, Role::Terminal), "one view, its role kept");
+    // Closing the view sends nothing to the daemon and the session stays.
     app.focus_group("work");
     assert!(only_persist(&keys(&mut app, "ctrl+w")));
-    assert!(only_persist(&keys(&mut app, "ctrl+w")));
-    assert!(app.panels.find(&session_resource("s2")).is_none() && app.panels.find(&session_resource("s1")).is_none());
+    assert!(app.panels.find(&session_resource("s2")).is_none());
     assert!(
         app.workspaces[0].row("session", &id("s1")).is_some() && app.workspaces[0].row("session", &id("s2")).is_some()
     );
@@ -224,25 +218,6 @@ fn group_cycling_wraps_in_layout_order_and_skips_hidden_areas() {
     screen(&mut app, 160, 40);
     keys(&mut app, "ctrl+k,shift+tab");
     assert_eq!(app.focus, "documents", "terminals is hidden");
-}
-
-#[test]
-fn composite_views_take_directional_focus_and_group_cycling_restores_the_last_view() {
-    let mut app = app();
-    select_session(&mut app, "s1");
-    press(&mut app, KeyCode::Enter);
-    let tab = app.panels.find(&session_resource("s1")).unwrap().0;
-    app.panels.add_view(tab, session_resource("s3"), false);
-    screen(&mut app, 160, 40);
-    assert_eq!(app.point().view, 1);
-    keys(&mut app, "ctrl+k,left");
-    assert_eq!((app.focus.as_str(), app.point().view), ("agents", 0), "the left view of the composite");
-    keys(&mut app, "ctrl+k,left");
-    assert_eq!(app.focus, "documents");
-    keys(&mut app, "ctrl+k,tab");
-    assert_eq!((app.focus.as_str(), app.point().view), ("terminals", 0));
-    keys(&mut app, "ctrl+k,tab");
-    assert_eq!((app.focus.as_str(), app.point().view), ("agents", 0), "the last focused view is restored");
 }
 
 #[test]
@@ -364,7 +339,7 @@ fn the_menu_shows_its_hints_after_the_delay_and_names_the_target() {
 }
 
 #[test]
-fn right_click_opens_context_actions_for_the_row_without_moving_focus() {
+fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions() {
     let mut app = app();
     app.nav.activate("alpha", &id("p1"));
     app.focus_group("documents");
@@ -375,18 +350,22 @@ fn right_click_opens_context_actions_for_the_row_without_moving_focus() {
         .find(|(_, hit)| matches!(hit, Hit::NavRow { key: Key::Session(_, _, s), .. } if s.as_str() == "s1"))
         .unwrap()
         .clone();
-    let selected = app.nav.selected.clone();
     mouse(&mut app, MouseEventKind::Down(MouseButton::Right), rect.x + 2, rect.y);
-    assert_eq!(app.focus, "documents");
-    assert_eq!(app.nav.selected, selected);
+    assert_eq!(app.focus, "projects", "as a click would, before the menu opens");
+    assert_eq!(app.nav.selected, Some(Key::Session("alpha".into(), id("p1"), id("s1"))));
     let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
     assert_eq!(app.breadcrumb(&menu.target), "alpha › atlas › fixture agent");
     assert_eq!(
-        menu.commands[..5],
-        [Cmd::Open, Cmd::TakeControl, Cmd::FitTerminal, Cmd::DismissAttention, Cmd::EndSession]
+        menu.commands[..6],
+        [Cmd::Open, Cmd::TakeControl, Cmd::FitTerminal, Cmd::ScrollHistory, Cmd::DismissAttention, Cmd::EndSession]
     );
     let all = shown(&mut app);
-    assert!(all.contains("End session  the prototype never ends sessions"), "{all}");
+    assert!(all.contains("End agent or shell  the prototype never ends agents or shells"), "{all}");
+    // A refused entry keeps the menu open, its reason beside it and in the status line.
+    let (end, _) = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::EndSession)).unwrap().clone();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), end.x + 1, end.y);
+    assert!(matches!(app.overlay, Some(Overlay::Context(_))), "the menu stays");
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("End agent or shell: ")), "{:?}", app.notice);
     press(&mut app, KeyCode::Enter);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
 }
@@ -571,7 +550,7 @@ fn a_restored_view_of_a_session_that_is_gone_stays_and_relaunches_nothing() {
     app.focus_group("agents");
     assert_eq!(app.point().tab, Some(tab));
     let all = shown(&mut app);
-    assert!(all.contains("Not among alpha's sessions now") && all.contains("Nothing is relaunched"), "{all}");
+    assert!(all.contains("Not among alpha's agents and shells now") && all.contains("Nothing is relaunched"), "{all}");
 }
 
 #[test]
@@ -661,7 +640,7 @@ fn a_terminal_view_draws_the_daemons_screen_with_its_status_and_cursor() {
     let all = shown(&mut app);
     assert!(all.contains("s0") && all.contains("s4"), "{all}");
     assert!(all.contains("20×5 padded") && all.contains("Ctrl+K commands"), "{all}");
-    assert!(all.contains("Input → terminal build shell"), "{all}");
+    assert!(all.contains("Input → shell build shell"), "{all}");
     let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     let body = app.pane(&session_resource("s2")).unwrap();
@@ -723,6 +702,96 @@ fn a_running_terminal_takes_every_key_but_ctrl_k() {
     assert!(term.top.is_some(), "scrolled into history");
     keys(&mut app, "z");
     assert_eq!(app.terms[&("alpha".to_string(), "s2".to_string())].top, None);
+}
+
+fn term_of<'a>(app: &'a App, session: &str) -> &'a crate::tui::terminal::Term {
+    &app.terms[&("alpha".to_string(), session.to_string())]
+}
+
+#[test]
+fn scroll_history_enters_a_history_view_that_keys_scroll_and_typing_or_escape_leave() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    let start = term_of(&app, "s2").screen_start();
+    // From the Ctrl+K menu: the view stays at the live screen, marked.
+    assert!(only_persist(&keys(&mut app, "ctrl+k,a,h")));
+    assert!(term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+    assert!(shown(&mut app).contains("History view at the end"), "{}", shown(&mut app));
+    // Its keys scroll and none reaches the program.
+    assert_eq!(input(&keys(&mut app, "pageup")), []);
+    let paged = term_of(&app, "s2").top.unwrap();
+    assert!(paged < start, "a page into history");
+    assert_eq!(input(&keys(&mut app, "up,up,down")), []);
+    assert_eq!(term_of(&app, "s2").top, Some(paged - 1));
+    assert!(shown(&mut app).contains(&format!("History view −{}", start - (paged - 1))));
+    assert_eq!(input(&keys(&mut app, "ctrl+home")), []);
+    let first = term_of(&app, "s2").top.unwrap();
+    assert!(first < paged - 1, "the oldest row");
+    assert_eq!(input(&keys(&mut app, "ctrl+end")), []);
+    assert!(term_of(&app, "s2").history && term_of(&app, "s2").top.is_none(), "the end, still in the view");
+    // Typing returns to the live screen and goes to the program.
+    keys(&mut app, "pageup");
+    assert_eq!(input(&keys(&mut app, "x")), [(b"x".to_vec(), None)]);
+    assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+    assert!(!shown(&mut app).contains("History view"));
+    // Escape returns without sending anything; the palette reaches it too.
+    let target = app.capture();
+    assert!(only_persist(&app.invoke(Cmd::ScrollHistory, target)));
+    keys(&mut app, "pageup");
+    assert_eq!(input(&keys(&mut app, "esc")), []);
+    assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+    // Shift+PageUp enters the same view, where plain PageUp scrolls on.
+    keys(&mut app, "shift+pageup");
+    assert!(term_of(&app, "s2").history);
+    let top = term_of(&app, "s2").top.unwrap();
+    assert_eq!(input(&keys(&mut app, "pageup")), []);
+    assert!(term_of(&app, "s2").top.unwrap() < top);
+    // Outside the view, PageUp and the arrows are the program's.
+    keys(&mut app, "esc");
+    assert_eq!(input(&keys(&mut app, "pageup")), [(b"\x1b[5~".to_vec(), None)]);
+    assert_eq!(input(&keys(&mut app, "up")), [(b"\x1b[A".to_vec(), None)]);
+}
+
+#[test]
+fn wheel_up_puts_only_that_view_in_its_history_view_and_another_keeps_following() {
+    let mut app = app();
+    attached(&mut app, "s1", 20, 5);
+    // The second opens beside the first, both on screen.
+    keys(&mut app, "ctrl+k,w,r");
+    app.open_item(&Item::Session { workspace: "alpha".into(), project: Some(id("p1")), session: id("s2") });
+    screen(&mut app, 160, 40);
+    assert!(app.reconcile().contains(&Effect::Link(0, Command::Attach(id("s2")))));
+    let replica = crate::tui::terminal::tests::term(20, 5, 30).replica.unwrap();
+    terminal_event(&mut app, "s2", TermEvent::Checkpoint(Box::new(replica)));
+    screen(&mut app, 160, 40);
+    assert!(app.pane(&session_resource("s1")).is_some(), "both on screen");
+    let body = app.pane(&session_resource("s2")).unwrap();
+    mouse(&mut app, MouseEventKind::ScrollUp, body.x + 1, body.y + 1);
+    assert!(term_of(&app, "s2").history && term_of(&app, "s2").top.is_some());
+    let other = term_of(&app, "s1");
+    assert!(!other.history && other.top.is_none(), "another view keeps following");
+    let status = crate::tui::terminal::status(other, &crate::tui::terminal::Control::Mine, Size::new(20, 5).unwrap());
+    assert!(!status.contains("istory"), "{status}");
+    // The same command on the other leaves this one where it is.
+    let first = term_of(&app, "s2").top;
+    app.enter_history("alpha", "s1");
+    assert!(term_of(&app, "s1").history && term_of(&app, "s2").history);
+    assert_eq!(term_of(&app, "s2").top, first);
+    // Wheel-down past the end leaves the view.
+    focus_session(&mut app, "s2");
+    let body = app.pane(&session_resource("s2")).unwrap();
+    for _ in 0..20 {
+        mouse(&mut app, MouseEventKind::ScrollDown, body.x + 1, body.y + 1);
+    }
+    assert!(!term_of(&app, "s2").history && term_of(&app, "s2").top.is_none());
+}
+
+/// Focuses a session's view, wherever it is.
+fn focus_session(app: &mut App, session: &str) {
+    let (tab, view) = app.panels.find(&session_resource(session)).unwrap();
+    let group = app.panels.tab(tab).unwrap().group.clone();
+    app.set_focus(Point { group, tab: Some(tab), view });
+    screen(app, 160, 40);
 }
 
 #[test]
@@ -835,15 +904,21 @@ fn profile(id: &str, name: &str, agent: bool) -> scryne_protocol::types::Row {
 }
 
 #[test]
-fn new_shell_here_picks_a_profile_and_opens_the_started_session() {
+fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
     let now = Instant::now();
     let mut app = app();
-    app.workspaces[0]
-        .apply(Update::Changes(vec![put(profile("pa", "claude", true)), put(profile("ps", "bash", false))]), now);
+    let profiles =
+        vec![put(profile("pa", "claude", true)), put(profile("ps", "bash", false)), put(profile("pz", "zsh", false))];
+    app.workspaces[0].apply(Update::Changes(profiles), now);
     let effects = app.invoke(Cmd::NewShellHere, change_target());
     assert_eq!(effects, Vec::new());
-    let all = shown(&mut app);
+    let rows = screen(&mut app, 160, 40);
+    let all = rows.join("\n");
     assert!(all.contains("New shell here") && all.contains("bash") && !all.contains("claude  "), "{all}");
+    // The filter prompt is labeled; only the selected row carries ›.
+    let prompt = rows.iter().find(|row| row.contains("Search: ▏")).expect("the prompt");
+    assert!(!prompt.contains('›'), "{prompt}");
+    assert_eq!(rows.iter().filter(|row| row.contains('›') && !row.contains(" › ")).count(), 1, "{all}");
     let effects = io(press(&mut app, KeyCode::Enter));
     let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
     assert_eq!(create.profile, id("ps"));
@@ -859,6 +934,22 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_session() {
     app.apply(Message { workspace: 0, update: Update::Created { request: create.request, outcome: Ok(id("s9")) } });
     assert_eq!(group_of(&app, &session_resource("s9")).as_deref(), Some("terminals"));
     assert_eq!(app.reconcile().first(), Some(&Effect::Link(0, Command::Attach(id("s9")))));
+}
+
+#[test]
+fn with_one_profile_of_the_kind_new_here_starts_it_without_asking() {
+    let now = Instant::now();
+    let mut app = app();
+    app.workspaces[0]
+        .apply(Update::Changes(vec![put(profile("pa", "claude", true)), put(profile("ps", "bash", false))]), now);
+    for (cmd, profile) in [(Cmd::NewShellHere, "ps"), (Cmd::NewAgentHere, "pa")] {
+        let effects = io(app.invoke(cmd, change_target()));
+        assert!(app.overlay.is_none(), "no picker for {cmd:?}");
+        let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+        assert_eq!(create.profile, id(profile));
+        assert_eq!(create.project, Some(id("p1")));
+    }
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("Starting claude in")), "{:?}", app.notice);
 }
 
 #[test]
@@ -899,4 +990,189 @@ fn the_daemon_connection_names_who_holds_control() {
     assert!(shown(&mut app).contains("control yours"));
     app.workspaces[0].apply(Update::Changes(vec![put(held("c2"))]), Instant::now());
     assert!(shown(&mut app).contains("view only"));
+}
+
+// Phase 09 adjustments.
+
+fn picker_of(app: &App) -> (&str, &str, Vec<&str>) {
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no picker") };
+    (picker.title.as_str(), picker.query.as_str(), picker.labels())
+}
+
+#[test]
+fn ctrl_p_opens_the_palette_with_its_prompt_and_deleting_it_finds_files() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    keys(&mut app, "ctrl+p");
+    let (title, query, _) = picker_of(&app);
+    assert_eq!((title, query), ("Command palette", ">"));
+    assert!(shown(&mut app).contains("Search: >▏"), "the prompt shows the >");
+    keys(&mut app, "s,p,l,i,t,space,r,i,g,h,t");
+    assert_eq!(picker_of(&app).2[0], "Split group right", "matched without the >");
+    for _ in 0.."split right".len() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    assert_eq!(picker_of(&app).1, ">");
+    // Deleting the > turns it into Find file over the active project.
+    press(&mut app, KeyCode::Backspace);
+    let (title, query, labels) = picker_of(&app);
+    assert_eq!((title, query), ("Find file", ""));
+    assert_eq!(labels, ["README.md", "/s/atlas"]);
+    assert!(shown(&mut app).contains("> lists commands"));
+    // Typing > into the empty finder goes back to commands.
+    keys(&mut app, ">");
+    let (title, query, _) = picker_of(&app);
+    assert_eq!((title, query), ("Command palette", ">"));
+    keys(&mut app, "esc");
+    // F1, Ctrl+Shift+P and Ctrl+K / are the same palette.
+    for names in ["f1", "ctrl+shift+p", "ctrl+k,/"] {
+        keys(&mut app, names);
+        assert_eq!(picker_of(&app).0, "Command palette", "{names}");
+        assert_eq!(picker_of(&app).1, ">", "{names}");
+        keys(&mut app, "esc");
+    }
+}
+
+#[test]
+fn without_an_active_project_the_palette_keeps_its_prompt() {
+    let mut app = app();
+    keys(&mut app, "ctrl+p,backspace");
+    assert_eq!(picker_of(&app).0, "Command palette");
+    assert_eq!(picker_of(&app).1, ">");
+    assert!(app.notice.as_deref().is_some_and(|notice| notice.contains("Activate a project")), "{:?}", app.notice);
+}
+
+#[test]
+fn the_ctrl_k_root_has_a_command_palette_row() {
+    let mut app = app();
+    keys(&mut app, "ctrl+k");
+    app.now += crate::tui::menus::HINT_DELAY;
+    let all = shown(&mut app);
+    assert!(all.contains("/  Command palette"), "{all}");
+    let (rect, _) = app.hits.iter().find(|(_, hit)| *hit == Hit::Menu(Row::Palette)).unwrap().clone();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), rect.x + 2, rect.y);
+    assert_eq!(picker_of(&app).0, "Command palette");
+    keys(&mut app, "esc,ctrl+k,enter,enter");
+    assert_eq!(picker_of(&app).0, "Command palette", "the root's first row, by keyboard");
+}
+
+#[test]
+fn a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs() {
+    for id in ["view.split-tab", "view.treat-as"] {
+        assert_eq!(Cmd::by_id(id), None, "{id} is gone");
+    }
+    let mut app = app();
+    select_session(&mut app, "s1");
+    press(&mut app, KeyCode::Enter);
+    let target = app.capture();
+    let commands = crate::tui::commands::context(&target);
+    assert!(commands.contains(&Cmd::MovePanel) && commands.contains(&Cmd::CloseView), "{commands:?}");
+    // A state saved with an internal split: s1 and s3 in one agents tab.
+    let mut state = app.state();
+    let tab = state.panels.tabs.iter_mut().find(|tab| tab.views == [session_resource("s1")]).unwrap();
+    tab.views.push(session_resource("s3"));
+    tab.stacked = true;
+    let text = crate::tui::persist::to_text(&state).unwrap();
+    let state: crate::tui::persist::State = toml::from_str(&text).unwrap();
+    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false);
+    again.configure(Layouts::built_in(), Some(state));
+    let s1 = again.panels.find(&session_resource("s1")).unwrap();
+    let s3 = again.panels.find(&session_resource("s3")).unwrap();
+    assert_ne!(s1.0, s3.0, "each view in its own tab");
+    assert_eq!((s1.1, s3.1), (0, 0));
+    assert!(again.panels.tabs.iter().all(|tab| tab.views.len() == 1));
+    assert_eq!(group_of(&again, &session_resource("s3")).as_deref(), Some("agents"));
+    again.nav.focus_mode = false;
+    let title = screen(&mut again, 160, 40).into_iter().find(|row| row.contains(" Agents ")).unwrap();
+    assert!(title.contains(" fixture agent ") && title.contains(" notes agent "), "{title}");
+}
+
+#[test]
+fn a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path() {
+    let now = Instant::now();
+    let mut app = app();
+    let shell = |id: &str, segments: &[&str], live: Option<&[&str]>| {
+        let at = |segments: &[&str]| {
+            let names: Vec<serde_json::Value> =
+                segments.iter().map(|name| serde_json::json!({"encoding": "utf8", "value": name})).collect();
+            serde_json::json!({"workspaceId": "w1", "rootId": "r1", "segments": names})
+        };
+        row(
+            "session",
+            id,
+            serde_json::json!({"projectId": "p1", "profileId": "ps", "argv": ["/bin/bash"], "label": null,
+                               "title": "res@host: /home/res/src/atlas/src/deep/widgets", "state": "running",
+                               "cwd": at(segments), "liveCwd": live.map(at),
+                               "startedAt": "2026-12-01T00:00:09.000Z"}),
+        )
+    };
+    let rows = vec![
+        put(profile("ps", "bash", false)),
+        put(shell("t1", &["src"], Some(&["src", "deep", "widgets"]))),
+        put(shell("t2", &[], None)),
+    ];
+    app.workspaces[0].apply(Update::Changes(rows), now);
+    for (session, title) in [("t1", "bash · widgets"), ("t2", "bash · atlas")] {
+        app.open_item(&Item::Session { workspace: "alpha".into(), project: Some(id("p1")), session: id(session) });
+        let tab = app.panels.find(&session_resource(session)).unwrap().0;
+        assert_eq!(app.tab_label(app.panels.tab(tab).unwrap()), title);
+    }
+    let rows = screen(&mut app, 160, 40);
+    let strip = rows.iter().find(|row| row.contains("Terminals")).unwrap();
+    assert!(strip.contains(" bash · widgets  bash · atlas ") && !strip.contains("/home/res"), "{strip}");
+    // A file's tab is its name.
+    let file = Item::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() };
+    app.open_item(&file);
+    let tab = app.panels.find(&Resource::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() });
+    assert_eq!(app.tab_label(app.panels.tab(tab.unwrap().0).unwrap()), "~design.md");
+}
+
+#[test]
+fn no_visible_label_says_session() {
+    use crate::tui::commands::{Category, Needs};
+    use crate::tui::glyphs::Glyph;
+    use crate::tui::navigator::Section;
+    let says = |text: &str| text.to_lowercase().contains("session");
+    for cmd in Cmd::ALL {
+        let meta = cmd.meta();
+        assert!(!says(meta.label) && !says(meta.about), "{cmd:?}: {} · {}", meta.label, meta.about);
+        if let Needs::Later(reason) = meta.needs {
+            assert!(!says(reason), "{cmd:?}: {reason}");
+        }
+    }
+    for category in Category::ALL {
+        assert!(!says(category.label()), "{}", category.label());
+    }
+    for section in Section::ALL {
+        assert!(!says(section.label()), "{}", section.label());
+    }
+    assert_eq!(Section::parse("Sessions"), Some(Section::Sessions), "saved state from before still reads");
+    for glyph in Glyph::ALL {
+        assert!(!says(glyph.meaning()), "{}", glyph.meaning());
+    }
+    let help: Vec<String> = crate::tui::screen::help_lines().iter().map(ToString::to_string).collect();
+    assert!(help.iter().all(|line| !says(line)), "{help:#?}");
+    // On screen: the navigator, a context menu on an agent, the menus and the notices.
+    let mut app = app();
+    select_session(&mut app, "s1");
+    app.nav.collapsed_sections.clear();
+    assert!(!says(&shown(&mut app)), "{}", shown(&mut app));
+    let target = app.capture();
+    app.open_context(target, None);
+    assert!(!says(&shown(&mut app)), "{}", shown(&mut app));
+    keys(&mut app, "esc,ctrl+k,a");
+    app.now += crate::tui::menus::HINT_DELAY;
+    assert!(!says(&shown(&mut app)), "{}", shown(&mut app));
+    keys(&mut app, "esc,ctrl+k,i,d");
+    keys(&mut app, "esc");
+    app.focus_group("documents");
+    keys(&mut app, "ctrl+k,a,c");
+    assert!(app.notice.as_deref().is_some_and(|notice| !says(notice)), "{:?}", app.notice);
+    keys(&mut app, "esc");
+    app.workspaces[0].apply(Update::Changes(vec![put(profile("ps", "bash", false))]), Instant::now());
+    let effects = io(app.invoke(Cmd::NewShellHere, change_target()));
+    let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+    let outcome = Err("no such program".into());
+    app.apply(Message { workspace: 0, update: Update::Created { request: create.request, outcome } });
+    assert_eq!(app.notice.as_deref(), Some("Starting the shell failed: no such program"));
 }

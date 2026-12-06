@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–07 complete; Phase 08 (developer testing) is next.
+Status: Phases 01–07 and 09 complete; Phase 08's developer observations are still open.
 
 ## Run rules
 
@@ -952,6 +952,29 @@ each as passed, failed or not observed, with the terminal and platform.
       themselves; nothing is written before Save.
 - [ ] Phase 07 (Scenario 6.4): drafting a spec with New file here and handing
       it to New agent here in the same folder works without an outside editor.
+- [ ] Phase 09 (Scenarios 3.2, 6.4): Ctrl+P reaches the palette in each
+      terminal used, Ghostty included, and Backspace past `>` into Find file
+      and `>` back read clearly.
+- [ ] Phase 09 (Scenario 5.1): `[ Source │ Preview │ Diff ]` reads as a
+      control, not as text or tabs. Hover underlines a segment only where the
+      terminal reports pointer motion (check tmux and remote desktop).
+- [ ] Phase 09 (Scenarios 3.2, 6.1): right-click selects the row or Preview
+      block and focuses its panel before the menu opens; Toggle checkbox, Add
+      comment and Reply act on the clicked block. Does moving focus feel right?
+- [ ] Phase 09 (Scenario 3.3): a shell's tab reads `Shell · atlas`; after `cd`
+      it follows the folder only where the shell reports it (OSC 7).
+- [ ] Phase 09 (Scenario 5.5): Rust and Python highlighting in Source reads
+      well in each terminal's colours.
+- [ ] Phase 09 (Scenarios 3.2, 6.1): keyboard disambiguation, by hand:
+      `python3 -I scripts/keyprobe.py --kitty`, then scry, in Ghostty, kitty,
+      foot, GNOME Terminal and under tmux (`extended-keys` on). Ctrl+Shift+Z
+      redoes and Ctrl+Shift+P opens the palette where delivered; GNOME
+      Terminal starts with no delay; after quitting, the shell's keys are
+      normal again. `[keyboard] disambiguate = false` in `tui.toml` turns it off.
+- [ ] Phase 09 (Scenario 4.2): the terminal history view's feel in Ghostty:
+      Ctrl+K a h, the wheel (Ghostty keeps Shift+PageUp), PageUp/PageDown, the
+      arrows and Ctrl+Home/End; Esc and typing return. Is the status-line
+      `History view` mark noticed?
 
 ### Findings
 
@@ -1117,24 +1140,24 @@ to have); and at least two styles, to prove theming.
 Goal: fix the findings the developer chose and hand off to the daily-use spec.
 
 ### Tasks
-- [ ] Ctrl+P opens the palette with `>` typed; deleting `>` gives Find file
+- [x] Ctrl+P opens the palette with `>` typed; deleting `>` gives Find file
       (Fresh `docs/features/command-palette.md`). Ctrl+K's root gets a Command
       palette row. Tests: Ctrl+P, the `>` toggle, the root row.
-- [ ] Source, Preview and Diff as a one-row segmented control, distinct from
+- [x] Source, Preview and Diff as a one-row segmented control, distinct from
       text and from tabs, with mouse hover and click. Test: a click switches.
-- [ ] Right-click selects the row or block under the pointer before the menu
+- [x] Right-click selects the row or block under the pointer before the menu
       opens, so Toggle checkbox, Add comment and Reply act on it. Test.
-- [ ] New shell here and New agent here create directly with one profile; the
+- [x] New shell here and New agent here create directly with one profile; the
       picker's filter prompt no longer uses the selection's `>`. Tests.
-- [ ] Tab titles: the item's name; a terminal's adds its last folder, never
+- [x] Tab titles: the item's name; a terminal's adds its last folder, never
       the full path. Test.
-- [ ] Labels say Agent or Shell, never Session (commands, menus, navigator,
+- [x] Labels say Agent or Shell, never Session (commands, menus, navigator,
       status). Test: no visible label contains "Session".
-- [ ] Remove Split tab and Treat tab as: a tab holds one view; saved state
+- [x] Remove Split tab and Treat tab as: a tab holds one view; saved state
       with internal splits restores each view as its own tab. Tests.
-- [ ] Add a Rust and a Python file to `scripts/tui-fixtures/repo`; update the
+- [x] Add a Rust and a Python file to `scripts/tui-fixtures/repo`; update the
       walkthrough.
-- [ ] Keyboard disambiguation ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
+- [x] Keyboard disambiguation ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
       push kitty `DISAMBIGUATE_ESCAPE_CODES` after `ratatui::try_init()` and
       pop it before `ratatui::restore()` (`tui/mod.rs`), without probing, as
       Fresh's `services/terminal_modes.rs` does; a setting turns it off.
@@ -1144,7 +1167,7 @@ Goal: fix the findings the developer chose and hand off to the daily-use spec.
       0x1A to Undo; the push and pop bytes bracket the session. By hand:
       `scripts/keyprobe.py --kitty` and scry in Ghostty, kitty, foot,
       GNOME Terminal (no delay at startup) and under tmux.
-- [ ] Terminal history view ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
+- [x] Terminal history view ([tui-design](../docs/tui-design.md#terminal-emulator-collisions)):
       a Scroll history command (Prefix and palette) puts the focused terminal
       view into a history view, marked in its status line, where
       PageUp/PageDown, the arrows and Ctrl+Home/End scroll; typing returns to
@@ -1152,7 +1175,209 @@ Goal: fix the findings the developer chose and hand off to the daily-use spec.
       anything. Wheel-up and Shift+PageUp enter the same view. Per view, as in
       Fresh's scrollback mode. Tests: the command enters it, keys scroll it,
       typing and Escape leave it as described, another view keeps following.
-- [ ] Record chosen libraries, limitations and the protocol-next items the TUI needs.
+- [x] Record chosen libraries, limitations and the protocol-next items the TUI
+      needs: [Handoff](#handoff).
+
+### Handoff
+
+Deferred findings (Phase 08 Findings, the deferrals in both Phase 09 Evidence
+blocks and the limitations below) belong to the daily-use spec, the next spec,
+not yet authored. Markdown-, code- and Git-focused specs may follow it.
+
+Libraries, as the spec chose them:
+
+| Crate | Version | Result and caveats |
+| --- | --- | --- |
+| `ratatui` | 0.30.2 | Worked; navigator, menus, palette, tabs and splits are Scry's own. No scrollbars drawn yet. |
+| `crossterm` | 0.29.0, `osc52` | Worked: keys, mouse, paste, OSC 52, kitty keyboard push. Its support query can wait 2 s, so the push is unprobed; skipped on Windows. |
+| `toml` | 1.2.3 | Worked: `tui.toml`, layouts, client state. |
+| `pulldown-cmark` | 0.13.6 | Worked; every span keeps its source range through wrapping. |
+| `ratatui-image` | 12.0.0 | Worked (Kitty, Sixel, iTerm2, half blocks); detection waits up to 1 s; a picture hidden by remote desktop or tmux goes unnoticed. |
+| `image` | 0.25.10 | Worked; 16 MiB read and 64 MiB decode caps. |
+| `resvg` | 0.50.0 | Worked; `ttf-parser` unmaintained warning; newer glibc math symbols moved the route tests to `ubuntu:26.04`. |
+| `mermaid-rs-renderer` | 0.3.1 | Worked within its limits; diagrams are large with a white background. |
+| `syntect`, `two-face` | 5.3.0, 0.5.3 | Worked on the pure-Rust regex engine; `bincode` 1 and `yaml-rust` unmaintained warnings. |
+| `ropey` | 1.6.1 | Worked: shared buffer and undo. |
+| `frizbee` | 0.13.0 | Worked: palette and Find file. |
+| `arboard`, `opener` | 3.7.0, 0.9.0 | Worked behind `host`; `opener`'s reveal pulls `zbus` (unmaintained `zvariant` warnings). |
+| `insta` | — | Not added; tests compare `TestBackend` text. |
+
+Limitations of the prototype:
+
+- No scrollbars, no text selection or copy in documents, no hybrid Markdown
+  editing; Preview edits are block edits.
+- Programs that ask for the mouse do not get it; the wheel scrolls history.
+- Changes and Files are separate sections. No workspace or project management,
+  no adding roots, no ending or renaming agents and shells, although the
+  implemented protocol has `project.put`, `root.add`, `terminal.end` and
+  `terminal.rename`.
+- New file asks for a name first. Scratches, Save as and Trash are scripted.
+- One style, no themes, no glyph legend.
+- Disambiguated Alt+Shift+punctuation reaches programs unshifted (no
+  `REPORT_ALTERNATE_KEYS`).
+- Find file's index can lag 10 s; a folder lists at most 2000 entries.
+- Observed only in Ghostty on Linux; macOS and Windows are not observed yet.
+
+Protocol-next items the TUI needs ([next contract](../docs/scryned-protocol-next.md)):
+
+| Item | The TUI today | With it |
+| --- | --- | --- |
+| `host.open` | Open and Show disabled for remote workspaces, with the reason | Open and Show on the host, confirming executables |
+| Detected launch profiles | New agent and New shell list settings profiles only | Detected agents and shells, their resume values, a copyable settings entry |
+| Git program | Git reads depend on the daemon's own `PATH`; About has no Git line | About shows the resolved Git and its version |
+| Deliberate resize admission | A refused resize is kept and sent with the next keys typed here | Resize takes free control in one step; passive views never resize back |
+| Exact-version initialization | A mismatch is a refusal with the daemon's reason | Both versions and an update instruction |
 
 ### Acceptance criteria
 - Each chosen finding is fixed with a test, or recorded as deferred with its owner.
+
+### Evidence (part A)
+
+Tasks 1–8 above, 2026-12-06. Tasks 9–11 are part B.
+
+Modules changed (`app/crates/scry/src/tui/`): `commands.rs` (Ctrl+P on
+Command palette, Split tab and Treat tab as removed, Agent and shell labels,
+`Category::index`), `palette.rs` (mode prefix, hint note, `Search:` prompt),
+`menus.rs` (Command palette row at the Ctrl+K root), `actions.rs` (palette
+`>` switch, one-profile create, Preview unavailable for plain text, removed
+picks), `app.rs` (pointer for hover, right-click selection, refused context
+entry keeps the menu, saved split tabs normalized, wheel over document hits),
+`docview.rs` (the segmented control and its unavailable reasons),
+`screen.rs` (one view per tab, view hit drawn first, tab titles, hover name in
+the status line, help text), `panels.rs` (`one_view_per_tab`, `stacked` read
+but never written), `model.rs` (`session_name`, `session_folder`),
+`navigator.rs`, `glyphs.rs`, `scripted.rs`, `attachments.rs` (labels),
+`highlight.rs` (fixture test). Also `tests/tui.rs`, `docs/tui-walkthrough.md`
+(new 5.5 Highlighted code; palette, right-click, one-profile and label
+updates) and `scripts/tui-fixtures/repo` (`src/routes.rs`, `tools/tasks.py`,
+README line); both sandbox scripts copy and commit the whole folder, so the
+staged, unstaged, untracked and unpushed setup is unchanged.
+
+Tests added or changed:
+- Ctrl+P: `app::tests::ctrl_p_opens_the_palette_with_its_prompt_and_deleting_it_finds_files`,
+  `without_an_active_project_the_palette_keeps_its_prompt`,
+  `the_ctrl_k_root_has_a_command_palette_row`;
+  `menus::tests::the_root_offers_the_command_palette_first`;
+  `palette::tests::a_mode_prefix_is_ignored_when_matching`;
+  `commands::tests::direct_bindings_resolve_without_clashing` and
+  `menus::tests::root_arrows_move_focus_and_enter_browses_whatever_the_delay` updated.
+- Segmented control: `docview::tests::the_presentation_switch_is_a_control_that_hovers_and_switches_on_click`.
+- Right-click: `app::tests::right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions`
+  (replaces `right_click_opens_context_actions_for_the_row_without_moving_focus`),
+  `editing::tests::right_click_selects_the_preview_block_so_its_menu_acts_on_it`.
+- One profile and the prompt: `app::tests::with_one_profile_of_the_kind_new_here_starts_it_without_asking`,
+  `new_shell_here_picks_a_profile_and_opens_the_started_shell` (three profiles; no `›` on the prompt),
+  `palette::tests::the_filter_prompt_is_labeled_unlike_the_selected_row`;
+  `tests/tui.rs` `an_agent_started_here_…` starts its one agent profile without a picker.
+- Tab titles: `app::tests::a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path`.
+- Labels: `app::tests::no_visible_label_says_session` (registry labels, abouts and
+  reasons, categories, sections, glyph meanings, help, the drawn navigator,
+  a context menu, the Agents menu and notices).
+- One view per tab: `panels::tests::a_saved_split_tab_opens_as_one_tab_per_view`
+  (replaces `a_composite_keeps_its_views_until_the_last_closes`),
+  `app::tests::a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs`
+  (replaces `composite_views_take_directional_focus_and_group_cycling_restores_the_last_view`);
+  `switching_layouts_routes_whole_tabs_and_closing_never_ends_a_session` and
+  `persist::tests::state_round_trips_through_a_file` updated.
+- Fixtures: `highlight::tests::the_sandbox_fixtures_rust_and_python_files_highlight`.
+
+Checks: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo test --workspace`, both `wasm32-unknown-unknown`
+builds, the `x86_64-pc-windows-gnu` clippy and build, `cargo audit` (8
+allowed warnings, no advisories) and `cargo deny check licenses` pass.
+
+Deviations:
+- A bug behind the "not clickable" finding: each view recorded its own hit
+  after its contents, so it shadowed the Source, Preview and Diff segments and
+  the document rows. The view's hit now goes first. Clicking a Preview row now
+  selects it and clicking Source places the cursor, as Phase 05 intended; the
+  wheel over those rows still scrolls.
+- Right-click also focuses the clicked panel, as a click would. A refused
+  context-menu entry, clicked, keeps the menu open with its reason
+  (questions 03, 1: the refusal shows in the menu's place).
+- Preview is unavailable for plain-text files, so the control dims it and the
+  palette gives the reason; before, Preview of a text file showed Source.
+- Every picker's filter is labeled `Search:`; only the selected row has `›`.
+- Tab titles use the pinned label, else the profile name, else the program,
+  never the reported title; the navigator rows still show the reported title
+  (names, not paths, in the tree is the daily-use spec's).
+- The Sessions section is renamed Agents and shells (separate Agents and Shells
+  groups are the daily-use spec's); a saved `Sessions` disclosure still reads.
+  The input destination says `shell` for a non-agent. Command IDs keep
+  `session.*`, and `session` stays a search alias.
+- Close tab stays; with one view per tab it does what Close view does
+  (a candidate to drop in the daily-use spec). Saved state keeps `views` as a
+  one-entry list and reads, but never writes, `stacked`.
+- The status-line button still reads `F1 Palette`. The walkthrough's
+  New agent here snapshot example is replaced by Ctrl+P, since with one
+  profile the keys would now start an agent.
+- Hover redraws with every pointer event, as every event already did; drawing
+  only when the hovered target changes is left to the daily-use spec.
+
+### Evidence (part B)
+
+Tasks 9–11 above, 2026-12-06.
+
+Modules changed (`app/crates/scry/src/tui/`):
+- `mod.rs`: `KeyboardFlags` pushes kitty `DISAMBIGUATE_ESCAPE_CODES` after
+  `ratatui::try_init()` and graphics detection, and pops it before
+  `ratatui::restore()`. It writes the escape sequence itself, so tests can
+  check the bytes. It pops at most once: on normal or error exit, or from a
+  panic hook installed after Ratatui's, so the pop comes before Ratatui leaves
+  the alternate screen. There is no support query. `disambiguates` skips it
+  when the setting is off and on Windows.
+- `config.rs`: `[keyboard] disambiguate = true`, the default.
+- `terminal.rs`: `encode_key` keeps legacy bytes for disambiguated keys. Shift
+  now uppercases a letter (Alt+Shift+A was `ESC a`), and the keypad's 5 sends
+  `ESC [ E`. `Term.history` marks the history view; `follow` leaves it; the
+  status line reads `History view −N: PgUp/PgDn ↑↓ Ctrl+Home/End scroll, Esc
+  or typing goes live`.
+- `app.rs`: `history_key` replaces `scroll_key`, for running and exited
+  terminals. `enter_history` focuses the view. Wheel-up enters the history
+  view, and wheel-down past its end leaves it.
+- `commands.rs`, `actions.rs`: Scroll history (`session.scroll-history`,
+  Ctrl+K a h, the palette, and a session's context menu). It needs the
+  session's screen in a view on screen, so an exited program's history can be
+  read too. 64 commands.
+- `docs/tui-walkthrough.md`: Scenario 4.2 step 2 and its expectations; Scenario
+  6.1's Ctrl+Shift+Z note and the setting.
+
+Tests added or changed:
+- `tui::tests::the_keyboard_push_and_pop_bracket_the_session`
+- `config::tests::keyboard_disambiguation_is_on_unless_turned_off`
+- `editing::tests::a_disambiguated_ctrl_shift_z_redoes_and_legacy_ctrl_z_undoes`
+  (also checks that CSI u Ctrl+Shift+P opens the palette)
+- `terminal::tests::disambiguated_keys_still_send_legacy_bytes`
+- `app::tests::scroll_history_enters_a_history_view_that_keys_scroll_and_typing_or_escape_leave`
+- `app::tests::wheel_up_puts_only_that_view_in_its_history_view_and_another_keeps_following`
+- `app::tests::right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions`
+  is updated for Scroll history in the session menu.
+
+Checks: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo test --workspace` (542 passed), both
+`wasm32-unknown-unknown` builds, the `x86_64-pc-windows-gnu` clippy and build,
+`cargo audit` (8 allowed warnings, no advisories) and `cargo deny check
+licenses` pass.
+
+Deviations:
+- A CSI u event is built in tests as the event crossterm returns for
+  `ESC [ 122 ; 6 u`, because crossterm's parser is private.
+- The history view is kept on the session's `Term`. The spec allows one view
+  per session per TUI instance, so this is the view's own state.
+- Scroll history enters at the live screen, as Fresh's Ctrl+Space does; it
+  scrolls nothing itself. In the history view, Ctrl+End reaches the live
+  screen and stays in the view; Esc or a typed key leaves it.
+- Outside the history view, PageUp and the arrows go to the program.
+  Shift+PageDown still scrolls down.
+- Ctrl+Shift+P in a focused terminal goes to the program as Ctrl+P, as every
+  key but Ctrl+K does.
+- Only `DISAMBIGUATE_ESCAPE_CODES` is pushed, so disambiguated
+  Alt+Shift+punctuation reaches programs unshifted. Fresh also pushes
+  `REPORT_ALTERNATE_KEYS`, which would fix this; that is left to the daily-use
+  spec.
+- No Fresh code was copied. Only its approach (push after the alternate
+  screen, no probe) is followed, and the doc comment names it.
+
+Developer observations added to Phase 08: keyboard disambiguation by hand
+(keyprobe `--kitty` and scry in Ghostty, kitty, foot, GNOME Terminal, tmux),
+and the history view's feel in Ghostty.

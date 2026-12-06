@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use scryne_protocol::types::Id;
 
 use scryne_protocol::types::{Location, Size};
@@ -128,24 +128,11 @@ pub enum Pick {
         group: String,
         role: Role,
     },
-    TreatAs {
-        tab: u64,
-        role: Role,
-    },
     HideArea(String),
     Reveal(u64),
     Open(Item),
     Project(String, Id),
     Workspace(String),
-    SplitDirection {
-        tab: u64,
-        stacked: bool,
-    },
-    AddView {
-        tab: u64,
-        item: Item,
-        stacked: bool,
-    },
     /// Context actions for an item, such as a folder in the file finder.
     Context(Item),
     Copy {
@@ -227,8 +214,9 @@ pub enum Hit {
         index: usize,
     },
     Divider(Divider),
-    /// A document view's Source, Preview or Diff switch.
+    /// A segment of a document view's Source, Preview and Diff control.
     Presentation {
+        group: String,
         tab: u64,
         view: usize,
         presentation: Presentation,
@@ -297,6 +285,8 @@ pub struct App {
     pub drag: Option<Drag>,
     pub(super) drop: Option<Drop>,
     click: Option<(Instant, u16, u16)>,
+    /// Where the mouse pointer was last reported, for hover.
+    pub(super) pointer: Option<(u16, u16)>,
     pub recent: Vec<Cmd>,
     pub(super) dirty: bool,
     /// Terminals of open session views, by workspace name and session ID.
@@ -366,6 +356,7 @@ impl App {
             drag: None,
             drop: None,
             click: None,
+            pointer: None,
             recent: Vec::new(),
             dirty: false,
             terms: BTreeMap::new(),
@@ -442,6 +433,8 @@ impl App {
         self.recent = state.recent.iter().filter_map(|id| Cmd::by_id(id)).collect();
         self.panels =
             if restore { state.panels } else { Panels { placement: state.panels.placement, ..Panels::default() } };
+        // A tab holds one view; a tab split by an earlier version opens as one tab per view.
+        self.panels.one_view_per_tab();
         // Tabs in groups that no longer exist go where they would route now.
         let groups = self.live.groups();
         for id in self.panels.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() {
@@ -567,7 +560,7 @@ impl App {
         for request in lost {
             self.creating.remove(&request);
             self.notice = Some(format!(
-                "{name} went away while a session was starting; look in Projects before starting another"
+                "{name} went away while an agent or shell was starting; look in Projects before starting another"
             ));
         }
     }
@@ -651,7 +644,10 @@ impl App {
                 self.open_resource(resource, role, home, None);
                 self.notice = Some("Started".into());
             }
-            Err(reason) => self.notice = Some(format!("Starting the session failed: {reason}")),
+            Err(reason) => {
+                let kind = if role == Role::Agent { "agent" } else { "shell" };
+                self.notice = Some(format!("Starting the {kind} failed: {reason}"));
+            }
         }
     }
 
@@ -741,38 +737,19 @@ impl App {
         self.auto = auto;
     }
 
-    /// The rects of a tab's views inside `inner`.
-    pub fn view_rects(tab: &Tab, inner: Rect) -> Vec<Rect> {
-        let constraints = vec![Constraint::Fill(1); tab.views.len().max(1)];
-        let layout = if tab.stacked { Layout::vertical(constraints) } else { Layout::horizontal(constraints) };
-        layout.split(inner).to_vec()
-    }
-
-    /// Every focusable point on screen, with its rect: each view of a
-    /// composite with several, else the group.
+    /// Every focusable point on screen, with its rect: each group at its
+    /// selected tab.
     fn points_on_screen(&self) -> Vec<(Point, Rect)> {
-        let mut points = Vec::new();
-        for (group, rect) in &self.arranged.groups {
-            let tab = self.selected_tab(group);
-            match tab {
-                Some(tab) if tab.views.len() > 1 => {
-                    let inner = Rect {
-                        x: rect.x + 1,
-                        y: rect.y + 1,
-                        width: rect.width.saturating_sub(2),
-                        height: rect.height.saturating_sub(2),
-                    };
-                    for (view, area) in Self::view_rects(tab, inner).into_iter().enumerate() {
-                        points.push((Point { group: group.clone(), tab: Some(tab.id), view }, area));
-                    }
-                }
-                _ => points.push((
-                    Point { group: group.clone(), tab: tab.map(|tab| tab.id), view: tab.map_or(0, |tab| tab.focused) },
-                    *rect,
-                )),
-            }
-        }
-        points
+        self.arranged
+            .groups
+            .iter()
+            .map(|(group, rect)| {
+                let tab = self.selected_tab(group);
+                let point =
+                    Point { group: group.clone(), tab: tab.map(|tab| tab.id), view: tab.map_or(0, |tab| tab.focused) };
+                (point, *rect)
+            })
+            .collect()
     }
 
     /// Focuses the nearest view in a direction, preferring one that
@@ -1163,6 +1140,12 @@ impl App {
         if let Some((index, workspace, session)) = self.keys_to_terminal() {
             return self.terminal_key(index, &workspace, &session, key);
         }
+        // A session not running here keeps its history keys.
+        if let Some(Resource::Session { workspace, session }) = self.focused_resource().cloned()
+            && self.history_key(&workspace, &session, &key)
+        {
+            return Vec::new();
+        }
         if let Some(cmd) = Cmd::bound_to(&key) {
             let target = self.capture();
             return self.invoke(cmd, target);
@@ -1180,11 +1163,8 @@ impl App {
             Some(Resource::Projects) => self.navigator_key(key.code),
             Some(Resource::Attention) => self.attention_key(key.code),
             Some(Resource::File { workspace, path }) => return self.document_key(&(workspace, path), key),
-            Some(Resource::Session { workspace, session })
-                if !self.scroll_key(&workspace, &session, &key)
-                    && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
-            {
-                self.notice = Some("The session is not running here, so keys are not sent to it".into());
+            Some(Resource::Session { .. }) if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
+                self.notice = Some("It is not running here, so keys are not sent to it".into());
             }
             _ => {}
         }
@@ -1208,24 +1188,59 @@ impl App {
             .then(|| (index, workspace.clone(), session.clone()))
     }
 
-    /// Shift+PageUp and Shift+PageDown scroll a terminal's history; true
-    /// when the key did.
-    fn scroll_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> bool {
-        if !key.modifiers.contains(KeyModifiers::SHIFT) || !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
-            return false;
-        }
+    /// A terminal view's history keys; true when the key was one. Shift+PageUp
+    /// enters the history view and Shift+PageDown scrolls back down. In the
+    /// history view, PageUp/PageDown, the arrows and Ctrl+Home/End scroll
+    /// and Escape returns to the live screen; any other key returns to it
+    /// too, and is not used here, so it goes on to the program.
+    fn history_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> bool {
         let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
         let height = self.pane(&resource).map_or(10, |rect| rect.height);
-        if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
-            let page = i64::from(height.saturating_sub(1).max(1));
-            term.scroll(if key.code == KeyCode::PageUp { -page } else { page }, height);
+        let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return false };
+        let page = i64::from(height.saturating_sub(1).max(1));
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let delta = match key.code {
+            KeyCode::PageUp if shift || term.history => -page,
+            KeyCode::PageDown if shift || term.history => page,
+            KeyCode::Up if term.history => -1,
+            KeyCode::Down if term.history => 1,
+            KeyCode::Home if ctrl && term.history => i64::MIN,
+            KeyCode::End if ctrl && term.history => i64::MAX,
+            KeyCode::Esc if term.history => {
+                term.follow();
+                return true;
+            }
+            _ => {
+                if term.history {
+                    term.follow();
+                }
+                return false;
+            }
+        };
+        if delta < 0 {
+            term.history = true;
         }
+        term.scroll(delta, height);
         true
+    }
+
+    /// The Scroll history command: the session's view goes into its
+    /// history view, where it stands, and takes focus.
+    pub fn enter_history(&mut self, workspace: &str, session: &str) {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        if let Some((tab, view)) = self.panels.find(&resource) {
+            let group = self.panels.tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
+            self.set_focus(Point { group, tab: Some(tab), view });
+        }
+        if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
+            term.history = true;
+        }
     }
 
     /// A key for a running terminal: history scrolling, or the program's input.
     fn terminal_key(&mut self, index: usize, workspace: &str, session: &str, key: KeyEvent) -> Vec<Effect> {
-        if self.scroll_key(workspace, session, &key) {
+        if self.history_key(workspace, session, &key) {
             return Vec::new();
         }
         let modes = self
@@ -1260,6 +1275,7 @@ impl App {
             for c in text.chars().filter(|c| !c.is_control()) {
                 picker.push(c);
             }
+            self.switch_palette();
             self.find_typed();
             return Vec::new();
         }
@@ -1461,6 +1477,7 @@ impl App {
                     _ => {}
                 }
                 self.overlay = Some(Overlay::Picker(picker, target));
+                self.switch_palette();
                 self.find_typed();
                 Vec::new()
             }
@@ -1594,6 +1611,7 @@ impl App {
 
     fn mouse_inner(&mut self, event: MouseEvent) -> Vec<Effect> {
         let (x, y) = (event.column, event.row);
+        self.pointer = Some((x, y));
         let hit = self.hit_at(x, y);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left)
@@ -1671,6 +1689,11 @@ impl App {
         if let Some(menu) = self.menu {
             self.menu = None;
             return match hit {
+                Some(Hit::Menu(Row::Palette)) => {
+                    let target = self.capture();
+                    self.open_palette(target, None);
+                    Vec::new()
+                }
                 Some(Hit::Menu(Row::Category(index))) => {
                     self.menu = Some(Menu::Category { category: super::commands::Category::ALL[index], selected: 0 });
                     Vec::new()
@@ -1688,7 +1711,15 @@ impl App {
                     picker.select(n);
                     self.choose(*picker, target)
                 }
-                (Overlay::Context(menu), Some(Hit::Context(cmd))) => self.invoke(cmd, menu.target),
+                (Overlay::Context(menu), Some(Hit::Context(cmd))) => {
+                    if let Err(reason) = self.check(cmd, &menu.target) {
+                        // Refused: the menu stays, its reason beside the entry.
+                        self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+                        self.overlay = Some(Overlay::Context(menu));
+                        return Vec::new();
+                    }
+                    self.invoke(cmd, menu.target)
+                }
                 (overlay, Some(Hit::Choice(key))) => {
                     let code = match key {
                         '\n' => KeyCode::Enter,
@@ -1732,10 +1763,12 @@ impl App {
                     }
                 }
             }
-            Some(Hit::Presentation { tab, view, presentation }) => {
-                let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+            Some(Hit::Presentation { group, tab, view, presentation }) => {
                 self.set_focus(Point { group, tab: Some(tab), view });
-                self.present(tab, view, presentation);
+                match self.switch_unavailable(tab, presentation) {
+                    Some(reason) => self.notice = Some(format!("{}: {reason}", presentation.label())),
+                    None => self.present(tab, view, presentation),
+                }
             }
             Some(Hit::AttentionRow { group, index }) => {
                 self.focus_group(&group);
@@ -1750,18 +1783,24 @@ impl App {
         Vec::new()
     }
 
-    /// Right-click: context actions for what is under the pointer, without
-    /// moving focus or the selection.
+    /// Right-click: selects the row or block under the pointer, as a click
+    /// would, then opens context actions for it, so they act on what was
+    /// clicked. Elsewhere, context actions for the tab or group.
     fn right_click(&mut self, hit: Option<Hit>, x: u16, y: u16) {
         let target = match hit {
             Some(Hit::NavRow { group, key }) => {
+                self.focus_group(&group);
+                self.nav.select(key.clone());
                 let item = nav_item(&key);
                 let tab =
                     self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource)).map(|(tab, _)| tab);
                 Target { item, tab, group: Some(group) }
             }
             Some(Hit::AttentionRow { group, index }) => {
-                let Some(item) = attention::items(&self.workspaces).get(index).cloned() else { return };
+                let items = attention::items(&self.workspaces);
+                let Some(item) = items.get(index).cloned() else { return };
+                self.focus_group(&group);
+                self.panel.choose(&items, index);
                 let Some(workspace) = self.workspaces.get(item.workspace) else { return };
                 let item = Item::Session {
                     workspace: workspace.name.clone(),
@@ -1772,8 +1811,16 @@ impl App {
                     self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource)).map(|(tab, _)| tab);
                 Target { item, tab, group: Some(group) }
             }
+            Some(Hit::Doc { tab, view, row, source }) => {
+                let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
+                self.document_click(tab, view, row, column);
+                let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+                self.tab_target(tab, Some(view), group)
+            }
             Some(Hit::Tab { group, tab }) => self.tab_target(tab, None, group),
-            Some(Hit::View { group, tab, view }) => self.tab_target(tab, Some(view), group),
+            Some(Hit::View { group, tab, view } | Hit::Presentation { tab, view, group, .. }) => {
+                self.tab_target(tab, Some(view), group)
+            }
             Some(Hit::Content { group }) => match self.selected_tab(&group).map(|tab| tab.id) {
                 Some(tab) => self.tab_target(tab, None, group),
                 None => Target { item: Item::None, tab: None, group: Some(group) },
@@ -1816,13 +1863,21 @@ impl App {
                 let items = attention::items(&self.workspaces);
                 self.panel.step(&items, delta.signum());
             }
-            (None, hit @ Some(Hit::View { .. } | Hit::Content { .. })) => {
+            (None, hit @ Some(Hit::View { .. } | Hit::Content { .. } | Hit::Doc { .. } | Hit::Presentation { .. })) => {
                 if let Some(key) = self.document_at(hit.clone()) {
                     self.scroll_document(&key, delta);
                 } else if let Some((key, rect)) = self.terminal_at(hit)
                     && let Some(term) = self.terms.get_mut(&key)
                 {
+                    // Wheel-up enters the history view; wheel-down past its
+                    // end leaves it.
+                    if delta < 0 {
+                        term.history = true;
+                    }
                     term.scroll(i64::try_from(delta).unwrap_or_default(), rect.height);
+                    if delta > 0 && term.top.is_none() {
+                        term.history = false;
+                    }
                 }
             }
             _ => {}
@@ -1843,39 +1898,23 @@ impl App {
         }
     }
 
-    /// Each view of a tab inside `inner`, and its body under the header a
-    /// composite's views have.
-    pub fn view_bodies(tab: &Tab, inner: Rect) -> Vec<(Rect, Rect)> {
-        let several = tab.views.len() > 1;
-        Self::view_rects(tab, inner)
-            .into_iter()
-            .map(|area| {
-                let body = if several && area.height > 1 {
-                    Rect { y: area.y + 1, height: area.height - 1, ..area }
-                } else {
-                    area
-                };
-                (area, body)
-            })
-            .collect()
-    }
-
     /// The session views on screen now, with the body each one's terminal
     /// has, as last laid out.
     pub fn shown_terminals(&self) -> Vec<(Resource, Rect)> {
         let mut shown = Vec::new();
         for (group, rect) in &self.arranged.groups {
             let Some(tab) = self.selected_tab(group) else { continue };
-            let inner = Rect {
+            let body = Rect {
                 x: rect.x + 1,
                 y: rect.y + 1,
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
             };
-            for (view, (_, body)) in tab.views.iter().zip(Self::view_bodies(tab, inner)) {
-                if matches!(view, Resource::Session { .. }) && body.width > 0 && body.height > 0 {
-                    shown.push((view.clone(), body));
-                }
+            if let Some(view @ Resource::Session { .. }) = tab.focused_view()
+                && body.width > 0
+                && body.height > 0
+            {
+                shown.push((view.clone(), body));
             }
         }
         shown

@@ -365,8 +365,40 @@ impl Workspace {
             return name.to_string();
         }
         let argv = session.value.get("argv").and_then(Value::as_array);
-        let program = argv.and_then(|argv| argv.first()).and_then(Value::as_str).unwrap_or("session");
+        let program = argv.and_then(|argv| argv.first()).and_then(Value::as_str).unwrap_or("terminal");
         program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
+    }
+
+    /// A session's name for its tab: the pinned label, else its profile's
+    /// name, else its program. Never the title the program reports, which
+    /// a shell often sets to a whole path.
+    pub fn session_name(&self, session: &Row) -> String {
+        if let Some(label) = text(session, "label").filter(|text| !text.is_empty()) {
+            return label.to_string();
+        }
+        if let Some(profile) = id_of(session, "profileId").and_then(|id| self.row("profile", &id))
+            && let Some(name) = text(profile, "name")
+        {
+            return name.to_string();
+        }
+        let argv = session.value.get("argv").and_then(Value::as_array);
+        let program = argv.and_then(|argv| argv.first()).and_then(Value::as_str).unwrap_or("terminal");
+        program.rsplit(['/', '\\']).next().unwrap_or(program).to_string()
+    }
+
+    /// The last folder of where a session runs: the folder its program
+    /// reported, else the one it started in; a root's own last folder when
+    /// it runs at the root.
+    pub fn session_folder(&self, session: &Row) -> Option<String> {
+        let location = ["liveCwd", "cwd"]
+            .iter()
+            .find_map(|key| serde_json::from_value::<Location>(session.value.get(*key)?.clone()).ok())?;
+        if let Some(last) = location.segments.last() {
+            return Some(last.value.clone());
+        }
+        let root = text(self.row("root", &location.root_id)?, "displayPath")?;
+        let trimmed = root.trim_end_matches(['/', '\\']);
+        trimmed.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()).map(str::to_string)
     }
 
     /// Whether a session is an agent's: its attention row or profile says so.

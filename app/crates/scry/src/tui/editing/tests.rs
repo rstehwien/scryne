@@ -141,6 +141,73 @@ fn source_and_preview_edit_one_buffer_with_one_undo_history() {
     assert!(text_of(&app).ends_with("Last line.\nZed"), "Ctrl+Shift+Z redoes too");
 }
 
+/// With the kitty keyboard protocol's disambiguation pushed (and in
+/// Ghostty without it), Ctrl+Shift+Z arrives as `ESC [ 122 ; 6 u`, which
+/// crossterm reads as `z` with Control and Shift; a legacy terminal sends
+/// Ctrl+Z as the byte 0x1A, read as `z` with Control alone.
+#[test]
+fn a_disambiguated_ctrl_shift_z_redoes_and_legacy_ctrl_z_undoes() {
+    let csi_u = KeyEvent::new_with_kind_and_state(
+        KeyCode::Char('z'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        crossterm::event::KeyEventKind::Press,
+        crossterm::event::KeyEventState::empty(),
+    );
+    let legacy = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    assert_eq!(Cmd::bound_to(&csi_u), Some(Cmd::Redo));
+    assert_eq!(Cmd::bound_to(&legacy), Some(Cmd::Undo));
+    let palette = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(Cmd::bound_to(&palette), Some(Cmd::Palette), "Ctrl+Shift+P, as CSI u");
+
+    let mut app = editing_app();
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    settle(&mut app);
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    typed(&mut app, "Zed");
+    app.key(legacy);
+    assert_eq!(text_of(&app), TEXT, "0x1A undoes");
+    app.key(csi_u);
+    assert!(text_of(&app).ends_with("Last line.\nZed"), "CSI u Ctrl+Shift+Z redoes");
+}
+
+/// The screen cell showing `needle` first.
+fn cell_of(app: &mut App, needle: &str) -> (u16, u16) {
+    let shown = draw(app);
+    let (y, line) = shown.lines().enumerate().find(|(_, line)| line.contains(needle)).expect("shown");
+    let x = line.find(needle).map(|byte| line[..byte].chars().count()).unwrap();
+    (u16::try_from(x).unwrap(), u16::try_from(y).unwrap())
+}
+
+fn click(app: &mut App, button: crossterm::event::MouseButton, (column, row): (u16, u16)) -> Vec<Effect> {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    app.mouse(MouseEvent { kind: MouseEventKind::Down(button), column, row, modifiers: KeyModifiers::NONE })
+}
+
+#[test]
+fn right_click_selects_the_preview_block_so_its_menu_acts_on_it() {
+    use crossterm::event::MouseButton;
+    let mut app = editing_app();
+    app.focus_group("projects");
+    select(&mut app, "First paragraph");
+    let at = cell_of(&mut app, "[ ] one");
+    click(&mut app, MouseButton::Right, at);
+    let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
+    assert_eq!(menu.target.item, Item::File { workspace: "alpha".into(), path: PATH.into() });
+    assert!(menu.commands.contains(&Cmd::ToggleCheckbox));
+    draw(&mut app);
+    let toggle = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::ToggleCheckbox)).unwrap().0;
+    click(&mut app, MouseButton::Left, (toggle.x + 1, toggle.y));
+    assert!(text_of(&app).contains("- [x] one\n- [x] two"), "the block under the pointer: {}", text_of(&app));
+    // Add comment, from the menu on another block, goes after that block.
+    settle(&mut app);
+    let at = cell_of(&mut app, "Last line.");
+    click(&mut app, MouseButton::Right, at);
+    draw(&mut app);
+    let add = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::AddComment)).unwrap().0;
+    click(&mut app, MouseButton::Left, (add.x + 1, add.y));
+    assert!(matches!(app.overlay, Some(Overlay::Comment(_))), "{:?}", app.overlay.as_ref().map(Overlay::name));
+}
+
 #[test]
 fn a_stale_rendered_target_never_edits_another_block() {
     let mut app = editing_app();

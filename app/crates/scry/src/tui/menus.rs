@@ -40,7 +40,7 @@ pub enum Menu {
     Pending {
         since: Instant,
     },
-    /// Browsing the categories, entered explicitly.
+    /// Browsing the root's rows ([`root_rows`]), entered explicitly.
     Root {
         selected: usize,
     },
@@ -129,13 +129,16 @@ impl Menu {
                     Outcome::Stay
                 }
                 KeyCode::Down => {
-                    *self = Self::Root { selected: (selected + 1).min(Category::ALL.len() - 1) };
+                    *self = Self::Root { selected: (selected + 1).min(root_rows().len() - 1) };
                     Outcome::Stay
                 }
-                KeyCode::Enter | KeyCode::Right => {
-                    *self = Self::Category { category: Category::ALL[selected], selected: 0 };
-                    Outcome::Stay
-                }
+                KeyCode::Enter | KeyCode::Right => match root_rows().get(selected) {
+                    Some(Row::Category(index)) => {
+                        *self = Self::Category { category: Category::ALL[*index], selected: 0 };
+                        Outcome::Stay
+                    }
+                    _ => Outcome::Search(None),
+                },
                 KeyCode::Backspace | KeyCode::Left => Outcome::Close,
                 _ => self.shared(key, plain),
             },
@@ -152,7 +155,8 @@ impl Menu {
                     }
                     KeyCode::Enter => Outcome::Run(commands[selected]),
                     KeyCode::Backspace | KeyCode::Left => {
-                        let index = Category::ALL.iter().position(|c| *c == category).unwrap_or(0);
+                        let index =
+                            root_rows().iter().position(|row| *row == Row::Category(category.index())).unwrap_or(0);
                         *self = Self::Root { selected: index };
                         Outcome::Stay
                     }
@@ -187,8 +191,15 @@ impl Menu {
 /// A row of a drawn menu that a click chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// The root's Command palette row.
+    Palette,
     Category(usize),
     Command(Cmd),
+}
+
+/// The root's rows: Command palette, then each category.
+pub fn root_rows() -> Vec<Row> {
+    std::iter::once(Row::Palette).chain((0..Category::ALL.len()).map(Row::Category)).collect()
 }
 
 /// Draws the menu above the bottom of `area`; `available` gives each
@@ -204,11 +215,17 @@ pub fn render(
     let (title, mut lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
         match *menu {
             Menu::Pending { .. } | Menu::Root { .. } => {
-                let lines = Category::ALL
+                let rows = root_rows();
+                let lines = rows
                     .iter()
-                    .map(|category| Line::from(format!(" {}  {}", category.key(), category.label())))
+                    .map(|row| match row {
+                        Row::Category(index) => {
+                            let category = Category::ALL[*index];
+                            Line::from(format!(" {}  {}", category.key(), category.label()))
+                        }
+                        _ => Line::from(" /  Command palette"),
+                    })
                     .collect();
-                let rows = (0..Category::ALL.len()).map(Row::Category).collect();
                 let (selected, footer) = match menu {
                     Menu::Root { selected } => (Some(*selected), "↑↓ choose · Enter open · / search · Esc cancel"),
                     _ => (None, "Arrows: move focus · Enter: browse commands · / search · . context · Esc cancel"),
@@ -364,6 +381,7 @@ mod tests {
         assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Stay);
         assert_eq!(menu, Menu::Root { selected: 0 });
         assert_eq!(menu.key(key(KeyCode::Down)), Outcome::Stay, "browsing: arrows choose");
+        assert_eq!(menu.key(key(KeyCode::Down)), Outcome::Stay);
         assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Stay);
         assert_eq!(menu, Menu::Category { category: Category::Edit, selected: 0 });
     }
@@ -388,12 +406,26 @@ mod tests {
         assert_eq!(menu.key(key(KeyCode::Char('9'))), Outcome::Invalid("Views and layout has no command 9".into()));
         assert_eq!(menu, Menu::Category { category: Category::Views, selected: 0 }, "still in the menu");
         menu.key(key(KeyCode::Backspace));
-        assert_eq!(menu, Menu::Root { selected: 6 });
+        assert_eq!(menu, Menu::Root { selected: 7 }, "Views, after Command palette and six categories");
         let mut menu = pending();
         assert_eq!(menu.key(key(KeyCode::Char('/'))), Outcome::Search(None));
         assert_eq!(menu.key(key(KeyCode::Char('.'))), Outcome::Context);
         assert!(matches!(menu.key(key(KeyCode::Char('z'))), Outcome::Invalid(_)));
         assert_eq!(menu.key(key(KeyCode::Esc)), Outcome::Close);
+    }
+
+    #[test]
+    fn the_root_offers_the_command_palette_first() {
+        assert_eq!(root_rows()[0], Row::Palette);
+        let mut menu = pending();
+        menu.key(key(KeyCode::Enter));
+        assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Search(None));
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        let (_, rows) = render(&Menu::Root { selected: 0 }, area, &mut buf, "nothing", &|_| Ok(()));
+        assert_eq!(rows[0].1, Row::Palette);
+        let line: String = (0..area.width).map(|x| buf[(x, rows[0].0.y)].symbol()).collect();
+        assert!(line.contains("/  Command palette"), "{line}");
     }
 
     #[test]

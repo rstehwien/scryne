@@ -94,7 +94,8 @@ impl App {
         }
     }
 
-    /// A view's short label.
+    /// A view's short label, as its tab shows it: a file's name; an agent's
+    /// or shell's name and the last folder it runs in, never a whole path.
     pub fn view_label(&self, resource: &Resource) -> String {
         match resource {
             Resource::Projects => "Projects".into(),
@@ -103,22 +104,23 @@ impl App {
                 .ok()
                 .and_then(|id| {
                     let space = self.workspace(workspace)?;
-                    space.row("session", &id).map(|row| space.session_label(row))
+                    let row = space.row("session", &id)?;
+                    let name = space.session_name(row);
+                    Some(match space.session_folder(row) {
+                        Some(folder) => format!("{name} · {folder}"),
+                        None => name,
+                    })
                 })
                 .unwrap_or_else(|| session.clone()),
             Resource::File { path, .. } => path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
         }
     }
 
-    /// A tab's label: its first view's, with a count of the others; a
-    /// Temporary tab's starts with `~`.
+    /// A tab's label: its view's; a Temporary tab's starts with `~`.
     pub fn tab_label(&self, tab: &Tab) -> String {
-        let mut label = tab.views.first().map(|view| self.view_label(view)).unwrap_or_default();
+        let mut label = tab.focused_view().map(|view| self.view_label(view)).unwrap_or_default();
         if tab.temporary {
             label = format!("~{label}");
-        }
-        if tab.views.len() > 1 {
-            label = format!("{label} +{}", tab.views.len() - 1);
         }
         if tab.across {
             label.push_str(" ·all");
@@ -226,53 +228,34 @@ impl App {
         Paragraph::new(lines).wrap(Wrap { trim: true }).render(inner, buf);
     }
 
+    /// Draws a tab's view. Its own hit goes first, so the controls and
+    /// rows it records inside win the pointer.
     fn draw_views(&mut self, group: &str, tab: &Tab, inner: Rect, focused: bool, buf: &mut Buffer) {
-        let several = tab.views.len() > 1;
         let keys_here = focused && self.overlay.is_none() && self.menu.is_none();
-        for (index, (view, (area, body))) in tab.views.iter().zip(Self::view_bodies(tab, inner)).enumerate() {
-            let status = self.terminal_status(view, body);
-            if several && area.height > 1 {
-                let mark = index == tab.focused;
-                let mut header = format!("{} {}", if mark { "▸" } else { " " }, self.view_label(view));
-                if let Some(status) = &status {
-                    header = format!("{header} · {status}");
-                }
-                let style = match (mark, focused) {
-                    (true, true) => Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
-                    (true, false) => Style::new().bold(),
-                    _ => dim().add_modifier(Modifier::UNDERLINED),
-                };
-                buf.set_style(Rect { height: 1, ..area }, style);
-                buf.set_stringn(area.x, area.y, header, usize::from(area.width), style);
-            } else if let Some(status) = &status
-                && inner.width > 4
-            {
-                // A single view's status sits on the group's bottom border.
-                buf.set_stringn(
-                    inner.x + 1,
-                    inner.bottom(),
-                    format!(" {status} "),
-                    usize::from(inner.width - 2),
-                    dim(),
-                );
+        let index = tab.focused.min(tab.views.len().saturating_sub(1));
+        let Some(view) = tab.views.get(index) else { return };
+        self.hits.push((inner, Hit::View { group: group.to_string(), tab: tab.id, view: index }));
+        if let Some(status) = self.terminal_status(view, inner)
+            && inner.width > 4
+        {
+            // The status sits on the group's bottom border.
+            buf.set_stringn(inner.x + 1, inner.bottom(), format!(" {status} "), usize::from(inner.width - 2), dim());
+        }
+        let term = match view {
+            Resource::Session { workspace, session } => {
+                self.terms.get(&(workspace.clone(), session.clone())).filter(|term| term.replica.is_some())
             }
-            let term = match view {
-                Resource::Session { workspace, session } => {
-                    self.terms.get(&(workspace.clone(), session.clone())).filter(|term| term.replica.is_some())
-                }
-                _ => None,
-            };
-            if let Some(term) = term {
-                let cursor = terminal::draw(term, body, buf, self.color);
-                if keys_here && index == tab.focused {
-                    self.cursor = cursor;
-                }
-            } else if let Resource::File { workspace, path } = view {
-                self.draw_document(&(workspace.clone(), path.clone()), tab.id, index, body, buf);
-            } else {
-                Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(body, buf);
+            _ => None,
+        };
+        if let Some(term) = term {
+            let cursor = terminal::draw(term, inner, buf, self.color);
+            if keys_here {
+                self.cursor = cursor;
             }
-            self.hits.push((area, Hit::View { group: group.to_string(), tab: tab.id, view: index }));
+        } else if let Resource::File { workspace, path } = view {
+            self.draw_document(&(workspace.clone(), path.clone()), tab.id, index, inner, buf);
+        } else {
+            Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(inner, buf);
         }
     }
 
@@ -298,7 +281,7 @@ impl App {
                 let row = Id::new(session).ok().and_then(|id| space.and_then(|space| space.row("session", &id)));
                 if let (Some(space), Some(row)) = (space, row) {
                     let glyph = if space.is_agent(row) { Glyph::Agent } else { Glyph::Shell };
-                    let title = format!("{} {}", self.glyphs.get(glyph), space.session_label(row));
+                    let title = format!("{} {}", self.glyphs.get(glyph), self.view_label(view));
                     lines.push(Line::styled(title, Style::new().bold()));
                     let project =
                         space.project_of(&row.id).map_or_else(|| "no project".into(), |id| space.project_name(&id));
@@ -318,11 +301,11 @@ impl App {
                 } else {
                     lines.push(Line::styled(session.clone(), Style::new().bold()));
                     lines.push(Line::styled(
-                        format!("Not among {workspace}'s sessions now: it ended or was removed, or the workspace has not synchronized yet. Nothing is relaunched."),
+                        format!("Not among {workspace}'s agents and shells now: it ended or was removed, or the workspace has not synchronized yet. Nothing is relaunched."),
                         dim(),
                     ));
                 }
-                lines.push(Line::styled("Closing this view leaves the session running.", dim()));
+                lines.push(Line::styled("Closing this view leaves it running.", dim()));
             }
             Resource::File { workspace, path } => {
                 lines.push(Line::styled(format!("{} {path}", self.glyphs.get(Glyph::File)), Style::new().bold()));
@@ -357,9 +340,9 @@ impl App {
             Some(Resource::Attention) => "Attention".into(),
             Some(Resource::Session { workspace, session }) => {
                 let target = self.capture();
-                let kind = self.selected_tab(&self.focus).map_or("terminal", |tab| match tab.role {
+                let kind = self.selected_tab(&self.focus).map_or("shell", |tab| match tab.role {
                     super::layout::Role::Agent => "agent",
-                    _ => "terminal",
+                    _ => "shell",
                 });
                 let project = match &target.item {
                     super::commands::Item::Session { project: Some(project), .. } => self
@@ -414,6 +397,16 @@ impl App {
             );
         }
         let mut left = Vec::new();
+        // The control under the pointer is named, as a tooltip would.
+        if self.overlay.is_none()
+            && self.menu.is_none()
+            && let Some(Hit::Presentation { tab, presentation, .. }) = self.pointer.and_then(|(x, y)| self.hit_at(x, y))
+        {
+            left.push(match self.switch_unavailable(tab, presentation) {
+                Some(reason) => format!("{}: {reason}", presentation.label()),
+                None => format!("Click: show {}", presentation.label()),
+            });
+        }
         if let Some(notice) = &self.notice {
             left.push(notice.clone());
         }
@@ -546,6 +539,9 @@ pub fn help_lines() -> Vec<Line<'static>> {
     let mut lines = vec![
         Line::styled("Ctrl+K opens commands everywhere, terminals included.", Style::new().bold()),
         Line::from(
+            "Ctrl+P (or F1, Ctrl+Shift+P) opens the command palette with > typed; Backspace past the > finds files by name, and > goes back.",
+        ),
+        Line::from(
             "Ctrl+K then an arrow moves focus · Ctrl+K Tab cycles groups · Ctrl+K Enter browses · Ctrl+K / searches · Ctrl+K . context actions.",
         ),
         Line::from(
@@ -555,7 +551,7 @@ pub fn help_lines() -> Vec<Line<'static>> {
             "Terminals keep their size until you resize the window, drag a border, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
         ),
         Line::from(
-            "Mouse: click a tab or view to focus it; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a border to resize; right-click for context actions.",
+            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a border to resize; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
     ];

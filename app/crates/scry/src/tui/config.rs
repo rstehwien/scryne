@@ -1,5 +1,6 @@
 //! `scry tui`'s own settings, `tui.toml` in the client configuration
-//! directory: the glyph set and per-glyph overrides. A missing `glyphs` key
+//! directory: the glyph set and per-glyph overrides, documents and the
+//! keyboard. A missing `glyphs` key
 //! means the first-start glyph check has not been answered.
 //!
 //! ```toml
@@ -14,6 +15,9 @@
 //! refresh-quiet-ms = 2000
 //! refresh-min-interval-ms = 15000
 //! refresh-max-wait-ms = 30000
+//!
+//! [keyboard]
+//! disambiguate = true
 //! ```
 
 use std::collections::BTreeMap;
@@ -35,6 +39,24 @@ pub struct Settings {
     pub glyph_overrides: BTreeMap<String, String>,
     #[serde(default)]
     pub documents: Documents,
+    #[serde(default)]
+    pub keyboard: Keyboard,
+}
+
+/// How keys are read from the terminal.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields, default)]
+pub struct Keyboard {
+    /// Ask for the kitty keyboard protocol's disambiguated keys, so that
+    /// Ctrl+Shift+Z and Ctrl+Shift+P arrive apart from Ctrl+Z and Ctrl+P
+    /// where the terminal supports it; others ignore the request.
+    pub disambiguate: bool,
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self { disambiguate: true }
+    }
 }
 
 /// How documents open, render and refresh.
@@ -149,6 +171,14 @@ mod tests {
         let backwards = Settings::parse("[documents]\nrefresh-quiet-ms = 60000\n").unwrap_err();
         assert!(backwards.contains("must not exceed"), "{backwards}");
         assert!(Settings::parse("[documents]\nrefresh-max-wait-ms = 0\n").is_err());
+    }
+
+    #[test]
+    fn keyboard_disambiguation_is_on_unless_turned_off() {
+        assert!(Settings::default().keyboard.disambiguate);
+        assert!(Settings::parse("glyphs = \"nerd\"\n").unwrap().keyboard.disambiguate);
+        assert!(!Settings::parse("[keyboard]\ndisambiguate = false\n").unwrap().keyboard.disambiguate);
+        assert!(Settings::parse("[keyboard]\nkitty = true\n").is_err());
     }
 
     #[test]

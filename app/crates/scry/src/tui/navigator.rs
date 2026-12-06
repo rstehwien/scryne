@@ -1,5 +1,5 @@
 //! The Projects navigator: a shallow accordion of workspaces, their
-//! projects, and each expanded project's Sessions, Changes and Files.
+//! projects, and each expanded project's Agents and shells, Changes and Files.
 //! Files lists each root; a root or folder expanded shows its entries as
 //! they were last listed ([`super::browse`]), folders first.
 //!
@@ -35,13 +35,17 @@ pub enum Section {
 impl Section {
     pub const ALL: [Self; 3] = [Self::Sessions, Self::Changes, Self::Files];
 
+    /// The section a saved label names; "Sessions" is its earlier name.
     pub fn parse(label: &str) -> Option<Self> {
+        if label == "Sessions" {
+            return Some(Self::Sessions);
+        }
         Self::ALL.into_iter().find(|section| section.label() == label)
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sessions => "Sessions",
+            Self::Sessions => "Agents and shells",
             Self::Changes => "Changes",
             Self::Files => "Files",
         }
@@ -491,7 +495,7 @@ impl Navigator {
         }
         if entries.len() == before {
             let text = match section {
-                Section::Sessions => "No sessions",
+                Section::Sessions => "No agents or shells",
                 Section::Changes => "No repositories",
                 Section::Files => "No folders",
             };
@@ -895,7 +899,7 @@ mod tests {
             [
                 "▾ alpha",
                 "  ▾ atlas   1 needs input · 1 to review",
-                "    ▾ Sessions   1 running",
+                "    ▾ Agents and shells   1 running",
                 "      ◆ fixture agent   needs input",
                 "    ▾ Changes   1 to review",
                 "      atlas on main   1 ahead",

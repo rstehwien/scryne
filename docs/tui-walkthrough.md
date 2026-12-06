@@ -14,14 +14,18 @@ runs on in the same sandbox.
 
 You never need to memorize a key. Every command can be reached three ways:
 
-- **Palette:** press F1 (or Ctrl+Shift+P), or click **F1 Palette** at the right
-  end of the status line. Type part of a name, such as `layout` or `shell`, and
-  press Enter. Commands that cannot run show the reason next to their name.
+- **Palette:** press Ctrl+P (or F1, or Ctrl+Shift+P), or click **F1 Palette**
+  at the right end of the status line. It opens with `>` typed, listing
+  commands. Type part of a name, such as `layout` or `shell`, and press Enter.
+  Commands that cannot run show the reason next to their name. Backspace past
+  the `>` and it becomes Find file; type `>` there to return to commands.
 - **Menu:** press Ctrl+K, or click **Ctrl+K Commands**. Hints appear after a
   moment. Press a category letter, then a command letter. Ctrl+K then Enter
-  opens the menu for browsing with the arrow keys.
-- **Context menu:** right-click a row, tab or view, or press Ctrl+K then `.`
-  (or Shift+F10).
+  opens the menu for browsing with the arrow keys; its first row is
+  **Command palette** (`/`).
+- **Context menu:** right-click a row, tab, view or Preview block, or press
+  Ctrl+K then `.` (or Shift+F10). Right-click selects the row or block under
+  the pointer first, so the menu acts on what you clicked.
 
 **Help › Keyboard shortcuts** (Ctrl+K ? k) lists every command and its keys.
 
@@ -56,14 +60,14 @@ powershell -ExecutionPolicy Bypass -File scripts\tui-sandbox.ps1 -Reset
 | --- | --- | --- |
 | `--reset` | `-Reset` | Stop the daemons and rebuild the sandbox from the fixtures |
 | `--no-tui` | `-NoTui` | Start the daemons and print the command that runs `scry tui` against them; leave them running |
-| `--keep` | `-Keep` | Leave the daemons (and their sessions) running after the TUI exits |
+| `--keep` | `-Keep` | Leave the daemons (and their agents and shells) running after the TUI exits |
 | `--stop [alpha\|beta]` | `-Stop [-Only alpha\|beta]` | Stop both daemons, or one; works from another terminal while the TUI runs |
 | `--dir DIR`, `--bin DIR` | `-Dir`, `-Bin` | Another sandbox directory; prebuilt binaries |
 | `-- <options>` | trailing arguments | Passed to `scry tui`, such as `--glyphs unicode` |
 
 Without `--reset`, the script reuses the sandbox as you left it. The fixtures
 and client state, including `tui.toml`, `tui-state.toml` and `layouts.toml`,
-stay as they were. Without `--keep`, every session ends when the TUI exits,
+stay as they were. Without `--keep`, every agent and shell ends when the TUI exits,
 because its daemon stops.
 
 **After `--reset`** the TUI opens with the first-start **Glyph check**. Pick a
@@ -111,8 +115,8 @@ Spec area: Sandbox; Acceptance 1.
 5. Run `scripts/tui-sandbox.sh --reset --no-tui`, then `scripts/tui-sandbox.sh --stop`.
 
 **Expected:**
-- Step 3: `atlas` and `beacon` show `3 files · 1 review`. `atlas` shows Sessions
-  (No sessions), Changes (`atlas on main  1 ahead`, `README.md`,
+- Step 3: `atlas` and `beacon` show `3 files · 1 review`. `atlas` shows Agents
+  and shells (No agents or shells), Changes (`atlas on main  1 ahead`, `README.md`,
   `TODO.md  untracked`, `docs/design.md`) and Files (the project root, which
   → expands to browse its folders).
 - Step 4: the TUI exits cleanly and the terminal is restored.
@@ -194,11 +198,13 @@ Spec area: Layout and discovery 1–5.
 6. Press Ctrl+K then `z` (a key with no command).
 
 **Expected:**
-- The palette ranks `Switch layout` first. Commands that cannot run say why,
-  such as `Save  select an open document first`.
-- The menu shows categories `f e s p a g w i ?`. Ctrl+K w shows the Views and
+- The palette's filter reads `Search: >layout` and ranks `Switch layout` first.
+  Commands that cannot run say why, such as `Save  select an open document
+  first`. Only the selected row is marked `›`.
+- The menu shows **Command palette** (`/`), then categories `f e s p a g w i ?`. Ctrl+K w shows the Views and
   layout commands with their letters.
-- Context menus offer the item's own commands. For `README.md` these are Open,
+- Right-click selects the row first. Context menus offer the item's own
+  commands. For `README.md` these are Open,
   Copy path, Copy relative path, Open in default app, Show in file manager,
   New shell here and New agent here.
 - Step 6 reports `Ctrl+K z is not a command` and nothing else happens.
@@ -207,7 +213,8 @@ Spec area: Layout and discovery 1–5.
 
 1. `scripts/tui-sandbox.sh --reset`.
 2. Open `README.md` from `atlas` › Changes, and start a shell: select `atlas`,
-   Agents › New shell here (Ctrl+K a t), Enter.
+   Agents › New shell here (Ctrl+K a t). The sandbox has one shell profile, so
+   the shell starts without a picker.
 3. Views › Switch layout (Ctrl+K w l): choose **Agents centered**, then
    **Shared work tabs**, then **Documents centered**.
 
@@ -217,8 +224,10 @@ Spec area: Layout and discovery 1–5.
   Documents and the shell in Terminals.
 - Shared work tabs: Agents and **Work** groups. Documents and terminals route
   to Work as tabs.
-- Each switch moves whole tabs to the new layout's groups. No session is
-  started or ended: the Sessions list in Projects stays the same.
+- Each switch moves whole tabs to the new layout's groups. No agent or shell
+  is started or ended: the Agents and shells list in Projects stays the same.
+- The shell's tab is titled `Shell · atlas`: its profile and last folder,
+  never a whole path.
 
 ### 3.4 Moving, splitting and resizing by mouse and keyboard
 
@@ -227,8 +236,8 @@ Spec area: Layout and discovery 1–5.
    of Documents.
 3. Drag the border between Documents and Agents. Then use Views › Resize split
    (Ctrl+K w s): arrows move the borders, Enter keeps and Esc undoes.
-4. With the README focused, use Views › Move panel to group (Ctrl+K w m), Split
-   group right (w r) and Split tab (w v, then Beside or Below).
+4. With the README focused, use Views › Move panel to group (Ctrl+K w m) and
+   Split group right (w r).
 5. Move focus: Ctrl+K then an arrow, Ctrl+K Tab or F6 to cycle groups, and
    Views › Focus view (Ctrl+K w f) to pick by name.
 6. Views › Hide area (Ctrl+K w h), then Show hidden areas (w e).
@@ -237,6 +246,8 @@ Spec area: Layout and discovery 1–5.
 - While dragging, the status line says `Drop: move to …` or `Drop: split …`.
 - Each drag has a command that does the same.
 - Moving or splitting a Temporary tab (italic `~` in its title) makes it Kept.
+- A tab holds one view: there is no Split tab or Treat tab as. A state saved
+  by an earlier version with a split tab restores each view as its own tab.
 - A palette or menu captures its target when it opens. Background updates
   never change the target.
 
@@ -266,8 +277,8 @@ Spec area: Terminals and file actions 1–4.
 ### 4.1 Agent attention, from request to dismissal
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Select `atlas`; Agents › New agent here (Ctrl+K a n). The picker lists
-   **Fixture agent**. Press Enter.
+2. Select `atlas`; Agents › New agent here (Ctrl+K a n). With one agent
+   profile, **Fixture agent** starts without a picker.
 3. Wait about 2 seconds. Then Attention › Next item needing input (Ctrl+K i n),
    or click the item in the Attention panel.
 4. Type `y` and Enter in the agent's panel.
@@ -285,9 +296,12 @@ Spec area: Terminals and file actions 1–4.
 
 ### 4.2 Shell input, pass-through, history and quitting
 
-1. `scripts/tui-sandbox.sh --reset`. Start a shell in `atlas` (Ctrl+K a t, Enter).
+1. `scripts/tui-sandbox.sh --reset`. Start a shell in `atlas` (Ctrl+K a t).
 2. In the shell, run `seq 1 2000`, then scroll back with Shift+PageUp and the
-   mouse wheel. Type any key.
+   mouse wheel. Type any key. Then use Agents and shells › Scroll history
+   (Ctrl+K a h, or `scroll history` in the palette) and scroll with PageUp,
+   PageDown, ↑↓, Ctrl+Home and Ctrl+End. Press Esc. Enter it again and type a
+   key.
 3. Run `stty -ixon; cat -v`. Press Ctrl+K Ctrl+K, then Ctrl+] and Ctrl+Q,
    then Enter. Press Ctrl+C.
 4. Paste a multi-line text with the terminal's paste.
@@ -297,7 +311,14 @@ Spec area: Terminals and file actions 1–4.
 
 **Expected:**
 - Step 2: older rows load from the daemon as you scroll, and typing returns to
-  the live screen.
+  the live screen. Wheel-up, Shift+PageUp and Scroll history put the view in
+  its history view, whose status line reads `History view` with how far back
+  it is. There PageUp, PageDown and the arrows scroll instead of reaching the
+  shell. Esc returns to the live screen and sends nothing. A typed key returns
+  too and reaches the shell. Wheel-down past the end also returns. Use the
+  history view where the terminal keeps Shift+PageUp for itself (Ghostty,
+  GNOME Terminal, foot, WezTerm). Another terminal view keeps following its
+  output.
 - Step 3: `cat -v` shows `^K^]^Q`. Ctrl+C ends `cat`. The TUI does not quit,
   and no menu opens.
 - Step 4: the paste arrives as one bracketed paste.
@@ -314,15 +335,15 @@ Spec area: Terminals and file actions 1–4.
    Enter), and run Agents › Fit terminal to panel (Ctrl+K a f).
 4. In a second terminal, run `scripts/tui-sandbox.sh --no-tui` and the command
    it prints, at a different window size. Open the same shell from `atlas` ›
-   Sessions.
+   Agents and shells.
 5. In the second TUI, type into the shell, then take control (Ctrl+K a c).
    Then Fit (Ctrl+K a f) in the first TUI.
 
 **Expected:**
 - Step 2 never changes the size. The view pads or clips the screen at the
   upper left.
-- Step 3: each deliberate resize fits the session once.
-- Step 4: the second TUI observes the same screen at the session's size,
+- Step 3: each deliberate resize fits the shell once.
+- Step 4: the second TUI observes the same screen at the shell's size,
   padded or scrolled, and sends no resize on attach.
 - Step 5: the footer shows who holds control. Fit never takes another client's
   control. A refused size applies when you next type in that TUI.
@@ -360,9 +381,9 @@ Spec area: Documents and visual rendering 1–4.
 1. `scripts/tui-sandbox.sh --reset`.
 2. Open `atlas` › Changes › `README.md` (select and press Enter).
 3. Scroll down with PageDown or the wheel to the diagram, then back up.
-4. Switch with the header's **Source**, **Preview** and **Diff** labels (click),
-   or Edit › Source (Ctrl+K e s), Edit › Preview (e p) and Git › Diff
-   (Ctrl+K g d).
+4. Switch with the header's `[ Source │ Preview │ Diff ]` control (point at a
+   segment, then click), or Edit › Source (Ctrl+K e s), Edit › Preview (e p)
+   and Git › Diff (Ctrl+K g d).
 5. Git › Diff against… (Ctrl+K g t): choose Staged changes, then Unstaged.
    Repeat on `docs/design.md`.
 6. Views › Toggle inline graphics (Ctrl+K w i), twice.
@@ -370,7 +391,10 @@ Spec area: Documents and visual rendering 1–4.
 
 **Expected:**
 - The tab is titled `~README.md` (italic `~`: Temporary), with the header
-  `Source  Preview  Diff  Following file`.
+  `[ Source │ Preview │ Diff ] Following file`. The control reads as a button
+  group, not as tabs: the active segment is reversed, the one under the
+  pointer is underlined and named in the status line (`Click: show Diff`), and
+  an unavailable one is dim and says why when clicked.
 - Preview draws the checkerboard PNG, the SVG and the Mermaid flowchart as
   pictures: Kitty or Sixel graphics where the terminal supports them, half
   blocks otherwise. The external image shows its alt text and a reason, and is
@@ -421,6 +445,18 @@ Spec area: Documents and visual rendering 1–4.
 **Expected:** Preview shows the picture. Source says the file is binary. The
 file is unchanged, so it is not in Changes: Files and Find file open any file.
 
+### 5.5 Highlighted code
+
+1. `scripts/tui-sandbox.sh --reset`. Activate `atlas`.
+2. Find file (Ctrl+P, Backspace), type `routes`, and open `src/routes.rs`.
+3. Open `tools/tasks.py` the same way, or from Files under the `atlas` root.
+4. Point at Preview in each header.
+
+**Expected:** each opens in Source with numbered lines and Rust or Python
+syntax colours (keywords, strings, comments). Preview is dim: it renders
+Markdown and images, and the status line says so. Diff is available, though
+the files are unchanged. Typing edits them as in 6.1.
+
 ## 6. Editing and saving
 
 Spec area: Editing and saving 1–3.
@@ -429,7 +465,8 @@ Spec area: Editing and saving 1–3.
 
 1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`.
 2. In Preview, select the task `Open this file in Preview` (↑↓ or click) and
-   press Space (or Edit › Toggle checkbox, Ctrl+K e x).
+   press Space (or Edit › Toggle checkbox, Ctrl+K e x). Then right-click the
+   task `Toggle this checkbox from Preview` › Toggle checkbox.
 3. Select the paragraph under `# Atlas` and press Enter (or Edit › Add comment
    here, Ctrl+K e c). Press Tab to cycle the label (Note, Question, Decision,
    Reply), type a line, and press Esc.
@@ -437,10 +474,15 @@ Spec area: Editing and saving 1–3.
    Ctrl+K e a). Type a reply.
 5. Switch to Source (Ctrl+K e s) and type a few characters. Undo (Ctrl+Z, or
    Edit › Undo) back through every change, from Source and from Preview. Redo
-   (Ctrl+Y or Ctrl+Shift+Z).
+   (Ctrl+Y or Ctrl+Shift+Z). Ctrl+Shift+Z redoes only where the terminal
+   delivers it apart from Ctrl+Z. Scry asks for that through the kitty keyboard
+   protocol (kitty, Ghostty, foot, WezTerm, recent Alacritty); `[keyboard]
+   disambiguate = false` in `tui.toml` turns the request off.
 6. Save (Ctrl+S, or Files › Save).
 
 **Expected:**
+- Right-click selects the task under the pointer, so Toggle checkbox (and Add
+  comment and Reply) act on it, whatever was selected before.
 - Each change shows in both Source and Preview. The header changes to
   `Editing draft`, and a Temporary tab becomes Kept.
 - Comments and replies are typed straight into the text as quotes, from the
@@ -506,7 +548,7 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 2. Select `notes` and activate it (Ctrl+K p a). Under its Files, select the
    root and press → (or Enter, or double-click). Select `ideas.md` and press
    Enter. Press ← on the root to collapse it, and → to expand it again.
-3. Activate `atlas`. Find file (Ctrl+P, or Ctrl+K f o): look at the list, then
+3. Activate `atlas`. Find file (Ctrl+P then Backspace, or Ctrl+K f o): look at the list, then
    type `check`. Clear the query with Backspace, type `changelog`, and open
    `CHANGELOG.md` with Enter.
 4. Right-click the `atlas` root under Files › New file here (or select it and
@@ -515,7 +557,7 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 5. Change the name to `docs/spec.md` and press Enter. Type a few lines, such as
    `# Spec` and a sentence, and Save (Ctrl+S). Type another line and Save again.
 6. Expand `docs` under the `atlas` root. Right-click `docs` › New agent here
-   (Ctrl+K a n) and choose **Fixture agent**; answer `y` when it asks. Then
+   (Ctrl+K a n); answer `y` when it asks. Then
    right-click `docs` › New shell here (Ctrl+K a t) and run `pwd; ls`.
 7. Focus the `docs/spec.md` tab and Close view (Ctrl+W). Run New file here on
    the `atlas` root again with `docs/spec.md`, type a different line, and Save.
@@ -539,7 +581,8 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
   docs/spec.md`. The header returns to `Following file`, and `spec.md` appears
   under `docs` in Files and as untracked in Changes. The second Save replaces
   the file.
-- Step 6: the agent starts in the `atlas` project (its Sessions lists it),
+- Step 6: the agent starts in the `atlas` project (its Agents and shells list
+  shows it),
   in the `docs` folder. The shell's `pwd` ends in `atlas/docs`, and `ls` lists
   `spec.md` beside `design.md`: the spec is there for an agent to read.
 - Step 7: the draft opens with a notice that `docs/spec.md` already exists and
@@ -607,5 +650,5 @@ checked this way.
 ```
 scry tui --snapshot 150x34                          # the start screen
 scry tui --snapshot 120x30 --keys ctrl+k,enter      # the Ctrl+K menu
-scry tui --snapshot 150x34 --keys down,ctrl+k,a,n   # New agent here picker on atlas
+scry tui --snapshot 120x30 --keys ctrl+p           # the command palette
 ```

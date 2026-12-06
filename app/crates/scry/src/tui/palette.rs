@@ -55,6 +55,11 @@ pub struct Picker<T> {
     /// What the list covers, such as "Commands" or "Files of atlas".
     pub scope: String,
     pub query: String,
+    /// A mode character the query starts with, such as the command
+    /// palette's `>`; matching ignores it.
+    pub prefix: Option<char>,
+    /// Added to the hint line, such as how to switch modes.
+    pub note: String,
     pub choices: Vec<Choice<T>>,
     /// Indices of the choices that match, best first.
     pub shown: Vec<usize>,
@@ -90,6 +95,8 @@ impl<T> Picker<T> {
             title: title.into(),
             scope: scope.into(),
             query: String::new(),
+            prefix: None,
+            note: String::new(),
             choices,
             shown: Vec::new(),
             selected: 0,
@@ -99,8 +106,16 @@ impl<T> Picker<T> {
         picker
     }
 
+    /// The query without its mode prefix: what the choices are matched by.
+    pub fn needle(&self) -> &str {
+        match self.prefix {
+            Some(prefix) => self.query.strip_prefix(prefix).unwrap_or(&self.query),
+            None => &self.query,
+        }
+    }
+
     fn refilter(&mut self) {
-        self.shown = rank(&self.query, &self.choices);
+        self.shown = rank(self.needle(), &self.choices);
         self.selected = 0;
         self.top = 0;
     }
@@ -127,7 +142,7 @@ impl<T> Picker<T> {
         let selected = self.current().map(|choice| choice.label.clone());
         self.choices.truncate(keep);
         self.choices.extend(choices);
-        self.shown = rank(&self.query, &self.choices);
+        self.shown = rank(self.needle(), &self.choices);
         self.selected = selected
             .and_then(|label| self.shown.iter().position(|index| self.choices[*index].label == label))
             .unwrap_or(0);
@@ -185,7 +200,12 @@ impl<T> Picker<T> {
             );
             y += 1;
         }
-        buf.set_string(inner.x, y, format!("› {}▏", self.query), Style::new().bold());
+        // The filter is labeled, so it never looks like the selected row's ›.
+        let prompt = Line::from(vec![
+            Span::styled("Search: ", dim),
+            Span::styled(format!("{}▏", self.query), Style::new().bold()),
+        ]);
+        buf.set_line(inner.x, y, &prompt, inner.width);
         y += 1;
         let list_height = usize::from(inner.bottom().saturating_sub(y).saturating_sub(1));
         if self.selected < self.top {
@@ -226,7 +246,11 @@ impl<T> Picker<T> {
             hits.push((row, n));
             y += 1;
         }
-        buf.set_string(inner.x, inner.bottom().saturating_sub(1), "↑↓ choose · Enter run · Esc close", dim);
+        let mut hints = "↑↓ choose · Enter run · Esc close".to_string();
+        if !self.note.is_empty() {
+            hints = format!("{hints} · {}", self.note);
+        }
+        buf.set_stringn(inner.x, inner.bottom().saturating_sub(1), hints, usize::from(inner.width), dim);
         (rect, hits)
     }
 }
@@ -262,6 +286,31 @@ mod tests {
             |query: &str| rank(query, &choices).into_iter().map(|i| choices[i].label.as_str()).collect::<Vec<_>>();
         assert_eq!(order("split")[0], "Split group right", "{:?}", order("split"));
         assert_eq!(order("")[0], "Switch layout");
+    }
+
+    #[test]
+    fn a_mode_prefix_is_ignored_when_matching() {
+        let mut picker = Picker::new("Commands", "All", choices());
+        picker.prefix = Some('>');
+        picker.set_query(">clview");
+        assert_eq!(picker.labels(), ["Close view"]);
+        picker.set_query(">");
+        assert_eq!(picker.labels().len(), 5, "the prefix alone matches everything");
+    }
+
+    #[test]
+    fn the_filter_prompt_is_labeled_unlike_the_selected_row() {
+        let mut picker = Picker::new("Commands", "All", choices());
+        picker.set_query("split");
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        picker.render(area, &mut buf, None);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
+            .collect();
+        let prompt = rows.iter().find(|row| row.contains("split▏")).expect("the prompt");
+        assert!(prompt.contains("Search: split▏") && !prompt.contains('›'), "{rows:#?}");
+        assert!(rows.iter().any(|row| row.contains("› Split group right")), "{rows:#?}");
     }
 
     #[test]

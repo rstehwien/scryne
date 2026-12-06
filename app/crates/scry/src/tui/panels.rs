@@ -1,6 +1,6 @@
-//! Open panels: tabs in groups, each a composite of one or more views of
-//! resources with its own internal split, routing role and home project;
-//! remembered placement; and which tabs Focus mode shows.
+//! Open panels: tabs in groups, each holding one view of a resource with
+//! its routing role and home project; remembered placement; and which
+//! tabs Focus mode shows.
 //!
 //! A view never owns its resource: closing a view or a tab, moving it or
 //! switching layouts changes only this client's presentation. Sessions keep
@@ -55,15 +55,16 @@ pub struct ProjectRef {
     pub project: String,
 }
 
-/// A tab: one or more views side by side or stacked.
+/// A tab: one view of a resource. Earlier versions split a tab into several
+/// views; [`Panels::one_view_per_tab`] opens such a saved tab as one tab
+/// per view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tab {
     /// A persistent view identity.
     pub id: u64,
     pub group: String,
-    /// Routes the whole tab when layouts switch; set from its first view
-    /// and changed only by Treat tab as.
+    /// Routes the tab when layouts switch; set from its view.
     pub role: Role,
     /// The project Focus mode shows this tab with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,11 +72,12 @@ pub struct Tab {
     /// Shown whichever project is active.
     #[serde(default)]
     pub across: bool,
+    /// Its view: always one, as `views` keeps the saved form.
     pub views: Vec<Resource>,
-    /// Views above one another rather than side by side.
-    #[serde(default)]
+    /// Read from state saved by earlier versions, never written.
+    #[serde(default, skip_serializing)]
     pub stacked: bool,
-    /// The view focus returns to.
+    /// The view focus returns to: always the first.
     #[serde(default)]
     pub focused: usize,
     /// A Temporary document tab, which the next file browsed replaces.
@@ -227,15 +229,37 @@ impl Panels {
         self.selected.retain(|_, selected| *selected != id);
     }
 
-    /// Adds a view to a tab's internal split.
-    pub fn add_view(&mut self, id: u64, view: Resource, stacked: bool) {
-        if let Some(tab) = self.tab_mut(id) {
-            if tab.views.len() == 1 {
-                tab.stacked = stacked;
+    /// Opens each tab that holds several views, as earlier versions saved
+    /// a split tab, as one tab per view, in order and in the same group.
+    /// The first view keeps the tab; the focused view's tab stays selected.
+    /// An added view routes as a document or, for a session, as the tab
+    /// did when that was an agent's or terminal's, else as a terminal.
+    pub fn one_view_per_tab(&mut self) {
+        let mut tabs = Vec::with_capacity(self.tabs.len());
+        for mut tab in std::mem::take(&mut self.tabs) {
+            let rest = if tab.views.len() > 1 { tab.views.split_off(1) } else { Vec::new() };
+            let focused = tab.focused;
+            tab.focused = 0;
+            tab.stacked = false;
+            let first = tab.clone();
+            tabs.push(tab);
+            for (index, view) in rest.into_iter().enumerate() {
+                self.next_id += 1;
+                let role = match (&view, first.role) {
+                    (Resource::File { .. }, _) => Role::Document,
+                    (_, role @ (Role::Agent | Role::Terminal)) => role,
+                    _ => Role::Terminal,
+                };
+                let id = self.next_id;
+                if index + 1 == focused {
+                    for selected in self.selected.values_mut().filter(|selected| **selected == first.id) {
+                        *selected = id;
+                    }
+                }
+                tabs.push(Tab { id, role, views: vec![view], temporary: false, ..first.clone() });
             }
-            tab.views.push(view);
-            tab.focused = tab.views.len() - 1;
         }
+        self.tabs = tabs;
     }
 
     /// The groups tabs are in.
@@ -294,14 +318,40 @@ mod tests {
     }
 
     #[test]
-    fn a_composite_keeps_its_views_until_the_last_closes() {
-        let mut panels = Panels::default();
-        let tab = panels.open("terminals", Role::Terminal, Some(home("p1")), session("s1"));
-        panels.add_view(tab, session("s2"), true);
-        assert_eq!(panels.find(&session("s2")), Some((tab, 1)));
-        assert!(panels.tab(tab).unwrap().stacked);
-        assert!(!panels.close_view(tab, 0));
-        assert_eq!(panels.tab(tab).unwrap().views, [session("s2")]);
-        assert_eq!(panels.tab(tab).unwrap().role, Role::Terminal);
+    fn a_saved_split_tab_opens_as_one_tab_per_view() {
+        let file = Resource::File { workspace: "alpha".into(), path: "/s/a.md".into() };
+        let saved = r#"
+            next_id = 7
+            [[tabs]]
+            id = 3
+            group = "terminals"
+            role = "terminal"
+            home = { workspace = "alpha", project = "p1" }
+            views = [
+                { kind = "session", workspace = "alpha", session = "s1" },
+                { kind = "session", workspace = "alpha", session = "s2" },
+                { kind = "file", workspace = "alpha", path = "/s/a.md" },
+            ]
+            stacked = true
+            focused = 2
+            [selected]
+            terminals = 3
+        "#;
+        let mut panels: Panels = toml::from_str(saved).unwrap();
+        panels.one_view_per_tab();
+        let tabs: Vec<(u64, &str, Role, &[Resource])> =
+            panels.tabs.iter().map(|tab| (tab.id, tab.group.as_str(), tab.role, tab.views.as_slice())).collect();
+        assert_eq!(
+            tabs,
+            [
+                (3, "terminals", Role::Terminal, &[session("s1")][..]),
+                (8, "terminals", Role::Terminal, &[session("s2")][..]),
+                (9, "terminals", Role::Document, &[file][..]),
+            ]
+        );
+        assert!(panels.tabs.iter().all(|tab| tab.home == Some(home("p1")) && tab.focused == 0 && !tab.stacked));
+        assert_eq!(panels.selected["terminals"], 9, "the focused view's tab stays selected");
+        let text = toml::to_string(&panels).unwrap();
+        assert!(!text.contains("stacked"), "{text}");
     }
 }

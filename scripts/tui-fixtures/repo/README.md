@@ -2,7 +2,8 @@
 
 A fixture repository for the Scry TUI sandbox (`scripts/tui-sandbox.sh`).
 Every file here exists to exercise a part of the prototype: images, Mermaid
-diagrams, comments, checkboxes and Git changes.
+diagrams, comments, checkboxes, highlighted Rust and Python source
+(`src/routes.rs`, `tools/tasks.py`) and Git changes.
 
 ![A checkerboard](images/checker.png)
 
