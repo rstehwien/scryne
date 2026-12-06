@@ -542,7 +542,7 @@ Basic guidance and actionable empty states are MVP requirements. A guided tutori
 
 # Visual design
 
-Draft, 2026-12-05, from the first Phase 08 findings. Open questions V1–V10 close this section; answers fold back into it.
+Draft, 2026-12-05, from the first Phase 08 findings. Its open questions V1–V10 are in [014 questions 03](../specs/014-tui-prototype-questions-03.md#visual-design); answers fold back into it.
 
 ## Direction
 
@@ -646,35 +646,8 @@ Every empty panel says what goes there and offers its action as a button. The sa
 
 ## Open questions
 
-### V1 Default theme
-**Recommendation:** a neutral dark RGB theme when truecolor is reported, `terminal` otherwise; one palette command switches. **If wrong:** default to `terminal` so Scry matches the terminal's theme until the user picks one.
-
-### V2 Theme sources
-**Recommendation:** Scry's own roles and theme files; adapt Fresh's themes for the chrome roles, take palette values from `ratatui-themes` only where Fresh lacks a theme. `opaline` is more engine than Scry needs. **If wrong:** depend on `ratatui-themes` directly and derive roles from its seven colours, accepting fewer distinct shades.
-
-### V3 Syntax colours
-**Recommendation:** each built-in theme names a `two-face` syntax theme; `terminal` keeps the ANSI one. **If wrong:** keep ANSI syntax under every theme, which can clash with RGB backgrounds.
-
-### V4 Borders
-**Recommendation:** no full boxes around panels: a title row, background shade and single-cell dividers, with the accent on the focused panel's title and edge. Saves two columns and rows per panel. **If wrong:** rounded single-line boxes (lazygit), muted when unfocused.
-
-### V5 Git status in the tree
-**Recommendation:** status letters coloured by role, as spec 007 and the GPUI client do, with the folder above a change marked. **If wrong:** icons per status in the `nerd` set.
-
-### V6 File-type icons
-**Recommendation:** yes, in the tree, tabs and Find file, with the `nerd` set only. **If wrong:** the generic file icon everywhere.
-
-### V7 Hover
-**Recommendation:** hover highlight on every control and row, and its name in the status line. Scry already receives pointer motion; redraw only when the hovered target changes. **If wrong:** hover on dividers, tabs and buttons only.
-
-### V8 Media previews
-**Recommendation:** record them for the production TUI spec, with thumbnails made by the daemon on request; the prototype adds none. **If wrong:** a client-side video thumbnail for local workspaces only, in Phase 09.
-
-### V9 Empty start
-**Recommendation:** add `--empty` to `scripts/tui-sandbox.sh` (daemons running, no connection profiles or projects) and a walkthrough scenario, and judge the empty states in Phase 08. **If wrong:** design the empty states on paper first.
-
-### V10 Where the work lands
-**Recommendation:** roles, the `terminal` theme and one dark theme, tabs, presentation switch, dividers, drop zones, scrollbars, hover and workspace bands in 014 Phase 09; more themes, file-type icons, media previews and user theme files in the production TUI spec. **If wrong:** everything visual moves to the production spec and Phase 09 fixes only behaviour.
+V1–V10 are questions 19–28 in
+[014 questions 03](../specs/014-tui-prototype-questions-03.md#visual-design).
 
 # Client state and implementation boundaries
 

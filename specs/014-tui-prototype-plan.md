@@ -990,13 +990,121 @@ each as passed, failed or not observed, with the terminal and platform.
   were not chosen up front, as a framework and theme would be in a web or
   native app. Candidates: semantic style roles modelled on Fresh's theme keys,
   palettes from `ratatui-themes` (MIT), and Fresh's own themes. Draft: [Visual design](../docs/tui-design.md#visual-design),
-  with open questions V1–V10.
+  with open questions V1–V10 (now in questions 03).
+
+2026-12-06, the developer's first pass through the UI, not every scenario.
+"Now:" notes what the prototype does today, from the code.
+
+Overall
+- Needed throughout: horizontal and vertical scrollbars, tabs that look like
+  tabs, and a mark where a dragged tab will land.
+- Context menus could group their commands with separator lines.
+- How do you change the panel arrangement? Now: Views and layout has Switch
+  layout, Split group right and down, and Move panel to group, and a tab can
+  be dragged. None of it is visible from the panels themselves.
+- How do you unsplit? Now: a group left with no tabs is removed, so moving or
+  closing its last tab joins it back, and Close view removes a Split tab view.
+  Nothing says so.
+- Tabs that do not fit the strip: no arrows or overflow. Candidates: scroll
+  arrows on the strip, or a Go to tab picker (the Projects list partly does
+  this).
+- Split tab views have no line between them and size poorly (`ls` output
+  scrolled off). Low priority for the developer; could move to a later spec.
+- Right-click, Ctrl+K and the palette must act on whatever has focus: panel,
+  tab, tree row. Not fully tested.
+- Some right-click menus are busy and confusing. New shell here shows a
+  blank line marked `>` above the shell row, also marked `>`. Now: it opens
+  a profile picker even with one profile; the empty filter prompt and the
+  selected row both use `>`.
+- New file did not behave as expected: it should be a scratch draft until
+  saved, then appear in Projects. Now: it asks for a name first and opens an
+  empty draft at that path, created on the first save.
+- Naming: Shell and Session are used for the same thing ("Sessions" section,
+  "Agents and sessions", "End session"). Developer: use Shell, so the UI has
+  Agents and Shells.
+- The first-start check covers glyphs (Nerd, Unicode, ASCII). Also check that
+  an image actually shows, as remote desktop or tmux may hide one even when
+  detection finds a protocol. Now: graphics are detected at startup and About
+  names the protocol, but the user is never asked.
+- State terminal support plainly in the README, as edamame does. Preferred:
+  Ghostty, iTerm2, kitty or WezTerm with `JetBrainsMono Nerd Font Mono`.
+- Target setup: Nerd Font with images is the expected experience (the
+  developer is the audience, and `scryned` means the client never has to run
+  on a minimal host). Unicode and ASCII fallbacks are nice to have.
+
+Projects
+- Full paths take the width, and the useful part (the last folder) scrolls
+  off.
+- Workspaces and projects should look different, not like one explorer tree
+  (Visual design, Icons).
+- No way to get rid of an agent or shell for good: the exited fixture agent
+  stays. Now: End session is marked "later"; closing a view leaves sessions
+  running.
+- Workspace and project management: right-click entries and commands to add,
+  remove and rename workspaces and projects, with confirmation for removal,
+  above all of a project, which affects every client. Now: the TUI has only
+  Go to workspace, Reconnect, Activate project and Focus mode.
+- A project with several folders, such as `~/src/cybergyre` with
+  `~/src/runegrain`, or a related DTO, service and client at work. The daemon
+  already holds several roots per project; the TUI cannot add one.
+- Liked: double-click to open files, which avoids opening a big file by
+  accident.
+- One Files tree with a Changed filter, as above.
+
+Documents
+- Source, Preview and Diff are not clickable (above); right-click switches
+  them, which is good.
+
+Markdown
+- Wanted: hybrid editing as in [edamame](https://github.com/mijowi/edamame)
+  and [markdown-reader](https://github.com/leboiko/markdown-reader). Block
+  edits (checkbox, comment, reply) cover many of the developer's uses; is
+  block editing throwaway work if hybrid editing comes?
+- Right-click Toggle checkbox, Add comment and Reply to comment seemed to do
+  nothing. Now: they act on the block selected in Preview (arrows select one);
+  right-click does not select the block under the pointer, and a refusal shows
+  only as a status-line notice.
+- Mermaid diagrams are large, and their white background jars against a dark
+  theme. Background from the theme, or transparent; also an option to draw
+  diagrams as text (markdown-reader) rather than images (edamame), which
+  styles more easily.
+- Markdown is one of the developer's main ways of working with agents: a
+  candidate Markdown-focused spec.
+
+Code
+- The sandbox fixtures have no source code, so highlighted code was never
+  seen. An ADE leaves most code editing to agents but still needs a good
+  editor for small (or large) changes; completion is out of the MVP. A
+  candidate code-focused spec.
+
+Git
+- A later Git-focused spec. Worktrees matter and span every folder of a
+  project (`git worktree add -b <new-branch> <path> <base-branch>` per
+  repository); how to show a worktree's relation to its original project is
+  open; Finish merges back and removes the worktree and its project. TODO.md's
+  `git.write-v1` item already describes this flow.
+
+Agents and shells
+- Fresh lists a tool's past conversations and starts a new agent from one.
+  The GPUI client always reopens an agent's original conversation, not the
+  most recent one, since it does not know the conversation was switched.
+- Right-click on an agent should offer adding agents.
+- Shell tab titles show the full path, which makes tabs unusable.
+- Agents and shells need names the user can set.
+
+Daily use as soon as possible: the developer wants to work in the TUI soon,
+which needs decent UI; arrangements; workspace and project management;
+attention; basic editing with syntax highlighting; agents and shells;
+Markdown preview (editing in Source is enough at first); easy previews of
+other formats; focus mode; file preview and follow mode; scratch files (nice
+to have); and at least two styles, to prove theming.
 
 ### Tasks
 - [ ] Run the walkthrough on Linux, macOS and Windows in the terminals of choice.
 - [ ] Record each observation as passed, failed or not observed, with the terminal.
 - [ ] Record usability findings, including layout, glyph and readability judgments.
-- [ ] Decide which findings Phase 09 takes on and whether any change the spec.
+- [-] Decide which findings Phase 09 takes on and whether any change the spec:
+      [questions 03](014-tui-prototype-questions-03.md).
 
 ### Acceptance criteria
 - Every observation has a result; nothing unobserved is marked passed.

@@ -281,6 +281,11 @@ implementation must remain distinguishable in documentation.
   to Trash; `scry mkdir`, `mv`, `cp` and `rm`; the same commands in `scry tui`;
   copy and move between workspaces driven by `scry`; and local draft recovery
   (Editing draft checkpoints restored after a crash or quit) in `scry tui`.
+- [ ] Next spec: daily use of `scry tui`, so the developer can work in it
+  every day. Its scope comes from 014's Phase 08 findings and
+  [questions 03](specs/014-tui-prototype-questions-03.md) (visual design,
+  one Files tree, workspace and project management, previews, terminal
+  check); 014 itself takes no new features.
 - [ ] Terminal key collisions ([notes](docs/tui-design.md#terminal-emulator-collisions)):
   Ctrl+Shift+Z undoes instead of redoing in legacy key encoding, and
   Ctrl+Shift+P opens the file finder (Ghostty sends CSI u, so not there).
