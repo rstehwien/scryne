@@ -283,7 +283,8 @@ implementation must remain distinguishable in documentation.
   (Editing draft checkpoints restored after a crash or quit) in `scry tui`.
 - [ ] Terminal key collisions ([notes](docs/tui-design.md#terminal-emulator-collisions)):
   Ctrl+Shift+Z undoes instead of redoing in legacy key encoding, and
-  Ctrl+Shift+P opens the file finder. Ghostty and others take Ctrl+Shift+P,
+  Ctrl+Shift+P opens the file finder (Ghostty sends CSI u, so not there).
+  Ghostty and others take Ctrl+Shift+P,
   Ctrl+Shift+F and Shift+PageUp/PageDown. Candidate fix: enable kitty keyboard
   disambiguation where supported (fold into 014 Phase 09 if chosen).
 - [ ] Later spec: a Merge choice in Review that combines base, draft and server

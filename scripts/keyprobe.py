@@ -75,7 +75,7 @@ def describe(tok):
         event = ""
         if m[2] and ":" in m[2]:
             event = {"2": " (repeat)", "3": " (release)"}.get(m[2].split(":")[1], "")
-        return f"{mods(m[2] or '1')}{key}{event} (kitty)"
+        return f"{mods(m[2] or '1')}{key}{event} (CSI u)"
     if m := re.fullmatch(r"\x1b\[(\d+)(?:;([\d:]+))?~", s):
         return mods(m[2] or "1") + TILDE.get(int(m[1]), f"CSI {m[1]} ~")
     if m := re.fullmatch(r"\x1b\[(?:1;)?([\d:]+)?([A-DHFPQRSZ])", s):

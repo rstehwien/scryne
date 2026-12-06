@@ -320,10 +320,12 @@ Cmd equivalents can be configured where a terminal delivers or maps them. They a
 
 Notes from 2026-12-05, against the 014 prototype's bindings (`app/crates/scry/src/tui/commands.rs`).
 
-**Every terminal, today.** Scry enables bracketed paste and mouse capture, but no keyboard enhancement (kitty keyboard protocol) flags. In legacy encoding, Ctrl+Shift+letter sends the same byte as Ctrl+letter, so:
+**Most terminals, today.** Scry enables bracketed paste and mouse capture, but no keyboard enhancement (kitty keyboard protocol) flags. In legacy encoding, Ctrl+Shift+letter sends the same byte as Ctrl+letter, so:
 
 - Ctrl+Shift+P arrives as Ctrl+P and opens the file finder, not the palette.
 - Ctrl+Shift+Z arrives as Ctrl+Z and **undoes** instead of redoing. This is worse than having no binding.
+
+Ghostty is an exception: without any flags pushed it sends Ctrl+Shift+letter, and other keys with no legacy byte such as Ctrl++, as CSI u (`ESC [ 122 ; 6 u` for Ctrl+Shift+Z). crossterm 0.29 parses CSI u whether or not flags were pushed, and `Binding::matches` ignores letter case, so in Ghostty these bindings already work today.
 - Ctrl+Shift+F, when project text search is bound, would arrive as Ctrl+F.
 
 Candidate fix: push `DISAMBIGUATE_ESCAPE_CODES` when crossterm's `supports_keyboard_enhancement()` reports support (kitty, Ghostty, foot, WezTerm with `enable_kitty_keyboard`, Alacritty ≥ 0.13), and pop it on exit and suspend. Then check that embedded-terminal encoding (`terminal.rs`) still sends children legacy bytes. Under tmux this also needs `extended-keys`. Where enhancement is unavailable, drop the Ctrl+Shift+Z alias or ignore it rather than letting it undo.
@@ -334,11 +336,13 @@ Candidate fix: push `DISAMBIGUATE_ESCAPE_CODES` when crossterm's `supports_keybo
 | --- | --- | --- | --- |
 | Ctrl+Shift+P | command palette | Command palette | F1 or Ctrl+K / |
 | Ctrl+Shift+F | search | proposed project text search | Ctrl+K s p |
-| Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel; check whether Ghostty passes these through on the alternate screen |
+| Shift+PageUp / PageDown | scroll page | terminal history scroll | wheel, which reaches the app; Ghostty keeps these keys on the alternate screen too |
 | Shift+Home / End | scroll to top / bottom | proposed Shift+movement selection | — |
-| Shift+arrows | adjust selection (only while a Ghostty selection exists) | proposed Shift+movement selection | usually harmless |
+| Shift+arrows | adjust selection (only while a Ghostty selection exists) | proposed Shift+movement selection | reach the app when Ghostty has no selection |
 
-Ghostty also binds Ctrl+Shift+C/V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+Enter, Ctrl+Shift+Enter, Alt+1–9, Ctrl+, and Ctrl+=/−/0. Scry uses none of these today. Ctrl+Shift+Z is not a Ghostty binding; it fails for the legacy-encoding reason above. To select text with Ghostty's own selection while Scry has mouse capture, hold Shift.
+Ghostty also binds Ctrl+Shift+C/V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+Enter, Ctrl+Shift+Enter, Alt+1–9, Ctrl+, and Ctrl+=/−/0. Scry uses none of these today. Ctrl+Shift+Z is not a Ghostty binding, and Ghostty sends it distinctly (above). To select text with Ghostty's own selection while Scry has mouse capture, hold Shift.
+
+Checked by hand on 2026-12-05 with `scripts/keyprobe.py`, with and without `--kitty` (Ghostty 1.3.0-dev on Linux, through remote desktop from a Mac, so function keys needed Fn). These reach the app: Shift+arrows, Ctrl+Shift+Z and Shift+Enter (distinct, as CSI u), right and left clicks, the wheel, F1, F6, Shift+F6, Shift+F10, Ctrl+K, Ctrl+], Ctrl+S and Ctrl+Q. The kitty keyboard query is answered. Without `--kitty`, Ctrl+Shift+Z still arrives as CSI u, not 0x1A. The keys that printed nothing are the ones Ghostty binds, so presumably Ghostty kept them; the remote desktop is not ruled out. To tell the two apart, add `keybind = <key>=unbind` and see whether the key then arrives.
 
 **Other terminals.** These are the documented defaults, read on 2026-12-05 from each project's docs or default config: kitty conf, foot.ini, the Alacritty bindings page, the WezTerm default-keys page, Windows Terminal `defaults.json`, the GNOME Terminal help and the Konsole handbook. Items marked † come from a partial read and still need checking. None of these has been tried by hand yet.
 
@@ -353,7 +357,7 @@ Ghostty also binds Ctrl+Shift+C/V/T/W/N/O/E/A/I/J/Q, Ctrl+Tab, Ctrl+PageUp/PageD
 | Alt+1–9 | Ghostty, GNOME Terminal (go to tab) | none; embedded shells lose them |
 | Ctrl+Tab | Ghostty, WezTerm, Windows Terminal, kitty, Terminal.app | none; embedded programs lose it |
 | Alt+Enter | WezTerm, Windows Terminal (fullscreen) | none; embedded programs lose it |
-| Right-click | Ghostty (context menu); Windows Terminal (copy or paste); kitty, foot, Alacritty (extend selection, when the app has not captured the mouse) | context actions |
+| Right-click | Ghostty (context menu, only when the app has not captured the mouse); Windows Terminal (copy or paste); kitty, foot, Alacritty (extend selection, when the app has not captured the mouse) | context actions |
 
 None of these terminals binds plain Ctrl+letter, F1, F6, Shift+F6, Shift+F10 or Ctrl+] by default. Windows Terminal binds plain Enter to copy, which presumably acts only while there is a selection. GNOME Terminal's F10 menu accelerator works only while its menubar is shown.
 
