@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–08 complete; CI green on all three runners and on the Ubuntu and Windows bundle jobs (runs 47879165343 and 47891217094, after four rounds of fixes; each phase's CI lines below). macOS's bundle job failed at "No Rust toolchain" in 47898880381, because the image has no `~/.cargo`; the move is now guarded. Phase 09 is the developer's.
+Status: Phases 01–08 complete; CI green on all three runners and on the Ubuntu and Windows bundle jobs (runs 47879165343 and 47891217094, after four rounds of fixes; each phase's CI lines below). macOS's bundle job failed at "No Rust toolchain" in 47898880381, because the image has no `~/.cargo`; the move is now guarded. Run 47903511487 passed macOS and Ubuntu; Windows failed a timing race in `scry`'s render-runner unit test, fixed in 4c05ad4. Neither fix has run on CI yet: in 47907818481 GitHub started no job. Phase 09 is the developer's.
 
 ## Run rules
 
