@@ -14,7 +14,7 @@ history.
 | --- | --- |
 | [013 scryned](specs/013-scryned-plan.md) | Phases 01–13 and 15 complete. Phase 14's developer runs are paused (see [Paused](#paused-platform-acceptance)); 013 stays open until they are recorded |
 | [014 TUI prototype](specs/014-tui-prototype-plan.md) | Closed 2026-12-06. Phase 08's observations move to 017 |
-| [015 groundwork](specs/015-groundwork-spec.md) | Spec folded from [questions 01](specs/015-groundwork-questions-01.md); awaits approval and a plan |
+| [015 groundwork](specs/015-groundwork-spec.md) | Spec approved; [plan](specs/015-groundwork-plan.md) awaits approval |
 | [016 file operations](specs/016-file-operations-spec.md) | Spec and [plan](specs/016-file-operations-plan.md) written (renumbered from 015); the plan awaits approval |
 | 017 daily use | Not drafted; scope below |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
@@ -36,7 +36,7 @@ and hand testing keeps only what no test can reach.
    the Node clients as conformance tests; review captures; the `App` split
    (014 final review T1, T2, C7); and 014 Phase 08's observations sorted into
    tests and a short manual list. No new behavior. The spec is folded
-   from [questions 01](specs/015-groundwork-questions-01.md); next, a plan. It
+   from [questions 01](specs/015-groundwork-questions-01.md); its [plan](specs/015-groundwork-plan.md) awaits approval. It
    comes first because 016 Phase 03 extends `tests/cli.rs` and Phase 04 adds
    dialogs to `App`.
 3. [ ] 016 file operations: approve the plan, then implement Phases 01–06.
