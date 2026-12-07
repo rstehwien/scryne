@@ -2,12 +2,14 @@
 //! and (on Linux) a daemon it starts itself.
 
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use scryne_integration_tests::{Forwarder, World, appears, code, err, fields, git, out, serve};
+use scryne_integration_tests::watch::bare;
+use scryne_integration_tests::{Forwarder, Watched, World, appears, code, err, fields, git, out, scryned, serve};
 #[cfg(unix)]
-use scryne_integration_tests::{Watched, scry};
+use scryne_integration_tests::{find, require::skip, scry};
 use scryne_protocol::descriptor::Descriptor;
 use scryne_protocol::types::{Id, Time, VERSION};
 use scryned::settings::Settings;
@@ -807,4 +809,538 @@ fn git_repos_status_diff_log_worktrees_and_search() {
     assert!(err(&capped).contains("stopped at 1 results"), "{}", err(&capped));
     let bad = world.scry(&["search", "text", "(", "--regex"], "");
     assert_eq!(code(&bad), 1, "{}", err(&bad));
+}
+
+/// A path as `scry` is given it: without the `\\?\` prefix a canonical
+/// Windows path carries.
+fn shown(path: &Path) -> String {
+    path.to_str().unwrap().trim_start_matches(r"\\?\").to_string()
+}
+
+/// `session`'s line of `scry ls`, split at tabs: ID, revision, state,
+/// control, name; empty when it is not listed.
+fn listed(world: &World, session: &str) -> Vec<String> {
+    let listed = world.scry(&["ls"], "");
+    assert_eq!(code(&listed), 0, "{}", err(&listed));
+    out(&listed)
+        .lines()
+        .find(|line| line.split('\t').next() == Some(session))
+        .map(|line| line.trim_end().split('\t').map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// `scry attach` through pipes: the process, its screen and its keys.
+fn attached(world: &World, session: &str) -> (std::process::Child, Watched, std::process::ChildStdin) {
+    let mut attach = world.command(&["attach", session]).spawn().unwrap();
+    let screen = Watched::new(attach.stdout.take().unwrap());
+    let keys = attach.stdin.take().unwrap();
+    (attach, screen, keys)
+}
+
+fn typed(keys: &mut std::process::ChildStdin, text: &str) {
+    std::io::Write::write_all(keys, text.as_bytes()).unwrap();
+    std::io::Write::flush(keys).unwrap();
+}
+
+/// Ctrl+] detaches; `scry attach` once it has exited.
+fn detach(attach: std::process::Child, mut keys: std::process::ChildStdin) -> Output {
+    typed(&mut keys, "\x1d");
+    attach.wait_with_output().unwrap()
+}
+
+/// Waits up to twenty seconds for `done` to hold for what the screen shows.
+fn until(screen: &Watched, what: &str, done: impl Fn(&str) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        if done(&screen.text()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("never saw {what} in {:?}", screen.text());
+}
+
+/// Whether `word` is drawn red on the screen: right after SGR 31 or 91, or
+/// 256-colour 1 or 9, as the Windows pseudoconsole sends it.
+fn red(screen: &str, word: &str) -> bool {
+    screen.match_indices(word).any(|(at, _)| {
+        let Some(sgr) = screen[..at].strip_suffix('m') else { return false };
+        let Some(start) = sgr.rfind("\x1b[") else { return false };
+        let params = &sgr[start + 2..];
+        params.chars().all(|c| c.is_ascii_digit() || c == ';')
+            && ["31", "91", "38;5;1", "38;5;9"].iter().any(|red| params == *red || params.ends_with(&format!(";{red}")))
+    })
+}
+
+/// The different values the screen shows after `prefix`, made of `chars`.
+/// A value that is the start of another is the same one drawn while it was
+/// still being written.
+fn values(screen: &str, prefix: &str, chars: fn(char) -> bool) -> std::collections::BTreeSet<String> {
+    let screen = bare(screen);
+    let all: std::collections::BTreeSet<String> = screen
+        .match_indices(prefix)
+        .map(|(at, _)| screen[at + prefix.len()..].chars().take_while(|&c| chars(c)).collect::<String>())
+        .filter(|value| !value.is_empty())
+        .collect();
+    all.iter()
+        .filter(|value| !all.iter().any(|other| other != *value && other.starts_with(value.as_str())))
+        .cloned()
+        .collect()
+}
+
+/// What the tests type into a shell, by system: bash on Unix, Windows
+/// PowerShell on Windows.
+struct Shell {
+    program: Vec<String>,
+    prompt: &'static str,
+    echo: &'static str,
+    cwd: &'static str,
+    colour: &'static str,
+    unicode: &'static str,
+    up: &'static str,
+    up_chars: fn(char) -> bool,
+    back: &'static str,
+}
+
+#[cfg(unix)]
+fn shell(bash: &Path) -> Shell {
+    Shell {
+        program: vec![bash.to_str().unwrap().to_string(), "--norc".into(), "--noprofile".into()],
+        prompt: "bash-",
+        echo: "echo rows-$((6*7))",
+        cwd: "echo cwd=$PWD",
+        colour: r"printf '\033[31mrows-red\033[0m\n'",
+        unicode: r"printf 'u-\303\251 \342\234\223 \346\227\245\346\234\254\n'",
+        up: "echo up-$RANDOM$RANDOM",
+        up_chars: |c| c.is_ascii_digit(),
+        back: "sleep 2; echo back-$((1+1))",
+    }
+}
+
+#[cfg(windows)]
+fn shell() -> Shell {
+    Shell {
+        program: vec!["powershell.exe".into(), "-NoLogo".into(), "-NoProfile".into()],
+        prompt: "PS",
+        echo: r#"echo "rows-$(6*7)""#,
+        cwd: r#""cwd=" + (Get-Location).Path"#,
+        colour: "Write-Host rows-red -ForegroundColor Red",
+        unicode: r#""u-$([char]0xe9) $([char]0x2713) $([char]0x65e5)$([char]0x672c)""#,
+        up: r#""up-" + [guid]::NewGuid().ToString("N").Substring(0, 8)"#,
+        up_chars: |c| c.is_ascii_digit() || ('a'..='f').contains(&c),
+        back: r#"Start-Sleep 2; echo "back-$(1+1)""#,
+    }
+}
+
+/// A shell attached through pipes, as a script or another program attaches:
+/// it runs typed commands in the session's directory, colour and Unicode
+/// reach the screen, Unicode typed reaches the program intact, the Up arrow
+/// recalls the last command, Ctrl+C stops a program (Unix; Windows in
+/// `lifecycle`), Ctrl+] detaches, output made while nobody is attached is
+/// there on reattach, and the session ends and is removed.
+#[test]
+fn a_shell_attached_through_pipes_runs_what_is_typed_and_keeps_running_while_away() {
+    #[cfg(unix)]
+    let Some(bash) = find("bash", &[]) else {
+        skip(
+            "a_shell_attached_through_pipes_runs_what_is_typed_and_keeps_running_while_away",
+            "bash",
+            "no bash on this host",
+        );
+        return;
+    };
+    #[cfg(unix)]
+    let shell = shell(&bash);
+    #[cfg(windows)]
+    let shell = shell();
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    world.login();
+    let work = shown(&world.work);
+    assert_eq!(code(&world.scry(&["root", "add", &work], "")), 0);
+    let mut args = vec!["new", "--cwd", work.as_str(), "--"];
+    args.extend(shell.program.iter().map(String::as_str));
+    let created = world.scry(&args, "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    let session = out(&created).trim().to_string();
+    assert_eq!(listed(&world, &session)[2..4], ["running", "free"]);
+
+    let (attach, screen, mut keys) = attached(&world, &session);
+    screen.wait_for(shell.prompt);
+    std::thread::sleep(Duration::from_secs(1));
+    typed(&mut keys, &format!("{}\r", shell.echo));
+    screen.wait_for("rows-42");
+    typed(&mut keys, &format!("{}\r", shell.cwd));
+    screen.wait_for(&format!("cwd={work}"));
+    typed(&mut keys, &format!("{}\r", shell.colour));
+    until(&screen, "rows-red drawn red", |text| red(text, "rows-red"));
+    typed(&mut keys, &format!("{}\r", shell.unicode));
+    screen.wait_for("u-é ✓ 日本");
+
+    // Unicode typed reaches the program as its UTF-8 bytes.
+    #[cfg(unix)]
+    {
+        typed(&mut keys, "head -n1 | od -An -tx1 | tr -d ' \\n'; echo\r");
+        std::thread::sleep(Duration::from_millis(500));
+        typed(&mut keys, "é✓日\r");
+        screen.wait_for("c3a9e29c93e697a50a");
+    }
+    #[cfg(windows)]
+    {
+        typed(&mut keys, "([int[]][char[]]\"é✓日\") -join \"-\"\r");
+        screen.wait_for("233-10003-26085");
+    }
+
+    // The command prints a new value each time it runs.
+    typed(&mut keys, &format!("{}\r", shell.up));
+    until(&screen, "one up- value", |text| !values(text, "up-", shell.up_chars).is_empty());
+    assert_eq!(values(&screen.text(), "up-", shell.up_chars).len(), 1);
+    typed(&mut keys, "\x1b[A");
+    std::thread::sleep(Duration::from_millis(700));
+    typed(&mut keys, "\r");
+    until(&screen, "a second up- value", |text| values(text, "up-", shell.up_chars).len() == 2);
+
+    #[cfg(unix)]
+    {
+        // One program that runs until interrupted. (A loop in the
+        // interactive shell itself can miss a Ctrl+C that lands while it
+        // starts the next command; that race is bash's.)
+        typed(&mut keys, "sh -c 'while :; do echo tick-$((1+1)); sleep 1; done'\r");
+        screen.wait_for("tick-2");
+        typed(&mut keys, "\x03");
+        std::thread::sleep(Duration::from_secs(1));
+        typed(&mut keys, "echo after-$((3+4))\r");
+        screen.wait_for("after-7");
+    }
+    let detached = detach(attach, keys);
+    assert_eq!(code(&detached), 0, "Ctrl+] detaches with exit 0: {}", err(&detached));
+    assert_eq!(listed(&world, &session)[2..4], ["running", "free"], "still running, control released");
+
+    // A command left running while nobody is attached.
+    let (attach, screen, mut keys) = attached(&world, &session);
+    screen.wait_for("rows-42");
+    typed(&mut keys, &format!("{}\r", shell.back));
+    std::thread::sleep(Duration::from_millis(500));
+    let detached = detach(attach, keys);
+    assert_eq!(code(&detached), 0, "{}", err(&detached));
+    assert_eq!(listed(&world, &session)[2], "running", "running while nobody is attached");
+    std::thread::sleep(Duration::from_secs(3));
+    let (attach, screen, keys) = attached(&world, &session);
+    screen.wait_for("back-2");
+    let detached = detach(attach, keys);
+    assert_eq!(code(&detached), 0, "{}", err(&detached));
+
+    let ended = world.scry(&["end", &session, "--rev", &listed(&world, &session)[1]], "");
+    assert_eq!(code(&ended), 0, "end returns once the shell is gone: {}", err(&ended));
+    let row = listed(&world, &session);
+    assert!(row[2].starts_with("exited:"), "{row:?}");
+    let removed = world.scry(&["remove", &session, "--rev", &row[1]], "");
+    assert_eq!(code(&removed), 0, "{}", err(&removed));
+    assert!(listed(&world, &session).is_empty(), "ls no longer lists it");
+    let inspect = world.inspect();
+    assert!(inspect.contains(&("state".into(), "running".into())), "{inspect:?}");
+    assert!(inspect.contains(&("sessions".into(), "0".into())), "{inspect:?}");
+}
+
+/// `cmd.exe` in a session: its prompt is the session's directory, typed
+/// commands run, and no UNC path error shows.
+#[cfg(windows)]
+#[test]
+fn cmd_exe_prompts_in_its_directory_and_runs_typed_commands() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    world.login();
+    let work = shown(&world.work);
+    assert_eq!(code(&world.scry(&["root", "add", &work], "")), 0);
+    let created = world.scry(&["new", "--cwd", &work, "--", "cmd.exe"], "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    let session = out(&created).trim().to_string();
+    let (attach, screen, mut keys) = attached(&world, &session);
+    screen.wait_for(&format!("{work}>"));
+    typed(&mut keys, "cd\r");
+    typed(&mut keys, "echo cmd-%PROCESSOR_ARCHITECTURE%\r");
+    let architecture = std::env::var("PROCESSOR_ARCHITECTURE").unwrap();
+    screen.wait_for(&format!("cmd-{architecture}"));
+    assert!(!bare(&screen.text()).contains("UNC"), "{}", screen.text());
+    let detached = detach(attach, keys);
+    assert_eq!(code(&detached), 0, "{}", err(&detached));
+    let ended = world.scry(&["end", &session, "--rev", &listed(&world, &session)[1]], "");
+    assert_eq!(code(&ended), 0, "{}", err(&ended));
+    assert!(listed(&world, &session)[2].starts_with("exited:"));
+}
+
+/// The secret `scryned token new` prints logs `scry` in; a token issued and
+/// revoked is listed revoked, by `scry` and by `scryned`, and the profile's
+/// own token still works.
+#[test]
+fn a_token_from_scryned_token_new_logs_in_and_a_revoked_token_is_listed_revoked() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    let mut minted = std::process::Command::new(scryned());
+    minted.args(["token", "new", "--label", "smoke"]);
+    world.env(&mut minted);
+    let minted = minted.output().unwrap();
+    assert_eq!(code(&minted), 0, "{}", err(&minted));
+    let minted = out(&minted);
+    let [_, secret] = minted.lines().collect::<Vec<_>>()[..] else { panic!("an ID, then a secret: {minted}") };
+    let login = world.scry(&["login", "smoke"], &format!("{secret}\n"));
+    assert_eq!(code(&login), 0, "{}", err(&login));
+    let workspace = world.descriptor().workspace_id;
+    assert_eq!(out(&login), format!("smoke\t{}\n", workspace.as_str()));
+
+    let issued = world.scry(&["token", "issue", "--label", "extra"], "");
+    assert_eq!(code(&issued), 0, "{}", err(&issued));
+    let issued = out(&issued);
+    let [extra, _] = issued.lines().collect::<Vec<_>>()[..] else { panic!("{issued}") };
+    let state = |listing: &str| {
+        listing
+            .lines()
+            .find(|line| line.starts_with(extra))
+            .map(|line| line.trim_end().rsplit('\t').next().unwrap().to_string())
+    };
+    assert_eq!(state(&out(&world.scry(&["token", "list"], ""))).as_deref(), Some("live"));
+    let revoked = world.scry(&["token", "revoke", extra], "");
+    assert_eq!(code(&revoked), 0, "{}", err(&revoked));
+    let listed = world.scry(&["token", "list"], "");
+    assert_eq!(code(&listed), 0, "this profile's own token still works: {}", err(&listed));
+    assert_eq!(state(&out(&listed)).as_deref(), Some("revoked"));
+    let mut on_host = std::process::Command::new(scryned());
+    on_host.args(["token", "list"]);
+    world.env(&mut on_host);
+    let on_host = on_host.output().unwrap();
+    assert_eq!(state(&out(&on_host)).as_deref(), Some("revoked"), "{}", err(&on_host));
+}
+
+/// A notification a program sends with nobody attached (OSC 9) waits in
+/// the inbox unread, with its text; reading it is bound to the revision
+/// shown, and clearing it leaves the session idle.
+#[test]
+fn a_notification_sent_with_nobody_attached_waits_in_the_inbox() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    world.login();
+    let work = shown(&world.work);
+    assert_eq!(code(&world.scry(&["root", "add", &work], "")), 0);
+    let notifier: &[&str] = if cfg!(windows) {
+        &[
+            "powershell.exe",
+            "-NoLogo",
+            "-NoProfile",
+            "-Command",
+            "Start-Sleep 1; Write-Host -NoNewline ([char]27 + ']9;rows-note' + [char]7); Start-Sleep 600",
+        ]
+    } else {
+        &["/bin/sh", "-c", r"sleep 1; printf '\033]9;rows-note\007'; exec cat"]
+    };
+    let mut args = vec!["new", "--cwd", work.as_str(), "--"];
+    args.extend_from_slice(notifier);
+    let created = world.scry(&args, "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    let session = out(&created).trim().to_string();
+    let row = |world: &World| {
+        let inbox = world.scry(&["inbox"], "");
+        assert_eq!(code(&inbox), 0, "{}", err(&inbox));
+        out(&inbox)
+            .lines()
+            .find(|line| line.starts_with(&session))
+            .map(|line| line.trim_end().split('\t').map(str::to_string).collect::<Vec<_>>())
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut noted = row(&world);
+    while noted.is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        noted = row(&world);
+    }
+    let noted = noted.expect("the notification never reached the inbox");
+    assert_eq!((noted[3].as_str(), noted[6].as_str()), ("unread", "rows-note"), "{noted:?}");
+
+    let read = world.scry(&["read", &session, "--rev", &noted[1]], "");
+    assert_eq!(code(&read), 0, "{}", err(&read));
+    let read = fields(&read);
+    assert_eq!(read[3], "read");
+    let stale = world.scry(&["read", &session, "--rev", &noted[1]], "");
+    assert_eq!(code(&stale), 1, "a revision no longer current: {}", err(&stale));
+    let cleared = world.scry(&["clear", &session, "--rev", &read[1]], "");
+    assert_eq!(code(&cleared), 0, "{}", err(&cleared));
+    assert_eq!(fields(&cleared)[2], "idle");
+    assert_eq!(row(&world), None, "the inbox no longer lists it");
+    let ended = world.scry(&["end", &session, "--rev", &listed(&world, &session)[1]], "");
+    assert_eq!(code(&ended), 0, "{}", err(&ended));
+}
+
+/// The daemon's state and runtime directories and its descriptor are this
+/// user's alone; a descriptor others can read is refused and starts
+/// nothing, and works again once it is private.
+#[test]
+fn the_descriptor_and_its_directories_are_this_users_alone() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    world.login();
+    let descriptor = world.paths.descriptor();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let me = std::fs::metadata(&world.root).unwrap().uid();
+        for (path, mode) in [(&world.paths.state, 0o700), (&world.paths.runtime, 0o700), (&descriptor, 0o600)] {
+            let metadata = std::fs::metadata(path).unwrap();
+            assert_eq!((metadata.uid(), metadata.permissions().mode() & 0o777), (me, mode), "{}", path.display());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let icacls = |args: &[&str]| {
+            let output = std::process::Command::new("icacls").arg(&descriptor).args(args).output().unwrap();
+            assert!(output.status.success(), "icacls {args:?}: {}", err(&output));
+            out(&output)
+        };
+        let whoami = std::process::Command::new("whoami").output().unwrap();
+        let me = out(&whoami).trim().to_lowercase();
+        let listing = icacls(&[]).replace(descriptor.to_str().unwrap(), "");
+        let entries: Vec<String> =
+            listing.lines().map(|line| line.trim().to_lowercase()).filter(|line| line.contains(":(")).collect();
+        assert_eq!(entries, [format!("{me}:(f)")], "only this user, full control, nothing inherited: {listing}");
+        icacls(&["/grant", "*S-1-1-0:(R)"]);
+        let refused = world.scry(&["ls"], "");
+        assert_eq!(code(&refused), 1);
+        assert!(err(&refused).contains("not trusted"), "{}", err(&refused));
+        assert!(!err(&refused).contains("cannot start"), "an untrusted descriptor starts nothing");
+        icacls(&["/remove", "*S-1-1-0"]);
+        let works = world.scry(&["ls"], "");
+        assert_eq!(code(&works), 0, "{}", err(&works));
+    }
+}
+
+/// Saves on this machine's own volume: through a link (Unix) or junction
+/// (Windows) inside the root, never through one out of every root, and
+/// never creating through a dangling one; case aliases as the volume
+/// treats them; a directory this user may not write; and, on Windows, a
+/// file another program holds open without sharing.
+#[test]
+fn saves_through_links_case_aliases_and_places_this_user_cannot_write() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    world.login();
+    let work = world.work.clone();
+    let added = world.scry(&["root", "add", &shown(&work)], "");
+    assert_eq!(code(&added), 0, "{}", err(&added));
+    let root = fields(&added)[0].clone();
+    let outside = std::fs::canonicalize({
+        let dir = world.root.join("outside");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .unwrap();
+    std::fs::write(outside.join("secret.md"), "secret").unwrap();
+    let at = |path: &Path| shown(path);
+    let stat = |path: &Path| {
+        let stat = world.scry(&["stat", &at(path)], "");
+        fields(&stat).first().cloned().filter(|_| code(&stat) == 0).unwrap_or_else(|| "rvNone".into())
+    };
+
+    // Links: on Windows, junctions, which any user can make.
+    #[cfg(unix)]
+    let (inside, out_of_roots, dangling) = {
+        std::fs::write(work.join("real.md"), "real").unwrap();
+        std::os::unix::fs::symlink("real.md", work.join("link.md")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.md"), work.join("out.md")).unwrap();
+        std::os::unix::fs::symlink("nowhere.md", work.join("dangling.md")).unwrap();
+        (work.join("link.md"), work.join("out.md"), Some(work.join("dangling.md")))
+    };
+    #[cfg(windows)]
+    let (inside, out_of_roots, dangling) = {
+        std::fs::create_dir_all(work.join("sub")).unwrap();
+        std::fs::write(work.join("sub").join("real.md"), "real").unwrap();
+        for (link, target) in [(work.join("in-link"), work.join("sub")), (work.join("out-link"), outside.clone())] {
+            let made = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J", &at(&link), &at(&target)])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{}", err(&made));
+        }
+        (work.join("in-link").join("real.md"), work.join("out-link").join("secret.md"), None::<PathBuf>)
+    };
+    let real = if cfg!(windows) { work.join("sub").join("real.md") } else { work.join("real.md") };
+    let saved = world.scry(&["put", &at(&inside), "--rev", &stat(&inside)], "real 2");
+    assert_eq!((code(&saved), fields(&saved)[1].as_str()), (0, "written"), "{}", err(&saved));
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "real 2", "the link's target is written");
+    let link = if cfg!(windows) { work.join("in-link") } else { work.join("link.md") };
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link is kept");
+    let escaped = world.scry(&["put", &at(&out_of_roots), "--rev", &stat(&out_of_roots)], "mine");
+    assert_ne!(code(&escaped), 0, "a link out of every root is never written through");
+    assert_eq!(std::fs::read_to_string(outside.join("secret.md")).unwrap(), "secret");
+    if let Some(dangling) = dangling {
+        let created = world.scry(&["put", &at(&dangling), "--create"], "mine");
+        assert_eq!(code(&created), 1, "create never follows a dangling link");
+        assert!(!work.join("nowhere.md").exists());
+    } else {
+        let created = world.scry(&["put", &at(&work.join("out-link").join("new.md")), "--create"], "mine");
+        assert_ne!(code(&created), 0, "create through a junction out of every root is refused");
+        assert!(!outside.join("new.md").exists());
+    }
+
+    // Case aliases: one file on a volume that ignores case (APFS, NTFS),
+    // another file on one that does not (ext4).
+    std::fs::write(work.join("ReadMe.md"), "one").unwrap();
+    if work.join("README.MD").exists() {
+        let spelled = stat(&work.join("ReadMe.md"));
+        let located = world.scry(&["locate", &at(&work.join("README.MD"))], "");
+        assert_eq!(fields(&located), [format!("{root}:/ReadMe.md"), spelled.clone()], "{}", err(&located));
+        let saved = world.scry(&["put", &at(&work.join("readme.md")), "--rev", &spelled], "three");
+        assert_eq!((code(&saved), fields(&saved)[1].as_str()), (0, "written"), "{}", err(&saved));
+        let names: Vec<String> = std::fs::read_dir(&work)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.eq_ignore_ascii_case("readme.md"))
+            .collect();
+        assert_eq!(names, ["ReadMe.md"], "the one file, keeping its spelling");
+        let created = world.scry(&["put", &at(&work.join("README.md")), "--create"], "mine");
+        assert_eq!(code(&created), 1, "create through an alias of an existing file is refused");
+    } else {
+        let located = world.scry(&["locate", &at(&work.join("README.MD"))], "");
+        assert_eq!(fields(&located)[1], "absent", "another spelling is another file");
+        let created = world.scry(&["put", &at(&work.join("Readme.md")), "--create"], "three");
+        assert_eq!((code(&created), fields(&created)[1].as_str()), (0, "created"), "{}", err(&created));
+        let files = out(&world.scry(&["ls-files", &at(&work)], ""));
+        assert!(files.contains("\tReadMe.md\n") && files.contains("\tReadme.md\n"), "{files}");
+    }
+
+    // A directory this user may not write.
+    let locked = work.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    #[cfg(unix)]
+    let lock = |locked: bool| {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if locked { 0o555 } else { 0o755 };
+        std::fs::set_permissions(work.join("locked"), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    #[cfg(windows)]
+    let lock = |locked: bool| {
+        let args: &[&str] = if locked { &["/deny", "*S-1-1-0:(W)"] } else { &["/remove:d", "*S-1-1-0"] };
+        let done = std::process::Command::new("icacls").arg(work.join("locked")).args(args).output().unwrap();
+        assert!(done.status.success(), "{}", err(&done));
+    };
+    lock(true);
+    // Root writes anywhere, so the check means nothing for it.
+    if std::fs::write(locked.join("probe"), "").is_ok() {
+        println!("skipped the unwritable directory: this user writes anywhere");
+        lock(false);
+    } else {
+        let refused = world.scry(&["put", &at(&locked.join("new.md")), "--create"], "mine");
+        lock(false);
+        assert_eq!(code(&refused), 1, "a save into a directory this user may not write fails");
+        assert_eq!(std::fs::read_dir(&locked).unwrap().count(), 0, "and leaves nothing behind");
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = work.join("held.md");
+        std::fs::write(&held, "held").unwrap();
+        let revision = stat(&held);
+        let holder = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&held).unwrap();
+        let refused = world.scry(&["put", &at(&held), "--rev", &revision], "mine");
+        drop(holder);
+        assert_eq!(code(&refused), 1, "a file held open without sharing is not replaced");
+        assert_eq!(std::fs::read_to_string(&held).unwrap(), "held");
+    }
 }

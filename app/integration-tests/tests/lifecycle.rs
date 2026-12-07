@@ -1,27 +1,24 @@
 //! A daemon's life as real processes: `scryned serve` as a child, killed
 //! with SIGTERM and SIGKILL, a killed client, `scry daemon stop` bound to the
 //! inspected revision, and a retiring daemon holding the writer lock until it
-//! has drained (Unix: the tests send signals); and a daemon `scryned start`
+//! has drained (Unix: the tests send signals); a daemon `scryned start`
 //! launched, as a user's is, which keeps no pipe its launcher was given and,
-//! on Windows, lets Ctrl+C typed into a session reach the program it runs.
+//! on Windows, lets Ctrl+C typed into a session reach the program it runs;
+//! and, on every system, a second start, a killed attach, a crash and the
+//! next command, and stop and retire bound to what the user confirmed.
 
-use std::io::Read;
-#[cfg(windows)]
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 #[cfg(windows)]
 use std::process::Child;
-use std::process::{Command, Stdio};
-use std::time::Duration;
-#[cfg(windows)]
-use std::time::Instant;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use scryne_integration_tests::stop_children;
+use scryne_integration_tests::{ChildDaemon, Detached, Watched, World, code, err, fields, gone, out, scryned};
 #[cfg(unix)]
-use scryne_integration_tests::{ChildDaemon, Watched, alive, code, ends, err, gone, out, reap, until_answering};
-use scryne_integration_tests::{Detached, World, scryned};
-#[cfg(unix)]
+use scryne_integration_tests::{alive, ends, reap, until_answering};
 use scryned::daemon;
 
 /// Logs in and registers the work directory as a root.
@@ -237,7 +234,7 @@ fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
     let session = String::from_utf8_lossy(&created.stdout).trim().to_string();
 
     let mut attach = Attached(world.command(&["attach", &session]).spawn().unwrap());
-    let screen = scryne_integration_tests::Watched::new(attach.0.stdout.take().unwrap());
+    let screen = Watched::new(attach.0.stdout.take().unwrap());
     screen.wait_for("127.0.0.1");
     let mut keys = attach.0.stdin.take().unwrap();
     keys.write_all(b"\x03").unwrap();
@@ -328,4 +325,184 @@ fn a_piped_start_closes_its_output_when_it_exits() {
     assert!(status.success(), "scryned start failed: {status}\nstderr: {errors}\ndaemon log: {log}");
     let output = output.expect("stdout stays open after scryned start exits: the daemon holds it").unwrap();
     assert_eq!(output.trim(), "scryned started");
+}
+
+/// The work directory as `scry` is given it (without the `\\?\` prefix a
+/// canonical Windows path carries), once the world is logged in and has it
+/// as a root.
+fn registered(world: &World) -> String {
+    world.login();
+    let work = world.work.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let added = world.scry(&["root", "add", &work], "");
+    assert_eq!(code(&added), 0, "{}", err(&added));
+    work
+}
+
+/// A program that waits for what is typed and shows it, and the text its
+/// first screen shows: `cat` under `sh`, or `cmd.exe` at its prompt.
+fn waiting() -> (&'static [&'static str], &'static str) {
+    if cfg!(windows) {
+        (&["cmd.exe", "/d", "/k"], "work>")
+    } else {
+        (&["/bin/sh", "-c", "echo ready; exec cat"], "ready")
+    }
+}
+
+/// A new session in `work` running `program`.
+fn new_session(world: &World, work: &str, program: &[&str]) -> String {
+    let mut args = vec!["new", "--cwd", work, "--"];
+    args.extend_from_slice(program);
+    let created = world.scry(&args, "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    out(&created).trim().to_string()
+}
+
+/// `session`'s line of `scry ls`, split at tabs: ID, revision, state,
+/// control, name; empty when it is not listed.
+fn listed(world: &World, session: &str) -> Vec<String> {
+    let listed = world.scry(&["ls"], "");
+    out(&listed)
+        .lines()
+        .find(|line| line.split('\t').next() == Some(session))
+        .map(|line| line.trim_end().split('\t').map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// `scryned start` with the world's directories, once it has exited, and
+/// the process ID it ran as.
+fn start(world: &World) -> (Output, u32) {
+    let mut command = Command::new(scryned());
+    command.arg("start");
+    world.env(&mut command);
+    command.stdin(Stdio::null());
+    let started = command.spawn().unwrap();
+    let id = started.id();
+    (started.wait_with_output().unwrap(), id)
+}
+
+#[test]
+fn scryned_start_starts_a_daemon_once_and_a_second_start_finds_it_running() {
+    let world = World::new();
+    let (first, starter) = start(&world);
+    let _daemon = Detached::started_by(&world, Some(starter));
+    // Stopping it when the test ends needs a profile.
+    world.login();
+    assert_eq!(code(&first), 0, "{}", err(&first));
+    assert_eq!(out(&first).trim(), "scryned started");
+    let before = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+
+    let (second, _) = start(&world);
+    assert_eq!(code(&second), 0, "{}", err(&second));
+    assert_eq!(out(&second).trim(), "scryned is already running");
+    assert_eq!(daemon::read_descriptor(&world.paths).unwrap().incarnation, before, "the first daemon still serves");
+    assert_eq!(code(&world.scry(&["ls"], "")), 0);
+}
+
+/// A client ended at once (SIGKILL; on Windows as Task Manager ends it)
+/// leaves the session running, and control free for the next client within
+/// five seconds.
+#[test]
+fn a_killed_attach_leaves_its_session_running_and_control_free_within_five_seconds() {
+    let world = World::new();
+    let _daemon = ChildDaemon::serve(&world);
+    let work = registered(&world);
+    let (program, ready) = waiting();
+    let session = new_session(&world, &work, program);
+
+    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
+    let screen = Watched::new(attach.stdout.take().unwrap());
+    screen.wait_for(ready);
+    let mut keys = attach.stdin.take().unwrap();
+    keys.write_all(b"echo killed-client\r").unwrap();
+    screen.wait_for("killed-client");
+    attach.kill().unwrap();
+    attach.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut row = listed(&world, &session);
+    while row.get(2..4) != Some(&["running".to_string(), "free".to_string()][..]) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        row = listed(&world, &session);
+    }
+    assert_eq!(row.get(2..4), Some(&["running".to_string(), "free".to_string()][..]), "{row:?}");
+
+    let mut again = world.command(&["attach", &session]).spawn().unwrap();
+    let screen = Watched::new(again.stdout.take().unwrap());
+    screen.wait_for("killed-client");
+    let mut keys = again.stdin.take().unwrap();
+    keys.write_all(b"echo again-8\r").unwrap();
+    screen.wait_for("again-8");
+    keys.write_all(b"\x1d").unwrap();
+    let detached = again.wait_with_output().unwrap();
+    assert_eq!(code(&detached), 0, "{}", err(&detached));
+    let ended = world.scry(&["end", &session, "--rev", &listed(&world, &session)[1]], "");
+    assert_eq!(code(&ended), 0, "{}", err(&ended));
+}
+
+/// A daemon ended at once leaves its descriptor behind; the next command
+/// starts a daemon over it, which finds the session lost and resumes it.
+#[test]
+fn a_command_after_a_crash_starts_a_daemon_over_the_stale_descriptor() {
+    let world = World::new();
+    let mut crashed = ChildDaemon::serve(&world);
+    let work = registered(&world);
+    let (program, _) = waiting();
+    let session = new_session(&world, &work, program);
+    let before = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    crashed.kill();
+    assert!(world.paths.descriptor().exists(), "nothing removed the descriptor");
+
+    let _started = Detached::started_by(&world, None);
+    let scryned = scryned();
+    let listed_after = world.scry_with(&["ls"], "", &[("SCRYNED_BIN", scryned.as_os_str())]);
+    assert_eq!(code(&listed_after), 0, "{}", err(&listed_after));
+    let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    assert_ne!(before, after, "a new daemon took over the stale descriptor");
+    assert_eq!(listed(&world, &session)[2], "lost", "not running again");
+    assert_eq!(daemon::read_descriptor(&world.paths).unwrap().incarnation, after, "one daemon serves");
+
+    let resumed = world.scry(&["resume", &session], "");
+    assert_eq!(code(&resumed), 0, "{}", err(&resumed));
+    let again = fields(&resumed)[0].clone();
+    assert_ne!(again, session);
+    assert_eq!(listed(&world, &again)[2], "running");
+    let ended = world.scry(&["end", &again, "--rev", &listed(&world, &again)[1]], "");
+    assert_eq!(code(&ended), 0, "{}", err(&ended));
+}
+
+/// `daemon stop` acts only at the revision the user saw and on the running
+/// sessions they confirmed; a retiring daemon refuses new sessions, keeps
+/// its running one, and exits once nothing runs.
+#[test]
+fn stop_and_retire_act_only_on_what_the_user_confirmed() {
+    let world = World::new();
+    let mut first = ChildDaemon::serve(&world);
+    let work = registered(&world);
+    let (program, _) = waiting();
+    let session = new_session(&world, &work, program);
+    let revision = world.revision();
+    let stale = world.scry(&["daemon", "stop", "--rev", "rvStale", "--session", &session], "");
+    assert_eq!(code(&stale), 1, "a revision the user did not observe: {}", err(&stale));
+    let unconfirmed = world.scry(&["daemon", "stop", "--rev", &revision], "");
+    assert_eq!(code(&unconfirmed), 1, "a running session the user did not confirm: {}", err(&unconfirmed));
+    assert!(first.running());
+    assert_eq!(listed(&world, &session)[2], "running", "the session still runs");
+    let stopped = world.scry(&["daemon", "stop", "--rev", &revision, "--session", &session], "");
+    assert_eq!(code(&stopped), 0, "{}", err(&stopped));
+    assert!(out(&stopped).starts_with("stopped\t"), "{}", out(&stopped));
+    assert!(first.exits(), "the stopped daemon exits");
+    assert!(gone(&world.paths.descriptor()), "and removes its descriptor");
+
+    let mut next = ChildDaemon::serve(&world);
+    let running = new_session(&world, &work, program);
+    let retired = world.scry(&["daemon", "retire", "--rev", &world.revision()], "");
+    assert_eq!(code(&retired), 0, "{}", err(&retired));
+    let mut args = vec!["new", "--cwd", work.as_str(), "--"];
+    args.extend_from_slice(program);
+    let refused = world.scry(&args, "");
+    assert_eq!(code(&refused), 1, "a retiring daemon refuses new sessions: {}", err(&refused));
+    assert_eq!(listed(&world, &running)[2], "running", "and keeps its running one");
+    assert!(next.running(), "the daemon runs while its session does");
+    let ended = world.scry(&["end", &running, "--rev", &listed(&world, &running)[1]], "");
+    assert_eq!(code(&ended), 0, "end works while retiring: {}", err(&ended));
+    assert!(next.exits(), "the daemon exits once nothing runs");
 }

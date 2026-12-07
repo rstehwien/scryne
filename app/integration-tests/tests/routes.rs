@@ -72,6 +72,17 @@ fn session_flow(world: &World, name: &str, dir: &str, cut: &dyn Fn(u32)) {
         (session.as_str(), "running"),
         "the session outlived the route"
     );
+    // A new attach over a new route (a new helper, for a remote route).
+    let mut again = world.command(&["attach", &session]).spawn().unwrap();
+    let screen = Watched::new(again.stdout.take().unwrap());
+    screen.wait_for("typed-over-route");
+    let mut keys = again.stdin.take().unwrap();
+    keys.write_all(b"after-the-cut\r").unwrap();
+    screen.wait_for("after-the-cut");
+    keys.write_all(b"\x1d").unwrap();
+    let detached = again.wait_with_output().unwrap();
+    assert_eq!(code(&detached), 0, "{}", err(&detached));
+    let listed = fields(&world.scry(&["ls"], ""));
     let ended = world.scry(&["end", &session, "--rev", &listed[1]], "");
     assert_eq!(code(&ended), 0, "{}", err(&ended));
     let listed = fields(&world.scry(&["ls"], ""));
@@ -182,6 +193,10 @@ fn private_wss_trusts_a_local_ca_or_a_provisioned_pin() {
     let listed = world.scry(&["--connection", "tailnet", "token", "list"], "");
     assert_eq!(code(&listed), 0, "{}", err(&listed));
     assert!(!world.profiles().contains(&secret), "profiles never hold a secret");
+    // A remote daemon is given absolute paths in its host's syntax.
+    let relative = world.scry(&["--connection", "tailnet", "root", "add", "work"], "");
+    assert_eq!(code(&relative), 2, "{}", err(&relative));
+    assert!(err(&relative).contains("relative"), "{}", err(&relative));
 
     #[cfg(unix)]
     {

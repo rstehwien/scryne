@@ -91,6 +91,12 @@ impl ChildDaemon {
         assert!(status.success());
     }
 
+    /// Ends it at once, as SIGKILL or Task Manager does, and waits for it.
+    pub fn kill(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+
     /// Whether it exits within ten seconds.
     pub fn exits(&mut self) -> bool {
         for _ in 0..400 {

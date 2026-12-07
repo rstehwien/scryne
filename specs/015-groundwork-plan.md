@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–04 complete (pending CI on macOS and Windows); Phase 05 next.
+Status: Phases 01–05 complete (pending CI on macOS and Windows); Phase 06 next.
 
 ## Run rules
 
@@ -457,16 +457,217 @@ Deviations:
 Goal: every check the four platform scripts make without a person is a test.
 
 ### Tasks
-- [ ] A table of every check in `smoke.sh`, `smoke.ps1`, `macos-rows.sh` and
+- [x] A table of every check in `smoke.sh`, `smoke.ps1`, `macos-rows.sh` and
       `windows-rows.ps1`: the test that covers it, or why it needs a person or
       a particular host.
-- [ ] Write the tests the table lacks, in `cli`, `routes` or `lifecycle`.
+- [x] Write the tests the table lacks, in `cli`, `routes` or `lifecycle`.
 
 ### Acceptance criteria
 - The table is complete and in Evidence; the new tests pass on all three runners.
 
 ### Out of scope
 - Changing or removing the scripts.
+
+### Evidence
+
+The table: every check the four scripts make, by script and section (row
+IDs as `docs/platform-testing.md` gives them). **New** is a test this phase
+added (or, marked +, an assertion added to an existing test); **Existing**
+was there before; **Person/host** goes to Phase 06's rows scripts, with why.
+`cli::`, `lifecycle::` and `routes::` are files in
+`app/integration-tests/tests/`. Short names: *shell* is
+`cli::a_shell_attached_through_pipes_runs_what_is_typed_and_keeps_running_while_away`;
+*links* is `cli::saves_through_links_case_aliases_and_places_this_user_cannot_write`;
+*start* is `lifecycle::scryned_start_starts_a_daemon_once_and_a_second_start_finds_it_running`;
+*killed attach* is `lifecycle::a_killed_attach_leaves_its_session_running_and_control_free_within_five_seconds`;
+*crash* is `lifecycle::a_command_after_a_crash_starts_a_daemon_over_the_stale_descriptor`;
+*stop/retire* is `lifecycle::stop_and_retire_act_only_on_what_the_user_confirmed`;
+*token* is `cli::a_token_from_scryned_token_new_logs_in_and_a_revoked_token_is_listed_revoked`;
+*notification* is `cli::a_notification_sent_with_nobody_attached_waits_in_the_inbox`;
+*descriptor* is `cli::the_descriptor_and_its_directories_are_this_users_alone`;
+*session_flow* is `routes::session_flow`, run by the local, private WSS, SSH,
+Podman and Docker route tests.
+
+| Script | Section (rows) | Check | Covered by | Test, or why a person or host |
+| --- | --- | --- | --- | --- |
+| smoke.sh | 1 Start | a pipe passed to `scryned start` closes once it returns | Existing | `lifecycle::the_daemon_keeps_no_pipe_its_launcher_was_given` |
+| smoke.sh | 1 Start | daemon starts (`scryned started`) | New | *start* |
+| smoke.sh | 1 Start | a second start finds it running | New | *start* |
+| smoke.sh | 2 Connect | login with `scryned token new` piped to `scry login` | New | *token* |
+| smoke.sh | 3 Launch | root add reports `present` | Existing | `cli::roots_projects_and_inspect` |
+| smoke.sh | 3 Launch | new session; `ls` shows it running and free | Existing | `cli::terminal_sessions_from_new_to_remove`; also *shell* |
+| smoke.sh | 4 Type | attach shows the screen | New | *shell* (also `cli::terminal_sessions_from_new_to_remove`) |
+| smoke.sh | 4 Type | typed input runs (`smoke-42`) | New | *shell* |
+| smoke.sh | 4 Type | the shell runs in the chosen directory | New | *shell* (also `terminal_sessions_from_new_to_remove`'s `pwd`) |
+| smoke.sh | 4 Type | Ctrl+C stops `ping` or a loop; the next command runs | New | *shell* (Unix); `lifecycle::ctrl_c_stops_a_program_in_a_session_of_a_started_daemon` (Windows) |
+| smoke.sh | 4 Type | Ctrl+] detaches with exit 0 | New | *shell* |
+| smoke.sh | 4 Type | still running, control released | New | *shell* |
+| smoke.sh | 5 Come back | running while nobody is attached | New | *shell* |
+| smoke.sh | 5 Come back | reattach shows output made while away (`back-2`) | New | *shell* |
+| smoke.sh | 5a Client gone | a killed client leaves the session running, free within 5 s | New | *killed attach* (running only: `lifecycle::a_killed_client_leaves_its_session_running_and_attachable`) |
+| smoke.sh | 6 Manual | colour (`ls --color`), full screen (`vim`), resize | Person/host | A real terminal's drawing. The SGR bytes are checked by *shell*, a resize on attach by `cli::attaching_on_a_terminal_resizes_the_session_to_the_window` |
+| smoke.sh | 7 End | end returns once the shell is gone; `ls` shows exited; remove; `ls` no longer lists it | New | *shell* (Unix also `terminal_sessions_from_new_to_remove`) |
+| smoke.sh | 7 End | inspect: running with no sessions | New | *shell* |
+| smoke.sh | 8 Clean up | daemon stopped | Existing | Housekeeping; SIGTERM ends a daemon in `lifecycle::sigterm_ends_the_daemon_and_its_sessions_are_lost_at_the_next_start` |
+| smoke.ps1 | -Prereqs (W01) | Windows 11, Windows PowerShell 5.1, Windows Terminal, binaries' SHA-256, Git, Microsoft Edit, Claude Code, OpenSSH Client, an SSH key; each `-SshHost`: key accepted, host key known, `scry`, `scryned` and OpenSSL there | Person/host | The owner's machines and SSH hosts being ready for the manual rows; nothing Scryne does |
+| smoke.ps1 | 1 Start (W03) | daemon starts (`scryned started`) | Existing | `lifecycle::a_piped_start_closes_its_output_when_it_exits`; also *start* |
+| smoke.ps1 | 2 Connect (W04) | login | New | *token* |
+| smoke.ps1 | 2 Connect (W04) | the token is stored in Credential Manager | Person/host | The user's real credential store, which tests never touch (worlds use the file store) |
+| smoke.ps1 | 3 Launch (W06) | root add `present`; new PowerShell session; `ls` running and free | New | *shell* (Windows); `cli::roots_projects_and_inspect` |
+| smoke.ps1 | 4 Type (W07) | attach shows the PowerShell prompt; `smoke-42`; the directory; Ctrl+] exit 0; still running, control released | New | *shell* (Windows) |
+| smoke.ps1 | 5 Come back (W09) | running while nobody is attached; reattach shows `back-2` | New | *shell* (Windows) |
+| smoke.ps1 | 6 Manual (W02) | colour, full screen (`edit`), resize | Person/host | A real terminal's drawing |
+| smoke.ps1 | 7 End (W17) | end; exited; remove; not listed; inspect running with no sessions | New | *shell* (Windows) |
+| smoke.ps1 | 8 Clean up | daemon stopped | Existing | Housekeeping; `Detached` stops what a test started |
+| macos-rows.sh | Host | the client and the daemon's host | Person/host | Log lines, not checks |
+| macos-rows.sh | 1 (A03) | a pipe passed to `scryned start` closes | Existing | `lifecycle::the_daemon_keeps_no_pipe_its_launcher_was_given` |
+| macos-rows.sh | 1 (A03) | daemon starts; a second start finds it running and returns | New | *start* |
+| macos-rows.sh | 1 (A03) | login: local (`scryned token new`) | New | *token* |
+| macos-rows.sh | 1 (A03) | login: `--ssh` | Existing | `routes::ssh_route_to_this_machine` |
+| macos-rows.sh | 1 (A03) | login: `--podman`, with and without `--published` | Existing | `routes::podman_route_through_exec_and_the_published_port` (Linux runner) |
+| macos-rows.sh | 1 (M rows) | the same through Podman on a Mac | Person/host | Podman's machine VM on macOS; CI's macOS runner has no Podman |
+| macos-rows.sh | 1 (A03) | version: protocol 0.2, the same workspace | Existing | `cli::login_tokens_and_operations` |
+| macos-rows.sh | 2 (A03, A07) | token issue prints an ID and a secret once; list shows it live, never its secret; revoke | Existing | `cli::login_tokens_and_operations` |
+| macos-rows.sh | 2 (A03, A07) | the revoked token is listed revoked; this run's own token still works | New | *token* |
+| macos-rows.sh | 3 (A05) | state 700, run 700, descriptor 600, all this user's | New | *descriptor* (on another host: Person/host, routes to another machine) |
+| macos-rows.sh | 3 (A05) | a group- or world-readable descriptor is refused and starts nothing | Existing | `cli::untrusted_descriptors_fail_before_any_secret_is_sent` |
+| macos-rows.sh | 3 (A05) | another workspace: refused, nothing sent; another key: refused at TLS; restored works | Existing | `cli::untrusted_descriptors_fail_before_any_secret_is_sent` |
+| macos-rows.sh | 4 (A03) | root add `present` | Existing | `cli::roots_projects_and_inspect` |
+| macos-rows.sh | 4 (A03) | new session; `ls` running and free | New | *shell* |
+| macos-rows.sh | 5 (A03, A19) | attach shows the screen; `rows-42`; the directory | New | *shell* |
+| macos-rows.sh | 5 (A19) | colour reaches the screen as SGR red | New | *shell* |
+| macos-rows.sh | 5 (A19) | Unicode output: accented letter, check mark, CJK | New | *shell* |
+| macos-rows.sh | 5 (A19) | Unicode input reaches the shell intact | New | *shell* (typed to `head`; see Deviations) |
+| macos-rows.sh | 5 (A19) | Up arrow recalls the last command, which runs again | New | *shell* (bash) |
+| macos-rows.sh | 5 (A03) | `ping` or a loop runs; Ctrl+C stops it and the shell takes the next command | New | *shell* |
+| macos-rows.sh | 5 (A03) | Ctrl+] exit 0; running while nobody is attached; reattach shows output made while away | New | *shell* |
+| macos-rows.sh | 6 (A21) | a killed client leaves the session running, free within 5 s | New | *killed attach* |
+| macos-rows.sh | 6 (A10) | the attach ends with exit 1 when its route helper is killed; the session keeps running | Existing | *session_flow* (`kill_helper` on SSH, Podman, Docker; a cut forwarder on local and WSS) |
+| macos-rows.sh | 6 (A10) | a new attach through a new helper works | New + | *session_flow* |
+| macos-rows.sh | 7 (A20, A22) | an OSC 9 notification with nobody attached is in the inbox, unread, with its text | New | *notification* |
+| macos-rows.sh | 7 (A20) | read marks it read; a revision no longer current is refused | New | *notification* (also `cli::attention_inbox_read_dismiss_clear_and_report`) |
+| macos-rows.sh | 7 (A20) | report done marks it done and unread; dismiss sets it idle; the inbox no longer lists it | Existing | `cli::attention_inbox_read_dismiss_clear_and_report` |
+| macos-rows.sh | 7 | Ctrl+C ends the notifier | New | Clean-up of the step; Ctrl+C reaching a program is *shell* |
+| macos-rows.sh | 8 (A23) | stat: 10 bytes, CRLF, the exact SHA-256 matches; ls-files lists it; cat and get give the exact bytes | Existing | `cli::files_stat_list_read_put_watch_and_edit` |
+| macos-rows.sh | 8 (A25) | watch reports a change by another program | Existing | `cli::files_stat_list_read_put_watch_and_edit` |
+| macos-rows.sh | 8 (A24, A26) | a save over a replaced revision conflicts (`it is now at`) and leaves the other writer's bytes; a save over the current revision is written; create over an existing file refused; create of an absent file | Existing | `cli::files_stat_list_read_put_watch_and_edit` |
+| macos-rows.sh | 8 (A26) | edit saves at the revision it read; a change made while the editor is open: refused, copy kept, the other program's line stays | Existing | `cli::files_stat_list_read_put_watch_and_edit` |
+| macos-rows.sh | 8 | an edit open longer than the daemon's 30 s ping deadline saves | Existing | `cli::an_edit_saves_over_a_new_connection_once_the_editor_quits` (a cut connection stands in for the deadline) |
+| macos-rows.sh | 8 (A35) | a save through a link inside the root writes its target and keeps the link | New | *links* (Unix) |
+| macos-rows.sh | 8 (A35) | a save through a link out of every root is refused; the outside file is untouched | New | *links* (Unix) |
+| macos-rows.sh | 8 (A35) | create never follows a dangling link and makes nothing at its target | New | *links* (Unix) |
+| macos-rows.sh | 8 (case aliases) | ignoring case: an alias locates the volume's spelling at the same revision; a save through it is written, to the one file, keeping its spelling; create through an alias refused | New | *links* (macOS and Windows runners) |
+| macos-rows.sh | 8 (case aliases) | case-sensitive: another spelling is another, absent file | New | *links* (Linux runner) |
+| macos-rows.sh | 8 (A30) | a save into a directory without write permission fails and leaves nothing | New | *links* (skipped, printed, when the user writes anywhere, as root does) |
+| macos-rows.sh | 9 (A46) | git discover, repos, status, log, diff; name and text search | Existing | `cli::git_repos_status_diff_log_worktrees_and_search` |
+| macos-rows.sh | 10 Manual (A19) | colour, `vim`, `less`, an agent CLI, resize in `vim`, Unicode drawn | Person/host | Full-screen programs and an agent in a real terminal |
+| macos-rows.sh | 11 Manual (A10) | after sleep and wake: the attach shows output or ends within 25 s; the session survives; a new attach shows it; typing works | Person/host | Sleeping the machine |
+| macos-rows.sh | 12 (A03, A20) | end; `ls` exited; remove; not listed | New | *shell* (also `cli::terminal_sessions_from_new_to_remove`) |
+| macos-rows.sh | 13 (A21) | the killed daemon leaves its descriptor | Existing | `lifecycle::a_killed_daemon_leaves_a_stale_descriptor_and_the_next_start_recovers`; *crash* |
+| macos-rows.sh | 13 (A21) | the next command starts a daemon over the stale descriptor; the session is lost; one daemon runs; resume starts a new session from the lost one | New | *crash* ("one daemon": one incarnation in the descriptor) |
+| macos-rows.sh | 13 (A21) | stop at a revision not observed is refused | Existing | `lifecycle::daemon_stop_needs_the_current_revision_and_its_outcome_survives_the_exit`; *stop/retire* |
+| macos-rows.sh | 13 (A21) | stop without confirming the running session is refused, and the session still runs | New | *stop/retire* |
+| macos-rows.sh | 13 (A21) | stop with the session confirmed; the daemon exits and removes its descriptor | Existing | `lifecycle::daemon_stop_needs_the_current_revision_and_its_outcome_survives_the_exit`; *stop/retire* |
+| macos-rows.sh | 13 (A21) | the next command starts a new daemon | Existing | `cli::launcher::login_starts_a_missing_daemon` (Linux); *crash* |
+| macos-rows.sh | 13 (A21) | retire; a retiring daemon refuses new sessions, keeps the running one and runs while it does; end works; it exits once nothing runs | Existing | `lifecycle::a_retiring_daemon_keeps_the_lock_until_its_sessions_end` (Unix); *stop/retire* (all) |
+| macos-rows.sh | Clean up | on a remote route, this run's token is revoked, as the daemon's host lists it | Existing | `cli::login_tokens_and_operations` (revoking the token in use); `scryned token list` in *token* |
+| windows-rows.ps1 | -Restart (W18) | before: daemon starts, a session runs `ping -t`; after: nothing started a daemon by itself; after a restart the daemon is gone and the session lost; after a sign-out lost or running; resume | Person/host | Signing out and restarting Windows |
+| windows-rows.ps1 | 1 (W03) | `scryned start` prints `scryned started`; one daemon runs | New | *start*; `lifecycle::a_piped_start_closes_its_output_when_it_exits` |
+| windows-rows.ps1 | 1 (W04) | login, local | New | *token* |
+| windows-rows.ps1 | 1 (W19) | login `--ssh` from Windows to another machine | Person/host | A route to another machine (the Windows runner has no `sshd`); the client code is `routes::ssh_route_to_this_machine`'s |
+| windows-rows.ps1 | 1 (W04) | the token is in Credential Manager | Person/host | The user's real credential store |
+| windows-rows.ps1 | 1 (W04) | version: protocol 0.2, the same workspace | Existing | `cli::login_tokens_and_operations` |
+| windows-rows.ps1 | 2 (A03, A07) | issue, list live and never the secret, revoke | Existing | `cli::login_tokens_and_operations` |
+| windows-rows.ps1 | 2 (A07) | listed revoked; own token still works | New | *token* |
+| windows-rows.ps1 | 3 (W05, A05) | the descriptor's ACL is only this user, (F), not inherited | New | *descriptor* (Windows) |
+| windows-rows.ps1 | 3 (W05) | a descriptor Everyone can read is refused and starts no daemon; with the grant removed it works | New | *descriptor* (Windows) |
+| windows-rows.ps1 | 3 (A05) | another workspace, another key, restored | Existing | `cli::untrusted_descriptors_fail_before_any_secret_is_sent` |
+| windows-rows.ps1 | 4 (W19) | a relative root is refused with exit 2 on a remote route | New + | `routes::private_wss_trusts_a_local_ca_or_a_provisioned_pin` |
+| windows-rows.ps1 | 4 (W06) | root add `present`, without `\\?\` | Existing | `cli::roots_projects_and_inspect` |
+| windows-rows.ps1 | 4 (W06) | new session; `ls` running and free | New | *shell* (Windows) |
+| windows-rows.ps1 | 5 (W07, A19) | prompt; `rows-42`; the directory; colour as SGR red; Unicode output; Unicode input; Up arrow | New | *shell* (Windows) |
+| windows-rows.ps1 | 5 (W19) | `uname -s` names the host system | Person/host | A route to another machine |
+| windows-rows.ps1 | 5 (W07) | `ping -t` runs; Ctrl+C stops it and the shell takes the next command | Existing | `lifecycle::ctrl_c_stops_a_program_in_a_session_of_a_started_daemon` (ping ends; see Deviations) |
+| windows-rows.ps1 | 5 (W07) | Ctrl+] exit 0; still running, control released | New | *shell* (Windows) |
+| windows-rows.ps1 | 6 (W09) | running while nobody is attached; reattach shows `back-2` | New | *shell* (Windows) |
+| windows-rows.ps1 | 7 (W08) | `cmd.exe` prompts in the chosen directory; runs typed commands; no UNC path error; ends | New | `cli::cmd_exe_prompts_in_its_directory_and_runs_typed_commands` |
+| windows-rows.ps1 | 8 (W16) | `scry.exe` ended as Task Manager would: the session runs, free within 5 s; a new attach works | New | *killed attach* |
+| windows-rows.ps1 | 8 (W19) | the route helper `ssh.exe` ended: the attach exits 1, the session runs | Person/host | A route to another machine from Windows; Unix routes in *session_flow* |
+| windows-rows.ps1 | 9 (W14, A20, A22) | OSC 9 with nobody attached: unread, with its text; read; a stale revision refused; `clear` sets it idle; the inbox no longer lists it | New | *notification* |
+| windows-rows.ps1 | 9 | Ctrl+C ends the notifier | Existing | Clean-up of the step; `lifecycle::ctrl_c_stops_a_program_in_a_session_of_a_started_daemon` |
+| windows-rows.ps1 | 10 (W11, A23–A26) | stat, ls-files, cat and get exact bytes, watch, conflicts, the other writer's bytes, current revision written, the same save again refused, create refused and created, edit | Existing | `cli::files_stat_list_read_put_watch_and_edit` (runs on Windows) |
+| windows-rows.ps1 | 10 (W12, A24) | NTFS case aliases: locate, save through an alias, one file keeping its spelling, create refused | New | *links* (Windows runner) |
+| windows-rows.ps1 | 10 (W19) | on a case-sensitive host: another spelling is created, ls-files lists both | New | *links* (Linux runner) |
+| windows-rows.ps1 | 10 (A35) | a junction inside the root: the save writes its target and keeps the junction | New | *links* (Windows) |
+| windows-rows.ps1 | 10 (A35) | a junction out of every root: save refused, outside untouched; create through it refused | New | *links* (Windows) |
+| windows-rows.ps1 | 10 (A30) | a directory this user may not write: save fails, leaves nothing | New | *links* (Windows) |
+| windows-rows.ps1 | 10 (A30) | a file held open without sharing: save fails, bytes kept | New | *links* (Windows) |
+| windows-rows.ps1 | 11 (W15, A46) | git discover, repos, status, log, diff; name and text search | Existing | `cli::git_repos_status_diff_log_worktrees_and_search` |
+| windows-rows.ps1 | 12 Manual (W07, W10, W19) | colour, `edit` (or `vim`, `less`), resize | Person/host | Full-screen programs in a real terminal |
+| windows-rows.ps1 | 12a Manual (W13) | the agent CLI: inbox lists the session while it waits; whole window while resized; screen back on reattach; answers; quits to the prompt | Person/host | A signed-in agent CLI and a person to approve |
+| windows-rows.ps1 | 12b Manual (W11) | `scry edit` in Edit left open 35 s saves | Existing | `cli::an_edit_saves_over_a_new_connection_once_the_editor_quits` (the deadline as a cut connection) |
+| windows-rows.ps1 | 12b Manual (W11) | Edit drew cleanly; it printed both revisions, the texts and kept at | Person/host | Edit's drawing; what `scry edit` prints is asserted in `cli::files_stat_list_read_put_watch_and_edit` |
+| windows-rows.ps1 | 12b Manual (W11) | an agent writes while Edit is open: exit 1, the file ends with its line | Existing | `cli::files_stat_list_read_put_watch_and_edit` (the race editor) |
+| windows-rows.ps1 | 12c Manual (W16) | closing a Windows Terminal tab: the session runs, free within 5 s | Person/host | Windows Terminal; *killed attach* is the same for the client |
+| windows-rows.ps1 | 13 (W17) | end; exited; remove; not listed | New | *shell* (Windows) |
+| windows-rows.ps1 | 14 (W17, W22 A21) | crash, stale descriptor, next command, lost, one daemon, resume | New | *crash* |
+| windows-rows.ps1 | 14 (W17) | stop refused at a stale revision and without confirming the session; confirmed stop; exits; descriptor removed | New | *stop/retire* |
+| windows-rows.ps1 | 14 (W17) | closing the window that ran `scryned start` leaves the daemon running | Person/host | A real console window |
+| windows-rows.ps1 | 14 (A21) | retire; refuses new sessions; keeps the running one; runs while it does; end works; exits | New | *stop/retire* |
+| windows-rows.ps1 | Clean up | on the SSH route, this run's token is revoked on the host | Existing | `cli::login_tokens_and_operations`; *token* |
+
+Counts, by row (125): Existing 39, New 68 (2 of them assertions added to
+existing tests), Person/host 18.
+
+Tests added: 10 (9 run on Linux), and two additions to existing route tests.
+The behaviour existed, so each was made red by inverting its assertions: each
+failed, then passed when restored.
+
+- `cli.rs`: *shell* (bash on Unix, which `SCRYNE_TEST_REQUIRE` can name;
+  Windows PowerShell), `cmd_exe_prompts_in_its_directory_and_runs_typed_commands`
+  (Windows), *token*, *notification*, *descriptor*, *links*.
+- `lifecycle.rs`: *start*, *killed attach*, *crash*, *stop/retire*, all
+  systems.
+- `routes.rs` (names unchanged): *session_flow* attaches again after the
+  cut, in the five tests that run it; the private WSS test refuses a
+  relative root with exit 2.
+- Harness: `ChildDaemon::kill`.
+
+Inverted to see them fail: Unicode input bytes, the Up arrow's second value,
+red as green (*shell*); `revoked` as `live`, `live` as `revoked` (*token*);
+`unread`, the stale read (*notification*); mode 600 as 644 (*descriptor*);
+the escape refused, `absent`, the unwritable directory (*links*); the second
+start's text, `free`, `lost`, the unconfirmed stop (lifecycle); exit 2 and
+the new attach's exit (routes).
+
+Flakiness: `--test cli --test lifecycle --test routes` five times in a row,
+then three rounds of three concurrent runs: all passed after one fix (a Ctrl+C
+lost by an interactive bash loop under load, below). Nothing left running.
+
+Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
+--workspace --all-targets -- -D warnings` pass; `cargo test --workspace` pass
+(588, was 579; no skips: bash, `sshd`, Podman and Docker present); both
+wasm32 builds pass; Windows clippy and build pass; `cargo audit` pass (8
+allowed warnings); `cargo deny check licenses` pass. No new dependency.
+
+Pending CI (not run here; nothing pushed): every Windows variant (*shell* in
+PowerShell, the `cmd.exe` test, *notification*, *descriptor* with `icacls`,
+*links* with junctions, NTFS case, a denied directory and a held file, and
+the four lifecycle tests) and the macOS ones (bash 3.2, APFS's case branch).
+W14 and W22 were never run on Windows, so *notification* (OSC 9 through
+ConPTY) and *links*' junction checks test behaviour no one has seen there.
+
+Deviations:
+
+- Unicode input (Unix) is typed to `head`, read in the terminal's line
+  discipline, not to bash's line editor, whose handling of 8-bit input
+  depends on the host's locale.
+- Ctrl+C (Unix) stops `sh -c 'while …'`: a loop in interactive bash itself
+  once missed a Ctrl+C under load (bash's race between forks).
+- On Windows the shell test types no Ctrl+C; the existing test of a started
+  daemon covers it, as an in-process daemon's sessions may not get it.
+- "One daemon runs" is one incarnation in the descriptor, not a count of
+  processes.
 
 ## Phase 06 - Rows scripts and platform docs
 
