@@ -40,7 +40,6 @@ profiles, the Git program setting) appear disabled with that reason.
 | Text | `ropey` 1.6 | Scry's document buffer, undo history and generations, shown by Scry's own Source view |
 | Matching | `frizbee` 0.13 | Palette and file finder |
 | Host | `arboard` 3.7, `opener` 0.9 with `reveal` | Local clipboard; Open in default app and Show in file manager |
-| Tests | `insta` 1.49, dev-dependency only | Snapshots of `TestBackend` buffers |
 
 The navigator, menus, palette, tabs and splits are Scry's own, built on Ratatui's
 `List`, `Scrollbar` and `Clear` and driven by Scry's own model, update and view

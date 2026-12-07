@@ -8,9 +8,10 @@ retain completed work and research history.
 
 Current cycle: [013 scryned](specs/013-scryned-plan.md). Phases 01–13 are
 complete; Phase 14 awaits the developer's platform runs and Phase 15 has not
-started. The [014 TUI prototype](specs/014-tui-prototype-plan.md) has Phases 01–07
-complete and may overlap 013 acceptance (see the TUI prototype workstream below).
-[015 file operations](specs/015-file-operations-spec.md) is in clarification. Spec 011's
+started. The [014 TUI prototype](specs/014-tui-prototype-plan.md) has Phases 01–07,
+09 and 10 complete; its Phase 08 observations move to the daily-use spec's hand
+testing. 014 may overlap 013 acceptance (see the TUI prototype workstream below).
+[015 file operations](specs/015-file-operations-spec.md) has a plan awaiting approval. Spec 011's
 owner checks remain open; specs 009/010 still have owner and macOS checks.
 
 ## Projects and getting to work
@@ -272,10 +273,12 @@ implementation must remain distinguishable in documentation.
 
 ## TUI prototype workstream
 
-- [ ] Finish [014](specs/014-tui-prototype-plan.md): Phases 01–07 are complete
-  (sandbox, navigator, layouts, terminals, documents, editing, browse/find/New
-  file). Phase 08 developer testing waits for 015, so the file workflow and
-  crash recovery are tested together; Phase 09 fixes the chosen findings.
+- [ ] Close [014](specs/014-tui-prototype-plan.md): Phases 01–07 (sandbox,
+  navigator, layouts, terminals, documents, editing, browse/find/New file),
+  09 (the chosen findings and the handoff) and 10 (the
+  [final review](specs/014-tui-prototype-final-review.md) fixes) are complete.
+  Phase 08's open observations move to the daily-use spec's hand testing. The
+  owner closes 014 after the final review.
 - [ ] [015 file operations](specs/015-file-operations-spec.md) ([plan](specs/015-file-operations-plan.md), awaiting approval): `scryned`
   `file.mkdir`, `file.rename` (rename and move), `file.copy` and `file.delete`
   to Trash; `scry mkdir`, `mv`, `cp` and `rm`; the same commands in `scry tui`;
@@ -305,7 +308,12 @@ implementation must remain distinguishable in documentation.
   fields before new features land: `tui/app.rs` is about 2,100 lines and
   `App` has 39 fields across 9 modules ([014 final review](specs/014-tui-prototype-final-review.md)
   T1). The same phase passes `NO_COLOR` into `App::new` with the other
-  settings instead of reading the environment there (C7).
+  settings instead of reading the environment there (C7), and replaces the
+  per-file `World` harnesses in `app/crates/scry/tests/` (`cli.rs`,
+  `routes.rs`, `started.rs`, `availability.rs`, `tui.rs`) with one shared
+  `tests/common` harness (T2). Its hand testing runs
+  [014 Phase 08's observation list](specs/014-tui-prototype-plan.md#phase-08---developer-testing),
+  none passed yet, dropping those the rework makes moot.
 - [ ] Later spec: Markdown. Hybrid editing (as in edamame and
   markdown-reader) beside the existing block edits, which become commands on
   the block under the cursor; Mermaid drawn as text or as images on the
@@ -330,11 +338,12 @@ implementation must remain distinguishable in documentation.
   purpose beside `file` in the protocol, and a Paste image command in the
   TUI and GPUI clients. Decide alongside the other daemon-managed locations:
   the worktree root, and whether scratch files stay client-local.
-- [ ] Terminal key collisions ([notes](docs/tui-design.md#terminal-emulator-collisions)):
-  Ctrl+Shift+Z undoes instead of redoing in legacy key encoding, and
-  Ctrl+Shift+P opens the file finder (Ghostty sends CSI u, so not there).
-  Ghostty and others take Ctrl+Shift+P, Ctrl+Shift+F and Shift+PageUp/PageDown.
-  Keyboard disambiguation and a terminal history view are tasks in [014 Phase 09](specs/014-tui-prototype-plan.md#phase-09---adjustments-and-handoff).
+- [ ] Terminal key collisions, for the daily-use spec ([notes](docs/tui-design.md#terminal-emulator-collisions)).
+  `scry tui` pushes kitty `DISAMBIGUATE_ESCAPE_CODES` and has a terminal
+  history view. Left: push `REPORT_ALTERNATE_KEYS` too, so disambiguated
+  Alt+Shift+punctuation reaches programs shifted; in terminals without the
+  protocol Ctrl+Shift+Z still undoes (Ctrl+Y redoes); Ghostty and others keep
+  Ctrl+Shift+P, Ctrl+Shift+F and Shift+PageUp/PageDown.
 - [ ] Later spec: a Merge choice in Review that combines base, draft and server
   text like a standard three-way merge, as [client editing](docs/client-editing.md)
   designs it.

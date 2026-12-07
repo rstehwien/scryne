@@ -81,7 +81,6 @@ pub struct Shown {
     pub key: DocKey,
     pub presentation: Presentation,
     pub tab: u64,
-    pub view: usize,
     /// The view's header row, with the Source, Preview and Diff switch.
     pub header: Rect,
     /// Below the header.
@@ -127,10 +126,10 @@ impl App {
 
     /// Opens a file's document: reveals its tab, or replaces this project's
     /// Temporary document tab in the group it routes to, or opens a new
-    /// Temporary tab. Never replaces another project's tab, a Kept one, one
-    /// shown across projects or one of several views.
+    /// Temporary tab. Never replaces another project's tab, a Kept one or one
+    /// shown across projects.
     pub fn open_document(&mut self, resource: Resource, home: Option<ProjectRef>) {
-        if let Some((id, _)) = self.panels.find(&resource) {
+        if let Some(id) = self.panels.find(&resource) {
             if let Some(tab) = self.panels.tab_mut(id)
                 && tab.temporary
                 && home.is_some()
@@ -153,9 +152,7 @@ impl App {
             role: Role::Document,
             home: home.clone(),
             across: false,
-            views: vec![resource.clone()],
-            stacked: false,
-            focused: 0,
+            view: resource.clone(),
             temporary: true,
         };
         let remembered =
@@ -170,13 +167,12 @@ impl App {
                     && tab.temporary
                     && tab.home == home
                     && !tab.across
-                    && matches!(tab.views.as_slice(), [Resource::File { .. }])
+                    && matches!(tab.view, Resource::File { .. })
             })
             .map(|tab| tab.id);
         let id = if let Some(id) = replace {
             if let Some(tab) = self.panels.tab_mut(id) {
-                tab.views = vec![resource];
-                tab.focused = 0;
+                tab.view = resource;
             }
             id
         } else {
@@ -187,7 +183,7 @@ impl App {
             id
         };
         self.dirty = true;
-        self.set_focus(Point { group, tab: Some(id), view: 0 });
+        self.set_focus(Point { group, tab: Some(id) });
     }
 
     /// A Temporary tab becomes Kept.
@@ -202,8 +198,8 @@ impl App {
 
     /// Switches a document view to Source, Preview or Diff, keeping the
     /// reading position between Source and Preview by source offset.
-    pub fn present(&mut self, tab: u64, view: usize, presentation: Presentation) {
-        let Some(resource) = self.panels.tab(tab).and_then(|found| found.views.get(view)).cloned() else { return };
+    pub fn present(&mut self, tab: u64, presentation: Presentation) {
+        let Some(resource) = self.panels.tab(tab).map(|found| found.view.clone()) else { return };
         let Some(key) = key_of(&resource) else { return };
         let before = self.presentation_of(&resource);
         if let Some(doc) = self.docs.get_mut(&key) {
@@ -250,7 +246,7 @@ impl App {
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
             };
-            let Some(view) = tab.focused_view() else { continue };
+            let view = &tab.view;
             let Some(key) = key_of(view) else { continue };
             if body.width == 0 || body.height < 2 {
                 continue;
@@ -259,7 +255,6 @@ impl App {
                 key,
                 presentation: self.presentation_of(view),
                 tab: tab.id,
-                view: tab.focused,
                 header: Rect { height: 1, ..body },
                 area: Rect { y: body.y + 1, height: body.height - 1, ..body },
             });
@@ -270,10 +265,10 @@ impl App {
     /// The document under the pointer: scrolling it moves no focus.
     pub(super) fn document_at(&self, hit: Option<Hit>) -> Option<DocKey> {
         let resource = match hit? {
-            Hit::View { tab, view, .. } | Hit::Doc { tab, view, .. } | Hit::Presentation { tab, view, .. } => {
-                self.panels.tab(tab)?.views.get(view)?.clone()
+            Hit::View { tab, .. } | Hit::Doc { tab, .. } | Hit::Presentation { tab, .. } => {
+                self.panels.tab(tab)?.view.clone()
             }
-            Hit::Content { group } => self.selected_tab(&group)?.focused_view()?.clone(),
+            Hit::Content { group } => self.selected_tab(&group)?.view.clone(),
             _ => return None,
         };
         key_of(&resource)
@@ -324,8 +319,7 @@ impl App {
 
     /// Brings documents in line with the views, after a draw.
     pub(super) fn reconcile_documents(&mut self, effects: &mut Vec<Effect>) {
-        let wanted: BTreeSet<DocKey> =
-            self.panels.tabs.iter().flat_map(|tab| tab.views.iter()).filter_map(key_of).collect();
+        let wanted: BTreeSet<DocKey> = self.panels.tabs.iter().filter_map(|tab| key_of(&tab.view)).collect();
         let index_of = |app: &Self, name: &str| app.workspaces.iter().position(|space| space.name == name);
         let gone: Vec<DocKey> = self.docs.keys().filter(|key| !wanted.contains(*key)).cloned().collect();
         for key in gone {
@@ -710,7 +704,7 @@ impl App {
     /// Why a tab's document cannot be shown as `presentation` now, if it
     /// cannot: the reason its command would give.
     pub fn switch_unavailable(&self, tab: u64, presentation: Presentation) -> Option<String> {
-        let Some(Resource::File { workspace, path }) = self.panels.tab(tab).and_then(Tab::focused_view) else {
+        let Some(Resource::File { workspace, path }) = self.panels.tab(tab).map(|found| &found.view) else {
             return Some("not a document".into());
         };
         let cmd = match presentation {
@@ -726,7 +720,7 @@ impl App {
     /// button group, unlike a tab strip or text. Each segment is normal,
     /// hovered (underlined), active (reversed) or unavailable (dim).
     /// Returns where the status text may start.
-    fn draw_switch(&mut self, key: &DocKey, tab: u64, view: usize, body: Rect, buf: &mut Buffer) -> u16 {
+    fn draw_switch(&mut self, key: &DocKey, tab: u64, body: Rect, buf: &mut Buffer) -> u16 {
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
         let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
@@ -762,7 +756,7 @@ impl App {
                 Style::new()
             };
             let Some(rect) = put(&mut x, &label, style, buf) else { break };
-            let hit = Hit::Presentation { group: group.clone(), tab, view, presentation: choice };
+            let hit = Hit::Presentation { group: group.clone(), tab, presentation: choice };
             self.hits.push((rect, hit));
         }
         put(&mut x, "]", dim(), buf);
@@ -815,13 +809,13 @@ impl App {
 
     /// Draws a document view: its header with the Source, Preview and Diff
     /// switch and its state, then the presentation.
-    pub(super) fn draw_document(&mut self, key: &DocKey, tab: u64, view: usize, body: Rect, buf: &mut Buffer) {
+    pub(super) fn draw_document(&mut self, key: &DocKey, tab: u64, body: Rect, buf: &mut Buffer) {
         if body.height == 0 || body.width == 0 {
             return;
         }
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
-        let x = self.draw_switch(key, tab, view, body, buf);
+        let x = self.draw_switch(key, tab, body, buf);
         let end = body.right();
         if x + 1 < end {
             let status = self.document_status(key, presentation);
@@ -838,7 +832,6 @@ impl App {
         let focused = self.overlay.is_none()
             && self.menu.is_none()
             && point.tab == Some(tab)
-            && point.view == view
             && self.panels.tab(tab).is_some_and(|found| found.group == self.focus);
         let Some(doc) = self.docs.get_mut(key) else {
             Paragraph::new(Line::styled("Opening…", dim())).render(area, buf);
@@ -862,7 +855,7 @@ impl App {
                 hits = (0..area.height)
                     .map(|y| {
                         let row = doc.scroll(Presentation::Preview) + usize::from(y);
-                        (Rect { y: area.y + y, height: 1, ..area }, Hit::Doc { tab, view, row, source: None })
+                        (Rect { y: area.y + y, height: 1, ..area }, Hit::Doc { tab, row, source: None })
                     })
                     .collect();
             }
@@ -879,7 +872,7 @@ impl App {
                         .map(|y| {
                             let rect = Rect { y: area.y + y, height: 1, ..area };
                             let source = Some((area.x + gutter, scrolled));
-                            (rect, Hit::Doc { tab, view, row: top + usize::from(y), source })
+                            (rect, Hit::Doc { tab, row: top + usize::from(y), source })
                         })
                         .collect();
                 }

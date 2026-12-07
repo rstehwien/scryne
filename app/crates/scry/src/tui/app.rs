@@ -164,12 +164,11 @@ pub struct Creation {
     pub role: Role,
 }
 
-/// A focusable place: a group, its selected tab and a view of it.
+/// A focusable place: a group and its selected tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Point {
     pub group: String,
     pub tab: Option<u64>,
-    pub view: usize,
 }
 
 /// What the event loop does for the model.
@@ -203,7 +202,6 @@ pub enum Hit {
     View {
         group: String,
         tab: u64,
-        view: usize,
     },
     NavRow {
         group: String,
@@ -218,7 +216,6 @@ pub enum Hit {
     Presentation {
         group: String,
         tab: u64,
-        view: usize,
         presentation: Presentation,
     },
     Menu(Row),
@@ -235,7 +232,6 @@ pub enum Hit {
     /// screen column its first shown cell is at and the cells scrolled off.
     Doc {
         tab: u64,
-        view: usize,
         row: usize,
         source: Option<(u16, usize)>,
     },
@@ -388,7 +384,7 @@ impl App {
     fn home_group(&self) -> String {
         self.panels
             .find(&Resource::Projects)
-            .and_then(|(tab, _)| self.panels.tab(tab))
+            .and_then(|tab| self.panels.tab(tab))
             .map(|tab| tab.group.clone())
             .or_else(|| self.live.groups().into_iter().next())
             .unwrap_or_default()
@@ -433,8 +429,6 @@ impl App {
         self.recent = state.recent.iter().filter_map(|id| Cmd::by_id(id)).collect();
         self.panels =
             if restore { state.panels } else { Panels { placement: state.panels.placement, ..Panels::default() } };
-        // A tab holds one view; a tab split by an earlier version opens as one tab per view.
-        self.panels.one_view_per_tab();
         // Tabs in groups that no longer exist go where they would route now.
         let groups = self.live.groups();
         for id in self.panels.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() {
@@ -682,15 +676,15 @@ impl App {
         self.panels.selected(group, &self.filter()).and_then(|id| self.panels.tab(id))
     }
 
-    /// The focused group, tab and view.
+    /// The focused group and tab.
     pub fn point(&self) -> Point {
         let tab = self.selected_tab(&self.focus);
-        Point { group: self.focus.clone(), tab: tab.map(|tab| tab.id), view: tab.map_or(0, |tab| tab.focused) }
+        Point { group: self.focus.clone(), tab: tab.map(|tab| tab.id) }
     }
 
     /// The resource of the focused view.
     pub fn focused_resource(&self) -> Option<&Resource> {
-        self.selected_tab(&self.focus).and_then(Tab::focused_view)
+        self.selected_tab(&self.focus).map(|tab| &tab.view)
     }
 
     /// Focuses a point, remembering the one before; a group in an area the
@@ -703,9 +697,6 @@ impl App {
         let filter = self.filter();
         if let Some(id) = point.tab {
             self.panels.select(&point.group, &filter, id);
-            if let Some(tab) = self.panels.tab_mut(id) {
-                tab.focused = point.view.min(tab.views.len().saturating_sub(1));
-            }
         }
         if let Some(area) = self.live.area_of(&point.group) {
             self.live.hidden.remove(&area);
@@ -719,11 +710,10 @@ impl App {
         self.rearrange();
     }
 
-    /// Focuses a group at its selected tab and that tab's last view.
+    /// Focuses a group at its selected tab.
     pub fn focus_group(&mut self, group: &str) {
         let tab = self.selected_tab(group);
-        let point =
-            Point { group: group.to_string(), tab: tab.map(|tab| tab.id), view: tab.map_or(0, |tab| tab.focused) };
+        let point = Point { group: group.to_string(), tab: tab.map(|tab| tab.id) };
         self.set_focus(point);
     }
 
@@ -745,8 +735,7 @@ impl App {
             .iter()
             .map(|(group, rect)| {
                 let tab = self.selected_tab(group);
-                let point =
-                    Point { group: group.clone(), tab: tab.map(|tab| tab.id), view: tab.map_or(0, |tab| tab.focused) };
+                let point = Point { group: group.clone(), tab: tab.map(|tab| tab.id) };
                 (point, *rect)
             })
             .collect()
@@ -821,19 +810,18 @@ impl App {
         let Some(current) = self.panels.selected(&self.focus, &filter) else { return };
         let index = tabs.iter().position(|id| *id == current).unwrap_or(0);
         let next = if forward { (index + 1) % tabs.len() } else { (index + tabs.len() - 1) % tabs.len() };
-        let view = self.panels.tab(tabs[next]).map_or(0, |tab| tab.focused);
-        self.set_focus(Point { group: self.focus.clone(), tab: Some(tabs[next]), view });
+        self.set_focus(Point { group: self.focus.clone(), tab: Some(tabs[next]) });
     }
 
     /// What a tab is routed by.
     fn request_parts(&self, tab: &Tab) -> (Role, Option<String>, Option<String>, Option<String>) {
-        let workspace = tab.views.first().and_then(Resource::workspace).map(str::to_string);
+        let workspace = tab.view.workspace().map(str::to_string);
         let project = tab.home.as_ref().and_then(|home| {
             let id = Id::new(&home.project).ok()?;
             Some(self.workspace(&home.workspace)?.project_name(&id))
         });
-        let profile = match tab.views.first() {
-            Some(Resource::Session { workspace, session }) => self.workspace(workspace).and_then(|workspace| {
+        let profile = match &tab.view {
+            Resource::Session { workspace, session } => self.workspace(workspace).and_then(|workspace| {
                 let row = workspace.row("session", &Id::new(session).ok()?)?;
                 let profile = Id::new(field(row, "profileId")?).ok()?;
                 field(workspace.row("profile", &profile)?, "name").map(str::to_string)
@@ -858,9 +846,9 @@ impl App {
     /// Ordinary open: reveal the resource's panel where it is, or open one
     /// where routing puts it, and focus it.
     pub fn open_resource(&mut self, resource: Resource, role: Role, home: Option<ProjectRef>, explicit: Option<&str>) {
-        if let Some((id, view)) = self.panels.find(&resource) {
+        if let Some(id) = self.panels.find(&resource) {
             let group = self.panels.tab(id).map(|tab| tab.group.clone()).unwrap_or_default();
-            self.set_focus(Point { group, tab: Some(id), view });
+            self.set_focus(Point { group, tab: Some(id) });
             return;
         }
         let probe = Tab {
@@ -869,9 +857,7 @@ impl App {
             role,
             home: home.clone(),
             across: false,
-            views: vec![resource.clone()],
-            stacked: false,
-            focused: 0,
+            view: resource.clone(),
             temporary: false,
         };
         let remembered =
@@ -884,7 +870,7 @@ impl App {
         if explicit.is_some() && self.layouts.remember_placement {
             self.panels.remember(id);
         }
-        self.set_focus(Point { group, tab: Some(id), view: 0 });
+        self.set_focus(Point { group, tab: Some(id) });
     }
 
     /// The resource, role and home project an item opens as.
@@ -919,11 +905,8 @@ impl App {
             }
             Item::File { workspace, path } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
-                let home = self
-                    .panels
-                    .find(&resource)
-                    .and_then(|(tab, _)| self.panels.tab(tab))
-                    .and_then(|tab| tab.home.clone());
+                let home =
+                    self.panels.find(&resource).and_then(|tab| self.panels.tab(tab)).and_then(|tab| tab.home.clone());
                 Some((resource, Role::Document, home))
             }
             _ => None,
@@ -972,8 +955,7 @@ impl App {
         let Some(from) = self.panels.tab(tab).map(|tab| tab.group.clone()) else { return };
         self.keep(tab);
         self.panels.move_tab(tab, group, self.layouts.remember_placement);
-        let view = self.panels.tab(tab).map_or(0, |tab| tab.focused);
-        self.set_focus(Point { group: group.to_string(), tab: Some(tab), view });
+        self.set_focus(Point { group: group.to_string(), tab: Some(tab) });
         self.tidy(&from);
     }
 
@@ -983,8 +965,7 @@ impl App {
         self.keep(tab);
         let new = self.live.split(group, right);
         self.panels.move_tab(tab, &new, self.layouts.remember_placement);
-        let view = self.panels.tab(tab).map_or(0, |tab| tab.focused);
-        self.set_focus(Point { group: new, tab: Some(tab), view });
+        self.set_focus(Point { group: new, tab: Some(tab) });
         self.tidy(&from);
     }
 
@@ -998,15 +979,10 @@ impl App {
         }
     }
 
-    /// Closes the focused view of a tab; sessions keep running.
-    pub fn close_view(&mut self, tab: u64, whole: bool) {
-        let Some(found) = self.panels.tab(tab).cloned() else { return };
-        if whole {
-            self.panels.close_tab(tab);
-        } else {
-            self.panels.close_view(tab, found.focused);
-        }
-        let group = found.group;
+    /// Closes a tab; sessions keep running.
+    pub fn close_tab(&mut self, tab: u64) {
+        let Some(group) = self.panels.tab(tab).map(|found| found.group.clone()) else { return };
+        self.panels.close_tab(tab);
         if self.focus == group
             && !self.panels.tabs.iter().any(|tab| tab.group == group)
             && self.live.remove_split(&group)
@@ -1229,9 +1205,9 @@ impl App {
     /// history view, where it stands, and takes focus.
     pub fn enter_history(&mut self, workspace: &str, session: &str) {
         let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
-        if let Some((tab, view)) = self.panels.find(&resource) {
+        if let Some(tab) = self.panels.find(&resource) {
             let group = self.panels.tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
-            self.set_focus(Point { group, tab: Some(tab), view });
+            self.set_focus(Point { group, tab: Some(tab) });
         }
         if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
             term.history = true;
@@ -1617,10 +1593,10 @@ impl App {
             MouseEventKind::Down(MouseButton::Left)
                 if self.overlay.is_none()
                     && self.menu.is_none()
-                    && let Some(Hit::Doc { tab, view, row, source }) = hit.clone() =>
+                    && let Some(Hit::Doc { tab, row, source }) = hit.clone() =>
             {
                 let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
-                self.document_click(tab, view, row, column);
+                self.document_click(tab, row, column);
                 Vec::new()
             }
             MouseEventKind::Down(MouseButton::Left) => {
@@ -1743,12 +1719,11 @@ impl App {
                 self.open_palette(target, None);
             }
             Some(Hit::Tab { group, tab }) => {
-                let view = self.panels.tab(tab).map_or(0, |tab| tab.focused);
-                self.set_focus(Point { group, tab: Some(tab), view });
+                self.set_focus(Point { group, tab: Some(tab) });
                 self.drag = Some(Drag::Tab { tab, moved: false });
             }
             Some(Hit::Divider(divider)) => self.drag = Some(Drag::Divider(divider)),
-            Some(Hit::View { group, tab, view }) => self.set_focus(Point { group, tab: Some(tab), view }),
+            Some(Hit::View { group, tab }) => self.set_focus(Point { group, tab: Some(tab) }),
             Some(Hit::Content { group }) => self.focus_group(&group),
             Some(Hit::NavRow { group, key }) => {
                 self.focus_group(&group);
@@ -1763,11 +1738,11 @@ impl App {
                     }
                 }
             }
-            Some(Hit::Presentation { group, tab, view, presentation }) => {
-                self.set_focus(Point { group, tab: Some(tab), view });
+            Some(Hit::Presentation { group, tab, presentation }) => {
+                self.set_focus(Point { group, tab: Some(tab) });
                 match self.switch_unavailable(tab, presentation) {
                     Some(reason) => self.notice = Some(format!("{}: {reason}", presentation.label())),
-                    None => self.present(tab, view, presentation),
+                    None => self.present(tab, presentation),
                 }
             }
             Some(Hit::AttentionRow { group, index }) => {
@@ -1792,8 +1767,7 @@ impl App {
                 self.focus_group(&group);
                 self.nav.select(key.clone());
                 let item = nav_item(&key);
-                let tab =
-                    self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource)).map(|(tab, _)| tab);
+                let tab = self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource));
                 Target { item, tab, group: Some(group) }
             }
             Some(Hit::AttentionRow { group, index }) => {
@@ -1807,22 +1781,20 @@ impl App {
                     project: workspace.project_of(&item.session),
                     session: item.session,
                 };
-                let tab =
-                    self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource)).map(|(tab, _)| tab);
+                let tab = self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource));
                 Target { item, tab, group: Some(group) }
             }
-            Some(Hit::Doc { tab, view, row, source }) => {
+            Some(Hit::Doc { tab, row, source }) => {
                 let column = source.map(|(start, scrolled)| usize::from(x.saturating_sub(start)) + scrolled);
-                self.document_click(tab, view, row, column);
+                self.document_click(tab, row, column);
                 let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
-                self.tab_target(tab, Some(view), group)
+                self.tab_target(tab, group)
             }
-            Some(Hit::Tab { group, tab }) => self.tab_target(tab, None, group),
-            Some(Hit::View { group, tab, view } | Hit::Presentation { tab, view, group, .. }) => {
-                self.tab_target(tab, Some(view), group)
+            Some(Hit::Tab { group, tab } | Hit::View { group, tab } | Hit::Presentation { tab, group, .. }) => {
+                self.tab_target(tab, group)
             }
             Some(Hit::Content { group }) => match self.selected_tab(&group).map(|tab| tab.id) {
-                Some(tab) => self.tab_target(tab, None, group),
+                Some(tab) => self.tab_target(tab, group),
                 None => Target { item: Item::None, tab: None, group: Some(group) },
             },
             _ => return,
@@ -1830,12 +1802,9 @@ impl App {
         self.open_context(target, Some((x, y)));
     }
 
-    /// The target of a tab, or one of its views.
-    pub fn tab_target(&self, tab: u64, view: Option<usize>, group: String) -> Target {
-        let resource = self.panels.tab(tab).and_then(|found| match view {
-            Some(view) => found.views.get(view),
-            None => found.focused_view(),
-        });
+    /// The target of a tab: its view's resource.
+    pub fn tab_target(&self, tab: u64, group: String) -> Target {
+        let resource = self.panels.tab(tab).map(|found| &found.view);
         let item = match resource {
             Some(Resource::Session { workspace, session }) => match Id::new(session) {
                 Ok(session) => Item::Session {
@@ -1887,8 +1856,8 @@ impl App {
     /// The terminal under the pointer and its view: scrolling it moves no focus.
     fn terminal_at(&self, hit: Option<Hit>) -> Option<((String, String), Rect)> {
         let resource = match hit? {
-            Hit::View { tab, view, .. } => self.panels.tab(tab)?.views.get(view)?.clone(),
-            Hit::Content { group } => self.selected_tab(&group)?.focused_view()?.clone(),
+            Hit::View { tab, .. } => self.panels.tab(tab)?.view.clone(),
+            Hit::Content { group } => self.selected_tab(&group)?.view.clone(),
             _ => return None,
         };
         let rect = self.pane(&resource)?;
@@ -1910,7 +1879,7 @@ impl App {
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
             };
-            if let Some(view @ Resource::Session { .. }) = tab.focused_view()
+            if let view @ Resource::Session { .. } = &tab.view
                 && body.width > 0
                 && body.height > 0
             {
@@ -1957,8 +1926,7 @@ impl App {
             .panels
             .tabs
             .iter()
-            .flat_map(|tab| tab.views.iter())
-            .filter_map(|view| match view {
+            .filter_map(|tab| match &tab.view {
                 Resource::Session { workspace, session } => Some((workspace.clone(), session.clone())),
                 _ => None,
             })

@@ -20,7 +20,7 @@
 //! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels | 01, 02 |
 //! | [`screen`] | Drawing groups, tabs, views, the status line, overlays; mouse hits | 02 |
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing | 02 |
-//! | [`panels`] | Tabs, composite views, remembered placement, Focus-mode visibility | 02 |
+//! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02 |
 //! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets | 02 |
 //! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers | 02 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus | 02 |

@@ -437,9 +437,8 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         let effects = app.key(plain(KeyCode::Enter));
         assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
         let resource = Resource::Session { workspace: "alpha".into(), session: session.clone() };
-        let group = |app: &App| {
-            app.panels.find(&resource).and_then(|(tab, _)| app.panels.tab(tab)).map(|tab| tab.group.clone())
-        };
+        let group =
+            |app: &App| app.panels.find(&resource).and_then(|tab| app.panels.tab(tab)).map(|tab| tab.group.clone());
         assert_eq!(group(&app).as_deref(), Some("terminals"), "a shell routes to terminals");
         let shown = screen(&mut app);
         assert!(shown.contains("❯ worker") && shown.contains("alpha › atlas · running"), "{shown}");
@@ -746,7 +745,7 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         let project = app.workspaces[0].projects()[0].id.as_str().to_string();
         let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
         app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
-        let tab = app.panels.find(&file).map(|(tab, _)| tab).unwrap();
+        let tab = app.panels.find(&file).unwrap();
         assert!(app.panels.tab(tab).unwrap().temporary);
         drive(&mut app, &mut updates, &commands, "the first version and its image", |app| {
             let shown = screen(app);
@@ -845,7 +844,7 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         let project = app.workspaces[0].projects()[0].id.as_str().to_string();
         let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
         app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
-        let tab = app.panels.find(&file).map(|(tab, _)| tab).unwrap();
+        let tab = app.panels.find(&file).unwrap();
         let target =
             Target { item: Item::File { workspace: "alpha".into(), path: path.clone() }, tab: Some(tab), group: None };
         drive(&mut app, &mut updates, &commands, "the document", |app| screen(app).contains("[ ] task")).await;
@@ -1023,8 +1022,8 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         })
         .await;
         let file = Resource::File { workspace: "alpha".into(), path: ideas.clone() };
-        let (tab, _) = app.panels.find(&file).expect("its tab");
-        app.close_view(tab, true);
+        let tab = app.panels.find(&file).expect("its tab");
+        app.close_tab(tab);
 
         // Find file: the same file by name, from the daemon's index.
         app.focus_group("projects");
@@ -1087,8 +1086,8 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
 
         // A second create of the same name conflicts; the file is unchanged.
         let file = Resource::File { workspace: "alpha".into(), path: spec_path.clone() };
-        let (tab, _) = app.panels.find(&file).expect("its tab");
-        app.close_view(tab, true);
+        let tab = app.panels.find(&file).expect("its tab");
+        app.close_tab(tab);
         invoke(&mut app, &commands, Cmd::NewFileHere, at_root);
         typed(&mut app, &commands, "spec.md");
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);

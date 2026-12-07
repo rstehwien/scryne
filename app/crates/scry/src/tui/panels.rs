@@ -55,11 +55,9 @@ pub struct ProjectRef {
     pub project: String,
 }
 
-/// A tab: one view of a resource. Earlier versions split a tab into several
-/// views; [`Panels::one_view_per_tab`] opens such a saved tab as one tab
-/// per view.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A tab: one view of a resource.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(into = "SavedTab")]
 pub struct Tab {
     /// A persistent view identity.
     pub id: u64,
@@ -67,27 +65,51 @@ pub struct Tab {
     /// Routes the tab when layouts switch; set from its view.
     pub role: Role,
     /// The project Focus mode shows this tab with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<ProjectRef>,
     /// Shown whichever project is active.
-    #[serde(default)]
     pub across: bool,
-    /// Its view: always one, as `views` keeps the saved form.
-    pub views: Vec<Resource>,
-    /// Read from state saved by earlier versions, never written.
-    #[serde(default, skip_serializing)]
-    pub stacked: bool,
-    /// The view focus returns to: always the first.
-    #[serde(default)]
-    pub focused: usize,
+    pub view: Resource,
     /// A Temporary document tab, which the next file browsed replaces.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub temporary: bool,
 }
 
-impl Tab {
-    pub fn focused_view(&self) -> Option<&Resource> {
-        self.views.get(self.focused.min(self.views.len().saturating_sub(1)))
+/// A tab as saved. Earlier versions split a tab into several views, kept
+/// `stacked` and `focused`; such a tab loads as one tab per view (see
+/// [`SavedPanels`]). A tab is saved with its one view in `views`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedTab {
+    id: u64,
+    group: String,
+    role: Role,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home: Option<ProjectRef>,
+    #[serde(default)]
+    across: bool,
+    views: Vec<Resource>,
+    /// Read from state saved by earlier versions, never written.
+    #[serde(default, rename = "stacked", skip_serializing)]
+    _stacked: bool,
+    /// The view an earlier version's split tab focused; never written.
+    #[serde(default, skip_serializing)]
+    focused: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    temporary: bool,
+}
+
+impl From<Tab> for SavedTab {
+    fn from(tab: Tab) -> Self {
+        Self {
+            id: tab.id,
+            group: tab.group,
+            role: tab.role,
+            home: tab.home,
+            across: tab.across,
+            views: vec![tab.view],
+            _stacked: false,
+            focused: 0,
+            temporary: tab.temporary,
+        }
     }
 }
 
@@ -103,7 +125,7 @@ impl Filter {
     pub fn shows(&self, tab: &Tab) -> bool {
         !self.focus_mode
             || tab.across
-            || tab.views.iter().any(Resource::is_fixed)
+            || tab.view.is_fixed()
             || tab.home.is_none()
             || self.active.is_none()
             || tab.home == self.active
@@ -120,7 +142,7 @@ impl Filter {
 
 /// Every open tab, the selected tab of each group, and remembered placement.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "SavedPanels")]
 pub struct Panels {
     /// In tab order within each group.
     pub tabs: Vec<Tab>,
@@ -133,6 +155,58 @@ pub struct Panels {
     pub presentation: BTreeMap<String, Presentation>,
 }
 
+/// [`Panels`] as saved, read through [`From`] so that each tab holds one view.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SavedPanels {
+    tabs: Vec<SavedTab>,
+    next_id: u64,
+    selected: BTreeMap<String, u64>,
+    placement: BTreeMap<String, String>,
+    presentation: BTreeMap<String, Presentation>,
+}
+
+impl From<SavedPanels> for Panels {
+    /// Opens each tab that holds several views, as earlier versions saved
+    /// a split tab, as one tab per view, in order and in the same group.
+    /// The first view keeps the tab; the focused view's tab stays selected.
+    /// An added view routes as a document or, for a session, as the tab
+    /// did when that was an agent's or terminal's, else as a terminal. A
+    /// saved tab with no view is dropped.
+    fn from(saved: SavedPanels) -> Self {
+        let mut panels = Self {
+            tabs: Vec::with_capacity(saved.tabs.len()),
+            next_id: saved.next_id,
+            selected: saved.selected,
+            placement: saved.placement,
+            presentation: saved.presentation,
+        };
+        for saved in saved.tabs {
+            let SavedTab { id, group, role, home, across, views, focused, temporary, .. } = saved;
+            let mut views = views.into_iter();
+            let Some(view) = views.next() else { continue };
+            let first = Tab { id, group, role, home, across, view, temporary };
+            panels.tabs.push(first.clone());
+            for (index, view) in views.enumerate() {
+                panels.next_id += 1;
+                let id = panels.next_id;
+                let role = match (&view, first.role) {
+                    (Resource::File { .. }, _) => Role::Document,
+                    (_, role @ (Role::Agent | Role::Terminal)) => role,
+                    _ => Role::Terminal,
+                };
+                if index + 1 == focused {
+                    for selected in panels.selected.values_mut().filter(|selected| **selected == first.id) {
+                        *selected = id;
+                    }
+                }
+                panels.tabs.push(Tab { id, role, view, temporary: false, ..first.clone() });
+            }
+        }
+        panels
+    }
+}
+
 impl Panels {
     pub fn tab(&self, id: u64) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.id == id)
@@ -142,9 +216,9 @@ impl Panels {
         self.tabs.iter_mut().find(|tab| tab.id == id)
     }
 
-    /// The tab and view showing a resource.
-    pub fn find(&self, resource: &Resource) -> Option<(u64, usize)> {
-        self.tabs.iter().find_map(|tab| tab.views.iter().position(|view| view == resource).map(|index| (tab.id, index)))
+    /// The tab showing a resource.
+    pub fn find(&self, resource: &Resource) -> Option<u64> {
+        self.tabs.iter().find(|tab| tab.view == *resource).map(|tab| tab.id)
     }
 
     /// A group's tabs that the filter shows, in order.
@@ -174,27 +248,14 @@ impl Panels {
     pub fn open(&mut self, group: &str, role: Role, home: Option<ProjectRef>, view: Resource) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
-        self.tabs.push(Tab {
-            id,
-            group: group.to_string(),
-            role,
-            home,
-            across: false,
-            views: vec![view],
-            stacked: false,
-            focused: 0,
-            temporary: false,
-        });
+        self.tabs.push(Tab { id, group: group.to_string(), role, home, across: false, view, temporary: false });
         id
     }
 
-    /// Records where a tab's views live now.
+    /// Records where a tab's view lives now.
     pub fn remember(&mut self, id: u64) {
         if let Some(tab) = self.tab(id) {
-            let group = tab.group.clone();
-            for view in tab.views.clone() {
-                self.placement.insert(view.key(), group.clone());
-            }
+            self.placement.insert(tab.view.key(), tab.group.clone());
         }
     }
 
@@ -209,57 +270,9 @@ impl Panels {
         }
     }
 
-    /// Closes one view; a tab left with none closes. Returns whether the
-    /// tab closed.
-    pub fn close_view(&mut self, id: u64, view: usize) -> bool {
-        let Some(tab) = self.tab_mut(id) else { return false };
-        if view < tab.views.len() {
-            tab.views.remove(view);
-        }
-        tab.focused = tab.focused.min(tab.views.len().saturating_sub(1));
-        if tab.views.is_empty() {
-            self.close_tab(id);
-            return true;
-        }
-        false
-    }
-
     pub fn close_tab(&mut self, id: u64) {
         self.tabs.retain(|tab| tab.id != id);
         self.selected.retain(|_, selected| *selected != id);
-    }
-
-    /// Opens each tab that holds several views, as earlier versions saved
-    /// a split tab, as one tab per view, in order and in the same group.
-    /// The first view keeps the tab; the focused view's tab stays selected.
-    /// An added view routes as a document or, for a session, as the tab
-    /// did when that was an agent's or terminal's, else as a terminal.
-    pub fn one_view_per_tab(&mut self) {
-        let mut tabs = Vec::with_capacity(self.tabs.len());
-        for mut tab in std::mem::take(&mut self.tabs) {
-            let rest = if tab.views.len() > 1 { tab.views.split_off(1) } else { Vec::new() };
-            let focused = tab.focused;
-            tab.focused = 0;
-            tab.stacked = false;
-            let first = tab.clone();
-            tabs.push(tab);
-            for (index, view) in rest.into_iter().enumerate() {
-                self.next_id += 1;
-                let role = match (&view, first.role) {
-                    (Resource::File { .. }, _) => Role::Document,
-                    (_, role @ (Role::Agent | Role::Terminal)) => role,
-                    _ => Role::Terminal,
-                };
-                let id = self.next_id;
-                if index + 1 == focused {
-                    for selected in self.selected.values_mut().filter(|selected| **selected == first.id) {
-                        *selected = id;
-                    }
-                }
-                tabs.push(Tab { id, role, views: vec![view], temporary: false, ..first.clone() });
-            }
-        }
-        self.tabs = tabs;
     }
 
     /// The groups tabs are in.
@@ -311,7 +324,7 @@ mod tests {
         let tab = panels.open("agents", Role::Agent, Some(home("p1")), session("s1"));
         panels.move_tab(tab, "documents", true);
         assert_eq!(panels.placement["session alpha s1"], "documents");
-        assert!(panels.close_view(tab, 0));
+        panels.close_tab(tab);
         assert_eq!(panels.tabs, Vec::new());
         assert_eq!(panels.placement["session alpha s1"], "documents", "kept for reopening");
         assert_eq!(panels.find(&session("s1")), None);
@@ -337,21 +350,21 @@ mod tests {
             [selected]
             terminals = 3
         "#;
-        let mut panels: Panels = toml::from_str(saved).unwrap();
-        panels.one_view_per_tab();
-        let tabs: Vec<(u64, &str, Role, &[Resource])> =
-            panels.tabs.iter().map(|tab| (tab.id, tab.group.as_str(), tab.role, tab.views.as_slice())).collect();
+        let panels: Panels = toml::from_str(saved).unwrap();
+        let tabs: Vec<(u64, &str, Role, &Resource)> =
+            panels.tabs.iter().map(|tab| (tab.id, tab.group.as_str(), tab.role, &tab.view)).collect();
         assert_eq!(
             tabs,
             [
-                (3, "terminals", Role::Terminal, &[session("s1")][..]),
-                (8, "terminals", Role::Terminal, &[session("s2")][..]),
-                (9, "terminals", Role::Document, &[file][..]),
+                (3, "terminals", Role::Terminal, &session("s1")),
+                (8, "terminals", Role::Terminal, &session("s2")),
+                (9, "terminals", Role::Document, &file),
             ]
         );
-        assert!(panels.tabs.iter().all(|tab| tab.home == Some(home("p1")) && tab.focused == 0 && !tab.stacked));
+        assert!(panels.tabs.iter().all(|tab| tab.home == Some(home("p1"))));
         assert_eq!(panels.selected["terminals"], 9, "the focused view's tab stays selected");
         let text = toml::to_string(&panels).unwrap();
-        assert!(!text.contains("stacked"), "{text}");
+        assert!(!text.contains("stacked") && !text.contains("focused"), "{text}");
+        assert_eq!(toml::from_str::<Panels>(&text).unwrap(), panels, "saved as it loaded");
     }
 }

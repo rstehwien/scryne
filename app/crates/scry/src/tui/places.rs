@@ -121,7 +121,7 @@ impl App {
                 let home = self
                     .panels
                     .find(&super::panels::Resource::File { workspace: workspace.clone(), path: path.clone() })
-                    .and_then(|(tab, _)| self.panels.tab(tab))
+                    .and_then(|tab| self.panels.tab(tab))
                     .and_then(|tab| tab.home.as_ref())
                     .and_then(|home| Id::new(&home.project).ok());
                 (workspace, path.clone(), false, home)

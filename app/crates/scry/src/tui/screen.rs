@@ -118,7 +118,7 @@ impl App {
 
     /// A tab's label: its view's; a Temporary tab's starts with `~`.
     pub fn tab_label(&self, tab: &Tab) -> String {
-        let mut label = tab.focused_view().map(|view| self.view_label(view)).unwrap_or_default();
+        let mut label = self.view_label(&tab.view);
         if tab.temporary {
             label = format!("~{label}");
         }
@@ -174,7 +174,7 @@ impl App {
             x += shown;
         }
         let current = selected.and_then(|id| tabs.iter().find(|tab| tab.id == id));
-        let right = match current.and_then(Tab::focused_view) {
+        let right = match current.map(|tab| &tab.view) {
             Some(Resource::Projects) => (if self.nav.focus_mode { "Focus mode" } else { "Focus mode off" }).to_string(),
             Some(Resource::Attention) => attention::items(&self.workspaces).len().to_string(),
             Some(_) => label.clone(),
@@ -187,8 +187,8 @@ impl App {
 
         match current {
             None => self.draw_empty(group, inner, buf),
-            Some(tab) => match tab.views.as_slice() {
-                [Resource::Projects] => {
+            Some(tab) => match tab.view {
+                Resource::Projects => {
                     self.width = usize::from(inner.width.saturating_sub(1));
                     let entries = self.nav.entries(&self.workspaces, self.look(), self.width);
                     let rows = self.nav.render(&entries, inner, buf, focused);
@@ -197,7 +197,7 @@ impl App {
                         self.hits.push((row, Hit::NavRow { group: group.to_string(), key }));
                     }
                 }
-                [Resource::Attention] => {
+                Resource::Attention => {
                     let items = attention::items(&self.workspaces);
                     let lines: Vec<Line<'static>> = items
                         .iter()
@@ -211,7 +211,7 @@ impl App {
                 }
                 _ => {
                     let tab = tab.clone();
-                    self.draw_views(group, &tab, inner, focused, buf);
+                    self.draw_view(group, &tab, inner, focused, buf);
                 }
             },
         }
@@ -230,11 +230,10 @@ impl App {
 
     /// Draws a tab's view. Its own hit goes first, so the controls and
     /// rows it records inside win the pointer.
-    fn draw_views(&mut self, group: &str, tab: &Tab, inner: Rect, focused: bool, buf: &mut Buffer) {
+    fn draw_view(&mut self, group: &str, tab: &Tab, inner: Rect, focused: bool, buf: &mut Buffer) {
         let keys_here = focused && self.overlay.is_none() && self.menu.is_none();
-        let index = tab.focused.min(tab.views.len().saturating_sub(1));
-        let Some(view) = tab.views.get(index) else { return };
-        self.hits.push((inner, Hit::View { group: group.to_string(), tab: tab.id, view: index }));
+        let view = &tab.view;
+        self.hits.push((inner, Hit::View { group: group.to_string(), tab: tab.id }));
         if let Some(status) = self.terminal_status(view, inner)
             && inner.width > 4
         {
@@ -253,7 +252,7 @@ impl App {
                 self.cursor = cursor;
             }
         } else if let Resource::File { workspace, path } = view {
-            self.draw_document(&(workspace.clone(), path.clone()), tab.id, index, inner, buf);
+            self.draw_document(&(workspace.clone(), path.clone()), tab.id, inner, buf);
         } else {
             Paragraph::new(self.view_lines(view, tab)).wrap(Wrap { trim: false }).render(inner, buf);
         }
@@ -424,9 +423,11 @@ impl App {
         if !self.arranged.auto_hidden.is_empty() {
             right.push(format!("Compact: {} hidden", self.arranged.auto_hidden.join(", ")));
         }
-        let attention_shown = self.arranged.groups.iter().any(|(group, _)| {
-            self.selected_tab(group).is_some_and(|tab| tab.views.first() == Some(&Resource::Attention))
-        });
+        let attention_shown = self
+            .arranged
+            .groups
+            .iter()
+            .any(|(group, _)| self.selected_tab(group).is_some_and(|tab| tab.view == Resource::Attention));
         let waiting = attention::items(&self.workspaces).len();
         if !attention_shown && waiting > 0 {
             right.push(format!("{} {waiting} need you", self.glyphs.get(Glyph::Input)));

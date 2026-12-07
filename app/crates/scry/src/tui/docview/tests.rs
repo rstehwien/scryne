@@ -58,7 +58,7 @@ pub(crate) fn open(app: &mut App, path: &str, project: &str) {
 }
 
 pub(crate) fn tab_of(app: &App, path: &str) -> Option<u64> {
-    app.panels.find(&file(path)).map(|(tab, _)| tab)
+    app.panels.find(&file(path))
 }
 
 pub(crate) fn temporary(app: &App, path: &str) -> bool {

@@ -61,16 +61,14 @@ pub struct Comment {
 pub enum Answer {
     Cancel,
     Quit,
-    /// Close the tab (or its focused view), dropping its drafts.
+    /// Close the tab, dropping its draft.
     Discard {
         tab: u64,
-        whole: bool,
     },
     /// Save the draft, and close the tab once it is confirmed saved.
     SaveClose {
         key: DocKey,
         tab: u64,
-        whole: bool,
     },
 }
 
@@ -196,8 +194,7 @@ impl App {
     /// Every tab showing an edited document becomes Kept.
     fn edited(&mut self, key: &DocKey) {
         let resource = key_resource(key);
-        let tabs: Vec<u64> =
-            self.panels.tabs.iter().filter(|tab| tab.views.contains(&resource)).map(|tab| tab.id).collect();
+        let tabs: Vec<u64> = self.panels.tabs.iter().filter(|tab| tab.view == resource).map(|tab| tab.id).collect();
         for tab in tabs {
             self.keep(tab);
         }
@@ -574,8 +571,8 @@ impl App {
     }
 
     /// Saves a document's text with the revision its draft started from.
-    /// `close`: the tab to close, whole or its view, once confirmed.
-    pub fn save_document(&mut self, key: &DocKey, close: Option<(u64, bool)>) -> Vec<Effect> {
+    /// `close`: the tab to close once confirmed.
+    pub fn save_document(&mut self, key: &DocKey, close: Option<u64>) -> Vec<Effect> {
         let Some(index) = self.doc_index(key) else { return Vec::new() };
         if !self.workspaces[index].live() {
             self.notice = Some(format!("{} is not connected; Save when it is. The draft is kept.", key.0));
@@ -696,8 +693,8 @@ impl App {
         if let Some((root, segments)) = listed {
             self.relist(workspace, &root, &segments);
         }
-        if let Some((tab, whole)) = close {
-            self.close_view(tab, whole);
+        if let Some(tab) = close {
+            self.close_tab(tab);
         }
     }
 
@@ -956,12 +953,12 @@ impl App {
         match answer {
             Answer::Cancel => Vec::new(),
             Answer::Quit => vec![Effect::Quit],
-            Answer::Discard { tab, whole } => {
-                self.close_view(tab, whole);
+            Answer::Discard { tab } => {
+                self.close_tab(tab);
                 self.notice = Some("Closed; the draft was discarded".into());
                 Vec::new()
             }
-            Answer::SaveClose { key, tab, whole } => self.save_document(&key, Some((tab, whole))),
+            Answer::SaveClose { key, tab } => self.save_document(&key, Some(tab)),
         }
     }
 
@@ -1000,35 +997,25 @@ impl App {
         Vec::new()
     }
 
-    /// Before closing a tab or its view: asks Save, Discard or Cancel when
-    /// a draft's last view would go. True when it asked.
-    pub fn guard_close(&mut self, tab: u64, whole: bool) -> bool {
-        let Some(found) = self.panels.tab(tab) else { return false };
-        let closing: Vec<Resource> =
-            if whole { found.views.clone() } else { found.focused_view().cloned().into_iter().collect() };
-        let mut drafts = Vec::new();
-        for resource in &closing {
-            let Resource::File { workspace, path } = resource else { continue };
-            let views =
-                self.panels.tabs.iter().flat_map(|tab| tab.views.iter()).filter(|view| *view == resource).count();
-            let closed = closing.iter().filter(|view| *view == resource).count();
-            let key = (workspace.clone(), path.clone());
-            if views <= closed && self.unsettled().contains(&key) {
-                drafts.push(key);
-            }
+    /// Before closing a tab: asks Save, Discard or Cancel when it shows a
+    /// document with an unsaved draft. True when it asked.
+    pub fn guard_close(&mut self, tab: u64) -> bool {
+        let Some(Resource::File { workspace, path }) = self.panels.tab(tab).map(|found| &found.view) else {
+            return false;
+        };
+        let key = (workspace.clone(), path.clone());
+        if !self.unsettled().contains(&key) {
+            return false;
         }
-        let Some(first) = drafts.first().cloned() else { return false };
-        let mut choices = Vec::new();
-        if drafts.len() == 1 {
-            choices.push(('s', "Save and close".into(), Answer::SaveClose { key: first.clone(), tab, whole }));
-        }
-        choices.push(('d', "Discard and close".into(), Answer::Discard { tab, whole }));
-        choices.push(('c', "Cancel".into(), Answer::Cancel));
-        let names: Vec<&str> = drafts.iter().map(|key| name_of(&key.1)).collect();
+        let choices = vec![
+            ('s', "Save and close".into(), Answer::SaveClose { key: key.clone(), tab }),
+            ('d', "Discard and close".into(), Answer::Discard { tab }),
+            ('c', "Cancel".into(), Answer::Cancel),
+        ];
         self.overlay = Some(Overlay::Ask(Box::new(Ask {
             title: "Close an unsaved draft?".into(),
             lines: vec![
-                format!("{} has changes in Editing draft.", names.join(", ")),
+                format!("{} has changes in Editing draft.", name_of(&key.1)),
                 "Save closes it only once the save is confirmed; a conflict or failure keeps it open.".into(),
             ],
             choices,
@@ -1097,10 +1084,10 @@ impl App {
 
     /// A click in a document: Source puts the cursor there, Preview
     /// selects the row.
-    pub(super) fn document_click(&mut self, tab: u64, view: usize, row: usize, column: Option<usize>) {
-        let Some(resource) = self.panels.tab(tab).and_then(|found| found.views.get(view)).cloned() else { return };
-        let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
-        self.set_focus(super::app::Point { group, tab: Some(tab), view });
+    pub(super) fn document_click(&mut self, tab: u64, row: usize, column: Option<usize>) {
+        let Some(found) = self.panels.tab(tab).cloned() else { return };
+        self.set_focus(super::app::Point { group: found.group, tab: Some(tab) });
+        let resource = found.view;
         let Resource::File { workspace, path } = resource else { return };
         let Some(doc) = self.docs.get_mut(&(workspace, path)) else { return };
         match column {

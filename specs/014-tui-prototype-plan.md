@@ -1,11 +1,11 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–07 and 09 complete; Phase 10 (final review fixes) is next; Phase 08's developer observations are still open.
+Status: Phases 01–07, 09 and 10 complete; Phase 08's open observations and tasks move to the daily-use spec's hand testing (none passed). 014 awaits the owner's close.
 
 ## Run rules
 
-Phases 01–07 and 09 run one at a time, each in a fresh subagent; Phase 08 is the
+Phases 01–07, 09 and 10 run one at a time, each in a fresh subagent; Phase 08 is the
 developer's. Every agent phase follows these rules.
 
 - Pass every check in `AGENTS.md`, including the Windows cross-build and
@@ -729,8 +729,9 @@ Goal: the developer can test every spec area from one guide.
   shows the same 8 allowed warnings as before.
 - Findings for Phase 09, not fixed here:
   - Go to attention focuses Attention with no item selected. Enter does
-    nothing, and Dismiss attention says "select a session first", until ↓ or a
-    click selects one (`attention.rs` starts `selected` as `None`).
+    nothing, and Dismiss attention says "select an agent or shell first",
+    until ↓ or a click selects one (`attention.rs` starts `selected` as
+    `None`).
   - Taken on by Phase 07. Only changed files and folders can be opened. Files lists project roots,
     and Find file lists changes and folders, so unchanged files such as
     `CHANGELOG.md`, `images/*` and `notes/ideas.md` cannot be opened. Phase
@@ -863,6 +864,12 @@ Goal: any file under a root opens, and New file here starts a file without an ou
 
 Goal: the developer runs the walkthrough on real terminals and platforms.
 
+The open observations and tasks below move to the daily-use spec's hand
+testing (Phase 10, from the [final review](014-tui-prototype-final-review.md)
+I2). This list stays here as the one the developer works from. None is
+marked passed; the daily-use spec records each result and drops those its
+rework makes moot.
+
 ### Developer observations
 
 Every phase's observations and open questions, each with the
@@ -929,8 +936,8 @@ each as passed, failed or not observed, with the terminal and platform.
 - [ ] Phase 06 (Scenario 7): every scripted dialog reads as scripted and
       writes nothing.
 - [ ] Phase 06 (Scenario 4.1): Go to attention focuses the panel with no item
-      selected, so Enter and Dismiss attention say "select a session first"
-      until ↓ or a click. Is that acceptable?
+      selected, so Enter and Dismiss attention say "select an agent or shell
+      first" until ↓ or a click. Is that acceptable?
 - [ ] Phase 06 (Scenarios 5.4, 6.4): only changed files could be opened;
       Phase 07 added browsing, name search and New file here. Does any file
       you need still not open?
@@ -1388,23 +1395,23 @@ Goal: close the [final review](014-tui-prototype-final-review.md) items 014
 keeps, so 014 can close and hand off to the daily-use spec.
 
 ### Tasks
-- [ ] I1: bring `docs/tui-design.md` (key collisions, Ctrl+P and
+- [x] I1: bring `docs/tui-design.md` (key collisions, Ctrl+P and
       Ctrl+Shift+P, the "planned in Phase 09" wording) and `TODO.md` (014
       status, the key-collision entry, 015's state) in line with what shipped.
-- [ ] I2: move Phase 08's open observations and tasks to the daily-use spec's
+- [x] I2: move Phase 08's open observations and tasks to the daily-use spec's
       hand testing. Phase 08 and the Status line say so; `TODO.md`'s
       daily-use entry points to the list. None is marked passed.
-- [ ] C1: rename `Needs::Composite` (`commands.rs:172`, `actions.rs:268`) for
+- [x] C1: rename `Needs::Composite` (`commands.rs:172`, `actions.rs:268`) for
       what it now means, and fix the module map's "composite views"
       (`mod.rs:23`).
-- [ ] C2: collapse a tab to one view in memory: drop `Tab.views` and
+- [x] C2: collapse a tab to one view in memory: drop `Tab.views` and
       `Tab.focused`, `Point.view`, the per-view `close_view` arguments and the
       view counting in `guard_close`. Saved `views` and `stacked` still load,
       each view becoming its own tab. Tests: the existing restore tests pass.
-- [ ] C4: drop `insta` from the spec's Libraries table.
-- [ ] C5: the plan quotes "select an agent or shell first" (Phase 06 notes,
+- [x] C4: drop `insta` from the spec's Libraries table.
+- [x] C5: the plan quotes "select an agent or shell first" (Phase 06 notes,
       Phase 08 observations).
-- [ ] Update the final review's markers and add its Resolution section.
+- [x] Update the final review's markers and add its Resolution section.
 
 ### Acceptance criteria
 - Every final-review item is `[x]`, `[-]` with an owner, or `[!]` with a reason.
@@ -1416,3 +1423,35 @@ keeps, so 014 can close and hand off to the daily-use spec.
 
 ### Risks / blockers
 - C2 touches tab persistence; a saved state with split tabs must still load.
+
+### Evidence
+
+2026-12-06. One row per [final review](014-tui-prototype-final-review.md)
+item this phase takes on.
+
+| Item | Change | Test or check |
+| --- | --- | --- |
+| I1 | `docs/tui-design.md`: the Terminal emulator collisions section states the pushed `DISAMBIGUATE_ESCAPE_CODES`, `[keyboard] disambiguate`, never on Windows, and `REPORT_ALTERNATE_KEYS` left to the daily-use spec; Ctrl+P opens the palette with `>`, deleting `>` gives Find file, Ctrl+Shift+P is an alias; the history view is described as shipped; no "planned in Phase 09" wording. `TODO.md`: 014 status (01–07, 09, 10 done), the key-collision entry rewritten to what remains, for the daily-use spec, and 015's plan awaiting approval. | Docs only |
+| I2 | Phase 08 and the Status line say its open observations and tasks move to the daily-use spec's hand testing; `TODO.md`'s daily-use entry links to [Phase 08](#phase-08---developer-testing). None is marked passed. | Docs only |
+| C1 | `Needs::Composite` is `Needs::ResourceTab` (`commands.rs`, `actions.rs`); the module map row for `panels` reads "Tabs of one view each" (`mod.rs`). | `cargo test --workspace` |
+| C2 | `Tab` holds one `view: Resource`; `Tab.views`, `Tab.focused`, `Tab::focused_view`, `Point.view`, the `view` of `Hit::View`, `Hit::Doc`, `Hit::Presentation` and `Shown`, `Panels::close_view` and `Panels::one_view_per_tab` are gone. `Panels::find` returns the tab. `App::close_view(tab, whole)` is `App::close_tab(tab)`; `guard_close`, `Answer::Discard`/`SaveClose` and a pending save's `close` take only the tab, and `guard_close` checks the tab's one view. `present` and `tab_target` lose their view argument. `panels.rs` reads saved tabs through a private `SavedPanels`/`SavedTab` (`#[serde(from)]`, `#[serde(into)]`): `views`, `stacked` and `focused` still load, each extra view becoming its own tab as before; a tab is written with its one view in `views`, without `focused`. | `panels::tests::a_saved_split_tab_opens_as_one_tab_per_view` (now also checks the written form reloads the same), `app::tests::a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs` (now builds the saved split in TOML, since memory cannot hold one), `persist::tests::state_round_trips_through_a_file`, `panels::tests::closing_keeps_placement_and_moving_records_it` |
+| C4 | The spec's Libraries table drops the `insta` row; no other spec text named it. | Docs only |
+| C5 | Phase 06 Evidence and the Phase 08 observation quote "select an agent or shell first", as `actions.rs:161` says. | Docs only |
+
+Checks, from `app/`: `cargo fmt --all -- --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace` (542 passed, as
+before), both `wasm32-unknown-unknown` builds, the `x86_64-pc-windows-gnu`
+clippy and build, `cargo audit` (no advisories; the same 8 allowed warnings)
+and `cargo deny check licenses` pass.
+
+Deviations:
+- A saved tab with an empty `views` list is now dropped on load; before, it
+  loaded as a tab showing nothing.
+- `guard_close` no longer counts other tabs showing the same file. Opening
+  reveals an existing tab, so a file has one tab unless a hand-edited or
+  split-era state put it in two; closing one of those now asks about the
+  draft.
+- The saved form no longer writes `focused = 0`. Earlier versions read it
+  as 0 by default, so they still load the file.
+- No test was added: the two restore tests and the round trip already cover
+  loading `views`, `stacked` and `focused`.

@@ -40,7 +40,7 @@ there is no PowerShell on the Linux host (plan Phase 08).
 | Area | Result |
 | --- | --- |
 | Scope, live vs scripted | Met. Remote Open/Show and protocol-next items are disabled with the reason (`host.rs`, plan Handoff). |
-| Libraries | Met, with one gap. Only the crates the spec names were added (`scry/Cargo.toml`). `crossterm`'s `bracketed-paste` comes from its default features. `insta` was not added (plan:1203), but the spec table still lists it (C4). Licenses are enforced by `deny.toml`. |
+| Libraries | Met, with one gap. Only the crates the spec names were added (`scry/Cargo.toml`). `crossterm`'s `bracketed-paste` comes from its default features. `insta` was not added (plan:1203); Phase 10 dropped it from the spec table (C4). Licenses are enforced by `deny.toml`. |
 | Sandbox 1–4 | Met on Linux. Both scripts isolate the client and daemon directories (`tui-sandbox.sh:90-93`) and refuse a non-sandbox `--dir`. PowerShell is not observed. |
 | Layout and discovery 1–7 | Met. Ctrl+P with `>`, the Command palette row, Ctrl+K Ctrl+K (`menus.rs:432`), Ctrl+] (`app/tests.rs:318`), kitty push/pop without probing (`mod.rs`, skipped on Windows and recorded), one view per tab, and tab titles. |
 | Agent/Shell wording | Met. There are no user-visible "Session" strings. `no_visible_label_says_session` (`app/tests.rs:1131`) guards labels, menus, help and notices. `session.*` IDs and a search alias remain, as Phase 09 recorded. |
@@ -51,7 +51,7 @@ there is no PowerShell on the Linux host (plan Phase 08).
 | Acceptance 2 | Met. Model tests cover routing, focus, target identity, glyph widths, source mapping, buffer and resize policy. Daemon tests use temp-dir worlds. |
 | Acceptance 3 | Met. The Handoff records library results, limitations and "macOS and Windows not observed". Captures are recorded as `--snapshot` commands. |
 | Acceptance 4 | Met. `scryned` and `scryne-protocol` differ from `main` only in the Cargo `license` field. `scry`'s existing subcommands change only in a recorded bug fix (`files.rs:185`, upload credit stall, test `a_save_past_the_credit_window_does_not_stall`) and `run::config` becoming `pub(crate)`. |
-| Acceptance 5 | Pending: depends on Phase 08 (I2). |
+| Acceptance 5 | Pending: depends on Phase 08, whose observations move to the daily-use spec's hand testing (I2, Phase 10). |
 
 AGENTS.md rules:
 
@@ -83,7 +83,9 @@ AGENTS.md rules:
 
 ## Important improvements
 
-- [ ] I1. Stale docs contradict the shipped behavior. Fix in 014.
+- [x] I1. Stale docs contradict the shipped behavior. Fixed in Phase 10
+  (`docs/tui-design.md` Terminal emulator collisions, `TODO.md`; plan Phase 10
+  Evidence, row I1).
   - `docs/tui-design.md:323-331` still says Scry pushes no keyboard flags,
     that Ctrl+Shift+P "opens the file finder", and that the fix is "planned in
     014 Phase 09".
@@ -94,35 +96,45 @@ AGENTS.md rules:
   - `TODO.md:328-332` lists keyboard disambiguation and the history view as
     open, although Phase 09 did both.
   - `TODO.md:13` says 015 is "in clarification", but its plan awaits approval.
-- [ ] I2. Phase 08 is open by design: 39 observations and 3 tasks
+- [x] I2. Phase 08 is open by design: 39 observations and 3 tasks
   (plan:866-1131), with only Ghostty on Linux observed. Phase 08's acceptance
   is "Every observation has a result", so 014 cannot formally close until
   they run. Many will be invalidated by the daily-use rework. Owner decision:
   either keep 014 open until the post-rework run, or record in the plan
   Status and `TODO.md:284` that the observations move to the daily-use
   spec's testing phase.
+  - Resolved in Phase 10: the observations and tasks move to the daily-use
+    spec's hand testing, none passed. Phase 08 keeps the list and says so,
+    as does the plan's Status line; `TODO.md`'s daily-use entry links to it
+    (plan Phase 10 Evidence, row I2).
 
 ## Cleanup opportunities
 
-- [ ] C1. Naming and comments left over from split tabs. Fix in 014.
+- [x] C1. Naming and comments left over from split tabs. Fixed in Phase 10:
+  `Needs::ResourceTab`, and the module map says "Tabs of one view each"
+  (plan Phase 10 Evidence, row C1).
   - `commands.rs:172` `Needs::Composite` now means "a resource tab".
   - `actions.rs:268-272` matches on it.
   - `mod.rs:23` module map still says "composite views".
-- [ ] C2. The multi-view plumbing is dead under one view per tab: `Tab.views:
+- [x] C2. The multi-view plumbing is dead under one view per tab: `Tab.views:
   Vec` and `Tab.focused` (`panels.rs:76,82`), `Point.view` (`app.rs:172,707`),
   `Panels::close_view(id, view)` (`panels.rs:214`), `App::close_view(.., whole)`
   (`app.rs:1002`), and `guard_close` counting views across the closing set
   (`editing.rs:1005-1019`). Recommendation: keep read compatibility for saved
   `views` and `stacked`, collapse the in-memory model to one `Resource`.
-  Owner: plan Phase 10.
+  - Fixed in Phase 10: `Tab.view`, and saved `views`, `stacked` and
+    `focused` load through `SavedPanels` in `panels.rs`. Tests
+    `panels::tests::a_saved_split_tab_opens_as_one_tab_per_view` and
+    `app::tests::a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs`
+    pass (plan Phase 10 Evidence, row C2).
 - [-] C3. Close tab duplicates Close view (`commands.rs:633-639`,
   `actions.rs:375`). Owner: daily-use spec (plan Phase 09 Evidence A, Handoff).
-- [ ] C4. The spec's Libraries table lists `insta` 1.49 (spec:43), which was
+- [x] C4. The spec's Libraries table lists `insta` 1.49 (spec:43), which was
   not added (plan:512, :1203). Drop the row so the spec states the target.
-  Fix in 014.
-- [ ] C5. The plan quotes the old reason "select a session first"
+  Fixed in Phase 10: the row is gone (plan Phase 10 Evidence, row C4).
+- [x] C5. The plan quotes the old reason "select a session first"
   (plan:732, :932). The code now says "select an agent or shell first"
-  (`actions.rs:161`). Fix in 014.
+  (`actions.rs:161`). Fixed in Phase 10 (plan Phase 10 Evidence, row C5).
 - [-] C6. The status-line button still reads `F1 Palette` (`screen.rs:35`)
   although Ctrl+P is primary. Hover redraws on every pointer event. Owner:
   daily-use spec (plan Phase 09 Evidence A).
@@ -137,17 +149,19 @@ AGENTS.md rules:
   focus/layout) and narrow its `pub` fields, before the daily-use spec adds
   features. Owner: daily-use spec, as an early phase (`TODO.md` daily-use
   entry).
-- [ ] T2. `tests/tui.rs:35` is the fifth per-file `World` harness, after
+- [-] T2. `tests/tui.rs:35` is the fifth per-file `World` harness, after
   `cli.rs:29`, `routes.rs:36`, `started.rs:32` and `availability.rs:23`. This
-  is a pre-existing convention. Recommendation: a shared `tests/common` when
-  next touched. No owner yet.
+  is a pre-existing convention. Recommendation: a shared `tests/common`.
+  Owner: daily-use spec, in the same early phase as the `App` split (T1)
+  (`TODO.md` daily-use entry).
 
 Owned deferrals:
 
 | Status | Debt | Owner |
 | --- | --- | --- |
 | [-] | Scrollbars, document selection/copy, themes, tabs/drop marks, Agents/Shells groups, one Files tree, workspace/project/root management, ending/naming sessions, scratch-first New file, context-menu breadth, startup image check | Daily-use spec (`TODO.md:284`) |
-| [-] | `REPORT_ALTERNATE_KEYS`, hover-change-only redraw | Daily-use spec (plan Phase 09 Evidence B/A, Handoff) |
+| [-] | `REPORT_ALTERNATE_KEYS`, hover-change-only redraw | Daily-use spec (plan Phase 09 Evidence B/A, Handoff; `TODO.md` key-collisions entry) |
+| [-] | Phase 08's open observations and tasks | Daily-use spec's hand testing (I2) |
 | [-] | Hybrid Markdown editing; Mermaid theming | Markdown spec (`TODO.md:304`) |
 | [-] | Split tabs | Split-tabs spec (`TODO.md:317`) |
 | [-] | Scratch, Save as, Trash (scripted today) | Scratch spec (`TODO.md:336`), 015 |
@@ -157,18 +171,24 @@ Owned deferrals:
 
 ## Go / no-go recommendation
 
-- Implementation: go. There are no critical issues, and every check passes.
-- Closing 014: go after I1, C1, C4 and C5, which are docs and naming only,
-  and the owner's I2 decision on Phase 08.
+- Implementation: go. There are no critical issues, and every check passes
+  after Phase 10.
+- Closing 014: go. Every item above is `[x]` or `[-]` with an owner. Phase 08's
+  observations move to the daily-use spec's hand testing, none passed.
 
 ## User gate
 
-- Review this artifact, the Phase 09 Handoff and the open Phase 08 list.
-- If you want the 014 fixes, run them as one more plan phase (Phase 10) that
-  takes I1, C1, C4 and C5. Then update this artifact's markers and add a
-  Resolution section.
-- Example prompt: `Use the human-gated-spec-driven-ai-development skill to
-  implement-next-phase for 014-tui-prototype-plan.md` (after adding Phase 10
-  for I1, C1, C4, C5).
-- Otherwise start the daily-use spec: `Use the human-gated-spec-driven-ai-development
-  skill to review-spec for specs/016-<label>-spec.md`.
+- Review Phase 10's Evidence in the plan and this artifact's markers, then
+  close 014.
+- Next: write and review the daily-use spec. Its early phase takes T1, T2 and
+  C7; its hand testing takes the Phase 08 list. Example prompt: `Use the
+  human-gated-spec-driven-ai-development skill to review-spec for
+  specs/016-<label>-spec.md`.
+
+## Resolution
+
+Plan Phase 10 (Final review fixes) took I1, I2, C1, C2, C4 and C5, in the
+Phase 10 commit ("014: Phase 10 final review fixes"). Its Evidence block in
+[the plan](014-tui-prototype-plan.md) has one row per item, with the change
+and the tests or checks. C3, C6, C7, T1 and T2 are deferred to the daily-use
+spec. Every `AGENTS.md` check passes after it, with 542 tests.

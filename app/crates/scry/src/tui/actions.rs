@@ -52,14 +52,14 @@ impl App {
                     .unwrap_or(Item::None)
             }
             Some(_) => {
-                return point.tab.map_or_else(Target::none, |tab| self.tab_target(tab, Some(point.view), point.group));
+                return point.tab.map_or_else(Target::none, |tab| self.tab_target(tab, point.group));
             }
             None => return Target { item: Item::None, tab: None, group },
         };
         // A row with a panel of its own targets that panel; other rows, the
         // panel they are listed in.
         let tab = match self.openable(&item) {
-            Some((resource, ..)) => self.panels.find(&resource).map(|(tab, _)| tab),
+            Some((resource, ..)) => self.panels.find(&resource),
             None => point.tab,
         };
         Target { item, tab, group }
@@ -265,11 +265,11 @@ impl App {
                 }
                 self.check_editing(cmd, &(workspace.clone(), path.clone()))?;
             }
-            needs @ (Needs::Tab | Needs::Composite) => {
+            needs @ (Needs::Tab | Needs::ResourceTab) => {
                 let id = target.tab.ok_or("select a panel first")?;
                 let tab = self.panels.tab(id).ok_or("that panel was closed; choose again")?;
-                let fixed = tab.views.iter().any(Resource::is_fixed);
-                if needs == Needs::Composite && fixed {
+                let fixed = tab.view.is_fixed();
+                if needs == Needs::ResourceTab && fixed {
                     return Err("Projects and Attention are not views of a resource".into());
                 }
                 if fixed && matches!(cmd, Cmd::CloseView | Cmd::CloseTab) {
@@ -299,9 +299,9 @@ impl App {
 
     /// Focuses the panel showing a resource, such as Projects.
     fn reveal(&mut self, resource: &Resource) {
-        if let Some((tab, view)) = self.panels.find(resource) {
+        if let Some(tab) = self.panels.find(resource) {
             let group = self.panels.tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
-            self.set_focus(Point { group, tab: Some(tab), view });
+            self.set_focus(Point { group, tab: Some(tab) });
         }
     }
 
@@ -373,9 +373,8 @@ impl App {
             }
             Cmd::MovePanel => self.move_picker(tab, target),
             Cmd::CloseView | Cmd::CloseTab => {
-                let whole = cmd == Cmd::CloseTab;
-                if !self.guard_close(tab, whole) {
-                    self.close_view(tab, whole);
+                if !self.guard_close(tab) {
+                    self.close_tab(tab);
                 }
             }
             Cmd::NextTab => self.cycle_tab(true),
@@ -440,12 +439,10 @@ impl App {
             }
             Cmd::ResetPlacement => {
                 if let Some(found) = self.panels.tab(tab).cloned() {
-                    for view in &found.views {
-                        self.panels.placement.remove(&view.key());
-                    }
+                    self.panels.placement.remove(&found.view.key());
                     let group = self.route_tab(&found, None);
                     self.panels.move_tab(tab, &group, false);
-                    self.set_focus(Point { group, tab: Some(tab), view: found.focused });
+                    self.set_focus(Point { group, tab: Some(tab) });
                 }
             }
             Cmd::NextInput => {
@@ -538,13 +535,13 @@ impl App {
             Cmd::ShowSource | Cmd::ShowPreview | Cmd::ShowDiff => {
                 if let Item::File { workspace, path } = &target.item {
                     let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
-                    if let Some((tab, view)) = self.panels.find(&resource) {
+                    if let Some(tab) = self.panels.find(&resource) {
                         let presentation = match cmd {
                             Cmd::ShowSource => Presentation::Source,
                             Cmd::ShowPreview => Presentation::Preview,
                             _ => Presentation::Diff,
                         };
-                        self.present(tab, view, presentation);
+                        self.present(tab, presentation);
                     }
                 }
             }
@@ -737,8 +734,8 @@ impl App {
                 if let Some(doc) = self.docs.get_mut(&(workspace, path)) {
                     doc.diff_target = choice;
                 }
-                if let Some((tab, view)) = self.panels.find(&resource) {
-                    self.present(tab, view, Presentation::Diff);
+                if let Some(tab) = self.panels.find(&resource) {
+                    self.present(tab, Presentation::Diff);
                 }
             }
             Pick::MoveTo { tab, group } => {
@@ -772,7 +769,7 @@ impl App {
                     {
                         self.activate(&home.workspace, &project);
                     }
-                    self.set_focus(Point { group: found.group, tab: Some(tab), view: found.focused });
+                    self.set_focus(Point { group: found.group, tab: Some(tab) });
                 }
             }
             Pick::Open(item) => {
@@ -928,16 +925,14 @@ impl App {
             };
             let tabs: Vec<_> = self.panels.shown(&group, &filter).cloned().collect();
             if tabs.is_empty() {
-                let mut choice =
-                    Choice::new(label.clone(), Pick::Focus(Point { group: group.clone(), tab: None, view: 0 }));
+                let mut choice = Choice::new(label.clone(), Pick::Focus(Point { group: group.clone(), tab: None }));
                 choice.detail =
                     ["empty", hidden].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(" · ");
                 choices.push(choice);
             }
             for tab in tabs {
                 let name = format!("{label} › {}", self.tab_label(&tab));
-                let mut choice =
-                    Choice::new(name, Pick::Focus(Point { group: group.clone(), tab: Some(tab.id), view: 0 }));
+                let mut choice = Choice::new(name, Pick::Focus(Point { group: group.clone(), tab: Some(tab.id) }));
                 choice.detail = hidden.into();
                 choices.push(choice);
             }

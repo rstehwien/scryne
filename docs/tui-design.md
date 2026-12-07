@@ -314,24 +314,20 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 
 Ctrl+N creates a scratch, not an implicitly located disk file. Ctrl+W closes a view, not a running process. Tab indents in Source and navigates controls in forms. Escape dismisses the nearest transient UI; it does not end sessions or close documents.
 
-Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. If a terminal cannot distinguish Ctrl+P from Ctrl+Shift+P, retain file-finder behavior and expose palette through F1, the prefix, and mouse controls. Prefix / is the palette key that works in every terminal; on macOS, F1 needs Fn. A Ctrl+Shift chord is only ever an alias, never the sole binding, and terminal history scroll has a prefix path as well as Shift+PageUp/PageDown and the wheel (see below).
+Cmd equivalents can be configured where a terminal delivers or maps them. They are not the only access path. Keyboard diagnostics shows received events and binding resolution. Ctrl+P opens the palette with `>` typed, and deleting `>` turns it into Find file; Ctrl+Shift+P is an alias, so a terminal that sends it as Ctrl+P still opens the palette. Prefix / is the palette key that works in every terminal; on macOS, F1 needs Fn. A Ctrl+Shift chord is only ever an alias, never the sole binding, and terminal history scroll has a prefix path as well as Shift+PageUp/PageDown and the wheel (see below).
 
 ### Terminal emulator collisions
 
-Notes from 2026-12-05, against the 014 prototype's bindings (`app/crates/scry/src/tui/commands.rs`).
+Against the 014 prototype's bindings (`app/crates/scry/src/tui/commands.rs`).
 
-**Most terminals, today.** Scry enables bracketed paste and mouse capture, but no keyboard enhancement (kitty keyboard protocol) flags. In legacy encoding, Ctrl+Shift+letter sends the same byte as Ctrl+letter, so:
+**Keyboard flags.** Scry enables bracketed paste and mouse capture, and pushes the kitty keyboard protocol's `DISAMBIGUATE_ESCAPE_CODES` flag (`app/crates/scry/src/tui/mod.rs`). Terminals with the protocol (kitty, Ghostty, foot, WezTerm with `enable_kitty_keyboard`, Alacritty ≥ 0.13; iTerm2 with "Report keys using CSI u") then send Ctrl+Shift+letter as its own key, so Ctrl+Shift+Z redoes and Ctrl+Shift+P opens the palette. As Fresh does (`crates/fresh-editor/src/services/terminal_modes.rs`; approach only, no code copied):
 
-- Ctrl+Shift+P arrives as Ctrl+P and opens the file finder, not the palette.
-- Ctrl+Shift+Z arrives as Ctrl+Z and **undoes** instead of redoing. This is worse than having no binding.
+- Scry pushes without probing. Terminals that lack the protocol ignore push and pop, and crossterm 0.29's `supports_keyboard_enhancement()` waits up to 2 s in terminals that answer the device-attributes query but not the kitty one (GNOME Terminal, Konsole, xterm, Terminal.app, tmux).
+- It pushes after entering the alternate screen (`ratatui::try_init()`) and pops before leaving it (`ratatui::restore()`), on normal exit, error or panic: the main and alternate screens keep separate flag stacks, so the other order leaves the user's shell with the flags set.
+- `[keyboard] disambiguate = false` in `tui.toml` turns the push off. Scry never pushes on Windows.
+- Only `DISAMBIGUATE_ESCAPE_CODES` is pushed, so disambiguated Alt+Shift+punctuation reaches programs unshifted. Fresh also pushes `REPORT_ALTERNATE_KEYS`; that is left to the daily-use spec.
 
-Ghostty is an exception: without any flags pushed it sends Ctrl+Shift+letter, and other keys with no legacy byte such as Ctrl++, as CSI u (`ESC [ 122 ; 6 u` for Ctrl+Shift+Z). crossterm 0.29 parses CSI u whether or not flags were pushed, and `Binding::matches` ignores letter case, so in Ghostty these bindings already work today.
-
-Fix, planned in 014 Phase 09: push `DISAMBIGUATE_ESCAPE_CODES` (kitty, Ghostty, foot, WezTerm with `enable_kitty_keyboard`, Alacritty ≥ 0.13; iTerm2 with "Report keys using CSI u"). As Fresh does (`crates/fresh-editor/src/services/terminal_modes.rs`):
-
-- Push without probing. Terminals that lack the protocol ignore push and pop, and crossterm 0.29's `supports_keyboard_enhancement()` waits up to 2 s in terminals that answer the device-attributes query but not the kitty one (GNOME Terminal, Konsole, xterm, Terminal.app, tmux).
-- Push after entering the alternate screen and pop before leaving it: the main and alternate screens keep separate flag stacks, so the other order leaves the user's shell with the flags set. In Scry that means after `ratatui::try_init()` and before `ratatui::restore()`.
-- Keep a setting to turn it off.
+**Terminals without the protocol.** In legacy encoding Ctrl+Shift+letter sends the same byte as Ctrl+letter. Ctrl+Shift+P arrives as Ctrl+P and opens the palette, which is what it means anyway. Ctrl+Shift+Z arrives as Ctrl+Z and undoes; Ctrl+Y is the redo that works everywhere. Ghostty sends Ctrl+Shift+letter, and other keys with no legacy byte such as Ctrl++, as CSI u even with no flags pushed; crossterm 0.29 parses CSI u whether or not flags were pushed, and `Binding::matches` ignores letter case.
 
 Embedded-terminal encoding (`terminal.rs`) keeps sending children legacy bytes. Under tmux this also needs `extended-keys`.
 
@@ -381,7 +377,7 @@ Under multiplexers:
 
 Taken together, the dependable defaults are F1, the Ctrl+K prefix and plain Ctrl+letters, except under Zellij. A Ctrl+Shift chord is dependable only as an alias, and history scroll needs a non-Shift path.
 
-**Terminal history without Shift+PageUp.** Planned in 014 Phase 09, after Fresh's scrollback mode (`docs/features/terminal.md` there): a Scroll history command (Prefix and palette) puts the focused terminal view into a history view, marked in its status line, where PageUp/PageDown, the arrows and Ctrl+Home/End scroll. Typing returns to the live screen and the keys go to the program; Escape returns without sending anything. Wheel-up and Shift+PageUp enter the same view. It is per view, so another client or view of the session keeps following output.
+**Terminal history without Shift+PageUp.** After Fresh's scrollback mode (`docs/features/terminal.md` there): the Scroll history command (Ctrl+K a h, the palette and a session's context menu) puts the focused terminal view into a history view, marked in its status line, where PageUp/PageDown, the arrows and Ctrl+Home/End scroll. Typing returns to the live screen and the keys go to the program; Escape returns without sending anything. Wheel-up and Shift+PageUp enter the same view, and wheel-down past its end leaves it. It is per view, so another client or view of the session keeps following output.
 
 These notes feed the 014 by-hand checks for key delivery in each terminal used. `python3 -I scripts/keyprobe.py` (add `--kitty` for the disambiguated encoding) enters the alternate screen with mouse reporting as Scry does and names every key, click and paste it receives; a key that prints nothing was kept by the terminal.
 

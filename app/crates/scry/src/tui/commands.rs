@@ -169,7 +169,7 @@ pub enum Needs {
     /// A tab.
     Tab,
     /// A tab of a resource, not the Projects or Attention panel.
-    Composite,
+    ResourceTab,
     /// A document open in this client.
     Document,
     /// Not in this prototype phase, with the reason.
@@ -678,7 +678,7 @@ impl Cmd {
                     "Show across projects",
                     Views,
                     'g',
-                    Needs::Composite,
+                    Needs::ResourceTab,
                     "Exempt from Focus mode",
                 )
             },
@@ -695,7 +695,7 @@ impl Cmd {
                 "Reset placement",
                 Views,
                 'z',
-                Needs::Composite,
+                Needs::ResourceTab,
                 "Back to the layout's default group",
             ),
             Self::ToggleGraphics => Meta {

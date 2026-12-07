@@ -242,9 +242,8 @@ pub struct Saving {
     pub unknown: Option<String>,
     /// A lookup is under way on this connection.
     pub looking: bool,
-    /// The tab to close, whole or its focused view, once the current text
-    /// is confirmed saved.
-    pub close: Option<(u64, bool)>,
+    /// The tab to close once the current text is confirmed saved.
+    pub close: Option<u64>,
 }
 
 /// The file's bytes as read, with the version they were read at.

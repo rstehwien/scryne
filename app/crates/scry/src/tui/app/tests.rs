@@ -87,7 +87,7 @@ fn select_session(app: &mut App, session: &str) {
 }
 
 fn group_of(app: &App, resource: &Resource) -> Option<String> {
-    app.panels.find(resource).and_then(|(tab, _)| app.panels.tab(tab)).map(|tab| tab.group.clone())
+    app.panels.find(resource).and_then(|tab| app.panels.tab(tab)).map(|tab| tab.group.clone())
 }
 
 fn session_resource(session: &str) -> Resource {
@@ -160,7 +160,7 @@ fn switching_layouts_routes_whole_tabs_and_closing_never_ends_a_session() {
     let mut app = app();
     select_session(&mut app, "s2");
     press(&mut app, KeyCode::Enter);
-    let tab = app.panels.find(&session_resource("s2")).unwrap().0;
+    let tab = app.panels.find(&session_resource("s2")).unwrap();
     assert_eq!(group_of(&app, &session_resource("s2")).as_deref(), Some("terminals"));
     app.focus_group("projects");
     let effects = keys(&mut app, "ctrl+k,w,l");
@@ -170,7 +170,7 @@ fn switching_layouts_routes_whole_tabs_and_closing_never_ends_a_session() {
     assert_eq!(app.live.name, "shared-work");
     assert_eq!(group_of(&app, &session_resource("s2")).as_deref(), Some("work"));
     let moved = app.panels.tab(tab).unwrap();
-    assert_eq!((moved.views.len(), moved.role), (1, Role::Terminal), "one view, its role kept");
+    assert_eq!((&moved.view, moved.role), (&session_resource("s2"), Role::Terminal), "its view and role kept");
     // Closing the view sends nothing to the daemon and the session stays.
     app.focus_group("work");
     assert!(only_persist(&keys(&mut app, "ctrl+w")));
@@ -371,7 +371,7 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
 }
 
 fn tab_hit(app: &App, resource: &Resource) -> Rect {
-    let tab = app.panels.find(resource).unwrap().0;
+    let tab = app.panels.find(resource).unwrap();
     app.hits.iter().find(|(_, hit)| matches!(hit, Hit::Tab { tab: t, .. } if *t == tab)).unwrap().0
 }
 
@@ -536,7 +536,7 @@ fn restart_restores_placement_open_tabs_and_disclosure_and_keeps_closed_tabs_clo
     assert_eq!(group_of(&again, &session_resource("s1")).as_deref(), Some("documents"));
     // An explicit layout switch forgets that placement.
     again.switch_layout("documents-centered");
-    again.close_view(again.panels.find(&session_resource("s1")).unwrap().0, true);
+    again.close_tab(again.panels.find(&session_resource("s1")).unwrap());
     select_session(&mut again, "s1");
     again.focus_group("projects");
     press(&mut again, KeyCode::Enter);
@@ -788,9 +788,9 @@ fn wheel_up_puts_only_that_view_in_its_history_view_and_another_keeps_following(
 
 /// Focuses a session's view, wherever it is.
 fn focus_session(app: &mut App, session: &str) {
-    let (tab, view) = app.panels.find(&session_resource(session)).unwrap();
+    let tab = app.panels.find(&session_resource(session)).unwrap();
     let group = app.panels.tab(tab).unwrap().group.clone();
-    app.set_focus(Point { group, tab: Some(tab), view });
+    app.set_focus(Point { group, tab: Some(tab) });
     screen(app, 160, 40);
 }
 
@@ -1067,20 +1067,21 @@ fn a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs() {
     let target = app.capture();
     let commands = crate::tui::commands::context(&target);
     assert!(commands.contains(&Cmd::MovePanel) && commands.contains(&Cmd::CloseView), "{commands:?}");
-    // A state saved with an internal split: s1 and s3 in one agents tab.
-    let mut state = app.state();
-    let tab = state.panels.tabs.iter_mut().find(|tab| tab.views == [session_resource("s1")]).unwrap();
-    tab.views.push(session_resource("s3"));
-    tab.stacked = true;
-    let text = crate::tui::persist::to_text(&state).unwrap();
-    let state: crate::tui::persist::State = toml::from_str(&text).unwrap();
+    // A state saved by an earlier version with an internal split: s1 and s3
+    // in one agents tab.
+    let text = crate::tui::persist::to_text(&app.state()).unwrap();
+    let mut saved: toml::Table = toml::from_str(&text).unwrap();
+    let s1 = toml::Value::try_from(session_resource("s1")).unwrap();
+    let tabs = saved["panels"]["tabs"].as_array_mut().unwrap();
+    let tab = tabs.iter_mut().find(|tab| tab["views"].as_array() == Some(&vec![s1.clone()])).unwrap();
+    tab["views"].as_array_mut().unwrap().push(toml::Value::try_from(session_resource("s3")).unwrap());
+    tab.as_table_mut().unwrap().insert("stacked".into(), true.into());
+    let state: crate::tui::persist::State = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
     let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false);
     again.configure(Layouts::built_in(), Some(state));
     let s1 = again.panels.find(&session_resource("s1")).unwrap();
     let s3 = again.panels.find(&session_resource("s3")).unwrap();
-    assert_ne!(s1.0, s3.0, "each view in its own tab");
-    assert_eq!((s1.1, s3.1), (0, 0));
-    assert!(again.panels.tabs.iter().all(|tab| tab.views.len() == 1));
+    assert_ne!(s1, s3, "each view in its own tab");
     assert_eq!(group_of(&again, &session_resource("s3")).as_deref(), Some("agents"));
     again.nav.focus_mode = false;
     let title = screen(&mut again, 160, 40).into_iter().find(|row| row.contains(" Agents ")).unwrap();
@@ -1114,7 +1115,7 @@ fn a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path() {
     app.workspaces[0].apply(Update::Changes(rows), now);
     for (session, title) in [("t1", "bash · widgets"), ("t2", "bash · atlas")] {
         app.open_item(&Item::Session { workspace: "alpha".into(), project: Some(id("p1")), session: id(session) });
-        let tab = app.panels.find(&session_resource(session)).unwrap().0;
+        let tab = app.panels.find(&session_resource(session)).unwrap();
         assert_eq!(app.tab_label(app.panels.tab(tab).unwrap()), title);
     }
     let rows = screen(&mut app, 160, 40);
@@ -1124,7 +1125,7 @@ fn a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path() {
     let file = Item::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() };
     app.open_item(&file);
     let tab = app.panels.find(&Resource::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() });
-    assert_eq!(app.tab_label(app.panels.tab(tab.unwrap().0).unwrap()), "~design.md");
+    assert_eq!(app.tab_label(app.panels.tab(tab.unwrap()).unwrap()), "~design.md");
 }
 
 #[test]
