@@ -168,6 +168,12 @@ jobs:
         run: |
           if [ -d "$HOME/.cargo" ]; then mv "$HOME/.cargo" "$HOME/.cargo-moved"; fi
           if [ -d "$HOME/.rustup" ]; then mv "$HOME/.rustup" "$HOME/.rustup-moved"; fi
+          # The macOS image also has Homebrew's rustup.
+          if command -v brew > /dev/null; then
+            for formula in rustup rust; do
+              if brew list --formula "$formula" > /dev/null 2>&1; then brew uninstall --ignore-dependencies "$formula"; fi
+            done
+          fi
           for tool in cargo rustc rustup; do
             if command -v "$tool"; then echo "$tool is still on PATH"; exit 1; fi
           done
