@@ -311,7 +311,14 @@ implementation must remain distinguishable in documentation.
   settings instead of reading the environment there (C7), and replaces the
   per-file `World` harnesses in `app/crates/scry/tests/` (`cli.rs`,
   `routes.rs`, `started.rs`, `availability.rs`, `tui.rs`) with one shared
-  `tests/common` harness (T2). Its hand testing runs
+  `tests/common` harness (T2). Another early phase, before the visual work,
+  adds review captures: `scry tui --snapshot` renders the screen with its
+  colours and styles as SVG or HTML, not only text; named capture scripts
+  beside the walkthrough add clicks, hovers, drags and waits for loaded
+  content to today's keys; and one command regenerates every capture into a
+  single review page, so visual changes are reviewed from pictures before
+  hand testing. Terminal graphics (Kitty, Sixel, iTerm2 images) are not
+  captured; images still need a real terminal. Its hand testing runs
   [014 Phase 08's observation list](specs/014-tui-prototype-plan.md#phase-08---developer-testing),
   none passed yet, dropping those the rework makes moot.
 - [ ] Later spec: Markdown. Hybrid editing (as in edamame and
