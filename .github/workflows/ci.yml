@@ -108,10 +108,13 @@ jobs:
             app/target/release/scry
             app/target/release/scry.exe
           if-no-files-found: error
-      # A tarball keeps the executable bits an artifact's zip loses.
+      # A tarball keeps the executable bits an artifact's zip loses. The
+      # cache restores target/, with the last run's bundle, which make.sh
+      # will not overwrite.
       - name: Test bundle
         shell: bash
         run: |
+          rm -rf target/bundle
           integration-tests/bundle/make.sh target/bundle/scryne-tests target/release
           tar -czf target/bundle/scryne-tests-${{ matrix.os }}.tar.gz -C target/bundle/scryne-tests .
       - uses: actions/upload-artifact@v7
