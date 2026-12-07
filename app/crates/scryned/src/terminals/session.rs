@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind as IoKind, Read, Write};
+use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use tokio::time::Instant;
 
 use super::{Handle, evicted};
 use crate::attention::{Action, Attention};
+use crate::files::Files;
 use crate::memory::{Charge, Kind};
 use crate::platform::{Ender, ExitStatus, Spawned, Terminal};
 use crate::server::streams::{Overflow, Streams};
@@ -721,7 +723,21 @@ impl Session {
         if bell && let Some(attention) = &mut self.attention {
             attention.bell(model_now());
         }
+        if let Some(dir) = self.attention.as_mut().and_then(Attention::take_cwd) {
+            self.live_cwd(&dir);
+        }
         self.publish(bell);
+    }
+
+    /// Sets `liveCwd` to the directory the program reported: its location
+    /// under the closest root, or null when no root holds it.
+    fn live_cwd(&mut self, dir: &Path) {
+        let Some(shared) = self.shared.upgrade() else { return };
+        let location = shared.files.disk.resolve(dir).ok().and_then(|dir| Files::location_of(&shared, &dir));
+        let location = json!(location);
+        self.update_row(|value| {
+            value.insert("liveCwd".into(), location);
+        });
     }
 
     fn eof(&mut self) {

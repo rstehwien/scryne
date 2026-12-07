@@ -1574,8 +1574,9 @@ fn backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_
     tty.wait_gone("docs/design.md");
 }
 
-/// 014 Phase 09, Scenario 3.3: a shell's tab reads `Shell · atlas`, and a
-/// `cd` the shell does not report leaves it so.
+/// 014 Phase 09, Scenario 3.3: a shell's tab reads `Shell · atlas`, a
+/// `cd` the shell does not report leaves it so, and once the shell reports
+/// its folder with OSC 7, as shells do after each `cd`, the tab follows.
 #[cfg(unix)]
 #[test]
 fn a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it() {
@@ -1585,6 +1586,9 @@ fn a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it() {
     tty.type_text("cd docs; basename \"$PWD\"\r");
     let shot = tty.wait_until("the shell in docs", |shot| row_is(shot, "docs"));
     assert!(shot.contains("Shell · atlas"), "{}", shot.text());
+    // The report names this machine, as bash, zsh and fish do.
+    tty.type_text("printf '\\033]7;file://%s%s\\a' \"$(uname -n)\" \"$PWD\"\r");
+    tty.wait_for("Input → shell Shell · docs");
 }
 
 /// 014 Phase 07, Scenario 6.4: a folder of thousands of files lists its

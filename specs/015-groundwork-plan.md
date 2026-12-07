@@ -1022,7 +1022,7 @@ under an H row covers the part a test can reach; the row keeps the rest.
 | 33 | P09: Ctrl+P in each terminal, Ghostty included; Backspace past `>` (3.2, 6.4) | H16 | New `tui::backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_commands` |
 | 34 | P09: `[ Source │ Preview │ Diff ]` reads as a control; hover in tmux and remote desktop (5.1) | H17 | Captures `06-document`, `08-hover` |
 | 35 | P09: right-click selects the block and focuses its panel; Toggle checkbox acts on it (3.2, 6.1) | T | New `tui::a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task` |
-| 36 | P09: a shell's tab reads `Shell · atlas`, follows `cd` only with OSC 7 (3.3) | T | New `tui::a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it`; the OSC 7 half is bug B1 |
+| 36 | P09: a shell's tab reads `Shell · atlas`, follows `cd` only with OSC 7 (3.3) | T | New `tui::a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it`; its OSC 7 half added with the B1 fix |
 | 37 | P09: Rust and Python highlighting in each terminal's colours (5.5) | H18 | New capture `12-highlighting` |
 | 38 | P09: keyboard disambiguation by hand in five terminals (3.2, 6.1) | H19 | The new named-keys and undo tests send the disambiguated bytes |
 | 39 | P09: the history view's feel in Ghostty (4.2) | H20 | The new history test |
@@ -1052,7 +1052,9 @@ Findings:
 - **B1 (bug):** `scryned` never fills a session row's `liveCwd`
   (`terminals/calls.rs:124` writes `null`; OSC 7 is scanned only for
   checkpoints), though `docs/scryned-protocol.md` says it is the OSC 7
-  report. A shell reporting OSC 7 keeps `Shell · atlas`. Not fixed here.
+  report. A shell reporting OSC 7 keeps `Shell · atlas`. Fixed after
+  Phase 08: `terminals::a_programs_osc_7_report_is_the_sessions_live_cwd`,
+  and the OSC 7 half of `tui::a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it`.
 - Enter in Attention with nothing selected does nothing and says nothing;
   only Dismiss attention says "select an agent or shell first". The test
   pins that; the By-hand questions ask whether it is acceptable.

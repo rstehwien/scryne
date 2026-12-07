@@ -5,3 +5,15 @@ pub mod fs;
 pub mod launch;
 pub mod pty;
 pub mod storage;
+
+/// This machine's name, as `gethostname` gives it; empty when it cannot be
+/// read.
+pub fn host_name() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: gethostname writes at most `buffer.len()` bytes into it.
+    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
+}

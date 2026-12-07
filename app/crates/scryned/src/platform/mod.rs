@@ -259,6 +259,12 @@ pub fn detach_self() -> io::Result<()> {
     native::launch::detach_self()
 }
 
+/// This machine's name, for telling a program's local directory reports
+/// from remote ones; empty when it cannot be read.
+pub fn host_name() -> String {
+    native::host_name()
+}
+
 /// Points this process's stderr at `file`.
 pub fn redirect_stderr(file: &File) -> io::Result<()> {
     native::launch::redirect_stderr(file)

@@ -4,6 +4,7 @@
 //! clients' focus and its exit, and the `attention` row it produces.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use scryne_protocol::methods::{ReportKind, ReportState, SessionReport};
@@ -185,18 +186,22 @@ pub struct Attention {
     focused: HashSet<Id>,
     /// When the model last entered a status, and that time on the clock.
     since: (Instant, u64),
+    /// The directory the program reported (OSC 7, or OSC 3008 once seen)
+    /// since it was last taken.
+    cwd: Option<PathBuf>,
 }
 
 impl Attention {
     pub fn new(setup: Setup, rules: &[WatchRule], now: Instant, now_ms: u64) -> Result<Self, String> {
         Ok(Self {
             model: Model::new(setup, now),
-            scanner: Scanner::new(""),
+            scanner: Scanner::new(&crate::platform::host_name()),
             watcher: compile(rules)?,
             statuses: rules.iter().map(|rule| watch_state(rule.status).status()).collect(),
             typed: 0,
             focused: HashSet::new(),
             since: (now, now_ms),
+            cwd: None,
         })
     }
 
@@ -213,7 +218,7 @@ impl Attention {
                 Event::CommandEnd { id, exit } => self.model.command_end(&id, exit.code, now),
                 Event::Notification(text) => self.model.notify(text.as_deref(), now),
                 Event::Progress => self.model.progress(now),
-                Event::Cwd(_) => {}
+                Event::Cwd(path) => self.cwd = Some(path),
             }
         }
         let mut hits = Vec::new();
@@ -222,6 +227,11 @@ impl Attention {
         }
         self.hits(hits, now);
         reply
+    }
+
+    /// The directory the program last reported, once.
+    pub fn take_cwd(&mut self) -> Option<PathBuf> {
+        self.cwd.take()
     }
 
     /// The PTY has nothing more to read for now: a partial line is tested.

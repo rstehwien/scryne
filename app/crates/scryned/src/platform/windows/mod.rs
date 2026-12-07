@@ -19,3 +19,9 @@ pub fn wide(text: &OsStr) -> Vec<u16> {
 pub fn check(ok: windows_sys::core::BOOL) -> io::Result<()> {
     if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
+
+/// This machine's name, as Windows sets it for every process; empty when
+/// it is not set.
+pub fn host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}

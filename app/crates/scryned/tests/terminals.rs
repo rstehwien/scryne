@@ -585,6 +585,57 @@ async fn create_attach_type_and_see_it_through_updates() {
     assert_eq!(control["generation"], "1");
 }
 
+/// The OSC 7 report a program on `host` prints for `dir`, as a shell does.
+fn osc_7(host: &str, dir: &std::path::Path) -> Vec<u8> {
+    let path = dir.to_str().unwrap();
+    // A Windows path is spelled in the URL as `/C:/Users`.
+    let path =
+        if cfg!(windows) { format!("/{}", path.trim_start_matches(r"\\?\").replace('\\', "/")) } else { path.into() };
+    format!("\x1b]7;file://{host}{path}\x07").into_bytes()
+}
+
+/// A session's `liveCwd` is the directory the program last reported with
+/// OSC 7 on this machine, and every subscriber sees it change; a report
+/// from another host is not this machine's directory.
+#[tokio::test]
+async fn a_programs_osc_7_report_is_the_sessions_live_cwd() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    std::fs::create_dir_all(daemon.root.join("docs").join("notes")).unwrap();
+    let session = client.create(&cwd, &["fake-shell"]).await;
+    let fake = daemon.fakes.last();
+    assert_eq!(session_row(&mut client, &session).await["value"]["liveCwd"], Value::Null);
+    let at = |segments: &[&str]| {
+        let segments: Vec<Value> = segments.iter().map(|name| json!({"encoding": "utf8", "value": name})).collect();
+        json!({"workspaceId": "w1", "rootId": cwd["rootId"], "segments": segments})
+    };
+
+    fake.print(&osc_7("localhost", &daemon.root.join("docs")));
+    let row = until_row(&mut client, &session, |row| !row["value"]["liveCwd"].is_null()).await;
+    assert_eq!(row["value"]["liveCwd"], at(&["docs"]));
+    assert_eq!(row["value"]["cwd"], cwd, "where it started stays");
+
+    // A later report, named for this machine as shells name it, moves it
+    // and is pushed to subscribers; one from elsewhere before it is not.
+    fake.print(&osc_7("elsewhere.example", &daemon.root));
+    fake.print(&osc_7(&scryned::platform::host_name(), &daemon.root.join("docs").join("notes")));
+    let notes = at(&["docs", "notes"]);
+    // Each value the subscription saw, once per change.
+    let mut seen: Vec<Value> = Vec::new();
+    while seen.last() != Some(&notes) {
+        let event = client.event("event.state").await;
+        for change in event["params"]["changes"].as_array().unwrap() {
+            let live = &change["row"]["value"]["liveCwd"];
+            if change["id"] == session.as_str() && seen.last() != Some(live) {
+                seen.push(live.clone());
+            }
+        }
+    }
+    assert!(seen.ends_with(&[at(&["docs"]), notes]), "{seen:?}");
+    assert!(!seen.contains(&at(&[])), "the other host's report: {seen:?}");
+}
+
 #[tokio::test]
 async fn refusal_then_takeover_then_new_input() {
     let daemon = daemon();
