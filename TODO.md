@@ -14,7 +14,7 @@ history.
 | --- | --- |
 | [013 scryned](specs/013-scryned-plan.md) | Phases 01–13 and 15 complete. Phase 14's developer runs are paused (see [Paused](#paused-platform-acceptance)); 013 stays open until they are recorded |
 | [014 TUI prototype](specs/014-tui-prototype-plan.md) | Closed 2026-12-06. Phase 08's observations move to 017 |
-| 015 TUI groundwork | Not drafted; scope below |
+| [015 groundwork](specs/015-groundwork-spec.md) | Spec folded from [questions 01](specs/015-groundwork-questions-01.md); awaits approval and a plan |
 | [016 file operations](specs/016-file-operations-spec.md) | Spec and [plan](specs/016-file-operations-plan.md) written (renumbered from 015); the plan awaits approval |
 | 017 daily use | Not drafted; scope below |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
@@ -28,30 +28,16 @@ manual checklists": checks run in `cargo test` on Linux, macOS and Windows,
 and hand testing keeps only what no test can reach.
 
 1. [x] Close 014 (owner, 2026-12-06).
-2. [ ] 015 TUI groundwork: spec, plan, implement. No new behavior. Scope:
-   - Split `App` by concern (connection updates, input dispatch, mouse, focus
-     and layout) and narrow its `pub` fields (014 final review T1). Pass
-     `NO_COLOR` into `App::new` with the other settings (C7).
-   - One shared `tests/common` harness in place of the per-file `World`
-     harnesses in `app/crates/scry/tests/` (`cli.rs`, `routes.rs`,
-     `started.rs`, `availability.rs`, `tui.rs`) (T2).
-   - An end-to-end harness that runs the real `scry tui` binary in a
-     pseudo-terminal, types keys and mouse sequences, and reads its screen, on
-     all three CI runners. One way: run it as a terminal session inside a
-     temporary `scryned` and read the screen through the daemon. Then key
-     encoding, the kitty keyboard push and pop, the alternate screen, resize
-     and quit are tested for real, not only through `TestBackend`.
-   - Review captures, moved here from daily use as test infrastructure:
-     `scry tui --snapshot` renders colours and styles as SVG or HTML, not only
-     text; named capture scripts add clicks, hovers, drags and waits for
-     loaded content to today's keys; one command regenerates every capture
-     into one review page. Terminal graphics are not captured.
-   - Sort [014 Phase 08's 39 observations](specs/014-tui-prototype-plan.md#phase-08---developer-testing)
-     into tests this harness can make (written in 015, or in 016 or 017 where
-     the feature changes) and a short list only a person in a particular
-     terminal or on a particular platform can check.
-
-   It comes first because 016 Phase 03 extends `tests/cli.rs` and Phase 04 adds
+2. [ ] [015 groundwork](specs/015-groundwork-spec.md): spec, plan, implement.
+   One integration-test crate, `app/integration-tests/`, holding every test
+   that runs a built program; `scry tui` driven end to end in a terminal
+   hosted by a temporary `scryned`; the platform scripts' automatable checks
+   as tests, with the scripts left holding the manual and host-specific rows;
+   the Node clients as conformance tests; review captures; the `App` split
+   (014 final review T1, T2, C7); and 014 Phase 08's observations sorted into
+   tests and a short manual list. No new behavior. The spec is folded
+   from [questions 01](specs/015-groundwork-questions-01.md); next, a plan. It
+   comes first because 016 Phase 03 extends `tests/cli.rs` and Phase 04 adds
    dialogs to `App`.
 3. [ ] 016 file operations: approve the plan, then implement Phases 01–06.
    The plan now runs after 015, sends its fixes to 017, and makes its checks

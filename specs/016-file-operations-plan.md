@@ -1,7 +1,7 @@
 # Plan 016-file-operations
 
 Spec: [016-file-operations-spec.md](016-file-operations-spec.md).
-Status: not started; awaiting approval. Runs after 015 (TUI groundwork); the
+Status: not started; awaiting approval. Runs after [015 groundwork](015-groundwork-spec.md); the
 TUI module paths below follow 015's split of `App`. Renumbered from 015 on
 2026-12-06.
 

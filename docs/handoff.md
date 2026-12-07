@@ -41,8 +41,8 @@ marks each gap 013 closed, and those still waiting on developer evidence.
 
 The Scry TUI prototype, [spec 014](../specs/014-tui-prototype-spec.md), is closed:
 it runs the [TUI design](tui-design.md) against live sandbox daemons. Next, toward
-daily use of `scry tui`: 015 TUI groundwork (splitting the TUI's `App` and one
-test harness), [016 file operations](../specs/016-file-operations-spec.md) and
+daily use of `scry tui`: [015 groundwork](../specs/015-groundwork-spec.md) (one integration-test
+suite and the TUI model split), [016 file operations](../specs/016-file-operations-spec.md) and
 draft recovery, then 017 daily use. Client editing and previews follow
 [client editing](client-editing.md).
 
