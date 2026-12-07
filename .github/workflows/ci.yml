@@ -166,7 +166,7 @@ jobs:
           path: download
       - name: No Rust toolchain
         run: |
-          mv "$HOME/.cargo" "$HOME/.cargo-moved"
+          if [ -d "$HOME/.cargo" ]; then mv "$HOME/.cargo" "$HOME/.cargo-moved"; fi
           if [ -d "$HOME/.rustup" ]; then mv "$HOME/.rustup" "$HOME/.rustup-moved"; fi
           for tool in cargo rustc rustup; do
             if command -v "$tool"; then echo "$tool is still on PATH"; exit 1; fi
