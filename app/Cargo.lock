@@ -3038,7 +3038,6 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "ratatui-image",
- "rcgen",
  "resvg",
  "ropey",
  "rpassword",
@@ -3066,6 +3065,24 @@ dependencies = [
  "scryne-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "scryne-integration-tests"
+version = "0.0.0"
+dependencies = [
+ "crossterm",
+ "futures-util",
+ "ratatui",
+ "rcgen",
+ "scry",
+ "scryne-client",
+ "scryne-protocol",
+ "scryned",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
 ]
 
 [[package]]

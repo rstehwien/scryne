@@ -37,6 +37,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $repo = Split-Path -Parent $here
+$fixtures = Join-Path $repo 'app\integration-tests\fixtures'
 if (-not $Dir) { $Dir = Join-Path $repo 'app\target\tui-sandbox' }
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 $Dir = (Resolve-Path -LiteralPath $Dir).Path
@@ -155,7 +156,7 @@ function Invoke-FixtureGit([string]$Path, [string[]]$GitArgs) {
 function New-Repository([string]$Work, [string]$Name) {
     New-Item -ItemType Directory -Force -Path $Work | Out-Null
     $path = Join-Path $Work $Name
-    Copy-Item -Recurse -LiteralPath (Join-Path $here 'tui-fixtures\repo') -Destination $path
+    Copy-Item -Recurse -LiteralPath (Join-Path $fixtures 'repo') -Destination $path
     $remote = Join-Path $Work "$Name-remote.git"
     & git init -q --bare $remote | Out-Null
     Invoke-FixtureGit $path 'init', '-q'
@@ -190,9 +191,9 @@ function Initialize-Sandbox {
     foreach ($sub in 'alpha\state', 'beta\state', 'client', 'fixtures') {
         New-Item -ItemType Directory -Force -Path (Join-Path $Dir $sub) | Out-Null
     }
-    Copy-Item -LiteralPath (Join-Path $here 'tui-fixtures\fixture-agent.ps1') -Destination (Join-Path $Dir 'fixtures')
+    Copy-Item -LiteralPath (Join-Path $fixtures 'fixture-agent.ps1') -Destination (Join-Path $Dir 'fixtures')
     New-Repository (Join-Path $Dir 'work\alpha') 'atlas'
-    Copy-Item -Recurse -LiteralPath (Join-Path $here 'tui-fixtures\notes') -Destination (Join-Path $Dir 'work\alpha\notes')
+    Copy-Item -Recurse -LiteralPath (Join-Path $fixtures 'notes') -Destination (Join-Path $Dir 'work\alpha\notes')
     New-Repository (Join-Path $Dir 'work\beta') 'beacon'
     Write-Settings 'alpha' '127.0.0.1:0'
     Write-Settings 'beta' '127.0.0.1:0'

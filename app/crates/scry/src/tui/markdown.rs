@@ -820,7 +820,7 @@ pub fn render(text: &str, width: u16, color: bool) -> Rendered {
 mod tests {
     use super::*;
 
-    const README: &str = include_str!("../../../../../scripts/tui-fixtures/repo/README.md");
+    const README: &str = include_str!("../../../../integration-tests/fixtures/repo/README.md");
 
     fn lines(rendered: &Rendered) -> Vec<String> {
         rendered

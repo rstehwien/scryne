@@ -425,8 +425,8 @@ mod tests {
 
     use super::*;
 
-    const CHECKER: &[u8] = include_bytes!("../../../../../scripts/tui-fixtures/repo/images/checker.png");
-    const ROUTES: &[u8] = include_bytes!("../../../../../scripts/tui-fixtures/repo/images/routes.svg");
+    const CHECKER: &[u8] = include_bytes!("../../../../integration-tests/fixtures/repo/images/checker.png");
+    const ROUTES: &[u8] = include_bytes!("../../../../integration-tests/fixtures/repo/images/routes.svg");
 
     fn picker() -> Picker {
         Picker::halfblocks()

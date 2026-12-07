@@ -19,7 +19,7 @@ use crate::tui::model::fixtures::*;
 use crate::tui::model::{Link, Message, Update, Workspace};
 use crate::tui::render::{self, Done, Limits};
 
-pub(crate) const CHECKER: &[u8] = include_bytes!("../../../../../../scripts/tui-fixtures/repo/images/checker.png");
+pub(crate) const CHECKER: &[u8] = include_bytes!("../../../../../integration-tests/fixtures/repo/images/checker.png");
 
 pub(crate) fn rows() -> Vec<scryne_protocol::types::Row> {
     vec![

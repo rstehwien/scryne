@@ -191,8 +191,8 @@ mod tests {
 
     #[test]
     fn the_sandbox_fixtures_rust_and_python_files_highlight() {
-        let rust = include_str!("../../../../../scripts/tui-fixtures/repo/src/routes.rs");
-        let python = include_str!("../../../../../scripts/tui-fixtures/repo/tools/tasks.py");
+        let rust = include_str!("../../../../integration-tests/fixtures/repo/src/routes.rs");
+        let python = include_str!("../../../../integration-tests/fixtures/repo/tools/tasks.py");
         for (text, hint) in [(rust, "rs"), (python, "py")] {
             let lines = lines(text, hint, &Stop::never());
             assert_eq!(lines.len(), text.lines().count());

@@ -1,0 +1,331 @@
+//! A daemon's life as real processes: `scryned serve` as a child, killed
+//! with SIGTERM and SIGKILL, a killed client, `scry daemon stop` bound to the
+//! inspected revision, and a retiring daemon holding the writer lock until it
+//! has drained (Unix: the tests send signals); and a daemon `scryned start`
+//! launched, as a user's is, which keeps no pipe its launcher was given and,
+//! on Windows, lets Ctrl+C typed into a session reach the program it runs.
+
+use std::io::Read;
+#[cfg(windows)]
+use std::io::Write;
+use std::path::Path;
+#[cfg(windows)]
+use std::process::Child;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
+
+#[cfg(windows)]
+use scryne_integration_tests::stop_children;
+#[cfg(unix)]
+use scryne_integration_tests::{ChildDaemon, Watched, alive, code, ends, err, gone, out, reap, until_answering};
+use scryne_integration_tests::{Detached, World, scryned};
+#[cfg(unix)]
+use scryned::daemon;
+
+/// Logs in and registers the work directory as a root.
+#[cfg(unix)]
+fn login(world: &World) {
+    world.login();
+    assert_eq!(code(&world.scry(&["root", "add", world.work.to_str().unwrap()], "")), 0);
+}
+
+/// A session whose program writes its process ID to `pid` and then
+/// echoes what it is sent.
+#[cfg(unix)]
+fn start_session(world: &World, pid: &str) -> String {
+    let script = format!("echo $$ > {}; exec cat", world.root.join(pid).display());
+    let cwd = world.work.to_str().unwrap();
+    let created = world.scry(&["new", "--cwd", cwd, "--", "/bin/sh", "-c", &script], "");
+    assert_eq!(code(&created), 0, "{}", err(&created));
+    out(&created).trim().to_string()
+}
+
+/// The process ID a session's program wrote.
+#[cfg(unix)]
+fn pid_of(world: &World, name: &str) -> String {
+    for _ in 0..200 {
+        if let Ok(pid) = std::fs::read_to_string(world.root.join(name))
+            && !pid.trim().is_empty()
+        {
+            return pid.trim().to_string();
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("{name} was never written");
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_ends_the_daemon_and_its_sessions_are_lost_at_the_next_start() {
+    let world = World::new();
+    let mut first = ChildDaemon::serve(&world);
+    login(&world);
+    let session = start_session(&world, "sigterm.pid");
+    let shell = pid_of(&world, "sigterm.pid");
+    first.signal("-TERM");
+    let exited = first.exits();
+    let descriptor_gone = gone(&world.paths.descriptor());
+    let shell_ended = ends(&shell);
+    reap(&shell);
+    assert!(exited, "SIGTERM ends the daemon");
+    assert!(descriptor_gone, "it removes its descriptor");
+    assert!(shell_ended, "its sessions' programs end with it");
+
+    let _second = ChildDaemon::serve(&world);
+    assert_eq!(world.state_of(&session), "lost", "a session the daemon did not see end is lost");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_daemon_leaves_a_stale_descriptor_and_the_next_start_recovers() {
+    let world = World::new();
+    let mut first = ChildDaemon::serve(&world);
+    login(&world);
+    let session = start_session(&world, "kill.pid");
+    let shell = pid_of(&world, "kill.pid");
+    let before = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    first.signal("-KILL");
+    assert!(first.exits());
+    let shell_ended = ends(&shell);
+    reap(&shell);
+    assert!(shell_ended, "the program loses its terminal with the daemon");
+    assert!(world.paths.descriptor().exists(), "nothing removed the descriptor");
+    assert!(daemon::answering(&world.paths).is_none(), "and nothing answers it");
+    let refused = world.scry(&["ls"], "");
+    assert_ne!(code(&refused), 0, "a client cannot reach the killed daemon");
+
+    let _second = ChildDaemon::serve(&world);
+    let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    assert_ne!(before, after, "a new incarnation took over the stale descriptor");
+    assert_eq!(world.state_of(&session), "lost");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_client_leaves_its_session_running_and_attachable() {
+    let world = World::new();
+    let _daemon = ChildDaemon::serve(&world);
+    login(&world);
+    let session = start_session(&world, "client.pid");
+    let shell = pid_of(&world, "client.pid");
+    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
+    let screen = Watched::new(attach.stdout.take().unwrap());
+    let mut keys = attach.stdin.take().unwrap();
+    std::io::Write::write_all(&mut keys, b"before-kill\r").unwrap();
+    screen.wait_for("before-kill");
+    attach.kill().unwrap();
+    attach.wait().unwrap();
+    assert_eq!(world.state_of(&session), "running", "the session outlives its client");
+    assert!(alive(&shell));
+
+    let mut again = world.command(&["attach", &session]).spawn().unwrap();
+    let screen = Watched::new(again.stdout.take().unwrap());
+    screen.wait_for("before-kill");
+    let mut keys = again.stdin.take().unwrap();
+    std::io::Write::write_all(&mut keys, b"after-kill\r").unwrap();
+    screen.wait_for("after-kill");
+    std::io::Write::write_all(&mut keys, b"\x1d").unwrap();
+    let detached = again.wait_with_output().unwrap();
+    reap(&shell);
+    assert_eq!(code(&detached), 0, "{}", err(&detached));
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_stop_needs_the_current_revision_and_its_outcome_survives_the_exit() {
+    let world = World::new();
+    let mut daemon = ChildDaemon::serve(&world);
+    login(&world);
+    let session = start_session(&world, "stop.pid");
+    let shell = pid_of(&world, "stop.pid");
+    let stale = world.revision();
+    let _later = start_session(&world, "stop-later.pid");
+    let later_shell = pid_of(&world, "stop-later.pid");
+    let refused = world.scry(&["daemon", "stop", "--rev", &stale, "--session", &session], "");
+    assert_eq!(code(&refused), 1, "a stale revision is refused: {}", err(&refused));
+    assert!(daemon.running() && alive(&shell) && alive(&later_shell), "nothing stopped");
+
+    let listed = world.scry(&["ls"], "");
+    let sessions: Vec<String> = out(&listed).lines().map(|line| line.split('\t').next().unwrap().to_string()).collect();
+    let mut args = vec!["daemon", "stop", "--rev"];
+    let revision = world.revision();
+    args.push(&revision);
+    for session in &sessions {
+        args.extend(["--session", session.as_str()]);
+    }
+    let stopped = world.scry(&args, "");
+    assert_eq!(code(&stopped), 0, "{}", err(&stopped));
+    let operation = out(&stopped).trim().strip_prefix("stopped\t").unwrap().to_string();
+    let exited = daemon.exits();
+    let shells_ended = ends(&shell) && ends(&later_shell);
+    reap(&shell);
+    reap(&later_shell);
+    assert!(exited, "the stopped daemon exits");
+    assert!(shells_ended, "the confirmed sessions ended");
+    assert!(gone(&world.paths.descriptor()));
+
+    let _next = ChildDaemon::serve(&world);
+    let got = world.scry(&["op", "get", &operation], "");
+    assert_eq!(code(&got), 0, "{}", err(&got));
+    assert!(out(&got).contains("daemon.stop"), "{}", out(&got));
+    assert!(out(&got).contains("succeeded"), "{}", out(&got));
+    assert!(world.state_of(&session).starts_with("exited"), "an ended session is not lost");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
+    let world = World::new();
+    let mut old = ChildDaemon::serve(&world);
+    login(&world);
+    let session = start_session(&world, "retire.pid");
+    let shell = pid_of(&world, "retire.pid");
+    let before = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    let retired = world.scry(&["daemon", "retire", "--rev", &world.revision()], "");
+    assert_eq!(code(&retired), 0, "{}", err(&retired));
+    assert_eq!(out(&retired).trim(), "draining");
+    let refused = world.scry(&["new", "--cwd", world.work.to_str().unwrap(), "--", "/bin/sh"], "");
+    assert_eq!(code(&refused), 1, "no new sessions while draining: {}", err(&refused));
+
+    // The replacement waits on the lock while the old daemon drains.
+    let mut replacement = ChildDaemon::spawn(&world);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(replacement.running());
+    assert!(old.running(), "a running session keeps the retiring daemon");
+    assert_eq!(daemon::read_descriptor(&world.paths).unwrap().incarnation, before, "the old daemon still serves");
+
+    // The session ends; the old daemon exits; the replacement takes over.
+    let listed = world.scry(&["ls"], "");
+    let revision = out(&listed).lines().next().unwrap().split('\t').nth(1).unwrap().to_string();
+    let ended = world.scry(&["end", &session, "--rev", &revision], "");
+    assert_eq!(code(&ended), 0, "termination continues while draining: {}", err(&ended));
+    let exited = old.exits();
+    reap(&shell);
+    assert!(exited, "the drained daemon exits");
+    until_answering(&world);
+    let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    assert_ne!(before, after, "the replacement took the lock");
+    assert!(replacement.running());
+    assert!(world.inspect().iter().any(|(name, value)| name == "state" && value == "running"));
+}
+
+/// Ends the attach if the test fails before it does.
+#[cfg(windows)]
+struct Attached(Child);
+
+#[cfg(windows)]
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
+    let world = World::new();
+    let _daemon = Detached::start(&world);
+    world.login();
+    let work = world.root.join("work");
+    let added = world.scry(&["root", "add", work.to_str().unwrap()], "");
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    let created = world.scry(&["new", "--cwd", work.to_str().unwrap(), "--", "ping.exe", "-t", "127.0.0.1"], "");
+    assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+    let session = String::from_utf8_lossy(&created.stdout).trim().to_string();
+
+    let mut attach = Attached(world.command(&["attach", &session]).spawn().unwrap());
+    let screen = scryne_integration_tests::Watched::new(attach.0.stdout.take().unwrap());
+    screen.wait_for("127.0.0.1");
+    let mut keys = attach.0.stdin.take().unwrap();
+    keys.write_all(b"\x03").unwrap();
+    keys.flush().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut state = world.state_of(&session);
+    while !state.starts_with("exited") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        state = world.state_of(&session);
+    }
+    assert!(state.starts_with("exited"), "Ctrl+C did not stop ping: the session is {state:?}");
+}
+
+/// A script whose output is read through a pipe runs `scryned start` with
+/// its own output in a file, so the pipe reaches `scryned start` as an
+/// inherited handle or descriptor that is not one of its standard ones.
+#[cfg(windows)]
+fn script_starting(scryned: &Path, output: &Path) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("cmd.exe");
+    command.raw_arg(format!("/d /c \"\"{}\" start > \"{}\" 2>&1\"", scryned.display(), output.display()));
+    command
+}
+
+/// As on Windows; on Unix a shell passes a descriptor it opened, here 9,
+/// without close-on-exec.
+#[cfg(unix)]
+fn script_starting(scryned: &Path, output: &Path) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"exec "$0" start 9>&1 >"$1" 2>&1"#]).arg(scryned).arg(output);
+    command
+}
+
+#[test]
+fn the_daemon_keeps_no_pipe_its_launcher_was_given() {
+    let world = World::new();
+    let started = world.root.join("start.out");
+    let mut command = script_starting(&scryned(), &started);
+    world.env(&mut command);
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut script = command.spawn().unwrap();
+    let _daemon = Detached::started_by(&world, None);
+    let mut output = script.stdout.take().unwrap();
+    assert!(script.wait().unwrap().success(), "{}", std::fs::read_to_string(&started).unwrap_or_default());
+    world.login();
+
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut rest = Vec::new();
+        let _ = done.send(output.read_to_end(&mut rest).map(|_| rest));
+    });
+    let closed = ended.recv_timeout(Duration::from_secs(10));
+    assert!(world.stop(), "the daemon stops");
+    assert!(closed.is_ok(), "the script's output stays open while the daemon runs");
+}
+
+/// `scryned start` with its output on pipes, as a script that reads it has:
+/// the detached daemon must not hold the starter's output open.
+#[cfg(windows)]
+#[test]
+fn a_piped_start_closes_its_output_when_it_exits() {
+    let world = World::new();
+    let mut command = Command::new(scryned());
+    command.arg("start");
+    world.env(&mut command);
+    let mut start = command.stdin(Stdio::null()).spawn().unwrap();
+    let starter = start.id();
+    let mut stdout = start.stdout.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let read = stdout.read_to_string(&mut text);
+        let _ = sender.send(read.map(|_| text));
+    });
+    let mut stderr = start.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let status = start.wait().unwrap();
+    let output = receiver.recv_timeout(Duration::from_secs(5));
+    stop_children(starter);
+    let log = std::fs::read_to_string(world.paths.state.join("scryned.log")).unwrap_or_default();
+
+    let errors = if output.is_ok() { errors.join().unwrap() } else { String::from("(stderr held open)") };
+    assert!(status.success(), "scryned start failed: {status}\nstderr: {errors}\ndaemon log: {log}");
+    let output = output.expect("stdout stays open after scryned start exits: the daemon holds it").unwrap();
+    assert_eq!(output.trim(), "scryned started");
+}

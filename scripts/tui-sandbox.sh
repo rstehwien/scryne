@@ -28,6 +28,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(dirname "$here")
+fixtures="$repo/app/integration-tests/fixtures"
 dir="$repo/app/target/tui-sandbox" bin="" reset=0 tui=1 keep=0 stop="" stopping=0
 args=()
 while [ $# -gt 0 ]; do
@@ -144,7 +145,7 @@ fixture_git() {
 make_repository() {
     local work=$1 name=$2
     mkdir -p "$work"
-    cp -R "$here/tui-fixtures/repo" "$work/$name"
+    cp -R "$fixtures/repo" "$work/$name"
     git init -q --bare "$work/$name-remote.git"
     fixture_git "$work/$name" init -q
     fixture_git "$work/$name" add -A
@@ -173,9 +174,9 @@ add_project() {
 setup() {
     say "setting up $dir"
     mkdir -p "$dir/alpha/state" "$dir/beta/state" "$dir/client" "$dir/fixtures"
-    cp "$here/tui-fixtures/fixture-agent.sh" "$dir/fixtures/"
+    cp "$fixtures/fixture-agent.sh" "$dir/fixtures/"
     make_repository "$dir/work/alpha" atlas
-    cp -R "$here/tui-fixtures/notes" "$dir/work/alpha/notes"
+    cp -R "$fixtures/notes" "$dir/work/alpha/notes"
     make_repository "$dir/work/beta" beacon
     write_settings alpha "127.0.0.1:0"
     write_settings beta "127.0.0.1:0"

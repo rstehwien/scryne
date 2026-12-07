@@ -13,7 +13,7 @@ arboard = { version = "3.7", default-features = false }
 clap.workspace = true
 # `scry tui`'s terminal input: keys, mouse, resize and bracketed paste; OSC
 # 52 copies when the clipboard is not this machine's.
-crossterm = { version = "0.29", features = ["osc52"] }
+crossterm.workspace = true
 # `scry tui`'s palette and pickers: fuzzy matching of commands, files and
 # panels.
 frizbee = "0.13"
@@ -30,7 +30,7 @@ opener = { version = "0.9", features = ["reveal"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 # `scry tui`'s rendering, on the crossterm 0.29 backend. No calendar widget
 # or macros.
-ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
+ratatui.workspace = true
 # `scry tui`'s inline images: Kitty, Sixel and iTerm2 graphics with the
 # half-block fallback. No chafa and no image format defaults.
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
@@ -74,8 +74,3 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-# The throwaway CA the private WSS tests trust.
-rcgen.workspace = true
-tokio = { workspace = true }

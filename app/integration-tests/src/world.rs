@@ -1,0 +1,177 @@
+//! A temporary world: a daemon's directories, a client's directories and a
+//! work directory under the temporary directory, and the environment every
+//! program a test starts gets. Nothing in a world touches the user's own
+//! daemon, client directories or credential store.
+
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use scryne_protocol::descriptor::Descriptor;
+use scryne_protocol::methods::CredentialSource;
+use scryne_protocol::types::Time;
+use scryned::credentials::Store;
+use scryned::paths::Paths;
+use scryned::{daemon, ops, platform};
+
+use crate::programs;
+
+static WORLDS: AtomicUsize = AtomicUsize::new(0);
+
+/// Separate daemon and client directories for one test, removed when
+/// dropped.
+pub struct World {
+    pub root: PathBuf,
+    pub paths: Paths,
+    pub client: PathBuf,
+    /// `root/work`, created and canonical.
+    pub work: PathBuf,
+    /// Set for every program the world starts, after its own variables.
+    pub env: Vec<(String, OsString)>,
+}
+
+impl World {
+    pub fn new() -> Self {
+        let n = WORLDS.fetch_add(1, Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!("scryne-it-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let work = std::fs::canonicalize(root.join("work")).unwrap();
+        let state = root.join("daemon");
+        let paths = Paths { settings: root.join("settings.jsonc"), runtime: state.join("run"), state };
+        Self { client: root.join("client"), root, paths, work, env: Vec::new() }
+    }
+
+    /// A token secret issued straight into the daemon's credential store.
+    pub fn mint(&self) -> String {
+        let mut store = Store::open(&self.paths.state, 64).unwrap();
+        let now = Time::from_unix_millis(ops::system_clock()());
+        store.issue(scryned::server::new_id(), "test", CredentialSource::Cli, now, scryned::server::random32()).unwrap()
+    }
+
+    /// This world's directories and environment, with piped standard
+    /// streams. `scry` never starts a daemon of its own: `SCRYNED_BIN` names
+    /// no program.
+    pub fn env(&self, command: &mut Command) {
+        command
+            .env("HOME", &self.root)
+            .env("SCRYNED_STATE_DIR", &self.paths.state)
+            .env("SCRYNED_CONFIG", &self.paths.settings)
+            .env_remove("SCRYNED_RUNTIME_DIR")
+            .env("SCRYNE_CLIENT_DIR", &self.client)
+            .env("SCRYNE_CREDENTIAL_STORE", "file")
+            .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
+            .env_remove("SCRYNE_SESSION_ID")
+            .env_remove("SCRY_SSH")
+            .env_remove("VISUAL")
+            .env_remove("EDITOR")
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+    }
+
+    /// `scry` with this world's directories.
+    pub fn command(&self, args: &[&str]) -> Command {
+        self.command_with(args, &[])
+    }
+
+    /// `scry` with this world's directories, and `env` on top.
+    pub fn command_with(&self, args: &[&str], env: &[(&str, &OsStr)]) -> Command {
+        let mut command = Command::new(programs::scry());
+        command.args(args);
+        self.env(&mut command);
+        command.envs(env.iter().copied());
+        command
+    }
+
+    /// `scry`'s output, given `stdin`.
+    pub fn scry(&self, args: &[&str], stdin: &str) -> Output {
+        self.scry_with(args, stdin, &[])
+    }
+
+    /// `scry`'s output, given `stdin` and `env` on top.
+    pub fn scry_with(&self, args: &[&str], stdin: &str, env: &[(&str, &OsStr)]) -> Output {
+        let mut child = self.command_with(args, env).spawn().unwrap();
+        child.stdin.as_mut().unwrap().write_all(stdin.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    /// `scry`'s output, which must be a success.
+    pub fn scry_ok(&self, args: &[&str], stdin: &str) -> Output {
+        let output = self.scry(args, stdin);
+        assert!(output.status.success(), "scry {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        output
+    }
+
+    /// `scry login` with a minted token.
+    pub fn login(&self) {
+        let secret = self.mint();
+        let login = self.scry(&["login"], &format!("{secret}\n"));
+        assert!(login.status.success(), "{}", String::from_utf8_lossy(&login.stderr));
+    }
+
+    pub fn descriptor(&self) -> Descriptor {
+        daemon::read_descriptor(&self.paths).unwrap()
+    }
+
+    pub fn write_descriptor(&self, descriptor: &Descriptor) {
+        platform::write_private(&self.paths.descriptor(), &serde_json::to_vec(descriptor).unwrap()).unwrap();
+    }
+
+    /// The client's connection profiles, as written.
+    pub fn profiles(&self) -> String {
+        std::fs::read_to_string(self.client.join("profiles.json")).unwrap_or_default()
+    }
+
+    /// `scry daemon inspect` as name and value pairs.
+    pub fn inspect(&self) -> Vec<(String, String)> {
+        let inspected = self.scry(&["daemon", "inspect"], "");
+        assert!(inspected.status.success(), "{}", String::from_utf8_lossy(&inspected.stderr));
+        String::from_utf8_lossy(&inspected.stdout)
+            .lines()
+            .map(|line| {
+                let (name, value) = line.split_once('\t').unwrap();
+                (name.to_string(), value.to_string())
+            })
+            .collect()
+    }
+
+    /// The daemon's revision, from `scry daemon inspect`.
+    pub fn revision(&self) -> String {
+        self.inspect().into_iter().find(|(name, _)| name == "revision").unwrap().1
+    }
+
+    /// The state column of `scry ls` for `session`, or empty.
+    pub fn state_of(&self, session: &str) -> String {
+        let listed = self.scry(&["ls"], "");
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let line = listed.lines().find(|line| line.starts_with(session)).unwrap_or_default();
+        line.split('\t').nth(2).unwrap_or_default().to_string()
+    }
+
+    /// `scry daemon stop` at the revision `scry daemon inspect` gives, for a
+    /// daemon with no sessions running; whether it stopped.
+    pub fn stop(&self) -> bool {
+        let inspected = self.scry(&["daemon", "inspect"], "");
+        let inspected = String::from_utf8_lossy(&inspected.stdout).into_owned();
+        let Some(revision) = inspected.lines().find_map(|line| line.strip_prefix("revision\t")) else {
+            return false;
+        };
+        self.scry(&["daemon", "stop", "--rev", revision], "").status.success()
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}

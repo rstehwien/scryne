@@ -1,147 +1,26 @@
 //! `scry` against an in-process daemon, a fake daemon that drops a reply,
 //! and (on Linux) a daemon it starts itself.
 
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use scryne_integration_tests::{Forwarder, World, appears, code, err, fields, git, out, serve};
+#[cfg(unix)]
+use scryne_integration_tests::{Watched, scry};
 use scryne_protocol::descriptor::Descriptor;
-use scryne_protocol::methods::CredentialSource;
 use scryne_protocol::types::{Id, Time, VERSION};
-use scryned::credentials::Store;
-use scryned::paths::Paths;
 use scryned::settings::Settings;
 use scryned::{daemon, ops, platform, tls};
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
-static WORLDS: AtomicUsize = AtomicUsize::new(0);
-
-/// Separate daemon and client directories for one test.
-struct World {
-    root: PathBuf,
-    paths: Paths,
-    client: PathBuf,
-}
-
-impl World {
-    fn new() -> Self {
-        let n = WORLDS.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!("scry-cli-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let state = root.join("daemon");
-        let paths = Paths { settings: root.join("settings.jsonc"), runtime: state.join("run"), state };
-        let client = root.join("client");
-        Self { root, paths, client }
-    }
-
-    fn mint(&self) -> String {
-        let mut store = Store::open(&self.paths.state, 64).unwrap();
-        let now = Time::from_unix_millis(ops::system_clock()());
-        store.issue(scryned::server::new_id(), "test", CredentialSource::Cli, now, scryned::server::random32()).unwrap()
-    }
-
-    fn scry(&self, args: &[&str], stdin: &str) -> Output {
-        self.scry_with(args, stdin, &[])
-    }
-
-    /// `scry` with this world's directories, and `env` on top.
-    fn command(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_scry"));
-        command
-            .args(args)
-            .env("HOME", &self.root)
-            .env("SCRYNED_STATE_DIR", &self.paths.state)
-            .env("SCRYNED_CONFIG", &self.paths.settings)
-            .env_remove("SCRYNED_RUNTIME_DIR")
-            .env("SCRYNE_CLIENT_DIR", &self.client)
-            .env("SCRYNE_CREDENTIAL_STORE", "file")
-            .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
-            .env_remove("SCRYNE_SESSION_ID")
-            .env_remove("VISUAL")
-            .env_remove("EDITOR")
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        command
-    }
-
-    fn scry_with(&self, args: &[&str], stdin: &str, env: &[(&str, &std::ffi::OsStr)]) -> Output {
-        let mut child = self.command(args, env).spawn().unwrap();
-        std::io::Write::write_all(child.stdin.as_mut().unwrap(), stdin.as_bytes()).unwrap();
-        child.wait_with_output().unwrap()
-    }
-
-    fn descriptor(&self) -> Descriptor {
-        daemon::read_descriptor(&self.paths).unwrap()
-    }
-
-    fn write_descriptor(&self, descriptor: &Descriptor) {
-        platform::write_private(&self.paths.descriptor(), &serde_json::to_vec(descriptor).unwrap()).unwrap();
-    }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn code(output: &Output) -> i32 {
-    output.status.code().unwrap()
-}
-
-fn out(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn err(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// A real daemon in this process, until dropped.
-struct InProcess {
-    stop: Option<oneshot::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for InProcess {
-    fn drop(&mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        self.thread.take().unwrap().join().unwrap();
-    }
-}
-
-fn serve(world: &World) -> InProcess {
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let (stop, stopped) = oneshot::channel();
-    let paths = world.paths.clone();
-    let thread = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async move {
-            let running = daemon::start(&paths, Settings::default(), ops::system_clock()).await.unwrap();
-            ready_tx.send(()).unwrap();
-            let _ = stopped.await;
-            drop(running);
-        });
-    });
-    ready_rx.recv().unwrap();
-    InProcess { stop: Some(stop), thread: Some(thread) }
-}
-
 #[test]
 fn login_tokens_and_operations() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     let workspace = world.descriptor().workspace_id;
 
@@ -194,14 +73,10 @@ fn login_tokens_and_operations() {
     assert_eq!(code(&world.scry(&["login", "bad/name"], "")), 2);
 }
 
-fn fields(output: &Output) -> Vec<String> {
-    out(output).trim_end().split('\t').map(str::to_string).collect()
-}
-
 #[test]
 fn roots_projects_and_inspect() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = world.root.join("work");
@@ -247,7 +122,7 @@ fn roots_projects_and_inspect() {
 #[test]
 fn untrusted_descriptors_fail_before_any_secret_is_sent() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let good = world.descriptor();
@@ -368,127 +243,22 @@ fn a_lost_reply_is_an_unknown_outcome_looked_up_and_never_replayed() {
 /// daemon by its environment to stop it.
 #[cfg(target_os = "linux")]
 mod launcher {
-    use std::path::Path;
+    use scryne_integration_tests::{scryned, stop_detached};
 
     use super::*;
-
-    fn gone_within_five_seconds(path: &Path) -> bool {
-        for _ in 0..100 {
-            if !path.exists() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        false
-    }
-
-    /// Stops the detached daemon serving `state`, found by its environment.
-    fn stop_daemon(state: &Path) {
-        let needle = format!("SCRYNED_STATE_DIR={}", state.display());
-        for entry in std::fs::read_dir("/proc").unwrap().flatten() {
-            let Ok(environ) = std::fs::read(entry.path().join("environ")) else { continue };
-            if environ.split(|&b| b == 0).any(|var| var == needle.as_bytes()) {
-                let pid = entry.file_name().to_string_lossy().into_owned();
-                if pid.parse::<u32>().is_ok_and(|pid| pid != std::process::id()) {
-                    let _ = Command::new("kill").arg(&pid).status();
-                }
-            }
-        }
-    }
 
     #[test]
     fn login_starts_a_missing_daemon() {
         let world = World::new();
-        let scryned = PathBuf::from(env!("CARGO_BIN_EXE_scry")).with_file_name("scryned");
-        assert!(scryned.exists(), "run through `cargo test --workspace`, which builds scryned");
+        let scryned = scryned();
         let secret = world.mint();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_scry"));
-        command
-            .arg("login")
-            .env("HOME", &world.root)
-            .env("SCRYNED_STATE_DIR", &world.paths.state)
-            .env("SCRYNED_CONFIG", &world.paths.settings)
-            .env("SCRYNE_CLIENT_DIR", &world.client)
-            .env("SCRYNE_CREDENTIAL_STORE", "file")
-            .env("SCRYNED_BIN", &scryned)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        std::io::Write::write_all(child.stdin.as_mut().unwrap(), format!("{secret}\n").as_bytes()).unwrap();
-        let login = child.wait_with_output().unwrap();
+        let login = world.scry_with(&["login"], &format!("{secret}\n"), &[("SCRYNED_BIN", scryned.as_os_str())]);
         let started = world.paths.descriptor().exists();
         let listed = world.scry(&["token", "list"], "");
-        stop_daemon(&world.paths.state);
-        assert!(gone_within_five_seconds(&world.paths.descriptor()), "the daemon removes its descriptor at SIGTERM");
+        assert!(stop_detached(&world.paths.state), "the daemon removes its descriptor at SIGTERM");
         assert_eq!(code(&login), 0, "{}", err(&login));
         assert!(started);
         assert_eq!(code(&listed), 0, "{}", err(&listed));
-    }
-}
-
-/// Reads a child's standard output on a thread, so a test can wait for text.
-#[cfg(unix)]
-struct Watched {
-    seen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-}
-
-#[cfg(unix)]
-impl Watched {
-    fn new(mut stdout: impl std::io::Read + Send + 'static) -> Self {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let kept = std::sync::Arc::clone(&seen);
-        std::thread::spawn(move || {
-            let mut buffer = [0; 4096];
-            while let Ok(n) = std::io::Read::read(&mut stdout, &mut buffer) {
-                if n == 0 {
-                    break;
-                }
-                kept.lock().unwrap().extend_from_slice(&buffer[..n]);
-            }
-        });
-        Self { seen }
-    }
-
-    /// Waits until `needle` is on the screen, even wrapped across rows:
-    /// escape sequences and whitespace are dropped from both before
-    /// comparing.
-    fn wait_for(&self, needle: &str) {
-        let needle = Self::bare(needle);
-        for _ in 0..200 {
-            if Self::bare(&String::from_utf8_lossy(&self.seen.lock().unwrap())).contains(&needle) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        panic!("{needle:?} never appeared in {:?}", String::from_utf8_lossy(&self.seen.lock().unwrap()));
-    }
-
-    /// Waits until the raw bytes hold `needle`, escape sequences and all.
-    fn wait_for_raw(&self, needle: &str) {
-        for _ in 0..200 {
-            if String::from_utf8_lossy(&self.seen.lock().unwrap()).contains(needle) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        panic!("{needle:?} never appeared in {:?}", String::from_utf8_lossy(&self.seen.lock().unwrap()));
-    }
-
-    /// The text without CSI sequences and whitespace.
-    fn bare(text: &str) -> String {
-        let mut bare = String::new();
-        let mut chars = text.chars();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' {
-                if chars.next() == Some('[') {
-                    chars.by_ref().find(|c| ('@'..='~').contains(c));
-                }
-            } else if !c.is_whitespace() {
-                bare.push(c);
-            }
-        }
-        bare
     }
 }
 
@@ -498,7 +268,7 @@ impl Watched {
 #[test]
 fn new_by_launch_profile_beside_a_connection_profile() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize(&world.root).unwrap();
@@ -531,7 +301,7 @@ fn alias_of(world: &World, dir: &Path) -> PathBuf {
 #[test]
 fn new_finds_the_root_of_another_spelling_of_its_directory() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -553,7 +323,7 @@ fn new_finds_the_root_of_another_spelling_of_its_directory() {
 #[test]
 fn terminal_sessions_from_new_to_remove() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -579,20 +349,7 @@ fn terminal_sessions_from_new_to_remove() {
 
     // Attach through pipes: the screen arrives, typed input reaches the
     // program, and Ctrl+] detaches without ending the session.
-    let mut attach = Command::new(env!("CARGO_BIN_EXE_scry"))
-        .args(["attach", &session])
-        .env("HOME", &world.root)
-        .env("SCRYNED_STATE_DIR", &world.paths.state)
-        .env("SCRYNED_CONFIG", &world.paths.settings)
-        .env_remove("SCRYNED_RUNTIME_DIR")
-        .env("SCRYNE_CLIENT_DIR", &world.client)
-        .env("SCRYNE_CREDENTIAL_STORE", "file")
-        .env("SCRYNED_BIN", world.root.join("no-such-scryned"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
     let screen = Watched::new(attach.stdout.take().unwrap());
     screen.wait_for(sub.to_str().unwrap());
     let mut keys = attach.stdin.take().unwrap();
@@ -632,7 +389,7 @@ fn terminal_sessions_from_new_to_remove() {
 #[test]
 fn attention_inbox_read_dismiss_clear_and_report() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -709,7 +466,7 @@ fn attention_inbox_read_dismiss_clear_and_report() {
 #[test]
 fn attaching_on_a_terminal_resizes_the_session_to_the_window() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -734,7 +491,7 @@ fn attaching_on_a_terminal_resizes_the_session_to_the_window() {
         ("TERM", PathBuf::from("xterm-256color")),
     ];
     let launch = platform::Launch {
-        argv: vec![env!("CARGO_BIN_EXE_scry").into(), "attach".into(), session],
+        argv: vec![scry().to_string_lossy().into_owned(), "attach".into(), session],
         cwd: Some(world.root.clone()),
         env: env.into_iter().map(|(name, value)| (name.into(), value.to_string_lossy().into_owned())).collect(),
         size: scryned::term::Size { cols: 100, rows: 30 },
@@ -773,62 +530,16 @@ fn editor_in(dir: &Path, name: &str, unix: &str, windows: &str) -> PathBuf {
     }
 }
 
-/// Waits up to ten seconds for `path` to exist.
-fn appears(path: &Path) -> bool {
-    for _ in 0..400 {
-        if path.exists() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    false
-}
-
-/// Forwards TCP connections to `target` until `cut` ends the open ones.
-struct Proxy {
-    port: u16,
-    live: Arc<Mutex<Vec<TcpStream>>>,
-}
-
-impl Proxy {
-    fn to(target: SocketAddr) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let live = Arc::new(Mutex::new(Vec::new()));
-        let kept = Arc::clone(&live);
-        std::thread::spawn(move || {
-            for client in listener.incoming().flatten() {
-                let Ok(server) = TcpStream::connect(target) else { continue };
-                kept.lock().unwrap().extend([client.try_clone().unwrap(), server.try_clone().unwrap()]);
-                for (mut from, mut to) in [(client.try_clone().unwrap(), server.try_clone().unwrap()), (server, client)]
-                {
-                    std::thread::spawn(move || {
-                        let _ = std::io::copy(&mut from, &mut to);
-                        let _ = to.shutdown(Shutdown::Write);
-                    });
-                }
-            }
-        });
-        Self { port, live }
-    }
-
-    fn cut(&self) {
-        for stream in self.live.lock().unwrap().drain(..) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-    }
-}
-
 /// An editor left open past the daemon's 30-second ping deadline lost the
 /// connection that read the file, and the save with it. Here a proxy ends
 /// that connection while the editor is open: the save goes over a new one.
 #[test]
 fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let mut descriptor = world.descriptor();
     let address = descriptor.url.trim_start_matches("wss://").trim_end_matches("/rpc").parse().unwrap();
-    let proxy = Proxy::to(address);
+    let proxy = Forwarder::to(address);
     descriptor.url = format!("wss://127.0.0.1:{}/rpc", proxy.port);
     world.write_descriptor(&descriptor);
     let secret = world.mint();
@@ -856,7 +567,8 @@ fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
             go.display()
         ),
     );
-    let edit = world.command(&["edit", notes.to_str().unwrap()], &[("VISUAL", waits.as_os_str())]).spawn().unwrap();
+    let edit =
+        world.command_with(&["edit", notes.to_str().unwrap()], &[("VISUAL", waits.as_os_str())]).spawn().unwrap();
     assert!(appears(&opened), "the editor never started");
     proxy.cut();
     std::fs::write(&go, "").unwrap();
@@ -872,7 +584,7 @@ fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
 #[test]
 fn a_save_past_the_credit_window_does_not_stall() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -895,7 +607,7 @@ fn a_save_past_the_credit_window_does_not_stall() {
 #[test]
 fn files_stat_list_read_put_watch_and_edit() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({
@@ -949,7 +661,7 @@ fn files_stat_list_read_put_watch_and_edit() {
     assert_eq!(pending(&world), Vec::<Value>::new(), "settled saves leave no record");
 
     // watch: the subscription, then a change.
-    let mut watch = world.command(&["watch", path, "--count", "1"], &[]).spawn().unwrap();
+    let mut watch = world.command(&["watch", path, "--count", "1"]).spawn().unwrap();
     let mut stdout = std::io::BufReader::new(watch.stdout.take().unwrap());
     let mut first = String::new();
     std::io::BufRead::read_line(&mut stdout, &mut first).unwrap();
@@ -1034,29 +746,10 @@ fn digest(bytes: &[u8]) -> String {
     scryne_protocol::types::Digest::of(bytes).hex()
 }
 
-/// `git` in `dir` with a fixed identity and no user configuration.
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
-        .env("GIT_AUTHOR_NAME", "Ada")
-        .env("GIT_AUTHOR_EMAIL", "ada@example.com")
-        .env("GIT_COMMITTER_NAME", "Ada")
-        .env("GIT_COMMITTER_EMAIL", "ada@example.com")
-        .stdout(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
-
 #[test]
 fn git_repos_status_diff_log_worktrees_and_search() {
     let world = World::new();
-    let _daemon = serve(&world);
+    let _daemon = serve(&world, Settings::default());
     let secret = world.mint();
     assert_eq!(code(&world.scry(&["login"], &format!("{secret}\n"))), 0);
     let dir = std::fs::canonicalize({

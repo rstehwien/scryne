@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "integration-tests"]
 resolver = "3"
 
 # Clippy's pedantic group, for every crate. A pedantic lint that does not fit
@@ -56,6 +56,10 @@ serde = { version = "1", features = ["derive"] }
 # JSON throughout. Objects keep their source order, which settings depend on
 # (launch profiles are listed in the file's order).
 serde_json = { version = "1", features = ["preserve_order"] }
+# `scry tui`'s terminal input and rendering; the integration tests drive the
+# TUI model with the same key events and draw it on a test backend.
+crossterm = { version = "0.29", features = ["osc52"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
 
 # SHA-256 at full speed in test and debug builds: file observations hash
 # whole files, and the size-limit tests hash 1 GiB.

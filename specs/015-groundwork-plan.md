@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: not started; awaiting approval.
+Status: Phase 01 complete (pending CI on macOS and Windows); Phase 02 next.
 
 ## Run rules
 
@@ -35,15 +35,15 @@ developer's. Each phase ends with a commit.
 Goal: `app/integration-tests/` holds the one harness and every test that starts a built program.
 
 ### Tasks
-- [ ] Workspace member `scryne-integration-tests`, `publish = false`.
-- [ ] Harness library: worlds, in-process and child daemons, forwarder,
+- [x] Workspace member `scryne-integration-tests`, `publish = false`.
+- [x] Harness library: worlds, in-process and child daemons, forwarder,
       `sshd`, container engines, output watching, program lookup. It builds
       `scry` and `scryned` once per test run with the `cargo` that runs the
       tests, unless `SCRYNE_TEST_BIN` names a directory.
-- [ ] `SCRYNE_TEST_REQUIRE`: a missing program fails a test it names.
-- [ ] Move `scry/tests/{cli,routes,started,availability,tui}.rs` and
+- [x] `SCRYNE_TEST_REQUIRE`: a missing program fails a test it names.
+- [x] Move `scry/tests/{cli,routes,started,availability,tui}.rs` and
       `scryned/tests/launch.rs` into `tests/{cli,routes,lifecycle,tui}.rs`.
-- [ ] Move `scripts/tui-fixtures/` to `fixtures/`; update both sandbox scripts.
+- [x] Move `scripts/tui-fixtures/` to `fixtures/`; update both sandbox scripts.
 
 ### Acceptance criteria
 - The same tests pass on all three CI runners; the counts match.
@@ -53,6 +53,128 @@ Goal: `app/integration-tests/` holds the one harness and every test that starts 
 ### Risks / blockers
 - Nested `cargo build` inside `cargo test` can contend for the build lock;
   build into the same target directory before any test starts.
+
+### Evidence
+
+Modules added (`app/integration-tests/`, workspace member
+`scryne-integration-tests`, `publish = false`, GPL-3.0-or-later):
+
+- `src/programs.rs`: `bin_dir`, `scry`, `scryned`. Without `SCRYNE_TEST_BIN`,
+  the first program a test process needs runs `cargo build --quiet --bins -p
+  scry -p scryned --message-format=json-render-diagnostics` with `$CARGO`
+  (compile-time `CARGO` as fallback), in the workspace, with the test
+  executable's profile (`debug`, `--release` or `--profile`), behind a
+  `OnceLock`; the directory comes from the `scry` artifact message. With
+  `SCRYNE_TEST_BIN`, the directory (made absolute against the test's working
+  directory, which under `cargo test` is the crate) must hold both programs.
+  Also `find` (on `PATH`, `.exe` too), `repo_root`, `fixtures`.
+- `src/require.rs`: `SCRYNE_TEST_REQUIRE` (names separated by commas or
+  whitespace) and `skip(test, program, why)`, which prints why, or panics
+  when the program is required.
+- `src/world.rs`: `World` (temp root, daemon `Paths`, client dir, canonical
+  `work`, extra `env`); `env`, `command`, `command_with`, `scry`, `scry_with`,
+  `scry_ok`, `mint`, `login`, `descriptor`, `write_descriptor`, `profiles`,
+  `inspect`, `revision`, `state_of`, `stop`.
+- `src/daemons.rs`: `serve` / `InProcess` (with listener addresses),
+  `until_answering`, `ChildDaemon` (`scryned serve`; dropped with SIGTERM on
+  Unix, then kill), `Detached` (`scryned start`, stopped with `scry daemon
+  stop` when dropped; Windows kills the starter's children if that fails),
+  `stop_children` (Windows), `stop_detached` (Linux, via `/proc`).
+- `src/forward.rs` `Forwarder`; `src/watch.rs` `Watched` (`wait_for` with
+  escape sequences and whitespace dropped, `wait_for_raw`; 20 s);
+  `src/sshd.rs` `Sshd` (Unix); `src/containers.rs` `container`/`Container`;
+  `src/process.rs` `code`, `out`, `err`, `fields`, `free_port`, `appears`,
+  `gone`, `exit_within`, `alive`/`ends`/`reap`/`kill_helper` (Unix), `git`.
+- Unit tests (8, written with the code they test, not red first):
+  `require` list parsing and skip/fail verdict; `programs` given-directory
+  check, profile arguments, artifact directory; `watch` bare text and wrapped
+  waits; `forward` cut and reconnect.
+
+Modules changed:
+
+- `app/Cargo.toml`: member `integration-tests`; `crossterm` and `ratatui`
+  became workspace dependencies (same versions and features) so the TUI tests
+  use them; no new crate in `Cargo.lock`. `crates/scry/Cargo.toml` uses them
+  and drops its dev-dependencies (`rcgen`, `tokio`), whose only users moved.
+- Fixtures: `scripts/tui-fixtures/` moved to `app/integration-tests/fixtures/`;
+  `include_str!`/`include_bytes!` paths updated in `scry`'s `highlight.rs`,
+  `markdown.rs`, `render.rs` and `docview/tests.rs`; `scripts/tui-sandbox.sh`
+  and `.ps1` copy from `$fixtures`. `shellcheck` passes on the `.sh`;
+  `tui-sandbox.sh --reset --no-tui --dir <scratch> --bin app/target/debug`
+  set up both daemons from the new fixtures, then `--stop` stopped them. The
+  `.ps1` is not run here (no PowerShell on this host).
+
+Tests moved (names unchanged, `--list` before and after identical; bodies
+changed only in harness calls):
+
+| From | To | Defined | Run on Linux before | Run on Linux after |
+| --- | --- | --- | --- | --- |
+| `scry/tests/cli.rs` | `tests/cli.rs` | 14 | 14 | 14 |
+| `scry/tests/routes.rs` | `tests/routes.rs` | 6 | 6 | 6 |
+| `scry/tests/tui.rs` | `tests/tui.rs` | 7 | 7 | 7 |
+| `scry/tests/availability.rs` | `tests/lifecycle.rs` | 5 | 5 | 5 |
+| `scry/tests/started.rs` | `tests/lifecycle.rs` | 2 | 1 | 1 |
+| `scryned/tests/launch.rs` | `tests/lifecycle.rs` | 1 | 0 | 0 |
+| Total | | 35 | 33 | 33 |
+
+`cargo test --workspace` on Linux: 542 passed before, 550 after (the 8 new
+harness unit tests); nothing failed or was ignored. On this host every route
+test ran: `sshd`, Podman and Docker are present, and `--nocapture` printed no
+skip.
+
+Checks (Linux host):
+
+- `cargo fmt --all -- --check`: pass.
+- `cargo clippy --workspace --all-targets -- -D warnings`: pass.
+- `cargo test --workspace`: pass (550).
+- `cargo build -p scryne-protocol --target wasm32-unknown-unknown`: pass.
+- `cargo build -p scryne-client --target wasm32-unknown-unknown`: pass.
+- `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings`: pass.
+- `cargo build --workspace --all-targets --target x86_64-pc-windows-gnu`: pass.
+- `cargo audit`: pass (8 allowed warnings, as before).
+- `cargo deny check licenses`: pass.
+- No `CARGO_BIN_EXE_` remains in any crate; `scry/tests/` is gone and
+  `scryned/tests/` keeps only in-process tests.
+- `cargo test -p scryne-integration-tests` alone: with `target/debug/scry`
+  and `scryned` deleted and `scry`'s `main.rs` touched, `--test lifecycle`
+  rebuilt both and passed (6). The nested build did not contend for the
+  build lock.
+- `SCRYNE_TEST_REQUIRE`: with `PATH` lacking Podman, the Podman route test
+  printed `skipped the podman route: no podman or pgrep on this host` and
+  passed; with `SCRYNE_TEST_REQUIRE=sshd,podman` it failed with `the podman
+  route needs podman, which SCRYNE_TEST_REQUIRE requires: ...`.
+- `SCRYNE_TEST_BIN`: an absolute `app/target/debug` ran `lifecycle` (6
+  passed); a directory without the programs failed naming the variable and
+  the missing `scry`.
+
+Pending CI (not run here; nothing pushed): the macOS and Windows runners,
+including the Windows-only `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon`
+and `a_piped_start_closes_its_output_when_it_exits`, and `tui-sandbox.ps1`
+with the moved fixtures. Both Windows tests compile and pass clippy for
+`x86_64-pc-windows-gnu`.
+
+Deviations:
+
+- One environment for every program a world starts: `HOME` is the world's
+  root, `SCRYNED_BIN` names no program, and `SCRYNE_SESSION_ID`, `SCRY_SSH`,
+  `VISUAL`, `EDITOR` and `SCRYNED_RUNTIME_DIR` are removed. Before, `started`
+  set neither `HOME` nor `SCRYNED_BIN`, `launch` set only the daemon
+  directories, and `cli`'s launcher test kept `SCRYNED_RUNTIME_DIR`. The
+  launcher test sets `SCRYNED_BIN` to the built `scryned` on top.
+- Child daemons in `availability` were killed when dropped and the SSH
+  route's remote got SIGTERM; `ChildDaemon` sends SIGTERM on Unix and kills
+  after ten seconds.
+- Waits were unified: `Watched::wait_for` drops escape sequences and
+  whitespace (before, `started` and `availability` matched raw text, a
+  stricter test of the same output) and waits 20 s; `until_answering` waits
+  10 s; the launcher test waits up to 10 s, not 5 s, for the descriptor to go.
+- `World::state_of` no longer asserts that `scry ls` succeeded (only
+  `availability`'s did); each caller's assertion on the state still fails
+  if it did not. The four `scryned.exists()` asserts became the harness's
+  check that the bin directory holds both programs.
+- The availability helpers became free functions in `lifecycle.rs`
+  (`login`, `start_session`, `pid_of`): `session` and `pid` would have been
+  shadowed by the tests' locals of those names.
 
 ## Phase 02 - `scry tui` end to end
 

@@ -1,0 +1,32 @@
+[package]
+name = "scryne-integration-tests"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Scryne's integration tests and their harness: the built scry and scryned, driven together"
+
+# The harness: worlds, daemons, programs and the hosts' tools.
+[dependencies]
+scryne-protocol = { path = "../crates/scryne-protocol" }
+# Daemon paths, credentials, settings, the in-process daemon and private files.
+scryned = { path = "../crates/scryned" }
+serde_json.workspace = true
+tokio.workspace = true
+
+# What the tests use beyond the harness.
+[dev-dependencies]
+crossterm.workspace = true
+futures-util.workspace = true
+ratatui.workspace = true
+# The throwaway CA the private WSS tests trust.
+rcgen.workspace = true
+# The TUI model, driven in process against the harness's daemons.
+scry = { path = "../crates/scry" }
+scryne-client = { path = "../crates/scryne-client" }
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true

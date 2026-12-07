@@ -4,10 +4,8 @@
 //! the temporary directory; nothing touches the user's.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread::JoinHandle;
+use std::path::Path;
+use std::process::Output;
 use std::time::Duration;
 
 use ratatui::Terminal;
@@ -19,123 +17,11 @@ use scry::tui::link::{Command as LinkCommand, Dialer};
 use scry::tui::model::{Link, Message, Workspace};
 use scry::tui::summary;
 use scryne_client::connection::Config;
-use scryne_protocol::descriptor::Descriptor;
-use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile, CredentialSource};
-use scryne_protocol::types::{Id, Time};
-use scryned::credentials::Store;
-use scryned::paths::Paths;
+use scryne_integration_tests::{World, git, serve};
+use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile};
+use scryne_protocol::types::Id;
 use scryned::settings::Settings;
-use scryned::{daemon, ops};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
-use tokio::sync::oneshot;
-
-static WORLDS: AtomicUsize = AtomicUsize::new(0);
-
-/// Separate daemon and client directories for one daemon.
-struct World {
-    root: PathBuf,
-    paths: Paths,
-    client: PathBuf,
-}
-
-impl World {
-    fn new() -> Self {
-        let n = WORLDS.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!("scry-tui-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let state = root.join("daemon");
-        let paths = Paths { settings: root.join("settings.jsonc"), runtime: state.join("run"), state };
-        let client = root.join("client");
-        Self { root, paths, client }
-    }
-
-    fn mint(&self) -> String {
-        let mut store = Store::open(&self.paths.state, 64).unwrap();
-        let now = Time::from_unix_millis(ops::system_clock()());
-        store.issue(scryned::server::new_id(), "test", CredentialSource::Cli, now, scryned::server::random32()).unwrap()
-    }
-
-    /// `scry` with this world's directories.
-    fn scry(&self, args: &[&str], stdin: &str) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_scry"))
-            .args(args)
-            .env("HOME", &self.root)
-            .env("SCRYNED_STATE_DIR", &self.paths.state)
-            .env("SCRYNED_CONFIG", &self.paths.settings)
-            .env_remove("SCRYNED_RUNTIME_DIR")
-            .env("SCRYNE_CLIENT_DIR", &self.client)
-            .env("SCRYNE_CREDENTIAL_STORE", "file")
-            .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        std::io::Write::write_all(child.stdin.as_mut().unwrap(), stdin.as_bytes()).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "scry {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-        output
-    }
-
-    fn descriptor(&self) -> Descriptor {
-        daemon::read_descriptor(&self.paths).unwrap()
-    }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-/// A real daemon in this process, until dropped.
-struct InProcess {
-    stop: Option<oneshot::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for InProcess {
-    fn drop(&mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        self.thread.take().unwrap().join().unwrap();
-    }
-}
-
-fn serve(world: &World, settings: Settings) -> InProcess {
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let (stop, stopped) = oneshot::channel();
-    let paths = world.paths.clone();
-    let thread = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async move {
-            let running = daemon::start(&paths, settings, ops::system_clock()).await.unwrap();
-            ready_tx.send(()).unwrap();
-            let _ = stopped.await;
-            drop(running);
-        });
-    });
-    ready_rx.recv().unwrap();
-    InProcess { stop: Some(stop), thread: Some(thread) }
-}
-
-/// `git` in `dir` with a fixed identity and no user configuration.
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
-        .env("GIT_AUTHOR_NAME", "Ada")
-        .env("GIT_AUTHOR_EMAIL", "ada@example.com")
-        .env("GIT_COMMITTER_NAME", "Ada")
-        .env("GIT_COMMITTER_EMAIL", "ada@example.com")
-        .stdout(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
 
 fn first_field(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).split('\t').next().unwrap().trim().to_string()
@@ -143,11 +29,11 @@ fn first_field(output: &Output) -> String {
 
 /// Logs in, registers `dir` as a root and makes a project of it.
 fn project(world: &World, secret: &str, name: &str, dir: &Path) {
-    world.scry(&["login"], &format!("{secret}\n"));
+    world.scry_ok(&["login"], &format!("{secret}\n"));
     // Without the `\\?\` prefix Windows canonical paths carry.
-    let root = first_field(&world.scry(&["root", "add", dir.to_str().unwrap().trim_start_matches(r"\\?\")], ""));
-    world.scry(&["git", "discover", &root], "");
-    world.scry(&["project", "add", name, "--root", &root], "");
+    let root = first_field(&world.scry_ok(&["root", "add", dir.to_str().unwrap().trim_start_matches(r"\\?\")], ""));
+    world.scry_ok(&["git", "discover", &root], "");
+    world.scry_ok(&["project", "add", name, "--root", &root], "");
 }
 
 fn config(workspace_id: Id, secret: String) -> Config {
@@ -402,14 +288,14 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
     std::fs::create_dir_all(&work).unwrap();
     let work = std::fs::canonicalize(&work).unwrap();
     let work = work.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
-    alpha.scry(&["login"], &format!("{secret}\n"));
-    let root = first_field(&alpha.scry(&["root", "add", &work], ""));
-    let project = first_field(&alpha.scry(&["project", "add", "atlas", "--root", &root], ""));
+    alpha.scry_ok(&["login"], &format!("{secret}\n"));
+    let root = first_field(&alpha.scry_ok(&["root", "add", &work], ""));
+    let project = first_field(&alpha.scry_ok(&["project", "add", "atlas", "--root", &root], ""));
     let program: &[&str] =
         if cfg!(windows) { &["ping.exe", "-t", "127.0.0.1"] } else { &["/bin/sh", "-c", "exec cat"] };
     let mut args = vec!["new", "--project", &project, "--cwd", &work, "--label", "worker", "--"];
     args.extend_from_slice(program);
-    let session = first_field(&alpha.scry(&args, ""));
+    let session = first_field(&alpha.scry_ok(&args, ""));
 
     let workspace_id = alpha.descriptor().workspace_id;
     let dialers = vec![Dialer {
@@ -457,7 +343,7 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         assert_eq!(row.value.get("state").and_then(serde_json::Value::as_str), Some("running"));
         assert_eq!(app.workspaces[0].rows_of("session").count(), 1, "no session was created");
     });
-    let listed = String::from_utf8_lossy(&alpha.scry(&["ls"], "").stdout).to_string();
+    let listed = String::from_utf8_lossy(&alpha.scry_ok(&["ls"], "").stdout).to_string();
     assert_eq!(listed.lines().count(), 1, "{listed}");
     assert!(listed.contains(&session) && listed.contains("running"), "{listed}");
 }
@@ -548,7 +434,7 @@ mod terminals {
         std::fs::create_dir_all(&work).unwrap();
         let work = std::fs::canonicalize(&work).unwrap();
         let agent = alpha.root.join("fixture-agent.sh");
-        std::fs::write(&agent, include_str!("../../../../scripts/tui-fixtures/fixture-agent.sh")).unwrap();
+        std::fs::write(&agent, include_str!("../fixtures/fixture-agent.sh")).unwrap();
         let settings = Settings::parse(&format!(
             r#"{{"profiles": {{"fixture-agent": {{"name": "Fixture agent", "kind": "program",
                 "program": ["/bin/sh", "{}"], "agent": true}}}}}}"#,
@@ -704,11 +590,7 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
     let repo = alpha.root.join("atlas");
     std::fs::create_dir_all(repo.join("images")).unwrap();
     let repo = std::fs::canonicalize(&repo).unwrap();
-    std::fs::write(
-        repo.join("images/checker.png"),
-        include_bytes!("../../../../scripts/tui-fixtures/repo/images/checker.png"),
-    )
-    .unwrap();
+    std::fs::write(repo.join("images/checker.png"), include_bytes!("../fixtures/repo/images/checker.png")).unwrap();
     let readme = repo.join("README.md");
     std::fs::write(&readme, "# Atlas\n\nFirst version.\n\n![checker](images/checker.png)\n").unwrap();
     git(&repo, &["init", "-q"]);
