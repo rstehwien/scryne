@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–07, 09 and 10 complete; Phase 08's open observations and tasks move to the daily-use spec's hand testing (none passed). 014 awaits the owner's close.
+Status: closed by the owner on 2026-12-06. Phases 01–07, 09 and 10 complete; Phase 08's open observations and tasks move to the daily-use spec (017), which automates what it can and hand-tests the rest (none passed).
 
 ## Run rules
 

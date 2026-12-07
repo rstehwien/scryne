@@ -1,4 +1,4 @@
-# Spec 015-file-operations: file and folder operations and local draft recovery
+# Spec 016-file-operations: file and folder operations and local draft recovery
 
 ## Goal
 

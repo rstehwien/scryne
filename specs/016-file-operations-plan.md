@@ -1,7 +1,9 @@
-# Plan 015-file-operations
+# Plan 016-file-operations
 
-Spec: [015-file-operations-spec.md](015-file-operations-spec.md).
-Status: not started; awaiting approval.
+Spec: [016-file-operations-spec.md](016-file-operations-spec.md).
+Status: not started; awaiting approval. Runs after 015 (TUI groundwork); the
+TUI module paths below follow 015's split of `App`. Renumbered from 015 on
+2026-12-06.
 
 ## Run rules
 
@@ -16,7 +18,11 @@ developer's. Every agent phase follows these rules.
   `sha2`. Stop and report if a dependency fails a check.
 - Tests never touch the user's own daemon, client directories or Trash. Trash
   sits behind one platform seam; tests use a Trash inside the test's temporary
-  directory, or a seam that reports it unavailable.
+  directory, or a seam that reports it unavailable. Tests of the real platform
+  Trash run only when `SCRYNE_TEST_REAL_TRASH=1`, which CI sets on its
+  disposable Linux, macOS and Windows runners.
+- A check that a test can make is a test, run by `cargo test --workspace` on
+  all three CI runners, not a developer observation (`AGENTS.md`).
 - Daemon tests extend `app/crates/scryned/tests/files.rs`; CLI tests reuse the
   temporary-daemon harness in `app/crates/scry/tests/cli.rs`; TUI tests use
   `TestBackend` and the scripted mode in `app/crates/scry/src/tui/scripted.rs`.
@@ -47,11 +53,13 @@ Goal: `scryned` creates folders, renames and moves within one filesystem, and de
   changed revision, outside root, link source, unavailable Trash with and
   without `permanent`, operation lookup after a dropped reply, and the watch
   events produced.
+- With `SCRYNE_TEST_REAL_TRASH=1`, a delete reaches the platform's real Trash
+  on Linux (no desktop session), macOS and Windows, and a case-only rename
+  works on the macOS and Windows runners' case-insensitive volumes; CI sets it.
 
 ### Developer observations (Phase 07)
-- Delete to Trash on Linux without a desktop session, on macOS over SSH, and on
-  Windows; the item appears in that platform's Trash.
-- Case-only rename on macOS and Windows.
+- Delete to Trash on macOS over SSH; the item appears in the Trash. Not
+  automated: CI has no SSH session into a signed-in Mac.
 
 ### Out of scope
 - Copy, cross-filesystem rename, client and TUI.
@@ -131,9 +139,8 @@ Goal: every file and folder operation is available in `scry tui`.
 ### Acceptance criteria
 - Tests cover each dialog, conflict and Replace, document following, Deleted on
   host, and progress with cancel.
-
-### Developer observations (Phase 07)
-- Each command against the sandbox's second workspace.
+- The commands run against a second temporary daemon, as the sandbox's second
+  workspace would.
 
 ### Out of scope
 - Draft recovery.
@@ -154,9 +161,8 @@ Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on l
 ### Acceptance criteria
 - Tests cover checkpoint timing, restore, release, budget, write failure and the lock.
 - A test kills `scry tui` mid-edit, restarts it and finds the draft restored.
-
-### Developer observations (Phase 07)
-- Kill the terminal mid-edit and relaunch; start a second `scry tui`.
+- A second `scry tui` against the same client directory opens documents
+  read-only and says why.
 
 ### Risks / blockers
 - The kill test needs a TUI held running under scripted input; add a hold to
@@ -175,11 +181,12 @@ Goal: `docs/tui-walkthrough.md` covers each operation and crash recovery.
 
 ## Phase 07 - Developer testing
 
-Goal: the developer runs the walkthrough and records observations, together with 014 Phase 08.
+Goal: the developer records the few observations no test can make, with the daily-use spec's hand testing.
 
 ### Tasks
-- [ ] Record the observations listed under Phases 01, 04 and 05.
-- [ ] Chosen fixes go to 014 Phase 09.
+- [ ] Record the observation listed under Phase 01.
+- [ ] Look over each dialog in the review captures (015) or a real terminal.
+- [ ] Chosen fixes go to the daily-use spec (017).
 
 ### Acceptance criteria
 - Every observation is marked passed, failed or deferred by the developer.

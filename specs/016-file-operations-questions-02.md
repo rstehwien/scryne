@@ -1,6 +1,6 @@
-# 015-file-operations questions 02
+# 016-file-operations questions 02
 
-[Questions 01](015-file-operations-questions-01.md) is folded into the spec,
+[Questions 01](016-file-operations-questions-01.md) is folded into the spec,
 except questions 8 and 9, which come back with more context as questions 1 and
 2. Questions 3 to 5 come from the answers to 01's questions 3 to 5. Answer with
 `> Decision:` under each question, then run `fold-questions` for this file.

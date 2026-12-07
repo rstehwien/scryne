@@ -164,7 +164,7 @@ Owned deferrals:
 | [-] | Phase 08's open observations and tasks | Daily-use spec's hand testing (I2) |
 | [-] | Hybrid Markdown editing; Mermaid theming | Markdown spec (`TODO.md:304`) |
 | [-] | Split tabs | Split-tabs spec (`TODO.md:317`) |
-| [-] | Scratch, Save as, Trash (scripted today) | Scratch spec (`TODO.md:336`), 015 |
+| [-] | Scratch, Save as, Trash (scripted today) | Scratch spec (`TODO.md`), 016 file operations (was 015) |
 | [-] | Three-way merge in Review | Merge spec (`TODO.md:333`) |
 | [-] | `host.open`, detected profiles, Git program, resize admission | Protocol-next (`TODO.md:339`) |
 | [-] | 8 `cargo audit` warnings from `resvg`/`syntect`/`opener` trees | Allowed by `AGENTS.md`; watch upstream |
@@ -192,3 +192,6 @@ Phase 10 commit ("014: Phase 10 final review fixes"). Its Evidence block in
 [the plan](014-tui-prototype-plan.md) has one row per item, with the change
 and the tests or checks. C3, C6, C7, T1 and T2 are deferred to the daily-use
 spec. Every `AGENTS.md` check passes after it, with 542 tests.
+
+The owner closed 014 on 2026-12-06. T1, T2 and C7 moved to 015 (TUI
+groundwork); file operations became 016 and daily use 017.
