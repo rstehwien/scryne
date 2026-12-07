@@ -1,5 +1,11 @@
 # The AGENTS.md verification on every push, on each operating system scryned
 # supports, with the programs each build produces kept as artifacts.
+#
+# Every integration test runs on every runner: each runner installs the
+# programs its tests need and names them in SCRYNE_TEST_REQUIRE, so a test
+# whose program is missing fails instead of skipping. Each OS also keeps a
+# test bundle (app/integration-tests/bundle/make.sh) beside its programs, and
+# the bundle job runs it on a runner whose Rust toolchain is removed.
 name: ci
 
 on:
@@ -21,8 +27,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            require: node sshd podman docker bash shellcheck pwsh
+          - os: macos-latest
+            require: node sshd bash shellcheck pwsh
+          - os: windows-latest
+            require: node
     runs-on: ${{ matrix.os }}
+    env:
+      SCRYNE_TEST_REQUIRE: ${{ matrix.require }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -32,6 +46,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Podman, Docker, PowerShell and ShellCheck come with the Ubuntu image;
+      # installing them again is a no-op that names what the tests need.
+      - name: Test programs (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-server podman shellcheck
+          docker --version
+          pwsh --version
+      - name: Test programs (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install shellcheck
+          command -v pwsh || brew install --cask powershell
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-fail-fast
@@ -43,7 +74,6 @@ jobs:
       - name: Windows cross-compile check
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64
           rustup target add x86_64-pc-windows-gnu
           cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
@@ -69,3 +99,74 @@ jobs:
             app/target/release/scry
             app/target/release/scry.exe
           if-no-files-found: error
+      # A tarball keeps the executable bits an artifact's zip loses.
+      - name: Test bundle
+        shell: bash
+        run: |
+          integration-tests/bundle/make.sh target/bundle/scryne-tests target/release
+          tar -czf target/bundle/scryne-tests-${{ matrix.os }}.tar.gz -C target/bundle/scryne-tests .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scryne-tests-${{ matrix.os }}
+          path: app/target/bundle/scryne-tests-${{ matrix.os }}.tar.gz
+          if-no-files-found: error
+
+  # The test bundle on a machine without Rust: no checkout, and the runner's
+  # toolchain moved out of the way before the suite runs.
+  bundle:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            require: node sshd podman docker bash shellcheck pwsh
+          - os: macos-latest
+            require: node sshd bash shellcheck pwsh
+          - os: windows-latest
+            require: node
+    runs-on: ${{ matrix.os }}
+    env:
+      SCRYNE_TEST_REQUIRE: ${{ matrix.require }}
+    defaults:
+      run:
+        working-directory: .
+        shell: bash
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Test programs (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-server podman shellcheck
+          docker --version
+          pwsh --version
+      - name: Test programs (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install shellcheck
+          command -v pwsh || brew install --cask powershell
+      - uses: actions/download-artifact@v8
+        with:
+          name: scryne-tests-${{ matrix.os }}
+          path: download
+      - name: No Rust toolchain
+        run: |
+          mv "$HOME/.cargo" "$HOME/.cargo-moved"
+          if [ -d "$HOME/.rustup" ]; then mv "$HOME/.rustup" "$HOME/.rustup-moved"; fi
+          for tool in cargo rustc rustup; do
+            if command -v "$tool"; then echo "$tool is still on PATH"; exit 1; fi
+          done
+      - name: Unpack
+        run: |
+          mkdir scryne-tests
+          tar -xzf download/scryne-tests-${{ matrix.os }}.tar.gz -C scryne-tests
+      - name: Run the suite (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: scryne-tests/run-suite.sh
+      - name: Run the suite (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scryne-tests\run-suite.ps1

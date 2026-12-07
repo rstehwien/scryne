@@ -232,7 +232,7 @@ fn only_target(rest: &str) -> Result<Target, String> {
 
 /// The directory of capture scripts.
 pub fn directory() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("captures")
+    crate::programs::crate_dir().join("captures")
 }
 
 /// The scripts' names, in the order the review page shows them: by name.

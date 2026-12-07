@@ -6,6 +6,11 @@
 //! `cargo` running the tests and into the same target directory, before the
 //! first program starts. `SCRYNE_TEST_BIN` names a directory of built ones to
 //! run instead, as on a machine without a Rust toolchain.
+//!
+//! The files the suite reads (fixtures, capture scripts, platform scripts,
+//! the Node clients) come from the checkout the suite was built in, or from
+//! the directory `SCRYNE_TEST_ROOT` names, laid out like the repository, as
+//! in the CI test bundle.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -15,7 +20,15 @@ use std::sync::OnceLock;
 /// The variable naming a directory whose `scry` and `scryned` the suite runs.
 pub const BIN_VARIABLE: &str = "SCRYNE_TEST_BIN";
 
+/// The variable naming a directory laid out like the repository, whose
+/// files the suite reads instead of the checkout's.
+pub const ROOT_VARIABLE: &str = "SCRYNE_TEST_ROOT";
+
+/// The WebAssembly client core's file name.
+const WASM: &str = "scryne_client.wasm";
+
 static BIN: OnceLock<PathBuf> = OnceLock::new();
+static CORE: OnceLock<PathBuf> = OnceLock::new();
 
 /// The directory holding the `scry` and `scryned` the suite runs.
 pub fn bin_dir() -> &'static Path {
@@ -35,15 +48,45 @@ pub fn scryned() -> PathBuf {
     bin_dir().join(executable("scryned"))
 }
 
-/// The Scryne repository this crate is in.
+/// The WebAssembly client core (`scryne-client` built for
+/// `wasm32-unknown-unknown`): `scryne_client.wasm` in `SCRYNE_TEST_BIN`'s
+/// directory when it holds one, otherwise built once per test process with
+/// the `cargo` running the tests, in the tests' profile.
+pub fn wasm() -> &'static Path {
+    CORE.get_or_init(|| {
+        let given = std::env::var_os(BIN_VARIABLE).filter(|dir| !dir.is_empty()).map(|_| bin_dir().join(WASM));
+        match given.filter(|core| core.is_file()) {
+            Some(core) => core,
+            None => build_wasm(),
+        }
+    })
+}
+
+/// The Scryne repository: `SCRYNE_TEST_ROOT`, or the checkout this crate is
+/// in.
 pub fn repo_root() -> PathBuf {
-    workspace().parent().expect("the workspace is in the repository").to_path_buf()
+    root(std::env::var_os(ROOT_VARIABLE))
+}
+
+/// The repository `given` names, made absolute, or the checkout.
+fn root(given: Option<OsString>) -> PathBuf {
+    match given.filter(|dir| !dir.is_empty()) {
+        Some(dir) => std::path::absolute(&dir)
+            .unwrap_or_else(|error| panic!("{ROOT_VARIABLE} {}: {error}", Path::new(&dir).display())),
+        None => workspace().parent().expect("the workspace is in the repository").to_path_buf(),
+    }
+}
+
+/// This crate's directory in the repository: its fixtures, capture scripts
+/// and platform scripts.
+pub fn crate_dir() -> PathBuf {
+    repo_root().join("app").join("integration-tests")
 }
 
 /// The TUI fixtures: the repository, projects and fixture agent the tests and
 /// `scripts/tui-sandbox` share.
 pub fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+    crate_dir().join("fixtures")
 }
 
 /// A program on `PATH`, or at one of `also`.
@@ -97,26 +140,55 @@ fn built_dir(messages: &str) -> Option<PathBuf> {
     })
 }
 
-/// Builds `scry` and `scryned` with the `cargo` running the tests.
-fn build() -> PathBuf {
+/// The `.wasm` file of the `scryne_client` artifact named in `cargo
+/// build`'s JSON messages.
+fn built_wasm(messages: &str) -> Option<PathBuf> {
+    messages.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()).find_map(|message| {
+        let artifact = message["reason"] == "compiler-artifact" && message["target"]["name"] == "scryne_client";
+        let files = message["filenames"].as_array().filter(|_| artifact)?;
+        files
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(PathBuf::from)
+            .find(|file| file.extension() == Some("wasm".as_ref()))
+    })
+}
+
+/// `cargo build` with `args`, by the `cargo` running the tests, in the
+/// tests' profile: its JSON messages, or a panic saying `what` failed.
+fn cargo_build(args: &[&str], what: &str) -> String {
     let cargo: OsString = std::env::var_os("CARGO")
         .or_else(|| option_env!("CARGO").map(OsString::from))
         .unwrap_or_else(|| "cargo".into());
     let test = std::env::current_exe().expect("the test executable's path");
     let built = Command::new(&cargo)
         .current_dir(workspace())
-        .args(["build", "--quiet", "--bins", "-p", "scry", "-p", "scryned", "--message-format=json-render-diagnostics"])
+        .args(["build", "--quiet", "--message-format=json-render-diagnostics"])
+        .args(args)
         .args(profile_args(&test))
         .output()
         .unwrap_or_else(|error| panic!("cannot run {}: {error}; set {BIN_VARIABLE}", cargo.display()));
-    let messages = String::from_utf8_lossy(&built.stdout);
+    let messages = String::from_utf8_lossy(&built.stdout).into_owned();
     assert!(
         built.status.success(),
-        "building scry and scryned failed; set {BIN_VARIABLE} to run built ones\n{}{messages}",
+        "building {what} failed; set {BIN_VARIABLE} to run built ones\n{}{messages}",
         String::from_utf8_lossy(&built.stderr)
     );
+    messages
+}
+
+/// Builds `scry` and `scryned` with the `cargo` running the tests.
+fn build() -> PathBuf {
+    let messages = cargo_build(&["--bins", "-p", "scry", "-p", "scryned"], "scry and scryned");
     let dir = built_dir(&messages).unwrap_or_else(|| panic!("cargo build named no scry executable:\n{messages}"));
     given(&dir).unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// Builds the WebAssembly client core with the `cargo` running the tests.
+fn build_wasm() -> PathBuf {
+    let messages =
+        cargo_build(&["-p", "scryne-client", "--target", "wasm32-unknown-unknown"], "the WebAssembly client core");
+    built_wasm(&messages).unwrap_or_else(|| panic!("cargo build named no {WASM}:\n{messages}"))
 }
 
 #[cfg(test)]
@@ -157,5 +229,27 @@ mod tests {
         .join("\n");
         assert_eq!(built_dir(&messages), Some(PathBuf::from("/t/debug")));
         assert_eq!(built_dir(r#"{"reason":"build-finished","success":true}"#), None);
+    }
+
+    #[test]
+    fn the_core_is_the_wasm_file_of_the_client_artifact() {
+        let messages = [
+            r#"{"reason":"compiler-artifact","target":{"name":"scryne_protocol"},"filenames":["/t/w/libscryne_protocol.rlib"]}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"scryne_client"},"filenames":["/t/w/libscryne_client.rlib","/t/w/scryne_client.wasm"]}"#,
+        ]
+        .join("\n");
+        assert_eq!(built_wasm(&messages), Some(PathBuf::from("/t/w/scryne_client.wasm")));
+        assert_eq!(built_wasm(&messages[..messages.find('\n').unwrap()]), None);
+    }
+
+    #[test]
+    fn the_root_variable_names_the_repository_or_the_checkout_is_used() {
+        let checkout = root(None);
+        assert_eq!(checkout.join("app").join("integration-tests"), Path::new(env!("CARGO_MANIFEST_DIR")));
+        assert_eq!(root(Some(OsString::new())), checkout, "an empty variable names nothing");
+        let bundle = std::env::temp_dir().join("bundle").join("repo");
+        assert_eq!(root(Some(bundle.clone().into_os_string())), bundle);
+        let relative = root(Some("repo".into()));
+        assert_eq!(relative, std::env::current_dir().unwrap().join("repo"), "made absolute");
     }
 }

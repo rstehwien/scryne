@@ -4,7 +4,8 @@
 //! without anyone noticing.
 
 /// The variable naming the programs that must be present, separated by
-/// commas or whitespace: `sshd`, `podman`, `docker`, `node`.
+/// commas or whitespace: `sshd`, `podman`, `docker`, `node`, `bash`,
+/// `shellcheck`, `pwsh`.
 pub const VARIABLE: &str = "SCRYNE_TEST_REQUIRE";
 
 /// Whether `SCRYNE_TEST_REQUIRE` names `program`.

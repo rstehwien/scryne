@@ -1,15 +1,23 @@
 //! The platform rows scripts in `platform/`: the steps no test reaches, run
-//! by a person on a particular host. Here they only have to parse: `rows.sh`
-//! in `bash` (and `shellcheck`, where the host has it), and `rows.ps1` in
-//! Windows PowerShell on Windows, or `pwsh` where the host has it.
+//! by a person on a particular host, and the test bundle's scripts in
+//! `bundle/`. Here they only have to parse: the shell scripts in `bash` and
+//! `shellcheck`, and the PowerShell ones in Windows PowerShell on Windows, or
+//! `pwsh` elsewhere. A host without `shellcheck` or `pwsh` skips that part,
+//! unless `SCRYNE_TEST_REQUIRE` names it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use scryne_integration_tests::{err, find, out};
+use scryne_integration_tests::require::skip;
+use scryne_integration_tests::{crate_dir, err, find, out};
 
 fn script(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("platform").join(name)
+    crate_dir().join("platform").join(name)
+}
+
+/// The test bundle's scripts (`bundle/`).
+fn bundle(name: &str) -> PathBuf {
+    crate_dir().join("bundle").join(name)
 }
 
 fn passes(command: &mut Command, what: &str) {
@@ -17,38 +25,60 @@ fn passes(command: &mut Command, what: &str) {
     assert!(output.status.success(), "{what} failed:\n{}{}", out(&output), err(&output));
 }
 
+/// `bash -n` and, where the host has it, `shellcheck` over `scripts`.
 #[cfg(unix)]
-#[test]
-fn rows_sh_parses_and_passes_shellcheck() {
-    let rows = script("rows.sh");
-    passes(Command::new("bash").arg("-n").arg(&rows), "bash -n rows.sh");
+fn shell_scripts_pass(test: &str, scripts: &[PathBuf]) {
+    for script in scripts {
+        passes(Command::new("bash").arg("-n").arg(script), &format!("bash -n {}", script.display()));
+    }
     match find("shellcheck", &[]) {
-        Some(shellcheck) => passes(Command::new(shellcheck).arg(&rows), "shellcheck rows.sh"),
-        None => println!("rows_sh_parses_and_passes_shellcheck: no shellcheck on this host; bash -n only"),
+        Some(shellcheck) => passes(Command::new(shellcheck).args(scripts), "shellcheck"),
+        None => skip(test, "shellcheck", "no shellcheck on this host; bash -n only"),
     }
 }
 
-/// PowerShell's own parser over `rows.ps1`: each error with its line.
+#[cfg(unix)]
+#[test]
+fn rows_sh_parses_and_passes_shellcheck() {
+    shell_scripts_pass("rows_sh_parses_and_passes_shellcheck", &[script("rows.sh")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_bundle_scripts_parse_and_pass_shellcheck() {
+    shell_scripts_pass("the_bundle_scripts_parse_and_pass_shellcheck", &[bundle("make.sh"), bundle("run-suite.sh")]);
+}
+
+/// PowerShell's own parser over `$env:PS1`: each error with its line.
 const PARSE: &str = "$errors = $null; \
-    [void][System.Management.Automation.Language.Parser]::ParseFile($env:ROWS_PS1, [ref]$null, [ref]$errors); \
+    [void][System.Management.Automation.Language.Parser]::ParseFile($env:PS1, [ref]$null, [ref]$errors); \
     foreach ($e in $errors) { '{0}: {1}' -f $e.Extent.StartLineNumber, $e.Message }; \
     if ($errors) { exit 1 }";
 
-#[test]
-fn rows_ps1_parses_in_powershell() {
+/// `script` through PowerShell's parser: Windows PowerShell on Windows,
+/// `pwsh` elsewhere.
+fn parses_in_powershell(test: &str, script: &Path) {
     let shell = if cfg!(windows) {
         Some(find("powershell", &[]).expect("Windows has Windows PowerShell on PATH"))
     } else {
         find("pwsh", &[])
     };
     let Some(shell) = shell else {
-        println!("rows_ps1_parses_in_powershell: no pwsh on this host");
+        skip(test, "pwsh", "no pwsh on this host");
         return;
     };
     passes(
-        Command::new(shell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", PARSE])
-            .env("ROWS_PS1", script("rows.ps1")),
-        "parsing rows.ps1",
+        Command::new(shell).args(["-NoProfile", "-NonInteractive", "-Command", PARSE]).env("PS1", script),
+        &format!("parsing {}", script.display()),
     );
+}
+
+#[test]
+fn rows_ps1_parses_in_powershell() {
+    parses_in_powershell("rows_ps1_parses_in_powershell", &script("rows.ps1"));
+}
+
+#[test]
+fn the_bundle_runner_parses_in_powershell() {
+    parses_in_powershell("the_bundle_runner_parses_in_powershell", &bundle("run-suite.ps1"));
 }

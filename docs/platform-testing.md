@@ -25,8 +25,9 @@ Terminal.
 Each push runs `.github/workflows/ci.yml` on Ubuntu, macOS and Windows, and
 keeps that runner's release binaries as an artifact: `scryne-macos-latest`
 (arm64), `scryne-windows-latest` (x86-64) and `scryne-ubuntu-latest` (Linux
-x86-64). CI builds no Linux arm64 binaries; see [Linux arm64
-rows](#linux-arm64-rows).
+x86-64). Beside each is `scryne-tests-<os>`, [the test
+bundle](#the-test-bundle) for the same build. CI builds no Linux arm64
+binaries; see [Linux arm64 rows](#linux-arm64-rows).
 
 ```sh
 gh run list --workflow ci --limit 5
@@ -66,7 +67,8 @@ Trash, the clipboard or the opener.
 | `tests/lifecycle.rs` | `scryned start` and a second start, a killed client or attach, a crash and the next command, `daemon stop` and `retire`, SIGTERM, pipes a launcher passes |
 | `tests/tui.rs` | `scry tui` end to end in a terminal session of a temporary daemon: the first screen, the palette, menus, mouse, editing and saving, a shell panel, resizing, quitting |
 | `tests/captures.rs` | The review captures, below |
-| `tests/platform.rs` | The rows scripts parse: `rows.sh` in `bash` and `shellcheck`, `rows.ps1` in PowerShell |
+| `tests/conformance.rs` | The Node clients in `app/node/` against `scryned` over private WSS with a throwaway CA: A04 (macOS and Linux), where the independent TypeScript light client and `scry` run the same scenario and their observations must agree, and the WebAssembly core's Node host connecting, synchronizing, attaching, typing and resolving a save conflict. They need Node 24 |
+| `tests/platform.rs` | The scripts parse: `rows.sh` and the bundle's `make.sh` and `run-suite.sh` in `bash` and `shellcheck`, `rows.ps1` and `run-suite.ps1` in PowerShell |
 
 From `app/`:
 
@@ -77,8 +79,65 @@ SCRYNE_TEST_BIN=/path/to/scryne-bin cargo test -p scryne-integration-tests
 
 | Variable | Effect |
 | --- | --- |
-| `SCRYNE_TEST_BIN` | A directory whose `scry` and `scryned` the suite runs instead of building its own, such as a CI artifact |
-| `SCRYNE_TEST_REQUIRE` | Programs that must be present, separated by commas or spaces: `sshd`, `podman`, `docker`, `node`, `bash`. A test whose program is missing prints why and passes; when this names the program, it fails instead |
+| `SCRYNE_TEST_BIN` | A directory whose `scry` and `scryned` the suite runs instead of building its own, such as a CI artifact; the WebAssembly core too, when it holds `scryne_client.wasm` |
+| `SCRYNE_TEST_REQUIRE` | Programs that must be present, separated by commas or spaces: `sshd`, `podman`, `docker`, `node`, `bash`, `shellcheck`, `pwsh`. A test whose program is missing prints why and passes; when this names the program, it fails instead |
+| `SCRYNE_TEST_ROOT` | A directory laid out like the repository whose fixtures, capture scripts, platform scripts and Node clients the tests read, as in the test bundle; by default, the checkout the suite was built in |
+
+CI runs every test on each runner, none skipped: each installs what its
+tests need and names it in `SCRYNE_TEST_REQUIRE`.
+
+| Runner | Installs | `SCRYNE_TEST_REQUIRE` |
+| --- | --- | --- |
+| Ubuntu | Node 24, OpenSSH server, Podman, ShellCheck (Docker, PowerShell and `bash` come with the image) | `node sshd podman docker bash shellcheck pwsh` |
+| macOS | Node 24, ShellCheck, PowerShell where the image lacks it (`sshd` and `bash` come with macOS) | `node sshd bash shellcheck pwsh` |
+| Windows | Node 24 (Windows PowerShell comes with Windows) | `node` |
+
+The Podman and Docker routes run on Linux only: the container runs this
+build's binaries.
+
+### The test bundle
+
+CI's `scryne-tests-<os>` artifact runs the suite on a machine without a
+Rust toolchain, against CI's build. It holds one tarball, which keeps the
+executable bits a zip loses:
+
+| Path | Holds |
+| --- | --- |
+| `bin/` | The release `scry`, `scryned` and `scryne_client.wasm` |
+| `tests/` | The suite's test executables, by name (`cli`, `routes`, `lifecycle`, `tui`, `captures`, `conformance`, `platform`, and the harness's own) |
+| `repo/` | The repository files the tests read, at their own paths |
+| `run-suite.sh`, or `run-suite.ps1` on Windows | The runner |
+
+```sh
+gh run download <run-id> --name scryne-tests-macos-latest --dir scryne-tests-dl
+mkdir scryne-tests && tar -xzf scryne-tests-dl/scryne-tests-macos-latest.tar.gz -C scryne-tests
+scryne-tests/run-suite.sh                 # every test, against scryne-tests/bin
+scryne-tests/run-suite.sh --nocapture     # arguments go to each test executable
+```
+
+```powershell
+mkdir scryne-tests; tar -xzf scryne-tests-dl\scryne-tests-windows-latest.tar.gz -C scryne-tests
+powershell -ExecutionPolicy Bypass -File scryne-tests\run-suite.ps1
+```
+
+The runner runs each executable in `tests/` from the bundle's copy of
+`app/integration-tests/`, with `SCRYNE_TEST_BIN` set to `bin/` unless it is
+already set, `SCRYNE_TEST_ROOT` to `repo/`, and `SCRYNE_TEST_REQUIRE`
+passed through, and exits 0 when every one passed. A rows script runs it
+through its suite hook: `rows.sh --suite scryne-tests/run-suite.sh <bin>`,
+or `rows.ps1 -Suite scryne-tests\run-suite.ps1 <bin>`. The bundle's own
+`repo/app/integration-tests/platform/` holds both rows scripts. On macOS,
+remove the quarantine attribute from a bundle a browser downloaded
+(`xattr -dr com.apple.quarantine scryne-tests`).
+
+CI's `bundle` job runs each OS's bundle with no checkout and the runner's
+Rust toolchain moved away. To make one from a checkout (Git Bash on
+Windows; needs `jq` and the `wasm32-unknown-unknown` target), from `app/`:
+
+```sh
+cargo build --release --bins
+integration-tests/bundle/make.sh ../scryne-tests target/release
+```
 
 ### Review captures
 
@@ -130,7 +189,8 @@ Section 1 runs the integration suite against the same binaries, with
 `SCRYNE_TEST_BIN` set to them and `SCRYNE_TEST_REQUIRE` passed through. In a
 checkout with `cargo` on the path it runs `cargo test -p
 scryne-integration-tests --no-fail-fast`; `--suite <program>` (`-Suite`)
-names another runner, such as a test bundle's, run with no arguments.
+names another runner, such as [the test bundle's](#the-test-bundle), run
+with no arguments.
 `--skip-suite` (`-SkipSuite`) leaves it out, as a `SKIP`, for a second run
 with the same binaries.
 

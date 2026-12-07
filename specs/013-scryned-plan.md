@@ -35,7 +35,7 @@ replaces every row; a row it does not cover is an evidence gap.
 | A01 | 06 | Two daemons with equal names stay separate; membership per daemon | Client layout: client spec |
 | A02 | 06, 09 | Concurrent metadata (06) and attention acks (09), stale revisions, restart incarnation | — |
 | A03 | 12 | Local, SSH to localhost, Podman, `--docker` through `podman-docker`, private WSS: bootstrap, token, list, attach, end, route loss | Mac → Ubuntu SSH (M7), Mac → Podman on the Mac (M9), Windows → Ubuntu SSH (W19): pass. Windows → Mac and private WSS (W20, W21): gaps, further runs pending developer evidence. Docker Engine: gap |
-| A04 | 15 | TypeScript client vs `scry`: pass (`scripts/node-clients.py a04`) | — |
+| A04 | 15 | TypeScript client vs `scry`: pass (`scripts/node-clients.py a04`; [015](015-groundwork-spec.md) replaced it with `app/integration-tests/tests/conformance.rs`) | — |
 | A05 | 05 | Descriptor owner and mode, stale descriptor, wrong key or workspace | macOS modes (M3) and Windows DACL (W05): pass; Windows DACL also a CI test |
 | A06 | 05 | Allowed, disallowed, null and absent Origin; token always required | Real browser page: client spec |
 | A07 | 05 | Lost issue, revoke, connection close per token | Client drafts: client spec |

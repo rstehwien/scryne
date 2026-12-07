@@ -36,4 +36,9 @@ Rust stable 1.96 or newer, and for the verification in
 | `scripts/record-terminals.sh` | Records the PTY output the checkpoint fidelity test replays (`crates/scryned/tests/recordings`) |
 | `scripts/ptyprobe.py` | Runs a command in a PTY and prints its OSC reports; used by the recorder |
 | `scripts/static-build.sh` | Static musl builds of the binaries for x86-64 and arm64 Linux |
-| `scripts/node-clients.py` | Runs the Node clients in `node/` against an isolated daemon on Linux or macOS: `a04` compares the independent TypeScript light client (`node/light-client`, written from the protocol reference alone) with `scry`; `wasm` runs the Node host of the WebAssembly core (`node/wasm-host.mjs`). Needs Node 24 and OpenSSL |
+
+`node/` holds two Node clients: the independent TypeScript light client
+(`node/light-client`, written from the protocol reference alone) and the Node
+host of the WebAssembly core (`node/wasm-host.mjs`).
+`integration-tests/tests/conformance.rs` runs them against a real daemon when
+Node 24 is on `PATH`; see [platform testing](../docs/platform-testing.md).

@@ -13,8 +13,9 @@
 // SCRYNE_TOKEN_FILE, SCRYNE_SESSION (a running session showing `ready`),
 // SCRYNE_FILE (a file under a root; it is changed and saved), SCRYNE_PENDING
 // (a directory for pending-save records). Trust the daemon's certificate
-// with NODE_EXTRA_CA_CERTS. `app/scripts/node-clients.py wasm` sets all of
-// this up. Exit status 0 when every step passed.
+// with NODE_EXTRA_CA_CERTS. The conformance tests
+// (`app/integration-tests/tests/conformance.rs`) set all of this up. Exit
+// status 0 when every step passed.
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";

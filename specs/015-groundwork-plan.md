@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–06 complete (pending CI on macOS and Windows; `rows.ps1` parses only there); Phase 07 next.
+Status: Phases 01–07 complete locally; CI on all three runners, the bundle job, and `rows.ps1` and `run-suite.ps1` parsing are pending a push; Phase 08 next.
 
 ## Run rules
 
@@ -799,10 +799,10 @@ Deviations:
 Goal: CI runs everything with nothing skipped, and a machine without Rust runs the suite.
 
 ### Tasks
-- [ ] `tests/conformance.rs`: the A04 comparison and the WebAssembly host,
+- [x] `tests/conformance.rs`: the A04 comparison and the WebAssembly host,
       with `rcgen` for the CA; delete `app/scripts/node-clients.py`.
-- [ ] CI: install the spec's programs per runner; set `SCRYNE_TEST_REQUIRE`.
-- [ ] Per-OS bundle: test executables, fixtures and a runner script, uploaded
+- [x] CI: install the spec's programs per runner; set `SCRYNE_TEST_REQUIRE`.
+- [x] Per-OS bundle: test executables, fixtures and a runner script, uploaded
       beside the binaries; a CI job runs it with no `cargo` on `PATH`.
 
 ### Acceptance criteria
@@ -811,6 +811,157 @@ Goal: CI runs everything with nothing skipped, and a machine without Rust runs t
 ### Risks / blockers
 - Podman or `sshd` behaving differently on CI's Ubuntu; fix the harness, not
   by dropping the requirement.
+
+### Evidence
+
+Tests added (`app/integration-tests/`):
+
+- `tests/conformance.rs` (3): what `app/scripts/node-clients.py` did, now
+  deleted. Each test starts `scryned serve` (the built program) with a
+  private WSS listener whose certificate (`localhost`, `127.0.0.1`,
+  `serverAuth`) a throwaway `rcgen` CA issued, logs `scry` in over that
+  route as profile `nodes`, and gives Node a token from `scryned token new`
+  and the CA through `NODE_EXTRA_CA_CERTS`. Node is `node` on `PATH`, 24 or
+  newer; otherwise `skip(..., "node", ...)`.
+  - `a04::a04_the_typescript_light_client_observes_what_scry_does` (Unix):
+    `node/light-client/a04.ts` runs its scenario; `scry` runs the same steps
+    (version, root list, `new` of the fixture, attach through pipes and the
+    last drawn screen, stat, cat, put, a stale put, a missing file,
+    reattach, end); the 19 comparisons of the script must all be `same`,
+    and no TypeScript step may record `failed`. The report, with the
+    TypeScript-only observations, is printed.
+  - `the_webassembly_core_connects_synchronizes_attaches_types_and_resolves_a_conflict`
+    (all systems): `node/wasm-host.mjs` against a session showing `ready`
+    (`/bin/sh -c 'echo ready; exec cat'`; on Windows a Windows PowerShell
+    `[Console]::ReadLine()` loop); every `ok` step must print and the file
+    must hold the core's text.
+  - `a04::scry_screens_parse_into_rows_runs_and_the_cursor`: the port of the
+    script's screen and SGR parsing.
+  - Red: the rows comparison and the saved text, each inverted, failed
+    (`DIFFERS screen …: rows`, the file assertion), then passed restored.
+    `PATH` without `node` skipped both and printed why; with
+    `SCRYNE_TEST_REQUIRE=node` both failed naming the variable.
+- `tests/platform.rs` (+2): `the_bundle_scripts_parse_and_pass_shellcheck`
+  (Unix) and `the_bundle_runner_parses_in_powershell`; the existing two now
+  skip through `require::skip` with the names `shellcheck` and `pwsh`
+  (they printed and passed before).
+- Harness unit tests (+2): the core's `.wasm` from `cargo build`'s messages;
+  `SCRYNE_TEST_ROOT` and the checkout fallback.
+
+Harness changes:
+
+- `programs.rs`: `SCRYNE_TEST_ROOT` names a directory laid out like the
+  repository (made absolute); `repo_root()`, the new `crate_dir()`, and
+  through them `fixtures()`, `capture::directory()`, the platform scripts,
+  the Node clients and `scripts/scryned-container.sh` read from it, with the
+  compile-time checkout as the fallback. `wasm()`: `scryne_client.wasm` in
+  `SCRYNE_TEST_BIN` when it holds one, else built once with the tests'
+  `cargo` and profile (`cargo_build` now shared with the programs' build).
+- `routes.rs`: the Podman and Docker routes are `cfg(target_os = "linux")`
+  (the container runs this build's binaries; on macOS and Windows they
+  always skipped).
+
+CI (`.github/workflows/ci.yml`), job `verify`, per runner:
+
+| Runner | Installs | `SCRYNE_TEST_REQUIRE` |
+| --- | --- | --- |
+| Ubuntu | `actions/setup-node@v7` Node 24; `apt-get install openssh-server podman shellcheck` (Podman, ShellCheck, Docker, `pwsh` are on the image; the step prints Docker's and PowerShell's versions) | `node sshd podman docker bash shellcheck pwsh` |
+| macOS | Node 24; `brew install shellcheck`; `brew install --cask powershell` if `pwsh` is missing | `node sshd bash shellcheck pwsh` |
+| Windows | Node 24 | `node` |
+
+The skip names in the harness and tests: `bash` (cli, Unix), `sshd` (routes,
+Unix), `podman`, `docker` (routes, now Linux only), `node` (conformance),
+`shellcheck` (platform, Unix), `pwsh` (platform, not Windows, where
+Windows PowerShell is expected). Each runner names every one its tests can
+reach. The only other early exit, `links`' unwritable directory for a user
+who writes anywhere, is root only; no runner runs as root.
+
+After the release build, each runner runs
+`integration-tests/bundle/make.sh target/bundle/scryne-tests target/release`
+(bash; Git Bash on Windows) and uploads the tarball as `scryne-tests-<os>`
+beside `scryne-<os>`. Job `bundle` (needs `verify`, same matrix and
+requirements, no checkout): installs the same programs, downloads the
+tarball, moves `~/.cargo` and `~/.rustup` away and fails if `cargo`,
+`rustc` or `rustup` is still on `PATH`, unpacks, and runs `run-suite.sh`
+(or `powershell -File run-suite.ps1` on Windows).
+
+Bundle (`app/integration-tests/bundle/`):
+
+- `make.sh <out> [<bin>]`: `bin/` (release `scry`, `scryned`, and the
+  release `scryne_client.wasm`), `tests/` (`cargo test --release --no-run
+  -p scryne-integration-tests --message-format=json`, through `jq`, each
+  executable by target name: `captures`, `cli`, `conformance`, `lifecycle`,
+  `platform`, `routes`, `tui` and the harness's `scryne_integration_tests`),
+  `repo/` (`app/integration-tests/{fixtures,captures,platform,bundle}`,
+  `app/node`, `scripts/scryned-container.sh`), and `run-suite.sh` or, on
+  Windows, `run-suite.ps1`. CI tars it, as an artifact's zip loses the
+  executable bits.
+- The runners set `SCRYNE_TEST_BIN` to `bin/` unless set (as the rows
+  scripts' `--suite`/`-Suite` sets it) and `SCRYNE_TEST_ROOT` to `repo/`,
+  run each executable from `repo/app/integration-tests/` with the runner's
+  arguments, and exit 1 naming the failures.
+- `docs/platform-testing.md`: the conformance file, the variables
+  (`SCRYNE_TEST_ROOT`, `shellcheck`, `pwsh`), the per-runner table, and a
+  "The test bundle" section (layout, download, run, the rows hook, making
+  one).
+
+Local runs (Linux; `node --version` v24.16.0):
+
+- `cargo test -p scryne-integration-tests --test conformance`: 3 passed,
+  all 19 A04 comparisons `same`.
+- Bundle: made from `target/release` (48 MB tarball; with debug test
+  executables it was 715 MB, so they are release builds), unpacked into a
+  scratch directory, run with `env -i … PATH=/usr/bin:/bin:<node's dir>
+  CARGO=/nonexistent/cargo SCRYNE_TEST_REQUIRE="node sshd podman docker
+  bash shellcheck"` (no `cargo` or `rustc` on `PATH`; a `cargo` the harness
+  tried would have failed): all 8 executables passed (88 tests) in 39 s.
+- `rows.sh --suite <bundle>/run-suite.sh <bundle>/bin` (local route, the
+  bundle's own copy, same `PATH`): `RESULT PASSED (14 checks, 0 skipped)`,
+  the suite inside it all passed. A runner given a directory without the
+  programs exited 1 with `FAILED: lifecycle`.
+- The owner's daemons were the same before and after every run.
+- The workflow parses as YAML; actionlint is not installed and running it
+  in a container was refused here. `shellcheck` passes on `make.sh`,
+  `run-suite.sh` and `rows.sh`. No PowerShell here, so `run-suite.ps1` is
+  unparsed locally (`platform.rs` parses it on the Windows runner and with
+  `pwsh` on Ubuntu and macOS).
+
+Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
+--workspace --all-targets -- -D warnings` pass; `cargo test --workspace`
+pass (597, was 590; with `SCRYNE_TEST_REQUIRE="node sshd podman docker bash
+shellcheck"`); both wasm32 builds pass; Windows clippy and build pass;
+`cargo audit` pass (8 allowed warnings); `cargo deny check licenses` pass.
+No new dependency (`rcgen` was already the crate's dev-dependency).
+
+References fixed: `app/README.md` (the script's row replaced by a note on
+`node/` and the conformance tests), `app/node/wasm-host.mjs`'s header, and
+the open 013 plan's A04 row. Phase 15's Evidence in 013 and closed specs
+are history and unchanged.
+
+Pending CI (not run here; nothing pushed): every runner green with these
+requirements, which is this phase's acceptance criterion; the Windows
+variants (the WebAssembly test with Windows PowerShell's `ReadLine` echo,
+`make.sh` in Git Bash with `cygpath` and `jq`, `run-suite.ps1`); macOS's
+A04 and `sshd` required there; Podman and `sshd` on CI's Ubuntu; the
+`bundle` job on all three, including the toolchain removal.
+
+Deviations:
+
+- `SCRYNE_TEST_REQUIRE` names more than the spec's table, so nothing
+  skips: Ubuntu adds `bash`, `shellcheck`, `pwsh`; macOS adds `sshd`
+  (macOS ships it, so the SSH route already ran there), `bash`,
+  `shellcheck`, `pwsh`. Ubuntu installs OpenSSH server; macOS installs
+  ShellCheck and, if missing, PowerShell.
+- A04 runs on macOS and Linux only: `a04.ts`, which is kept as its author
+  wrote it from the protocol reference, starts `/bin/sh`. The WebAssembly
+  test runs on all three.
+- The daemon is `scryned serve` (the script used `scryned start`); the URL
+  is `wss://127.0.0.1:<port>` with an IP name in the certificate (the
+  script used `localhost`).
+- The Podman and Docker route tests are compiled on Linux only.
+- `tests/platform.rs` also checks the bundle scripts.
+- The bundle's test executables are release builds; its `scryne_client.wasm`
+  too, while `cargo test` builds the core in the tests' profile.
 
 ## Phase 08 - 014 observations
 

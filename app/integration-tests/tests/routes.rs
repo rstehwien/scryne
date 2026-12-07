@@ -11,12 +11,15 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::time::Duration;
 
+#[cfg(unix)]
 use scryne_integration_tests::require::skip;
 #[cfg(unix)]
 use scryne_integration_tests::sshd::{SSHD_PLACES, Sshd};
 #[cfg(unix)]
-use scryne_integration_tests::{ChildDaemon, Watched, exit_within, find, kill_helper, scry};
-use scryne_integration_tests::{Forwarder, World, code, container, err, fields, free_port, out, serve};
+use scryne_integration_tests::{ChildDaemon, Watched, exit_within, fields, find, kill_helper, scry};
+use scryne_integration_tests::{Forwarder, World, code, err, out, serve};
+#[cfg(target_os = "linux")]
+use scryne_integration_tests::{container, free_port};
 use scryne_protocol::descriptor;
 #[cfg(unix)]
 use scryne_protocol::methods::CredentialSource;
@@ -274,7 +277,9 @@ fn ssh_route_to_this_machine() {
 }
 
 /// Login with `--podman` or `--docker` through the exec bridge and through
-/// the published port; the whole flow over the bridge, killing it.
+/// the published port; the whole flow over the bridge, killing it. Linux
+/// only: the container runs this build's binaries.
+#[cfg(target_os = "linux")]
 fn container_route(engine: &str) {
     let port = free_port();
     let container = match container(engine, port) {
@@ -311,11 +316,13 @@ fn container_route(engine: &str) {
     assert!(!profiles.contains("ssh"), "no container route uses SSH: {profiles}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn podman_route_through_exec_and_the_published_port() {
     container_route("podman");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn docker_route_through_the_docker_command() {
     container_route("docker");

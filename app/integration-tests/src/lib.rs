@@ -7,7 +7,9 @@
 //! - [`serve`], [`ChildDaemon`] and [`Detached`]: a daemon in this process,
 //!   `scryned serve` as a child, and the daemon `scryned start` launched.
 //! - [`programs`]: the built `scry` and `scryned` (built once per test
-//!   process, or from `SCRYNE_TEST_BIN`), the host's tools, and the fixtures.
+//!   process, or from `SCRYNE_TEST_BIN`), the WebAssembly client core, the
+//!   host's tools, and the repository's files (from `SCRYNE_TEST_ROOT` in
+//!   the test bundle).
 //! - [`require`]: a missing host program skips a test, unless
 //!   `SCRYNE_TEST_REQUIRE` names it.
 //! - [`Forwarder`], [`Sshd`] and [`container`]: a cuttable TCP route, an
@@ -46,7 +48,7 @@ pub use keys::{Button, Key, Pointer};
 #[cfg(unix)]
 pub use process::{alive, ends, kill_helper, reap};
 pub use process::{appears, code, err, exit_within, fields, free_port, git, gone, out};
-pub use programs::{bin_dir, find, fixtures, repo_root, scry, scryned};
+pub use programs::{bin_dir, crate_dir, find, fixtures, repo_root, scry, scryned, wasm};
 pub use sandbox::Sandbox;
 pub use shot::Shot;
 #[cfg(unix)]
