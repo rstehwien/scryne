@@ -81,10 +81,12 @@ fn function(n: u8) -> Vec<u8> {
     format!("\x1b[{code}~").into_bytes()
 }
 
-/// Pasted text: bracketed when the program turned bracketed paste on, as a
-/// terminal does.
+/// Pasted text as a terminal sends it: each line break a CR, as xterm, VTE
+/// and Windows Terminal send one, and bracketed when the program turned
+/// bracketed paste on.
 pub fn paste(text: &str, modes: &Modes) -> Vec<u8> {
-    if modes.bracketed_paste { format!("\x1b[200~{text}\x1b[201~").into_bytes() } else { text.as_bytes().to_vec() }
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    if modes.bracketed_paste { format!("\x1b[200~{text}\x1b[201~").into_bytes() } else { text.into_bytes() }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,8 +173,8 @@ mod tests {
 
     #[test]
     fn a_paste_is_bracketed_only_when_the_program_asked() {
-        assert_eq!(paste("a\nb", &modes(false, true)), b"\x1b[200~a\nb\x1b[201~");
-        assert_eq!(paste("a\nb", &modes(false, false)), b"a\nb");
+        assert_eq!(paste("a\nb", &modes(false, true)), b"\x1b[200~a\rb\x1b[201~");
+        assert_eq!(paste("a\nb\r\n", &modes(false, false)), b"a\rb\r", "line breaks as CR");
     }
 
     #[test]

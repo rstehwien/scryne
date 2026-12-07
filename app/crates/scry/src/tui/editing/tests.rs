@@ -141,6 +141,18 @@ fn source_and_preview_edit_one_buffer_with_one_undo_history() {
     assert!(text_of(&app).ends_with("Last line.\nZed"), "Ctrl+Shift+Z redoes too");
 }
 
+/// A paste into Source breaks lines at CR, as xterm, VTE and Windows
+/// Terminal send a pasted line break, as well as at LF and CR LF.
+#[test]
+fn a_pasted_cr_lf_or_cr_lf_breaks_a_line_in_source() {
+    let mut app = editing_app();
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    settle(&mut app);
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    app.paste("\rone\rtwo\nthree\r\nfour");
+    assert!(text_of(&app).ends_with("Last line.\n\none\ntwo\nthree\nfour"), "{:?}", text_of(&app));
+}
+
 /// With the kitty keyboard protocol's disambiguation pushed (and in
 /// Ghostty without it), Ctrl+Shift+Z arrives as `ESC [ 122 ; 6 u`, which
 /// crossterm reads as `z` with Control and Shift; a legacy terminal sends

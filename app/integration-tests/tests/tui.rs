@@ -927,9 +927,15 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         // Find file: the same file by name, from the daemon's index.
         app.focus_group("projects");
         invoke(&mut app, &commands, Cmd::FindFile, Target::none());
-        typed(&mut app, &commands, "ideas");
+        // A query no temporary root's path also matches (macOS's has the
+        // letters of `ideas` in order), and the match selected, as Enter
+        // opens the selected choice.
+        typed(&mut app, &commands, "ideas.md");
         drive(&mut app, &mut updates, &commands, "the name match", |app| match app.overlay() {
-            Some(Overlay::Picker(picker, _)) => picker.labels().first() == Some(&"notes/ideas.md"),
+            Some(Overlay::Picker(picker, _)) => {
+                picker.labels().first() == Some(&"notes/ideas.md")
+                    && picker.current().is_some_and(|choice| choice.label == "notes/ideas.md")
+            }
             _ => false,
         })
         .await;
@@ -1222,8 +1228,18 @@ mod bytes {
     pub const CTRL_HOME: &[u8] = b"\x1b[1;5H";
     /// Ctrl+Shift+P and Ctrl+Shift+Z in the kitty keyboard protocol's
     /// disambiguated form, as a terminal that took the TUI's push sends them.
+    #[cfg(unix)]
     pub const CTRL_SHIFT_P: &[u8] = b"\x1b[112;6u";
+    #[cfg(unix)]
     pub const CTRL_SHIFT_Z: &[u8] = b"\x1b[122;6u";
+    /// The same keys as a terminal sends them through `ConPTY`, which reads no
+    /// kitty sequences: win32-input-mode key records, down then up, of the
+    /// virtual key, scan code, character (Ctrl's control byte) and Shift
+    /// and left Ctrl held (`ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`).
+    #[cfg(windows)]
+    pub const CTRL_SHIFT_P: &[u8] = b"\x1b[80;25;16;1;24;1_\x1b[80;25;16;0;24;1_";
+    #[cfg(windows)]
+    pub const CTRL_SHIFT_Z: &[u8] = b"\x1b[90;44;26;1;24;1_\x1b[90;44;26;0;24;1_";
 }
 
 /// Opens atlas's `README.md` from Changes as the walkthrough does, and
@@ -1245,6 +1261,18 @@ fn shell_in_atlas(tty: &scryne_integration_tests::Tty) {
     tty.wait_for("control free");
 }
 
+/// The left column's panels, Attention and Projects, as one line: each
+/// row's text inside the border, trimmed, joined with spaces.
+fn left_column(shot: &Shot) -> String {
+    let lines = shot.lines();
+    let rows = lines.iter().map(|line| {
+        let inside: String =
+            line.chars().skip(1).take_while(|c| !matches!(c, '┃' | '│' | '┐' | '┓' | '┘' | '┛')).collect();
+        inside.trim().to_string()
+    });
+    rows.filter(|row| !row.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// Whether a row, inside a panel's border or not, shows exactly `text`.
 fn row_is(shot: &Shot, text: &str) -> bool {
     shot.lines().iter().any(|line| line.trim_matches(|c: char| c == '┃' || c == '│' || c.is_whitespace()) == text)
@@ -1262,8 +1290,9 @@ fn a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it() {
     drop(sandbox.daemons.remove(1));
     tty.wait_for("▾ beta  ⊘ Disconnected");
     // Its last counts stay, marked stale, never zero.
+    // The reason, the OS's words, may wrap the countdown across rows.
     let shot = tty.wait_until("beacon's counts marked stale and a retry counting down", |shot| {
-        shot.contains("▸ beacon   ±3 ◇1 ◌ stale") && shot.contains("· retry in")
+        shot.contains("▸ beacon   ±3 ◇1 ◌ stale") && left_column(shot).contains("· retry in")
     });
     assert!(shot.contains("▸ atlas   3 files · 1 review"), "alpha stays live:\n{}", shot.text());
 
@@ -1402,7 +1431,10 @@ fn a_focused_terminal_takes_ctrl_c_f1_and_ctrl_q_and_ctrl_k_twice_sends_one_ctrl
     let tty = sandbox.started(120, 32);
     shell_in_atlas(&tty);
     tty.type_text("stty -ixon; cat -v\r");
-    tty.wait_until("cat started", |shot| row_is(shot, "$ stty -ixon; cat -v"));
+    // After the prompt, `$ ` from dash and `sh-3.2$ ` from macOS's sh.
+    tty.wait_until("cat started", |shot| {
+        shot.lines().iter().any(|line| line.trim_end_matches(['┃', '│', ' ']).ends_with("$ stty -ixon; cat -v"))
+    });
     tty.keys(&[Key::Ctrl('k'), Key::Ctrl('k'), Key::Enter]);
     tty.wait_until("one Ctrl+K, shown by cat -v", |shot| row_is(shot, "^K"));
     tty.keys(&[Key::F(1), Key::Enter]);
@@ -1431,7 +1463,7 @@ fn the_copy_dialog_lets_go_of_the_mouse_while_it_is_open() {
     tty.right_click(tty.wait_for("· README.md").locate("README.md"));
     tty.click(tty.wait_for("Copy path").locate("Copy path"));
     let shot = tty.wait_for("GNU screen does not pass OSC 52 copies on");
-    assert!(shot.contains("beacon/README.md"), "{}", shot.text());
+    assert!(shot.contains(&format!("beacon{}README.md", std::path::MAIN_SEPARATOR)), "{}", shot.text());
     assert_eq!(shot.screen.modes.mouse, Mouse::Off, "mouse reporting is off while the dialog is open");
     tty.key(Key::Esc);
     tty.wait_until("mouse reporting back on", |shot| shot.screen.modes.mouse == Mouse::Any);

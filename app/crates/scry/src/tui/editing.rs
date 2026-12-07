@@ -530,11 +530,14 @@ impl App {
     }
 
     /// Pasted text for the comment surface or a focused Source; true when
-    /// one took it.
+    /// one took it. Terminals send a pasted line break as CR (xterm, VTE,
+    /// Windows Terminal) or as it was copied, so CR, LF and CR LF each
+    /// break a line.
     pub(super) fn paste_document(&mut self, text: &str) -> bool {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if let Some(Overlay::Comment(comment)) = self.overlay.take() {
             let mut comment = *comment;
-            let flat = text.replace("\r\n", "\n").replace('\n', &format!("\n{}", quote(comment.depth)));
+            let flat = text.replace('\n', &format!("\n{}", quote(comment.depth)));
             if self.comment_type(&mut comment, &flat) {
                 self.overlay = Some(Overlay::Comment(Box::new(comment)));
             }
@@ -546,13 +549,8 @@ impl App {
         if !shows_source(self.presentation_of(&resource), &key.1) {
             return false;
         }
-        let text = text.to_string();
         self.change(&key, |buffer| {
-            let pasted = if buffer.newline() == "\r\n" {
-                text.replace("\r\n", "\n").replace('\n', "\r\n")
-            } else {
-                text.replace("\r\n", "\n")
-            };
+            let pasted = if buffer.newline() == "\r\n" { text.replace('\n', "\r\n") } else { text.clone() };
             buffer.insert(&pasted);
             buffer.seal();
             true

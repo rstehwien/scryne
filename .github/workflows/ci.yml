@@ -38,6 +38,15 @@ jobs:
     env:
       SCRYNE_TEST_REQUIRE: ${{ matrix.require }}
     steps:
+      # The host and Windows debug builds of every test outgrow the Ubuntu
+      # image's free space; the Android SDK, GHC and CodeQL go unused here.
+      - name: Free disk space (Ubuntu)
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:

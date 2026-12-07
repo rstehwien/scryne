@@ -117,7 +117,9 @@ function Start-Daemon([string]$Name) {
         if (-not (Test-Running $Name)) { break }
         Start-Sleep -Milliseconds 100
     }
-    Write-Error "tui-sandbox: $Name did not start; see $(Join-Path $Dir "$Name\state\scryned.log")"
+    $log = Join-Path $Dir "$Name\state\scryned.log"
+    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 20 | ForEach-Object { Write-Host $_ } }
+    Write-Error "tui-sandbox: $Name did not start; see $log"
     exit 1
 }
 

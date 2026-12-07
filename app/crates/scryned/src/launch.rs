@@ -102,7 +102,9 @@ pub fn detach(dirs: &Dirs) -> io::Result<()> {
     if let Some(home) = std::env::home_dir() {
         let _ = std::env::set_current_dir(home);
     }
-    std::fs::create_dir_all(&dirs.state_dir)?;
+    // This user's alone, as the daemon requires: a plain new directory
+    // would be the Administrators' under an elevated Windows token.
+    platform::private_dir(&dirs.state_dir)?;
     crate::log::to_file(&log_path(dirs))
 }
 

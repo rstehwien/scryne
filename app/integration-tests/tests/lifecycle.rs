@@ -249,6 +249,36 @@ fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
     assert!(state.starts_with("exited"), "Ctrl+C did not stop ping: the session is {state:?}");
 }
 
+/// `scryned serve --detached` run straight, as the TUI sandbox scripts run
+/// it, makes its missing state directory this user's alone: a plain new
+/// directory is the Administrators' under an elevated Windows token (CI's),
+/// and the daemon refuses that.
+#[test]
+fn a_detached_serve_makes_its_missing_state_directory_and_answers() {
+    let world = World::new();
+    assert!(!world.paths.state.exists());
+    let mut command = Command::new(scryned());
+    command.args(["serve", "--detached"]);
+    world.env(&mut command);
+    let mut serve = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let daemon = Detached::started_by(&world, Some(serve.id()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let answered = loop {
+        if daemon::answering(&world.paths).is_some() {
+            break true;
+        }
+        if serve.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let log = std::fs::read_to_string(world.paths.state.join("scryned.log")).unwrap_or_default();
+    drop(daemon);
+    let _ = serve.kill();
+    let status = serve.wait().unwrap();
+    assert!(answered, "scryned serve --detached never answered ({status}); its log:\n{log}");
+}
+
 /// A script whose output is read through a pipe runs `scryned start` with
 /// its own output in a file, so the pipe reaches `scryned start` as an
 /// inherited handle or descriptor that is not one of its standard ones.
