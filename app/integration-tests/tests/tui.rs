@@ -1151,7 +1151,10 @@ fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
     tty.key(Key::Ctrl('s'));
     tty.wait_for("Saved README.md");
     let saved = std::fs::read_to_string(sandbox.alpha.work.join("atlas").join("README.md")).unwrap();
-    assert!(saved.starts_with("Typed here. Pasted line one\nline two\n# Atlas\n"), "{saved}");
+    // In the file's own line breaks: a Windows checkout's fixture has CR LF.
+    let newline = if saved.contains("\r\n") { "\r\n" } else { "\n" };
+    let start = format!("Typed here. Pasted line one{newline}line two{newline}# Atlas{newline}");
+    assert!(saved.starts_with(&start), "{saved:?}");
 
     // A tab dragged onto another group moves there.
     let tab = tty.shot().locate("README.md ━");
@@ -1240,6 +1243,13 @@ mod bytes {
     pub const CTRL_SHIFT_P: &[u8] = b"\x1b[80;25;16;1;24;1_\x1b[80;25;16;0;24;1_";
     #[cfg(windows)]
     pub const CTRL_SHIFT_Z: &[u8] = b"\x1b[90;44;26;1;24;1_\x1b[90;44;26;0;24;1_";
+    /// Esc where a test also sends those key records: once `ConPTY` has read
+    /// one, it waits for a lone ESC byte to start a sequence, so Esc too is
+    /// sent as a record, as a terminal in that mode sends every key.
+    #[cfg(unix)]
+    pub const ESC: &[u8] = b"\x1b";
+    #[cfg(windows)]
+    pub const ESC: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 }
 
 /// Opens atlas's `README.md` from Changes as the walkthrough does, and
@@ -1407,12 +1417,12 @@ fn the_named_keys_reach_their_commands() {
     for (name, key) in palette_keys {
         tty.write(&key);
         tty.wait_until(&format!("the palette from {name}"), |shot| shot.contains("Search: >"));
-        tty.key(Key::Esc);
+        tty.write(bytes::ESC);
         tty.wait_gone("Search: >");
     }
     tty.write(bytes::SHIFT_F10);
     tty.wait_for("Input → Context actions · target alpha");
-    tty.key(Key::Esc);
+    tty.write(bytes::ESC);
     tty.wait_for("Input → Projects navigator");
     tty.key(Key::F(6));
     let shot = tty.wait_gone("Input → Projects navigator");
@@ -1456,7 +1466,10 @@ fn a_focused_terminal_takes_ctrl_c_f1_and_ctrl_q_and_ctrl_k_twice_sends_one_ctrl
 fn the_copy_dialog_lets_go_of_the_mouse_while_it_is_open() {
     let sandbox = Sandbox::new();
     let tty = sandbox.tui_with(120, 32, &["--glyphs", "unicode"], &[("STY", "1.scryne")]);
-    tty.wait_for("▸ beacon");
+    // Both workspaces listed, so no row moves under the click.
+    tty.wait_until("both workspaces' projects", |shot| {
+        ["▸ atlas", "▸ notes", "▸ beacon"].iter().all(|name| shot.contains(name))
+    });
     // A file of beta, a workspace on another machine as far as Scry knows.
     tty.click(tty.shot().locate("beacon"));
     tty.key(Key::Right);

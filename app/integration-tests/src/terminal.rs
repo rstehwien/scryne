@@ -34,6 +34,10 @@ use crate::shot::Shot;
 
 /// How long a wait for the screen lasts before the test fails.
 const WAIT: Duration = Duration::from_secs(30);
+/// How long a screen stays unchanged before a wait takes it as a whole frame.
+const SETTLED: Duration = Duration::from_millis(100);
+/// The longest a wait waits for the screen to stop changing.
+const SETTLING: Duration = Duration::from_secs(2);
 /// The pause between keys sent one by one, so a program reads each alone
 /// (a lone Esc is not the start of an Alt sequence).
 const BETWEEN_KEYS: Duration = Duration::from_millis(30);
@@ -205,7 +209,9 @@ impl Tty {
     }
 
     /// Waits until `done` holds for the screen; the failure names `what`
-    /// and shows the screen.
+    /// and shows the screen. The screen returned is a whole frame: `ConPTY`
+    /// passes a program's frame on in pieces, so once `done` holds the
+    /// screen is read again until it stops changing.
     pub fn wait_until(&self, what: &str, done: impl Fn(&Shot) -> bool) -> Shot {
         let deadline = Instant::now() + WAIT;
         loop {
@@ -213,7 +219,7 @@ impl Tty {
             if let Some(shot) = &shot
                 && done(shot)
             {
-                return shot.clone();
+                return self.settled(shot.clone(), &done);
             }
             let failed = self.kept.lock().unwrap().failed.clone();
             let screen = shot.map_or_else(|| "(no screen yet)".to_string(), |shot| shot.text());
@@ -223,6 +229,21 @@ impl Tty {
             assert!(Instant::now() < deadline, "waited {} s for {what}; the screen:\n{screen}", WAIT.as_secs());
             std::thread::sleep(Duration::from_millis(25));
         }
+    }
+
+    /// The screen once it has not changed for [`SETTLED`], or after
+    /// [`SETTLING`] the last for which `done` still held.
+    fn settled(&self, mut last: Shot, done: &impl Fn(&Shot) -> bool) -> Shot {
+        let (until, mut since) = (Instant::now() + SETTLING, Instant::now());
+        while Instant::now() < until && since.elapsed() < SETTLED {
+            std::thread::sleep(Duration::from_millis(10));
+            match self.current() {
+                Some(now) if now != last && done(&now) => (last, since) = (now, Instant::now()),
+                Some(now) if now != last => return last,
+                _ => {}
+            }
+        }
+        last
     }
 
     /// Waits until `text` is anywhere on the screen.
