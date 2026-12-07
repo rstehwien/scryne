@@ -120,9 +120,15 @@ fn given(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// The `cargo build` arguments for the profile the test executable at `test`
-/// (`<target>/<profile>/deps/<name>`) was built with.
+/// was built with. Cargo puts it at `<target>/<profile>/deps/<name>`, or, from
+/// Rust 1.100, at `<target>/<profile>/build/<package>/<hash>/out/<name>`.
 fn profile_args(test: &Path) -> Vec<String> {
-    let profile = test.parent().and_then(Path::parent).and_then(Path::file_name).and_then(|name| name.to_str());
+    let profile = test
+        .ancestors()
+        .find(|dir| matches!(dir.file_name().and_then(|name| name.to_str()), Some("deps" | "build")))
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str());
     match profile {
         None | Some("debug") => Vec::new(),
         Some("release") => vec!["--release".into()],
@@ -211,10 +217,21 @@ mod tests {
 
     #[test]
     fn the_build_uses_the_tests_profile() {
-        let at = |profile: &str| Path::new("target").join(profile).join("deps").join("cli-0123");
-        assert_eq!(profile_args(&at("debug")), Vec::<String>::new());
-        assert_eq!(profile_args(&at("release")), ["--release"]);
-        assert_eq!(profile_args(&at("ci")), ["--profile", "ci"]);
+        let deps = |profile: &str| Path::new("target").join(profile).join("deps").join("cli-0123");
+        let build = |profile: &str| {
+            Path::new("target")
+                .join(profile)
+                .join("build")
+                .join("scryne-integration-tests")
+                .join("0123")
+                .join("out")
+                .join("cli-0123")
+        };
+        for at in [deps, build] {
+            assert_eq!(profile_args(&at("debug")), Vec::<String>::new());
+            assert_eq!(profile_args(&at("release")), ["--release"]);
+            assert_eq!(profile_args(&at("ci")), ["--profile", "ci"]);
+        }
     }
 
     #[test]

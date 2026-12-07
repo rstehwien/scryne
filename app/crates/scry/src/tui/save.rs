@@ -93,15 +93,23 @@ impl Store {
     fn put(&mut self, pending: &Pending) -> Result<(), String> {
         match self {
             Self::File(file) => file.put(pending).map_err(|error| error.to_string()),
-            Self::Memory(memory) => memory.put(pending).map_err(|error| error.to_string()),
+            Self::Memory(memory) => {
+                // The memory store cannot fail: its error type is `Infallible`.
+                let Ok(()) = memory.put(pending);
+                Ok(())
+            }
         }
     }
 
     fn remove(&mut self, workspace: &Id, operation: &Id) {
-        let _ = match self {
-            Self::File(file) => file.remove(workspace, operation).map_err(|error| error.to_string()),
-            Self::Memory(memory) => memory.remove(workspace, operation).map_err(|error| error.to_string()),
-        };
+        match self {
+            Self::File(file) => {
+                let _ = file.remove(workspace, operation);
+            }
+            Self::Memory(memory) => {
+                let Ok(()) = memory.remove(workspace, operation);
+            }
+        }
     }
 
     fn list(&self, workspace: &Id) -> Vec<Pending> {
