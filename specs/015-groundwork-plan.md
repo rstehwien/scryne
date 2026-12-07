@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–07 complete locally; CI on all three runners, the bundle job, and `rows.ps1` and `run-suite.ps1` parsing are pending a push; Phase 08 next.
+Status: Phases 01–08 complete locally, pending CI: all three runners, the bundle job, `rows.ps1` and `run-suite.ps1` parsing, and `tui-sandbox.ps1` on Windows. Phase 09 is the developer's.
 
 ## Run rules
 
@@ -968,13 +968,116 @@ Deviations:
 Goal: every 014 Phase 08 observation is a test, assigned to 016 or 017, or a by-hand row.
 
 ### Tasks
-- [ ] Classify the 39 observations; write the tests that today's behavior allows.
-- [ ] Add assigned ones as tasks in the 016 plan or the 017 entry of `TODO.md`.
-- [ ] The "By hand" section of `docs/platform-testing.md`.
-- [ ] Point the 016 plan's run rules at the new crate.
+- [x] Classify the 39 observations; write the tests that today's behavior allows.
+- [x] Add assigned ones as tasks in the 016 plan or the 017 entry of `TODO.md`.
+- [x] The "By hand" section of `docs/platform-testing.md`.
+- [x] Point the 016 plan's run rules at the new crate.
 
 ### Acceptance criteria
 - Each observation has one destination, listed in Evidence.
+
+### Evidence
+
+014 Phase 08's list has 39 observations, as the plan says. **T**: a test
+here, new or cited; **016**, **017**: a test task there, since that spec
+changes the behavior; **H**: a [By hand](../docs/platform-testing.md#by-hand) row.
+`tui::` and `platform::` are files in `app/integration-tests/tests/`;
+"`scry`" names unit tests in `app/crates/scry/src/tui/`. A test named
+under an H row covers the part a test can reach; the row keeps the rest.
+
+| # | 014 observation (scenario) | Dest. | Where |
+| --- | --- | --- | --- |
+| 1 | P01: `tui-sandbox.sh` on macOS (1) | T | New `platform::the_tui_sandbox_script_sets_up_both_workspaces_and_passes_scry_tui_options_on` (macOS and Linux runners) |
+| 2 | P01: `tui-sandbox.ps1` on Windows, trailing `scry tui` options, the PowerShell fixture agent (1, 4.1) | T | The same test on the Windows runner |
+| 3 | P01: glyph sets, the first-start check, an override (2.1, 2.2) | T | New `tui::the_first_start_glyph_check_is_recorded_and_glyphs_overrides_it_for_one_run`; `scry` `glyphs.rs` |
+| 4 | P01: `--stop beta` marks beta stale, never zero, alpha live; Ctrl+K p r reconnects (8) | T | New `tui::a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it`; `tui::two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects` |
+| 5 | P02: key and mouse delivery in each terminal (3.2, 3.4) | H1 | `tui::the_named_keys_reach_their_commands` (new) |
+| 6 | P02: a restart restores layout, placement, closed tabs; compact collapse (3.5) | T | New `tui::a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed`; `tui::a_resize_redraws_at_each_size_collapsing_when_narrow` |
+| 7 | P03: Show in file manager, Open in default app, per platform (4.4) | H2 | `scry` `host.rs` |
+| 8 | P03: Copy reaches the clipboard locally and over SSH (4.4) | H3 | `scry` `host.rs` |
+| 9 | P03: a real agent CLI in a panel, Ctrl+K Ctrl+K (4.2) | H4 | New `tui::a_focused_terminal_takes_ctrl_c_f1_and_ctrl_q_and_ctrl_k_twice_sends_one_ctrl_k` |
+| 10 | P03: Ctrl+Q, Ctrl+C, F1 reach a focused terminal; Ctrl+K f q quits (4.2) | T | The same new test (Unix: it reads the bytes with `cat -v`) |
+| 11 | P03: the copy dialog's text selected with the terminal's mouse in tmux, screen, the console (4.4) | H5 | New `tui::the_copy_dialog_lets_go_of_the_mouse_while_it_is_open` |
+| 12 | P03: a terminal keeps its size until a deliberate resize; a second instance never resizes (4.3) | T | `tui::terminals::an_agent_started_here_is_answered_in_its_terminal_and_a_second_client_never_resizes`; `scry` `app/tests.rs` (`attaching_focus_and_automatic_collapse_never_resize_only_deliberate_resizes_do`, `fit_and_a_refused_resize_kept_until_typing_here`) |
+| 13 | P03: Shift+PageUp and the wheel scroll history from the daemon; typing goes live (4.2) | T | New `tui::history_scrolls_back_to_the_first_rows_and_typing_or_esc_goes_live` |
+| 14 | P04: images and diagrams in Kitty, Sixel and plain terminals; About's protocol (5.1) | H6 | Capture `05-about` |
+| 15 | P04: graphics detection neither delays nor leaks, under tmux too (1, 5.1) | H7 | `tui::the_first_screen_shows_both_workspaces_and_their_projects` |
+| 16 | P04: a rewritten open file refreshes without moving focus (5.3) | T | `tui::a_rewritten_file_refreshes_its_document_without_taking_focus`; `scry` `docview/tests.rs` (the "Newer version available" wait) |
+| 17 | P04: fallback reasons cut at a narrow column (5.1) | H8 | New capture `13-narrow-column` |
+| 18 | P05: typing feel; Ctrl+S, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z delivery (6.1) | H9 | New `tui::undo_and_redo_keys_reach_source` |
+| 19 | P05: the comment surface and Review's columns, narrow too (6.1, 6.2) | H10 | New captures `11-comment-and-review`, `13-narrow-column` |
+| 20 | P05: a save's own write shows "Newer version available" briefly (6.1) | H11 | `scry` `docview/tests.rs` |
+| 21 | P05: typing in a several-MiB Markdown document stays responsive (6.3) | H12 | `scry` `render.rs` |
+| 22 | P06: saving while disconnected and an unknown outcome explain and resolve (6.3) | T | `tui::saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart`; `scry` `editing/tests.rs` |
+| 23 | P06: every scripted dialog reads as scripted and writes nothing (7) | 016 | Phase 04 task: Trash and collision replace their scenarios, the rest stay labelled; today `scry` `scripted.rs`, `editing/tests.rs`, `mod.rs` |
+| 24 | P06: Go to attention focuses the panel with nothing selected (4.1) | T | New `tui::go_to_attention_focuses_the_panel_with_nothing_selected_until_down` |
+| 25 | P06: does any needed file still not open? (5.4, 6.4) | 017 | `TODO.md` 017: a file opens from the one Files tree; today `tui::unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once` |
+| 26 | P06: compact summaries without a glyph legend (2.1) | H13 | Capture `01-first-screen` |
+| 27 | P06: long reasons and key lists in the palette and Keyboard shortcuts (3.2) | H14 | Captures `02-palette`, new `10-keyboard-shortcuts` |
+| 28 | P06: side-by-side work in each layout with Focus mode (3.1, 3.3, 5.3) | H15 | `scry` `layout.rs`, `app/tests.rs` |
+| 29 | P07: a large tree stays responsive; `Listing…`, `searching names…` (6.4) | T | New `tui::a_large_folder_lists_its_first_2000_entries_and_find_file_reaches_the_rest`; `scry` `browse/tests.rs` |
+| 30 | P07: the Files tree reads well; remember expansion? (6.4) | 017 | `TODO.md` 017: folders first, ▸/▾, the 2000-entry note in the one tree, and the question |
+| 31 | P07: New file here's prompt, refusals, conflict and Review; nothing written before Save (6.4) | 016 | Phase 04 task: new folders, `..`, the conflict and its Review end to end; today `tui::unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once` |
+| 32 | P07: a spec drafted with New file here, handed to New agent here (6.4) | 017 | `TODO.md` 017: the scratch New file saved by name, then New agent here reads it |
+| 33 | P09: Ctrl+P in each terminal, Ghostty included; Backspace past `>` (3.2, 6.4) | H16 | New `tui::backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_commands` |
+| 34 | P09: `[ Source │ Preview │ Diff ]` reads as a control; hover in tmux and remote desktop (5.1) | H17 | Captures `06-document`, `08-hover` |
+| 35 | P09: right-click selects the block and focuses its panel; Toggle checkbox acts on it (3.2, 6.1) | T | New `tui::a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task` |
+| 36 | P09: a shell's tab reads `Shell · atlas`, follows `cd` only with OSC 7 (3.3) | T | New `tui::a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it`; the OSC 7 half is bug B1 |
+| 37 | P09: Rust and Python highlighting in each terminal's colours (5.5) | H18 | New capture `12-highlighting` |
+| 38 | P09: keyboard disambiguation by hand in five terminals (3.2, 6.1) | H19 | The new named-keys and undo tests send the disambiguated bytes |
+| 39 | P09: the history view's feel in Ghostty (4.2) | H20 | The new history test |
+
+Counts: T 14 (11 with new tests, 3 with existing ones), 016 2, 017 3, H 20.
+
+Tests added: 13 in `tests/tui.rs` (two Unix only: the focused-terminal
+and shell-tab tests), 1 in `tests/platform.rs`, and capture scripts
+`10-keyboard-shortcuts`, `11-comment-and-review`, `12-highlighting`,
+`13-narrow-column` (4 tests in `tests/captures.rs`). Harness:
+`Sandbox::tui_with` sets variables on top (`STY` for the copy dialog).
+The bundle's `make.sh` copies `scripts/tui-sandbox.sh` and `.ps1`.
+
+Files changed besides: `docs/platform-testing.md` (By hand, H1–H20 and the
+open questions; the `tui.rs` and `platform.rs` rows); the 016 plan (run
+rules name the crate, two Phase 04 tasks, Phase 05's kill-test risk);
+`TODO.md` (017's test bullet; item 5 links By hand).
+
+Red: each new test failed with one assertion inverted or one step broken
+(F10 for Shift+F10, `entry-2500` for `entry-2499`, a capture without its
+Ctrl+K f v), then passed restored. Flakiness: `--test tui` 6 runs, 28
+passed each; `--test captures` and `--test platform` 3 runs each, all
+passed; no daemon or temporary directory left.
+
+Findings:
+
+- **B1 (bug):** `scryned` never fills a session row's `liveCwd`
+  (`terminals/calls.rs:124` writes `null`; OSC 7 is scanned only for
+  checkpoints), though `docs/scryned-protocol.md` says it is the OSC 7
+  report. A shell reporting OSC 7 keeps `Shell · atlas`. Not fixed here.
+- Enter in Attention with nothing selected does nothing and says nothing;
+  only Dismiss attention says "select an agent or shell first". The test
+  pins that; the By-hand questions ask whether it is acceptable.
+
+Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
+--workspace --all-targets -- -D warnings` pass; `cargo test --workspace`
+pass (615, was 597; with `SCRYNE_TEST_REQUIRE="node sshd podman docker
+bash shellcheck"`); both wasm32 builds pass; Windows clippy and build pass;
+`cargo audit` pass (8 allowed warnings); `cargo deny check licenses` pass.
+No new dependency. The sandbox-script test also passed with
+`SCRYNE_TEST_ROOT` laid out as the bundle's `repo/`.
+
+Pending CI (not run here; nothing pushed): the new tests on macOS and
+Windows, above all `tui-sandbox.ps1` with trailing options and its fixture
+agent, which no PowerShell here could run, and the history test's `for /L`
+loop in `cmd.exe`.
+
+Deviations:
+
+- Rows 1 and 2 share one test, which runs the script of the host's OS.
+- The By-hand section ends with five questions that observations now tested
+  also asked; they need the developer's answer, not a test.
+- AGENTS.md allows a test of the real clipboard where CI sets a variable;
+  none is written (H3): it cannot run here without touching the
+  developer's clipboard.
 
 ## Phase 09 - Developer review
 

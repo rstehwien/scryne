@@ -16,7 +16,8 @@
 #                   (release: without debug information they are a tenth the size)
 #   repo/           the repository files the tests read, at their own paths:
 #                   app/integration-tests/{fixtures,captures,platform,bundle},
-#                   app/node, scripts/scryned-container.sh
+#                   app/node, scripts/scryned-container.sh and
+#                   scripts/tui-sandbox.{sh,ps1}
 #   run-suite.sh    (macOS, Linux) or run-suite.ps1 (Windows): the runner
 #
 # Run it from Git Bash on Windows. Needs cargo, jq and the
@@ -74,6 +75,6 @@ count=$(find "$out/tests" -type f | wc -l | tr -d ' ')
 cp -R integration-tests/fixtures integration-tests/captures integration-tests/platform integration-tests/bundle \
     "$out/repo/app/integration-tests/"
 cp -R node "$out/repo/app/"
-cp "$repo/scripts/scryned-container.sh" "$out/repo/scripts/"
+cp "$repo/scripts/scryned-container.sh" "$repo/scripts/tui-sandbox.sh" "$repo/scripts/tui-sandbox.ps1" "$out/repo/scripts/"
 cp "$here/$runner" "$out/"
 echo "bundled $count test executables, scry and scryned from $bin, in $out"

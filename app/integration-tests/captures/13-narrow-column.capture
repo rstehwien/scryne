@@ -1,0 +1,13 @@
+# README.md moved to the narrow Agents column: Preview's fallback reasons,
+# such as the external image's, are cut at the column's width, not wrapped.
+click "atlas"
+key Right
+wait "· README.md"
+click "README.md"
+key Enter
+wait "[ Source │ Preview │ Diff ] Following file"
+drag "README.md ━" to "Agents is empty." +4,6
+drop
+wait "Documents is empty."
+wait "↳ an external image"
+capture narrow-preview

@@ -94,6 +94,12 @@ and hand testing keeps only what no test can reach.
    - Previews: images, media thumbnails, PDF first page, archives, JSON, YAML
      and CSV, each with a fallback naming its reason. Daemon-made thumbnails
      are a protocol addition (V8) and the largest risk to the spec's size.
+   - Tests from 014's observations ([015 Phase 08](specs/015-groundwork-plan.md#phase-08---014-observations)),
+     end to end: a file opens from the one Files tree, changed or not, and
+     from Find file; the tree lists folders first with ▸/▾ and the
+     2000-entry note; a scratch New file saved by name in a folder, then New
+     agent here in that folder reads it. Settle whether expansion is
+     remembered across restarts.
    - Questions to settle in the spec: Find in files in the TUI (the daemon's
      `search.text` exists, the TUI only finds names); what the GPUI app had
      that the TUI lacks (common editor commands, menus), compared with the
@@ -103,8 +109,9 @@ and hand testing keeps only what no test can reach.
    themes (every later phase draws with them), navigator, management, menus and
    arrangement, documents, startup and keys, getting started, previews.
 5. [ ] Hand testing, then daily use: the short list 015 leaves from 014 Phase
-   08, 016 Phase 07 and 017's own, each naming the terminal or platform only a
-   person can check, on Linux, macOS and Windows.
+   08 ([By hand](docs/platform-testing.md#by-hand)), 016 Phase 07 and 017's
+   own, each naming the terminal or platform only a person can check, on
+   Linux, macOS and Windows.
 
 ## Later TUI specs
 

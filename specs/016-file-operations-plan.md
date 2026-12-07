@@ -23,9 +23,12 @@ developer's. Every agent phase follows these rules.
   disposable Linux, macOS and Windows runners.
 - A check that a test can make is a test, run by `cargo test --workspace` on
   all three CI runners, not a developer observation (`AGENTS.md`).
-- Daemon tests extend `app/crates/scryned/tests/files.rs`; CLI tests reuse the
-  temporary-daemon harness in `app/crates/scry/tests/cli.rs`; TUI tests use
-  `TestBackend` and the scripted mode in `app/crates/scry/src/tui/scripted.rs`.
+- In-process daemon tests extend `app/crates/scryned/tests/files.rs`. Tests
+  that run `scry` or `scry tui` go in the integration-test crate
+  `app/integration-tests/` (015): CLI tests in `tests/cli.rs` with its
+  `World` and daemons; TUI tests end to end in `tests/tui.rs` with the
+  terminal driver (`Sandbox`, `Tty`), model tests with `TestBackend`; each
+  new dialog gets a review capture in `captures/`.
 - Each phase ends with an Evidence block under its heading: modules added or
   changed, tests added, check results, deviations and any developer observations
   added to Phase 07.
@@ -135,6 +138,11 @@ Goal: every file and folder operation is available in `scry tui`.
 - [ ] Open documents follow renames; deleted ones show Deleted on host with Save
       and restore.
 - [ ] Progress and cancel for copies, moves and transfers.
+- [ ] From 014's observations (015 Phase 08), end to end: New file with new
+      folders, a `..` refusal, and the create conflict and its Review.
+- [ ] Trash and the destination collision replace their scripted
+      scenarios (Phase 05: backup failure); the scripted ones left still say
+      so and write nothing.
 
 ### Acceptance criteria
 - Tests cover each dialog, conflict and Replace, document following, Deleted on
@@ -165,8 +173,8 @@ Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on l
   read-only and says why.
 
 ### Risks / blockers
-- The kill test needs a TUI held running under scripted input; add a hold to
-  scripted mode if it lacks one.
+- The kill test can run `scry tui` in the terminal driver (015) rather than
+  add a hold to scripted mode.
 
 ## Phase 06 - Walkthrough
 

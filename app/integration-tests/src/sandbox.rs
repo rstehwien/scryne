@@ -72,6 +72,12 @@ impl Sandbox {
     /// the host daemon, with alpha's directories: it sees both workspaces.
     /// Quitting it leaves the shell, which takes input.
     pub fn tui(&self, cols: u16, rows: u16, args: &[&str]) -> Tty {
+        self.tui_with(cols, rows, args, &[])
+    }
+
+    /// [`Sandbox::tui`] with `env` set last, over the sandbox's own
+    /// settings, such as `STY` for a run inside GNU screen.
+    pub fn tui_with(&self, cols: u16, rows: u16, args: &[&str], env_on_top: &[(&str, &str)]) -> Tty {
         let scry = programs::scry().to_string_lossy().into_owned();
         let mut argv: Vec<String> = if cfg!(windows) {
             ["cmd.exe", "/d", "/k", &scry, "tui"].map(str::to_string).to_vec()
@@ -88,6 +94,7 @@ impl Sandbox {
         // Colours on, and no multiplexer, whatever the developer's own
         // environment says.
         env.extend(["NO_COLOR", "TMUX", "STY"].map(|name| (name.to_string(), String::new())));
+        env.extend(env_on_top.iter().map(|(name, value)| ((*name).to_string(), (*value).to_string())));
         Tty::start(&self.host, Launch { argv, env, cwd: self.host.work.clone(), cols, rows })
     }
 

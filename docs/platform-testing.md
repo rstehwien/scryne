@@ -11,6 +11,8 @@ Three parts:
   attach, sleep and wake, reboot, sign-out, service managers, routes to
   another machine, and Podman on a Mac. Each starts by running the suite
   against the binaries it tests.
+- [By hand](#by-hand) lists what a person checks in `scry tui` in a
+  particular terminal or on a particular platform, and why no test can.
 - [Phase 14](#phase-14-platform-acceptance) lists the rows each host runs,
   and the steps a person takes, by row ID; [Phase 14
   results](#phase-14-results) records them.
@@ -65,10 +67,10 @@ Trash, the clipboard or the opener.
 | `tests/cli.rs` | `scry` against a daemon: login and tokens, roots and projects, sessions through `scry attach` over pipes (typing, colour, Unicode both ways, Up arrow, Ctrl+C, detach and reattach), attention, files (conditional saves, links and junctions, case aliases, permissions), Git and search, the descriptor's protection |
 | `tests/routes.rs` | Each route end to end: local, private WSS, SSH (an unprivileged `sshd` on a free port), Podman and Docker, with a cut route and a new attach after it |
 | `tests/lifecycle.rs` | `scryned start` and a second start, a killed client or attach, a crash and the next command, `daemon stop` and `retire`, SIGTERM, pipes a launcher passes |
-| `tests/tui.rs` | `scry tui` end to end in a terminal session of a temporary daemon: the first screen, the palette, menus, mouse, editing and saving, a shell panel, resizing, quitting |
+| `tests/tui.rs` | `scry tui` end to end in a terminal session of a temporary daemon: the first screen, the palette, menus, mouse, editing and saving, a shell panel, resizing, quitting; and what spec 014's developer observations could check: the glyph check, a stopped workspace, restoring the layout, named keys, keys in a focused terminal, the copy dialog, terminal history, undo and redo, attention, Preview's context menu, Find file, a large folder |
 | `tests/captures.rs` | The review captures, below |
 | `tests/conformance.rs` | The Node clients in `app/node/` against `scryned` over private WSS with a throwaway CA: A04 (macOS and Linux), where the independent TypeScript light client and `scry` run the same scenario and their observations must agree, and the WebAssembly core's Node host connecting, synchronizing, attaching, typing and resolving a save conflict. They need Node 24 |
-| `tests/platform.rs` | The scripts parse: `rows.sh` and the bundle's `make.sh` and `run-suite.sh` in `bash` and `shellcheck`, `rows.ps1` and `run-suite.ps1` in PowerShell |
+| `tests/platform.rs` | The scripts parse: `rows.sh` and the bundle's `make.sh` and `run-suite.sh` in `bash` and `shellcheck`, `rows.ps1` and `run-suite.ps1` in PowerShell. `scripts/tui-sandbox.sh` (macOS, Linux) or `tui-sandbox.ps1` (Windows) builds the TUI sandbox, its fixture agent asks its question, and options after the script's own reach `scry tui` |
 
 From `app/`:
 
@@ -301,6 +303,56 @@ side (the key accepted, the host key known, `~/scryne-bin/scry`,
 `~/scryne-bin/scryned` and OpenSSL there). It says how to install anything
 missing and writes `scryne-prereqs-<time>.log`. It cannot check that
 `claude` is signed in.
+
+## By hand
+
+What spec 014's developer observations ask that no test reaches: a
+particular terminal emulator's keys, mouse or graphics, the desktop, a real
+agent, or a judgment by eye. The rest of that list are tests (`tests/tui.rs`,
+`tests/platform.rs`) or tasks of specs 016 and 017; [plan
+015](../specs/015-groundwork-plan.md) Phase 08 maps all 39. Judge the
+visual rows on [the review page](#review-captures) first, then in a real
+terminal. Record each as passed, failed or deferred, with the terminal and
+platform, in the daily-use hand testing.
+
+| Row | Check | Where | Why no test reaches it | Tests and captures |
+| --- | --- | --- | --- | --- |
+| H1 | Ctrl+K, F1, Ctrl+Shift+P, Shift+F10, F6 and right-click reach `scry tui` (walkthrough 3.2, 3.4) | Each terminal used, and tmux | What a terminal sends for a key or a click is its own; the suite sends xterm's bytes | `tui::the_named_keys_reach_their_commands`, `tui::a_right_click_selects_the_row_and_opens_its_context_menu` |
+| H2 | Show in file manager selects the item; Open uses the default app (4.4) | macOS Finder, Windows Explorer, a Linux desktop | It needs a desktop session and the user's own opener, which tests never touch | Each platform's command: `host.rs` and `app/tests.rs` in `scry` |
+| H3 | Copy reaches the clipboard, locally and over SSH (4.4) | Each OS; over SSH, each terminal | The system clipboard is the user's own; over SSH the terminal decides what OSC 52 does | The route chosen: `host.rs` in `scry` |
+| H4 | A real agent CLI works in a panel, Ctrl+K Ctrl+K included (4.2) | Any terminal, with Claude Code or Codex signed in | It needs the developer's account | `tui::a_focused_terminal_takes_ctrl_c_f1_and_ctrl_q_and_ctrl_k_twice_sends_one_ctrl_k` |
+| H5 | The copy dialog's text is selected with the terminal's own mouse (4.4) | tmux without `set-clipboard on`, GNU screen, the Linux console | The selection is the multiplexer's or the console's | `tui::the_copy_dialog_lets_go_of_the_mouse_while_it_is_open` |
+| H6 | Images and diagrams are readable; About names the protocol detected (5.1) | A Kitty-protocol terminal (kitty, Ghostty), a Sixel one (foot, WezTerm), a plain one | The daemon's terminal draws no pictures, so tests see half blocks only | Capture `05-about`; `docview/tests.rs` in `scry` |
+| H7 | Graphics detection neither delays the first screen noticeably nor leaks its replies as typed input (1, 5.1) | Each terminal, and under tmux | The replies are the terminal emulator's | `tui::the_first_screen_shows_both_workspaces_and_their_projects`, against the daemon's terminal |
+| H8 | Fallback reasons cut, not wrapped, at a narrow column: acceptable? (5.1) | The review page | A visual judgment | Capture `13-narrow-column` |
+| H9 | Typing feel in Source; Ctrl+S, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z arrive (6.1) | Each terminal; tmux and XON/XOFF may take Ctrl+S | Key delivery and feel are the terminal's | `tui::undo_and_redo_keys_reach_source`, `tui::a_file_opens_and_typed_and_pasted_edits_save_to_disk` |
+| H10 | The comment surface and Review's three columns read well, narrow too (6.1, 6.2) | The review page | A visual judgment | Captures `11-comment-and-review`, `13-narrow-column` |
+| H11 | After a save, the document's own write shows "Newer version available" briefly: noise? (6.1) | Any terminal | A judgment of a moment no still capture holds | `docview/tests.rs` in `scry` |
+| H12 | Typing in a Markdown document of several MiB stays responsive while Preview lays it out (6.3) | Each machine used | A feel; a CI runner's timing is not the user's | Render jobs' bounds: `render.rs` in `scry` |
+| H13 | Compact summaries are understandable without a glyph legend (2.1) | The review page, then the sandbox | A visual judgment | Capture `01-first-screen` |
+| H14 | Long reasons and key lists in the palette and Keyboard shortcuts are readable (3.2) | The review page | A visual judgment | Captures `02-palette`, `10-keyboard-shortcuts` |
+| H15 | Side-by-side file and agent work in each layout, with Focus mode, is readable and discoverable (3.1, 3.3, 5.3) | Any terminal, real sessions | A judgment against real agents | `tui::a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed`; layout tests in `scry` |
+| H16 | Ctrl+P reaches the palette; Backspace past `>` into Find file and `>` back read clearly (3.2, 6.4) | Each terminal, Ghostty included | Delivery is the terminal's; reading is a judgment | `tui::backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_commands`; capture `02-palette` |
+| H17 | `[ Source │ Preview │ Diff ]` reads as a control; hover underlines only where pointer motion is reported (5.1) | tmux, a remote desktop | Pointer motion is the terminal's or the remote desktop's | Captures `06-document`, `08-hover` |
+| H18 | Rust and Python highlighting reads well in the terminal's colours (5.5) | Each terminal's palette | The captures use default colours, not the terminal's | Capture `12-highlighting`; `highlight.rs` in `scry` |
+| H19 | Keyboard disambiguation: `python3 -I scripts/keyprobe.py --kitty`, then `scry tui`; Ctrl+Shift+Z redoes and Ctrl+Shift+P opens the palette where delivered; no start-up delay; the shell's keys are normal after quitting; `[keyboard] disambiguate = false` turns it off (3.2, 6.1) | Ghostty, kitty, foot, GNOME Terminal, tmux with `extended-keys` on | The daemon's terminal keeps no kitty keyboard flags; each emulator answers the push its own way | The disambiguated bytes: `tui::the_named_keys_reach_their_commands`, `tui::undo_and_redo_keys_reach_source`; push and pop: `scry`'s `tui` tests |
+| H20 | The terminal history view's feel: Ctrl+K a h, the wheel, PageUp/PageDown, arrows, Ctrl+Home/End; Esc and typing return; the `History view` mark is noticed (4.2) | Ghostty, which keeps Shift+PageUp | Ghostty's own keys and a feel | `tui::history_scrolls_back_to_the_first_rows_and_typing_or_esc_goes_live` |
+
+Some observations that are tests now also asked a question; they wait here
+for the developer's answer:
+
+- Quitting from a focused terminal is Ctrl+K f q: is that discoverable
+  enough? (`tui::a_focused_terminal_takes_ctrl_c_f1_and_ctrl_q_and_ctrl_k_twice_sends_one_ctrl_k`)
+- Go to attention focuses the panel with nothing selected: Enter opens
+  nothing and says nothing, Dismiss attention says "select an agent or
+  shell first", until ↓ or a click. Acceptable?
+  (`tui::go_to_attention_focuses_the_panel_with_nothing_selected_until_down`)
+- Right-click moves focus to the clicked panel before its menu opens: does
+  that feel right? (`tui::a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task`)
+- Are `Listing…` and `searching names…` noticed in a large tree?
+  (`tui::a_large_folder_lists_its_first_2000_entries_and_find_file_reaches_the_rest`)
+- Do compact collapse and its restoration read well?
+  (`tui::a_resize_redraws_at_each_size_collapsing_when_narrow`)
 
 ## Phase 14: platform acceptance
 

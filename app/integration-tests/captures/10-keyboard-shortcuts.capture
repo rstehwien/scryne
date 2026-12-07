@@ -1,0 +1,5 @@
+# Keyboard shortcuts, from the Ctrl+K menu's Help category: each command
+# with its keys, where long key lists meet the next column.
+key Ctrl+K ? k
+wait "Ctrl+K Ctrl+K sends one literal Ctrl+K"
+capture shortcuts

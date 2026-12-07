@@ -1,0 +1,26 @@
+# A comment added to a Preview block, then Review of a draft whose file a
+# shell changed on disk: base, draft and server side by side.
+click "atlas"
+key Right
+wait "· README.md"
+click "README.md"
+key Enter
+wait "[ Source │ Preview │ Diff ] Following file"
+click "A fixture repository"
+key Enter
+wait "Add comment here"
+key Tab
+type "Is this the right fixture?"
+capture comment
+key Esc
+wait "Note: Is this the right fixture?"
+capture commented
+key Ctrl+K a t
+wait "control free"
+type "echo An agent wrote this line.>>README.md"
+key Enter
+wait "Editing draft · "
+click "Editing draft"
+key Ctrl+K f v
+wait "Take server text"
+capture review

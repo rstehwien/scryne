@@ -1202,3 +1202,415 @@ fn quitting_gives_the_shell_its_screen_back_with_mouse_reporting_off() {
     tty.wait_until("the shell's output, one-two", echoed);
     assert!(!tty.exited());
 }
+
+// ----- 014's observations, end to end ---------------------------------------
+//
+// Spec 014 Phase 08 listed what a developer would watch in a real terminal.
+// These are the ones a test can watch: each names its observation.
+
+/// Bytes a terminal sends for keys `Key` has no name for.
+mod bytes {
+    /// Shift+F10, as xterm sends it.
+    pub const SHIFT_F10: &[u8] = b"\x1b[21;2~";
+    /// Shift+PageUp, as xterm sends it.
+    pub const SHIFT_PAGE_UP: &[u8] = b"\x1b[5;2~";
+    /// Ctrl+Home, as xterm sends it.
+    pub const CTRL_HOME: &[u8] = b"\x1b[1;5H";
+    /// Ctrl+Shift+P and Ctrl+Shift+Z in the kitty keyboard protocol's
+    /// disambiguated form, as a terminal that took the TUI's push sends them.
+    pub const CTRL_SHIFT_P: &[u8] = b"\x1b[112;6u";
+    pub const CTRL_SHIFT_Z: &[u8] = b"\x1b[122;6u";
+}
+
+/// Opens atlas's `README.md` from Changes as the walkthrough does, and
+/// waits for its Preview.
+fn open_readme(tty: &scryne_integration_tests::Tty) {
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.click(tty.wait_for("· README.md").locate("README.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("[ Source │ Preview │ Diff ] Following file");
+    tty.wait_for("A fixture repository for the Scry TUI");
+}
+
+/// Starts a Shell in atlas, focused, and waits for its prompt to take input.
+fn shell_in_atlas(tty: &scryne_integration_tests::Tty) {
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('t')]);
+    tty.wait_for("Input → shell Shell · atlas");
+    tty.wait_for("control free");
+}
+
+/// Whether a row, inside a panel's border or not, shows exactly `text`.
+fn row_is(shot: &Shot, text: &str) -> bool {
+    shot.lines().iter().any(|line| line.trim_matches(|c: char| c == '┃' || c == '│' || c.is_whitespace()) == text)
+}
+
+/// 014 Phase 01, Scenario 8: stopping beta marks it, and only it, stale,
+/// never zero; once beta is back, Ctrl+K p r on it reconnects.
+#[test]
+fn a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it() {
+    let mut sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.wait_for("▸ beacon   3 files · 1 review");
+    let url = sandbox.beta.descriptor().url;
+    let address = url.trim_start_matches("wss://").trim_end_matches("/rpc").to_string();
+    drop(sandbox.daemons.remove(1));
+    tty.wait_for("▾ beta  ⊘ Disconnected");
+    // Its last counts stay, marked stale, never zero.
+    let shot = tty.wait_until("beacon's counts marked stale and a retry counting down", |shot| {
+        shot.contains("▸ beacon   ±3 ◇1 ◌ stale") && shot.contains("· retry in")
+    });
+    assert!(shot.contains("▸ atlas   3 files · 1 review"), "alpha stays live:\n{}", shot.text());
+
+    // Beta again, on the port its profile names.
+    let settings = format!(
+        r#"{{"listeners": [{{"address": "{address}"}}], "profiles": {{"shell": {{"name": "Shell", "kind": "shell"}}}}}}"#
+    );
+    std::fs::write(&sandbox.beta.paths.settings, settings).unwrap();
+    sandbox.daemons.push(scryne_integration_tests::ChildDaemon::serve(&sandbox.beta));
+    tty.click(tty.shot().locate("▾ beta"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('r')]);
+    let shot = tty.wait_for("▸ beacon   3 files · 1 review");
+    assert!(!shot.contains("Disconnected"), "{}", shot.text());
+}
+
+/// 014 Phase 01, Scenarios 2.1 and 2.2: the first start asks for a glyph
+/// set and records the choice in `tui.toml`; the next start asks nothing
+/// and uses it; `--glyphs` overrides it for one run.
+#[test]
+fn the_first_start_glyph_check_is_recorded_and_glyphs_overrides_it_for_one_run() {
+    let sandbox = Sandbox::new();
+    let settings = sandbox.alpha.client.join("tui.toml");
+    let first = sandbox.tui(120, 32, &[]);
+    let shot = first.wait_for("Glyph check");
+    assert!(shot.contains("Pick the row whose marks each fill one cell"), "{}", shot.text());
+    assert!(shot.contains("Esc keeps nerd"), "{}", shot.text());
+    first.keys(&[Key::Char('3'), Key::Enter]);
+    first.wait_gone("Glyph check");
+    let text = std::fs::read_to_string(&settings).expect("the choice is recorded");
+    assert!(text.contains("glyphs = \"ascii\""), "{text}");
+    first.click(first.shot().locate("atlas"));
+    first.key(Key::Right);
+    first.wait_for("- README.md");
+    first.key(Key::Ctrl('q'));
+    first.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
+
+    // The next start asks nothing and draws ASCII.
+    let again = sandbox.tui(120, 32, &[]);
+    again.wait_for("▸ beacon");
+    again.click(again.shot().locate("atlas"));
+    again.key(Key::Right);
+    let shot = again.wait_for("- README.md");
+    assert!(!shot.contains("Glyph check"), "{}", shot.text());
+    again.key(Key::Ctrl('q'));
+    again.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
+
+    // `--glyphs unicode` for one run; the file keeps ASCII.
+    let once = sandbox.started(120, 32);
+    once.click(once.shot().locate("atlas"));
+    once.key(Key::Right);
+    once.wait_for("· README.md");
+    assert!(std::fs::read_to_string(&settings).unwrap().contains("glyphs = \"ascii\""));
+}
+
+/// 014 Phase 02, Scenario 3.5: quitting saves the layout, a tab's manual
+/// placement and the tabs closed by hand; the next start restores them.
+#[test]
+fn a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.key(Key::Ctrl('p'));
+    tty.type_text("switch layout");
+    tty.wait_for("› Switch layout");
+    tty.key(Key::Enter);
+    tty.wait_for("Named layouts");
+    tty.type_text("documents centered");
+    tty.wait_for("› Documents centered");
+    tty.key(Key::Enter);
+    tty.wait_gone("Named layouts");
+
+    // README.md moved by hand to Agents; TODO.md opened, then closed.
+    open_readme(&tty);
+    let tab = tty.shot().locate("README.md ━");
+    let agents = tty.shot().locate("Agents is empty.");
+    tty.drag(tab, &[(tab.0 + 4, tab.1 + 3), (agents.0 + 4, agents.1 + 6)]);
+    tty.wait_for("Documents is empty.");
+    tty.click(tty.shot().locate("· TODO.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("Untracked.");
+    tty.key(Key::Ctrl('w'));
+    tty.wait_gone("Untracked.");
+    tty.key(Key::Ctrl('q'));
+    tty.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
+
+    let again = sandbox.started(120, 32);
+    // Agents is narrower here, so the text wraps sooner.
+    let shot = again.wait_for("A fixture repository for the Scry");
+    let (_, row) = shot.locate("README.md");
+    assert!(shot.line(row).contains("Agents"), "README.md is back in Agents:\n{}", shot.text());
+    assert!(shot.contains("Documents is empty.") && !shot.contains("TODO.md ━"), "{}", shot.text());
+    again.key(Key::Ctrl('p'));
+    again.type_text("switch layout");
+    again.wait_for("› Switch layout");
+    again.key(Key::Enter);
+    again.wait_for("Documents centered  documents-centered · current");
+}
+
+/// 014 Phase 02, Scenarios 3.2 and 3.4, and Phase 09's keyboard
+/// disambiguation, as far as the TUI's side goes: F1, Ctrl+P, Ctrl+Shift+P
+/// (disambiguated), Shift+F10, F6 and Ctrl+K reach their commands. Whether
+/// a particular terminal sends these bytes is checked by hand.
+#[test]
+fn the_named_keys_reach_their_commands() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    let modes = tty.shot().screen.modes;
+    let palette_keys = [
+        ("F1", Key::F(1).bytes(&modes)),
+        ("Ctrl+P", Key::Ctrl('p').bytes(&modes)),
+        ("Ctrl+Shift+P", bytes::CTRL_SHIFT_P.to_vec()),
+    ];
+    for (name, key) in palette_keys {
+        tty.write(&key);
+        tty.wait_until(&format!("the palette from {name}"), |shot| shot.contains("Search: >"));
+        tty.key(Key::Esc);
+        tty.wait_gone("Search: >");
+    }
+    tty.write(bytes::SHIFT_F10);
+    tty.wait_for("Input → Context actions · target alpha");
+    tty.key(Key::Esc);
+    tty.wait_for("Input → Projects navigator");
+    tty.key(Key::F(6));
+    let shot = tty.wait_gone("Input → Projects navigator");
+    assert!(shot.contains("Input → "), "F6 moved focus to the next group:\n{}", shot.text());
+    tty.key(Key::Ctrl('k'));
+    tty.wait_for("Input → Ctrl+K menu");
+}
+
+/// 014 Phase 03, Scenario 4.2: in a focused terminal, Ctrl+C, F1 and
+/// Ctrl+Q reach the program, Ctrl+K Ctrl+K passes one Ctrl+K through, and
+/// Ctrl+K f q still quits.
+#[cfg(unix)]
+#[test]
+fn a_focused_terminal_takes_ctrl_c_f1_and_ctrl_q_and_ctrl_k_twice_sends_one_ctrl_k() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    shell_in_atlas(&tty);
+    tty.type_text("stty -ixon; cat -v\r");
+    tty.wait_until("cat started", |shot| row_is(shot, "$ stty -ixon; cat -v"));
+    tty.keys(&[Key::Ctrl('k'), Key::Ctrl('k'), Key::Enter]);
+    tty.wait_until("one Ctrl+K, shown by cat -v", |shot| row_is(shot, "^K"));
+    tty.keys(&[Key::F(1), Key::Enter]);
+    tty.wait_until("F1, shown by cat -v", |shot| row_is(shot, "^[OP"));
+    tty.keys(&[Key::Ctrl('q'), Key::Enter]);
+    tty.wait_until("Ctrl+Q, shown by cat -v", |shot| row_is(shot, "^Q"));
+    tty.key(Key::Ctrl('c'));
+    tty.type_text(ECHO);
+    let shot = tty.wait_until("the shell again, after Ctrl+C ended cat", echoed);
+    assert!(shot.contains("Input → shell Shell · atlas"), "{}", shot.text());
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('q')]);
+    tty.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
+}
+
+/// 014 Phase 03, Scenario 4.4: where the terminal would drop an OSC 52
+/// copy (here GNU screen), the copy dialog shows the text, and the TUI lets
+/// go of the mouse while it is open, so the terminal's own selection works.
+#[test]
+fn the_copy_dialog_lets_go_of_the_mouse_while_it_is_open() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.tui_with(120, 32, &["--glyphs", "unicode"], &[("STY", "1.scryne")]);
+    tty.wait_for("▸ beacon");
+    // A file of beta, a workspace on another machine as far as Scry knows.
+    tty.click(tty.shot().locate("beacon"));
+    tty.key(Key::Right);
+    tty.right_click(tty.wait_for("· README.md").locate("README.md"));
+    tty.click(tty.wait_for("Copy path").locate("Copy path"));
+    let shot = tty.wait_for("GNU screen does not pass OSC 52 copies on");
+    assert!(shot.contains("beacon/README.md"), "{}", shot.text());
+    assert_eq!(shot.screen.modes.mouse, Mouse::Off, "mouse reporting is off while the dialog is open");
+    tty.key(Key::Esc);
+    tty.wait_until("mouse reporting back on", |shot| shot.screen.modes.mouse == Mouse::Any);
+}
+
+/// 014 Phase 03, Scenario 4.2, and Phase 09's history view: Shift+PageUp
+/// enters a terminal's history, Ctrl+Home reaches its first rows, which
+/// the daemon sends as they are needed, typing goes live again, and the
+/// wheel and Esc do the same.
+#[test]
+fn history_scrolls_back_to_the_first_rows_and_typing_or_esc_goes_live() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    shell_in_atlas(&tty);
+    tty.type_text(if cfg!(windows) { "for /L %i in (1,1,3000) do @echo %i\r" } else { "seq 1 3000\r" });
+    tty.wait_until("the last of 3000 lines", |shot| row_is(shot, "3000"));
+    tty.write(bytes::SHIFT_PAGE_UP);
+    tty.wait_for("History view");
+    tty.write(bytes::CTRL_HOME);
+    tty.wait_until("the first line, from the daemon's history", |shot| row_is(shot, "1") && row_is(shot, "2"));
+    tty.type_text("x");
+    let shot = tty.wait_gone("History view");
+    assert!(!row_is(&shot, "1"), "typing went live:\n{}", shot.text());
+    tty.key(Key::Backspace);
+    let panel = tty.shot().locate("Shell · atlas");
+    tty.wheel((panel.0, panel.1 + 5), 3);
+    tty.wait_for("History view");
+    tty.key(Key::Esc);
+    tty.wait_gone("History view");
+}
+
+/// 014 Phase 05, Scenario 6.1, as far as the TUI's side goes: in Source,
+/// Ctrl+Z undoes, Ctrl+Y and a disambiguated Ctrl+Shift+Z redo.
+#[test]
+fn undo_and_redo_keys_reach_source() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
+    tty.wait_for(" 1 # Atlas");
+    tty.type_text("Typed here. ");
+    tty.wait_for("Typed here. ");
+    tty.key(Key::Ctrl('z'));
+    tty.wait_gone("Typed here.");
+    tty.key(Key::Ctrl('y'));
+    tty.wait_for("Typed here. ");
+    tty.key(Key::Ctrl('z'));
+    tty.wait_gone("Typed here.");
+    tty.write(bytes::CTRL_SHIFT_Z);
+    tty.wait_for("Typed here. ");
+}
+
+/// 014 Phase 06, Scenario 4.1: Go to attention focuses the panel with no
+/// item selected, so Enter opens nothing and Dismiss attention asks for an
+/// agent or shell; Down selects the item and Enter opens it.
+#[test]
+fn go_to_attention_focuses_the_panel_with_nothing_selected_until_down() {
+    let sandbox = Sandbox::new();
+    // A session of atlas that asks a question.
+    let program: &[&str] =
+        if cfg!(windows) { &["ping.exe", "-t", "127.0.0.1"] } else { &["/bin/sh", "-c", "exec cat"] };
+    let atlas = sandbox.alpha.work.join("atlas");
+    let atlas = atlas.to_str().unwrap().trim_start_matches(r"\\?\");
+    let projects =
+        scryne_integration_tests::out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "project", "list"], ""));
+    let project =
+        projects.lines().find(|line| line.contains("\tatlas")).unwrap().split('\t').next().unwrap().to_string();
+    let mut args =
+        vec!["--connection", "alpha", "new", "--project", &project, "--cwd", atlas, "--label", "asker", "--"];
+    args.extend_from_slice(program);
+    let session = first_field(&sandbox.alpha.scry_ok(&args, ""));
+    let report = ["--connection", "alpha", "report", "blocked", "--kind", "question", "--session", &session];
+    sandbox.alpha.scry_ok(&[&report[..], &["--message", "Which way?"]].concat(), "");
+    let tty = sandbox.started(120, 32);
+    tty.wait_for("? alpha · atlas · asker");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('i'), Key::Char('a')]);
+    tty.wait_for("Input → Attention");
+    tty.key(Key::Enter);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('i'), Key::Char('d')]);
+    let shot = tty.wait_for("select an agent or shell first");
+    assert!(shot.contains("Terminals is empty."), "Enter opened nothing:\n{}", shot.text());
+    // The refusal keeps the Ctrl+K menu open for another choice.
+    tty.key(Key::Esc);
+    tty.wait_for("Input → Attention");
+    tty.keys(&[Key::Down, Key::Enter]);
+    tty.wait_for("asker");
+    tty.wait_for("Input → agent asker · atlas");
+}
+
+/// 014 Phase 09, Scenarios 3.2 and 6.1: a right-click on a task in
+/// Preview selects that block and focuses Documents before the menu opens;
+/// Toggle checkbox acts on it, and the edit saves.
+#[test]
+fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    let task = "Toggle this checkbox from Preview";
+    for _ in 0..40 {
+        if tty.shot().contains(task) {
+            break;
+        }
+        tty.wheel(tty.shot().locate("Following file"), -1);
+    }
+    let at = tty.wait_for(task).locate(task);
+    tty.click(tty.shot().locate("▾ alpha"));
+    tty.wait_for("Input → Projects navigator");
+    tty.right_click(at);
+    let shot = tty.wait_for("Toggle checkbox");
+    assert!(shot.contains("Add comment"), "{}", shot.text());
+    tty.click(shot.locate("Toggle checkbox"));
+    let shot = tty.wait_for("Input → document README.md · Preview");
+    let (_, row) = shot.locate(task);
+    assert!(shot.line(row).contains("• [x] Toggle"), "{}", shot.text());
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Saved README.md");
+    let saved = std::fs::read_to_string(sandbox.alpha.work.join("atlas").join("README.md")).unwrap();
+    assert!(saved.contains("- [x] Toggle this checkbox from Preview"), "{saved}");
+    assert!(saved.contains("- [ ] Open this file in Preview"), "only that task: {saved}");
+}
+
+/// 014 Phase 09, Scenarios 3.2 and 6.4: Backspace past the palette's `>`
+/// finds files by name; typing `>` again returns to commands.
+#[test]
+fn backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_commands() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("atlas"));
+    // Find file searches the active project.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('a')]);
+    tty.wait_for("▾ atlas");
+    tty.key(Key::Ctrl('p'));
+    tty.wait_for("Search: >");
+    tty.key(Key::Backspace);
+    tty.wait_gone("Search: >");
+    tty.type_text("design");
+    tty.wait_for("docs/design.md");
+    for _ in 0.."design".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.type_text(">");
+    tty.wait_for("Search: >");
+    tty.wait_for("Find file  Files");
+    tty.wait_gone("docs/design.md");
+}
+
+/// 014 Phase 09, Scenario 3.3: a shell's tab reads `Shell · atlas`, and a
+/// `cd` the shell does not report leaves it so.
+#[cfg(unix)]
+#[test]
+fn a_shells_tab_names_its_folder_and_an_unreported_cd_leaves_it() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    shell_in_atlas(&tty);
+    tty.type_text("cd docs; basename \"$PWD\"\r");
+    let shot = tty.wait_until("the shell in docs", |shot| row_is(shot, "docs"));
+    assert!(shot.contains("Shell · atlas"), "{}", shot.text());
+}
+
+/// 014 Phase 07, Scenario 6.4: a folder of thousands of files lists its
+/// first 2000 entries and says Find file reaches the rest, which it does.
+#[test]
+fn a_large_folder_lists_its_first_2000_entries_and_find_file_reaches_the_rest() {
+    let sandbox = Sandbox::new();
+    let many = sandbox.alpha.work.join("notes").join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for n in 0..2500 {
+        std::fs::write(many.join(format!("entry-{n:04}.md")), "").unwrap();
+    }
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("▸ notes"));
+    tty.key(Key::Right);
+    let (col, row) = tty.wait_for("▾ Files").locate("▾ Files");
+    tty.click((col + 4, row + 1));
+    tty.key(Key::Right);
+    tty.click(tty.wait_for("▸ many").locate("many"));
+    tty.key(Key::Right);
+    tty.wait_for("entry-0000.md");
+    tty.key(Key::End);
+    // Cut at the column's width.
+    tty.wait_for("The first 2000 entries;");
+    tty.key(Key::Ctrl('p'));
+    tty.key(Key::Backspace);
+    tty.type_text("entry-2499");
+    tty.wait_for("many/entry-2499.md");
+}

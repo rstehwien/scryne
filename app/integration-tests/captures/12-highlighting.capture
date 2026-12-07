@@ -1,0 +1,20 @@
+# Highlighted Rust and Python in Source, opened with Find file.
+click "atlas"
+key Ctrl+K p a
+wait "▾ atlas"
+key Ctrl+P Backspace
+type "routes.rs"
+wait "src/routes.rs"
+key Enter
+wait "routes.rs"
+key Ctrl+K e s
+wait " 1 "
+capture rust
+key Ctrl+P Backspace
+type "tasks.py"
+wait "tools/tasks.py"
+key Enter
+wait "tasks.py"
+key Ctrl+K e s
+wait " 1 "
+capture python

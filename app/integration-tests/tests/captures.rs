@@ -29,6 +29,10 @@ scripts! {
     terminal_panel => "07-terminal-panel",
     hover_over_a_control => "08-hover",
     tab_drag_in_progress => "09-tab-drag",
+    keyboard_shortcuts => "10-keyboard-shortcuts",
+    comment_and_review => "11-comment-and-review",
+    highlighted_source => "12-highlighting",
+    narrow_column => "13-narrow-column",
 }
 
 #[test]
