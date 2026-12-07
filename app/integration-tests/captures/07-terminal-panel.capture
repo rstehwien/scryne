@@ -1,0 +1,8 @@
+# A shell in a panel, after a command.
+click "atlas"
+key Ctrl+K a t
+wait "control free"
+type "echo scryne"
+key Enter
+wait "control yours"
+capture terminal-panel

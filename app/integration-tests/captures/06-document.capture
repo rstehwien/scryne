@@ -1,0 +1,15 @@
+# A Markdown document with changes in Git, in Preview, Source and Diff.
+click "atlas"
+key Right
+wait "· README.md"
+click "README.md"
+key Enter
+wait "[ Source │ Preview │ Diff ] Following file"
+wait "A fixture repository for the Scry TUI"
+capture preview
+key Ctrl+K e s
+wait " 1 # Atlas"
+capture source
+key Ctrl+K g d
+wait "@@ -1,41 +1,43 @@"
+capture diff

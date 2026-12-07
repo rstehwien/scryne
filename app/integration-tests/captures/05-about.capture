@@ -1,0 +1,4 @@
+# About, from the Ctrl+K menu's Help category.
+key Ctrl+K ? a
+wait "Graphics:"
+capture about

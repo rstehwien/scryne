@@ -1,0 +1,7 @@
+# The command palette, opened with Ctrl+P, then filtered.
+key Ctrl+P
+wait "› Find file"
+capture palette
+type "layout"
+wait "› Switch layout"
+capture filtered

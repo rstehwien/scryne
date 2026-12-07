@@ -17,21 +17,25 @@ pub struct Shot {
 pub fn cells(row: &RowData) -> Vec<String> {
     let mut cells = Vec::new();
     for run in &row.runs {
-        let wide = run.width == Some(2);
-        let mut push = |text: String| {
+        for text in texts(run) {
             cells.push(text);
-            if wide {
+            if run.width == Some(2) {
                 cells.push(String::new());
             }
-        };
-        match &run.text {
-            None => (0..run.n).for_each(|_| push(" ".into())),
-            // One cell may hold a cluster of scalars.
-            Some(text) if run.n == 1 => push(text.clone()),
-            Some(text) => text.chars().for_each(|c| push(c.to_string())),
         }
     }
     cells
+}
+
+/// Each of a run's cells' text, however wide the cells: a blank cell is a
+/// space.
+pub fn texts(run: &Run) -> Vec<String> {
+    match &run.text {
+        None => (0..run.n).map(|_| " ".to_string()).collect(),
+        // One cell may hold a cluster of scalars.
+        Some(text) if run.n == 1 => vec![text.clone()],
+        Some(text) => text.chars().map(|c| c.to_string()).collect(),
+    }
 }
 
 /// A row's text, and where each column starts in it.
@@ -124,10 +128,43 @@ impl Shot {
     }
 }
 
+/// A shot of `rows` on the alternate screen, for unit tests: a black
+/// palette, white on black by default, the cursor visible at the top left.
+#[cfg(test)]
+pub(crate) fn sample(rows: Vec<RowData>) -> Shot {
+    use scryne_protocol::screen::{Cursor, CursorShape, Format, Modes, Mouse, MouseEncoding, Rgb, Scrollback};
+    use scryne_protocol::types::{Size, U64};
+
+    let cols = u32::try_from(rows[0].columns()).unwrap();
+    let count = u32::try_from(rows.len()).unwrap();
+    Shot {
+        screen: Screen {
+            format: Format::ScreenV1,
+            size: Size { cols, rows: count },
+            primary: (0..count).map(|_| RowData::blank(cols)).collect(),
+            alternate: rows,
+            scrollback: Scrollback { base: U64(0), total: 0, rows: Vec::new() },
+            active: ScreenName::Alternate,
+            cursor: Cursor { row: 0, col: 0, visible: true, shape: CursorShape::Block, blink: false },
+            title: String::new(),
+            modes: Modes {
+                application_cursor: false,
+                application_keypad: false,
+                bracketed_paste: false,
+                focus_events: false,
+                mouse: Mouse::Off,
+                mouse_encoding: MouseEncoding::Legacy,
+            },
+            palette: vec![Rgb(0, 0, 0); 256],
+            default_foreground: Rgb(255, 255, 255),
+            default_background: Rgb(0, 0, 0),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use scryne_protocol::screen::{Cursor, CursorShape, Format, Modes, Mouse, MouseEncoding, Rgb, Scrollback, flags};
-    use scryne_protocol::types::{Size, U64};
+    use scryne_protocol::screen::flags;
 
     use super::*;
 
@@ -135,39 +172,11 @@ mod tests {
         Run { n, text: text.map(str::to_string), ..Run::default() }
     }
 
-    fn shot(rows: Vec<RowData>) -> Shot {
-        let cols = u32::try_from(rows[0].columns()).unwrap();
-        let count = u32::try_from(rows.len()).unwrap();
-        Shot {
-            screen: Screen {
-                format: Format::ScreenV1,
-                size: Size { cols, rows: count },
-                primary: (0..count).map(|_| RowData::blank(cols)).collect(),
-                alternate: rows,
-                scrollback: Scrollback { base: U64(0), total: 0, rows: Vec::new() },
-                active: ScreenName::Alternate,
-                cursor: Cursor { row: 0, col: 0, visible: true, shape: CursorShape::Block, blink: false },
-                title: String::new(),
-                modes: Modes {
-                    application_cursor: false,
-                    application_keypad: false,
-                    bracketed_paste: false,
-                    focus_events: false,
-                    mouse: Mouse::Off,
-                    mouse_encoding: MouseEncoding::Legacy,
-                },
-                palette: vec![Rgb(0, 0, 0); 256],
-                default_foreground: Rgb(255, 255, 255),
-                default_background: Rgb(0, 0, 0),
-            },
-        }
-    }
-
     #[test]
     fn rows_read_as_text_by_cell_with_wide_cells_taking_two_columns() {
         let bold = Run { n: 2, text: Some("ok".into()), flags: Some(flags::BOLD), ..Run::default() };
         let wide = Run { n: 1, text: Some("界".into()), width: Some(2), ..Run::default() };
-        let shot = shot(vec![
+        let shot = sample(vec![
             RowData { wrapped: false, runs: vec![run(1, Some("▾")), run(1, None), wide, bold, run(2, None)] },
             RowData { wrapped: false, runs: vec![run(4, Some("ab c")), run(4, None)] },
         ]);

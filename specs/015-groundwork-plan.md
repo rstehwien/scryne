@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–03 complete (pending CI on macOS and Windows); Phase 04 next.
+Status: Phases 01–04 complete (pending CI on macOS and Windows); Phase 05 next.
 
 ## Run rules
 
@@ -361,13 +361,96 @@ with bare `pub`; the sibling modules that draw and act (`screen`,
 Goal: capture scripts render to one HTML review page.
 
 ### Tasks
-- [ ] Capture-script format and parser; HTML rendering of screen rows.
-- [ ] `tests/captures.rs`: each script a test; `SCRYNE_CAPTURES` writes the
+- [x] Capture-script format and parser; HTML rendering of screen rows.
+- [x] `tests/captures.rs`: each script a test; `SCRYNE_CAPTURES` writes the
       captures and `index.html`.
-- [ ] The capture scripts the spec lists.
+- [x] The capture scripts the spec lists.
 
 ### Acceptance criteria
 - Captures pass on all three runners; the page opens offline in a browser.
+
+### Evidence
+
+The review page, from `app/`:
+
+```
+SCRYNE_CAPTURES="$PWD/target/captures" cargo test -p scryne-integration-tests --test captures
+```
+
+then open `app/target/captures/index.html`. A relative `SCRYNE_CAPTURES` is
+taken from `app/integration-tests/`, where `cargo test` runs the tests.
+
+Modules added (`app/integration-tests/src/`):
+
+- `capture.rs`: `Script`, `Step`, `Target`, `parse` (errors name the
+  script and line), `names` (the `*.capture` files, by name), `load`,
+  `run` (a new `Sandbox`, `scry tui` started at the first `size` or
+  120×32, each step on the `Tty`; a capture waits until the screen has
+  not changed for 0.3 s, at most 5 s), `output` (`SCRYNE_CAPTURES`),
+  `write` (each capture as `<script>.<capture>.html`, then `index.html`
+  again from every script's captures in order, those the directory has;
+  tests write in turn behind a mutex), `check` (one script's test).
+- `html.rs`: `escape`; `fragment`, a shot's rows at the cell grid: every
+  span an inline block `N` `ch` wide and one row tall, narrow ASCII cells
+  of one look sharing a span and any other cell (wide, non-ASCII, under
+  the cursor) alone, so glyphs a font draws at another width keep to the
+  grid; colours from the palette, the run or the defaults; bold, italic,
+  underline (double too), strike, reverse, dim (halfway to the
+  background) and hidden; a visible cursor outlined. The fragment carries
+  its own `<style>`. `page`: the list of captures, then each under
+  `script › capture`, with nothing loaded from outside the page.
+- `shot.rs`: `texts(run)`, each of a run's cells' text, which `cells` and
+  the renderer share; the unit tests' shot builder became
+  `#[cfg(test)] sample` for both modules' tests.
+
+Scripts added (`app/integration-tests/captures/`; `README.md` there is the
+format's one description): `01-first-screen`; `02-palette` (`palette`,
+`filtered`); `03-ctrl-k-menu` (`menu`, `views-and-layout`);
+`04-context-menu`; `05-about`; `06-document` (`preview`, `source`,
+`diff` of `atlas/README.md`); `07-terminal-panel`; `08-hover` (the
+pointer over a document's Diff control); `09-tab-drag` (`dragging`, with
+the button held over Agents, and `dropped`). 14 captures.
+
+Tests added (17): unit, red first: `html` (escaping; rows covering the
+grid with wide and non-ASCII cells alone; palette, run and attribute
+styles; the cursor cell; the page's order, names, missing captures and no
+outside reference) and `capture` (a script's steps; 22 mistakes refused,
+naming the line). `tests/captures.rs`: one test per script (9), made by a
+`scripts!` list, and `every_script_in_captures_is_a_test`.
+
+Sample page: generated into a scratch directory and checked: 14 captures
+in order; every row of every fragment sums to the terminal's 120 columns;
+no `src=`, `<script>`, `<link>`, `<img>`, `url(` or `@import`, and the only
+`href`s are the page's own anchors (`https://` appears only as screen
+text, in About and the README's Source). Headless Chrome screenshots of
+the index, the palette and the hover capture showed the grid, colours,
+reverse, underline and the cursor as the TUI draws them.
+
+Flakiness: `--test captures` ran 8 times in a row (7 writing pages) and
+once as two concurrent runs: 10 passed each time, about 7 s. No test
+process or temporary directory was left behind.
+
+Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
+--workspace --all-targets -- -D warnings` pass; `cargo test --workspace`
+pass (579, was 562); both wasm32 builds pass; Windows clippy and build
+pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
+pass. No new dependency; `Cargo.lock` unchanged.
+
+Pending CI (not run here; nothing pushed): the captures on the macOS and
+Windows runners. `07-terminal-panel` types `echo scryne`, which `cmd.exe`
+and `/bin/sh` both take; its prompt differs by OS, which no step waits for.
+
+Deviations:
+
+- The format adds `type "TEXT"` (text typed in one write) and `drop`
+  (releasing a held drag) to the spec's step list: the palette's filter
+  and the shell need typed text, and a drag in progress is captured
+  between `drag` and `drop`.
+- Each script runs against its own sandbox, so the document scripts
+  (`06`, `08`, `09`) each open `README.md` again rather than share steps.
+- A fragment file is kept until a later run overwrites it, so the index
+  shows what the directory has; a capture never written there shows as
+  missing.
 
 ## Phase 05 - The scripts' checks as tests
 

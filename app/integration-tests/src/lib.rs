@@ -17,10 +17,14 @@
 //!   screen read as the daemon's rows ([`Shot`]) and driven with [`Key`]s,
 //!   pastes, mouse reports and resizes.
 //! - [`Sandbox`]: the TUI sandbox's two workspaces and a host for `scry tui`.
+//! - [`capture`] and [`html`]: review captures, scripts in `captures/` that
+//!   drive `scry tui` and capture its screen, rendered as HTML into one page.
 
+pub mod capture;
 pub mod containers;
 pub mod daemons;
 pub mod forward;
+pub mod html;
 pub mod keys;
 pub mod process;
 pub mod programs;

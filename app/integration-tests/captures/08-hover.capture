@@ -1,0 +1,11 @@
+# The pointer over a document's Diff control: underlined and named in the
+# status line.
+click "atlas"
+key Right
+wait "· README.md"
+click "README.md"
+key Enter
+wait "[ Source │ Preview │ Diff ] Following file"
+hover "Diff ]"
+wait "Click: show Diff"
+capture hover
