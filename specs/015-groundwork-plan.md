@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–08 complete; CI green on all three runners and on the Ubuntu and Windows bundle jobs (run 47879165343, after three rounds of fixes; each phase's CI lines below). macOS's bundle job was cancelled there before a runner took it; it runs again with the commit that records this. Phase 09 is the developer's.
+Status: Phases 01–08 complete; CI green on all three runners and on the Ubuntu and Windows bundle jobs (runs 47879165343 and 47891217094, after four rounds of fixes; each phase's CI lines below). macOS's bundle job has not run: in both runs it waited 15 minutes for a runner and was cancelled before any step. Phase 09 is the developer's.
 
 ## Run rules
 
@@ -988,9 +988,12 @@ CI (run 47879165343, green):
   Windows PowerShell's `ReadLine` echo then passed.
 - `make.sh` in Git Bash, `run-suite.ps1`, macOS's A04 and `sshd`, Podman and
   `sshd` on Ubuntu: pass as written.
-- The `bundle` job passes on Ubuntu and Windows with the toolchain removed;
-  macOS's was cancelled before a runner took it, and runs again with the
-  commit that records this.
+- The `bundle` job passes on Ubuntu and Windows with the toolchain removed
+  (runs 47879165343 and 47891217094). macOS's has not run: in both runs it
+  waited 15 minutes for a runner and was cancelled before any step.
+- Every run after the first green one failed at the Test bundle step: the
+  cache restores `target/`, with the last run's bundle, which `make.sh`
+  refuses to overwrite; the step clears `target/bundle` first (2cec9bf).
 - Ubuntu ran out of disk in the Windows cross-build; CI first removes the
   image's unused Android SDK, GHC and CodeQL (692563e).
 - macOS: `routes.rs` imported `scryned::daemon` on every Unix while only
