@@ -745,7 +745,7 @@ impl App {
             let label = format!(" {} ", choice.label());
             let width = u16::try_from(label.len()).unwrap_or(u16::MAX);
             let rect = Rect { x, y: body.y, width, height: 1 };
-            let hovered = self.pointer.is_some_and(|(px, py)| rect.contains((px, py).into()));
+            let hovered = self.pointer().is_some_and(|(px, py)| rect.contains((px, py).into()));
             let style = if choice == presentation {
                 Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
             } else if self.switch_unavailable(tab, choice).is_some() {

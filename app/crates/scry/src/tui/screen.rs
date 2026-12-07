@@ -63,8 +63,7 @@ impl App {
             return;
         }
         let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
-        self.area = main;
-        self.rearrange();
+        self.arrange_in(main);
         for (group, rect) in self.arranged.groups.clone() {
             self.draw_group(&group, rect, buf);
         }
@@ -380,7 +379,7 @@ impl App {
     /// The status line: what keys reach and any notice on the left;
     /// compact and attention indicators on the right.
     fn status_text(&self) -> (String, String) {
-        if let Some(drop) = &self.drop {
+        if let Some(drop) = self.dropping() {
             let text = match drop {
                 Drop::Move(group) => format!("Drop: move to {}", self.live.label(group)),
                 Drop::Split { group, right } => {
@@ -389,7 +388,7 @@ impl App {
             };
             return (text, String::new());
         }
-        if let Some(Drag::Tab { moved: true, .. }) = self.drag {
+        if let Some(Drag::Tab { moved: true, .. }) = self.dragging() {
             return (
                 "Drag onto a group to move the tab there; its right or bottom edge splits it".into(),
                 String::new(),
@@ -399,7 +398,8 @@ impl App {
         // The control under the pointer is named, as a tooltip would.
         if self.overlay.is_none()
             && self.menu.is_none()
-            && let Some(Hit::Presentation { tab, presentation, .. }) = self.pointer.and_then(|(x, y)| self.hit_at(x, y))
+            && let Some(Hit::Presentation { tab, presentation, .. }) =
+                self.pointer().and_then(|(x, y)| self.hit_at(x, y))
         {
             left.push(match self.switch_unavailable(tab, presentation) {
                 Some(reason) => format!("{}: {reason}", presentation.label()),

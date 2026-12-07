@@ -254,7 +254,8 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let (workspaces, dialers) = dialers(context, &mut profiles)?;
     let set = options.glyphs.unwrap_or_else(|| settings.glyph_set());
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
-    let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check);
+    let color = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, color);
     app.configure(layouts, state);
     let documents = &settings.documents;
     app.documents = DocSettings {

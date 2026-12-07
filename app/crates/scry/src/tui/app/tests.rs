@@ -10,8 +10,11 @@ use ratatui::backend::TestBackend;
 use scryne_protocol::events::{Action, RowChange};
 
 use super::*;
+use crate::tui::commands::Target;
+use crate::tui::menus::Row;
 use crate::tui::model::fixtures::*;
 use crate::tui::model::{Link, Update};
+use crate::tui::panels::Resource;
 use crate::tui::parse_keys;
 
 fn workspaces() -> Vec<Workspace> {
@@ -52,8 +55,7 @@ fn workspaces() -> Vec<Workspace> {
 }
 
 fn app() -> App {
-    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false);
-    app.color = false;
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, false);
     screen(&mut app, 160, 40);
     app
 }
@@ -523,7 +525,7 @@ fn restart_restores_placement_open_tabs_and_disclosure_and_keeps_closed_tabs_clo
     let text = crate::tui::persist::to_text(&state).unwrap();
     let state: crate::tui::persist::State = toml::from_str(&text).unwrap();
 
-    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false);
+    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
     again.configure(Layouts::built_in(), Some(state));
     assert_eq!(again.nav.active, Some(("alpha".into(), id("p1"))));
     assert!(again.nav.collapsed_workspaces.contains("beta"));
@@ -555,7 +557,7 @@ fn a_restored_view_of_a_session_that_is_gone_stays_and_relaunches_nothing() {
 
 #[test]
 fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands() {
-    let mut app = App::new(Vec::new(), GlyphSet::Nerd, BTreeMap::new(), true);
+    let mut app = App::new(Vec::new(), GlyphSet::Nerd, BTreeMap::new(), true, true);
     let all = screen(&mut app, 120, 20).join("\n");
     assert!(all.contains("Glyph check") && all.contains("2 unicode  |±|?|✗|●|◇|↻|◌|⊘|◆|❯|▸|·|"), "{all}");
     assert_eq!(press(&mut app, KeyCode::Esc), [Effect::SaveGlyphs(GlyphSet::Nerd)]);
@@ -880,7 +882,7 @@ fn a_remote_workspace_disables_open_and_show_with_the_reason() {
     let mut spaces = workspaces();
     spaces[1].apply(Update::Snapshot(vec![project("q1", "remote", &["r9"]), root("r9", "/home/me/remote", None)]), now);
     spaces[1].apply(Update::Link(Link::Connected), now);
-    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false);
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, true);
     let root =
         Target { item: Item::Root { workspace: "beta".into(), project: id("q1"), root: id("r9") }, ..Target::none() };
     for cmd in [Cmd::OpenDefaultApp, Cmd::ShowInFileManager] {
@@ -1077,7 +1079,7 @@ fn a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs() {
     tab["views"].as_array_mut().unwrap().push(toml::Value::try_from(session_resource("s3")).unwrap());
     tab.as_table_mut().unwrap().insert("stacked".into(), true.into());
     let state: crate::tui::persist::State = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
-    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false);
+    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
     again.configure(Layouts::built_in(), Some(state));
     let s1 = again.panels.find(&session_resource("s1")).unwrap();
     let s3 = again.panels.find(&session_resource("s3")).unwrap();

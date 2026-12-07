@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–02 complete (pending CI on macOS and Windows); Phase 03 next.
+Status: Phases 01–03 complete (pending CI on macOS and Windows); Phase 04 next.
 
 ## Run rules
 
@@ -277,16 +277,84 @@ Deviations:
 Goal: `App` coordinates and each concern owns its state, with Phase 02's tests as the safety net.
 
 ### Tasks
-- [ ] Connection updates, key dispatch and overlays, mouse, and focus and
+- [x] Connection updates, key dispatch and overlays, mouse, and focus and
       layout in their own modules with their own state.
-- [ ] No `pub` field on `App`; `tui/app.rs` at most 700 lines without tests.
-- [ ] `NO_COLOR` passed into `App::new`.
+- [x] No `pub` field on `App`; `tui/app.rs` at most 700 lines without tests.
+- [x] `NO_COLOR` passed into `App::new`.
 
 ### Acceptance criteria
 - Every existing test passes unchanged; walkthrough snapshots are unchanged.
 
 ### Out of scope
 - Splitting other modules.
+
+### Evidence
+
+Modules added under `app/crates/scry/src/tui/app/`, each an `impl App`
+part with the state only it changes in a private struct that `App` holds
+in a private field:
+
+- `connection.rs`: `apply` and the terminal, created and connection-lost
+  updates; `reconcile`, `fit`, `resized`. Owns `Syncing`
+  (`reported_focus`, `fit_pending`); keys and mouse ask for a fit through
+  `fit_after_draw`.
+- `keys.rs`: `Overlay`, `Pick`, `Creation`; `key` and its dispatch, the
+  menu, overlay, navigator, attention and terminal keys, history keys,
+  `paste`, `send_input`, `invoke`. Owns no state: the overlay, the menu
+  and the recent commands are opened or read by `actions`, `screen`,
+  `editing`, `docview`, `newfile`, `scripted` and the mouse, so they stay
+  on `App`.
+- `mouse.rs`: `Hit`, `Drag`, `Drop`; `mouse`, clicks, right clicks, drags,
+  the wheel, `hit_at`, `drop_at`, `tab_target`. Owns `Pointing` (`click`,
+  `drag`, `drop`, `pointer`); `screen` and `docview` read them through
+  `dragging`, `dropping` and `pointer`.
+- `focus.rs`: focus movement, routing and opening, moving, splitting and
+  closing tabs, layouts, boundaries, `configure`/`state`, shown terminals
+  and panes. Owns `Focusing` (`previous`, `auto`, `area`); `actions` and
+  `screen` use `previous`, `panels_area` and `arrange_in`.
+
+`app.rs` keeps `App`, `Point`, `Effect`, `new`, `nav_item`, `plain` and
+small coordinating methods, and re-exports the moved types, so their paths
+are unchanged. Its fields are `pub(super)` (read across `tui`) or private;
+none is `pub`. `integration-tests/tests/tui.rs` reads through new `pub`
+accessors: `workspaces`, `nav_mut`, `panels`, `focus`, `overlay`,
+`notice`, `terms`, `docs`, `set_documents`, `set_now`.
+
+`App::new` takes `color` after `glyph_check`; `tui::run` reads `NO_COLOR`
+and passes it. No environment variable is read under `tui/app`.
+
+Line counts (`wc -l`, minus the two `#[cfg(test)] mod tests;` lines; the
+tests are in `app/tests.rs`): `app.rs` 2058 before, 323 after;
+`connection.rs` 284, `focus.rs` 603, `keys.rs` 621, `mouse.rs` 422.
+
+Tests changed (names and assertions unchanged):
+
+- `App::new` gains the `color` argument at its 13 test call sites: `false`
+  where the test then set `color = false` (that line removed), `true`
+  elsewhere, the value an unset `NO_COLOR` gave.
+- `app/tests.rs` imports `Target`, `Row` and `Resource`, which it took
+  from `app.rs`'s imports through `use super::*`.
+- `integration-tests/tests/tui.rs`: field reads became the accessors
+  above (`app.workspaces[0]` to `app.workspaces()[0]`, `app.nav.select`
+  to `app.nav_mut().select`, `app.now = t` to `app.set_now(t)`, and so on).
+
+Snapshots: `scry tui --snapshot` for 14 screens (the walkthrough's three,
+menus, palette, F1, navigation, opening a file, Tab, narrow sizes) against
+a scratch sandbox from `tui-sandbox.sh --dir`, with the binary built before
+and after: identical.
+
+Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
+--workspace --all-targets -- -D warnings` pass; `cargo test --workspace`
+pass (562, as before); both wasm32 builds pass; Windows clippy and build
+pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
+pass. `--test tui` ran three times: 15 passed each time.
+
+Pending CI (not run here; nothing pushed): the macOS and Windows runners.
+
+Deviations: none from the plan. "No field is `pub`" is read as no field
+with bare `pub`; the sibling modules that draw and act (`screen`,
+`actions`, `docview` and others) still reach the shared fields through
+`pub(super)`, since splitting them is out of scope.
 
 ## Phase 04 - Review captures
 

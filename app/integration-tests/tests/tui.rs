@@ -65,7 +65,7 @@ async fn until(app: &mut App, updates: &mut UnboundedReceiver<Message>, what: &s
             Ok(None) => panic!("the workers ended before {what}"),
             Err(elapsed) => panic!(
                 "no {what} within 30 s ({elapsed}): {:?}",
-                app.workspaces.iter().map(|w| &w.link).collect::<Vec<_>>()
+                app.workspaces().iter().map(|w| &w.link).collect::<Vec<_>>()
             ),
         }
     }
@@ -116,7 +116,7 @@ async fn drive(
 
 fn screen(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
-    app.now = std::time::Instant::now();
+    app.set_now(std::time::Instant::now());
     terminal.draw(|frame| app.render(frame)).unwrap();
     text(terminal.backend().buffer()).join("\n")
 }
@@ -179,34 +179,33 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
         Workspace::new("alpha", alpha_workspace, true),
         Workspace::new("beta", descriptor.workspace_id.clone(), false),
     ];
-    let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::default(), false);
-    app.color = false;
+    let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::default(), false, false);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let (commands, mut updates) = scry::tui::connect(dialers);
         until(&mut app, &mut updates, "two live workspaces with changes read", |app| {
-            app.workspaces.iter().all(|workspace| workspace.live() && !workspace.projects().is_empty())
-                && !summary::for_workspace(&app.workspaces[0]).stale
+            app.workspaces().iter().all(|workspace| workspace.live() && !workspace.projects().is_empty())
+                && !summary::for_workspace(&app.workspaces()[0]).stale
         })
         .await;
-        let atlas = summary::for_workspace(&app.workspaces[0]);
+        let atlas = summary::for_workspace(&app.workspaces()[0]);
         assert_eq!(atlas.changed, 2, "README.md staged and unstaged counts once, new.md once: {atlas:?}");
         let shown = screen(&mut app);
         assert!(shown.contains("▾ alpha") && shown.contains("▸ atlas   2 changed files"), "{shown}");
         assert!(shown.contains("▾ beta") && shown.contains("▸ beacon"), "{shown}");
         assert_eq!(
-            app.workspaces[1].daemon.as_ref().map(|daemon| daemon.protocol),
+            app.workspaces()[1].daemon.as_ref().map(|daemon| daemon.protocol),
             Some(scryne_protocol::types::VERSION)
         );
 
         drop(beta_daemon);
         until(&mut app, &mut updates, "beta disconnected", |app| {
-            matches!(app.workspaces[1].link, Link::Disconnected { .. })
+            matches!(app.workspaces()[1].link, Link::Disconnected { .. })
         })
         .await;
-        assert!(app.workspaces[0].live(), "alpha is undisturbed");
-        assert!(summary::for_workspace(&app.workspaces[1]).stale);
+        assert!(app.workspaces()[0].live(), "alpha is undisturbed");
+        assert!(summary::for_workspace(&app.workspaces()[1]).stale);
         let shown = screen(&mut app);
         assert!(shown.contains("▾ beta  ⊘ Disconnected"), "{shown}");
         assert!(shown.contains("▸ beacon   stale"), "{shown}");
@@ -214,7 +213,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
 
         let _beta_again = serve(&beta, fixed);
         commands[1].send(LinkCommand::Reconnect).unwrap();
-        until(&mut app, &mut updates, "beta reconnected", |app| app.workspaces[1].live()).await;
+        until(&mut app, &mut updates, "beta reconnected", |app| app.workspaces()[1].live()).await;
         let shown = screen(&mut app);
         assert!(!shown.contains("Disconnected") && shown.contains("▸ beacon"), "{shown}");
         drop(commands);
@@ -252,22 +251,22 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
     ];
     let workspaces =
         dialers.iter().map(|dialer| Workspace::new(&dialer.name, dialer.profile.workspace_id.clone(), true)).collect();
-    let mut app = App::new(workspaces, GlyphSet::Ascii, BTreeMap::default(), false);
+    let mut app = App::new(workspaces, GlyphSet::Ascii, BTreeMap::default(), false, true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let (_commands, mut updates) = scry::tui::connect(dialers);
         until(&mut app, &mut updates, "three outcomes", |app| {
-            app.workspaces.iter().all(|workspace| !matches!(workspace.link, Link::Connecting))
+            app.workspaces().iter().all(|workspace| !matches!(workspace.link, Link::Connecting))
         })
         .await;
     });
-    assert!(matches!(&app.workspaces[0].link, Link::Refused(_)), "{:?}", app.workspaces[0].link);
+    assert!(matches!(&app.workspaces()[0].link, Link::Refused(_)), "{:?}", app.workspaces()[0].link);
     assert!(
-        matches!(&app.workspaces[1].link, Link::Disconnected { reason, retry: Some(_) } if reason.contains("no local daemon")),
+        matches!(&app.workspaces()[1].link, Link::Disconnected { reason, retry: Some(_) } if reason.contains("no local daemon")),
         "{:?}",
-        app.workspaces[1].link
+        app.workspaces()[1].link
     );
-    assert!(matches!(&app.workspaces[2].link, Link::Refused(reason) if reason.contains("scry login")));
+    assert!(matches!(&app.workspaces()[2].link, Link::Refused(reason) if reason.contains("scry login")));
     let shown = screen(&mut app);
     assert!(shown.contains("nobody  offline Disconnected"), "{shown}");
     assert!(shown.contains("no-token  error Refused"), "{shown}");
@@ -308,26 +307,30 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         daemon: alpha.paths.clone(),
         pending: None,
     }];
-    let mut app =
-        App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
-    app.color = false;
+    let mut app = App::new(
+        vec![Workspace::new("alpha", workspace_id, true)],
+        GlyphSet::Unicode,
+        BTreeMap::default(),
+        false,
+        false,
+    );
     let session_id = Id::new(&session).unwrap();
     let project_id = Id::new(&project).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let (_commands, mut updates) = scry::tui::connect(dialers);
         until(&mut app, &mut updates, "the session", |app| {
-            app.workspaces[0].live() && app.workspaces[0].row("session", &session_id).is_some()
+            app.workspaces()[0].live() && app.workspaces()[0].row("session", &session_id).is_some()
         })
         .await;
-        app.nav.activate("alpha", &project_id);
-        app.nav.select(Key::Session("alpha".into(), project_id.clone(), session_id.clone()));
+        app.nav_mut().activate("alpha", &project_id);
+        app.nav_mut().select(Key::Session("alpha".into(), project_id.clone(), session_id.clone()));
         screen(&mut app);
         let effects = app.key(plain(KeyCode::Enter));
         assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
         let resource = Resource::Session { workspace: "alpha".into(), session: session.clone() };
         let group =
-            |app: &App| app.panels.find(&resource).and_then(|tab| app.panels.tab(tab)).map(|tab| tab.group.clone());
+            |app: &App| app.panels().find(&resource).and_then(|tab| app.panels().tab(tab)).map(|tab| tab.group.clone());
         assert_eq!(group(&app).as_deref(), Some("terminals"), "a shell routes to terminals");
         let shown = screen(&mut app);
         assert!(shown.contains("❯ worker") && shown.contains("alpha › atlas · running"), "{shown}");
@@ -342,9 +345,9 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         while let Ok(Some(message)) = tokio::time::timeout(Duration::from_millis(300), updates.recv()).await {
             app.apply(message);
         }
-        let row = app.workspaces[0].row("session", &session_id).expect("the session is still listed");
+        let row = app.workspaces()[0].row("session", &session_id).expect("the session is still listed");
         assert_eq!(row.value.get("state").and_then(serde_json::Value::as_str), Some("running"));
-        assert_eq!(app.workspaces[0].rows_of("session").count(), 1, "no session was created");
+        assert_eq!(app.workspaces()[0].rows_of("session").count(), 1, "no session was created");
     });
     let listed = String::from_utf8_lossy(&alpha.scry_ok(&["ls"], "").stdout).to_string();
     assert_eq!(listed.lines().count(), 1, "{listed}");
@@ -381,7 +384,7 @@ mod terminals {
         let mut sent = Vec::new();
         loop {
             let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
-            app.now = std::time::Instant::now();
+            app.set_now(std::time::Instant::now());
             terminal.draw(|frame| app.render(frame)).unwrap();
             let effects = app.reconcile();
             sent.extend(effects.iter().cloned());
@@ -393,7 +396,7 @@ mod terminals {
                 Ok(Some(message)) => app.apply(message),
                 Ok(None) => panic!("the workers ended before {what}"),
                 Err(_) => {
-                    let notice = app.notice.clone();
+                    let notice = app.notice().map(str::to_string);
                     panic!("no {what} within 30 s ({notice:?}):\n{}", screen(app))
                 }
             }
@@ -401,12 +404,12 @@ mod terminals {
     }
 
     fn attention_status(app: &App, session: &Id) -> Option<String> {
-        app.workspaces[0].attention(session).and_then(|row| row.value.get("status")?.as_str().map(str::to_string))
+        app.workspaces()[0].attention(session).and_then(|row| row.value.get("status")?.as_str().map(str::to_string))
     }
 
     /// The terminal a TUI shows for a session.
     fn term<'a>(app: &'a App, session: &Id) -> Option<&'a scry::tui::terminal::Term> {
-        app.terms.get(&("alpha".to_string(), session.as_str().to_string()))
+        app.terms().get(&("alpha".to_string(), session.as_str().to_string()))
     }
 
     fn screen_text(app: &App, session: &Id) -> String {
@@ -457,14 +460,13 @@ mod terminals {
             pending: None,
         };
         let new_app = || {
-            let mut app = App::new(
+            App::new(
                 vec![Workspace::new("alpha", workspace_id.clone(), true)],
                 GlyphSet::Unicode,
                 BTreeMap::default(),
                 false,
-            );
-            app.color = false;
-            app
+                false,
+            )
         };
         let (mut app, mut watcher) = (new_app(), new_app());
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -472,14 +474,14 @@ mod terminals {
             let (commands, mut updates) = scry::tui::connect(vec![dialer()]);
             let big = (160, 40);
             drive(&mut app, &mut updates, &commands, big, "the project and profile", |app| {
-                app.workspaces[0].live()
-                    && !app.workspaces[0].projects().is_empty()
-                    && app.workspaces[0].rows_of("profile").count() == 1
+                app.workspaces()[0].live()
+                    && !app.workspaces()[0].projects().is_empty()
+                    && app.workspaces()[0].rows_of("profile").count() == 1
             })
             .await;
-            let project = app.workspaces[0].projects()[0].id.clone();
-            app.nav.activate("alpha", &project);
-            app.nav.select(Key::Project("alpha".into(), project.clone()));
+            let project = app.workspaces()[0].projects()[0].id.clone();
+            app.nav_mut().activate("alpha", &project);
+            app.nav_mut().select(Key::Project("alpha".into(), project.clone()));
             let target = Target { item: Item::Project("alpha".into(), project.clone()), tab: None, group: None };
             assert_eq!(
                 app.check(Cmd::NewShellHere, &target).unwrap_err(),
@@ -487,20 +489,20 @@ mod terminals {
             );
             // The one agent profile starts without a picker.
             let effects = app.invoke(Cmd::NewAgentHere, target);
-            assert!(app.overlay.is_none(), "no picker for one profile");
+            assert!(app.overlay().is_none(), "no picker for one profile");
             assert!(
                 effects.iter().any(|effect| matches!(effect, Effect::Link(0, LinkCommand::Create(_)))),
                 "{effects:?}"
             );
             send(effects, &commands);
             drive(&mut app, &mut updates, &commands, big, "the agent's question", |app| {
-                app.workspaces[0].rows_of("session").next().is_some_and(|row| {
+                app.workspaces()[0].rows_of("session").next().is_some_and(|row| {
                     attention_status(app, &row.id).as_deref() == Some("needsInput")
                         && screen_text(app, &row.id).contains("Continue? [y/n]")
                 })
             })
             .await;
-            let session = app.workspaces[0].rows_of("session").next().unwrap().id.clone();
+            let session = app.workspaces()[0].rows_of("session").next().unwrap().id.clone();
             let shown = screen(&mut app);
             assert!(shown.contains("Continue? [y/n]"), "{shown}");
             let original = term(&app, &session).unwrap().size().unwrap();
@@ -508,11 +510,11 @@ mod terminals {
             // A second client attaches at another size and sends no resize.
             let (watcher_commands, mut watcher_updates) = scry::tui::connect(vec![dialer()]);
             drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "the session", |app| {
-                app.workspaces[0].live() && app.workspaces[0].row("session", &session).is_some()
+                app.workspaces()[0].live() && app.workspaces()[0].row("session", &session).is_some()
             })
             .await;
-            watcher.nav.activate("alpha", &project);
-            watcher.nav.select(Key::Session("alpha".into(), project.clone(), session.clone()));
+            watcher.nav_mut().activate("alpha", &project);
+            watcher.nav_mut().select(Key::Session("alpha".into(), project.clone(), session.clone()));
             send(watcher.key(plain(KeyCode::Enter)), &watcher_commands);
             let mut watched =
                 drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "its screen", |app| {
@@ -547,7 +549,7 @@ mod terminals {
             }
             drive(&mut app, &mut updates, &commands, big, "the agent finishing", |app| {
                 matches!(attention_status(app, &session).as_deref(), Some("done" | "exited"))
-                    && app.workspaces[0].row("session", &session).is_some_and(|row| {
+                    && app.workspaces()[0].row("session", &session).is_some_and(|row| {
                         row.value.get("state").and_then(serde_json::Value::as_str) != Some("running")
                     })
             })
@@ -609,29 +611,33 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         daemon: alpha.paths.clone(),
         pending: None,
     }];
-    let mut app =
-        App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
-    app.color = false;
+    let mut app = App::new(
+        vec![Workspace::new("alpha", workspace_id, true)],
+        GlyphSet::Unicode,
+        BTreeMap::default(),
+        false,
+        false,
+    );
     let timings = Timings {
         quiet: Duration::from_millis(200),
         min_interval: Duration::from_millis(500),
         max_wait: Duration::from_secs(2),
     };
-    app.documents = DocSettings { temporary_tabs: true, graphics: true, timings };
+    app.set_documents(DocSettings { temporary_tabs: true, graphics: true, timings });
     let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
     let key = ("alpha".to_string(), path.clone());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let (commands, mut updates) = scry::tui::connect(dialers);
         until(&mut app, &mut updates, "the project", |app| {
-            app.workspaces[0].live() && !app.workspaces[0].projects().is_empty()
+            app.workspaces()[0].live() && !app.workspaces()[0].projects().is_empty()
         })
         .await;
-        let project = app.workspaces[0].projects()[0].id.as_str().to_string();
+        let project = app.workspaces()[0].projects()[0].id.as_str().to_string();
         let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
         app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
-        let tab = app.panels.find(&file).unwrap();
-        assert!(app.panels.tab(tab).unwrap().temporary);
+        let tab = app.panels().find(&file).unwrap();
+        assert!(app.panels().tab(tab).unwrap().temporary);
         drive(&mut app, &mut updates, &commands, "the first version and its image", |app| {
             let shown = screen(app);
             shown.contains("First version.") && shown.contains('▀')
@@ -643,9 +649,9 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         std::fs::write(&readme, "# Atlas\n\nSecond version.\n\n![checker](images/checker.png)\n").unwrap();
         drive(&mut app, &mut updates, &commands, "the refreshed text", |app| screen(app).contains("Second version."))
             .await;
-        assert_eq!(app.focus, "projects", "a refresh never takes focus");
+        assert_eq!(app.focus(), "projects", "a refresh never takes focus");
         assert!(!screen(&mut app).contains("First version."));
-        let doc = &app.docs[&key];
+        let doc = &app.docs()[&key];
         assert!(doc.stale.is_none() && doc.problem.is_none(), "{:?} {:?}", doc.stale, doc.problem);
 
         // Diff: the patch against HEAD, read only.
@@ -654,12 +660,12 @@ fn a_rewritten_file_refreshes_its_document_without_taking_focus() {
         app.invoke(Cmd::ShowDiff, target);
         drive(&mut app, &mut updates, &commands, "the diff", |app| {
             screen(app).contains("Diff · Saved working tree vs HEAD")
-                && app.docs[&key].patch.as_ref().is_some_and(|made| made.value.is_ok())
+                && app.docs()[&key].patch.as_ref().is_some_and(|made| made.value.is_ok())
         })
         .await;
-        let patch = app.docs[&key].patch.as_ref().unwrap().value.as_ref().unwrap().text.clone();
+        let patch = app.docs()[&key].patch.as_ref().unwrap().value.as_ref().unwrap().text.clone();
         assert!(patch.contains("-First version.") && patch.contains("+Second version."), "{patch}");
-        assert_eq!(app.focus, "projects");
+        assert_eq!(app.focus(), "projects");
     });
 }
 
@@ -714,8 +720,8 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         GlyphSet::Unicode,
         BTreeMap::default(),
         false,
+        false,
     );
-    app.color = false;
     let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
     let key = ("alpha".to_string(), path.clone());
     let disk = || std::fs::read_to_string(&readme).unwrap();
@@ -723,13 +729,13 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
     runtime.block_on(async {
         let (commands, mut updates) = scry::tui::connect(dialers);
         until(&mut app, &mut updates, "the project", |app| {
-            app.workspaces[0].live() && !app.workspaces[0].projects().is_empty()
+            app.workspaces()[0].live() && !app.workspaces()[0].projects().is_empty()
         })
         .await;
-        let project = app.workspaces[0].projects()[0].id.as_str().to_string();
+        let project = app.workspaces()[0].projects()[0].id.as_str().to_string();
         let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
         app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
-        let tab = app.panels.find(&file).unwrap();
+        let tab = app.panels().find(&file).unwrap();
         let target =
             Target { item: Item::File { workspace: "alpha".into(), path: path.clone() }, tab: Some(tab), group: None };
         drive(&mut app, &mut updates, &commands, "the document", |app| screen(app).contains("[ ] task")).await;
@@ -740,24 +746,24 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         assert_eq!(app.presentation_of(&file), Presentation::Source);
         press(&mut app, &commands, KeyCode::End, KeyModifiers::CONTROL);
         typed(&mut app, &commands, "First edit.\n");
-        assert_eq!(app.docs[&key].state, State::Editing);
+        assert_eq!(app.docs()[&key].state, State::Editing);
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        let first = app.docs[&key].saving.as_ref().expect("a save").operation.clone();
-        drive(&mut app, &mut updates, &commands, "the first save", |app| app.docs[&key].state == State::Following)
+        let first = app.docs()[&key].saving.as_ref().expect("a save").operation.clone();
+        drive(&mut app, &mut updates, &commands, "the first save", |app| app.docs()[&key].state == State::Following)
             .await;
         assert_eq!(disk(), "# Atlas\n\n- [ ] task\nFirst edit.\n");
 
         // An agent rewrites the file under a draft: the save conflicts and
         // writes nothing; the draft survives.
         typed(&mut app, &commands, "Second edit.\n");
-        let draft = app.docs[&key].text().unwrap().to_string();
+        let draft = app.docs()[&key].text().unwrap().to_string();
         std::fs::write(&readme, "# Atlas\n\nAgent text.\n").unwrap();
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs[&key].saving.is_none()).await;
+        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs()[&key].saving.is_none()).await;
         assert_eq!(disk(), "# Atlas\n\nAgent text.\n", "never overwritten");
-        assert_eq!(app.docs[&key].text().unwrap().as_ref(), draft.as_str());
-        assert_eq!(app.docs[&key].state, State::Editing);
-        drive(&mut app, &mut updates, &commands, "the server's text", |app| app.docs[&key].server.is_some()).await;
+        assert_eq!(app.docs()[&key].text().unwrap().as_ref(), draft.as_str());
+        assert_eq!(app.docs()[&key].state, State::Editing);
+        drive(&mut app, &mut updates, &commands, "the server's text", |app| app.docs()[&key].server.is_some()).await;
         let effects = app.invoke(Cmd::ReviewChanges, target.clone());
         perform(&mut app, &commands, effects);
         let shown = screen(&mut app);
@@ -765,7 +771,7 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         press(&mut app, &commands, KeyCode::Char('k'), KeyModifiers::NONE);
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
         drive(&mut app, &mut updates, &commands, "the kept draft saved", |app| {
-            app.docs[&key].state == State::Following
+            app.docs()[&key].state == State::Following
         })
         .await;
         assert_eq!(disk(), draft);
@@ -787,13 +793,13 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         let saved = disk();
         drop(daemon.take());
         typed(&mut app, &commands, "Third edit.\n");
-        let draft = app.docs[&key].text().unwrap().to_string();
+        let draft = app.docs()[&key].text().unwrap().to_string();
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
         drive(&mut app, &mut updates, &commands, "the save's outcome unknown", |app| {
-            app.docs[&key].saving.as_ref().is_some_and(|saving| saving.unknown.is_some())
+            app.docs()[&key].saving.as_ref().is_some_and(|saving| saving.unknown.is_some())
         })
         .await;
-        assert_eq!(app.docs[&key].text().unwrap().as_ref(), draft.as_str());
+        assert_eq!(app.docs()[&key].text().unwrap().as_ref(), draft.as_str());
 
         // It restarts: the earlier record is settled from the journal, and
         // the unknown save is looked up; it never arrived, so nothing was
@@ -802,15 +808,15 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         commands[0].send(LinkCommand::Reconnect).unwrap();
         let mut earlier = false;
         drive(&mut app, &mut updates, &commands, "the lookups", |app| {
-            let notice = app.notice.clone().unwrap_or_default();
+            let notice = app.notice().map(str::to_string).unwrap_or_default();
             earlier |= notice.contains(&format!("an earlier save {}: it was saved", first.as_str()));
-            earlier && app.docs[&key].saving.is_none()
+            earlier && app.docs()[&key].saving.is_none()
         })
         .await;
-        assert_eq!(app.docs[&key].state, State::Editing);
+        assert_eq!(app.docs()[&key].state, State::Editing);
         assert_eq!(disk(), saved, "nothing was written while it was unknown");
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        drive(&mut app, &mut updates, &commands, "the draft saved", |app| app.docs[&key].state == State::Following)
+        drive(&mut app, &mut updates, &commands, "the draft saved", |app| app.docs()[&key].state == State::Following)
             .await;
         assert_eq!(disk(), draft);
         assert!(PendingFile::new(&state).list(&workspace_id).unwrap().is_empty(), "no record is left");
@@ -868,9 +874,13 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         daemon: alpha.paths.clone(),
         pending: None,
     }];
-    let mut app =
-        App::new(vec![Workspace::new("alpha", workspace_id, true)], GlyphSet::Unicode, BTreeMap::default(), false);
-    app.color = false;
+    let mut app = App::new(
+        vec![Workspace::new("alpha", workspace_id, true)],
+        GlyphSet::Unicode,
+        BTreeMap::default(),
+        false,
+        false,
+    );
     let base = repo.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
     let ideas = format!("{base}/notes/ideas.md");
     let spec = repo.join("spec.md");
@@ -880,22 +890,22 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
     runtime.block_on(async {
         let (commands, mut updates) = scry::tui::connect(dialers);
         until(&mut app, &mut updates, "the project", |app| {
-            app.workspaces[0].live() && !app.workspaces[0].projects().is_empty()
+            app.workspaces()[0].live() && !app.workspaces()[0].projects().is_empty()
         })
         .await;
-        let project = app.workspaces[0].projects()[0].id.clone();
-        let root = app.workspaces[0].roots_of(&project)[0].id.clone();
-        app.nav.activate("alpha", &project);
+        let project = app.workspaces()[0].projects()[0].id.clone();
+        let root = app.workspaces()[0].roots_of(&project)[0].id.clone();
+        app.nav_mut().activate("alpha", &project);
         app.focus_group("projects");
 
         // Files: the root, then notes, then the unchanged file.
-        app.nav.select(Key::Root("alpha".into(), project.clone(), root.clone()));
+        app.nav_mut().select(Key::Root("alpha".into(), project.clone(), root.clone()));
         press(&mut app, &commands, KeyCode::Right, KeyModifiers::NONE);
         drive(&mut app, &mut updates, &commands, "the root listed", |app| screen(app).contains("▸ notes")).await;
-        app.nav.select(Key::Folder("alpha".into(), project.clone(), root.clone(), vec!["notes".into()]));
+        app.nav_mut().select(Key::Folder("alpha".into(), project.clone(), root.clone(), vec!["notes".into()]));
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
         drive(&mut app, &mut updates, &commands, "notes listed", |app| screen(app).contains("· ideas.md")).await;
-        app.nav.select(Key::File(
+        app.nav_mut().select(Key::File(
             "alpha".into(),
             project.clone(),
             root.clone(),
@@ -907,14 +917,14 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         })
         .await;
         let file = Resource::File { workspace: "alpha".into(), path: ideas.clone() };
-        let tab = app.panels.find(&file).expect("its tab");
+        let tab = app.panels().find(&file).expect("its tab");
         app.close_tab(tab);
 
         // Find file: the same file by name, from the daemon's index.
         app.focus_group("projects");
         invoke(&mut app, &commands, Cmd::FindFile, Target::none());
         typed(&mut app, &commands, "ideas");
-        drive(&mut app, &mut updates, &commands, "the name match", |app| match &app.overlay {
+        drive(&mut app, &mut updates, &commands, "the name match", |app| match app.overlay() {
             Some(Overlay::Picker(picker, _)) => picker.labels().first() == Some(&"notes/ideas.md"),
             _ => false,
         })
@@ -934,7 +944,7 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         invoke(&mut app, &commands, Cmd::NewFileHere, at_root.clone());
         typed(&mut app, &commands, "drafts/spec.md");
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
-        drive(&mut app, &mut updates, &commands, "the refusal", |app| match &app.overlay {
+        drive(&mut app, &mut updates, &commands, "the refusal", |app| match app.overlay() {
             Some(Overlay::Prompt(prompt)) => {
                 prompt.reason.as_deref().is_some_and(|why| why.contains("creates no folders"))
             }
@@ -949,19 +959,19 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         typed(&mut app, &commands, "spec.md");
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
         drive(&mut app, &mut updates, &commands, "the draft", |app| {
-            app.docs.get(&spec_key).is_some_and(|doc| doc.new_file)
+            app.docs().get(&spec_key).is_some_and(|doc| doc.new_file)
         })
         .await;
         assert!(!spec.exists(), "nothing written before Save");
         typed(&mut app, &commands, "# Spec\n\nA draft for an agent.\n");
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        drive(&mut app, &mut updates, &commands, "the create", |app| app.docs[&spec_key].state == State::Following)
+        drive(&mut app, &mut updates, &commands, "the create", |app| app.docs()[&spec_key].state == State::Following)
             .await;
         assert_eq!(std::fs::read_to_string(&spec).unwrap(), "# Spec\n\nA draft for an agent.\n");
-        assert!(!app.docs[&spec_key].new_file);
+        assert!(!app.docs()[&spec_key].new_file);
         typed(&mut app, &commands, "Questions below.\n");
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        drive(&mut app, &mut updates, &commands, "the replace", |app| app.docs[&spec_key].state == State::Following)
+        drive(&mut app, &mut updates, &commands, "the replace", |app| app.docs()[&spec_key].state == State::Following)
             .await;
         let saved = "# Spec\n\nA draft for an agent.\nQuestions below.\n";
         assert_eq!(std::fs::read_to_string(&spec).unwrap(), saved);
@@ -971,24 +981,24 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
 
         // A second create of the same name conflicts; the file is unchanged.
         let file = Resource::File { workspace: "alpha".into(), path: spec_path.clone() };
-        let tab = app.panels.find(&file).expect("its tab");
+        let tab = app.panels().find(&file).expect("its tab");
         app.close_tab(tab);
         invoke(&mut app, &commands, Cmd::NewFileHere, at_root);
         typed(&mut app, &commands, "spec.md");
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
         drive(&mut app, &mut updates, &commands, "the second draft", |app| {
-            app.docs.get(&spec_key).is_some_and(|doc| doc.new_file)
+            app.docs().get(&spec_key).is_some_and(|doc| doc.new_file)
         })
         .await;
-        assert!(app.notice.as_deref().unwrap_or_default().contains("already exists"), "{:?}", app.notice);
+        assert!(app.notice().unwrap_or_default().contains("already exists"), "{:?}", app.notice());
         typed(&mut app, &commands, "Another draft.\n");
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs[&spec_key].saving.is_none()).await;
+        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs()[&spec_key].saving.is_none()).await;
         assert_eq!(std::fs::read_to_string(&spec).unwrap(), saved, "never overwritten");
-        let doc = &app.docs[&spec_key];
+        let doc = &app.docs()[&spec_key];
         assert_eq!(doc.state, State::Editing);
         assert_eq!(doc.text().unwrap().as_ref(), "Another draft.\n", "the draft is kept");
-        assert!(app.notice.as_deref().unwrap_or_default().contains("already exists, so nothing was written"));
+        assert!(app.notice().unwrap_or_default().contains("already exists, so nothing was written"));
         drop(commands);
     });
 }

@@ -36,8 +36,7 @@ pub(crate) fn app() -> App {
     let mut alpha = Workspace::new("alpha", id("w1"), true);
     alpha.apply(Update::Snapshot(rows()), now);
     alpha.apply(Update::Link(Link::Connected), now);
-    let mut app = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false);
-    app.color = false;
+    let mut app = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false, false);
     app.now = now;
     draw(&mut app);
     app

@@ -1,0 +1,621 @@
+//! Key dispatch and the overlays that own the keys while open.
+//!
+//! Keys reach, in order: the progressive menu while it is open; Ctrl+K; an
+//! open overlay; a focused running terminal, which takes every other key,
+//! Ctrl+C, Ctrl+Q and Ctrl+] included; Ctrl+Q; the registry's direct
+//! bindings; then the focused panel's own keys (arrows and Enter in
+//! Projects and Attention).
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use scryne_protocol::types::{Id, Location};
+
+use super::{App, Effect, Point, nav_item};
+use crate::tui::attention;
+use crate::tui::commands::{Cmd, Item, Target};
+use crate::tui::document::DocKey;
+use crate::tui::editing::{Ask, Comment};
+use crate::tui::glyphs::GlyphSet;
+use crate::tui::host::Action;
+use crate::tui::layout::{Definition, Role};
+use crate::tui::link::Command;
+use crate::tui::menus::{ContextMenu, Menu, Outcome};
+use crate::tui::model::field;
+use crate::tui::navigator::Key;
+use crate::tui::palette::Picker;
+use crate::tui::panels::Resource;
+use crate::tui::scripted::Script;
+use crate::tui::terminal::{self, Attach};
+
+/// A dialog over the panels; it owns the keys while open.
+#[derive(Clone, Debug)]
+pub enum Overlay {
+    About,
+    /// The glyph check, `first` on first start, with the highlighted set.
+    GlyphCheck {
+        choice: usize,
+        first: bool,
+    },
+    /// A picker and the target it was opened on.
+    Picker(Box<Picker<Pick>>, Target),
+    Context(ContextMenu),
+    /// Keyboard shortcuts, scrolled to `top`.
+    Help {
+        top: usize,
+    },
+    /// Resizing the focused group's boundaries; Escape restores `before`.
+    Resize {
+        before: Box<Definition>,
+    },
+    /// Text to copy by hand, selected, when no clipboard took it.
+    Copy {
+        text: String,
+        reason: String,
+    },
+    /// A host action that asks first, such as opening a program.
+    Confirm {
+        message: String,
+        action: Action,
+    },
+    /// Review changes: base, draft and server texts, scrolled to `top`.
+    Review {
+        key: DocKey,
+        top: usize,
+    },
+    /// The comment surface, typing into the document.
+    Comment(Box<Comment>),
+    /// A question, such as closing an unsaved draft.
+    Ask(Box<Ask>),
+    /// A scripted scenario's dialog.
+    Scripted(Box<Script>),
+    /// New file here's name prompt.
+    Prompt(Box<crate::tui::newfile::Prompt>),
+}
+
+impl Overlay {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::About => "About",
+            Self::GlyphCheck { .. } => "Glyph check",
+            Self::Picker(..) => "Picker",
+            Self::Context(_) => "Context actions",
+            Self::Help { .. } => "Keyboard shortcuts",
+            Self::Resize { .. } => "Resize split",
+            Self::Copy { .. } => "Copy",
+            Self::Confirm { .. } => "Confirm",
+            Self::Review { .. } => "Review changes",
+            Self::Comment(comment) if comment.reply => "Reply",
+            Self::Comment(_) => "Add comment here",
+            Self::Ask(_) => "Question",
+            Self::Scripted(_) => "Scripted scenario",
+            Self::Prompt(_) => "New file here",
+        }
+    }
+}
+
+/// What a picker's choice does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Command(Cmd),
+    Focus(Point),
+    Layout(String),
+    MoveTo {
+        tab: u64,
+        group: String,
+    },
+    SplitInto {
+        tab: u64,
+        group: String,
+        right: bool,
+    },
+    UseGroup {
+        group: String,
+        role: Role,
+    },
+    HideArea(String),
+    Reveal(u64),
+    Open(Item),
+    Project(String, Id),
+    Workspace(String),
+    /// Context actions for an item, such as a folder in the file finder.
+    Context(Item),
+    Copy {
+        text: String,
+        local: bool,
+        what: String,
+    },
+    /// Start a session with a profile.
+    Create(Box<Creation>),
+    /// Walk through a scripted scenario.
+    Scripted(crate::tui::scripted::Scenario),
+    /// Compare a document against another Git target.
+    DiffTarget {
+        workspace: String,
+        path: String,
+        target: crate::tui::document::DiffTarget,
+    },
+}
+
+/// A session to start: where, with which profile, and how it opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Creation {
+    pub workspace: String,
+    pub profile: scryne_protocol::types::Id,
+    pub label: String,
+    pub project: Option<Id>,
+    pub cwd: Location,
+    pub folder: String,
+    pub role: Role,
+}
+
+impl App {
+    fn remember_recent(&mut self, cmd: Cmd) {
+        self.recent.retain(|recent| *recent != cmd);
+        self.recent.insert(0, cmd);
+        self.recent.truncate(8);
+    }
+
+    /// Runs a command if its target still checks out; otherwise says why,
+    /// never falling back to another target.
+    pub fn invoke(&mut self, cmd: Cmd, target: Target) -> Vec<Effect> {
+        if let Err(reason) = self.check(cmd, &target) {
+            self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+            return Vec::new();
+        }
+        if !matches!(cmd, Cmd::Palette | Cmd::ContextActions) {
+            self.remember_recent(cmd);
+            self.dirty = true;
+        }
+        self.run(cmd, target)
+    }
+
+    /// Handles a key; what needs I/O comes back as effects.
+    pub fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        if key.kind == KeyEventKind::Release {
+            return Vec::new();
+        }
+        let mut effects = self.key_inner(key);
+        if std::mem::take(&mut self.dirty) {
+            effects.push(Effect::Persist);
+        }
+        effects
+    }
+
+    fn key_inner(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == KeyCode::Char('q') && self.keys_to_terminal().is_none() {
+            return self.quit();
+        }
+        if let Some(mut menu) = self.menu {
+            return self.menu_key(&mut menu, key);
+        }
+        if ctrl && key.code == KeyCode::Char('k') {
+            if !matches!(self.overlay, Some(Overlay::GlyphCheck { first: true, .. })) {
+                self.close_overlay();
+            }
+            self.menu = Some(Menu::Pending { since: self.now });
+            return Vec::new();
+        }
+        if let Some(overlay) = self.overlay.take() {
+            return self.overlay_key(overlay, key);
+        }
+        if let Some((index, workspace, session)) = self.keys_to_terminal() {
+            return self.terminal_key(index, &workspace, &session, key);
+        }
+        // A session not running here keeps its history keys.
+        if let Some(Resource::Session { workspace, session }) = self.focused_resource().cloned()
+            && self.history_key(&workspace, &session, &key)
+        {
+            return Vec::new();
+        }
+        if let Some(cmd) = Cmd::bound_to(&key) {
+            let target = self.capture();
+            return self.invoke(cmd, target);
+        }
+        if ctrl && matches!(key.code, KeyCode::Char(']' | '5')) {
+            // Ctrl+] detaches only standalone `scry attach`; here it is a
+            // running terminal's input, and nothing else's.
+            return Vec::new();
+        }
+        if key.code == KeyCode::Esc {
+            self.notice = None;
+            return Vec::new();
+        }
+        match self.focused_resource().cloned() {
+            Some(Resource::Projects) => self.navigator_key(key.code),
+            Some(Resource::Attention) => self.attention_key(key.code),
+            Some(Resource::File { workspace, path }) => return self.document_key(&(workspace, path), key),
+            Some(Resource::Session { .. }) if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
+                self.notice = Some("It is not running here, so keys are not sent to it".into());
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// The focused view's running terminal, which takes the keys: the
+    /// workspace's index and name and the session. None while a menu or an
+    /// overlay owns the keys.
+    pub fn keys_to_terminal(&self) -> Option<(usize, String, String)> {
+        if self.overlay.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let Some(Resource::Session { workspace, session }) = self.focused_resource() else { return None };
+        let index = self.workspaces.iter().position(|space| space.name == *workspace)?;
+        let space = &self.workspaces[index];
+        let row = space.row("session", &Id::new(session).ok()?)?;
+        let term = self.terms.get(&(workspace.clone(), session.clone()))?;
+        let attached = matches!(term.attach, Attach::Requested | Attach::Ready);
+        (space.live() && attached && field(row, "state") == Some("running"))
+            .then(|| (index, workspace.clone(), session.clone()))
+    }
+
+    /// A terminal view's history keys; true when the key was one. Shift+PageUp
+    /// enters the history view and Shift+PageDown scrolls back down. In the
+    /// history view, PageUp/PageDown, the arrows and Ctrl+Home/End scroll
+    /// and Escape returns to the live screen; any other key returns to it
+    /// too, and is not used here, so it goes on to the program.
+    fn history_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> bool {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        let height = self.pane(&resource).map_or(10, |rect| rect.height);
+        let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return false };
+        let page = i64::from(height.saturating_sub(1).max(1));
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let delta = match key.code {
+            KeyCode::PageUp if shift || term.history => -page,
+            KeyCode::PageDown if shift || term.history => page,
+            KeyCode::Up if term.history => -1,
+            KeyCode::Down if term.history => 1,
+            KeyCode::Home if ctrl && term.history => i64::MIN,
+            KeyCode::End if ctrl && term.history => i64::MAX,
+            KeyCode::Esc if term.history => {
+                term.follow();
+                return true;
+            }
+            _ => {
+                if term.history {
+                    term.follow();
+                }
+                return false;
+            }
+        };
+        if delta < 0 {
+            term.history = true;
+        }
+        term.scroll(delta, height);
+        true
+    }
+
+    /// The Scroll history command: the session's view goes into its
+    /// history view, where it stands, and takes focus.
+    pub fn enter_history(&mut self, workspace: &str, session: &str) {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        if let Some(tab) = self.panels.find(&resource) {
+            let group = self.panels.tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
+            self.set_focus(Point { group, tab: Some(tab) });
+        }
+        if let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) {
+            term.history = true;
+        }
+    }
+
+    /// A key for a running terminal: history scrolling, or the program's input.
+    fn terminal_key(&mut self, index: usize, workspace: &str, session: &str, key: KeyEvent) -> Vec<Effect> {
+        if self.history_key(workspace, session, &key) {
+            return Vec::new();
+        }
+        let modes = self
+            .terms
+            .get(&(workspace.to_string(), session.to_string()))
+            .and_then(|term| term.replica.as_ref())
+            .map_or_else(terminal::default_modes, |replica| replica.screen.modes.clone());
+        match terminal::encode_key(&key, &modes) {
+            Some(bytes) => self.send_input(index, workspace, session, bytes),
+            None => Vec::new(),
+        }
+    }
+
+    /// Input for a session's program. A refused resize kept for it rides
+    /// along, to apply once this client holds control.
+    pub fn send_input(&mut self, index: usize, workspace: &str, session: &str, bytes: Vec<u8>) -> Vec<Effect> {
+        let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
+        let pane = self.pane_size(&resource);
+        let Ok(id) = Id::new(session) else { return Vec::new() };
+        let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return Vec::new() };
+        term.follow();
+        let fit = term.desired.take().and(pane).filter(|pane| Some(*pane) != term.size());
+        if fit.is_some() {
+            term.asked = fit;
+        }
+        vec![Effect::Link(index, Command::Input { session: id, bytes, fit })]
+    }
+
+    /// Pasted text: the focused terminal's, as one paste; a picker's query.
+    pub fn paste(&mut self, text: &str) -> Vec<Effect> {
+        if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+            for c in text.chars().filter(|c| !c.is_control()) {
+                picker.push(c);
+            }
+            self.switch_palette();
+            self.find_typed();
+            return Vec::new();
+        }
+        if let Some(Overlay::Prompt(prompt)) = &mut self.overlay {
+            prompt.name.extend(text.chars().filter(|c| !c.is_control()));
+            prompt.reason = None;
+            return Vec::new();
+        }
+        if self.paste_document(text) {
+            return Vec::new();
+        }
+        let Some((index, workspace, session)) = self.keys_to_terminal() else {
+            self.notice = Some("Nothing focused takes a paste".into());
+            return Vec::new();
+        };
+        let modes = self
+            .terms
+            .get(&(workspace.clone(), session.clone()))
+            .and_then(|term| term.replica.as_ref())
+            .map_or_else(terminal::default_modes, |replica| replica.screen.modes.clone());
+        self.send_input(index, &workspace, &session, terminal::encode_paste(text, &modes))
+    }
+
+    fn close_overlay(&mut self) {
+        if let Some(Overlay::Resize { .. }) = self.overlay {
+            self.dirty = true;
+        }
+        self.overlay = None;
+    }
+
+    pub(super) fn menu_key(&mut self, menu: &mut Menu, key: KeyEvent) -> Vec<Effect> {
+        let outcome = menu.key(key);
+        self.menu = Some(*menu);
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Close => self.menu = None,
+            Outcome::Invalid(feedback) => self.notice = Some(feedback),
+            Outcome::Run(cmd) => {
+                let target = self.capture();
+                if let Err(reason) = self.check(cmd, &target) {
+                    // Stays in the menu, with the reason.
+                    self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+                    return Vec::new();
+                }
+                self.menu = None;
+                return self.invoke(cmd, target);
+            }
+            Outcome::Focus(direction) => {
+                self.menu = None;
+                self.focus_toward(direction);
+            }
+            Outcome::Cycle(forward) => {
+                self.menu = None;
+                self.cycle_group(forward);
+            }
+            Outcome::Search(category) => {
+                self.menu = None;
+                let target = self.capture();
+                self.open_palette(target, category);
+            }
+            Outcome::Context => {
+                self.menu = None;
+                let target = self.capture();
+                self.open_context(target, None);
+            }
+            Outcome::PassThrough => {
+                self.menu = None;
+                if let Some((index, workspace, session)) = self.keys_to_terminal() {
+                    return self.send_input(index, &workspace, &session, vec![terminal::CTRL_K]);
+                }
+                self.notice =
+                    Some("Ctrl+K Ctrl+K sends a literal Ctrl+K to a focused running terminal; none has focus".into());
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn overlay_key(&mut self, overlay: Overlay, key: KeyEvent) -> Vec<Effect> {
+        match overlay {
+            Overlay::About => {
+                if !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                    self.overlay = Some(Overlay::About);
+                }
+                Vec::new()
+            }
+            Overlay::Help { top } => {
+                let top = match key.code {
+                    KeyCode::Esc | KeyCode::Enter => return Vec::new(),
+                    KeyCode::Up => top.saturating_sub(1),
+                    KeyCode::Down => top + 1,
+                    KeyCode::PageUp => top.saturating_sub(10),
+                    KeyCode::PageDown => top + 10,
+                    KeyCode::Home => 0,
+                    _ => top,
+                };
+                self.overlay = Some(Overlay::Help { top });
+                Vec::new()
+            }
+            Overlay::GlyphCheck { choice, first } => {
+                let last = GlyphSet::ALL.len() - 1;
+                let choice = match key.code {
+                    KeyCode::Up => choice.saturating_sub(1),
+                    KeyCode::Down => (choice + 1).min(last),
+                    KeyCode::Char(c @ '1'..='3') => usize::from(u8::try_from(c).expect("an ASCII digit") - b'1'),
+                    KeyCode::Enter => {
+                        let set = GlyphSet::ALL[choice];
+                        self.set_glyphs(set);
+                        return vec![Effect::SaveGlyphs(set)];
+                    }
+                    KeyCode::Esc => {
+                        // Answering the first check, even by keeping the default, records it.
+                        return if first { vec![Effect::SaveGlyphs(self.glyphs.set())] } else { Vec::new() };
+                    }
+                    _ => choice,
+                };
+                self.overlay = Some(Overlay::GlyphCheck { choice, first });
+                Vec::new()
+            }
+            Overlay::Resize { before } => {
+                match key.code {
+                    KeyCode::Esc => {
+                        self.live.def = *before;
+                        self.rearrange();
+                        return Vec::new();
+                    }
+                    KeyCode::Enter => {
+                        self.dirty = true;
+                        // A deliberate resize: terminals fit their new views.
+                        self.fit_after_draw();
+                        return Vec::new();
+                    }
+                    KeyCode::Left => self.nudge(true, -2),
+                    KeyCode::Right => self.nudge(true, 2),
+                    KeyCode::Up => self.nudge(false, -1),
+                    KeyCode::Down => self.nudge(false, 1),
+                    _ => {}
+                }
+                // Saved when the resize ends.
+                self.dirty = false;
+                self.overlay = Some(Overlay::Resize { before });
+                Vec::new()
+            }
+            Overlay::Context(mut menu) => {
+                match key.code {
+                    KeyCode::Esc => return Vec::new(),
+                    KeyCode::Up => menu.step(-1),
+                    KeyCode::Down => menu.step(1),
+                    KeyCode::Enter => {
+                        if let Some(cmd) = menu.commands.get(menu.selected).copied() {
+                            if let Err(reason) = self.check(cmd, &menu.target) {
+                                self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+                            } else {
+                                return self.invoke(cmd, menu.target);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                self.overlay = Some(Overlay::Context(menu));
+                Vec::new()
+            }
+            Overlay::Copy { text, reason } => {
+                if !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                    self.overlay = Some(Overlay::Copy { text, reason });
+                }
+                Vec::new()
+            }
+            Overlay::Review { key: doc, top } => self.review_key(doc, top, key.code),
+            Overlay::Comment(comment) => self.comment_key(*comment, key),
+            Overlay::Ask(ask) => self.ask_key(*ask, key.code),
+            Overlay::Scripted(script) => self.scripted_key(*script, key.code),
+            Overlay::Prompt(prompt) => self.prompt_key(*prompt, key),
+            Overlay::Confirm { message, action } => match key.code {
+                KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
+                KeyCode::Esc | KeyCode::Char('n') => Vec::new(),
+                _ => {
+                    self.overlay = Some(Overlay::Confirm { message, action });
+                    Vec::new()
+                }
+            },
+            Overlay::Picker(mut picker, target) => {
+                match key.code {
+                    KeyCode::Esc => return Vec::new(),
+                    KeyCode::Up => picker.step(-1),
+                    KeyCode::Down => picker.step(1),
+                    KeyCode::PageUp => picker.step(-10),
+                    KeyCode::PageDown => picker.step(10),
+                    KeyCode::Backspace => picker.backspace(),
+                    KeyCode::Enter => return self.choose(*picker, target),
+                    KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                        picker.push(c);
+                    }
+                    _ => {}
+                }
+                self.overlay = Some(Overlay::Picker(picker, target));
+                self.switch_palette();
+                self.find_typed();
+                Vec::new()
+            }
+        }
+    }
+
+    /// Carries out the picker's current choice; an unavailable one keeps
+    /// the picker open with its reason.
+    pub(super) fn choose(&mut self, picker: Picker<Pick>, target: Target) -> Vec<Effect> {
+        let Some(choice) = picker.current() else {
+            self.overlay = Some(Overlay::Picker(Box::new(picker), target));
+            return Vec::new();
+        };
+        if let Some(reason) = &choice.disabled {
+            self.notice = Some(format!("{}: {reason}", choice.label));
+            self.overlay = Some(Overlay::Picker(Box::new(picker), target));
+            return Vec::new();
+        }
+        let pick = choice.value.clone();
+        self.pick(pick, target)
+    }
+
+    fn navigator_key(&mut self, code: KeyCode) {
+        let entries = self.nav.entries(&self.workspaces, self.look(), self.width);
+        match code {
+            KeyCode::Up => self.nav.step(&entries, -1),
+            KeyCode::Down => self.nav.step(&entries, 1),
+            KeyCode::PageUp => self.nav.step(&entries, -10),
+            KeyCode::PageDown => self.nav.step(&entries, 10),
+            KeyCode::Home => self.nav.step(&entries, isize::MIN),
+            KeyCode::End => self.nav.step(&entries, isize::MAX),
+            KeyCode::Right => {
+                self.nav.expand();
+                self.folder_opened();
+            }
+            KeyCode::Left => self.nav.collapse(),
+            KeyCode::Enter => self.navigator_enter(),
+            _ => return,
+        }
+        if matches!(code, KeyCode::Right | KeyCode::Left | KeyCode::Enter) {
+            self.dirty = true;
+        }
+    }
+
+    /// Enter on a navigator row: open a session or changed file, otherwise
+    /// toggle or activate.
+    pub(super) fn navigator_enter(&mut self) {
+        let item = self.nav.selected.as_ref().map_or(Item::None, nav_item);
+        match (&self.nav.selected, &item) {
+            (Some(Key::Session(..) | Key::Change(..) | Key::File(..)), _) => {
+                self.open_item(&item);
+            }
+            (Some(Key::Listing(..)), _) => {}
+            _ => {
+                self.nav.enter();
+                self.folder_opened();
+            }
+        }
+    }
+
+    /// The selected root or folder was just expanded, or not: expanded, it
+    /// is listed again, so expanding shows what is there now.
+    fn folder_opened(&mut self) {
+        let Some((workspace, project, root, segments)) = self.nav.selected.as_ref().and_then(Key::folder) else {
+            return;
+        };
+        if self.nav.folder_expanded(workspace, project, root, segments) {
+            let (workspace, root, segments) = (workspace.to_string(), root.clone(), segments.to_vec());
+            self.relist(&workspace, &root, &segments);
+        }
+    }
+
+    fn attention_key(&mut self, code: KeyCode) {
+        let items = attention::items(&self.workspaces);
+        match code {
+            KeyCode::Up => self.panel.step(&items, -1),
+            KeyCode::Down => self.panel.step(&items, 1),
+            KeyCode::Enter => {
+                if let Some(item) = self.panel.current(&items).cloned() {
+                    self.open_attention(&item);
+                }
+            }
+            _ => {}
+        }
+    }
+}

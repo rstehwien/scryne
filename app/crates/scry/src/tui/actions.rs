@@ -285,7 +285,7 @@ impl App {
             Cmd::KeepOpen if !target.tab.and_then(|tab| self.panels.tab(tab)).is_some_and(|tab| tab.temporary) => {
                 Err("it is not a Temporary tab".into())
             }
-            Cmd::PreviousView if self.previous.is_none() => Err("no view was focused before".into()),
+            Cmd::PreviousView if self.previous().is_none() => Err("no view was focused before".into()),
             Cmd::NextInput if self.next_input().is_none() => Err("nothing needs input".into()),
             _ => Ok(()),
         }
@@ -381,7 +381,7 @@ impl App {
             Cmd::PreviousTab => self.cycle_tab(false),
             Cmd::FocusPicker => self.focus_picker(target),
             Cmd::PreviousView => {
-                if let Some(point) = self.previous.clone() {
+                if let Some(point) = self.previous().cloned() {
                     if point.tab.is_some_and(|id| self.panels.tab(id).is_none()) {
                         self.focus_group(&point.group);
                     } else if self.live.is_group(&point.group) {
@@ -866,7 +866,7 @@ impl App {
             return;
         }
         let at = at.unwrap_or_else(|| {
-            let rect = self.arranged.rect(&self.focus).unwrap_or(self.area);
+            let rect = self.arranged.rect(&self.focus).unwrap_or(self.panels_area());
             (rect.x + 2, rect.y + 2)
         });
         let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
