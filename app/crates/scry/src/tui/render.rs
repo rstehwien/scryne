@@ -551,9 +551,10 @@ mod tests {
             let text = Work::Markdown { text: "# hi".into(), width: 20, color: false };
             runner.submit(job("skipped", text.clone(), cancelled));
             runner.submit(job("text", text, Cancel::default()));
-            // A big diagram cannot finish in a millisecond.
+            // A big diagram cannot finish in a millisecond. It stays inside the
+            // node and edge limits (481 / 480), so only the timeout can stop it.
             let mut big = String::from("flowchart TD\n");
-            for n in 0..300 {
+            for n in 0..240 {
                 let _ = writeln!(big, "  n{n} --> n{}\n  n{n} --> m{n}", n + 1);
             }
             let slow = Cancel::default();
