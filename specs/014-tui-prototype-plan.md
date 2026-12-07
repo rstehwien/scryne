@@ -1,7 +1,7 @@
 # Plan 014-tui-prototype
 
 Spec: [014-tui-prototype-spec.md](014-tui-prototype-spec.md).
-Status: Phases 01–07 and 09 complete; Phase 08's developer observations are still open.
+Status: Phases 01–07 and 09 complete; Phase 10 (final review fixes) is next; Phase 08's developer observations are still open.
 
 ## Run rules
 
@@ -1381,3 +1381,38 @@ Deviations:
 Developer observations added to Phase 08: keyboard disambiguation by hand
 (keyprobe `--kitty` and scry in Ghostty, kitty, foot, GNOME Terminal, tmux),
 and the history view's feel in Ghostty.
+
+## Phase 10 - Final review fixes
+
+Goal: close the [final review](014-tui-prototype-final-review.md) items 014
+keeps, so 014 can close and hand off to the daily-use spec.
+
+### Tasks
+- [ ] I1: bring `docs/tui-design.md` (key collisions, Ctrl+P and
+      Ctrl+Shift+P, the "planned in Phase 09" wording) and `TODO.md` (014
+      status, the key-collision entry, 015's state) in line with what shipped.
+- [ ] I2: move Phase 08's open observations and tasks to the daily-use spec's
+      hand testing. Phase 08 and the Status line say so; `TODO.md`'s
+      daily-use entry points to the list. None is marked passed.
+- [ ] C1: rename `Needs::Composite` (`commands.rs:172`, `actions.rs:268`) for
+      what it now means, and fix the module map's "composite views"
+      (`mod.rs:23`).
+- [ ] C2: collapse a tab to one view in memory: drop `Tab.views` and
+      `Tab.focused`, `Point.view`, the per-view `close_view` arguments and the
+      view counting in `guard_close`. Saved `views` and `stacked` still load,
+      each view becoming its own tab. Tests: the existing restore tests pass.
+- [ ] C4: drop `insta` from the spec's Libraries table.
+- [ ] C5: the plan quotes "select an agent or shell first" (Phase 06 notes,
+      Phase 08 observations).
+- [ ] Update the final review's markers and add its Resolution section.
+
+### Acceptance criteria
+- Every final-review item is `[x]`, `[-]` with an owner, or `[!]` with a reason.
+- Every check in `AGENTS.md` passes.
+
+### Out of scope
+- T1 (split `App`), C7 (`NO_COLOR` read in `App::new`): daily-use spec.
+- Any behaviour change.
+
+### Risks / blockers
+- C2 touches tab persistence; a saved state with split tabs must still load.

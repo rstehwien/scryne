@@ -300,7 +300,12 @@ implementation must remain distinguishable in documentation.
   rather than only being disabled; and a panel area can be closed per
   project to give its space to the others, coming back when something
   routes to it (Fresh and the GPUI client do this), beside the maximize
-  candidate.
+  candidate. An early phase splits the TUI's `App` by concern (connection
+  updates, input dispatch, mouse, focus and layout) and narrows its `pub`
+  fields before new features land: `tui/app.rs` is about 2,100 lines and
+  `App` has 39 fields across 9 modules ([014 final review](specs/014-tui-prototype-final-review.md)
+  T1). The same phase passes `NO_COLOR` into `App::new` with the other
+  settings instead of reading the environment there (C7).
 - [ ] Later spec: Markdown. Hybrid editing (as in edamame and
   markdown-reader) beside the existing block edits, which become commands on
   the block under the cursor; Mermaid drawn as text or as images on the
