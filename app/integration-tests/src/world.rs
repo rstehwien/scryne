@@ -56,13 +56,8 @@ impl World {
     /// no program.
     pub fn env(&self, command: &mut Command) {
         command
-            .env("HOME", &self.root)
-            .env("SCRYNED_STATE_DIR", &self.paths.state)
-            .env("SCRYNED_CONFIG", &self.paths.settings)
+            .envs(self.variables())
             .env_remove("SCRYNED_RUNTIME_DIR")
-            .env("SCRYNE_CLIENT_DIR", &self.client)
-            .env("SCRYNE_CREDENTIAL_STORE", "file")
-            .env("SCRYNED_BIN", self.root.join("no-such-scryned"))
             .env_remove("SCRYNE_SESSION_ID")
             .env_remove("SCRY_SSH")
             .env_remove("VISUAL")
@@ -71,6 +66,20 @@ impl World {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+    }
+
+    /// The variables this world sets for a program, before its own `env`:
+    /// its directories, the file credential store, and a `SCRYNED_BIN`
+    /// that names no program.
+    pub fn variables(&self) -> Vec<(&'static str, OsString)> {
+        vec![
+            ("HOME", self.root.clone().into()),
+            ("SCRYNED_STATE_DIR", self.paths.state.clone().into()),
+            ("SCRYNED_CONFIG", self.paths.settings.clone().into()),
+            ("SCRYNE_CLIENT_DIR", self.client.clone().into()),
+            ("SCRYNE_CREDENTIAL_STORE", "file".into()),
+            ("SCRYNED_BIN", self.root.join("no-such-scryned").into()),
+        ]
     }
 
     /// `scry` with this world's directories.

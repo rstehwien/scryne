@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phase 01 complete (pending CI on macOS and Windows); Phase 02 next.
+Status: Phases 01–02 complete (pending CI on macOS and Windows); Phase 03 next.
 
 ## Run rules
 
@@ -181,10 +181,10 @@ Deviations:
 Goal: tests drive the real `scry tui` in a terminal hosted by a temporary `scryned`.
 
 ### Tasks
-- [ ] Terminal driver: start `scry tui` as a session at a size, read screen
+- [x] Terminal driver: start `scry tui` as a session at a size, read screen
       rows with attributes, type keys, paste, send SGR mouse, resize, wait for
       text with a timeout that names what it waited for.
-- [ ] The end-to-end tests the spec lists, in `tests/tui.rs`.
+- [x] The end-to-end tests the spec lists, in `tests/tui.rs`.
 
 ### Acceptance criteria
 - They pass on all three CI runners.
@@ -194,6 +194,83 @@ Goal: tests drive the real `scry tui` in a terminal hosted by a temporary `scryn
   stop and report before working around it.
 - Kitty flags (Gaps): if no test can see the pop, record that and check the
   rest of quit.
+
+### Evidence
+
+Modules added (`app/integration-tests/src/`):
+
+- `terminal.rs`: `Tty`, the terminal driver. `Tty::start(host, Launch)`
+  connects to the host daemon with a minted token, synchronizes state,
+  registers the working directory as a root, `terminal.create`s the session
+  at the given size with `argv` and `env`, and returns once its first screen
+  is in. A thread keeps a `Replica` from the checkpoint and output updates,
+  credits the streams, and attaches again after `event.terminalReset`.
+  Typing acquires a free terminal (the connection is synchronized); `resize`
+  is `terminal.takeControl` with a size, then waits for the screen at it.
+  API: `shot`, `write`, `type_text`, `key(s)`, `paste` (bracketed when the
+  program asked), `pointer`, `click`, `right_click`, `wheel`, `hover`,
+  `drag`, `resize`, `wait_until`, `wait_for`, `wait_for_at`, `wait_gone`
+  (30 s; the failure names what it waited for and prints the screen),
+  `limitations`, `exited`, `screens`. A refused input fails the next wait.
+- `shot.rs`: `Shot`, one screen: the protocol `Screen` whole (both screens,
+  runs with text, colours and flags, cursor, modes, palette, default
+  colours), so Phase 04 renders it as is; read by cell as text (`lines`,
+  `line`, `text_from`, `has_at`, `find`, `locate`) and attributes (`run_at`).
+- `keys.rs`: `Key` bytes (application cursor mode honoured), `paste`, SGR
+  mouse reports (`Pointer`: press, release, drag, move, wheel; `Button`).
+- `sandbox.rs`: `Sandbox`, the TUI sandbox from `fixtures/` as
+  `tui-sandbox.sh` builds it: `alpha` (local; `atlas`, `notes`) and `beta`
+  (pinned WSS; `beacon`) as `scryned serve` children with a Shell profile,
+  both client profiles in alpha's client directory, and a host daemon.
+  `tui(cols, rows, args)` runs `scry tui` in a shell's session of the host
+  with alpha's variables and `NO_COLOR`, `TMUX`, `STY` empty; `started`
+  adds `--glyphs unicode` and waits for the navigator.
+
+Modules changed: `world.rs` (`World::variables`, which `env` uses);
+`lib.rs`; `Cargo.toml` (`scry` and `scryne-client` moved from
+dev-dependencies to dependencies; `Cargo.lock` unchanged).
+
+Tests added (12): unit tests for key bytes, pastes, SGR reports and reading
+rows by cell (it caught text read from a wide cell's second column, fixed);
+in `tests/tui.rs`: `the_first_screen_shows_both_workspaces_and_their_projects`,
+`ctrl_p_opens_the_palette_which_filters_and_runs_a_command`,
+`ctrl_k_opens_the_command_menu_whose_letters_reach_commands`,
+`a_right_click_selects_the_row_and_opens_its_context_menu`,
+`a_file_opens_and_typed_and_pasted_edits_save_to_disk` (also wheel, hover
+and a tab drag), `a_shell_starts_in_a_panel_and_takes_what_is_typed`,
+`a_resize_redraws_at_each_size_collapsing_when_narrow`,
+`quitting_gives_the_shell_its_screen_back_with_mouse_reporting_off`. The
+seven existing `tui.rs` tests are unchanged. The end-to-end tests were
+written against screens the driver showed; the TUI's behaviour already
+existed, so their red step was the missing driver.
+
+Flakiness: `--test tui` ran 8 times in a row and twice as two concurrent
+runs: 15 passed each time, about 10 s. No test process or directory was
+left behind.
+
+Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
+--workspace --all-targets -- -D warnings` pass; `cargo test --workspace`
+pass (562, was 550); both wasm32 builds pass; Windows clippy and build
+pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
+pass.
+
+Pending CI (not run here; nothing pushed): the macOS and Windows runners.
+On Windows nothing shows yet whether ConPTY passes the TUI's SGR mouse
+reports, alternate screen and mouse modes through; the first-screen, mouse
+and quit tests will tell. The Windows launch is `cmd.exe /d /k <scry> tui`,
+which assumes no space in the `scry` path.
+
+Deviations:
+
+- Kitty flags: the daemon keeps none (`kitty-keyboard` is a limitation), so
+  the pop is not observable; the quit test asserts that limitation, and the
+  primary screen, mouse reporting off with legacy encoding, bracketed paste
+  off, a visible cursor and a shell that takes input.
+- The sandbox's daemons run with `SHELL=/bin/sh` on Unix, so the Shell
+  profile reads no startup file and asks nothing (zsh's new-user prompt);
+  they have no fixture agent profile, which no Phase 02 test uses.
+- `scry tui` runs as `/bin/sh -c '"$0" tui "$@"; exec /bin/sh'` so quitting
+  leaves a shell, as the spec's quit check needs.
 
 ## Phase 03 - Split `App`
 

@@ -1,7 +1,9 @@
 //! `scry tui`'s connection workers and navigator against two real daemons in
 //! this process: one on the local route, one on a pinned WSS route, as the
-//! sandbox runs them. Each has its own daemon and client directories under
-//! the temporary directory; nothing touches the user's.
+//! sandbox runs them. Then, end to end, the built `scry tui` in a terminal
+//! session of a temporary `scryned`, driven as a terminal drives it. Each
+//! daemon has its own daemon and client directories under the temporary
+//! directory; nothing touches the user's.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,8 +19,9 @@ use scry::tui::link::{Command as LinkCommand, Dialer};
 use scry::tui::model::{Link, Message, Workspace};
 use scry::tui::summary;
 use scryne_client::connection::Config;
-use scryne_integration_tests::{World, git, serve};
+use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve};
 use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile};
+use scryne_protocol::screen::{Mouse, MouseEncoding, ScreenName, flags};
 use scryne_protocol::types::Id;
 use scryned::settings::Settings;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -988,4 +991,204 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         assert!(app.notice.as_deref().unwrap_or_default().contains("already exists, so nothing was written"));
         drop(commands);
     });
+}
+
+// ----- `scry tui` end to end ---------------------------------------------
+//
+// The built `scry tui` in a terminal session of a temporary `scryned`, read
+// as the daemon's screen rows and driven with keys, pastes, the mouse and
+// resizes, against the sandbox's two workspaces.
+
+/// A command line whose output, `one-two`, is not in its own text.
+const ECHO: &str = if cfg!(windows) { "echo one^-two\r" } else { "echo one''-two\r" };
+
+/// Whether a row shows `one-two` alone, as [`ECHO`]'s output, inside a
+/// panel's border or not.
+fn echoed(shot: &Shot) -> bool {
+    shot.lines().iter().any(|line| line.trim_matches(|c: char| c == '┃' || c == '│' || c.is_whitespace()) == "one-two")
+}
+
+#[test]
+fn the_first_screen_shows_both_workspaces_and_their_projects() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    let shot = tty.wait_until("both projects' change summaries", |shot| {
+        shot.contains("▸ atlas   3 files · 1 review") && shot.contains("▸ beacon   3 files · 1 review")
+    });
+    let (_, alpha) = shot.locate("▾ alpha");
+    assert!(shot.line(alpha).contains("›▾ alpha"), "alpha is selected:\n{}", shot.text());
+    let (col, row) = shot.locate("alpha");
+    let selected = shot.run_at(col, row).and_then(|run| run.flags).unwrap_or_default();
+    assert_ne!(selected & flags::INVERSE, 0, "the selected row is reversed: {selected}");
+    for shown in ["▸ notes", "▾ beta", "┏▶ Projects", "Focus mode", "Nothing needs you.", "Documents is empty."]
+    {
+        assert!(shot.contains(shown), "{shown:?} is shown:\n{}", shot.text());
+    }
+    assert!(shot.has_at(0, 31, "Input → Projects navigator"), "{}", shot.line(31));
+    assert!(shot.has_at(109, 31, "F1 Palette "), "{}", shot.line(31));
+    let modes = &shot.screen.modes;
+    assert_eq!(shot.screen.active, ScreenName::Alternate);
+    assert_eq!((modes.mouse, modes.mouse_encoding, modes.bracketed_paste), (Mouse::Any, MouseEncoding::Sgr, true));
+}
+
+#[test]
+fn ctrl_p_opens_the_palette_which_filters_and_runs_a_command() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.key(Key::Ctrl('p'));
+    tty.wait_for("Search: >");
+    let shot = tty.wait_for("› Find file");
+    assert!(shot.contains("Target: alpha") && shot.contains("Save  select an open document first"), "{}", shot.text());
+    tty.type_text("layout");
+    tty.wait_for("Search: >layout");
+    tty.wait_for("› Switch layout");
+    tty.key(Key::Enter);
+    tty.wait_for("Named layouts");
+    tty.wait_for("› Documents centered  documents-centered · current");
+    tty.keys(&[Key::Down, Key::Enter]);
+    tty.wait_gone("Named layouts");
+
+    // The status line's button opens it too, and the layout chosen is current.
+    tty.click(tty.shot().locate("F1 Palette"));
+    tty.wait_for("Search: >");
+    tty.type_text("switch layout");
+    tty.wait_for("› Switch layout");
+    tty.key(Key::Enter);
+    tty.wait_for("Agents centered  agents-centered · current");
+    tty.key(Key::Esc);
+    tty.wait_gone("Named layouts");
+    tty.wait_gone("Search:");
+}
+
+#[test]
+fn ctrl_k_opens_the_command_menu_whose_letters_reach_commands() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.key(Key::Ctrl('k'));
+    tty.wait_for("Input → Ctrl+K menu");
+    // The hints come after a moment.
+    let shot = tty.wait_for("/  Command palette");
+    for category in ["f  Files", "e  Edit", "a  Agents and shells", "w  Views and layout", "?  Help"] {
+        assert!(shot.contains(category), "{category:?} is listed:\n{}", shot.text());
+    }
+    tty.key(Key::Char('w'));
+    tty.wait_for("Ctrl+K w Views and layout");
+    tty.wait_for("l  Switch layout");
+    tty.key(Key::Char('l'));
+    tty.wait_for("Named layouts");
+    tty.key(Key::Esc);
+    tty.wait_gone("Named layouts");
+
+    // Enter browses the menu, from the palette's row down.
+    tty.keys(&[Key::Ctrl('k'), Key::Enter]);
+    tty.wait_for("↑↓ choose · Enter open");
+    tty.key(Key::Esc);
+    tty.wait_for("Input → Projects navigator");
+}
+
+#[test]
+fn a_right_click_selects_the_row_and_opens_its_context_menu() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    let atlas = tty.shot().locate("atlas");
+    tty.right_click(atlas);
+    let shot = tty.wait_for("Input → Context actions · target alpha › atlas");
+    for item in ["alpha › atlas", "Activate project", "Show changes", "New file here", "New shell here"] {
+        assert!(shot.contains(item), "{item:?} is offered:\n{}", shot.text());
+    }
+    assert!(shot.line(atlas.1).starts_with("┃›"), "the row clicked is selected:\n{}", shot.text());
+    tty.click(shot.locate("Show changes"));
+    let shot = tty.wait_for("· README.md");
+    let (_, changes) = shot.locate("▾ Changes");
+    assert!(shot.line(changes).starts_with("┃›"), "Changes is selected:\n{}", shot.text());
+    assert!(shot.contains("· TODO.md  untracked") && shot.contains("atlas on main   1 ahead"), "{}", shot.text());
+}
+
+#[test]
+fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.click(tty.wait_for("· README.md").locate("README.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("~README.md");
+    tty.wait_for("[ Source │ Preview │ Diff ] Following file");
+    tty.wait_for("A fixture repository for the Scry TUI");
+
+    // The wheel scrolls Preview; the pointer over a segment names it.
+    tty.wheel(tty.shot().locate("Following file"), -3);
+    tty.wait_gone("A fixture repository for the Scry TUI");
+    tty.hover(tty.shot().locate("Diff ]"));
+    tty.wait_for("Click: show Diff");
+
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
+    tty.wait_for(" 1 # Atlas");
+    tty.type_text("Typed here. ");
+    tty.wait_for(" 1 Typed here. # Atlas");
+    tty.paste("Pasted line one\nline two\n");
+    tty.wait_for(" 2 line two");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Saved README.md");
+    let saved = std::fs::read_to_string(sandbox.alpha.work.join("atlas").join("README.md")).unwrap();
+    assert!(saved.starts_with("Typed here. Pasted line one\nline two\n# Atlas\n"), "{saved}");
+
+    // A tab dragged onto another group moves there.
+    let tab = tty.shot().locate("README.md ━");
+    let agents = tty.shot().locate("Agents is empty.");
+    tty.drag(tab, &[(tab.0 + 4, tab.1 + 3), (agents.0 + 4, agents.1 + 6)]);
+    let shot = tty.wait_for("Documents is empty.");
+    let (_, row) = shot.locate("README.md");
+    assert!(shot.line(row).contains("━ Agents ┓") && !shot.contains("Agents is empty."), "{}", shot.text());
+}
+
+#[test]
+fn a_shell_starts_in_a_panel_and_takes_what_is_typed() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('t')]);
+    tty.wait_for("Shell · atlas");
+    tty.wait_for("control free");
+    tty.wait_for("Input → shell Shell · atlas");
+    tty.type_text(ECHO);
+    tty.wait_until("the shell's output, one-two", echoed);
+    tty.wait_for("control yours");
+}
+
+#[test]
+fn a_resize_redraws_at_each_size_collapsing_when_narrow() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.resize(100, 30);
+    tty.wait_for_at((89, 29), "F1 Palette ");
+    tty.wait_for_at((0, 29), "Input → Projects navigator");
+    tty.resize(70, 30);
+    // The focused group never hides.
+    let shot = tty.wait_for("Compact: Agents hidden");
+    assert!(shot.contains("┏▶ Projects") && !shot.contains("Agents is empty."), "{}", shot.text());
+    tty.resize(18, 5);
+    let shot = tty.wait_for("18×5");
+    assert!(shot.contains("Terminal too") && shot.contains("needs 20×6"), "{}", shot.text());
+    tty.resize(120, 32);
+    tty.wait_for_at((109, 31), "F1 Palette ");
+    tty.wait_for("▸ atlas   3 files · 1 review");
+    assert!(tty.screens() >= 5, "each resize attached again: {}", tty.screens());
+}
+
+#[test]
+fn quitting_gives_the_shell_its_screen_back_with_mouse_reporting_off() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.key(Key::Ctrl('q'));
+    let shot = tty.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
+    let modes = &shot.screen.modes;
+    assert_eq!((modes.mouse, modes.mouse_encoding), (Mouse::Off, MouseEncoding::Legacy), "{modes:?}");
+    assert!(!modes.bracketed_paste && shot.screen.cursor.visible, "{:?}", shot.screen);
+    // The daemon keeps no kitty keyboard flags, so their pop cannot be read
+    // from the screen; it says so.
+    assert!(tty.limitations().iter().any(|limitation| limitation == "kitty-keyboard"), "{:?}", tty.limitations());
+    tty.type_text(ECHO);
+    tty.wait_until("the shell's output, one-two", echoed);
+    assert!(!tty.exited());
 }

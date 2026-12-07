@@ -13,15 +13,23 @@
 //! - [`Forwarder`], [`Sshd`] and [`container`]: a cuttable TCP route, an
 //!   unprivileged `sshd`, and `scryned` in a container.
 //! - [`Watched`]: a child's output, waited on for text.
+//! - [`Tty`]: a program in a terminal session of a temporary daemon, its
+//!   screen read as the daemon's rows ([`Shot`]) and driven with [`Key`]s,
+//!   pastes, mouse reports and resizes.
+//! - [`Sandbox`]: the TUI sandbox's two workspaces and a host for `scry tui`.
 
 pub mod containers;
 pub mod daemons;
 pub mod forward;
+pub mod keys;
 pub mod process;
 pub mod programs;
 pub mod require;
+pub mod sandbox;
+pub mod shot;
 #[cfg(unix)]
 pub mod sshd;
+pub mod terminal;
 pub mod watch;
 pub mod world;
 
@@ -30,11 +38,15 @@ pub use containers::{Container, container};
 pub use daemons::stop_detached;
 pub use daemons::{ChildDaemon, Detached, InProcess, serve, stop_children, until_answering};
 pub use forward::Forwarder;
+pub use keys::{Button, Key, Pointer};
 #[cfg(unix)]
 pub use process::{alive, ends, kill_helper, reap};
 pub use process::{appears, code, err, exit_within, fields, free_port, git, gone, out};
 pub use programs::{bin_dir, find, fixtures, repo_root, scry, scryned};
+pub use sandbox::Sandbox;
+pub use shot::Shot;
 #[cfg(unix)]
 pub use sshd::Sshd;
+pub use terminal::{Launch, Tty};
 pub use watch::Watched;
 pub use world::World;

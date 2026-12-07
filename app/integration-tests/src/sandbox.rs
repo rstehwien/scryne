@@ -1,0 +1,168 @@
+//! The TUI sandbox as tests build it, from the same fixtures as
+//! `scripts/tui-sandbox.sh`: workspaces `alpha` (the local route; projects
+//! `atlas`, a Git repository, and `notes`, a folder) and `beta` (a pinned WSS
+//! route; project `beacon`), each a `scryned serve` with a Shell launch
+//! profile, and the client profiles for both in alpha's client directory.
+//! A third daemon, the host, runs `scry tui` in a terminal session.
+
+use std::path::Path;
+
+use crate::terminal::{Launch, Tty};
+use crate::{ChildDaemon, World, fixtures, git, programs};
+
+/// Both workspaces and the host; the daemons stop when it is dropped.
+pub struct Sandbox {
+    /// Alpha's, beta's and the host's, in that order. Dropped first, so
+    /// each daemon stops before its directories go.
+    pub daemons: Vec<ChildDaemon>,
+    /// The local workspace, whose client directory `scry tui` uses.
+    pub alpha: World,
+    pub beta: World,
+    /// Hosts the terminal session `scry tui` runs in.
+    pub host: World,
+}
+
+/// A daemon's settings: a loopback listener and one Shell launch profile.
+const SETTINGS: &str = r#"{"profiles": {"shell": {"name": "Shell", "kind": "shell", "icon": "shell"}}}"#;
+
+impl Sandbox {
+    pub fn new() -> Self {
+        let (mut alpha, mut beta, mut host) = (World::new(), World::new(), World::new());
+        for world in [&mut alpha, &mut beta, &mut host] {
+            // The daemons' shell, whatever the developer's own is: one that
+            // reads no startup file from the world's home and asks nothing.
+            if cfg!(unix) {
+                world.env.push(("SHELL".into(), "/bin/sh".into()));
+            }
+        }
+        for world in [&alpha, &beta] {
+            std::fs::write(&world.paths.settings, SETTINGS).unwrap();
+        }
+        let daemons = vec![ChildDaemon::serve(&alpha), ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
+
+        let atlas = repository(&alpha.work, "atlas");
+        let notes = alpha.work.join("notes");
+        copy(&fixtures().join("notes"), &notes);
+        let beacon = repository(&beta.work, "beacon");
+
+        alpha.scry_ok(&["login", "alpha"], &format!("{}\n", alpha.mint()));
+        let descriptor = beta.descriptor();
+        let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
+        let workspace = serde_json::to_value(&descriptor.workspace_id).unwrap();
+        let login = [
+            "login",
+            "beta",
+            "--url",
+            &descriptor.url,
+            "--workspace",
+            workspace.as_str().unwrap(),
+            "--pin",
+            &format!("sha256:{}", pin.as_str().unwrap()),
+        ];
+        alpha.scry_ok(&login, &format!("{}\n", beta.mint()));
+        alpha.scry_ok(&["use", "alpha"], "");
+
+        project(&alpha, "alpha", "atlas", &atlas);
+        project(&alpha, "alpha", "notes", &notes);
+        project(&alpha, "beta", "beacon", &beacon);
+        Self { daemons, alpha, beta, host }
+    }
+
+    /// `scry tui` with `args` at `cols` by `rows`, in a shell's session of
+    /// the host daemon, with alpha's directories: it sees both workspaces.
+    /// Quitting it leaves the shell, which takes input.
+    pub fn tui(&self, cols: u16, rows: u16, args: &[&str]) -> Tty {
+        let scry = programs::scry().to_string_lossy().into_owned();
+        let mut argv: Vec<String> = if cfg!(windows) {
+            ["cmd.exe", "/d", "/k", &scry, "tui"].map(str::to_string).to_vec()
+        } else {
+            ["/bin/sh", "-c", "\"$0\" tui \"$@\"; exec /bin/sh", &scry].map(str::to_string).to_vec()
+        };
+        argv.extend(args.iter().map(|arg| (*arg).to_string()));
+        let mut env: Vec<(String, String)> = self
+            .alpha
+            .variables()
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string_lossy().into_owned()))
+            .collect();
+        // Colours on, and no multiplexer, whatever the developer's own
+        // environment says.
+        env.extend(["NO_COLOR", "TMUX", "STY"].map(|name| (name.to_string(), String::new())));
+        Tty::start(&self.host, Launch { argv, env, cwd: self.host.work.clone(), cols, rows })
+    }
+
+    /// [`Sandbox::tui`] with the Unicode glyph set, once its first screen,
+    /// the Projects navigator with both workspaces, is drawn.
+    pub fn started(&self, cols: u16, rows: u16) -> Tty {
+        let tty = self.tui(cols, rows, &["--glyphs", "unicode"]);
+        tty.wait_until("both workspaces' projects", |shot| {
+            ["atlas", "notes", "beacon"].iter().all(|name| shot.contains(name))
+        });
+        tty
+    }
+}
+
+impl Default for Sandbox {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Registers `dir` as a root on the profile's daemon and makes a project of
+/// it.
+fn project(client: &World, connection: &str, name: &str, dir: &Path) {
+    let scry = |args: &[&str]| {
+        let mut all = vec!["--connection", connection];
+        all.extend_from_slice(args);
+        crate::out(&client.scry_ok(&all, ""))
+    };
+    // Without the `\\?\` prefix Windows canonical paths carry.
+    let path = dir.to_str().unwrap().trim_start_matches(r"\\?\");
+    let root = scry(&["root", "add", path]);
+    let root = root.split('\t').next().unwrap().trim().to_string();
+    scry(&["git", "discover", &root]);
+    scry(&["project", "add", name, "--root", &root]);
+}
+
+/// The fixture repository at `work/name`, as the sandbox makes it:
+/// committed and pushed, then an unpushed commit, a staged change, an
+/// unstaged change and an untracked file.
+fn repository(work: &Path, name: &str) -> std::path::PathBuf {
+    let repo = work.join(name);
+    copy(&fixtures().join("repo"), &repo);
+    git(work, &["init", "-q", "--bare", &format!("{name}-remote.git")]);
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Fixture documents"]);
+    let remote = work.join(format!("{name}-remote.git"));
+    git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&repo, &["push", "-q", "-u", "origin", "main"]);
+    std::fs::write(repo.join("CHANGELOG.md"), "# Changelog\n\n- Unpushed: the sandbox fixtures.\n").unwrap();
+    git(&repo, &["add", "CHANGELOG.md"]);
+    git(&repo, &["commit", "-q", "-m", "Add a changelog (unpushed)"]);
+    append(&repo.join("docs").join("design.md"), "\n- [ ] A staged task\n");
+    git(&repo, &["add", "docs/design.md"]);
+    append(&repo.join("README.md"), "\nAn unstaged line.\n");
+    std::fs::write(repo.join("TODO.md"), "# To do\n\nUntracked.\n").unwrap();
+    repo
+}
+
+fn append(path: &Path, text: &str) {
+    let mut contents = std::fs::read(path).unwrap();
+    contents.extend_from_slice(text.as_bytes());
+    std::fs::write(path, contents).unwrap();
+}
+
+/// Copies the directory `from` to `to`, recursively.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}

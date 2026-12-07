@@ -9,6 +9,10 @@ description = "Scryne's integration tests and their harness: the built scry and 
 
 # The harness: worlds, daemons, programs and the hosts' tools.
 [dependencies]
+# The terminal driver's connection to its host daemon: the native session,
+# the screen replica and input.
+scry = { path = "../crates/scry" }
+scryne-client = { path = "../crates/scryne-client" }
 scryne-protocol = { path = "../crates/scryne-protocol" }
 # Daemon paths, credentials, settings, the in-process daemon and private files.
 scryned = { path = "../crates/scryned" }
@@ -22,9 +26,6 @@ futures-util.workspace = true
 ratatui.workspace = true
 # The throwaway CA the private WSS tests trust.
 rcgen.workspace = true
-# The TUI model, driven in process against the harness's daemons.
-scry = { path = "../crates/scry" }
-scryne-client = { path = "../crates/scryne-client" }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 
