@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–08 complete locally, pending CI: all three runners, the bundle job, `rows.ps1` and `run-suite.ps1` parsing, and `tui-sandbox.ps1` on Windows. Phase 09 is the developer's.
+Status: Phases 01–08 complete; CI green on all three runners and on the Ubuntu and Windows bundle jobs (run 47879165343, after three rounds of fixes; each phase's CI lines below). macOS's bundle job was cancelled there before a runner took it; it runs again with the commit that records this. Phase 09 is the developer's.
 
 ## Run rules
 
@@ -147,11 +147,19 @@ Checks (Linux host):
   passed); a directory without the programs failed naming the variable and
   the missing `scry`.
 
-Pending CI (not run here; nothing pushed): the macOS and Windows runners,
-including the Windows-only `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon`
-and `a_piped_start_closes_its_output_when_it_exits`, and `tui-sandbox.ps1`
-with the moved fixtures. Both Windows tests compile and pass clippy for
-`x86_64-pc-windows-gnu`.
+CI (run 47879165343, green):
+
+- macOS and Windows runners: pass.
+- `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon` and
+  `a_piped_start_closes_its_output_when_it_exits` (Windows): passed as written.
+- `tui-sandbox.ps1`: failed on Windows until it left the state and client
+  directories to scryned and scry, and `scryned serve --detached` made a
+  missing state directory with `private_dir`, not `create_dir_all`, which
+  under the runner's elevated token made it the Administrators' and the
+  daemon refused it (product fix; regression test
+  `lifecycle::a_detached_serve_makes_its_missing_state_directory_and_answers`; 692563e).
+- The sandbox's Git remote was a `\\?\` path, which Git read as a UNC host;
+  it drops the prefix, as roots did (3de460c).
 
 Deviations:
 
@@ -254,11 +262,37 @@ pass (562, was 550); both wasm32 builds pass; Windows clippy and build
 pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
 pass.
 
-Pending CI (not run here; nothing pushed): the macOS and Windows runners.
-On Windows nothing shows yet whether ConPTY passes the TUI's SGR mouse
-reports, alternate screen and mouse modes through; the first-screen, mouse
-and quit tests will tell. The Windows launch is `cmd.exe /d /k <scry> tui`,
-which assumes no space in the `scry` path.
+CI (run 47879165343, green):
+
+- ConPTY passes the TUI's SGR mouse reports, alternate screen, mouse modes
+  and bracketed paste through; the first-screen, mouse and quit tests pass.
+- Pasting: the harness sent a pasted line break as LF, which ConPTY never
+  makes Enter; it now sends CR, as xterm, VTE and Windows Terminal do, and
+  Source took a lone CR as no line break (product fix; regression test
+  `editing::tests::a_pasted_cr_lf_or_cr_lf_breaks_a_line_in_source`; 692563e).
+  The test expects the file's own line breaks: a Windows checkout's fixture
+  has CR LF (edff8be).
+- Ctrl+Shift+P and Ctrl+Shift+Z: ConPTY reads no kitty CSI u; on Windows the
+  tests send win32-input-mode key records, and Esc as one after them, since
+  ConPTY then holds a lone ESC byte (692563e, edff8be).
+- Waits return a whole frame: ConPTY passes one on in pieces, and the Ctrl+K
+  menu test read half a menu (edff8be).
+- Windows paths: the copy dialog's path in the host's separator, the
+  saves test's pending store made with `private_dir`, Find file's paths
+  in the host's separator (3de460c, 692563e).
+- Find file typed `ideas`, which macOS's and Windows's long temporary root
+  paths also fuzzy-match, and the picker keeps a selection as results
+  arrive; it types `ideas.md` and waits for the match selected (692563e).
+- macOS's `/bin/sh` prompts `sh-3.2$`; the focused-terminal test waits for
+  any prompt before the command (692563e).
+- Ubuntu: the Preview task test scrolled while pictures still rendered, and
+  a late picture moved the task; it scrolls a notch at a time once nothing
+  renders (3de460c).
+- The stale-workspace test reads the retry countdown across wrapped rows:
+  Windows's refusal reason is long (692563e). The copy-dialog test waits for
+  both workspaces' projects before it clicks, so no row moves (edff8be).
+- The Windows launch, `cmd.exe /d /k <scry> tui`, still assumes no space in
+  the `scry` path.
 
 Deviations:
 
@@ -349,7 +383,7 @@ pass (562, as before); both wasm32 builds pass; Windows clippy and build
 pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
 pass. `--test tui` ran three times: 15 passed each time.
 
-Pending CI (not run here; nothing pushed): the macOS and Windows runners.
+CI (run 47879165343, green): the macOS and Windows runners pass; no fix was needed.
 
 Deviations: none from the plan. "No field is `pub`" is read as no field
 with bare `pub`; the sibling modules that draw and act (`screen`,
@@ -436,9 +470,12 @@ pass (579, was 562); both wasm32 builds pass; Windows clippy and build
 pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
 pass. No new dependency; `Cargo.lock` unchanged.
 
-Pending CI (not run here; nothing pushed): the captures on the macOS and
-Windows runners. `07-terminal-panel` types `echo scryne`, which `cmd.exe`
-and `/bin/sh` both take; its prompt differs by OS, which no step waits for.
+CI (run 47879165343, green):
+
+- The captures pass on macOS and Windows. On Windows all thirteen failed at
+  first, at the sandbox's `git push` to a `\\?\` remote (3de460c).
+- `07-terminal-panel`'s `echo scryne` runs in `cmd.exe` and `/bin/sh` as
+  expected.
 
 Deviations:
 
@@ -650,12 +687,16 @@ Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
 wasm32 builds pass; Windows clippy and build pass; `cargo audit` pass (8
 allowed warnings); `cargo deny check licenses` pass. No new dependency.
 
-Pending CI (not run here; nothing pushed): every Windows variant (*shell* in
-PowerShell, the `cmd.exe` test, *notification*, *descriptor* with `icacls`,
-*links* with junctions, NTFS case, a denied directory and a held file, and
-the four lifecycle tests) and the macOS ones (bash 3.2, APFS's case branch).
-W14 and W22 were never run on Windows, so *notification* (OSC 9 through
-ConPTY) and *links*' junction checks test behaviour no one has seen there.
+CI (run 47879165343, green):
+
+- *shell* in PowerShell: PSReadLine dropped a typed U+2713 coming through
+  ConPTY, so the typed line is read by the console's own line input
+  (`$Host.UI.ReadLine()`), as on Unix it is read by the line discipline
+  (3de460c). Its assertion is unchanged.
+- The `cmd.exe` test, *notification* (OSC 9 through ConPTY), *descriptor*
+  with `icacls`, *links* with junctions, NTFS case, the denied directory,
+  the held file and the four lifecycle tests: passed as written.
+- macOS: bash 3.2 and APFS's case branch passed as written.
 
 Deviations:
 
@@ -768,10 +809,10 @@ warnings` pass; `cargo test --workspace` pass (590, was 588); both wasm32
 builds pass; Windows clippy and build pass; `cargo audit` pass (8 allowed
 warnings); `cargo deny check licenses` pass. No new dependency.
 
-Pending CI (not run here; nothing pushed): `rows.ps1` parsing on the
-Windows runner. Pending a person: every `--manual`/`-Manual` step, the SSH
-routes, `--restart` across a real sign-out or reboot, `--launchd` (never
-run), and all of `rows.ps1`.
+CI (run 47879165343, green): `rows.ps1` and `run-suite.ps1` parse on the Windows
+runner. Pending a person, unchanged: every `--manual`/`-Manual` step, the
+SSH routes, `--restart` across a real sign-out or reboot, `--launchd`
+(never run), and all of `rows.ps1`.
 
 Deviations:
 
@@ -938,12 +979,22 @@ References fixed: `app/README.md` (the script's row replaced by a note on
 the open 013 plan's A04 row. Phase 15's Evidence in 013 and closed specs
 are history and unchanged.
 
-Pending CI (not run here; nothing pushed): every runner green with these
-requirements, which is this phase's acceptance criterion; the Windows
-variants (the WebAssembly test with Windows PowerShell's `ReadLine` echo,
-`make.sh` in Git Bash with `cygpath` and `jq`, `run-suite.ps1`); macOS's
-A04 and `sshd` required there; Podman and `sshd` on CI's Ubuntu; the
-`bundle` job on all three, including the toolchain removal.
+CI (run 47879165343, green):
+
+- Every runner green with these requirements; nothing skips.
+- The WebAssembly test on Windows: its Node token was written in a
+  directory the elevated runner made the Administrators', which
+  `write_private` refuses; it goes in one made with `private_dir` (3de460c).
+  Windows PowerShell's `ReadLine` echo then passed.
+- `make.sh` in Git Bash, `run-suite.ps1`, macOS's A04 and `sshd`, Podman and
+  `sshd` on Ubuntu: pass as written.
+- The `bundle` job passes on Ubuntu and Windows with the toolchain removed;
+  macOS's was cancelled before a runner took it, and runs again with the
+  commit that records this.
+- Ubuntu ran out of disk in the Windows cross-build; CI first removes the
+  image's unused Android SDK, GHC and CodeQL (692563e).
+- macOS: `routes.rs` imported `scryned::daemon` on every Unix while only
+  Linux uses it, an unused import under `-D warnings` (3de460c).
 
 Deviations:
 
@@ -1067,10 +1118,14 @@ bash shellcheck"`); both wasm32 builds pass; Windows clippy and build pass;
 No new dependency. The sandbox-script test also passed with
 `SCRYNE_TEST_ROOT` laid out as the bundle's `repo/`.
 
-Pending CI (not run here; nothing pushed): the new tests on macOS and
-Windows, above all `tui-sandbox.ps1` with trailing options and its fixture
-agent, which no PowerShell here could run, and the history test's `for /L`
-loop in `cmd.exe`.
+CI (run 47879165343, green):
+
+- `tui-sandbox.ps1` with trailing options and its fixture agent passes on
+  Windows after the state-directory fixes in Phase 01's CI lines (692563e);
+  the script prints the daemon log's tail when a daemon does not start.
+- The history test's `for /L` loop in `cmd.exe` passes as written.
+- The other new tests' fixes on macOS and Windows are in Phase 02's CI
+  lines.
 
 Deviations:
 
