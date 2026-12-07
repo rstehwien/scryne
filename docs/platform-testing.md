@@ -1,13 +1,19 @@
 # Platform testing
 
-How to get `scryned` and `scry` onto a Mac or a Windows machine and check
-that the terminal slice works there: start the daemon, connect, launch,
-type, resize, leave, reattach and end. Record each smoke run in
-[plan 013, Phase 08](../specs/013-scryned-plan.md#phase-08---native-smoke-gate).
+How Scryne's `scry` and `scryned` are checked on Linux, macOS and Windows.
+Three parts:
 
-[Phase 14](#phase-14-platform-acceptance) below runs the acceptance rows on
-the Macs, on Linux arm64 and on Ubuntu, and the Windows manual test; its
-results go in [Phase 14 results](#phase-14-results).
+- [The integration suite](#the-integration-suite) runs every check a
+  program can make on one machine. CI runs it on Ubuntu, macOS and Windows
+  at each push, and anyone can run it against a given set of binaries.
+- [The rows scripts](#the-rows-scripts) hold what needs a person or a
+  particular host: full-screen programs and an agent CLI in an interactive
+  attach, sleep and wake, reboot, sign-out, service managers, routes to
+  another machine, and Podman on a Mac. Each starts by running the suite
+  against the binaries it tests.
+- [Phase 14](#phase-14-platform-acceptance) lists the rows each host runs,
+  and the steps a person takes, by row ID; [Phase 14
+  results](#phase-14-results) records them.
 
 WSL is Linux, not Windows: run the Windows steps in PowerShell or Windows
 Terminal.
@@ -45,58 +51,55 @@ beside it.
 
 The binaries are in `app/target/release`.
 
-## Smoke test
+## The integration suite
 
-`scripts/smoke.sh` (macOS, Linux) and `scripts/smoke.ps1` (Windows) run the
-test and write everything to `scryne-smoke-<time>.log` in the current
-directory: host and build details, each command and its output, a `PASS` or
-`FAIL` per check, and the daemon log. They use their own state, settings and
-client directories, so a daemon or profile already on the machine is not
-touched, and they log in under a `smoke-<id>` profile whose credential entry they
-remove at the end.
+`app/integration-tests/` is the workspace member `scryne-integration-tests`.
+Its tests start the built `scry`, `scry tui` and `scryned` in temporary
+worlds (their own daemon, settings and client directories), so a daemon,
+profile or credential already on the machine is never touched, nor the
+Trash, the clipboard or the opener.
 
-Both scripts clean up however they end, Ctrl+C included: they stop the
-daemons they started, not ones already running from the same `scryned`, and
-remove the credential entry and the scratch directory. An interrupted run ends
-with `RESULT  INTERRUPTED`. On Windows a running `scryned.exe` cannot be
-replaced, so stop any daemon started from `app\target\release` before
-rebuilding.
+| File | Covers |
+| --- | --- |
+| `tests/cli.rs` | `scry` against a daemon: login and tokens, roots and projects, sessions through `scry attach` over pipes (typing, colour, Unicode both ways, Up arrow, Ctrl+C, detach and reattach), attention, files (conditional saves, links and junctions, case aliases, permissions), Git and search, the descriptor's protection |
+| `tests/routes.rs` | Each route end to end: local, private WSS, SSH (an unprivileged `sshd` on a free port), Podman and Docker, with a cut route and a new attach after it |
+| `tests/lifecycle.rs` | `scryned start` and a second start, a killed client or attach, a crash and the next command, `daemon stop` and `retire`, SIGTERM, pipes a launcher passes |
+| `tests/tui.rs` | `scry tui` end to end in a terminal session of a temporary daemon: the first screen, the palette, menus, mouse, editing and saving, a shell panel, resizing, quitting |
+| `tests/captures.rs` | The review captures, below |
+| `tests/platform.rs` | The rows scripts parse: `rows.sh` in `bash` and `shellcheck`, `rows.ps1` in PowerShell |
 
-macOS:
+From `app/`:
 
 ```sh
-scripts/smoke.sh --manual scryne-bin
+cargo test -p scryne-integration-tests            # builds scry and scryned first
+SCRYNE_TEST_BIN=/path/to/scryne-bin cargo test -p scryne-integration-tests
 ```
 
-Windows (PowerShell):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 -Manual scryne-bin
-```
-
-The session runs the login shell on macOS (`SMOKE_SHELL` picks another) and
-Windows PowerShell on Windows. The OS may ask once to allow Keychain or
-Credential Manager access.
-
-| Step | Checks |
+| Variable | Effect |
 | --- | --- |
-| Start and connect | The daemon starts; `login` stores the token. `smoke.sh` starts it with a pipe on descriptor 9, which must close once `start` returns, and a second `start` must say it is already running |
-| Launch | `root add` reports the directory present; `new` starts a session; `ls` shows it running and free |
-| Type and leave | `scry attach` through pipes shows the prompt; typed `echo` prints `smoke-42`; the shell is in the chosen directory; `Ctrl+]` detaches with exit 0 and releases control. `smoke.sh` also sends `Ctrl+C` to a running `ping` (a loop where there is no `ping`), and the shell takes the next command |
-| Reattach | A command left running finishes while nobody is attached, and a new attach shows its output |
-| A client that goes away (`smoke.sh`) | `kill -9` of `scry attach`: within 5 seconds the session is running and free |
-| Manual (`--manual`, `-Manual`) | In an interactive `scry attach`: colours, a full-screen program, and resizing. The script asks for each and records the answer |
-| End | `end` returns once the shell is gone; `ls` shows it exited; `remove` deletes it; `inspect` shows no sessions |
-| Stop | The daemon is stopped |
+| `SCRYNE_TEST_BIN` | A directory whose `scry` and `scryned` the suite runs instead of building its own, such as a CI artifact |
+| `SCRYNE_TEST_REQUIRE` | Programs that must be present, separated by commas or spaces: `sshd`, `podman`, `docker`, `node`, `bash`. A test whose program is missing prints why and passes; when this names the program, it fails instead |
 
-`--keep` (`-Keep`) leaves the scratch directory, with each attach's raw
-screen output, for a closer look at a failure.
+### Review captures
+
+Capture scripts in `app/integration-tests/captures/` (its `README.md`
+gives the format) drive `scry tui` and capture its screen between steps.
+Each script is a test. To write the review page, from `app/`:
+
+```sh
+SCRYNE_CAPTURES="$PWD/target/captures" cargo test -p scryne-integration-tests --test captures
+```
+
+then open `app/target/captures/index.html`: every capture in script order,
+at the terminal's cell grid, with nothing loaded from outside the page. A
+relative `SCRYNE_CAPTURES` is taken from `app/integration-tests/`.
 
 ## Routes
 
 `scry login` makes a profile for a route; every other command then works
-the same over it. `crates/scry/tests/routes.rs` runs each route on Linux
-against an unprivileged `sshd` on a free port and rootless Podman.
+the same over it. `tests/routes.rs` runs each route against a local
+daemon: SSH where the host has `sshd`, the containers where it has Podman
+or Docker, and the local route and private WSS everywhere.
 
 | Route | On the daemon's side | Login |
 | --- | --- | --- |
@@ -111,85 +114,97 @@ TLS is checked end to end against the pin read at login. `SCRY_SSH` names
 another `ssh` program, as `GIT_SSH` does. `scry login` prints the
 workspace ID that `--workspace` asks for.
 
-## Phase 14: platform acceptance
+## The rows scripts
 
-Spec 013 R5.1 needs every 012 matrix row owned by the daemon, a route
-adapter or the CLI to pass on Linux x86-64 and arm64 and on macOS; R5.2
-needs a written manual test on native Windows. CI runs the automated cells
-on `ubuntu-latest`, `macos-latest` and `windows-latest`. What is left runs
-on the owner's machines:
+`app/integration-tests/platform/rows.sh` (macOS and Linux) and `rows.ps1`
+(Windows) write everything to a log in the current directory: host and
+build details with the binaries' SHA-256, each command and its output, a
+`PASS`, `FAIL` or `SKIP` per check, and a `RESULT` line. They clean up
+however they end, Ctrl+C included: they stop only the daemons they started
+(a daemon already running from the same binaries keeps running), remove
+the credential entry and the scratch directories, and an interrupted run
+ends with `RESULT  INTERRUPTED`. `--keep` (`-Keep`) leaves the scratch
+directories, with each attach's raw screen output.
 
-| Host | Automated cells | Row script | By hand |
-| --- | --- | --- | --- |
-| Mac mini | `cargo test --workspace` on the Mac | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu, `--podman` | Live programs, sleep and wake, reboot, sign-out, launchd |
-| MacBook Air (optional) | `cargo test --workspace` on the laptop | `scripts/macos-rows.sh`: local, `--ssh` to Ubuntu | [Laptop sleep](#macbook-air-optional): lid closed, on battery |
-| Linux arm64 (Podman on the Mac mini) | `scripts/linux-in-container.sh --test` | `scripts/macos-rows.sh --podman` | Live programs, container recreation |
-| Windows | CI | `scripts\windows-rows.ps1`: local, `-SshHost` to Ubuntu, `-Restart` | [The manual test](#windows-manual-test): what the script prompts for, and W20–W22 |
-| Ubuntu x86-64 | CI and this machine | — | [Reboot, sign-out and systemd](#ubuntu-reboot-sign-out-and-systemd) |
+Section 1 runs the integration suite against the same binaries, with
+`SCRYNE_TEST_BIN` set to them and `SCRYNE_TEST_REQUIRE` passed through. In a
+checkout with `cargo` on the path it runs `cargo test -p
+scryne-integration-tests --no-fail-fast`; `--suite <program>` (`-Suite`)
+names another runner, such as a test bundle's, run with no arguments.
+`--skip-suite` (`-SkipSuite`) leaves it out, as a `SKIP`, for a second run
+with the same binaries.
 
-Write down the commit and the binaries' `sha256` lines (the logs print
-them) for every run. A row you do not run is an evidence gap: mark it so in
-[the results](#phase-14-results); never leave it blank.
+### `rows.sh`
 
-### The row script
+```sh
+app/integration-tests/platform/rows.sh [--manual] [--keep] [--agent <cmd>] [--dir <dir>] [--suite <program> | --skip-suite] [route] <bin>
+app/integration-tests/platform/rows.sh --restart start|check [--launchd] <bin>
+```
 
-`scripts/macos-rows.sh` runs from the Mac against one daemon and writes
-`scryne-rows-<route>-<time>.log` in the current directory, with a `PASS`,
-`FAIL` or `SKIP` per check and a `RESULT` line, as the smoke scripts do.
-The client side is isolated: its own profile directory and a token in a
-file there (`SCRYNE_CREDENTIAL_STORE=file`), so the Keychain and your
-profiles are not touched.
+The log is `scryne-rows-<route>-<time>.log`.
 
-| Route | Daemon | Run |
+| Route | Daemon | Options |
 | --- | --- | --- |
-| local | An isolated daemon from `<bin>`, stopped at the end | `scripts/macos-rows.sh [--manual] <bin>` |
-| SSH | Your daemon on the host, started if none runs | `scripts/macos-rows.sh [--manual] --ssh dev@ubuntu --remote-scry /home/dev/scryne-bin/scry <bin>` |
-| Podman | `scryned` in an existing container | `scripts/macos-rows.sh [--manual] --podman scryne-arm64 [--published 127.0.0.1:7701] <bin>` |
+| local | An isolated daemon from `<bin>`, stopped at the end; its token in the platform's store (the Keychain on macOS, which may ask once), removed at the end | none |
+| SSH | Your daemon on the host, started if none runs | `--ssh dev@ubuntu --remote-scry /home/dev/scryne-bin/scry` |
+| Podman | `scryned` in an existing container | `--podman scryne-arm64 [--remote-scry <path>] [--published 127.0.0.1:7701]` |
 
 On the SSH and Podman routes the daemon is yours: the run touches only
 what it makes (one directory under your home there, or `--dir`, a root,
-its sessions and its token) and removes them at the end. It runs the
-host-side steps with `ssh -T -o BatchMode=yes` (`SCRY_SSH` names another
-program) or `podman exec`, and never changes `~/.ssh`. Ctrl+C cleans up as
-well.
+its sessions and its token, kept in a file in the scratch directory, never
+the Keychain) and removes them at the end, checking on the daemon's host
+that its token ends revoked. It runs the host-side steps with `ssh -T -o
+BatchMode=yes` (`SCRY_SSH` names another program) or `podman exec`, and
+never changes `~/.ssh`.
 
 | Section | Rows | Checks | Routes |
 | --- | --- | --- | --- |
-| 1, 2 | A03, A07 | `scryned start` (local) with a pipe on descriptor 9, which closes once it returns, and a second `start` that says it is already running; login through the route, `version` at protocol 0.2; issue, list (no secret), revoke a second token, and the first still works | all |
-| 3 | A05 | State and run directories `0700` and the descriptor `0600`, all yours; a `0644` descriptor (which starts no daemon either), another workspace ID and another key are each refused before anything is sent | modes on all; refusals local only |
-| 4, 5 | A03, A19 | `root add`, `new`, `ls`; typing through `scry attach`, the working directory, `Ctrl+]`, output made while detached; red text arrives as an SGR colour; Unicode both ways (`é✓日` printed, and typed bytes reach the shell intact); Up arrow recalls the last command (not in `sh` or `dash`); `Ctrl+C` stops a running `ping` (a loop where there is no `ping`) and the shell takes the next command | all |
-| 6 | A03, A10 | `kill -9` of `scry attach`: within 5 seconds the session is running and free. The route helper (`ssh`, `podman`) killed under an attach: exit 1, the session keeps running, a new attach works | client kill on all; helper on SSH, Podman exec |
-| 7 | A20, A22 | An OSC 9 notification while nobody is attached reaches `inbox` unread; the notifier keeps running, because where the shell marks commands (OSC 3008, OSC 133) a report from a command that has ended is cleared with it; `read`, a stale revision refused, `report done`, `dismiss`; `Ctrl+C` then stops the notifier | all |
-| 8 | A23, A25, A26, A35, A24 aliases, A30 | `stat` of exact CRLF bytes, `ls-files`, `cat`, `get`, `watch` sees another writer, a save over a replaced revision conflicts, `put --rev`, `put --create`, `edit`; a save through a link inside the root writes the target and keeps the link, through a link out of every root is refused, create never follows a dangling link; case aliases name one file on a volume that ignores case (APFS default) and another file where it does not; a save into a read-only directory fails; a `scry edit` whose file changes on the host while the editor is open exits 1 and keeps the host's text; an editor open for 35 seconds, longer than the daemon's ping deadline, still saves | all; read-only check not as root |
-| 9 | A46 | `git discover`, `repos`, `status`, `log`, `diff`; `search names` and `search text` | all; git when the host has it |
-| 10 (`--manual`) | A19 | In an interactive attach: colour, `vim`, `less`, the agent CLI (`--agent`, `claude` by default), resizing, Unicode; you answer each | all |
-| 11 (`--manual`) | A10 | A clock runs in the session while you put the Mac to sleep for at least 60 seconds; within 25 seconds of waking, the attach shows new output or has ended, never hangs; the session still runs and takes typing | all |
-| 12 | A03, A20 | `end` returns once the shell is gone, `ls` shows it exited, `remove` | all |
-| 13 | A21 | `kill -9` of the daemon: the next command starts one over the stale descriptor, the session is `lost` and nothing restarts it, `resume` starts a new one; `daemon stop` refused at a stale revision and without the running session confirmed, then stops with it; `daemon retire` refuses new sessions, keeps the running one, and exits once it ends | local only |
+| 1 | M1, A1 | The integration suite against `<bin>` | all, with `scryned` in `<bin>` |
+| 2 | A03; M7, M9, L3, L4 | `scryned start` (local) or login through the route; on macOS's local route, the token is in the Keychain; `version` at protocol 0.2 with the same workspace | all |
+| 3 | A05 | The daemon host's state and run directories `0700` and its descriptor `0600`, all the daemon user's | SSH, Podman |
+| 4 | A03, A19 | `root add`, `new` with the host's shell, `ls` running and free; through `scry attach`, the screen and typed input; on a route, `uname -s` in the session names the daemon's system; `Ctrl+]` exits 0 | all |
+| 5 | A10 | The route helper (`ssh`, `podman`) killed under an attach: exit 1, the session keeps running, a new attach works | SSH, Podman exec |
+| 6 | A24 aliases; M13 | On a volume that ignores case, an alias locates the volume's own spelling at the same revision and a create through it is refused; on a case-sensitive one, another spelling is absent | SSH, Podman, `--dir` |
+| 7 (`--manual`) | A19; M5, M8, L5 | In an interactive attach: colour, `vim`, `less`, the agent CLI (`--agent`, `claude` by default), resizing, Unicode; you answer each | all |
+| 8 (`--manual`) | A10; M6, M8, A3–A5 | A clock runs in the session while you put the machine to sleep for at least 60 seconds; within 25 seconds of waking, the attach shows new output or has ended, never hangs; the session still runs and takes typing. It asks first; answer `n` to leave it out | all |
+| 9 | A03 | `end` returns once the shell is gone, `ls` shows it exited, `remove` | all |
 
-The script needs `bash` (macOS's 3.2 does), `perl`, `mkfifo` and `pgrep`.
-`--keep` leaves the scratch directories. Section 11 asks before it starts;
-answer `n` to leave it out of a run.
+The local route's shell is `$SHELL` (`ROWS_SHELL` picks another); on a
+route it is the host's `bash`. Scratch directories are made under
+`ROWS_SCRATCH` (`$HOME` by default). The script needs `bash` (macOS's 3.2
+does), `perl`, `mkfifo` and `pgrep`.
 
-### The Windows row script
+`--restart` is A21 across a sign-out or a reboot, on an isolated daemon in
+`$ROWS_SCRATCH/scryne-rows-restart`. `start` starts the daemon (`scryned
+start`, or with `--launchd` a launchd user agent,
+`~/Library/LaunchAgents/dev.scryne.rows-restart.plist`), a session running
+a clock, and saves what it started. On Linux it records linger and
+logind's `KillUserProcesses`, and with linger on checks that the daemon
+runs in a systemd scope under `user@`. Then sign out and in, or reboot,
+and run `--restart check`: it records whether the daemon survived and the
+session's state; checks that nothing started a daemon for that state by
+itself (with `--launchd`, it records whether launchd did), that after a
+reboot the daemon is gone and the session `lost`, and after a sign-out
+`lost` or `running`; resumes a lost session; and removes everything,
+the launchd agent included. The logs are
+`scryne-rows-restart-<start|check>-<time>.log`.
 
-`scripts\windows-rows.ps1` runs most of the [Windows manual
-test](#windows-manual-test) from Windows Terminal, in Windows PowerShell
-5.1, with the log, `PASS`, `FAIL` and `SKIP` lines and `RESULT` of the
-other scripts: `scryne-rows-windows-<route>-<time>.log` in the current
-directory. Its login token goes to Credential Manager as
-`rows-<id>.scryne`, and the run deletes it.
+### `rows.ps1`
 
-| Route | Daemon | Run |
-| --- | --- | --- |
-| local | An isolated daemon from `<bin>`, stopped at the end | `powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 [-Manual] [<bin>]` |
-| SSH | Your daemon on the host, as in W19 | `... windows-rows.ps1 [-Manual] -SshHost res@tardis -RemoteScry /home/res/scryne-bin/scry [<bin>]` |
-| Restart | An isolated daemon left running across a sign-out or restart | `... windows-rows.ps1 -Restart start`, sign out or restart, then `... -Restart check` |
+In Windows Terminal, in Windows PowerShell 5.1:
 
-`<bin>` is `$HOME\scryne-bin` by default. A daemon already running from
-`<bin>` is left alone. Over SSH the run touches only what it makes, as
-`macos-rows.sh` does, and checks on the host that its token ends revoked.
-`-Keep` leaves the scratch directories.
+```powershell
+powershell -ExecutionPolicy Bypass -File app\integration-tests\platform\rows.ps1 [-Manual] [-Keep] [-Suite <program> | -SkipSuite] [<bin>]
+powershell -ExecutionPolicy Bypass -File app\integration-tests\platform\rows.ps1 -SshHost <user@host> -RemoteScry <path> [-Manual] [<bin>]
+powershell -ExecutionPolicy Bypass -File app\integration-tests\platform\rows.ps1 -Restart start|check [<bin>]
+powershell -ExecutionPolicy Bypass -File app\integration-tests\platform\rows.ps1 -Prereqs [-SshHost dev@ubuntu,dev@mac] [<bin>]
+```
+
+`<bin>` is `$HOME\scryne-bin` by default. The log is
+`scryne-rows-windows-<route>-<time>.log`. The login token goes to
+Credential Manager as `rows-<id>.scryne`, and the run deletes it. On
+Windows a running `scryned.exe` cannot be replaced, so stop any daemon
+started from `app\target\release` before rebuilding.
 
 With `-Manual` the script stops before each step a person has to do, says
 in this window what to do (in the session, or in another tab or window it
@@ -200,19 +215,17 @@ runs on the host, so it is skipped unless `-Agent` is given.
 
 | Section | Steps | Checks | Routes |
 | --- | --- | --- | --- |
-| 1, 2 | W03, W04, A07 | `scryned start` returns and one daemon runs; login; the token in Credential Manager; `version` at protocol 0.2; issue, list (no secret) and revoke a second token, and the first still works | both; start local only |
-| 3 | W05, A05 | The descriptor's ACL is only you, `(F)`, not inherited; readable by Everyone it is refused and starts no daemon; with the grant removed it works; another workspace ID and another key are refused | local |
-| 4 | W06, W19 | `root add` prints `present` and no `\\?\`; over SSH a relative root is refused with exit 2; `new`; `ls` shows it `running` and `free` | both |
-| 5 | W07, W19, A19 | Through pipes: typing, the working directory, `uname` over SSH, red as SGR, Unicode out and typed in, Up arrow, Ctrl+C stopping `ping -t` (`ping` on Linux), Ctrl+] with exit 0, then `running` and `free` | both |
-| 6 | W09 | Output made while detached is there on reattach | both |
-| 7 | W08 | `cmd.exe` prompts in the directory, runs commands, no UNC error; `end` | local |
-| 8 | W16, W19 | `scry.exe` ended as Task Manager does: the session keeps running, `free` within 5 seconds; over SSH, the route's `ssh.exe` ended: exit 1 and the session keeps running; a new attach works | both |
-| 9 | W14, A20, A22 | An OSC 9 notification with nobody attached is in the inbox, unread, with its text; `read`; a stale revision refused; `clear` sets it idle; Ctrl+C ends the notifier | both |
-| 10 | W11, W12, W19, A23–A26, A30, A35 | `stat` of exact CRLF bytes, `ls-files`, `cat`, `get`, `watch` sees another writer, a save over a replaced revision conflicts, `put --rev` written then refused, `put --create`, `scry edit` with a scripted editor; case aliases name one file on NTFS and two on ext4; saves through junctions inside and out of the root; a save into a directory denied to you, and over a file held open without sharing, fails and changes nothing | both; junctions and A30 local |
-| 11 | W15, A46 | `git discover`, `repos`, `status`, `log`, `diff`; `search names` and `search text` | both; git when the host has it |
-| 12 (`-Manual`) | W07, W10, W13, W11, W16 | In an interactive attach: colour, `edit` in the session (`vim` and `less` over SSH), resizing. The agent CLI: `inbox --all` lists the session while it waits for approval, its screen comes back on reattach, it answers. `scry edit` in Edit left open 40 seconds saves; again, with a line the script appends while Edit is open, it is refused and your copy kept. A tab attached to the session, closed: the session is `free` within 5 seconds | both; the agent over SSH with `-Agent` |
-| 13 | W17 | `end` returns once the shell is gone, `ls` shows it exited, `remove` | both |
-| 14 | W17, W22 A21 | The daemon ended as Task Manager does: its descriptor is left, the next command starts one, the session is `lost` and `resume` starts it again; `daemon stop` refused at a stale revision and without the session confirmed, then stops; with `-Manual`, closing the window that ran `scryned start` leaves the daemon running; `daemon retire` refuses new sessions and exits once the last one ends | local |
+| 1 | | The integration suite against `<bin>` | both |
+| 2 | W03, W04, W19 | `scryned start` returns and one daemon runs (local); login; the token in Credential Manager; `version` at protocol 0.2 | both |
+| 3 | W06, W07, W19 | `root add`, `new` (Windows PowerShell; `bash -l` over SSH), `ls` running and free; through pipes, the prompt and typed input; `uname -s` over SSH names the host's system; Ctrl+] exits 0 | both |
+| 4 | W19 | The route's `ssh.exe` ended: exit 1, the session keeps running, a new attach works | SSH |
+| 5 | W19, W20 | The host's volume: on ext4 another spelling is another file, and `ls-files` lists both; on APFS a create through an alias is refused | SSH |
+| 6 (`-Manual`) | W02, W07, W10, W19 | In an interactive attach: colour, `edit` (`vim` and `less` over SSH), resizing | both |
+| 6a (`-Manual`) | W13 | The agent CLI: `inbox --all` lists the session while it waits for approval, its screen comes back on reattach, it answers, it quits to the prompt | both; over SSH with `-Agent` |
+| 6b (`-Manual`) | W11 | `scry edit` in Edit left open 40 seconds saves; again, with a line the script appends while Edit is open, the save is refused and your copy kept; you judge Edit's drawing and what `scry edit` printed | both |
+| 6c (`-Manual`) | W16 | A tab attached to the session, closed: the session is `free` within 5 seconds | both |
+| 7 | W17 | `end` returns once the shell is gone, `ls` shows it exited, `remove` | both |
+| 8 (`-Manual`) | W16, W17 | The daemon started by `scryned start` in a new window; closing that window leaves it running | local |
 
 `-Restart start` (W18) starts an isolated daemon with a session running
 `ping -t`, records it in `$HOME\scryne-rows-restart.json`, and says what to
@@ -221,10 +234,33 @@ the daemon survived and the session's state, checks that nothing started
 a daemon by itself, requires `lost` after a restart, resumes a lost
 session, and removes everything.
 
-Section 9 keeps the notifier running, as an agent waiting for input does:
-where the shell marks commands (OSC 133, or the OSC 3008 that systemd's
-`/etc/profile.d/80-systemd-osc-context.sh` sends on Ubuntu 26.04), what a
-command reported ends when the command does.
+`-Prereqs` (W01) starts no daemon. It checks Windows 11, Windows PowerShell
+5.1, Windows Terminal, the binaries' SHA-256, Git, Microsoft Edit, Claude
+Code, the OpenSSH Client and an SSH key, and with `-SshHost` each host's
+side (the key accepted, the host key known, `~/scryne-bin/scry`,
+`~/scryne-bin/scryned` and OpenSSL there). It says how to install anything
+missing and writes `scryne-prereqs-<time>.log`. It cannot check that
+`claude` is signed in.
+
+## Phase 14: platform acceptance
+
+Spec 013 R5.1 needs every 012 matrix row owned by the daemon, a route
+adapter or the CLI to pass on Linux x86-64 and arm64 and on macOS; R5.2
+needs a written manual test on native Windows. CI runs the integration
+suite on `ubuntu-latest`, `macos-latest` and `windows-latest`. What is
+left runs on the owner's machines:
+
+| Host | Automated cells | Rows script | By hand |
+| --- | --- | --- | --- |
+| Mac mini | `cargo test --workspace` on the Mac; `rows.sh` section 1 | `rows.sh`: local, `--ssh` to Ubuntu, `--podman`, `--restart` (with `--launchd`) | Live programs and sleep, as the script prompts |
+| MacBook Air (optional) | `cargo test --workspace` on the laptop | `rows.sh`: local, `--ssh` to Ubuntu | [Laptop sleep](#macbook-air-optional): lid closed, on battery |
+| Linux arm64 (Podman on the Mac mini) | `scripts/linux-in-container.sh --test` | `rows.sh --podman` | Container recreation |
+| Windows | CI; `rows.ps1` section 1 | `rows.ps1`: local, `-SshHost` to Ubuntu and the Mac, `-Restart`, `-Prereqs` | [The manual test](#windows-manual-test): what the script prompts for, and W21 |
+| Ubuntu x86-64 | CI and this machine | `rows.sh --restart` | [Reboot, sign-out and systemd](#ubuntu-reboot-sign-out-and-systemd) |
+
+Write down the commit and the binaries' `sha256` lines (the logs print
+them) for every run. A row you do not run is an evidence gap: mark it so in
+[the results](#phase-14-results); never leave it blank.
 
 ### macOS rows
 
@@ -232,33 +268,35 @@ On the Mac mini, with the Mac binaries in `scryne-bin` ([Get the
 binaries](#get-the-binaries)) and the repository checked out. First install
 the agent CLI if it is not there: Claude Code, `curl -fsSL
 https://claude.ai/install.sh | bash`, then `claude` once in a normal
-terminal to sign in. `vim` and `less` come with macOS.
+terminal to sign in. `vim` and `less` come with macOS. Below, `rows.sh` is
+`app/integration-tests/platform/rows.sh`.
 
 **M1. Automated cells on APFS.** `cd app && cargo test --workspace
 --no-fail-fast 2>&1 | tee ../scryne-tests-$(date +%Y%m%d-%H%M%S).log`.
 Expect every suite `ok`; the SSH route test runs against a throwaway
-`sshd`, and the container tests say they are skipped.
+`sshd`, and the container tests say they are skipped. `rows.sh` section 1
+runs the integration suite again against `scryne-bin`.
 
-**M2. Smoke.** `scripts/smoke.sh --manual scryne-bin`. Expect `RESULT
-PASSED`.
+**M2. Smoke.** Its checks are integration tests, which M1 runs; its
+manual checks (colour, a full-screen program, resizing) are `rows.sh`
+section 7, in M5.
 
-**M3–M6. Local rows.** `scripts/macos-rows.sh --manual scryne-bin`.
-Expect `RESULT PASSED` with one `SKIP` (no route helper locally), and
-section 8 saying the volume ignores case. M3 is sections 1–9 and 12, M4
-section 13, M5 section 10 and M6 section 11. For M6, check that the Mac
-really slept: `pmset -g log | grep -E 'Entering Sleep|Wake from' | tail -3`
-shows a sleep between the start of section 11 and the `awake at` time in
-the log.
+**M3–M6. Local rows.** `rows.sh --manual scryne-bin`. Expect `RESULT
+PASSED`. M3 is sections 1, 2, 4 and 9; M4 (crash, stop and retire) is in
+the suite (`tests/lifecycle.rs`), so section 1; M5 is section 7 and M6
+section 8. For M6, check that the Mac really slept: `pmset -g log | grep
+-E 'Entering Sleep|Wake from' | tail -3` shows a sleep between the start of
+section 8 and the `awake at` time in the log.
 
 **M7, M8. Mac → Ubuntu over SSH.** On Ubuntu, put Linux `scry` and
 `scryned` together in `~/scryne-bin` (the `scryne-ubuntu-latest` CI
 artifact, or `cargo build --release --bins` there). By hand, once: give
 the Mac a key Ubuntu accepts (an agent, or a key without a passphrase,
 since the 10 s connect bound includes SSH authentication) and accept
-Ubuntu's host key with `ssh dev@ubuntu true`. Then `scripts/macos-rows.sh
---manual --ssh dev@ubuntu --remote-scry /home/dev/scryne-bin/scry
-scryne-bin`. Expect `RESULT PASSED`, with section 8 saying
-`case-sensitive`. M8 is sections 10 and 11: `vim` and `less` on Ubuntu,
+Ubuntu's host key with `ssh dev@ubuntu true`. Then `rows.sh --manual
+--skip-suite --ssh dev@ubuntu --remote-scry /home/dev/scryne-bin/scry
+scryne-bin`. Expect `RESULT PASSED`, with section 6 saying
+`case-sensitive`. M8 is sections 7 and 8: `vim` and `less` on Ubuntu,
 and sleep against a daemon that stays awake, which closes the silent
 connection after 30 seconds, so the attach has ended with exit 1 and a new
 attach works.
@@ -266,62 +304,29 @@ attach works.
 **M9. Mac → Podman on the Mac.** [Linux arm64](#linux-arm64-rows) L3 and
 L4 are this row.
 
-**M10–M12** use the daemon as installed, with its default directories.
-Before each, start one marked session:
+**M10. Reboot.** `rows.sh --restart start scryne-bin`, then Apple menu >
+Restart, log in, and `rows.sh --restart check scryne-bin`. Expect `RESULT
+PASSED`: nothing started a daemon by itself, the daemon from before is
+gone, the session `lost` and resumed.
 
-```sh
-export PATH="$PWD/scryne-bin:$PATH"
-scryned start
-scryned token new --label a21 | tail -1 | scry login a21   # once
-mkdir -p ~/scryne-a21 && scry root add ~/scryne-a21        # once
-scry new --cwd ~/scryne-a21 --label a21 -- /bin/sh -c 'while :; do date; sleep 5; done'
-scry ls                                                    # a21 running
-```
+**M11. Sign-out.** `rows.sh --restart start scryne-bin` from Terminal,
+Apple menu > Log Out, log in, and `rows.sh --restart check scryne-bin`.
+Nothing promises survival here: `lost` with a new daemon, or `running`
+with the old one, are results to record, not failures; anything else
+fails.
 
-**M10. Reboot.** Apple menu > Restart, and log in. `pgrep -fl 'scryned
-serve'` shows no daemon until a client starts one. `scry ls` starts it;
-expect the `a21` session `lost`, no process of it (`pgrep -f 'while :; do
-date'` finds nothing), and no session started by itself. `scry resume
-<id>` starts a new one; end and remove both.
-
-**M11. Sign-out.** With the daemon and a marked session started from
-Terminal, Apple menu > Log Out, and log in. Record `pgrep -fl 'scryned
-serve'` and the session's state in `scry ls`. Nothing promises survival
-here: `lost` with a daemon `scry` restarted, or `running` with the old
-daemon, are results to record, not failures; anything else fails.
-
-**M12. launchd user agent.** Stop the daemon (`scry daemon inspect`, then
-`scry daemon stop --rev <revision> --session <id>` for each running
-session). Then, by hand, install an agent for the binaries' path:
-
-```sh
-cat > ~/Library/LaunchAgents/dev.scryne.scryned.plist <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.scryne.scryned</string>
-  <key>ProgramArguments</key><array><string>$PWD/scryne-bin/scryned</string><string>serve</string></array>
-  <key>RunAtLoad</key><true/>
-</dict></plist>
-EOF
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.scryne.scryned.plist
-launchctl print gui/$(id -u)/dev.scryne.scryned | grep -E 'state|pid'
-```
-
-Expect `state = running` and a pid, and `scry ls` answering from it
-without starting another daemon (`pgrep -fl 'scryned serve'` shows one,
-`serve` without `--detached`). Start a marked session, log out and in, and
-record whether launchd started the daemon again at login and the session's
-state (the agent belongs to the login session, so `lost` is expected).
-Reboot and record the same. Then remove the agent: `launchctl bootout
-gui/$(id -u)/dev.scryne.scryned && rm
-~/Library/LaunchAgents/dev.scryne.scryned.plist`. When done, end and
-remove the marked sessions and `scry root remove` the `~/scryne-a21` root.
+**M12. launchd user agent.** `rows.sh --restart start --launchd
+scryne-bin`: launchd starts the daemon (`launchctl print` shows `state =
+running`) and the session runs on it. Log out and in, and `rows.sh
+--restart check scryne-bin`; record whether launchd started the daemon
+again at login and the session's state (the agent belongs to the login
+session, so `lost` is expected). Then the same pair around a reboot. Each
+check removes the agent.
 
 **M13. Case-sensitive APFS (optional).** `hdiutil create -size 200m -fs
 "Case-sensitive APFS" -volname scryne-cs ~/scryne-cs.dmg && hdiutil attach
-~/scryne-cs.dmg`, then `scripts/macos-rows.sh --dir /Volumes/scryne-cs
-scryne-bin`. Expect section 8 to say `case-sensitive`. Afterwards
+~/scryne-cs.dmg`, then `rows.sh --skip-suite --dir /Volumes/scryne-cs
+scryne-bin`. Expect section 6 to say `case-sensitive`. Afterwards
 `hdiutil detach /Volumes/scryne-cs && rm ~/scryne-cs.dmg`.
 
 ### MacBook Air (optional)
@@ -349,17 +354,17 @@ signed in, and an SSH key Ubuntu accepts, as for M7.
 
 **A2. Smoke.** As M2.
 
-**A3. Local rows, Sleep.** `scripts/macos-rows.sh --manual <bin>`, on AC
-power, with section 11 put to sleep from Apple menu > Sleep. This covers
-M3–M6 on the laptop. Expect `RESULT PASSED` with one `SKIP`.
+**A3. Local rows, Sleep.** `rows.sh --manual <bin>`, on AC power, with
+section 8 put to sleep from Apple menu > Sleep. This covers M3–M6 on the
+laptop. Expect `RESULT PASSED`.
 
-**A4. Local rows, lid closed.** Run the rows again on battery. Answer `s`
-to each section 10 check, and in section 11 close the lid for at least 30
-minutes instead of Sleep. Check with `pmset -g log | grep -E 'Entering
-Sleep|Wake from|Standby' | tail -5` that the laptop slept, and record
-whether it reached standby.
+**A4. Local rows, lid closed.** Run the rows again on battery, with
+`--skip-suite`. Answer `s` to each section 7 check, and in section 8 close
+the lid for at least 30 minutes instead of Sleep. Check with `pmset -g log
+| grep -E 'Entering Sleep|Wake from|Standby' | tail -5` that the laptop
+slept, and record whether it reached standby.
 
-**A5. Rows to Ubuntu over SSH, lid closed.** As M7 and M8, with section 11
+**A5. Rows to Ubuntu over SSH, lid closed.** As M7 and M8, with section 8
 done by closing the lid on battery for at least 30 minutes. Expect the
 attach to have ended with exit 1 and a new attach to work. Record whether
 it woke on the same Wi-Fi network.
@@ -393,17 +398,17 @@ Git, `podman exec scryne-arm64 sh -c 'apt-get update && apt-get install -y
 uname -m` to print `aarch64` and `podman exec scryne-arm64
 /opt/scryne/scryned version` its version.
 
-**L3, L5. Rows through the exec bridge.** `scripts/macos-rows.sh --manual
---podman scryne-arm64 scryne-bin`. Expect `RESULT PASSED` with the unsafe
-descriptor, read-only directory (the daemon runs as root) and A21 checks
-skipped. L5 is section 10: `vim` and `less` run in the container; answer
-`s` for the agent unless you installed one there (`apt-get install -y
-nodejs npm && npm install -g @anthropic-ai/claude-code`, which then needs
-signing in). Answer `n` to the sleep check, which M8 covers.
+**L3, L5. Rows through the exec bridge.** `rows.sh --manual --skip-suite
+--podman scryne-arm64 scryne-bin`. Expect `RESULT PASSED`, section 3's
+modes the container user's (`root`) and section 6 `case-sensitive`. L5 is
+section 7: `vim` and `less` run in the container; answer `s` for the agent
+unless you installed one there (`apt-get install -y nodejs npm && npm
+install -g @anthropic-ai/claude-code`, which then needs signing in).
+Answer `n` to the sleep check, which M8 covers.
 
-**L4. Rows through the published port.** `scripts/macos-rows.sh --podman
+**L4. Rows through the published port.** `rows.sh --skip-suite --podman
 scryne-arm64 --published 127.0.0.1:7701 scryne-bin`. Expect `RESULT
-PASSED`; route loss is skipped (no helper).
+PASSED`; section 5 does not run (no helper).
 
 **L6. Container recreation**, with a throwaway client directory:
 
@@ -440,26 +445,26 @@ Debian. The in-container build has neither problem.
 
 ### Ubuntu: reboot, sign-out and systemd
 
-A21 on Ubuntu x86-64, with the daemon as installed and a marked session as
-for M10. First record `loginctl show-user $USER -p Linger` and `busctl
-get-property org.freedesktop.login1 /org/freedesktop/login1
-org.freedesktop.login1.Manager KillUserProcesses` (Ubuntu's default is `b
-false`). `scryned start` warns about logout only when linger is off and
-`KillUserProcesses` is on.
+A21 on Ubuntu x86-64, with `rows.sh --restart` (`rows.sh` is
+`app/integration-tests/platform/rows.sh`) and the binaries in
+`scryne-bin`. `--restart start` records linger and logind's
+`KillUserProcesses` (Ubuntu's default is `b false`). `scryned start` warns
+about logout only when linger is off and `KillUserProcesses` is on.
 
-**U1. Sign-out without linger.** `scryned start` from a desktop terminal,
-the marked session, log out of the desktop and back in. Expect the session
-`running` with `KillUserProcesses` off; record it either way.
+**U1. Sign-out without linger.** `rows.sh --restart start scryne-bin` from
+a desktop terminal, log out of the desktop and back in, then `rows.sh
+--restart check scryne-bin`. Expect the session `running` with
+`KillUserProcesses` off; record it either way.
 
 **U2. systemd scope with linger**, which you turn on by hand (`loginctl
-enable-linger`): stop the daemon (`scry daemon inspect`, `scry daemon stop
---rev <revision> --session <id>`), `scryned start`, and check it runs in a
-systemd scope: `cat /proc/$(pgrep -f 'scryned serve' | head -1)/cgroup`
-names a `run-*.scope` under `user@`. Log out and in; expect the session
-`running`. Turn linger off again if it was off.
+enable-linger`): `rows.sh --restart start scryne-bin` checks that the
+daemon runs in a `run-*.scope` under `user@`. Log out and in, and
+`rows.sh --restart check scryne-bin`; expect the session `running`. Turn
+linger off again if it was off.
 
-**U3. Reboot.** Expect the session `lost`, no daemon until a client starts
-one, and nothing restarted by itself.
+**U3. Reboot.** `rows.sh --restart start scryne-bin`, reboot, `rows.sh
+--restart check scryne-bin`. Expect the session `lost`, the daemon from
+before gone, and nothing restarted by itself.
 
 ### Windows manual test
 
@@ -468,10 +473,12 @@ Windows PowerShell 5.1 unless a step says otherwise. Each step lists what to
 expect; anything else is a failure to record with what was seen. Use the
 same commit as the other hosts.
 
-After W01 and W02, [the row script](#the-windows-row-script) runs W03–W17
-and W19 (`-Manual` for the steps a person does, `-SshHost` for W19) and
-W18 (`-Restart`); record its logs in the results. The steps below say what
-each one checks, and are how to run one by hand.
+[`rows.ps1`](#rowsps1) runs these: W01 (`-Prereqs`); the suite, which
+checks what W03–W09, W11, W12, W14–W17 and W22 can check without a person,
+in section 1; what needs a person in W02, W07, W10, W11, W13 and W16 with
+`-Manual`; W19 and W20 with `-SshHost`; and W18 with `-Restart`. Record its
+logs in the results. The steps below say what each one checks, and are how
+to run one by hand.
 
 **W01. Install the prerequisites.**
 
@@ -497,15 +504,16 @@ each one checks, and are how to run one by hand.
   it).
 
 Then, from the repository in Windows Terminal, check them:
-`powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 -Prereqs
--SshHost dev@ubuntu,dev@mac`. It starts no daemon. It prints a `PASS` or
-`FAIL` line for each item above, says how to install anything missing, and
-writes `scryne-prereqs-<time>.log` with the full SHA-256 of both binaries
-for the results table. Expect `RESULT PASSED`. It cannot check that
-`claude` is signed in. Without `-SshHost` it checks only this machine.
+`powershell -ExecutionPolicy Bypass -File
+app\integration-tests\platform\rows.ps1 -Prereqs -SshHost
+dev@ubuntu,dev@mac`. Expect `RESULT PASSED`. Without `-SshHost` it checks
+only this machine.
 
-**W02. Smoke.** `powershell -ExecutionPolicy Bypass -File
-scripts\smoke.ps1 -Manual $HOME\scryne-bin`. Expect `RESULT PASSED`.
+**W02. Smoke.** Its checks are integration tests, which section 1 of
+`rows.ps1` runs; its manual checks (colour, a full-screen program,
+resizing) are section 6: `powershell -ExecutionPolicy Bypass -File
+app\integration-tests\platform\rows.ps1 -Manual $HOME\scryne-bin`. Expect
+`RESULT PASSED`.
 
 **W03. Start the daemon.** `scryned version` prints its version.
 `scryned start` prints `scryned started` and returns at once.
@@ -709,28 +717,29 @@ dev@ubuntu:scryne-wss/tls/ca.pem $T\ubuntu-ca.pem`), then:
 Then the same against the Mac (`mac-wss`, `/Users/dev/scryne-wss/work`,
 `/bin/zsh -l`).
 
-**W22. Not covered above.** W01–W21 leave these to CI's Windows tests,
-which makes them evidence gaps on Windows: saves through links and reparse
-points (A35; the link tests are Unix-only), permission and sharing failures
-(A30), sleep and wake (A10), `kill` of the daemon and `daemon retire`
-(A21), and a Linux client of a Windows daemon (the 012 platform table). Run
-any by hand if you can and add a row.
+**W22. Not covered above.** The suite tests on CI's Windows runner what
+W01–W21 leave out: saves through junctions (A35), permission and sharing
+failures (A30), and ending the daemon as Task Manager does, `daemon stop`
+and `daemon retire` (A21). Still evidence gaps on Windows: sleep and wake
+(A10), and a Linux client of a Windows daemon (the 012 platform table). Run
+either by hand if you can and add a row.
 
 ## Recording a run
 
-Smoke runs (Phase 08): paste the log's `Host` block and the `RESULT` line
-into Phase 08's Evidence, or the whole log when something failed.
-
-Phase 14: fill in [Phase 14 results](#phase-14-results) below, one table
-per host, with the result (`pass`, `fail`, or `not run: gap`) and the
-evidence (the log's name and `RESULT` line, or what you saw), and put a
-one-line summary per host in Phase 14's Evidence in the plan. Keep failing
-logs whole.
+Fill in [Phase 14 results](#phase-14-results) below, one table per host,
+with the result (`pass`, `fail`, or `not run: gap`) and the evidence (the
+log's name and `RESULT` line, or what you saw), and put a one-line summary
+per host in Phase 14's Evidence in the plan. Keep failing logs whole.
 
 ## Phase 14 results
 
 Every row not run on a host is an evidence gap (spec R5.2); write `not
 run: gap` and list it under the table, never leave it blank.
+
+Runs recorded before spec 015 used `scripts/smoke.sh`, `smoke.ps1`,
+`macos-rows.sh` and `windows-rows.ps1`, whose section numbers their
+evidence gives. Their checks that need no person are now integration
+tests, and the rest the rows scripts.
 
 ### Mac mini
 
@@ -775,7 +784,7 @@ Commit: — · `scryned` sha256: — · `scry` sha256: — · macOS: — · mana
 | Step | Rows | Result | Evidence |
 | --- | --- | --- | --- |
 | A1 `cargo test --workspace` | Automated cells on slower hardware | | |
-| A2 `smoke.sh --manual` | A03, A19 shell | | |
+| A2 Smoke: the suite and `rows.sh` section 7 | A03, A19 shell | | |
 | A3 rows local, Sleep on AC | A03, A05, A07, A10, A19–A26, A30, A35, A46, A21 crash | | |
 | A4 rows local, lid closed on battery | A10 laptop sleep, standby | | |
 | A5 rows `--ssh` Ubuntu, lid closed on battery | A03, A10 sleep against an awake daemon | | |

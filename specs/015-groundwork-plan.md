@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–05 complete (pending CI on macOS and Windows); Phase 06 next.
+Status: Phases 01–06 complete (pending CI on macOS and Windows; `rows.ps1` parses only there); Phase 07 next.
 
 ## Run rules
 
@@ -674,10 +674,10 @@ Deviations:
 Goal: one rows script per OS family holds only the manual and host-specific steps.
 
 ### Tasks
-- [ ] `platform/rows.sh` and `rows.ps1` from Phase 05's table, with the same
+- [x] `platform/rows.sh` and `rows.ps1` from Phase 05's table, with the same
       row IDs and log; each first runs the suite against its binaries.
-- [ ] Delete the four old scripts.
-- [ ] Rewrite `docs/platform-testing.md` for the suite and the rows scripts.
+- [x] Delete the four old scripts.
+- [x] Rewrite `docs/platform-testing.md` for the suite and the rows scripts.
 
 ### Acceptance criteria
 - `rows.sh` passes `bash -n` and `shellcheck` and its local route runs on
@@ -685,6 +685,114 @@ Goal: one rows script per OS family holds only the manual and host-specific step
 
 ### Risks / blockers
 - No PowerShell on the Linux host; the Windows runner checks `rows.ps1`.
+
+### Evidence
+
+Files added (`app/integration-tests/`): `platform/rows.sh` (macOS and
+Linux), `platform/rows.ps1` (Windows), `tests/platform.rs`. Deleted:
+`scripts/smoke.sh`, `smoke.ps1`, `macos-rows.sh`, `windows-rows.ps1`; no
+smoke or rows script remains under `scripts/`.
+
+Both scripts keep the old log (`PASS`, `FAIL`, `SKIP`, `RESULT`, the
+`Host` block with SHA-256, Ctrl+C clean-up) and run the suite first
+(section 1) with `SCRYNE_TEST_BIN` set to `<bin>`: `cargo test -p
+scryne-integration-tests --no-fail-fast` from a checkout, or the program
+`--suite` (`-Suite`) names, run with no arguments: Phase 07's bundle
+runner plugs in there. `--skip-suite` (`-SkipSuite`) logs a `SKIP`.
+
+Phase 05's 18 person/host rows, and the spec's list, by step:
+
+| Phase 05 row, or spec item | Now |
+| --- | --- |
+| smoke.sh 6, macos-rows.sh 10 (A19): colour, full screen, `vim`, `less`, agent, resize, Unicode | `rows.sh` 7 (M5, M8, L5) |
+| macos-rows.sh 11 (A10): sleep and wake | `rows.sh` 8 (M6, M8, A3–A5) |
+| macos-rows.sh 1 (M rows): Podman on a Mac | `rows.sh --podman [--published]` 2–6 (M9, L3–L5) |
+| macos-rows.sh 3 (A05) on another host | `rows.sh` 3, SSH and Podman |
+| Routes to another machine: login, a session naming the host's `uname -s`, helper loss (A10), the host volume's case (A24, M13) | `rows.sh` 2, 4, 5, 6 (M7, M13 with `--dir`) |
+| macos-rows.sh Host; smoke.ps1, windows-rows.ps1 Host | Both scripts' `Host` blocks |
+| Reboot, sign-out, service managers (M10–M12, U1–U3; by hand before) | `rows.sh --restart start\|check [--launchd]` |
+| smoke.ps1 -Prereqs (W01) | `rows.ps1 -Prereqs` |
+| smoke.ps1 2, windows-rows.ps1 1 (W04): Credential Manager | `rows.ps1` 2 |
+| windows-rows.ps1 1, 5, 8 (W19): `--ssh` login, `uname -s`, `ssh.exe` ended | `rows.ps1 -SshHost` 2, 3, 4; the host's case (W19, W20) in 5 |
+| smoke.ps1 6, windows-rows.ps1 12 (W02, W07, W10, W19) | `rows.ps1` 6 |
+| windows-rows.ps1 12a (W13), 12b (W11, Edit's drawing), 12c (W16) | `rows.ps1` 6a, 6b, 6c |
+| windows-rows.ps1 14 (W17): the window that ran `scryned start` closed | `rows.ps1` 8 |
+| windows-rows.ps1 -Restart (W18) | `rows.ps1 -Restart` |
+
+Each script also does the setup those steps need (start or login, root,
+session, end and remove), logged as checks.
+
+References fixed: `docs/platform-testing.md` (rewritten: the suite and its
+files, `SCRYNE_TEST_BIN`, `SCRYNE_TEST_REQUIRE`, the review-captures
+command, routes, both rows scripts with section tables, and M1–M13, A1–A5,
+L1–L7, U1–U3 and W01–W22 by the new scripts; the Phase 14 results kept as
+recorded, with a note on the old script names, and the open A2 row
+relabelled); `TODO.md`; `docs/handoff.md`; the open 013 plan's Status line
+and environment table (`windows-rows.ps1` to `rows.ps1`). Closed specs
+(012, 014, 013's Evidence blocks) and 015's own spec, questions and
+Phase 05 table are history and unchanged. Nothing in CI, `README.md` or
+`AGENTS.md` named the scripts.
+
+Script checks (Linux host):
+
+- `bash -n` and `shellcheck` 0.11.0 on `rows.sh`: pass, here and as
+  `platform::rows_sh_parses_and_passes_shellcheck`, which a script
+  ending in an open `if`, and one `shellcheck` warns about, each failed.
+- Every run used copies of the built `scry` and `scryned` in a scratch
+  directory and `ROWS_SCRATCH` there, so the owner's daemons and
+  `app/target/tui-sandbox` were untouched (`pgrep` before and after); each
+  left nothing running and no directory behind.
+- Local route with the suite: `RESULT PASSED (14 checks, 0 skipped)`; the
+  suite passed against the copies (79 tests, before
+  `tests/platform.rs`).
+- Local `--dir` (section 6): `PASSED (14 checks, 1 skipped)`,
+  `case-sensitive`.
+- `--podman` against `scripts/scryned-container.sh` in an `ubuntu:26.04`
+  container: `PASSED (20 checks, 1 skipped)`: modes `root 700/700/600`,
+  `uname -s`, the killed `podman` helper (exit 1, a new attach works),
+  `case-sensitive`, the token revoked on the host. Container and volume
+  removed.
+- `--restart start`, then `check` in the same boot (the sign-out path):
+  `PASSED (4 checks)` and `PASSED (2 checks)`; a second `start` refused
+  while one is saved.
+- `--suite` with a runner exiting 3: it saw `SCRYNE_TEST_BIN`, and the
+  suite check failed.
+- `rows.ps1`: no PowerShell here, so not parsed (a bracket and quote
+  balance check passed). `platform::rows_ps1_parses_in_powershell` parses
+  it with Windows PowerShell's parser on the Windows runner and with `pwsh`
+  where a runner has it; here it printed that no `pwsh` is present.
+
+Checks (Linux host): `cargo fmt --all -- --check` pass (after formatting
+`tests/platform.rs`); `cargo clippy --workspace --all-targets -- -D
+warnings` pass; `cargo test --workspace` pass (590, was 588); both wasm32
+builds pass; Windows clippy and build pass; `cargo audit` pass (8 allowed
+warnings); `cargo deny check licenses` pass. No new dependency.
+
+Pending CI (not run here; nothing pushed): `rows.ps1` parsing on the
+Windows runner. Pending a person: every `--manual`/`-Manual` step, the SSH
+routes, `--restart` across a real sign-out or reboot, `--launchd` (never
+run), and all of `rows.ps1`.
+
+Deviations:
+
+- `tests/platform.rs` (2 tests) was added so CI checks the acceptance
+  criterion that `rows.ps1` parses, as `AGENTS.md` asks.
+- `rows.sh --restart [--launchd]` turns the by-hand reboot, sign-out,
+  launchd and systemd steps (M10–M12, U1–U3) into script steps, since the
+  spec puts them in the rows scripts; U2's scope check runs when linger is
+  on.
+- Over SSH and Podman the scripts no longer repeat typing details,
+  attention, files, Git or crash and retire: Phase 05 mapped those to
+  tests. A remote route keeps what is the host's own: modes, `uname`,
+  helper loss, the volume's case.
+- `rows.sh`'s local route logs in through the platform's store and, on
+  macOS, checks the Keychain entry (as `smoke.sh` did); routes keep the
+  file store. `ROWS_SCRATCH` (default `$HOME`) places the scratch
+  directories.
+- `rows.ps1` drops the relative-root refusal over SSH (Phase 05: a routes
+  test) and moves "closing the window that ran `scryned start`" after
+  end and remove, stopping the daemon first.
+- The "By hand" section is left to Phase 08.
 
 ## Phase 07 - Node conformance, CI and the bundle
 

@@ -1,19 +1,21 @@
-# Scryne Phase 14 rows on Windows. See docs/platform-testing.md, "The
-# Windows row script".
+# Scryne's platform rows on Windows: the steps no integration test reaches.
+# See docs/platform-testing.md, "The rows scripts".
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 [-Manual] [-Keep] [<bin>]
-#   powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 -SshHost <user@host> -RemoteScry <path> [-Manual] [-Keep] [<bin>]
-#   powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 -Restart start|check [<bin>]
+#   powershell -ExecutionPolicy Bypass -File rows.ps1 [-Manual] [-Keep] [-Suite <program> | -SkipSuite] [<bin>]
+#   powershell -ExecutionPolicy Bypass -File rows.ps1 -SshHost <user@host> -RemoteScry <path> [-Manual] [-Keep] [<bin>]
+#   powershell -ExecutionPolicy Bypass -File rows.ps1 -Restart start|check [<bin>]
+#   powershell -ExecutionPolicy Bypass -File rows.ps1 -Prereqs [-SshHost user@host,...] [<bin>]
 #
 # <bin> holds scry.exe and scryned.exe: $HOME\scryne-bin by default.
 #
-# Drives a daemon through `scry` and writes every command, its output, a
-# PASS, FAIL or SKIP per check, and the result to
-# .\scryne-rows-windows-<route>-<time>.log. With no route, the daemon is an
-# isolated one from <bin> (its own state, settings and client directories),
-# stopped at the end. -SshHost uses your daemon on that host, as W19 does:
-# the run touches only what it makes (a directory under your home there, a
-# root, its sessions and its token) and removes them at the end.
+# First it runs the integration suite against <bin> (SCRYNE_TEST_BIN): from
+# a checkout, `cargo test -p scryne-integration-tests`; -Suite names another
+# runner, run with no arguments. Then it drives a daemon through `scry` and
+# writes every command, its output, a PASS, FAIL or SKIP per check, and the
+# result to .\scryne-rows-windows-<route>-<time>.log. With no route, the
+# daemon is an isolated one from <bin>, stopped at the end. -SshHost uses
+# your daemon on that host (W19, W20): the run touches only what it makes
+# and removes it at the end.
 #
 # -Manual adds the steps a person does, and says what to do in this window
 # before each: colour, resizing and Edit in an interactive attach, the agent
@@ -23,15 +25,22 @@
 # -Restart is W18, in two runs around a sign-out or a restart of Windows:
 # `start` leaves a daemon running `ping -t` in a session, and `check`, run
 # afterwards, records what survived, resumes the session and cleans up.
+#
+# -Prereqs starts no daemon: it checks W01's prerequisites on this machine
+# and, with -SshHost, on each host, and writes .\scryne-prereqs-<time>.log.
 
 param(
     [Parameter(Position = 0)][string]$Bin,
     [switch]$Manual,
     [switch]$Keep,
+    # A string, not an array: `powershell -File` passes "a,b" as one.
     [string]$SshHost = '',
     [string]$RemoteScry = '',
     [string]$Agent = 'claude',
-    [ValidateSet('', 'start', 'check')][string]$Restart = ''
+    [ValidateSet('', 'start', 'check')][string]$Restart = '',
+    [switch]$Prereqs,
+    [string]$Suite = '',
+    [switch]$SkipSuite
 )
 
 $ErrorActionPreference = 'Continue'
@@ -40,27 +49,11 @@ $script:failed = 0
 $script:skipped = 0
 $script:out = ''
 $script:code = 0
+$completed = $false
 
 function Show-Usage {
-    Get-Content $PSCommandPath -TotalCount 6 | Select-Object -Skip 3 | ForEach-Object { $_ -replace '^# ?', '' } | Write-Host
+    Get-Content $PSCommandPath -TotalCount 7 | Select-Object -Skip 3 | ForEach-Object { $_ -replace '^# ?', '' } | Write-Host
 }
-if (-not $Bin) { $Bin = Join-Path $HOME 'scryne-bin' }
-if (-not (Test-Path (Join-Path $Bin 'scry.exe')) -or -not (Test-Path (Join-Path $Bin 'scryned.exe'))) {
-    Write-Host "no scry.exe and scryned.exe in $Bin"
-    Show-Usage
-    exit 2
-}
-if ($SshHost -and -not $RemoteScry) { Write-Host '-SshHost needs -RemoteScry: the path of scry on that host, beside its scryned'; exit 2 }
-if ($SshHost -and $Restart) { Write-Host '-Restart runs on the local route only'; exit 2 }
-$B = (Resolve-Path $Bin).Path
-$Scry = Join-Path $B 'scry.exe'
-$Scryned = Join-Path $B 'scryned.exe'
-$Route = 'local'
-if ($SshHost) { $Route = 'ssh' }
-$Local = ($Route -eq 'local')
-# Daemons this binary was already running: the run stops only those it starts.
-$Before = @(Get-Process scryned -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Scryned } | ForEach-Object Id)
-$Me = [Security.Principal.WindowsIdentity]::GetCurrent()
 
 # --- logging and checks ------------------------------------------------------
 
@@ -79,6 +72,17 @@ function Skip([string]$What, [string]$Why = '') {
 }
 function Check([string]$What, [bool]$Ok, [string]$Why = '') { if ($Ok) { Pass $What } else { Fail $What $Why } }
 function Section([string]$Title) { Say ''; Say "== $Title" }
+function Write-Result {
+    Say ''
+    if (-not $completed) {
+        Say "RESULT  INTERRUPTED ($($script:passed) passed, $($script:failed) failed, $($script:skipped) skipped before it stopped)"
+    } elseif ($script:failed -eq 0) {
+        Say "RESULT  PASSED ($($script:passed) checks, $($script:skipped) skipped)"
+    } else {
+        Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks, $($script:skipped) skipped)"
+    }
+    Say "Log: $Log"
+}
 # A question for the person running the test; the answer is logged.
 function Ask([string]$Item) {
     $answer = Read-Host "  $Item passed? [y/n/s=skipped]"
@@ -90,6 +94,123 @@ function Ask([string]$Item) {
 function Wait-Enter([string]$Text) {
     [void](Read-Host "  $Text")
 }
+
+# --- W01 prerequisites -------------------------------------------------------
+
+# The first line a program prints for $VersionArgs, and where it is; $null
+# when it is not on the path.
+function Get-Tool([string]$Name, [string[]]$VersionArgs) {
+    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $command) { return $null }
+    $first = & $command.Source @VersionArgs 2>&1 | Select-Object -First 1 | ForEach-Object { "$_" }
+    return @{ Path = $command.Source; Version = "$first".Trim() }
+}
+function Test-Tool([string]$What, [string]$Name, [string[]]$VersionArgs, [string]$Install) {
+    $tool = Get-Tool $Name $VersionArgs
+    if ($tool) { Pass "$What`: $($tool.Version) ($($tool.Path))" } else { Fail $What "``$Name`` not found; install: $Install" }
+    return [bool]$tool
+}
+
+if ($Prereqs) {
+    $Log = Join-Path (Get-Location).Path ('scryne-prereqs-{0}.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    if (-not $Bin) { $Bin = Join-Path $HOME 'scryne-bin' }
+    $hosts = @($SshHost -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+    Section 'W01 prerequisites on this machine'
+    $os = Get-CimInstance Win32_OperatingSystem
+    Say ('date      ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
+    $osLine = "{0} {1} (build {2}), {3}" -f $os.Caption, $os.Version, $os.BuildNumber, $env:PROCESSOR_ARCHITECTURE
+    if ([int]$os.BuildNumber -ge 22000) { Pass "Windows 11: $osLine" } else { Fail 'Windows 11' "$osLine is not Windows 11 (build 22000 or later)" }
+    if ($PSVersionTable.PSVersion.Major -eq 5) {
+        Pass "Windows PowerShell $($PSVersionTable.PSVersion)"
+    } else {
+        Fail 'Windows PowerShell 5.1' "this is PowerShell $($PSVersionTable.PSVersion); run the test in powershell.exe"
+    }
+    if ($env:WT_SESSION) { Pass 'running in Windows Terminal' } else { Fail 'running in Windows Terminal' 'WT_SESSION is not set; open Windows Terminal' }
+
+    foreach ($name in 'scryned.exe', 'scry.exe') {
+        $exe = Join-Path $Bin $name
+        if (Test-Path $exe) {
+            $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+            Pass "$exe sha256 $hash"
+        } else {
+            Fail $name "not in $Bin; copy the CI artifact or app\target\release there (Get the binaries)"
+        }
+    }
+
+    [void](Test-Tool 'Git for Windows' 'git' @('--version') 'winget install --id Git.Git -e')
+    [void](Test-Tool 'Microsoft Edit' 'edit' @('--version') 'winget install --id Microsoft.Edit -e')
+    if (-not (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) -and (Test-Path "$HOME\.local\bin\claude.exe")) {
+        Fail 'Claude Code' "$HOME\.local\bin\claude.exe is installed but not on the path; open a new window"
+    } elseif (Test-Tool 'Claude Code' 'claude' @('--version') 'irm https://claude.ai/install.ps1 | iex, then a new window') {
+        Say '      not checked: that it is signed in; run `claude` once'
+    }
+    $ssh = Test-Tool 'OpenSSH Client' 'ssh' @('-V') 'Settings > System > Optional features > OpenSSH Client'
+
+    # A key in ssh-agent, or a key file (which must then have no passphrase).
+    $keys = @(Get-ChildItem (Join-Path $HOME '.ssh') -Filter 'id_*' -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.pub' } | ForEach-Object Name)
+    $sshAgent = Get-Service ssh-agent -ErrorAction SilentlyContinue
+    $agentKeys = 0
+    if ($ssh -and $sshAgent -and $sshAgent.Status -eq 'Running') {
+        $agentKeys = @(& ssh-add -l 2>$null | Where-Object { $_ -match 'SHA256:' }).Count
+    }
+    $agentState = if ($sshAgent) { "ssh-agent $($sshAgent.Status.ToString().ToLower()), $agentKeys key(s)" } else { 'no ssh-agent service' }
+    if ($agentKeys -gt 0) {
+        Pass "SSH key for W19-W21: $agentState"
+    } elseif ($keys.Count -gt 0) {
+        Pass "SSH key for W19-W21: $($keys -join ', ') in ~\.ssh ($agentState; a key outside the agent must have no passphrase)"
+    } else {
+        Fail 'SSH key for W19-W21' "no key in ~\.ssh and $agentState; ssh-keygen -t ed25519, then give the hosts ~\.ssh\id_ed25519.pub"
+    }
+
+    if ($hosts.Count -eq 0) {
+        Say ''
+        Say 'SKIP  the hosts'' side: pass -SshHost dev@ubuntu,dev@mac to check it'
+        $script:skipped++
+    }
+    foreach ($target in $hosts) {
+        Section "W01 prerequisites on $target"
+        if (-not $ssh) { Fail "ssh $target" 'no OpenSSH Client'; continue }
+        # BatchMode: no password or host-key prompt, so either one missing fails.
+        $text = & ssh -o BatchMode=yes -o ConnectTimeout=10 $target exit 2>&1 | ForEach-Object { "$_" }
+        if ($LASTEXITCODE -ne 0) {
+            Fail "ssh $target" (($text -join ' ').Trim() + "; run ssh $target exit once to accept its host key, and check it accepts your key")
+            continue
+        }
+        Pass "ssh $target (key accepted, host key known)"
+        # No double quotes: Windows PowerShell drops them from native arguments.
+        $probe = 'for f in scry scryned; do test -x ~/scryne-bin/$f || echo missing:~/scryne-bin/$f; done; command -v openssl >/dev/null || echo missing:openssl; ~/scryne-bin/scryned version 2>/dev/null; true'
+        $text = @(& ssh -o BatchMode=yes -o ConnectTimeout=10 $target $probe 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        $missing = @($text | Where-Object { $_ -like 'missing:*' } | ForEach-Object { $_.Substring(8) })
+        if ($missing.Count -eq 0) {
+            Pass "$target has scry, scryned and OpenSSL: $(($text | Where-Object { $_ -like 'scryned *' }) -join ' ')"
+        } else {
+            Fail "$target prerequisites" ("missing " + ($missing -join ', '))
+        }
+    }
+    $completed = $true
+    Write-Result
+    if ($script:failed -eq 0) { exit 0 } else { exit 1 }
+}
+
+# --- the binaries and the route ------------------------------------------------
+
+if (-not $Bin) { $Bin = Join-Path $HOME 'scryne-bin' }
+if (-not (Test-Path (Join-Path $Bin 'scry.exe')) -or -not (Test-Path (Join-Path $Bin 'scryned.exe'))) {
+    Write-Host "no scry.exe and scryned.exe in $Bin"
+    Show-Usage
+    exit 2
+}
+if ($SshHost -and -not $RemoteScry) { Write-Host '-SshHost needs -RemoteScry: the path of scry on that host, beside its scryned'; exit 2 }
+if ($SshHost -and $Restart) { Write-Host '-Restart runs on the local route only'; exit 2 }
+$B = (Resolve-Path $Bin).Path
+$Scry = Join-Path $B 'scry.exe'
+$Scryned = Join-Path $B 'scryned.exe'
+$Route = 'local'
+if ($SshHost) { $Route = 'ssh' }
+$Local = ($Route -eq 'local')
+# Daemons this binary was already running: the run stops only those it starts.
+$Before = @(Get-Process scryned -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Scryned } | ForEach-Object Id)
 
 # Runs a program, shows it and its output, keeps the output in $script:out
 # and the exit code in $script:code, and returns whether it exited 0.
@@ -130,31 +251,7 @@ function Wait-Until([int]$Seconds, [scriptblock]$Test) {
     }
     return [bool](& $Test)
 }
-function Get-Sha([byte[]]$Bytes) {
-    $sha = [Security.Cryptography.SHA256]::Create()
-    return ([BitConverter]::ToString($sha.ComputeHash($Bytes)) -replace '-', '').ToLower()
-}
 function Get-TextBytes([string]$Text) { return (New-Object Text.UTF8Encoding $false).GetBytes($Text) }
-function ConvertTo-Argument([string]$Text) {
-    if ($Text -eq '' -or $Text -match '[\s"]') { return '"' + ($Text -replace '"', '\"') + '"' }
-    return $Text
-}
-# scry's standard output as bytes, as PowerShell's pipeline would not keep them.
-function Get-ScryBytes([string[]]$Arguments) {
-    $info = New-Object Diagnostics.ProcessStartInfo
-    $info.FileName = $Scry
-    $info.Arguments = ($Arguments | ForEach-Object { ConvertTo-Argument $_ }) -join ' '
-    $info.UseShellExecute = $false
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::Start($info)
-    $errors = $process.StandardError.ReadToEndAsync()
-    $buffer = New-Object IO.MemoryStream
-    $process.StandardOutput.BaseStream.CopyTo($buffer)
-    $process.WaitForExit()
-    [void]$errors.Wait(5000)
-    return , $buffer.ToArray()
-}
 
 # The session's field $N in a fresh `scry ls`: 2 revision, 3 state, 4 control.
 function Get-SessionField([string]$Id, [int]$N) {
@@ -248,24 +345,15 @@ function Get-HostPath([string]$Relative) {
 }
 # Writes exactly $Text (UTF-8) to a file on the daemon's host, as another
 # program would.
-function Set-HostText([string]$Path, [string]$Text, [switch]$Append) {
+function Set-HostText([string]$Path, [string]$Text) {
     if ($Local) {
         $bytes = Get-TextBytes $Text
-        if ($Append) {
-            $stream = [IO.File]::Open($Path, 'Append')
-            $stream.Write($bytes, 0, $bytes.Length)
-            $stream.Close()
-            Say "  host: appended $($bytes.Length) bytes to $Path"
-        } else {
-            [IO.File]::WriteAllBytes($Path, $bytes)
-            Say "  host: wrote $($bytes.Length) bytes to $Path"
-        }
+        [IO.File]::WriteAllBytes($Path, $bytes)
+        Say "  host: wrote $($bytes.Length) bytes to $Path"
         return
     }
     $encoded = [Convert]::ToBase64String((Get-TextBytes $Text))
-    $redirect = '>'
-    if ($Append) { $redirect = '>>' }
-    [void](Invoke-Unix "echo $encoded | base64 -d $redirect '$Path'")
+    [void](Invoke-Unix "echo $encoded | base64 -d > '$Path'")
 }
 function Get-HostText([string]$Path) {
     if ($Local) { return [IO.File]::ReadAllText($Path) }
@@ -274,7 +362,7 @@ function Get-HostText([string]$Path) {
     return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
 }
 
-# --- attaching through pipes (as smoke.ps1) ---------------------------------
+# --- attaching through pipes ---------------------------------------------------
 
 function Read-Screen([string]$Path) {
     try {
@@ -302,11 +390,14 @@ function Start-Attach([string]$Session, [string]$Name) {
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    # No byte order mark before the first keystroke (see smoke.ps1).
+    # Process.Start writes the console input encoding's preamble to the
+    # redirected stdin at once, and a UTF-8 console (code page 65001) has
+    # one: the shell would see a byte order mark before the first keystroke.
     $encoding = [Console]::InputEncoding
     try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { }
     try { $process = [Diagnostics.Process]::Start($info) }
     finally { try { [Console]::InputEncoding = $encoding } catch { } }
+    # Unbuffered, and readable while it is written.
     $file = New-Object IO.FileStream($screen, 'Create', 'Write', 'ReadWrite', 1)
     $script:a = @{
         Process = $process
@@ -337,24 +428,16 @@ function Wait-Shows($Attached, [string]$Needle, [int]$Seconds) {
     }
     return (Test-Shows $Attached $Needle)
 }
-# How many different texts on the screen match $Pattern. ConPTY repaints
-# the whole screen, so the same output can be in the stream many times.
-function Get-Distinct($Attached, [string]$Pattern) {
-    return @([regex]::Matches((Read-Bare $Attached.Screen), $Pattern) | ForEach-Object Value | Sort-Object -Unique).Count
-}
-# Waits for the shell's prompt: PowerShell's starts "PS ", cmd's ends ">",
-# a Unix shell's is anything at all.
-function Wait-Ready($Attached, [string]$Prompt = '') {
-    if (-not $Prompt) {
-        if ($Local) { $Prompt = 'PS' }
-        else {
-            $ok = Wait-Until 20 { (Read-Bare $Attached.Screen).Length -gt 0 -or $Attached.Process.HasExited }
-            Start-Sleep -Milliseconds 1500
-            return ($ok -and -not $Attached.Process.HasExited)
-        }
+# Waits for the shell's prompt: PowerShell's starts "PS ", a Unix shell's is
+# anything at all.
+function Wait-Ready($Attached) {
+    if ($Local) {
+        if (Wait-Shows $Attached 'PS' 20) { Start-Sleep -Milliseconds 1000; return $true }
+        return $false
     }
-    if (Wait-Shows $Attached $Prompt 20) { Start-Sleep -Milliseconds 1000; return $true }
-    return $false
+    $ok = Wait-Until 20 { (Read-Bare $Attached.Screen).Length -gt 0 -or $Attached.Process.HasExited }
+    Start-Sleep -Milliseconds 1500
+    return ($ok -and -not $Attached.Process.HasExited)
 }
 function Close-Attach($Attached) {
     [void]$Attached.Copy.Wait(5000)
@@ -447,11 +530,10 @@ if ($Restart) {
             ConvertTo-Json | Set-Content -Path $Saved -Encoding UTF8
         Say ''
         Say 'Now sign out and in, or restart Windows. Then, in Windows Terminal, from this directory:'
-        Say "  powershell -ExecutionPolicy Bypass -File scripts\windows-rows.ps1 -Restart check $B"
+        Say "  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Restart check `"$B`""
         Say 'Run start and check once for a sign-out and once for a restart.'
-        Say ''
-        if ($script:failed -eq 0) { Say "RESULT  PASSED ($($script:passed) checks)" } else { Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks)" }
-        Say "Log: $Log"
+        $completed = $true
+        Write-Result
         exit ([int]($script:failed -ne 0))
     }
     if (-not (Test-Path $Saved)) { Write-Host "no ${Saved}: run -Restart start first"; exit 2 }
@@ -497,16 +579,12 @@ if ($Restart) {
         if ($LASTEXITCODE -eq 0) { Say "  removed the Credential Manager entry $Label.scryne" }
         Remove-Item -Recurse -Force $W -ErrorAction SilentlyContinue
         Remove-Item -Force $Saved -ErrorAction SilentlyContinue
-        Say ''
-        if (-not $completed) { Say "RESULT  INTERRUPTED ($($script:passed) passed, $($script:failed) failed before it stopped)" }
-        elseif ($script:failed -eq 0) { Say "RESULT  PASSED ($($script:passed) checks)" }
-        else { Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks)" }
-        Say "Log: $Log"
+        Write-Result
     }
     exit ([int]($script:failed -ne 0))
 }
 
-# --- the run -----------------------------------------------------------------
+# --- the rows ------------------------------------------------------------------
 
 # Under the profile directory, not %TEMP%, whose path can be an 8.3 short
 # name that differs from the path the daemon reports.
@@ -525,55 +603,40 @@ $Root = ''
 $Work = ''
 $S = ''
 $job = $null
-$completed = $false
-
-# What to type, by the shell in the session.
-if ($Local) {
-    $K = @{
-        Echo    = 'echo "rows-$(6*7)"'
-        Cwd     = '"cwd=" + (Get-Location).Path'
-        Again   = 'echo "again-$(4+4)"'
-        Colour  = 'Write-Host rows-red -ForegroundColor Red'
-        Unicode = '"u-$([char]0xe9) $([char]0x2713) $([char]0x65e5)$([char]0x672c)"'
-        Typed   = '([int[]][char[]]"' + [char]0xe9 + [char]0x2713 + [char]0x65e5 + '") -join "-"'
-        TypedIs = '233-10003-26085'
-        Up      = '"up-" + [guid]::NewGuid().ToString("N").Substring(0, 8)'
-        UpIs    = 'up-[0-9a-f]{8}'
-        Forever = 'ping -t 127.0.0.1'
-        Running = 'TTL='
-        After   = 'echo "after-$(3+4)"'
-        Back    = 'Start-Sleep 3; echo "back-$(1+1)"'
-        Notify  = 'Start-Sleep 2; Write-Host -NoNewline "$([char]27)]9;rows-note$([char]7)"; Start-Sleep 600'
-        Ready   = 'echo "ready-$(5+5)"'
-    }
-} else {
-    $K = @{
-        Echo    = 'echo rows-$((6*7))'
-        Cwd     = 'echo cwd=$PWD'
-        Again   = 'echo again-$((4+4))'
-        Colour  = "printf '\033[31mrows-red\033[0m\n'"
-        Unicode = "printf 'u-\303\251 \342\234\223 \346\227\245\346\234\254\n'"
-        Typed   = "printf %s '" + [char]0xe9 + [char]0x2713 + [char]0x65e5 + "' | od -An -tx1 | tr -d ' \n'; echo"
-        TypedIs = 'c3a9e29c93e697a5'
-        Up      = 'echo up-$RANDOM$RANDOM'
-        UpIs    = 'up-[0-9]+'
-        Forever = 'ping 127.0.0.1'
-        Running = 'icmp_seq'
-        After   = 'echo after-$((3+4))'
-        Back    = 'sleep 3; echo back-$((1+1))'
-        Notify  = "sleep 2; printf '\033]9;rows-note\007'; sleep 600"
-        Ready   = 'echo ready-$((5+5))'
-    }
-}
-$UnicodeShown = 'u-' + [char]0xe9 + [char]0x2713 + [char]0x65e5 + [char]0x672c
 
 try {
     Section 'Host'
     Write-HostInfo
 
-    Section '1. Start and connect (W03, W04)'
+    Section '1. The integration suite'
+    # The same binaries as the rows: every check a test reaches runs there.
+    $app = Join-Path $PSScriptRoot '..\..'
+    Say "SCRYNE_TEST_REQUIRE=$env:SCRYNE_TEST_REQUIRE"
+    $runner = $null
+    if ($SkipSuite) {
+        Skip 'the integration suite' '-SkipSuite'
+    } elseif ($Suite) {
+        $runner = { & $Suite }
+        Say "`$ `$env:SCRYNE_TEST_BIN = '$B'; $Suite"
+    } elseif ((Test-Path (Join-Path $app 'Cargo.toml')) -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        $app = (Resolve-Path $app).Path
+        $runner = { & cargo test --manifest-path (Join-Path $app 'Cargo.toml') -p scryne-integration-tests --no-fail-fast }
+        Say "`$ `$env:SCRYNE_TEST_BIN = '$B'; cargo test -p scryne-integration-tests --no-fail-fast   (in $app)"
+    } else {
+        Fail 'the integration suite' 'no runner: run this from a checkout with cargo on the path, or name one with -Suite'
+    }
+    if ($runner) {
+        $env:SCRYNE_TEST_BIN = $B
+        $suiteCode = 1
+        try {
+            & $runner 2>&1 | ForEach-Object { Say "  $_" }
+            $suiteCode = $LASTEXITCODE
+        } finally { Remove-Item Env:SCRYNE_TEST_BIN -ErrorAction SilentlyContinue }
+        Check "the integration suite passes against $B" ($suiteCode -eq 0) "exit $suiteCode"
+    }
+
+    Section '2. Start and connect (W03, W04, W19)'
     if ($Local) {
-        [void](Run $Scryned @('version'))
         if ((Run $Scryned @('start')) -and (Has 'scryned started')) { Pass 'scryned start prints scryned started and returns' } else { Fail 'daemon starts' }
         Check 'one daemon runs' ((Get-Ours).Count -eq 1) "$((Get-Ours).Count) found"
         Connect-Local $ProfileName
@@ -588,60 +651,13 @@ try {
     Scry version
     Check 'version: protocol 0.2, the same workspace' (Has "protocol 0\.2.*workspace $Workspace")
 
-    Section '2. Tokens (A03, A07)'
-    Scry token issue --label "$Label-extra"
-    if ($script:code -eq 0) {
-        $extra = Nth 1 1
-        $secret = Nth 2 1
-        Pass 'token issue prints an ID and a secret once'
-        Scry token list
-        Check 'token list shows it live, never its secret' ((Field $extra 5) -eq 'live' -and -not $script:out.Contains($secret))
-        Scry token revoke $extra
-        Check 'token revoke' ($script:code -eq 0)
-        Scry token list
-        Check 'the revoked token is listed revoked' ((Field $extra 5) -eq 'revoked')
-        Check "this run's own token still works" ($script:code -eq 0)
-    } else {
-        Fail 'token issue'
-    }
-
-    Section '3. Endpoint descriptor (W05, A05)'
-    if ($Local) {
-        $desc = Join-Path $env:SCRYNED_STATE_DIR 'run\endpoint.json'
-        [void](Run 'icacls' @($desc))
-        $aces = @(($script:out -replace [regex]::Escape($desc), '') -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match ':\(' })
-        Check "the descriptor's ACL is only $($Me.Name), (F), not inherited" ($aces.Count -eq 1 -and $aces[0] -eq "$($Me.Name):(F)") ($aces -join '; ')
-        $count = (Get-Ours).Count
-        [void](Run 'icacls' @($desc, '/grant', '*S-1-1-0:(R)'))
-        Scry ls
-        Check 'a descriptor Everyone can read is refused, and starts no daemon' ($script:code -eq 1 -and (Has 'not trusted') -and (Get-Ours).Count -eq $count)
-        [void](Run 'icacls' @($desc, '/remove', '*S-1-1-0'))
-        Scry ls
-        Check 'with the grant removed it works again' ($script:code -eq 0)
-        $good = [IO.File]::ReadAllText($desc)
-        # WriteAllText truncates the file, so its ACL stays.
-        [IO.File]::WriteAllText($desc, ($good -replace '"workspaceId":"[^"]*"', '"workspaceId":"wOther"'))
-        Scry token list
-        Check 'another workspace in the descriptor: refused, nothing sent' ($script:code -eq 1 -and (Has 'nothing was sent'))
-        [IO.File]::WriteAllText($desc, ($good -replace '"spkiSha256":"[^"]*"', ('"spkiSha256":"' + (Get-Sha (Get-TextBytes 'x')) + '"')))
-        Scry token list
-        Check 'another key in the descriptor: refused at TLS' ($script:code -eq 1 -and (Has 'TLS'))
-        [IO.File]::WriteAllText($desc, $good)
-        Scry token list
-        Check 'the restored descriptor works' ($script:code -eq 0)
-    } else {
-        Skip 'the descriptor' 'its modes on Unix are checked by macos-rows.sh'
-    }
-
-    Section '4. Register a directory and launch (W06, W19)'
+    Section '3. A session on the daemon''s host (W06, W07, W19)'
     if ($Local) {
         $D = $W
-        New-Item -ItemType Directory -Force (Join-Path $D 'work'), (Join-Path $D 'outside') | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $D 'work') | Out-Null
     } else {
-        $D = ((Invoke-Unix "mkdir -p ~/scryne-rows-$RunId/work ~/scryne-rows-$RunId/outside && cd ~/scryne-rows-$RunId && pwd -P") | Select-Object -Last 1).Trim()
+        $D = ((Invoke-Unix "mkdir -p ~/scryne-rows-$RunId/work && cd ~/scryne-rows-$RunId && pwd -P") | Select-Object -Last 1).Trim()
         Say "  directory on $SshHost`: $D"
-        Scry root add "scryne-rows-$RunId/work"
-        Check 'a relative root is refused with exit 2' ($script:code -eq 2 -and (Has 'relative'))
     }
     $Work = Get-HostPath 'work'
     Scry root add $Work
@@ -652,7 +668,6 @@ try {
         Fail 'root add'
         throw 'no root'
     }
-    if ($Local) { Check 'root add prints the path without \\?\' (-not $script:out.Contains('\\?\')) }
     if ($Local) {
         $S = New-Session @((Get-Command powershell.exe).Source, '-NoLogo', '-NoProfile')
     } else {
@@ -662,90 +677,21 @@ try {
     Check "new session $S" ([bool]$S)
     Scry ls
     Check 'ls shows it running and free' ((Field $S 3) -eq 'running' -and (Field $S 4) -eq 'free')
-
-    Section '5. Type (W07, W19, A19)'
     $a = Start-Attach $S 'attach-1'
     if (Wait-Ready $a) { Pass 'attach shows the prompt' } else { Fail 'attach shows the prompt'; Show-Screen $a }
-    Send-Line $a $K.Echo
+    if ($Local) { Send-Line $a 'echo "rows-$(6*7)"' } else { Send-Line $a 'echo rows-$((6*7))' }
     if (Wait-Shows $a 'rows-42' 10) { Pass 'typed input runs: rows-42' } else { Fail 'typed input runs'; Show-Screen $a }
-    Send-Line $a $K.Cwd
-    if (Wait-Shows $a "cwd=$Work" 10) { Pass 'the shell runs in the chosen directory' } else { Fail 'the shell runs in the chosen directory'; Show-Screen $a }
     if (-not $Local) {
-        Send-Line $a 'uname -s'
-        Check 'uname -s names the host system' (Wait-Shows $a ((Invoke-Unix 'uname -s') | Select-Object -Last 1).Trim() 10)
-    }
-    Send-Line $a $K.Colour
-    $null = Wait-Shows $a 'rows-red' 10
-    # Red as SGR 31 or 91, or as 256-colour 1 or 9, which ConPTY sends.
-    Check 'colour reaches the screen as SGR red' ((Read-Screen $a.Screen) -match "\x1b\[(?:[0-9;]*;)?(?:31|91|38;5;1|38;5;9)mrows-red")
-    Send-Line $a $K.Unicode
-    if (Wait-Shows $a $UnicodeShown 10) { Pass 'Unicode output: an accented letter, a check mark and CJK' } else { Fail 'Unicode output'; Show-Screen $a }
-    Send-Line $a $K.Typed
-    if (Wait-Shows $a $K.TypedIs 10) { Pass "Unicode input reaches the shell intact: $($K.TypedIs)" } else { Fail 'Unicode input'; Show-Screen $a }
-    # The command prints a new random value each time it runs.
-    Send-Line $a $K.Up
-    $null = Wait-Until 10 { (Get-Distinct $a $K.UpIs) -ge 1 }
-    $once = Get-Distinct $a $K.UpIs
-    Send-Keys $a "$([char]27)[A" 'Up arrow'
-    Start-Sleep -Milliseconds 700
-    Send-Keys $a "`r" 'Enter'
-    $null = Wait-Until 10 { (Get-Distinct $a $K.UpIs) -gt $once }
-    Check 'Up arrow recalls the last command, which runs again' ($once -eq 1 -and (Get-Distinct $a $K.UpIs) -eq 2) "$once value(s), then $(Get-Distinct $a $K.UpIs)"
-    Send-Line $a $K.Forever
-    if (Wait-Shows $a $K.Running 15) {
-        Pass "$($K.Forever) runs"
-        Send-Keys $a ([string][char]3) 'Ctrl+C'
-        Start-Sleep -Milliseconds 1000
-        Send-Line $a $K.After
-        if (Wait-Shows $a 'after-7' 10) { Pass 'Ctrl+C stops it and the shell takes the next command' } else { Fail 'Ctrl+C stops it' 'the next command never ran'; Show-Screen $a }
-    } else {
-        Fail "$($K.Forever) runs" "never saw $($K.Running)"
-        Show-Screen $a
+        $system = ((Invoke-Unix 'uname -s') | Select-Object -Last 1).Trim()
+        Send-Line $a 'echo os=$(uname -s)'
+        Check "the session runs on the daemon's host: $system" (Wait-Shows $a "os=$system" 10)
     }
     Check 'Ctrl+] detaches with exit 0' ((Stop-Attach $a) -eq 0)
-    Scry ls
-    Check 'still running, control released' ((Field $S 3) -eq 'running' -and (Field $S 4) -eq 'free')
 
-    Section '6. Leave and come back (W09)'
-    $a = Start-Attach $S 'attach-2'
-    [void](Wait-Ready $a)
-    Send-Line $a $K.Back
-    Start-Sleep -Milliseconds 500
-    [void](Stop-Attach $a)
-    Check 'running while nobody is attached' (Test-Running $S)
-    Say '  waiting 5 seconds'
-    Start-Sleep 5
-    $a = Start-Attach $S 'attach-3'
-    if (Wait-Shows $a 'back-2' 15) { Pass 'reattach shows output made while away: back-2' } else { Fail 'reattach shows output made while away'; Show-Screen $a }
-    [void](Stop-Attach $a)
-
-    Section '7. cmd.exe (W08)'
-    if ($Local) {
-        $C = New-Session @('cmd.exe')
-        $a = Start-Attach $C 'attach-cmd'
-        if (Wait-Shows $a "$Work>" 20) { Pass 'cmd.exe prompts in the chosen directory' } else { Fail 'cmd.exe prompts in the chosen directory'; Show-Screen $a }
-        Send-Line $a 'cd'
-        Send-Line $a 'echo cmd-%PROCESSOR_ARCHITECTURE%'
-        if (Wait-Shows $a "cmd-$env:PROCESSOR_ARCHITECTURE" 10) { Pass 'cmd.exe runs typed commands' } else { Fail 'cmd.exe runs typed commands'; Show-Screen $a }
-        Check 'no UNC path error' (-not (Read-Bare $a.Screen).Contains('UNC'))
-        [void](Stop-Attach $a)
-        Scry end $C --rev (Get-SessionField $C 2)
-        Check 'end the cmd.exe session' ($script:code -eq 0 -and (Test-Exited $C))
-        Scry remove $C --rev (Get-SessionField $C 2)
-    } else {
-        Skip 'cmd.exe' 'Windows daemons only'
-    }
-
-    Section '8. Clients that go away (W16, W19 route loss)'
-    $a = Start-Attach $S 'attach-4'
-    [void](Wait-Ready $a)
-    if ($Local) {
-        Say "  ending scry.exe ($($a.Process.Id)) as Task Manager would"
-        $a.Process.Kill()
-        $a.Process.WaitForExit()
-        [void](Close-Attach $a)
-        Check 'the session keeps running, free within 5 s' (Wait-Until 5 { (Get-SessionField $S 3) -eq 'running' -and (Get-SessionField $S 4) -eq 'free' })
-    } else {
+    if (-not $Local) {
+        Section '4. Lose the route under an attach (W19)'
+        $a = Start-Attach $S 'attach-2'
+        [void](Wait-Ready $a)
         $helper = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($a.Process.Id)" | Where-Object { $_.Name -eq 'ssh.exe' })
         if ($helper.Count -gt 0) {
             Say "  ending the route helper ssh.exe ($($helper[0].ProcessId))"
@@ -753,218 +699,37 @@ try {
             if (-not $a.Process.WaitForExit(15000)) { $a.Process.Kill(); $a.Process.WaitForExit() }
             Check 'the attach ends with exit 1 when its route is cut' ((Close-Attach $a) -eq 1)
             Check 'the session keeps running' (Test-Running $S)
+            $a = Start-Attach $S 'attach-3'
+            [void](Wait-Ready $a)
+            Send-Line $a 'echo again-$((4+4))'
+            if (Wait-Shows $a 'again-8' 10) { Pass 'a new attach works' } else { Fail 'a new attach works'; Show-Screen $a }
+            [void](Stop-Attach $a)
         } else {
             Fail 'route loss' 'no ssh.exe under scry attach'
             [void](Stop-Attach $a)
         }
-    }
-    $a = Start-Attach $S 'attach-5'
-    [void](Wait-Ready $a)
-    Send-Line $a $K.Again
-    if (Wait-Shows $a 'again-8' 10) { Pass 'a new attach works' } else { Fail 'a new attach works'; Show-Screen $a }
-    [void](Stop-Attach $a)
 
-    Section '9. Attention (W14, A20, A22)'
-    # The notifier keeps running, as an agent waiting for input does: where
-    # the shell marks commands (OSC 133, or the OSC 3008 that systemd's
-    # /etc/profile.d script sends), what a command reported ends with it.
-    $a = Start-Attach $S 'attach-6'
-    [void](Wait-Ready $a)
-    Send-Line $a $K.Notify
-    Start-Sleep -Milliseconds 300
-    [void](Stop-Attach $a)
-    Start-Sleep 4
-    Scry inbox
-    Check 'an OSC 9 notification with nobody attached is in the inbox, unread' ((Field $S 4) -eq 'unread' -and (Field $S 7) -eq 'rows-note')
-    $rev = Field $S 2
-    Scry read $S --rev $rev
-    Check 'read marks it read' ((Nth 1 4) -eq 'read')
-    Scry read $S --rev $rev
-    Check 'a revision no longer current is refused' ($script:code -eq 1)
-    Scry inbox --all
-    Scry clear $S --rev (Field $S 2)
-    Check 'clear sets it idle' ((Nth 1 3) -eq 'idle')
-    Scry inbox
-    Check 'the inbox no longer lists it' (-not (Field $S 1))
-    $a = Start-Attach $S 'attach-7'
-    $null = Wait-Until 10 { (Read-Bare $a.Screen).Length -gt 0 }
-    Send-Keys $a ([string][char]3) 'Ctrl+C'
-    Start-Sleep -Milliseconds 1000
-    Send-Line $a $K.Ready
-    Check 'Ctrl+C ends the notifier' (Wait-Shows $a 'ready-10' 10)
-    [void](Stop-Attach $a)
-
-    Section "10. Files on the daemon's host (W11, W12, W19, A23-A26, A30, A35)"
-    $F = Get-HostPath 'work/notes.md'
-    Set-HostText $F "one`r`ntwo`r`n"
-    $want = Get-Sha (Get-TextBytes "one`r`ntwo`r`n")
-    Scry stat $F --sha256 $want
-    Check 'stat: 10 bytes, CRLF, the exact SHA-256 matches' ("$(Nth 1 2) $(Nth 1 7) $(Nth 2 1)" -eq '10 crlf matches')
-    Scry ls-files $Work
-    Check 'ls-files lists it' (Has 'notes\.md')
-    Check 'cat gives the exact bytes' ((Get-Sha (Get-ScryBytes @('cat', $F))) -eq $want)
-    Scry get $F (Join-Path $W 'copy.md')
-    Check 'get saves the exact bytes' ((Get-Sha ([IO.File]::ReadAllBytes((Join-Path $W 'copy.md')))) -eq $want)
-
-    $watchOut = Join-Path $W 'watch.out'
-    Say "`$ scry watch $F --count 1   (in the background)"
-    $watcher = Start-Process -FilePath $Scry -ArgumentList @('watch', (ConvertTo-Argument $F), '--count', '1') -NoNewWindow -PassThru -RedirectStandardOutput $watchOut -RedirectStandardError (Join-Path $W 'watch.err')
-    if (Wait-Until 10 { (Get-Content $watchOut -Raw -ErrorAction SilentlyContinue) -match '(?m)^watching' }) {
-        Set-HostText $F "agent`n" -Append
-        if (-not $watcher.WaitForExit(10000)) { $watcher.Kill() }
-        foreach ($line in (Get-Content $watchOut)) { Say "  $line" }
-        Check 'watch reports a change by another program and exits' ((Get-Content $watchOut -Raw) -match '(?m)^(changed|replaced)')
-    } else {
-        $watcher.Kill()
-        Fail 'watch starts'
-    }
-
-    $mine = Join-Path $W 'mine.txt'
-    $three = Join-Path $W 'three.txt'
-    [IO.File]::WriteAllBytes($mine, (Get-TextBytes "mine`n"))
-    [IO.File]::WriteAllBytes($three, (Get-TextBytes "three`n"))
-    Scry stat $F
-    $beforeRev = Nth 1 1
-    Set-HostText $F "agent wrote`n"
-    Scry put $F --rev $beforeRev --from $mine
-    Check 'a save over a revision another writer replaced conflicts' ($script:code -eq 1 -and (Has 'it is now at'))
-    Check "and leaves the other writer's bytes" ((Get-HostText $F) -eq "agent wrote`n")
-    Scry stat $F
-    $current = Nth 1 1
-    Scry put $F --rev $current --from $three
-    Check 'a save over the current revision is written' ((Nth 1 2) -eq 'written')
-    Scry put $F --rev $current --from $three
-    Check 'the same save again is refused: it is now at another revision' ($script:code -eq 1 -and (Has 'it is now at'))
-    Scry put $F --create --from $mine
-    Check 'create over an existing file is refused' ($script:code -eq 1)
-    Scry put (Get-HostPath 'work/new.md') --create --from $mine
-    Check 'create of an absent file' ((Nth 1 2) -eq 'created')
-    $editor = Join-Path $W 'append.cmd'
-    [IO.File]::WriteAllText($editor, "@echo off`r`necho edited>> %1`r`n")
-    $env:VISUAL = $editor
-    Scry edit $F
-    Remove-Item Env:VISUAL
-    Check 'edit saves the edited copy at the revision it read' ((Nth 1 2) -eq 'written' -and (Get-HostText $F) -eq "three`nedited`r`n")
-
-    # Case aliases: one file on a volume that ignores case (NTFS, APFS),
-    # another file on one that does not (ext4).
-    Set-HostText (Get-HostPath 'work/ReadMe.md') 'one'
-    if ($Local) { $ignoresCase = Test-Path (Get-HostPath 'work/README.MD') }
-    else { $ignoresCase = ((Invoke-Unix "test -e '$(Get-HostPath 'work/README.MD')' && echo ignores-case || echo case-sensitive") -join '') -match 'ignores-case' }
-    Say "  the volume holding $Work $(if ($ignoresCase) { 'ignores case' } else { 'is case-sensitive' })"
-    if ($ignoresCase) {
-        Scry stat (Get-HostPath 'work/ReadMe.md')
-        $spelled = Nth 1 1
-        Scry locate (Get-HostPath 'work/README.MD')
-        Check "an alias locates the volume's own spelling at the same revision" ((Nth 1 1) -eq "${Root}:/ReadMe.md" -and (Nth 1 2) -eq $spelled)
-        Scry put (Get-HostPath 'work/readme.md') --rev $spelled --from $three
-        Check 'a save through an alias is written' ((Nth 1 2) -eq 'written')
-        if ($Local) { $names = @(Get-ChildItem $Work -Name | Where-Object { $_ -ieq 'readme.md' }) }
-        else { $names = @(Invoke-Unix "ls '$Work' | grep -i '^readme\.md$'") }
-        Check "to the one file, keeping its spelling: $($names -join ' ')" (($names -join ' ') -ceq 'ReadMe.md')
-        Scry put (Get-HostPath 'work/README.md') --create --from $mine
-        Check 'create through an alias of an existing file is refused' ($script:code -eq 1)
-    } else {
+        Section '5. Case on the daemon''s volume (W19 ext4, W20 APFS)'
+        Set-HostText (Get-HostPath 'work/ReadMe.md') 'one'
+        $ignoresCase = ((Invoke-Unix "test -e '$(Get-HostPath 'work/README.MD')' && echo ignores-case || echo case-sensitive") -join '') -match 'ignores-case'
+        Say "  the volume holding $Work $(if ($ignoresCase) { 'ignores case' } else { 'is case-sensitive' })"
+        $three = Join-Path $W 'three.txt'
+        [IO.File]::WriteAllBytes($three, (Get-TextBytes "three`n"))
         Scry put (Get-HostPath 'work/Readme.md') --create --from $three
-        Check 'on a case-sensitive volume another spelling is another file: created' ((Nth 1 2) -eq 'created')
-        Scry ls-files $Work
-        Check 'ls-files lists both' ((Has '\bReadMe\.md') -and (Has '\bReadme\.md'))
-    }
-
-    if ($Local) {
-        # Junctions: reparse points any user can make.
-        $sub = Get-HostPath 'work/sub'
-        New-Item -ItemType Directory -Force $sub | Out-Null
-        Set-HostText (Join-Path $sub 'real.md') 'real'
-        Set-HostText (Get-HostPath 'outside/secret.md') 'secret'
-        New-Item -ItemType Junction -Path (Get-HostPath 'work/in-link') -Target $sub | Out-Null
-        New-Item -ItemType Junction -Path (Get-HostPath 'work/out-link') -Target (Get-HostPath 'outside') | Out-Null
-        Say '  host: junctions work\in-link -> work\sub and work\out-link -> outside'
-        $real2 = Join-Path $W 'real2.txt'
-        [IO.File]::WriteAllBytes($real2, (Get-TextBytes 'real 2'))
-        Scry stat (Get-HostPath 'work/in-link/real.md')
-        Scry put (Get-HostPath 'work/in-link/real.md') --rev (Nth 1 1) --from $real2
-        Check 'a save through a junction inside the root writes its target' ((Nth 1 2) -eq 'written' -and (Get-HostText (Join-Path $sub 'real.md')) -eq 'real 2')
-        Check 'and keeps the junction' ((Get-Item (Get-HostPath 'work/in-link')).LinkType -eq 'Junction')
-        Scry stat (Get-HostPath 'work/out-link/secret.md')
-        $outRev = Nth 1 1
-        if (-not $outRev -or $script:code -ne 0) { $outRev = 'rvNone' }
-        Scry put (Get-HostPath 'work/out-link/secret.md') --rev $outRev --from $mine
-        Check 'a save through a junction out of every root is refused' ($script:code -ne 0)
-        Check 'and the outside file is untouched' ((Get-HostText (Get-HostPath 'outside/secret.md')) -eq 'secret')
-        Scry put (Get-HostPath 'work/out-link/new.md') --create --from $mine
-        Check 'create through a junction out of every root is refused' ($script:code -ne 0 -and -not (Test-Path (Get-HostPath 'outside/new.md')))
-
-        # A30: a directory this user may not write, and a file held open.
-        $locked = Get-HostPath 'work/locked'
-        New-Item -ItemType Directory -Force $locked | Out-Null
-        $sid = $Me.User.Value
-        [void](Run 'icacls' @($locked, '/deny', "*${sid}:(W)"))
-        Scry put (Join-Path $locked 'new.md') --create --from $mine
-        Check 'a save into a directory this user may not write fails' ($script:code -eq 1)
-        [void](Run 'icacls' @($locked, '/remove:d', "*$sid"))
-        Check 'and leaves nothing behind' (@(Get-ChildItem -Force $locked).Count -eq 0)
-        $held = Get-HostPath 'work/held.md'
-        Set-HostText $held 'held'
-        Scry stat $held
-        $heldRev = Nth 1 1
-        Say '  host: opening held.md with no sharing'
-        $holder = [IO.File]::Open($held, 'Open', 'ReadWrite', 'None')
-        try {
-            Scry put $held --rev $heldRev --from $mine
-            $heldCode = $script:code
-        } finally { $holder.Close() }
-        Check 'a save over a file another program holds open without sharing fails' ($heldCode -eq 1)
-        Check 'and the file keeps its bytes' ((Get-HostText $held) -eq 'held')
-    } else {
-        Skip 'links and permissions' 'macos-rows.sh --ssh covers them on Unix'
-    }
-
-    Section '11. Git and search (W15, A46)'
-    $notes = Get-HostPath 'work/notes.md'
-    $gitHere = $false
-    if ($Local) {
-        if (Get-Command git -ErrorAction SilentlyContinue) {
-            $gitHere = $true
-            [void](Run 'git' @('-C', $Work, 'init', '-q'))
-            [void](Run 'git' @('-C', $Work, 'add', 'notes.md'))
-            [void](Run 'git' @('-C', $Work, '-c', 'user.name=rows', '-c', 'user.email=rows@example.invalid', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', 'rows-commit'))
-        }
-    } else {
-        $gitHere = ((Invoke-Unix 'command -v git >/dev/null && echo has-git') -join '') -match 'has-git'
-        if ($gitHere) {
-            [void](Invoke-Unix "cd '$Work' && git init -q && git add notes.md && git -c user.name=rows -c user.email=rows@example.invalid commit -q -m rows-commit")
+        if ($ignoresCase) {
+            Check 'create through an alias of an existing file is refused' ($script:code -eq 1)
+        } else {
+            Check 'on a case-sensitive volume another spelling is another file: created' ((Nth 1 2) -eq 'created')
+            Scry ls-files $Work
+            Check 'ls-files lists both' ((Has '\bReadMe\.md') -and (Has '\bReadme\.md'))
         }
     }
-    if ($gitHere) {
-        Set-HostText $notes "change`n" -Append
-        Scry git discover $Root
-        Check 'discover finds the repository' ((Field found 2) -eq '1')
-        Scry git repos
-        $repo = ''
-        foreach ($line in ($script:out -split "`n")) {
-            $parts = $line -split "`t"
-            if ($parts.Count -ge 3 -and $parts[2].Trim() -ieq $Work) { $repo = $parts[0] }
-        }
-        Check 'repos lists it' ([bool]$repo)
-        Scry git status $repo
-        Check 'status shows notes.md modified' (Has 'modified.*notes\.md')
-        Scry git log $repo
-        Check 'log shows the commit' (Has 'rows-commit')
-        Scry git diff $repo $notes
-        Check 'diff shows the added line' (Has '^\+change')
-    } else {
-        Skip 'git' "no git on the daemon's host"
-    }
-    Scry search names notes --root $Root
-    Check 'name search finds notes.md' (Has 'notes\.md')
-    Scry search text edited --root $Root
-    Check 'text search finds the line' (Has 'notes\.md:2:1:edited')
 
     if ($Manual) {
-        Section '12. Manual: an interactive attach (W07, W10, W19)'
+        Section '6. Manual: an interactive attach (W02, W07, W10, W19)'
         Say '  The session opens in this window. Try each, then press Ctrl+] to come back:'
         if ($Local) {
+            # Windows PowerShell does not colour Get-ChildItem's output.
             Say '    colour      Write-Host red -ForegroundColor Red; Write-Host blue -BackgroundColor Blue'
             Say '                shows red text and a blue background, and typed commands are highlighted'
             Say '    edit        edit notes.md fills the window; type two lines, Ctrl+S saves, resizing the'
@@ -983,7 +748,7 @@ try {
         if ($Local) { $items = 'colour', 'edit', 'resize' } else { $items = 'colour', 'vim', 'less', 'resize' }
         foreach ($item in $items) { Ask $item }
 
-        Section '12a. Manual: the agent CLI (W13)'
+        Section '6a. Manual: the agent CLI (W13)'
         if (-not $Local -and -not $PSBoundParameters.ContainsKey('Agent')) {
             Skip 'the agent' "pass -Agent <command> to run one on $SshHost"
         } else {
@@ -1006,8 +771,10 @@ try {
             foreach ($item in 'agent: the whole window, legible while resized', 'agent: its screen came back on reattach', 'agent: it answered after the approval', 'agent: quitting returned to the prompt') { Ask $item }
         }
 
-        Section '12b. Manual: scry edit in Microsoft Edit (W11)'
+        Section '6b. Manual: scry edit in Microsoft Edit (W11)'
         if (Get-Command edit -CommandType Application -ErrorAction SilentlyContinue) {
+            $F = Get-HostPath 'work/notes.md'
+            Set-HostText $F "one`ntwo`n"
             $env:VISUAL = 'edit'
             Say "  Edit opens on a copy of $F. Add a line, then leave Edit open for at least"
             Say '  40 seconds: the daemon closes a connection it hears nothing from after 30.'
@@ -1054,7 +821,7 @@ try {
             Skip 'scry edit in Edit' 'no edit on the path: winget install --id Microsoft.Edit -e'
         }
 
-        Section '12c. Manual: a tab that closes (W16)'
+        Section '6c. Manual: a tab that closes (W16)'
         $opened = Open-Tab "& '$Scry' attach $S"
         Say "  A new $opened shows the session. Close that $opened (its X, or Ctrl+Shift+W in"
         Say '  Windows Terminal), not this one.'
@@ -1062,7 +829,7 @@ try {
         Check 'the session keeps running, free within 5 s' (Wait-Until 5 { (Get-SessionField $S 3) -eq 'running' -and (Get-SessionField $S 4) -eq 'free' })
     }
 
-    Section '13. End and remove (W17, A03, A20)'
+    Section '7. End and remove (W17)'
     Scry end $S --rev (Get-SessionField $S 2)
     Check 'end returns once the shell is gone' ($script:code -eq 0)
     Check 'ls shows it exited' (Test-Exited $S)
@@ -1071,65 +838,21 @@ try {
     Scry ls
     Check 'ls no longer lists it' ($script:code -eq 0 -and -not (Field $S 1))
 
-    if ($Local) {
-        Section '14. Crash, stop and retire (W17, W22 A21)'
-        $S = New-Session @('ping.exe', '-n', '600', '127.0.0.1')
-        $daemon = (Get-Ours)[0].Id
-        $children = Get-Descendants $daemon
-        Say "  ending scryned ($daemon) as Task Manager would"
-        Stop-Process -Id $daemon -Force
-        foreach ($child in $children) { Stop-Process -Id $child -Force -ErrorAction SilentlyContinue }
-        $null = Wait-Until 5 { -not (Get-Process -Id $daemon -ErrorAction SilentlyContinue) }
-        $descriptor = Join-Path $env:SCRYNED_STATE_DIR 'run\endpoint.json'
-        Check 'the ended daemon leaves its descriptor behind' (Test-Path $descriptor)
-        Scry ls
-        Check 'the next command starts a daemon over the stale descriptor' ($script:code -eq 0)
-        Check 'the session is lost, not running again' ((Field $S 3) -eq 'lost')
-        Check 'one daemon runs' ((Get-Ours).Count -eq 1)
-        Scry resume $S
-        $S2 = Nth 1 1
-        $script:Mine += $S2
-        Check 'resume starts a new session from the lost one' (Test-Running $S2)
+    if ($Manual -and $Local) {
+        Section '8. Manual: the window that started the daemon closes (W16, W17)'
         Scry daemon inspect
-        $rev = Field revision 2
-        Scry daemon stop --rev rvStale --session $S2
-        Check 'stop at a revision not observed is refused' ($script:code -eq 1)
-        Scry daemon stop --rev $rev
-        Check 'stop without confirming the running session is refused' ($script:code -eq 1)
-        Check 'and the session still runs' (Test-Running $S2)
-        $daemon = (Get-Ours)[0].Id
-        Scry daemon stop --rev $rev --session $S2
-        Check 'stop with the session confirmed' (Has '^stopped')
-        Check 'the daemon exits' (Wait-Until 10 { -not (Get-Process -Id $daemon -ErrorAction SilentlyContinue) })
-        Check 'and removes its descriptor' (-not (Test-Path $descriptor))
-
-        if ($Manual) {
-            Say '  A new window starts the daemon with scryned start, as you would.'
-            [void](Open-Tab "& '$Scryned' start")
-            if (Wait-Until 20 { (Get-Ours).Count -eq 1 }) {
-                $daemon = (Get-Ours)[0].Id
-                Say "  scryned $daemon is running. Close the window or tab that started it (not this one)."
-                Wait-Enter 'Press Enter once it is closed.'
-                Check 'closing the window that ran scryned start leaves the daemon running' ([bool](Get-Process -Id $daemon -ErrorAction SilentlyContinue))
-            } else {
-                Fail 'scryned start in a new window' 'no daemon appeared within 20 s'
-            }
+        Scry daemon stop --rev (Field revision 2)
+        $null = Wait-Until 10 { (Get-Ours).Count -eq 0 }
+        Say '  A new window starts the daemon with scryned start, as you would.'
+        [void](Open-Tab "& '$Scryned' start")
+        if (Wait-Until 20 { (Get-Ours).Count -eq 1 }) {
+            $daemon = (Get-Ours)[0].Id
+            Say "  scryned $daemon is running. Close the window or tab that started it (not this one)."
+            Wait-Enter 'Press Enter once it is closed.'
+            Check 'closing the window that ran scryned start leaves the daemon running' ([bool](Get-Process -Id $daemon -ErrorAction SilentlyContinue))
+        } else {
+            Fail 'scryned start in a new window' 'no daemon appeared within 20 s'
         }
-        $S3 = New-Session @('ping.exe', '-n', '600', '127.0.0.1')
-        Check 'a session on the next daemon' (Test-Running $S3)
-        $daemon = (Get-Ours)[0].Id
-        Scry daemon inspect
-        Scry daemon retire --rev (Field revision 2)
-        Check 'retire' ($script:code -eq 0)
-        Scry new --cwd $Work '--' cmd.exe
-        Check 'a retiring daemon refuses new sessions' ($script:code -eq 1)
-        Check 'and keeps the running one' (Test-Running $S3)
-        Check 'the daemon still runs while the session does' ([bool](Get-Process -Id $daemon -ErrorAction SilentlyContinue))
-        Scry end $S3 --rev (Get-SessionField $S3 2)
-        Check 'end works while retiring' ($script:code -eq 0)
-        Check 'the daemon exits once nothing runs' (Wait-Until 15 { -not (Get-Process -Id $daemon -ErrorAction SilentlyContinue) })
-    } else {
-        Skip 'crash, stop and retire' "only on the local route; the daemon on $SshHost is yours"
     }
     $completed = $true
 } finally {
@@ -1183,15 +906,6 @@ try {
         if (Test-Path $daemonLog) { foreach ($line in (Get-Content $daemonLog -Tail 40)) { Say "  $line" } }
     }
     if ($Keep) { Say "  kept $W" } else { Remove-Item -Recurse -Force $W -ErrorAction SilentlyContinue }
-
-    Say ''
-    if (-not $completed) {
-        Say "RESULT  INTERRUPTED ($($script:passed) passed, $($script:failed) failed, $($script:skipped) skipped before it stopped)"
-    } elseif ($script:failed -eq 0) {
-        Say "RESULT  PASSED ($($script:passed) checks, $($script:skipped) skipped)"
-    } else {
-        Say "RESULT  FAILED ($($script:failed) of $($script:passed + $script:failed) checks, $($script:skipped) skipped)"
-    }
-    Say "Log: $Log"
+    Write-Result
 }
 if ($script:failed -eq 0 -and $completed) { exit 0 } else { exit 1 }

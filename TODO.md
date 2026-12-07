@@ -161,7 +161,7 @@ on one platform does not establish another's.
   Ubuntu U1–U3; the optional MacBook Air A1–A5. Docker Engine is a recorded
   gap (`--docker` is tested through `podman-docker`).
 - [ ] Windows: the W01–W22 manual test in [platform testing](docs/platform-testing.md)
-  (W08, W11–W16, W18 and the `windows-rows.ps1` results remain). Packaging is
+  (W08, W11–W16, W18 and the `rows.ps1` results remain). Packaging is
   still open. WSL does not satisfy this requirement.
 - [ ] The former 011 owner checks, now 012 gap T9 and covered by the rows
   above: UI `kill -9` with Claude Code (W16), sign-out (W18), logind and

@@ -4,7 +4,7 @@ Spec: [013-scryned-spec.md](013-scryned-spec.md). Decisions:
 [questions 06](013-scryned-questions-06.md) and
 [questions 07](013-scryned-questions-07.md).
 
-Status: Phases 01–13 and 15 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf. Phase 14's agent part is done; its developer runs are paused by the developer (2026-12-03), with Windows W08, W11–W16, W18 and the `windows-rows.ps1` results, Mac mini M10–M13 and a Mac rerun of the post-run fixes, Ubuntu U1–U3, and the optional MacBook Air A1–A5 still pending. 013 stays open until they are recorded. Every phase ends with the `AGENTS.md` verification passing.
+Status: Phases 01–13 and 15 complete; CI is green on all three runners at 1e9cca2 (Phases 09–13 included). The Mac and Windows smoke runs passed at a6478cf. Phase 14's agent part is done; its developer runs are paused by the developer (2026-12-03), with Windows W08, W11–W16, W18 and the `rows.ps1` results ([015](015-groundwork-spec.md) replaced `windows-rows.ps1` with `app/integration-tests/platform/rows.ps1`), Mac mini M10–M13 and a Mac rerun of the post-run fixes, Ubuntu U1–U3, and the optional MacBook Air A1–A5 still pending. 013 stays open until they are recorded. Every phase ends with the `AGENTS.md` verification passing.
 Before Phase 01, the developer tags the current commit as the last GPUI and
 protocol 0.1 state (`gpui-trial-final` points at an older commit) and installs
 MinGW-w64 (`sudo apt install mingw-w64`) for the Windows compile check.
@@ -63,7 +63,7 @@ replaces every row; a row it does not cover is an evidence gap.
 | Ubuntu x86-64 (this machine) | Every automated cell; CI `ubuntu-latest`. U1–U3: pending developer evidence | each |
 | Linux arm64 | `scryned` in Podman on the M4 Mac mini: L1–L6 pass; L7 gap | 14 |
 | macOS (M4 Mac mini; MacBook Air optional) | CI `macos-latest`; M1–M9 pass. M10–M13, a rerun of the post-run fixes and A1–A5: pending developer evidence | 08, 14 |
-| Windows (dual-boot x86-64) | CI `windows-latest`; smoke (08); W01, W02, W05, W07, W19 pass, other recorded rows gaps. W08, W11–W16, W18 and `windows-rows.ps1`: pending developer evidence | 08, 14 |
+| Windows (dual-boot x86-64) | CI `windows-latest`; smoke (08); W01, W02, W05, W07, W19 pass, other recorded rows gaps. W08, W11–W16, W18 and `rows.ps1`: pending developer evidence | 08, 14 |
 | Podman on Ubuntu and on the Mac | Automated (12); on the Mac M9, L3, L4: pass | 12, 14 |
 
 ## Phase 01 - Workspace reset

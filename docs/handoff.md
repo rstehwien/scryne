@@ -33,7 +33,7 @@ editing and preview parts are not implemented yet.
 
 013's acceptance map and the developer's platform runs are in its
 [plan](../specs/013-scryned-plan.md#acceptance-map);
-[platform testing](platform-testing.md) holds the row scripts and results. The
+[platform testing](platform-testing.md) holds the integration suite, the rows scripts and the results. The
 [012 gap register](../specs/012-scryned-design-final-review.md#implementation-differences-and-inherited-debt)
 marks each gap 013 closed, and those still waiting on developer evidence.
 
