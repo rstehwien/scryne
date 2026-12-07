@@ -102,7 +102,11 @@ impl Nodes {
         );
         assert_eq!(code(&login), 0, "{}", err(&login));
         nodes.world.scry_ok(&["use", "nodes"], "");
-        nodes.token = nodes.world.root.join("token");
+        // In a directory of this user's alone: an elevated Windows token
+        // makes a plain new directory the Administrators'.
+        let secrets = nodes.world.root.join("secrets");
+        platform::private_dir(&secrets).unwrap();
+        nodes.token = secrets.join("token");
         platform::write_private(&nodes.token, format!("{}\n", nodes.mint("node")).as_bytes()).unwrap();
         nodes
     }

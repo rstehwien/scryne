@@ -123,9 +123,7 @@ fn project(client: &World, connection: &str, name: &str, dir: &Path) {
         all.extend_from_slice(args);
         crate::out(&client.scry_ok(&all, ""))
     };
-    // Without the `\\?\` prefix Windows canonical paths carry.
-    let path = dir.to_str().unwrap().trim_start_matches(r"\\?\");
-    let root = scry(&["root", "add", path]);
+    let root = scry(&["root", "add", plain(dir)]);
     let root = root.split('\t').next().unwrap().trim().to_string();
     scry(&["git", "discover", &root]);
     scry(&["project", "add", name, "--root", &root]);
@@ -142,7 +140,7 @@ fn repository(work: &Path, name: &str) -> std::path::PathBuf {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "Fixture documents"]);
     let remote = work.join(format!("{name}-remote.git"));
-    git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", plain(&remote)]);
     git(&repo, &["push", "-q", "-u", "origin", "main"]);
     std::fs::write(repo.join("CHANGELOG.md"), "# Changelog\n\n- Unpushed: the sandbox fixtures.\n").unwrap();
     git(&repo, &["add", "CHANGELOG.md"]);
@@ -152,6 +150,12 @@ fn repository(work: &Path, name: &str) -> std::path::PathBuf {
     append(&repo.join("README.md"), "\nAn unstaged line.\n");
     std::fs::write(repo.join("TODO.md"), "# To do\n\nUntracked.\n").unwrap();
     repo
+}
+
+/// `path` without the `\\?\` prefix Windows canonical paths carry, which
+/// neither the daemon's roots nor Git's remotes take.
+fn plain(path: &Path) -> &str {
+    path.to_str().unwrap().trim_start_matches(r"\\?\")
 }
 
 fn append(path: &Path, text: &str) {

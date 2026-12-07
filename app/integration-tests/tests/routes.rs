@@ -25,7 +25,7 @@ use scryne_protocol::descriptor;
 use scryne_protocol::methods::CredentialSource;
 #[cfg(unix)]
 use scryned::credentials::Store;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use scryned::daemon;
 use scryned::platform;
 use scryned::settings::Settings;

@@ -705,8 +705,10 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
     project(&alpha, &secret, "atlas", &repo);
 
     // The pending-operation store lives in this test's client directory.
+    // Made as `scry` makes its directories: this user's alone, which an
+    // elevated Windows token does not make a plain new directory.
     let state = alpha.client.join("state");
-    std::fs::create_dir_all(&state).unwrap();
+    scryned::platform::private_dir(&state).unwrap();
     let workspace_id = alpha.descriptor().workspace_id;
     let dialers = vec![Dialer {
         name: "alpha".into(),
@@ -881,10 +883,12 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         false,
         false,
     );
-    let base = repo.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
-    let ideas = format!("{base}/notes/ideas.md");
+    // Paths as the TUI names them: the host's separator, without the
+    // `\\?\` prefix Windows canonical paths carry.
+    let shown = |path: &Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let ideas = shown(&repo.join("notes").join("ideas.md"));
     let spec = repo.join("spec.md");
-    let spec_path = format!("{base}/spec.md");
+    let spec_path = shown(&spec);
     let spec_key = ("alpha".to_string(), spec_path.clone());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
@@ -1526,13 +1530,17 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
     let tty = sandbox.started(120, 32);
     open_readme(&tty);
     let task = "Toggle this checkbox from Preview";
+    // One notch at a time, each once Preview has drawn it and its pictures:
+    // a picture that arrives late changes the rows below it.
     for _ in 0..40 {
-        if tty.shot().contains(task) {
+        let shot = tty.wait_gone("rendering…");
+        if shot.contains(task) {
             break;
         }
-        tty.wheel(tty.shot().locate("Following file"), -1);
+        tty.wheel(shot.locate("Following file"), -1);
+        tty.wait_until("Preview to scroll", |now| now.text() != shot.text());
     }
-    let at = tty.wait_for(task).locate(task);
+    let at = tty.wait_gone("rendering…").locate(task);
     tty.click(tty.shot().locate("▾ alpha"));
     tty.wait_for("Input → Projects navigator");
     tty.right_click(at);

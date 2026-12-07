@@ -188,7 +188,10 @@ function Add-Project([string]$Connection, [string]$Name, [string]$Path) {
 
 function Initialize-Sandbox {
     Say "setting up $Dir"
-    foreach ($sub in 'alpha\state', 'beta\state', 'client', 'fixtures') {
+    # scryned and scry make their own state and client directories, this
+    # user's alone: a directory made here by an elevated PowerShell would be
+    # the Administrators', which they refuse.
+    foreach ($sub in 'alpha', 'beta', 'fixtures') {
         New-Item -ItemType Directory -Force -Path (Join-Path $Dir $sub) | Out-Null
     }
     Copy-Item -LiteralPath (Join-Path $fixtures 'fixture-agent.ps1') -Destination (Join-Path $Dir 'fixtures')

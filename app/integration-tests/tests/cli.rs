@@ -985,9 +985,13 @@ fn a_shell_attached_through_pipes_runs_what_is_typed_and_keeps_running_while_awa
         typed(&mut keys, "é✓日\r");
         screen.wait_for("c3a9e29c93e697a50a");
     }
+    // The line is read by the console's own line input, not PSReadLine,
+    // as on Unix it is read by the terminal's line discipline.
     #[cfg(windows)]
     {
-        typed(&mut keys, "([int[]][char[]]\"é✓日\") -join \"-\"\r");
+        typed(&mut keys, "([int[]][char[]]$Host.UI.ReadLine()) -join \"-\"\r");
+        std::thread::sleep(Duration::from_millis(500));
+        typed(&mut keys, "é✓日\r");
         screen.wait_for("233-10003-26085");
     }
 
