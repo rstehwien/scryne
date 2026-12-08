@@ -330,9 +330,7 @@ async fn lifecycle(shared: &Arc<Shared>, call: Call, received: Instant) -> Resul
         Begun::Run(operation) => operation,
     };
     if confirmed.is_none() {
-        if let Err(error) = crate::daemon::mark_retiring(&shared.workspace.state_dir(), &shared.incarnation) {
-            crate::log!("retiring: {error}; a replacement started now refuses rather than waits");
-        }
+        mark_leaving(shared, "retiring");
         let done = shared.ops.run_now(operation, |_| Ok(to_value(&Retired { state: DaemonState::Draining })));
         retire_when_drained(shared);
         crate::log!("retiring: draining sessions and operations");
@@ -371,10 +369,20 @@ async fn lifecycle(shared: &Arc<Shared>, call: Call, received: Instant) -> Resul
         })
         .await;
     if done.state == OperationState::Succeeded {
+        mark_leaving(shared, "stopping");
         crate::log!("stopped by request: confirmed sessions ended");
         shared.exit("stopped");
     }
     Ok(accepted(done))
+}
+
+/// Marks the state directory before a daemon that is sure to exit replies,
+/// so that a replacement started once the reply is seen waits for this
+/// daemon's writer lock instead of refusing.
+fn mark_leaving(shared: &Shared, doing: &str) {
+    if let Err(error) = crate::daemon::mark_leaving(&shared.workspace.state_dir(), &shared.incarnation) {
+        crate::log!("{doing}: {error}; a replacement started now refuses rather than waits");
+    }
 }
 
 /// A retired daemon exits once no session runs and no operation is active.

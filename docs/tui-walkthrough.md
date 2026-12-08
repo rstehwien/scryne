@@ -530,7 +530,12 @@ Spec area: Editing and saving 1–3.
 
 **Expected:**
 - Step 2: `alpha is not connected; Save when it is. The draft is kept.`
-- Step 3: the save succeeds.
+- Step 3: the save succeeds, even when Save is pressed the moment alpha is
+  connected again. A revision belongs to the daemon that minted it, so the
+  TUI first reads the file again from the restarted alpha (the header says
+  `Save waits for the file to be read again`) and saves only if the file
+  still has the bytes the draft started from. Had the file changed while
+  alpha was down, the save would report the change and write nothing.
 - Step 4 (timing-dependent; repeat if the save finishes first): the status
   says the connection went during the save and that it is looked up on
   reconnecting. After the reconnect, the lookup settles it: either saved, or

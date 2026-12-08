@@ -15,7 +15,7 @@ use crate::tui::document::Row;
 use crate::tui::docview::tests::{
     answer, app, bytes, draw, opened, reads, rows, settle, tab_of, target, temporary, version,
 };
-use crate::tui::fetch::{FileCommand, FileNews};
+use crate::tui::fetch::{Fetched, FileCommand, FileNews};
 use crate::tui::markdown::Piece;
 use crate::tui::model::{Link, Message, Update};
 use crate::tui::scripted::{Scenario, Script};
@@ -430,14 +430,23 @@ fn an_unknown_save_stays_pending_and_resolves_by_lookup_after_reconnecting() {
     assert_eq!(lookups(&settle(&mut app)), Vec::<Id>::new());
     update(&mut app, Update::Snapshot(rows()));
     update(&mut app, Update::Link(Link::Connected));
-    assert_eq!(lookups(&settle(&mut app)), vec![operation.clone()]);
+    let effects = settle(&mut app);
+    assert_eq!(lookups(&effects), vec![operation.clone()]);
     let outcome = saved_version(&text_of(&app), "rev2");
     update(&mut app, Update::Saved { operation, outcome });
     assert_eq!(doc(&app).state, State::Following);
     assert!(doc(&app).saving.is_none());
+    // A looked-up revision may be from a daemon since restarted; the read
+    // again on this connection gives the one the next save goes against.
+    assert!(doc(&app).content.as_ref().is_some_and(|content| content.outdated));
+    let [(read, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    let saved = text_of(&app);
+    bytes(&mut app, *read, &saved, "rev2b");
+    assert!(doc(&app).content.as_ref().is_some_and(|content| !content.outdated));
 
     // A save in flight when the connection goes is unknown too; a lookup
-    // that finds it never arrived lets it be sent again.
+    // that finds it never arrived lets it be sent again, once the file has
+    // been read again on the new connection.
     settle(&mut app);
     select(&mut app, "one");
     press(&mut app, KeyCode::Char(' '));
@@ -446,11 +455,92 @@ fn an_unknown_save_stays_pending_and_resolves_by_lookup_after_reconnecting() {
     assert!(doc(&app).saving.as_ref().is_some_and(|saving| saving.unknown.is_some()));
     update(&mut app, Update::Snapshot(rows()));
     update(&mut app, Update::Link(Link::Connected));
-    assert_eq!(lookups(&settle(&mut app)), vec![save.operation.clone()]);
+    let effects = settle(&mut app);
+    assert_eq!(lookups(&effects), vec![save.operation.clone()]);
+    let [(read, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
     let outcome = SaveOutcome::NotRun("the save never reached the daemon; nothing was written".into());
     update(&mut app, Update::Saved { operation: save.operation.clone(), outcome });
     assert_eq!(doc(&app).state, State::Editing, "the draft is kept");
-    assert_eq!(saves(&ctrl(&mut app, KeyCode::Char('s'))).len(), 1, "and can be saved again");
+    assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "it waits for the read");
+    let base = doc(&app).content.as_ref().unwrap().text.to_string();
+    answer(&mut app, *read, Ok(Fetched::Same(version(&base, "rev3"))));
+    let [save] = &saves(&settle(&mut app))[..] else { panic!("and can be saved again") };
+    assert_eq!(save.expected.as_ref().map(Id::as_str), Some("rev3"));
+}
+
+/// A revision belongs to the daemon incarnation that minted it. A Save
+/// pressed after reconnecting, before the document has been read again,
+/// waits for that read: it goes against the new revision when the file
+/// still has the base's bytes, and reports the conflict, sending nothing,
+/// when the file changed meanwhile.
+#[test]
+fn a_save_after_reconnecting_reads_the_file_again_and_goes_only_if_it_is_unchanged() {
+    let mut app = editing_app();
+    let reconnect = |app: &mut App| {
+        update(app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
+        update(app, Update::Snapshot(rows()));
+        update(app, Update::Link(Link::Connected));
+    };
+    select(&mut app, "one");
+    press(&mut app, KeyCode::Char(' '));
+    let draft = text_of(&app);
+
+    // Saved before the read again: nothing is sent against rev1.
+    reconnect(&mut app);
+    let effects = ctrl(&mut app, KeyCode::Char('s'));
+    assert!(saves(&effects).is_empty(), "{effects:?}");
+    assert_eq!(app.notice.as_deref(), Some("Saving README.md: reading it again first…"));
+    assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "one save waits");
+    assert!(draw(&mut app).contains("Save waits for the file to be read again"));
+    let effects = settle(&mut app);
+    assert!(saves(&effects).is_empty(), "{effects:?}");
+    let [(request, _, known)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(*known, Some(Digest::of(TEXT.as_bytes())), "hash-first against the base");
+    answer(&mut app, *request, Ok(Fetched::Same(version(TEXT, "rev9"))));
+    let effects = settle(&mut app);
+    let [save] = &saves(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!(save.expected.as_ref().map(Id::as_str), Some("rev9"), "this connection's revision");
+    assert_eq!(save.bytes.as_slice(), draft.as_bytes());
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved_version(&draft, "rev10") });
+    assert_eq!(doc(&app).state, State::Following);
+
+    // The connection goes again while a save waits: it is dropped, the
+    // draft kept, and nothing is sent.
+    settle(&mut app);
+    select(&mut app, "two");
+    press(&mut app, KeyCode::Char(' '));
+    let draft = text_of(&app);
+    reconnect(&mut app);
+    assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "it waits for the read");
+    update(&mut app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("README.md was not saved: alpha went away before it was read again; your draft is kept")
+    );
+    assert!(doc(&app).queued.is_none());
+    update(&mut app, Update::Snapshot(rows()));
+    update(&mut app, Update::Link(Link::Connected));
+    let effects = settle(&mut app);
+    assert!(saves(&effects).is_empty(), "{effects:?}");
+    let [(request, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+
+    // The file changed while the TUI was away: the read again finds it,
+    // so the save conflicts and nothing is sent; the draft stays.
+    assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "it waits for the read");
+    bytes(&mut app, *request, "# Notes\n\nAn agent rewrote this.\n", "rev11");
+    assert!(saves(&settle(&mut app)).is_empty(), "never sent");
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("README.md changed on the server, so nothing was written; your draft is kept · Review changes")
+    );
+    assert_eq!((text_of(&app), doc(&app).state), (draft, State::Editing));
+    assert!(doc(&app).changed && doc(&app).queued.is_none());
+
+    // Keep draft: Save then goes at once, against the revision reviewed.
+    app.invoke(Cmd::ReviewChanges, target(&app, PATH));
+    press(&mut app, KeyCode::Char('k'));
+    let [save] = &saves(&ctrl(&mut app, KeyCode::Char('s')))[..] else { panic!("a save") };
+    assert_eq!(save.expected.as_ref().map(Id::as_str), Some("rev11"));
 }
 
 #[test]

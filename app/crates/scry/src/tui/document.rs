@@ -246,6 +246,14 @@ pub struct Saving {
     pub close: Option<u64>,
 }
 
+/// A Save asked for while the base's revision came from an earlier
+/// connection: it is sent once the file has been read again and still has
+/// the base's bytes. `close`: the tab to close once it is confirmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Queued {
+    pub close: Option<u64>,
+}
+
 /// The file's bytes as read, with the version they were read at.
 #[derive(Clone, Debug)]
 pub struct Content {
@@ -254,6 +262,11 @@ pub struct Content {
     /// The bytes as text; `lossy` when they were not valid UTF-8.
     pub text: Arc<str>,
     pub lossy: bool,
+    /// The revision came from an earlier connection. A revision belongs to
+    /// the daemon incarnation that minted it, so one from before a restart
+    /// never matches again: a save is checked against it only once the file
+    /// has been read again on this connection.
+    pub outdated: bool,
 }
 
 impl Content {
@@ -262,7 +275,14 @@ impl Content {
             Ok(text) => (text, false),
             Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
         };
-        Self { version, bytes: Arc::new(bytes), text: text.into(), lossy }
+        Self { version, bytes: Arc::new(bytes), text: text.into(), lossy, outdated: false }
+    }
+
+    /// The file was read again and still has these bytes: `version` is the
+    /// revision a save is checked against now.
+    pub fn confirmed(&mut self, version: FileVersion) {
+        self.version = version;
+        self.outdated = false;
     }
 
     /// Bytes that look binary: a NUL early on.
@@ -409,6 +429,8 @@ pub struct Document {
     /// The file changed on the server under the draft.
     pub changed: bool,
     pub saving: Option<Saving>,
+    /// A Save waiting for the file to be read again on this connection.
+    pub queued: Option<Queued>,
     /// Bumped by every change published to the text.
     pub generation: u64,
     /// Why there is no content.

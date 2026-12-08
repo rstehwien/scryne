@@ -25,6 +25,7 @@ use super::app::{App, Effect, Hit, Point};
 use super::document::{
     self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
 };
+use super::editing::name_of;
 use super::fetch::{DiffText, Fetched, FileCommand, FileNews};
 use super::glyphs::{Glyph, GlyphSet};
 use super::layout::Role;
@@ -599,13 +600,14 @@ impl App {
                 doc.reading = None;
                 if doc.state == State::Editing {
                     candidate(doc, outcome);
+                    self.read_for_save(&key);
                     return;
                 }
                 match outcome {
                     Ok(Fetched::Same(version)) => {
                         doc.stale = None;
                         if let Some(content) = &mut doc.content {
-                            content.version = version;
+                            content.confirmed(version);
                         }
                     }
                     // Following file: the new text replaces the shown text.
@@ -624,6 +626,7 @@ impl App {
                     Err(reason) if doc.content.is_some() => doc.stale = Some(format!("not refreshed: {reason}")),
                     Err(reason) => doc.problem = Some(format!("it could not be read: {reason}")),
                 }
+                self.read_for_save(&key);
             }
             Some(Pending::Asset(key, host)) => {
                 let Some(doc) = self.docs.get_mut(&key) else { return };
@@ -657,6 +660,25 @@ impl App {
         doc.patch = Some(Made { stamp, value });
     }
 
+    /// A read for a queued Save came back. When it confirmed the base, the
+    /// base has this connection's revision and the save is sent at the next
+    /// reconcile; when the file changed, or could not be read, nothing is
+    /// sent and the draft is kept.
+    fn read_for_save(&mut self, key: &DocKey) {
+        let Some(doc) = self.docs.get_mut(key) else { return };
+        if doc.queued.is_none() || doc.content.as_ref().is_some_and(|content| !content.outdated) {
+            return;
+        }
+        doc.queued = None;
+        let file = name_of(&key.1);
+        self.notice = Some(if doc.changed {
+            format!("{file} changed on the server, so nothing was written; your draft is kept · Review changes")
+        } else {
+            let reason = doc.stale.clone().or_else(|| doc.problem.clone()).unwrap_or_default();
+            format!("{file} was not saved: it could not be read again ({reason}); your draft is kept")
+        });
+    }
+
     /// News of a watched file: a change starts the refresh timing; a
     /// resync watches again and rechecks. Focus never moves.
     pub(super) fn file_news(&mut self, workspace: &str, file: &Location, news: &FileNews) {
@@ -677,9 +699,12 @@ impl App {
     }
 
     /// A workspace's connection went: its watches and reads went with it.
+    /// Revisions read on it may not hold on the next one, and a Save
+    /// waiting for a read is dropped, the draft kept.
     pub(super) fn documents_lost(&mut self, workspace: &str) {
         self.reads.retain(|_, pending| pending.key().0 != workspace);
-        for ((name, _), doc) in &mut self.docs {
+        let mut dropped = None;
+        for ((name, path), doc) in &mut self.docs {
             if name != workspace {
                 continue;
             }
@@ -690,6 +715,17 @@ impl App {
             if doc.content.is_some() {
                 doc.stale = Some("the workspace is not connected".into());
             }
+            for content in [&mut doc.content, &mut doc.server].into_iter().flatten() {
+                content.outdated = true;
+            }
+            if doc.queued.take().is_some() {
+                dropped = Some(name_of(path).to_string());
+            }
+        }
+        if let Some(file) = dropped {
+            self.notice = Some(format!(
+                "{file} was not saved: {workspace} went away before it was read again; your draft is kept"
+            ));
         }
     }
 
@@ -775,6 +811,9 @@ impl App {
                 Some(_) => "save outcome unknown: looked up on connecting".into(),
                 None => "saving…".into(),
             });
+        }
+        if doc.queued.is_some() {
+            parts.push("Save waits for the file to be read again".into());
         }
         if doc.state == State::Editing {
             if doc.changed {
@@ -930,7 +969,7 @@ fn candidate(doc: &mut Document, outcome: Result<Fetched, String>) {
         Ok(Fetched::Same(version)) => {
             // The server still has the base: its revision is the one to save against.
             if let Some(content) = &mut doc.content {
-                content.version = version;
+                content.confirmed(version);
             }
             doc.server = None;
             doc.changed = false;
@@ -939,7 +978,7 @@ fn candidate(doc: &mut Document, outcome: Result<Fetched, String>) {
         Ok(Fetched::Bytes(version, bytes)) => {
             if base == Some(version.sha256) {
                 if let Some(content) = &mut doc.content {
-                    content.version = version;
+                    content.confirmed(version);
                 }
                 doc.server = None;
                 doc.changed = false;

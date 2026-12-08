@@ -190,6 +190,14 @@ content or computing a diff. Offline edits are never uploaded automatically.
 | Rename reported with a target | Update location and relative-resource base, retain draft; if the watcher could not pair the rename, the file is deleted at its location and the user chooses a target |
 | Access failure / unstable read | Preserve local content and show unvalidated/unavailable state; do not reinterpret failure as empty content |
 
+A revision is bound to the daemon incarnation that minted it, so a base
+revision observed before a reconnect is never sent as a Save's expected
+revision. A Save asked for before the reconnect's hash check has rebound the
+base waits for that check: an equal hash saves against the rebound revision;
+a changed hash, or a failed read, reports why and writes nothing, the draft
+kept. A save outcome found by lookup after reconnecting is rebound the same
+way before the next Save.
+
 Apply merge is explicit and undoable, including when changes do not overlap.
 Overlaps require resolution. A merge preview is bound to the local generation
 and remote revision; new typing or remote changes invalidate its application.

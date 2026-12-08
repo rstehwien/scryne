@@ -25,7 +25,7 @@ use scryne_protocol::types::Id;
 use super::app::{App, Effect, Hit, Overlay};
 use super::buffer::Motion;
 use super::commands::{Cmd, Item, Target as CmdTarget};
-use super::document::{self, DocKey, Document, Format, Presentation, Saving, State, Target};
+use super::document::{self, DocKey, Document, Format, Presentation, Queued, Saving, State, Target};
 use super::glyphs::width;
 use super::host::Action;
 use super::link::Command;
@@ -84,7 +84,7 @@ fn key_resource(key: &DocKey) -> Resource {
     Resource::File { workspace: key.0.clone(), path: key.1.clone() }
 }
 
-fn name_of(path: &str) -> &str {
+pub(super) fn name_of(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
@@ -591,8 +591,25 @@ impl App {
             });
             return Vec::new();
         }
+        if let Some(queued) = &mut doc.queued {
+            queued.close = close.or(queued.close);
+            self.notice = Some(format!("Save: it is sent once {} has been read again", name_of(&key.1)));
+            return Vec::new();
+        }
         if doc.state == State::Following && close.is_none() {
             self.notice = Some("Nothing to save: it follows the file".into());
+            return Vec::new();
+        }
+        // A revision from an earlier connection may belong to a daemon since
+        // restarted, which would refuse it although the file is unchanged:
+        // the file is read again first, and the save goes only if it still
+        // has the base's bytes.
+        if !doc.new_file && doc.content.as_ref().is_some_and(|content| content.outdated) {
+            doc.queued = Some(Queued { close });
+            if doc.reading.is_none() {
+                doc.recheck = true;
+            }
+            self.notice = Some(format!("Saving {}: reading it again first…", name_of(&key.1)));
             return Vec::new();
         }
         let (Some(location), Some(buffer)) = (&doc.location, &doc.buffer) else {
@@ -650,6 +667,13 @@ impl App {
                     listed = Some((version.file.root_id.clone(), segments));
                 }
                 doc.saved(*version, &saving.bytes, saving.generation);
+                // A looked-up save's revision may be from a daemon since
+                // restarted: the next save reads the file again first.
+                if saving.unknown.is_some()
+                    && let Some(content) = &mut doc.content
+                {
+                    content.outdated = true;
+                }
                 if doc.state == State::Following {
                     close = saving.close;
                     format!("{saved} {file}")
@@ -721,10 +745,27 @@ impl App {
         self.notice = Some(format!("{workspace}: an earlier save {}: {ended}{kept}", operation.as_str()));
     }
 
-    /// Lookups for saves whose outcome went unknown, once connected.
+    /// Lookups for saves whose outcome went unknown, once connected, and
+    /// queued saves whose file has been read again.
     pub(super) fn reconcile_saves(&mut self, effects: &mut Vec<Effect>) {
         let live: Vec<bool> = self.workspaces.iter().map(super::model::Workspace::live).collect();
         let names: Vec<String> = self.workspaces.iter().map(|space| space.name.clone()).collect();
+        let ready: Vec<(DocKey, Queued)> = self
+            .docs
+            .iter()
+            .filter(|((workspace, _), doc)| {
+                names.iter().position(|name| name == workspace).is_some_and(|index| live[index])
+                    && doc.reading.is_none()
+                    && doc.content.as_ref().is_some_and(|content| !content.outdated)
+            })
+            .filter_map(|(key, doc)| doc.queued.map(|queued| (key.clone(), queued)))
+            .collect();
+        for (key, queued) in ready {
+            if let Some(doc) = self.docs.get_mut(&key) {
+                doc.queued = None;
+            }
+            effects.extend(self.save_document(&key, queued.close));
+        }
         for ((workspace, _), doc) in &mut self.docs {
             let Some(index) = names.iter().position(|name| name == workspace) else { continue };
             if !live[index] {
@@ -972,7 +1013,7 @@ impl App {
     fn unsettled(&self) -> Vec<DocKey> {
         self.docs
             .iter()
-            .filter(|(_, doc)| doc.state == State::Editing || doc.saving.is_some())
+            .filter(|(_, doc)| doc.state == State::Editing || doc.saving.is_some() || doc.queued.is_some())
             .map(|(key, _)| key.clone())
             .collect()
     }
@@ -1038,6 +1079,9 @@ impl App {
                 }
                 if doc.saving.is_some() {
                     return Err("a save is under way".into());
+                }
+                if doc.queued.is_some() {
+                    return Err("a save is waiting for the file to be read again".into());
                 }
                 if doc.state == State::Following {
                     return Err("nothing to save: it follows the file".into());

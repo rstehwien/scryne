@@ -44,34 +44,35 @@ pub fn workspace_id(state: &Path) -> io::Result<Id> {
     }
 }
 
-/// The file a retiring daemon leaves in its state directory, naming its
-/// incarnation, while it drains. The daemon that next takes the writer lock
-/// removes it.
-const RETIRING: &str = "scryned.retiring";
+/// The file a daemon leaves in its state directory, naming its
+/// incarnation, once it is sure to exit: when it retires, and when a stop
+/// has succeeded. The daemon that next takes the writer lock removes it.
+const LEAVING: &str = "scryned.leaving";
 
-/// Marks the daemon `incarnation` as retiring, so that a replacement waits
+/// Marks the daemon `incarnation` as leaving, so that a replacement waits
 /// for the writer lock instead of refusing.
-pub(crate) fn mark_retiring(state: &Path, incarnation: &Id) -> io::Result<()> {
-    platform::write_private(&state.join(RETIRING), incarnation.as_str().as_bytes())
+pub(crate) fn mark_leaving(state: &Path, incarnation: &Id) -> io::Result<()> {
+    platform::write_private(&state.join(LEAVING), incarnation.as_str().as_bytes())
 }
 
 /// The lock only one daemon per workspace holds. A child this process is
 /// starting shares the lock's open file until its `exec` closes it, so a
 /// refusal is retried for a moment before it means another daemon. A
-/// daemon that holds it while it retires is waited for, however long its
-/// sessions take to end: it exits once they have.
+/// daemon that holds it while it leaves is waited for, however long it
+/// takes: a retiring one exits once its sessions have ended, a stopped one
+/// once its connections have closed.
 async fn writer_lock(state: &Path) -> io::Result<File> {
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(state.join("scryned.lock"))?;
-    let retiring = state.join(RETIRING);
+    let leaving = state.join(LEAVING);
     let moment = tokio::time::Instant::now() + Duration::from_secs(1);
     let mut waited = false;
     loop {
         match file.try_lock() {
             Ok(()) => break,
             Err(std::fs::TryLockError::WouldBlock) if tokio::time::Instant::now() < moment => {}
-            Err(std::fs::TryLockError::WouldBlock) if retiring.exists() => {
+            Err(std::fs::TryLockError::WouldBlock) if leaving.exists() => {
                 if !waited {
-                    crate::log!("waiting for the retiring scryned to drain");
+                    crate::log!("waiting for the leaving scryned to exit");
                     waited = true;
                 }
             }
@@ -85,8 +86,8 @@ async fn writer_lock(state: &Path) -> io::Result<File> {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // The lock's last holder has exited, so a retirement it marked is over.
-    match std::fs::remove_file(&retiring) {
+    // The lock's last holder has exited, so the leaving it marked is over.
+    match std::fs::remove_file(&leaving) {
         Ok(()) => Ok(file),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(file),
         Err(error) => Err(error),

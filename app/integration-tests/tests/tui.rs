@@ -808,17 +808,17 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
         // written and the draft can be saved again. A save sent before the
         // worker saw the loss is recorded, so it is settled at connect,
         // before the rows synchronize: it can resolve while the link is
-        // still connecting, when Save refuses. And a revision belongs to
-        // the daemon that minted it, so Save waits for the document to be
-        // read again from the new one, as a user would.
+        // still connecting, when Save refuses, so the test waits for the
+        // link too. Save itself reads the document again from the new
+        // daemon before it goes, since a revision belongs to the daemon
+        // that minted it.
         daemon = Some(serve(&alpha, Settings::default()));
         commands[0].send(LinkCommand::Reconnect).unwrap();
         let mut earlier = false;
         drive(&mut app, &mut updates, &commands, "the lookups", |app| {
             let notice = app.notice().map(str::to_string).unwrap_or_default();
             earlier |= notice.contains(&format!("an earlier save {}: it was saved", first.as_str()));
-            let doc = &app.docs()[&key];
-            earlier && doc.saving.is_none() && app.workspaces()[0].live() && doc.stale.is_none()
+            earlier && app.docs()[&key].saving.is_none() && app.workspaces()[0].live()
         })
         .await;
         assert_eq!(app.docs()[&key].state, State::Editing);
@@ -828,6 +828,123 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
             .await;
         assert_eq!(disk(), draft);
         assert!(PendingFile::new(&state).list(&workspace_id).unwrap().is_empty(), "no record is left");
+        drop(commands);
+    });
+    drop(daemon);
+}
+
+/// A revision belongs to the daemon incarnation that minted it. Save
+/// pressed once a restarted daemon is connected, before the document has
+/// been read again from it, waits for that read instead of conflicting: an
+/// unchanged file is saved, and one changed while the daemon was down still
+/// conflicts and is never overwritten. Updates are applied without the
+/// reconcile that asks for the read, so Save always comes first.
+#[test]
+fn a_save_pressed_before_a_restarted_daemons_read_saves_an_unchanged_file_and_conflicts_on_a_changed_one() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use scry::tui::commands::{Cmd, Item, Target};
+    use scry::tui::document::State;
+    use scry::tui::panels::{ProjectRef, Resource};
+
+    fn press(app: &mut App, commands: &[UnboundedSender<LinkCommand>], code: KeyCode, modifiers: KeyModifiers) {
+        let effects = app.key(KeyEvent::new(code, modifiers));
+        perform(app, commands, effects);
+    }
+    fn typed(app: &mut App, commands: &[UnboundedSender<LinkCommand>], text: &str) {
+        for c in text.chars() {
+            press(app, commands, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+    }
+
+    let alpha = World::new();
+    let mut daemon = Some(serve(&alpha, Settings::default()));
+    let secret = alpha.mint();
+    let repo = alpha.root.join("atlas");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    let readme = repo.join("README.md");
+    std::fs::write(&readme, "# Atlas\n").unwrap();
+    project(&alpha, &secret, "atlas", &repo);
+
+    let workspace_id = alpha.descriptor().workspace_id;
+    let dialers = vec![Dialer {
+        name: "alpha".into(),
+        profile: Profile { route: Route::Local, workspace_id: workspace_id.clone(), trust: None },
+        config: Ok(config(workspace_id.clone(), secret)),
+        daemon: alpha.paths.clone(),
+        pending: None,
+    }];
+    let mut app = App::new(
+        vec![Workspace::new("alpha", workspace_id, true)],
+        GlyphSet::Unicode,
+        BTreeMap::default(),
+        false,
+        false,
+    );
+    let path = readme.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let key = ("alpha".to_string(), path.clone());
+    let disk = || std::fs::read_to_string(&readme).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (commands, mut updates) = scry::tui::connect(dialers);
+        until(&mut app, &mut updates, "the project", |app| {
+            app.workspaces()[0].live() && !app.workspaces()[0].projects().is_empty()
+        })
+        .await;
+        let project = app.workspaces()[0].projects()[0].id.as_str().to_string();
+        let file = Resource::File { workspace: "alpha".into(), path: path.clone() };
+        app.open_document(file.clone(), Some(ProjectRef { workspace: "alpha".into(), project }));
+        let tab = app.panels().find(&file).unwrap();
+        let target =
+            Target { item: Item::File { workspace: "alpha".into(), path: path.clone() }, tab: Some(tab), group: None };
+        drive(&mut app, &mut updates, &commands, "the document", |app| {
+            app.docs().get(&key).is_some_and(|doc| doc.buffer.is_some())
+        })
+        .await;
+        let effects = app.invoke(Cmd::ShowSource, target);
+        perform(&mut app, &commands, effects);
+        press(&mut app, &commands, KeyCode::End, KeyModifiers::CONTROL);
+
+        // The daemon restarts under a draft. Save is pressed as soon as
+        // the new daemon is connected, before the document is read again.
+        let mut restart = async |app: &mut App, change: Option<&str>| {
+            drop(daemon.take());
+            until(app, &mut updates, "the loss", |app| !app.workspaces()[0].live()).await;
+            if let Some(text) = change {
+                std::fs::write(&readme, text).unwrap();
+            }
+            daemon = Some(serve(&alpha, Settings::default()));
+            commands[0].send(LinkCommand::Reconnect).unwrap();
+            until(app, &mut updates, "the reconnect", |app| app.workspaces()[0].live()).await;
+            assert!(app.docs()[&key].reading.is_none(), "not read again yet");
+            press(app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+            drive(app, &mut updates, &commands, "the save's end", |app| {
+                let notice = app.notice().unwrap_or_default();
+                app.docs()[&key].state == State::Following
+                    || notice.contains("nothing was written")
+                    || notice.contains("not saved")
+            })
+            .await;
+        };
+
+        // Unchanged: the read again gives the new daemon's revision, and
+        // the save goes against it.
+        typed(&mut app, &commands, "Draft.\n");
+        let draft = app.docs()[&key].text().unwrap().to_string();
+        restart(&mut app, None).await;
+        assert_eq!(app.docs()[&key].state, State::Following, "{:?}", app.notice());
+        assert_eq!(disk(), draft);
+
+        // Changed while the daemon was down: the conflict is reported, the
+        // file is left as it is, and the draft is kept.
+        typed(&mut app, &commands, "Second draft.\n");
+        let draft = app.docs()[&key].text().unwrap().to_string();
+        restart(&mut app, Some("# Atlas\n\nAgent text.\n")).await;
+        let notice = app.notice().unwrap_or_default().to_string();
+        assert!(notice.contains("README.md changed on the server, so nothing was written"), "{notice}");
+        assert_eq!(disk(), "# Atlas\n\nAgent text.\n", "never overwritten");
+        assert_eq!(app.docs()[&key].text().unwrap().as_ref(), draft.as_str());
+        assert_eq!(app.docs()[&key].state, State::Editing);
         drop(commands);
     });
     drop(daemon);

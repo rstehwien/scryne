@@ -5,7 +5,8 @@
 //! launched, as a user's is, which keeps no pipe its launcher was given and,
 //! on Windows, lets Ctrl+C typed into a session reach the program it runs;
 //! and, on every system, a second start, a killed attach, a crash and the
-//! next command, and stop and retire bound to what the user confirmed.
+//! next command, stop and retire bound to what the user confirmed, and a
+//! replacement waiting for a stopped daemon to exit.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -14,10 +15,11 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use scryne_integration_tests::stop_children;
-use scryne_integration_tests::{ChildDaemon, Detached, Watched, World, code, err, fields, gone, out, scryned};
+use scryne_integration_tests::{ChildDaemon, Detached, Watched, World, code, err, fields, gone, out, scryned, serve};
 #[cfg(unix)]
 use scryne_integration_tests::{alive, ends, reap};
 use scryned::daemon;
+use scryned::settings::Settings;
 
 /// Logs in and registers the work directory as a root.
 #[cfg(unix)]
@@ -187,7 +189,7 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
     // The replacement waits on the lock while the old daemon drains, past
     // the moment in which a refusal is retried.
     let mut replacement = ChildDaemon::spawn(&world);
-    assert!(replacement.logs("waiting for the retiring scryned to drain"), "{}", replacement.stderr());
+    assert!(replacement.logs("waiting for the leaving scryned to exit"), "{}", replacement.stderr());
     assert!(replacement.running());
     assert!(old.running(), "a running session keeps the retiring daemon");
     assert_eq!(daemon::read_descriptor(&world.paths).unwrap().incarnation, before, "the old daemon still serves");
@@ -205,6 +207,31 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
     assert_ne!(before, after, "the replacement took the lock");
     assert!(replacement.running());
     assert!(world.inspect().iter().any(|(name, value)| name == "state" && value == "running"));
+}
+
+/// A replacement started once `scry daemon stop` has succeeded waits for
+/// the stopped daemon to let go of the writer lock, however long its
+/// connections take to close. A daemon in this process stands for one slow
+/// to exit: it holds the lock until the test drops it.
+#[test]
+fn a_replacement_waits_for_a_stopped_daemon_to_exit() {
+    let world = World::new();
+    let old = serve(&world, Settings::default());
+    world.login();
+    let before = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    assert!(world.stop(), "the daemon stops");
+
+    // The replacement waits on the lock, past the moment in which a refusal
+    // is retried.
+    let mut replacement = ChildDaemon::spawn(&world);
+    assert!(replacement.logs("waiting for the leaving scryned to exit"), "{}", replacement.stderr());
+    assert!(replacement.running());
+
+    // The old daemon exits; the replacement takes over.
+    drop(old);
+    replacement.until_answering(&world);
+    let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
+    assert_ne!(before, after, "the replacement took the lock");
 }
 
 #[cfg(windows)]
