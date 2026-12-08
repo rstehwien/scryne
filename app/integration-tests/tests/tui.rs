@@ -805,14 +805,20 @@ fn saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart(
 
         // It restarts: the earlier record is settled from the journal, and
         // the unknown save is looked up; it never arrived, so nothing was
-        // written and the draft can be saved again.
+        // written and the draft can be saved again. A save sent before the
+        // worker saw the loss is recorded, so it is settled at connect,
+        // before the rows synchronize: it can resolve while the link is
+        // still connecting, when Save refuses. And a revision belongs to
+        // the daemon that minted it, so Save waits for the document to be
+        // read again from the new one, as a user would.
         daemon = Some(serve(&alpha, Settings::default()));
         commands[0].send(LinkCommand::Reconnect).unwrap();
         let mut earlier = false;
         drive(&mut app, &mut updates, &commands, "the lookups", |app| {
             let notice = app.notice().map(str::to_string).unwrap_or_default();
             earlier |= notice.contains(&format!("an earlier save {}: it was saved", first.as_str()));
-            earlier && app.docs()[&key].saving.is_none()
+            let doc = &app.docs()[&key];
+            earlier && doc.saving.is_none() && app.workspaces()[0].live() && doc.stale.is_none()
         })
         .await;
         assert_eq!(app.docs()[&key].state, State::Editing);

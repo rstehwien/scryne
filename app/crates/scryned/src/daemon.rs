@@ -44,19 +44,53 @@ pub fn workspace_id(state: &Path) -> io::Result<Id> {
     }
 }
 
+/// The file a retiring daemon leaves in its state directory, naming its
+/// incarnation, while it drains. The daemon that next takes the writer lock
+/// removes it.
+const RETIRING: &str = "scryned.retiring";
+
+/// Marks the daemon `incarnation` as retiring, so that a replacement waits
+/// for the writer lock instead of refusing.
+pub(crate) fn mark_retiring(state: &Path, incarnation: &Id) -> io::Result<()> {
+    platform::write_private(&state.join(RETIRING), incarnation.as_str().as_bytes())
+}
+
 /// The lock only one daemon per workspace holds. A child this process is
 /// starting shares the lock's open file until its `exec` closes it, so a
-/// refusal is retried for a moment before it means another daemon.
+/// refusal is retried for a moment before it means another daemon. A
+/// daemon that holds it while it retires is waited for, however long its
+/// sessions take to end: it exits once they have.
 async fn writer_lock(state: &Path) -> io::Result<File> {
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(state.join("scryned.lock"))?;
-    for _ in 0..20 {
+    let retiring = state.join(RETIRING);
+    let moment = tokio::time::Instant::now() + Duration::from_secs(1);
+    let mut waited = false;
+    loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(std::fs::TryLockError::WouldBlock) => tokio::time::sleep(Duration::from_millis(50)).await,
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if tokio::time::Instant::now() < moment => {}
+            Err(std::fs::TryLockError::WouldBlock) if retiring.exists() => {
+                if !waited {
+                    crate::log!("waiting for the retiring scryned to drain");
+                    waited = true;
+                }
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "another scryned already serves this workspace",
+                ));
+            }
             Err(std::fs::TryLockError::Error(error)) => return Err(error),
         }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "another scryned already serves this workspace"))
+    // The lock's last holder has exited, so a retirement it marked is over.
+    match std::fs::remove_file(&retiring) {
+        Ok(()) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(file),
+        Err(error) => Err(error),
+    }
 }
 
 /// A started daemon. Dropping it stops its listeners.

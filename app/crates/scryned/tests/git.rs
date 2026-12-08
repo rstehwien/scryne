@@ -459,6 +459,32 @@ async fn discovery_walks_a_root_within_its_bounds_and_roots_know_their_repositor
     assert_eq!(missing["data"]["kind"], "notFound");
 }
 
+#[tokio::test]
+async fn an_observation_running_across_root_removal_does_not_bring_its_row_back() {
+    let daemon = daemon("{}");
+    repository(&daemon.work.join("a"), &[("f", "f\n")]);
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    client.mutate("git.discover", json!({"rootId": root["rootId"]})).await;
+    let id = client.repository(&daemon.work.join("a")).await["id"].clone();
+    let revision = client.root_row(&root).await["revision"].clone();
+
+    // The root goes while an observation of its repository is under way:
+    // the observation took the repository before `root.remove` forgot it.
+    let shared = &daemon.shared;
+    let params = serde_json::from_value(json!({"operationId": "opGone", "deadlineMs": 1000,
+        "rootId": root["rootId"], "expectedRevision": revision}))
+    .unwrap();
+    shared.workspace.root_remove(&shared.state, &params, T0).unwrap();
+    assert_eq!(client.repositories().await, Vec::<Value>::new());
+    let id = Id::new(id.as_str().unwrap()).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let observed = scryned::git::observe(shared, &id, deadline).await;
+    assert_eq!(observed.unwrap_err().kind(), Some(scryne_protocol::rpc::ErrorKind::NotFound));
+    assert_eq!(client.repositories().await, Vec::<Value>::new(), "the row stays removed");
+    assert!(shared.git.place(&id).is_err(), "and the repository is forgotten, so polling never brings it back");
+}
+
 // ----- status ------------------------------------------------------------------------
 
 #[tokio::test]

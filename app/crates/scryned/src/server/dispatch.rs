@@ -330,6 +330,9 @@ async fn lifecycle(shared: &Arc<Shared>, call: Call, received: Instant) -> Resul
         Begun::Run(operation) => operation,
     };
     if confirmed.is_none() {
+        if let Err(error) = crate::daemon::mark_retiring(&shared.workspace.state_dir(), &shared.incarnation) {
+            crate::log!("retiring: {error}; a replacement started now refuses rather than waits");
+        }
         let done = shared.ops.run_now(operation, |_| Ok(to_value(&Retired { state: DaemonState::Draining })));
         retire_when_drained(shared);
         crate::log!("retiring: draining sessions and operations");

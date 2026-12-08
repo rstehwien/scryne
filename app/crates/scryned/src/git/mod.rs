@@ -369,7 +369,11 @@ pub async fn observe(shared: &Arc<Shared>, id: &Id, deadline: Instant) -> Result
     let items = Arc::new(items);
     let digest = Digest::of(serde_json::to_string(&*items).expect("items serialize").as_bytes());
     let changed_items = repo.digest != Some(digest);
-    publish(shared, id, &value, changed_items)?;
+    if !publish(shared, id, &value, changed_items)? {
+        // The root went while `git` ran: its repositories went with it.
+        git.repos().remove(id);
+        return Err(not_found());
+    }
     if let Some(kept) = git.repos().get_mut(id) {
         kept.stamp = stamp;
         kept.items = Arc::clone(&items);
@@ -379,23 +383,28 @@ pub async fn observe(shared: &Arc<Shared>, id: &Id, deadline: Instant) -> Result
     Ok(items)
 }
 
-/// Puts a repository row unless only its observation time changed.
-fn publish(shared: &Shared, id: &Id, value: &RepositoryValue, changed_items: bool) -> Result<(), RpcError> {
+/// Puts a repository row unless only its observation time changed, and
+/// only while its root is there: an observation that ran across
+/// `root.remove` must not bring the row back. False when the root is gone.
+fn publish(shared: &Shared, id: &Id, value: &RepositoryValue, changed_items: bool) -> Result<bool, RpcError> {
     let Value::Object(object) = serde_json::to_value(value).expect("rows serialize") else {
         unreachable!("row values are objects")
     };
     shared.state.commit(shared.ops.now_ms(), |rows| {
+        if !rows.contains_key(&("root".to_string(), value.root_id.clone())) {
+            return Ok((Vec::new(), false));
+        }
         if let Some(row) = rows.get(&("repository".to_string(), id.clone()))
             && !changed_items
         {
             let mut same = object.clone();
             same.insert("observedAt".into(), row.value.get("observedAt").cloned().unwrap_or(Value::Null));
             if same == row.value {
-                return Ok((Vec::new(), ()));
+                return Ok((Vec::new(), true));
             }
         }
         let row = Row { kind: "repository".into(), id: id.clone(), revision: crate::server::new_id(), value: object };
-        Ok((vec![put(row)], ()))
+        Ok((vec![put(row)], true))
     })
 }
 

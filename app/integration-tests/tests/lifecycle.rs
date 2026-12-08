@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use scryne_integration_tests::stop_children;
 use scryne_integration_tests::{ChildDaemon, Detached, Watched, World, code, err, fields, gone, out, scryned};
 #[cfg(unix)]
-use scryne_integration_tests::{alive, ends, reap, until_answering};
+use scryne_integration_tests::{alive, ends, reap};
 use scryned::daemon;
 
 /// Logs in and registers the work directory as a root.
@@ -184,9 +184,10 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
     let refused = world.scry(&["new", "--cwd", world.work.to_str().unwrap(), "--", "/bin/sh"], "");
     assert_eq!(code(&refused), 1, "no new sessions while draining: {}", err(&refused));
 
-    // The replacement waits on the lock while the old daemon drains.
+    // The replacement waits on the lock while the old daemon drains, past
+    // the moment in which a refusal is retried.
     let mut replacement = ChildDaemon::spawn(&world);
-    std::thread::sleep(Duration::from_millis(500));
+    assert!(replacement.logs("waiting for the retiring scryned to drain"), "{}", replacement.stderr());
     assert!(replacement.running());
     assert!(old.running(), "a running session keeps the retiring daemon");
     assert_eq!(daemon::read_descriptor(&world.paths).unwrap().incarnation, before, "the old daemon still serves");
@@ -199,7 +200,7 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
     let exited = old.exits();
     reap(&shell);
     assert!(exited, "the drained daemon exits");
-    until_answering(&world);
+    replacement.until_answering(&world);
     let after = daemon::read_descriptor(&world.paths).unwrap().incarnation;
     assert_ne!(before, after, "the replacement took the lock");
     assert!(replacement.running());

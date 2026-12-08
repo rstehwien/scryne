@@ -1262,7 +1262,7 @@ CI:
   `lifecycle::a_retiring_daemon_keeps_the_lock_until_its_sessions_end`
   (Ubuntu, 47951940900) and
   `tui::saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart`
-  (macOS bundle, 47974959683). These are flaky, not fixed here.
+  (macOS bundle, 47974959683). All three are fixed in the follow-up below.
 - Run 47998270951 (the next push, no code change): green on all six jobs.
   Its `scryne-ubuntu-latest` artifact holds `scry`, `scryned` and
   `scryne_client.wasm` in one directory.
@@ -1270,3 +1270,15 @@ CI:
 Deviations: `nav_mut`'s callers keep their names and assertions; only
 their calls change. The editor script's two-minute bound is new test code:
 `Spawned` ends `scry`, not the editor it started.
+
+Flaky-test follow-up (all nine `AGENTS.md` checks pass; 629 tests):
+
+| Test | Cause | Fix |
+| --- | --- | --- |
+| `git::discovery_walks_a_root_…` | An observation in flight across `root.remove` put its `repository` row back. | `publish` checks the root in the same commit; `observe` forgets the repo. New test `an_observation_running_across_root_removal_does_not_bring_its_row_back`. Under load: 9/1300 failed before, 0/2000 after. |
+| `lifecycle::a_retiring_daemon_keeps_the_lock_…` | A replacement waited only ~1 s for the lock, not for retirement as the protocol says. | Retire writes `scryned.retiring`; a replacement keeps waiting while it is there; the next lock holder removes it. The test waits for the replacement's "waiting" log instead of sleeping. Pinned to one CPU: 5/110 failed before, 0/120 after. |
+| `tui::saves_check_the_revision_…` | The test pressed Save after the lookups but before alpha reconnected and the document was re-read, so Save refused. | The test also waits for `live()` and `stale.is_none()`. Reproduced only with injected delays (4/6 before, 0/9 after); 200/200 under load after. |
+
+Not fixed, for a later spec: a replacement started during `daemon stop`'s
+closing window still refuses after 1 s; Save pressed after a restart but
+before the re-read reports a false conflict (nothing is written).

@@ -47,17 +47,6 @@ pub fn serve(world: &World, settings: Settings) -> InProcess {
     InProcess { addresses, stop: Some(stop), thread: Some(thread) }
 }
 
-/// Waits up to ten seconds for a daemon to answer at `world`'s descriptor.
-pub fn until_answering(world: &World) {
-    for _ in 0..400 {
-        if daemon::answering(&world.paths).is_some() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    panic!("the daemon never answered");
-}
-
 /// `scryned serve` as a child process with a world's directories, as a
 /// user's service manager or a host reached over SSH runs it. Its stderr
 /// goes to `scryned-serve.log` in the world. Dropped, it is stopped as a
@@ -84,26 +73,49 @@ impl ChildDaemon {
     /// with what it wrote to stderr.
     pub fn serve(world: &World) -> Self {
         let mut daemon = Self::spawn(world);
+        daemon.until_answering(world);
+        daemon
+    }
+
+    /// Waits up to ten seconds for a daemon to answer at `world`'s
+    /// descriptor; a panic with what this child wrote to stderr if none
+    /// does, or if this child exits first.
+    pub fn until_answering(&mut self, world: &World) {
         for _ in 0..400 {
             if daemon::answering(&world.paths).is_some() {
-                return daemon;
+                return;
             }
-            if !daemon.running() {
+            if !self.running() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        let state = match daemon.child.try_wait() {
+        let state = match self.child.try_wait() {
             Ok(Some(status)) => format!("exited ({status})"),
             _ => "never answered".to_string(),
         };
-        panic!("scryned serve {state}; its stderr:\n{}", daemon.stderr());
+        panic!("scryned serve {state}; its stderr:\n{}", self.stderr());
     }
 
     /// What it, and any `scryned serve` before it in the world, wrote to
     /// stderr.
     pub fn stderr(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// Whether its stderr comes to hold `text` within ten seconds, while
+    /// it runs.
+    pub fn logs(&mut self, text: &str) -> bool {
+        for _ in 0..400 {
+            if self.stderr().contains(text) {
+                return true;
+            }
+            if !self.running() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        self.stderr().contains(text)
     }
 
     pub fn id(&self) -> u32 {

@@ -45,7 +45,7 @@ pub use containers::{Container, container};
 pub use daemons::stop_detached;
 #[cfg(unix)]
 pub use daemons::stop_logged;
-pub use daemons::{ChildDaemon, Detached, InProcess, serve, stop_children, until_answering};
+pub use daemons::{ChildDaemon, Detached, InProcess, serve, stop_children};
 pub use forward::Forwarder;
 pub use keys::{Button, Key, Pointer};
 pub use process::{Spawned, appears, code, err, exit_within, fields, free_port, git, gone, out, output_within};
