@@ -1251,6 +1251,19 @@ Checks: all nine `AGENTS.md` checks pass (`cargo test --workspace`: 628
 passed, 0 failed, 0 ignored; `cargo audit`: warnings only). `rows.ps1` was
 not parsed locally (no `pwsh`); CI parses it.
 
+CI:
+
+- Run 47996199543: macOS and Windows verify green (the Windows host-name
+  test passed there). Ubuntu failed in `scryned`'s own
+  `git::discovery_walks_a_root_within_its_bounds_and_roots_know_their_repository`
+  (a repository row still listed after `root.remove`), a test this phase
+  does not touch; the bundle jobs did not run. The two runs before this
+  phase failed in other untouched tests, once each:
+  `lifecycle::a_retiring_daemon_keeps_the_lock_until_its_sessions_end`
+  (Ubuntu, 47951940900) and
+  `tui::saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart`
+  (macOS bundle, 47974959683). These are flaky, not fixed here.
+
 Deviations: `nav_mut`'s callers keep their names and assertions; only
 their calls change. The editor script's two-minute bound is new test code:
 `Spawned` ends `scry`, not the editor it started.
