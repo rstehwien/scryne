@@ -516,24 +516,40 @@ if ($Restart) {
         if (Test-Path $Saved) { Write-Host "$Saved is from an earlier start; run -Restart check first"; exit 2 }
         New-Item -ItemType Directory -Force $Work | Out-Null
         Set-RunEnvironment
-        Section 'W18 before: a daemon with a running session'
-        Write-HostInfo
-        if ((Run $Scryned @('start')) -and (Has 'scryned started')) { Pass 'daemon starts' } else { Fail 'daemon starts' }
-        Connect-Local $Label
-        Scry root add $Work
-        $S = New-Session @('ping.exe', '-t', '127.0.0.1')
-        Check "session $S runs ping -t" (Test-Running $S)
-        $daemon = @(Get-Ours | ForEach-Object Id)
-        $descriptor = Get-Content (Join-Path $env:SCRYNED_STATE_DIR 'run\endpoint.json') -Raw | ConvertFrom-Json
-        Say "  daemon $($daemon -join ', '), incarnation $($descriptor.incarnation), booted $boot"
-        @{ session = $S; daemon = $daemon; incarnation = $descriptor.incarnation; boot = $boot.ToString('o'); bin = $B } |
-            ConvertTo-Json | Set-Content -Path $Saved -Encoding UTF8
-        Say ''
-        Say 'Now sign out and in, or restart Windows. Then, in Windows Terminal, from this directory:'
-        Say "  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Restart check `"$B`""
-        Say 'Run start and check once for a sign-out and once for a restart.'
-        $completed = $true
-        Write-Result
+        try {
+            Section 'W18 before: a daemon with a running session'
+            Write-HostInfo
+            if ((Run $Scryned @('start')) -and (Has 'scryned started')) { Pass 'daemon starts' } else { Fail 'daemon starts' }
+            Connect-Local $Label
+            Scry root add $Work
+            $S = New-Session @('ping.exe', '-t', '127.0.0.1')
+            Check "session $S runs ping -t" (Test-Running $S)
+            $daemon = @(Get-Ours | ForEach-Object Id)
+            $descriptor = Get-Content (Join-Path $env:SCRYNED_STATE_DIR 'run\endpoint.json') -Raw | ConvertFrom-Json
+            Say "  daemon $($daemon -join ', '), incarnation $($descriptor.incarnation), booted $boot"
+            @{ session = $S; daemon = $daemon; incarnation = $descriptor.incarnation; boot = $boot.ToString('o'); bin = $B } |
+                ConvertTo-Json | Set-Content -Path $Saved -Encoding UTF8
+            Say ''
+            Say 'Now sign out and in, or restart Windows. Then, in Windows Terminal, from this directory:'
+            Say "  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Restart check `"$B`""
+            Say 'Run start and check once for a sign-out and once for a restart.'
+            $completed = $true
+        } finally {
+            # As rows.sh's abandon_start: a start that did not finish leaves
+            # no daemon, folder, credential or saved state, so the next start
+            # can run.
+            if (-not $completed) {
+                Say ''
+                Say '== Interrupted'
+                Section 'Clean up'
+                $stopped = Stop-Ours
+                cmdkey "/delete:$Label.scryne" *> $null
+                Remove-Item -Recurse -Force $W -ErrorAction SilentlyContinue
+                Remove-Item -Force $Saved -ErrorAction SilentlyContinue
+                Say "  stopped $stopped daemon(s) this run started and removed $W"
+            }
+            Write-Result
+        }
         exit ([int]($script:failed -ne 0))
     }
     if (-not (Test-Path $Saved)) { Write-Host "no ${Saved}: run -Restart start first"; exit 2 }

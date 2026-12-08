@@ -9,8 +9,6 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
-#[cfg(windows)]
-use std::process::Child;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -107,7 +105,7 @@ fn a_killed_client_leaves_its_session_running_and_attachable() {
     login(&world);
     let session = start_session(&world, "client.pid");
     let shell = pid_of(&world, "client.pid");
-    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
+    let mut attach = world.spawn(&["attach", &session]);
     let screen = Watched::new(attach.stdout.take().unwrap());
     let mut keys = attach.stdin.take().unwrap();
     std::io::Write::write_all(&mut keys, b"before-kill\r").unwrap();
@@ -117,7 +115,7 @@ fn a_killed_client_leaves_its_session_running_and_attachable() {
     assert_eq!(world.state_of(&session), "running", "the session outlives its client");
     assert!(alive(&shell));
 
-    let mut again = world.command(&["attach", &session]).spawn().unwrap();
+    let mut again = world.spawn(&["attach", &session]);
     let screen = Watched::new(again.stdout.take().unwrap());
     screen.wait_for("before-kill");
     let mut keys = again.stdin.take().unwrap();
@@ -208,18 +206,6 @@ fn a_retiring_daemon_keeps_the_lock_until_its_sessions_end() {
     assert!(world.inspect().iter().any(|(name, value)| name == "state" && value == "running"));
 }
 
-/// Ends the attach if the test fails before it does.
-#[cfg(windows)]
-struct Attached(Child);
-
-#[cfg(windows)]
-impl Drop for Attached {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 #[cfg(windows)]
 #[test]
 fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
@@ -233,10 +219,10 @@ fn ctrl_c_stops_a_program_in_a_session_of_a_started_daemon() {
     assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
     let session = String::from_utf8_lossy(&created.stdout).trim().to_string();
 
-    let mut attach = Attached(world.command(&["attach", &session]).spawn().unwrap());
-    let screen = Watched::new(attach.0.stdout.take().unwrap());
+    let mut attach = world.spawn(&["attach", &session]);
+    let screen = Watched::new(attach.stdout.take().unwrap());
     screen.wait_for("127.0.0.1");
-    let mut keys = attach.0.stdin.take().unwrap();
+    let mut keys = attach.stdin.take().unwrap();
     keys.write_all(b"\x03").unwrap();
     keys.flush().unwrap();
 
@@ -428,6 +414,33 @@ fn scryned_start_starts_a_daemon_once_and_a_second_start_finds_it_running() {
     assert_eq!(code(&world.scry(&["ls"], "")), 0);
 }
 
+/// A started daemon nobody logged in to refuses `scry daemon stop`; its
+/// guard still ends it, so a failed test leaves no daemon behind.
+#[test]
+fn a_started_daemon_that_refuses_to_stop_ends_with_its_guard() {
+    let world = World::new();
+    let daemon = Detached::start(&world);
+    assert!(daemon::answering(&world.paths).is_some());
+    assert!(!world.stop(), "nobody logged in, so the stop is refused");
+    drop(daemon);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while daemon::answering(&world.paths).is_some() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(daemon::answering(&world.paths).is_none(), "the daemon outlived its guard");
+}
+
+/// A `scryned serve` that cannot start fails its test with the reason it
+/// wrote to stderr.
+#[test]
+fn a_child_daemon_that_cannot_start_shows_its_stderr() {
+    let world = World::new();
+    std::fs::write(&world.paths.settings, "{ not json").unwrap();
+    let failed = std::panic::catch_unwind(|| ChildDaemon::serve(&world)).map(drop).unwrap_err();
+    let message = failed.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("exited") && message.contains("invalid JSON"), "{message}");
+}
+
 /// A client ended at once (SIGKILL; on Windows as Task Manager ends it)
 /// leaves the session running, and control free for the next client within
 /// five seconds.
@@ -439,7 +452,7 @@ fn a_killed_attach_leaves_its_session_running_and_control_free_within_five_secon
     let (program, ready) = waiting();
     let session = new_session(&world, &work, program);
 
-    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
+    let mut attach = world.spawn(&["attach", &session]);
     let screen = Watched::new(attach.stdout.take().unwrap());
     screen.wait_for(ready);
     let mut keys = attach.stdin.take().unwrap();
@@ -455,7 +468,7 @@ fn a_killed_attach_leaves_its_session_running_and_control_free_within_five_secon
     }
     assert_eq!(row.get(2..4), Some(&["running".to_string(), "free".to_string()][..]), "{row:?}");
 
-    let mut again = world.command(&["attach", &session]).spawn().unwrap();
+    let mut again = world.spawn(&["attach", &session]);
     let screen = Watched::new(again.stdout.take().unwrap());
     screen.wait_for("killed-client");
     let mut keys = again.stdin.take().unwrap();

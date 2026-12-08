@@ -292,8 +292,8 @@ impl App {
     }
 
     fn activate(&mut self, workspace: &str, project: &Id) {
-        self.nav.activate(workspace, project);
-        self.nav.select(Key::Project(workspace.to_string(), project.clone()));
+        self.activate_project(workspace, project);
+        self.select_row(Key::Project(workspace.to_string(), project.clone()));
         self.dirty = true;
     }
 

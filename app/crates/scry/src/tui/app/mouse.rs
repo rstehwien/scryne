@@ -280,7 +280,7 @@ impl App {
             Some(Hit::Content { group }) => self.focus_group(&group),
             Some(Hit::NavRow { group, key }) => {
                 self.focus_group(&group);
-                self.nav.select(key);
+                self.select_row(key);
                 if double {
                     self.navigator_enter();
                     // A double-click opens a file to keep.
@@ -318,7 +318,7 @@ impl App {
         let target = match hit {
             Some(Hit::NavRow { group, key }) => {
                 self.focus_group(&group);
-                self.nav.select(key.clone());
+                self.select_row(key.clone());
                 let item = nav_item(&key);
                 let tab = self.openable(&item).and_then(|(resource, ..)| self.panels.find(&resource));
                 Target { item, tab, group: Some(group) }

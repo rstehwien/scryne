@@ -223,7 +223,7 @@ mod a04 {
     use std::process::ChildStdin;
     use std::time::Instant;
 
-    use scryne_integration_tests::Watched;
+    use scryne_integration_tests::{Spawned, Watched};
     use scryne_protocol::types::Digest;
     use serde_json::{Value, json};
 
@@ -415,14 +415,14 @@ exec cat
 
     /// `scry attach` through pipes, as a script would use it.
     struct Attach {
-        child: std::process::Child,
+        child: Spawned,
         keys: ChildStdin,
         screen: Watched,
     }
 
     impl Attach {
         fn new(world: &World, session: &str) -> Self {
-            let mut child = world.command(&["attach", session]).spawn().unwrap();
+            let mut child = world.spawn(&["attach", session]);
             let screen = Watched::new(child.stdout.take().unwrap());
             let keys = child.stdin.take().unwrap();
             Self { child, keys, screen }

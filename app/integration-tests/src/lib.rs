@@ -3,7 +3,8 @@
 //! `tests/` and uses it.
 //!
 //! - [`World`]: temporary daemon and client directories and the environment
-//!   every program a test starts gets.
+//!   every program a test starts gets; `scry` run with a time limit, or
+//!   spawned as a [`Spawned`] child that is killed if the test fails.
 //! - [`serve`], [`ChildDaemon`] and [`Detached`]: a daemon in this process,
 //!   `scryned serve` as a child, and the daemon `scryned start` launched.
 //! - [`programs`]: the built `scry` and `scryned` (built once per test
@@ -42,12 +43,14 @@ pub mod world;
 pub use containers::{Container, container};
 #[cfg(target_os = "linux")]
 pub use daemons::stop_detached;
+#[cfg(unix)]
+pub use daemons::stop_logged;
 pub use daemons::{ChildDaemon, Detached, InProcess, serve, stop_children, until_answering};
 pub use forward::Forwarder;
 pub use keys::{Button, Key, Pointer};
+pub use process::{Spawned, appears, code, err, exit_within, fields, free_port, git, gone, out, output_within};
 #[cfg(unix)]
 pub use process::{alive, ends, kill_helper, reap};
-pub use process::{appears, code, err, exit_within, fields, free_port, git, gone, out};
 pub use programs::{bin_dir, crate_dir, find, fixtures, repo_root, scry, scryned, wasm};
 pub use sandbox::Sandbox;
 pub use shot::Shot;

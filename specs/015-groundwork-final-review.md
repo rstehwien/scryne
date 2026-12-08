@@ -86,7 +86,7 @@ None.
 
 ## Important improvements
 
-- [ ] **I1 The bundle fails against CI's binaries without Rust.**
+- [x] **I1 The bundle fails against CI's binaries without Rust.**
   - What happens: `programs::wasm()` (`programs.rs:57`) builds
     `scryne_client.wasm` with cargo unless `SCRYNE_TEST_BIN` holds one. The
     `scryne-<os>` artifact has no wasm, so `rows.sh --suite …/run-suite.sh
@@ -95,14 +95,14 @@ None.
   - Fix: add the wasm to the `scryne-<os>` artifact, or let `run-suite` point
     a separate variable at `bin/`. Make the error name the missing file, not
     `SCRYNE_TEST_BIN`.
-- [ ] **I2 The Windows host name is the NetBIOS name.**
+- [x] **I2 The Windows host name is the NetBIOS name.**
   - What happens: `platform/windows/mod.rs:26` reads `COMPUTERNAME`, which is
     uppercase, capped at 15 characters, and overridable. Shells report the DNS
     name. On a machine whose name is longer than 15 characters, every local
     OSC 7 report is dropped and `liveCwd` stays null. The test can't catch
     this, because it builds its URL from `host_name()` itself.
   - Fix: `GetComputerNameExW(ComputerNameDnsHostname)`.
-- [ ] **I3 The harness leaks processes when a test panics.**
+- [x] **I3 The harness leaks processes when a test panics.**
   - `World::scry` (`world.rs:101`) waits with no limit, so a hung `scry`
     stalls the whole binary.
   - Spawned `scry attach` children and the scripted editor loop
@@ -112,23 +112,23 @@ None.
     fails to start loses its reason.
   - Fix: one kill-on-drop `Spawned` guard, a time limit on `scry`, a
     `stop_detached` fallback, and stderr in a log the panic shows.
-- [ ] **I4 sshd test sessions are only partly isolated.**
+- [x] **I4 sshd test sessions are only partly isolated.**
   - What happens: `sshd.rs:45` sets only `SCRYNED_STATE_DIR` and
     `SCRYNED_CONFIG`. The remote side runs with the developer's real HOME and
     `~/.bashrc`, against the rule that tests never touch the user's own
     directories. This was carried over from the old `routes.rs`.
   - Fix: also set `SCRYNED_RUNTIME_DIR` and `SCRYNE_CLIENT_DIR`, and point
     HOME at the world.
-- [ ] **I5 Plan Evidence calls failed runs green.** Eight lines say "run
+- [x] **I5 Plan Evidence calls failed runs green.** Eight lines say "run
   47879165343, green". That run, and 47891217094, concluded `failure`; their
   verify jobs were green. Commit 4c05ad4 (the render-runner timing fix) is in
   no Evidence block. Fix: say "verify jobs green", and name 47949303437 as the
   all-green run.
-- [ ] **I6 A failed `rows.ps1 -Restart start` cleans up nothing.**
+- [x] **I6 A failed `rows.ps1 -Restart start` cleans up nothing.**
   - What happens: `rows.ps1:515-538` has no try/finally, unlike `rows.sh`'s
     `abandon_start`. A failed start leaves a daemon and
     `$HOME\scryne-rows-restart` behind, and the next start then fails.
-- [ ] **I7 `App` has `pub` accessors used only by tests.**
+- [x] **I7 `App` has `pub` accessors used only by tests.**
   - What happens: `app.rs:183-230` adds `workspaces()`, `nav_mut()` and eight
     more. Production code still sets `app.documents` and `app.now` directly
     (`tui/mod.rs:261,402…`), so there are two ways to do the same thing.

@@ -25,7 +25,8 @@ Terminal.
 ### From CI
 
 Each push runs `.github/workflows/ci.yml` on Ubuntu, macOS and Windows, and
-keeps that runner's release binaries as an artifact: `scryne-macos-latest`
+keeps that runner's release `scry`, `scryned` and `scryne_client.wasm` (the
+WebAssembly client core the suite runs) as an artifact: `scryne-macos-latest`
 (arm64), `scryne-windows-latest` (x86-64) and `scryne-ubuntu-latest` (Linux
 x86-64). Beside each is `scryne-tests-<os>`, [the test
 bundle](#the-test-bundle) for the same build. CI builds no Linux arm64

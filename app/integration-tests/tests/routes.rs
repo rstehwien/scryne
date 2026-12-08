@@ -14,7 +14,7 @@ use std::time::Duration;
 #[cfg(unix)]
 use scryne_integration_tests::require::skip;
 #[cfg(unix)]
-use scryne_integration_tests::sshd::{SSHD_PLACES, Sshd};
+use scryne_integration_tests::sshd::{SSHD_PLACES, Sshd, session_env};
 #[cfg(unix)]
 use scryne_integration_tests::{ChildDaemon, Watched, exit_within, fields, find, kill_helper, scry};
 use scryne_integration_tests::{Forwarder, World, code, err, out, serve};
@@ -53,7 +53,7 @@ fn session_flow(world: &World, name: &str, dir: &str, cut: &dyn Fn(u32)) {
     let listed = fields(&world.scry(&["ls"], ""));
     assert_eq!((listed[0].as_str(), listed[2].as_str()), (session.as_str(), "running"), "{listed:?}");
 
-    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
+    let mut attach = world.spawn(&["attach", &session]);
     let screen = Watched::new(attach.stdout.take().unwrap());
     screen.wait_for("route-ready");
     let mut keys = attach.stdin.take().unwrap();
@@ -76,7 +76,7 @@ fn session_flow(world: &World, name: &str, dir: &str, cut: &dyn Fn(u32)) {
         "the session outlived the route"
     );
     // A new attach over a new route (a new helper, for a remote route).
-    let mut again = world.command(&["attach", &session]).spawn().unwrap();
+    let mut again = world.spawn(&["attach", &session]);
     let screen = Watched::new(again.stdout.take().unwrap());
     screen.wait_for("typed-over-route");
     let mut keys = again.stdin.take().unwrap();
@@ -273,6 +273,33 @@ fn ssh_route_to_this_machine() {
         assert!(scryne_integration_tests::stop_detached(&world.paths.state), "the started daemon never stopped");
         assert_eq!(code(&listed), 0, "{}", err(&listed));
         assert!(started);
+    }
+}
+
+/// A session over the test `sshd` runs with the world's HOME and
+/// directories, never the user's own.
+#[cfg(unix)]
+#[test]
+fn ssh_sessions_run_with_the_worlds_home_and_directories() {
+    let test = "ssh_sessions_run_with_the_worlds_home_and_directories";
+    let Some(sshd) = find("sshd", SSHD_PLACES) else {
+        skip(test, "sshd", "no sshd on this host");
+        return;
+    };
+    for program in ["ssh", "ssh-keygen"] {
+        if find(program, &[]).is_none() {
+            skip(test, "sshd", &format!("no {program} on this host"));
+            return;
+        }
+    }
+    let world = World::new();
+    let server = Sshd::start(&world, &sshd);
+    let printed = std::process::Command::new(&server.trusting).args(["route-test", "env"]).output().unwrap();
+    assert_eq!(code(&printed), 0, "{}", err(&printed));
+    let printed = out(&printed);
+    for (name, value) in session_env(&world) {
+        let line = format!("{name}={}", value.display());
+        assert!(printed.lines().any(|set| set == line), "no {line} in the session's environment:\n{printed}");
     }
 }
 

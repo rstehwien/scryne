@@ -99,6 +99,14 @@ jobs:
           cargo deny check licenses
 
       - run: cargo build --release --workspace --bins
+      # The release client core goes beside the programs, so the suite runs
+      # against the scryne-<os> artifact with no Rust. The artifact keeps
+      # the layout below its files' common directory: one directory, flat.
+      - name: Release client core
+        shell: bash
+        run: |
+          cargo build --release -p scryne-client --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/release/scryne_client.wasm target/release/
       - uses: actions/upload-artifact@v7
         with:
           name: scryne-${{ matrix.os }}
@@ -107,6 +115,7 @@ jobs:
             app/target/release/scryned.exe
             app/target/release/scry
             app/target/release/scry.exe
+            app/target/release/scryne_client.wasm
           if-no-files-found: error
       # A tarball keeps the executable bits an artifact's zip loses. The
       # cache restores target/, with the last run's bundle, which make.sh

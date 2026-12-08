@@ -1,9 +1,120 @@
 //! Small helpers around processes and their output.
 
+use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// A child a test spawned, killed and reaped when dropped unless it has
+/// exited, so a test that fails leaves nothing of its own running. Its
+/// grandchildren are its own to end.
+pub struct Spawned(Option<Child>);
+
+impl Spawned {
+    pub fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// Its output once it exits, as [`Child::wait_with_output`] gives it.
+    pub fn wait_with_output(mut self) -> std::io::Result<Output> {
+        self.0.take().expect("a child until it is waited for").wait_with_output()
+    }
+}
+
+impl Deref for Spawned {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        self.0.as_ref().expect("a child until it is waited for")
+    }
+}
+
+impl DerefMut for Spawned {
+    fn deref_mut(&mut self) -> &mut Child {
+        self.0.as_mut().expect("a child until it is waited for")
+    }
+}
+
+impl Drop for Spawned {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take() else { return };
+        let ended = match child.try_wait() {
+            Ok(Some(_)) => true,
+            Ok(None) => child.kill().is_ok(),
+            Err(_) => false,
+        };
+        if ended {
+            let _ = child.wait();
+        }
+    }
+}
+
+/// `command`'s output, given `stdin`, with its standard streams piped. When
+/// it runs past `limit` it is killed, and the error says so with what it had
+/// written.
+pub fn output_within(command: &mut Command, stdin: &[u8], limit: Duration) -> Result<Output, String> {
+    let deadline = Instant::now() + limit;
+    let args: Vec<_> = command.get_args().collect();
+    let command_shown = format!("{} {args:?}", Path::new(command.get_program()).display());
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = Spawned::new(command.spawn().map_err(|error| format!("cannot start {command_shown}: {error}"))?);
+    let mut input = child.stdin.take().expect("a piped stdin");
+    let stdin = stdin.to_vec();
+    // A child that never reads its input must not stall the wait.
+    std::thread::spawn(move || {
+        let _ = input.write_all(&stdin);
+    });
+    let (stdout, stdout_read) = kept(child.stdout.take().expect("a piped stdout"));
+    let (stderr, stderr_read) = kept(child.stderr.take().expect("a piped stderr"));
+    let past = |what: &str| {
+        format!(
+            "{command_shown} ran past {limit:?} ({what}); its stdout:\n{}\nits stderr:\n{}",
+            String::from_utf8_lossy(&stdout.lock().unwrap()),
+            String::from_utf8_lossy(&stderr.lock().unwrap())
+        )
+    };
+    for read in [stdout_read, stderr_read] {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if let Err(RecvTimeoutError::Timeout) = read.recv_timeout(left) {
+            return Err(past("its output stayed open"));
+        }
+    }
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| format!("waiting for {command_shown}: {error}"))? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            return Err(past("it never exited"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stdout = std::mem::take(&mut *stdout.lock().unwrap());
+    let stderr = std::mem::take(&mut *stderr.lock().unwrap());
+    Ok(Output { status, stdout, stderr })
+}
+
+/// What `from` gives, kept as it arrives, and a channel that closes at its
+/// end.
+fn kept(mut from: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, Receiver<()>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let keep = Arc::clone(&seen);
+    let (ended, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ended = ended;
+        let mut buffer = [0; 8192];
+        while let Ok(n) = from.read(&mut buffer) {
+            if n == 0 {
+                break;
+            }
+            keep.lock().unwrap().extend_from_slice(&buffer[..n]);
+        }
+    });
+    (seen, end)
+}
 
 /// A program's exit code; -1 when a signal ended it.
 pub fn code(output: &Output) -> i32 {
@@ -107,4 +218,65 @@ pub fn git(dir: &Path, args: &[&str]) {
         .status()
         .unwrap();
     assert!(status.success(), "git {args:?}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that runs for a minute and reads no input.
+    fn lingering() -> Command {
+        if cfg!(windows) {
+            let mut command = Command::new("ping");
+            command.args(["-n", "60", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = Command::new("sleep");
+            command.arg("60");
+            command
+        }
+    }
+
+    /// Whether process `pid` runs, as the host's own tools say.
+    fn running(pid: u32) -> bool {
+        if cfg!(windows) {
+            let listed = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+            String::from_utf8_lossy(&listed.stdout).split_whitespace().any(|word| word == pid.to_string())
+        } else {
+            Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success()
+        }
+    }
+
+    #[test]
+    fn a_spawned_child_is_killed_when_dropped() {
+        let child = Spawned::new(lingering().stdout(Stdio::null()).spawn().unwrap());
+        let pid = child.id();
+        assert!(running(pid));
+        drop(child);
+        assert!(!running(pid), "{pid} outlived its guard");
+    }
+
+    #[test]
+    fn a_child_that_exited_is_only_reaped() {
+        let mut child = Spawned::new(Command::new(if cfg!(windows) { "whoami" } else { "true" }).spawn().unwrap());
+        assert!(child.wait().unwrap().success());
+        drop(child);
+    }
+
+    #[test]
+    fn output_past_its_limit_is_an_error_and_the_child_is_killed() {
+        let started = Instant::now();
+        let overran = output_within(&mut lingering(), b"", Duration::from_millis(500)).unwrap_err();
+        assert!(overran.contains("ran past 500ms"), "{overran}");
+        assert!(started.elapsed() < Duration::from_secs(30), "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn output_within_its_limit_is_the_programs_output() {
+        let mut echo = Command::new(if cfg!(windows) { "findstr" } else { "grep" });
+        echo.arg("x");
+        let output = output_within(&mut echo, b"x marks\nnot this\n", Duration::from_secs(60)).unwrap();
+        assert!(output.status.success());
+        assert_eq!(out(&output).trim_end(), "x marks");
+    }
 }

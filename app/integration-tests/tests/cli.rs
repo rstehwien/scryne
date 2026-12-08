@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use scryne_integration_tests::watch::bare;
-use scryne_integration_tests::{Forwarder, Watched, World, appears, code, err, fields, git, out, scryned, serve};
+use scryne_integration_tests::{
+    Forwarder, Spawned, Watched, World, appears, code, err, fields, git, out, scryned, serve,
+};
 #[cfg(unix)]
 use scryne_integration_tests::{find, require::skip, scry};
 use scryne_protocol::descriptor::Descriptor;
@@ -351,7 +353,7 @@ fn terminal_sessions_from_new_to_remove() {
 
     // Attach through pipes: the screen arrives, typed input reaches the
     // program, and Ctrl+] detaches without ending the session.
-    let mut attach = world.command(&["attach", &session]).spawn().unwrap();
+    let mut attach = world.spawn(&["attach", &session]);
     let screen = Watched::new(attach.stdout.take().unwrap());
     screen.wait_for(sub.to_str().unwrap());
     let mut keys = attach.stdin.take().unwrap();
@@ -558,19 +560,20 @@ fn an_edit_saves_over_a_new_connection_once_the_editor_quits() {
     let waits = editor(
         &world,
         "waits",
+        // It gives up after two minutes, so a failed test leaves no editor
+        // waiting.
         &format!(
-            r#"touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; printf 'edited\n' >> "$1""#,
+            r#"touch '{}'; n=0; while [ ! -e '{}' ]; do n=$((n + 1)); [ "$n" -gt 2400 ] && exit 1; sleep 0.05; done; printf 'edited\n' >> "$1""#,
             opened.display(),
             go.display()
         ),
         &format!(
-            "echo.> \"{}\"\r\n:wait\r\nif not exist \"{}\" (ping -n 2 127.0.0.1 >nul & goto wait)\r\necho edited>> %1",
+            "echo.> \"{}\"\r\nset n=0\r\n:wait\r\nif exist \"{}\" goto done\r\nset /a n+=1\r\nif %n% gtr 120 exit /b 1\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:done\r\necho edited>> %1",
             opened.display(),
             go.display()
         ),
     );
-    let edit =
-        world.command_with(&["edit", notes.to_str().unwrap()], &[("VISUAL", waits.as_os_str())]).spawn().unwrap();
+    let edit = world.spawn_with(&["edit", notes.to_str().unwrap()], &[("VISUAL", waits.as_os_str())]);
     assert!(appears(&opened), "the editor never started");
     proxy.cut();
     std::fs::write(&go, "").unwrap();
@@ -663,7 +666,7 @@ fn files_stat_list_read_put_watch_and_edit() {
     assert_eq!(pending(&world), Vec::<Value>::new(), "settled saves leave no record");
 
     // watch: the subscription, then a change.
-    let mut watch = world.command(&["watch", path, "--count", "1"]).spawn().unwrap();
+    let mut watch = world.spawn(&["watch", path, "--count", "1"]);
     let mut stdout = std::io::BufReader::new(watch.stdout.take().unwrap());
     let mut first = String::new();
     std::io::BufRead::read_line(&mut stdout, &mut first).unwrap();
@@ -830,8 +833,8 @@ fn listed(world: &World, session: &str) -> Vec<String> {
 }
 
 /// `scry attach` through pipes: the process, its screen and its keys.
-fn attached(world: &World, session: &str) -> (std::process::Child, Watched, std::process::ChildStdin) {
-    let mut attach = world.command(&["attach", session]).spawn().unwrap();
+fn attached(world: &World, session: &str) -> (Spawned, Watched, std::process::ChildStdin) {
+    let mut attach = world.spawn(&["attach", session]);
     let screen = Watched::new(attach.stdout.take().unwrap());
     let keys = attach.stdin.take().unwrap();
     (attach, screen, keys)
@@ -843,7 +846,7 @@ fn typed(keys: &mut std::process::ChildStdin, text: &str) {
 }
 
 /// Ctrl+] detaches; `scry attach` once it has exited.
-fn detach(attach: std::process::Child, mut keys: std::process::ChildStdin) -> Output {
+fn detach(attach: Spawned, mut keys: std::process::ChildStdin) -> Output {
     typed(&mut keys, "\x1d");
     attach.wait_with_output().unwrap()
 }

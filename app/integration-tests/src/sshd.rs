@@ -13,8 +13,9 @@ pub const SSHD_PLACES: &[&str] = &["/usr/sbin/sshd", "/usr/local/sbin/sshd", "/o
 
 /// An unprivileged `sshd` with its own host key, an authorized user key, and
 /// `ssh` wrappers that verify the host against a known key or another one.
-/// Sessions get the world's daemon directories, as the daemon's host would
-/// have them. Killed when dropped.
+/// Sessions get the world's directories and HOME ([`session_env`]), as the
+/// daemon's host would have them, and run no `~/.ssh/rc`. Killed when
+/// dropped.
 pub struct Sshd {
     child: Child,
     /// An `ssh` that trusts the server's host key, for host `route-test`.
@@ -44,11 +45,14 @@ impl Sshd {
             format!(
                 "ListenAddress 127.0.0.1\nPort {port}\nHostKey {host}\nAuthorizedKeysFile {keys}\nPidFile none\n\
                  StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-                 SetEnv SCRYNED_STATE_DIR={state} SCRYNED_CONFIG={settings}\n",
+                 PermitUserRC no\nSetEnv {env}\n",
                 host = dir.join("host").display(),
                 keys = dir.join("authorized_keys").display(),
-                state = world.paths.state.display(),
-                settings = world.paths.settings.display(),
+                env = session_env(world)
+                    .iter()
+                    .map(|(name, value)| format!("{name}={}", value.display()))
+                    .collect::<Vec<_>>()
+                    .join(" "),
             ),
         )
         .unwrap();
@@ -95,9 +99,40 @@ impl Sshd {
     }
 }
 
+/// The variables an SSH session gets on top of `sshd`'s own, overriding
+/// them: the world's HOME, so the login shell reads no startup file of the
+/// user's, and the world's daemon and client directories.
+pub fn session_env(world: &World) -> Vec<(&'static str, &Path)> {
+    vec![
+        ("HOME", &world.root),
+        ("SCRYNED_STATE_DIR", &world.paths.state),
+        ("SCRYNED_CONFIG", &world.paths.settings),
+        ("SCRYNED_RUNTIME_DIR", &world.paths.runtime),
+        ("SCRYNE_CLIENT_DIR", &world.client),
+    ]
+}
+
 impl Drop for Sshd {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_gets_home_and_every_scryne_directory_inside_the_world() {
+        let world = World::new();
+        let env = session_env(&world);
+        let names: Vec<_> = env.iter().map(|(name, _)| *name).collect();
+        for name in ["HOME", "SCRYNED_STATE_DIR", "SCRYNED_CONFIG", "SCRYNED_RUNTIME_DIR", "SCRYNE_CLIENT_DIR"] {
+            assert!(names.contains(&name), "{name} is not set: {names:?}");
+        }
+        for (name, value) in env {
+            assert!(value.starts_with(&world.root), "{name}={} is outside the world", value.display());
+        }
     }
 }

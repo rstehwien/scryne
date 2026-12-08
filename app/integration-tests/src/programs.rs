@@ -54,10 +54,10 @@ pub fn scryned() -> PathBuf {
 /// the `cargo` running the tests, in the tests' profile.
 pub fn wasm() -> &'static Path {
     CORE.get_or_init(|| {
-        let given = std::env::var_os(BIN_VARIABLE).filter(|dir| !dir.is_empty()).map(|_| bin_dir().join(WASM));
-        match given.filter(|core| core.is_file()) {
+        let searched = std::env::var_os(BIN_VARIABLE).filter(|dir| !dir.is_empty()).map(|_| bin_dir());
+        match searched.map(|dir| dir.join(WASM)).filter(|core| core.is_file()) {
             Some(core) => core,
-            None => build_wasm(),
+            None => build_wasm(searched),
         }
     })
 }
@@ -161,8 +161,9 @@ fn built_wasm(messages: &str) -> Option<PathBuf> {
 }
 
 /// `cargo build` with `args`, by the `cargo` running the tests, in the
-/// tests' profile: its JSON messages, or a panic saying `what` failed.
-fn cargo_build(args: &[&str], what: &str) -> String {
+/// tests' profile: its JSON messages, or a panic saying `what` failed and,
+/// when cargo cannot run, what to do instead (`instead`).
+fn cargo_build(args: &[&str], what: &str, instead: &str) -> String {
     let cargo: OsString = std::env::var_os("CARGO")
         .or_else(|| option_env!("CARGO").map(OsString::from))
         .unwrap_or_else(|| "cargo".into());
@@ -173,7 +174,7 @@ fn cargo_build(args: &[&str], what: &str) -> String {
         .args(args)
         .args(profile_args(&test))
         .output()
-        .unwrap_or_else(|error| panic!("cannot run {}: {error}; set {BIN_VARIABLE}", cargo.display()));
+        .unwrap_or_else(|error| panic!("cannot run {} to build {what}: {error}; {instead}", cargo.display()));
     let messages = String::from_utf8_lossy(&built.stdout).into_owned();
     assert!(
         built.status.success(),
@@ -185,16 +186,28 @@ fn cargo_build(args: &[&str], what: &str) -> String {
 
 /// Builds `scry` and `scryned` with the `cargo` running the tests.
 fn build() -> PathBuf {
-    let messages = cargo_build(&["--bins", "-p", "scry", "-p", "scryned"], "scry and scryned");
+    let instead = format!("set {BIN_VARIABLE} to a directory holding built ones");
+    let messages = cargo_build(&["--bins", "-p", "scry", "-p", "scryned"], "scry and scryned", &instead);
     let dir = built_dir(&messages).unwrap_or_else(|| panic!("cargo build named no scry executable:\n{messages}"));
     given(&dir).unwrap_or_else(|why| panic!("{why}"))
 }
 
-/// Builds the WebAssembly client core with the `cargo` running the tests.
-fn build_wasm() -> PathBuf {
-    let messages =
-        cargo_build(&["-p", "scryne-client", "--target", "wasm32-unknown-unknown"], "the WebAssembly client core");
+/// Builds the WebAssembly client core with the `cargo` running the tests,
+/// once `searched` (`SCRYNE_TEST_BIN`'s directory, when it is set) has been
+/// found to hold none.
+fn build_wasm(searched: Option<&Path>) -> PathBuf {
+    let args = ["-p", "scryne-client", "--target", "wasm32-unknown-unknown"];
+    let messages = cargo_build(&args, WASM, &no_core(searched));
     built_wasm(&messages).unwrap_or_else(|| panic!("cargo build named no {WASM}:\n{messages}"))
+}
+
+/// What to do when there is no client core to run and cargo cannot build
+/// one: put `scryne_client.wasm` where the suite looked for it.
+fn no_core(searched: Option<&Path>) -> String {
+    match searched {
+        Some(dir) => format!("{} holds no {WASM}: put one there ({BIN_VARIABLE} names it)", dir.display()),
+        None => format!("set {BIN_VARIABLE} to a directory holding {WASM}"),
+    }
 }
 
 #[cfg(test)]
@@ -257,6 +270,15 @@ mod tests {
         .join("\n");
         assert_eq!(built_wasm(&messages), Some(PathBuf::from("/t/w/scryne_client.wasm")));
         assert_eq!(built_wasm(&messages[..messages.find('\n').unwrap()]), None);
+    }
+
+    #[test]
+    fn without_cargo_the_missing_core_and_where_it_was_looked_for_are_named() {
+        let dir = std::env::temp_dir().join("scryne-bin");
+        let named = no_core(Some(&dir));
+        assert!(named.contains("scryne_client.wasm") && named.contains(&dir.display().to_string()), "{named}");
+        let unset = no_core(None);
+        assert!(unset.contains("scryne_client.wasm") && unset.contains("SCRYNE_TEST_BIN"), "{unset}");
     }
 
     #[test]

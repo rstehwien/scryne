@@ -4,10 +4,10 @@
 //! daemon, client directories or credential store.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use scryne_protocol::descriptor::Descriptor;
 use scryne_protocol::methods::CredentialSource;
@@ -16,9 +16,14 @@ use scryned::credentials::Store;
 use scryned::paths::Paths;
 use scryned::{daemon, ops, platform};
 
+use crate::process::{Spawned, output_within};
 use crate::programs;
 
 static WORLDS: AtomicUsize = AtomicUsize::new(0);
+
+/// How long one `scry` command may run before its test fails: far past the
+/// slowest a CI runner takes, so only a hang reaches it.
+pub const SCRY_LIMIT: Duration = Duration::from_secs(120);
 
 /// Separate daemon and client directories for one test, removed when
 /// dropped.
@@ -96,16 +101,33 @@ impl World {
         command
     }
 
-    /// `scry`'s output, given `stdin`.
+    /// `scry` started with this world's directories, killed if the test
+    /// drops it running.
+    pub fn spawn(&self, args: &[&str]) -> Spawned {
+        self.spawn_with(args, &[])
+    }
+
+    /// `scry` started with this world's directories and `env` on top,
+    /// killed if the test drops it running.
+    pub fn spawn_with(&self, args: &[&str], env: &[(&str, &OsStr)]) -> Spawned {
+        Spawned::new(self.command_with(args, env).spawn().unwrap())
+    }
+
+    /// `scry`'s output, given `stdin`. It fails the test past
+    /// [`SCRY_LIMIT`].
     pub fn scry(&self, args: &[&str], stdin: &str) -> Output {
         self.scry_with(args, stdin, &[])
     }
 
-    /// `scry`'s output, given `stdin` and `env` on top.
+    /// `scry`'s output, given `stdin` and `env` on top. It fails the test
+    /// past [`SCRY_LIMIT`].
     pub fn scry_with(&self, args: &[&str], stdin: &str, env: &[(&str, &OsStr)]) -> Output {
-        let mut child = self.command_with(args, env).spawn().unwrap();
-        child.stdin.as_mut().unwrap().write_all(stdin.as_bytes()).unwrap();
-        child.wait_with_output().unwrap()
+        self.run(args, stdin, env).unwrap_or_else(|overran| panic!("{overran}"))
+    }
+
+    /// `scry`'s output, or why it has none: it ran past [`SCRY_LIMIT`].
+    fn run(&self, args: &[&str], stdin: &str, env: &[(&str, &OsStr)]) -> Result<Output, String> {
+        output_within(&mut self.command_with(args, env), stdin.as_bytes(), SCRY_LIMIT)
     }
 
     /// `scry`'s output, which must be a success.
@@ -163,13 +185,14 @@ impl World {
 
     /// `scry daemon stop` at the revision `scry daemon inspect` gives, for a
     /// daemon with no sessions running; whether it stopped.
+    /// It never panics, so a guard's `drop` can call it.
     pub fn stop(&self) -> bool {
-        let inspected = self.scry(&["daemon", "inspect"], "");
+        let Ok(inspected) = self.run(&["daemon", "inspect"], "", &[]) else { return false };
         let inspected = String::from_utf8_lossy(&inspected.stdout).into_owned();
         let Some(revision) = inspected.lines().find_map(|line| line.strip_prefix("revision\t")) else {
             return false;
         };
-        self.scry(&["daemon", "stop", "--rev", revision], "").status.success()
+        self.run(&["daemon", "stop", "--rev", revision], "", &[]).is_ok_and(|stopped| stopped.status.success())
     }
 }
 

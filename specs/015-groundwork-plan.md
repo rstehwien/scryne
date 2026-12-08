@@ -1,11 +1,11 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–08 complete. CI is green on all three verify jobs and all three bundle jobs (run 47949303437); each phase's CI lines below record the fixes it took. Phase 09: the review page was looked at by the developer; the by-hand review is deferred to `TODO.md` item 5. Final review: [015-groundwork-final-review.md](015-groundwork-final-review.md).
+Status: Phases 01–08 and 10 complete; Phase 10 CI is pending. Before Phase 10, CI was green on all three verify jobs and all three bundle jobs (run 47949303437); each phase's CI lines below record the fixes it took. Phase 09: the review page was looked at by the developer; the by-hand review is deferred to `TODO.md` item 5. Final review: [015-groundwork-final-review.md](015-groundwork-final-review.md).
 
 ## Run rules
 
-Phases 01–08 run one at a time, each in a fresh subagent; Phase 09 is the
+Phases 01–08 and 10 run one at a time, each in a fresh subagent; Phase 09 is the
 developer's. Each phase ends with a commit.
 
 - Pass every check in `AGENTS.md` before marking a phase complete.
@@ -147,7 +147,7 @@ Checks (Linux host):
   passed); a directory without the programs failed naming the variable and
   the missing `scry`.
 
-CI (run 47879165343, green):
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs):
 
 - macOS and Windows runners: pass.
 - `ctrl_c_stops_a_program_in_a_session_of_a_started_daemon` and
@@ -262,7 +262,7 @@ pass (562, was 550); both wasm32 builds pass; Windows clippy and build
 pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
 pass.
 
-CI (run 47879165343, green):
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs):
 
 - ConPTY passes the TUI's SGR mouse reports, alternate screen, mouse modes
   and bracketed paste through; the first-screen, mouse and quit tests pass.
@@ -383,7 +383,7 @@ pass (562, as before); both wasm32 builds pass; Windows clippy and build
 pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
 pass. `--test tui` ran three times: 15 passed each time.
 
-CI (run 47879165343, green): the macOS and Windows runners pass; no fix was needed.
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs): the macOS and Windows runners pass; no fix was needed.
 
 Deviations: none from the plan. "No field is `pub`" is read as no field
 with bare `pub`; the sibling modules that draw and act (`screen`,
@@ -470,7 +470,7 @@ pass (579, was 562); both wasm32 builds pass; Windows clippy and build
 pass; `cargo audit` pass (8 allowed warnings); `cargo deny check licenses`
 pass. No new dependency; `Cargo.lock` unchanged.
 
-CI (run 47879165343, green):
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs):
 
 - The captures pass on macOS and Windows. On Windows all thirteen failed at
   first, at the sandbox's `git push` to a `\\?\` remote (3de460c).
@@ -687,7 +687,7 @@ Checks (Linux host): `cargo fmt --all -- --check` pass; `cargo clippy
 wasm32 builds pass; Windows clippy and build pass; `cargo audit` pass (8
 allowed warnings); `cargo deny check licenses` pass. No new dependency.
 
-CI (run 47879165343, green):
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs):
 
 - *shell* in PowerShell: PSReadLine dropped a typed U+2713 coming through
   ConPTY, so the typed line is read by the console's own line input
@@ -809,7 +809,7 @@ warnings` pass; `cargo test --workspace` pass (590, was 588); both wasm32
 builds pass; Windows clippy and build pass; `cargo audit` pass (8 allowed
 warnings); `cargo deny check licenses` pass. No new dependency.
 
-CI (run 47879165343, green): `rows.ps1` and `run-suite.ps1` parse on the Windows
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs): `rows.ps1` and `run-suite.ps1` parse on the Windows
 runner. Pending a person, unchanged: every `--manual`/`-Manual` step, the
 SSH routes, `--restart` across a real sign-out or reboot, `--launchd`
 (never run), and all of `rows.ps1`.
@@ -979,7 +979,7 @@ References fixed: `app/README.md` (the script's row replaced by a note on
 the open 013 plan's A04 row. Phase 15's Evidence in 013 and closed specs
 are history and unchanged.
 
-CI (run 47879165343, green):
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs):
 
 - Every runner green with these requirements; nothing skips.
 - The WebAssembly test on Windows: its Node token was written in a
@@ -997,6 +997,9 @@ CI (run 47879165343, green):
   refuses to overwrite; the step clears `target/bundle` first (2cec9bf).
 - Ubuntu ran out of disk in the Windows cross-build; CI first removes the
   image's unused Android SDK, GHC and CodeQL (692563e).
+- Windows: the render runner's slow-diagram test could have its 601-node
+  diagram refused by the node limit before the 1 ms timeout fired; the
+  diagram now stays inside the limits (4c05ad4).
 - macOS: `routes.rs` imported `scryned::daemon` on every Unix while only
   Linux uses it, an unused import under `-D warnings` (3de460c).
 
@@ -1122,7 +1125,7 @@ bash shellcheck"`); both wasm32 builds pass; Windows clippy and build pass;
 No new dependency. The sandbox-script test also passed with
 `SCRYNE_TEST_ROOT` laid out as the bundle's `repo/`.
 
-CI (run 47879165343, green):
+CI (run 47879165343, verify jobs green; run 47949303437 green on all six jobs):
 
 - `tui-sandbox.ps1` with trailing options and its fixture agent passes on
   Windows after the state-directory fixes in Phase 01's CI lines (692563e);
@@ -1153,3 +1156,101 @@ Goal: the developer checks what tests cannot.
 
 ### Acceptance criteria
 - Each item marked passed, failed or deferred by the developer.
+
+## Phase 10 - Final-review improvements
+
+Goal: fix the important items I1–I7 from
+[the final review](015-groundwork-final-review.md).
+
+### Tasks
+- [x] I1: the `scryne-<os>` CI artifact carries a release
+      `scryne_client.wasm` beside `scry` and `scryned`, so the bundle passes
+      against it with no Rust. When the core is missing and cargo cannot run,
+      the error names `scryne_client.wasm` and where it was looked for.
+- [x] I2: Windows `host_name()` returns the DNS host name
+      (`GetComputerNameExW(ComputerNameDnsHostname)`), not `COMPUTERNAME`.
+- [x] I3: the harness kills what it spawns when a test panics: one
+      kill-on-drop guard for spawned children (attach clients, the scripted
+      editor loop), a time limit on `World::scry`, a `stop_detached` fallback
+      in `Detached::drop`, and a child daemon's stderr kept in a log that a
+      failed start shows.
+- [x] I4: the test `sshd` also sets `SCRYNED_RUNTIME_DIR`,
+      `SCRYNE_CLIENT_DIR` and HOME inside the world.
+- [x] I5: Evidence says "verify jobs green" for runs 47879165343 and
+      47891217094, names 47949303437 as the all-green run, and records 4c05ad4.
+- [x] I6: `rows.ps1 -Restart start` stops its daemon and removes its folder
+      when the start fails, as `rows.sh`'s `abandon_start` does.
+- [x] I7: production code sets `App` state through the same methods the tests
+      use, and `nav_mut()` is replaced by methods that say what they do.
+- [-] Mark I1–I7 `[x]` in the final review; run every `AGENTS.md` check;
+      push and get CI green on all six jobs.
+
+### Acceptance criteria
+- A test covers each of I1 (the error text), I3 and I4 where a test can reach
+  it; I2 compiles and lints for Windows and passes on the Windows runner.
+- Test count does not drop; every `AGENTS.md` check passes; CI is green.
+
+### Out of scope
+- C1–C9 and T1–T10, unless an I fix touches the same lines.
+
+### Risks / blockers
+- I2 may need a `windows-sys` feature flag; that is not a new dependency.
+- I3's time limit must stay above the slowest legitimate `scry` call on CI.
+
+### Evidence
+
+Modules changed:
+
+- I1: `.github/workflows/ci.yml` builds the release `scryne_client.wasm`
+  and copies it into `app/target/release`, so the `scryne-<os>` artifact
+  holds it beside `scry` and `scryned` (one flat directory).
+  `programs::wasm()`: when cargo cannot run, the panic names
+  `scryne_client.wasm` and the `SCRYNE_TEST_BIN` directory searched.
+  `docs/platform-testing.md` names the wasm in the artifact.
+- I2: `scryned/src/platform/windows/mod.rs` `host_name()` calls
+  `GetComputerNameExW(ComputerNameDnsHostname)` (size, then name), with
+  `COMPUTERNAME` as the fallback; `windows-sys` gains the
+  `Win32_System_SystemInformation` feature.
+- I3: `process::Spawned`, a kill-on-drop guard; `World::spawn` and
+  `spawn_with` return one, and every `scry attach`, `edit` and `watch` the
+  tests spawn uses them (`lifecycle.rs`'s own `Attached` is gone).
+  `World::scry` runs through `process::output_within` with
+  `SCRY_LIMIT` = 120 s; `World::stop` never panics. `Detached::drop` falls
+  back on Unix to `stop_logged` (the PID in the daemon's `scryned.log`),
+  then a starter that is still `scryned`. `ChildDaemon` keeps stderr in
+  `scryned-serve.log` in the world; `serve` panics with it when the daemon
+  exits or never answers. The scripted editor gives up after two minutes.
+- I4: `sshd::session_env` sets HOME, `SCRYNED_STATE_DIR`,
+  `SCRYNED_CONFIG`, `SCRYNED_RUNTIME_DIR` and `SCRYNE_CLIENT_DIR` inside the
+  world through `SetEnv`, which does override HOME (the test below reads it
+  back over SSH); `PermitUserRC no` skips `~/.ssh/rc`.
+- I5: the eight CI lines read "verify jobs green" with 47949303437 as the
+  all-green run; Phase 07's CI block records 4c05ad4.
+- I6: `rows.ps1 -Restart start` runs in `try`/`finally`; unfinished, it
+  stops its daemons, deletes the credential, and removes its folder and
+  saved state.
+- I7: `App::nav_mut` is replaced by `activate_project` and `select_row`;
+  `tui/mod.rs` sets `documents` and `now` through `set_documents` and
+  `set_now`, and the mouse and `activate` go through the new methods.
+
+Tests added (618 before, 628 after; the Windows one runs on Windows only):
+`programs::without_cargo_the_missing_core_and_where_it_was_looked_for_are_named`;
+`process::{a_spawned_child_is_killed_when_dropped,
+a_child_that_exited_is_only_reaped,
+output_past_its_limit_is_an_error_and_the_child_is_killed,
+output_within_its_limit_is_the_programs_output}`;
+`daemons::a_log_line_gives_the_daemons_process_id`;
+`sshd::a_session_gets_home_and_every_scryne_directory_inside_the_world`;
+`lifecycle::{a_started_daemon_that_refuses_to_stop_ends_with_its_guard,
+a_child_daemon_that_cannot_start_shows_its_stderr}` (the first failed with
+the fallback removed); `routes::ssh_sessions_run_with_the_worlds_home_and_directories`
+(ran against the local `sshd`, not skipped); Windows
+`platform::windows::tests::the_host_name_is_the_one_hostname_prints`.
+
+Checks: all nine `AGENTS.md` checks pass (`cargo test --workspace`: 628
+passed, 0 failed, 0 ignored; `cargo audit`: warnings only). `rows.ps1` was
+not parsed locally (no `pwsh`); CI parses it.
+
+Deviations: `nav_mut`'s callers keep their names and assertions; only
+their calls change. The editor script's two-minute bound is new test code:
+`Spawned` ends `scry`, not the editor it started.

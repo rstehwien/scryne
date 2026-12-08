@@ -323,8 +323,8 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
             app.workspaces()[0].live() && app.workspaces()[0].row("session", &session_id).is_some()
         })
         .await;
-        app.nav_mut().activate("alpha", &project_id);
-        app.nav_mut().select(Key::Session("alpha".into(), project_id.clone(), session_id.clone()));
+        app.activate_project("alpha", &project_id);
+        app.select_row(Key::Session("alpha".into(), project_id.clone(), session_id.clone()));
         screen(&mut app);
         let effects = app.key(plain(KeyCode::Enter));
         assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
@@ -480,8 +480,8 @@ mod terminals {
             })
             .await;
             let project = app.workspaces()[0].projects()[0].id.clone();
-            app.nav_mut().activate("alpha", &project);
-            app.nav_mut().select(Key::Project("alpha".into(), project.clone()));
+            app.activate_project("alpha", &project);
+            app.select_row(Key::Project("alpha".into(), project.clone()));
             let target = Target { item: Item::Project("alpha".into(), project.clone()), tab: None, group: None };
             assert_eq!(
                 app.check(Cmd::NewShellHere, &target).unwrap_err(),
@@ -513,8 +513,8 @@ mod terminals {
                 app.workspaces()[0].live() && app.workspaces()[0].row("session", &session).is_some()
             })
             .await;
-            watcher.nav_mut().activate("alpha", &project);
-            watcher.nav_mut().select(Key::Session("alpha".into(), project.clone(), session.clone()));
+            watcher.activate_project("alpha", &project);
+            watcher.select_row(Key::Session("alpha".into(), project.clone(), session.clone()));
             send(watcher.key(plain(KeyCode::Enter)), &watcher_commands);
             let mut watched =
                 drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "its screen", |app| {
@@ -899,17 +899,17 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         .await;
         let project = app.workspaces()[0].projects()[0].id.clone();
         let root = app.workspaces()[0].roots_of(&project)[0].id.clone();
-        app.nav_mut().activate("alpha", &project);
+        app.activate_project("alpha", &project);
         app.focus_group("projects");
 
         // Files: the root, then notes, then the unchanged file.
-        app.nav_mut().select(Key::Root("alpha".into(), project.clone(), root.clone()));
+        app.select_row(Key::Root("alpha".into(), project.clone(), root.clone()));
         press(&mut app, &commands, KeyCode::Right, KeyModifiers::NONE);
         drive(&mut app, &mut updates, &commands, "the root listed", |app| screen(app).contains("▸ notes")).await;
-        app.nav_mut().select(Key::Folder("alpha".into(), project.clone(), root.clone(), vec!["notes".into()]));
+        app.select_row(Key::Folder("alpha".into(), project.clone(), root.clone(), vec!["notes".into()]));
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
         drive(&mut app, &mut updates, &commands, "notes listed", |app| screen(app).contains("· ideas.md")).await;
-        app.nav_mut().select(Key::File(
+        app.select_row(Key::File(
             "alpha".into(),
             project.clone(),
             root.clone(),

@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
+use scryne_protocol::types::Id;
 
 use super::about::Stats;
 use super::attention::{self, Panel};
@@ -184,9 +185,15 @@ impl App {
         &self.workspaces
     }
 
-    /// The navigator, to select and activate in it as a click would.
-    pub fn nav_mut(&mut self) -> &mut Navigator {
-        &mut self.nav
+    /// Makes a project the navigator's active one, expanded, without moving
+    /// the selection.
+    pub fn activate_project(&mut self, workspace: &str, project: &Id) {
+        self.nav.activate(workspace, project);
+    }
+
+    /// Selects a navigator row, as clicking it does.
+    pub fn select_row(&mut self, key: Key) {
+        self.nav.select(key);
     }
 
     /// The open tabs and the groups they are in.

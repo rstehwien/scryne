@@ -258,11 +258,11 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, color);
     app.configure(layouts, state);
     let documents = &settings.documents;
-    app.documents = DocSettings {
+    app.set_documents(DocSettings {
         temporary_tabs: documents.temporary_tabs,
         graphics: documents.inline_graphics,
         timings: documents.timings(),
-    };
+    });
     if !notices.is_empty() {
         app.notice = Some(notices.join("; "));
     }
@@ -399,7 +399,7 @@ async fn snapshot(
         }
     }
     let mut terminal = Terminal::new(TestBackend::new(width, height)).map_err(failed)?;
-    app.now = Instant::now();
+    app.set_now(Instant::now());
     // The first draw lays the navigator out at this width for the keys.
     terminal.draw(|frame| app.render(frame)).map_err(failed)?;
     let mut effects = app.reconcile();
@@ -456,7 +456,7 @@ async fn snapshot(
                 _ => break,
             },
         }
-        app.now = Instant::now();
+        app.set_now(Instant::now());
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         effects = app.reconcile();
     }
@@ -579,7 +579,7 @@ async fn event_loop(
     let mut host = Host::default();
     let mut mouse = true;
     loop {
-        app.now = Instant::now();
+        app.set_now(Instant::now());
         let started = Instant::now();
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         app.stats.rendered(started.elapsed());
@@ -601,7 +601,7 @@ async fn event_loop(
         tokio::select! {
             event = input.recv() => {
                 let Some(event) = event else { return Ok(()) };
-                app.now = Instant::now();
+                app.set_now(Instant::now());
                 let effects = match event {
                     Event::Key(key) => app.key(key),
                     Event::Mouse(mouse) => app.mouse(mouse),
@@ -617,7 +617,7 @@ async fn event_loop(
                 }
             }
             Some(done) = rendered.recv() => {
-                app.now = Instant::now();
+                app.set_now(Instant::now());
                 app.rendered(done);
                 while let Ok(done) = rendered.try_recv() {
                     app.rendered(done);
@@ -626,7 +626,7 @@ async fn event_loop(
             () = async { if let Some(at) = hints { tokio::time::sleep_until(at).await } else { std::future::pending().await } } => {}
             Some(message) = updates.recv() => {
                 let started = Instant::now();
-                app.now = started;
+                app.set_now(started);
                 app.apply(message);
                 let mut count = 1;
                 while let Ok(message) = updates.try_recv() {
