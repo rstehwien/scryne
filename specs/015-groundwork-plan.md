@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–08 and 10 complete; Phase 10 CI is pending. Before Phase 10, CI was green on all three verify jobs and all three bundle jobs (run 47949303437); each phase's CI lines below record the fixes it took. Phase 09: the review page was looked at by the developer; the by-hand review is deferred to `TODO.md` item 5. Final review: [015-groundwork-final-review.md](015-groundwork-final-review.md).
+Status: Phases 01–08 and 10 complete. CI is green on all three verify jobs and all three bundle jobs (run 47998270951, after Phase 10); each phase's CI lines below record the fixes it took. Phase 09: the review page was looked at by the developer; the by-hand review is deferred to `TODO.md` item 5. Final review: [015-groundwork-final-review.md](015-groundwork-final-review.md).
 
 ## Run rules
 
@@ -1182,7 +1182,7 @@ Goal: fix the important items I1–I7 from
       when the start fails, as `rows.sh`'s `abandon_start` does.
 - [x] I7: production code sets `App` state through the same methods the tests
       use, and `nav_mut()` is replaced by methods that say what they do.
-- [-] Mark I1–I7 `[x]` in the final review; run every `AGENTS.md` check;
+- [x] Mark I1–I7 `[x]` in the final review; run every `AGENTS.md` check;
       push and get CI green on all six jobs.
 
 ### Acceptance criteria
@@ -1263,6 +1263,9 @@ CI:
   (Ubuntu, 47951940900) and
   `tui::saves_check_the_revision_and_unknown_outcomes_resolve_after_a_daemon_restart`
   (macOS bundle, 47974959683). These are flaky, not fixed here.
+- Run 47998270951 (the next push, no code change): green on all six jobs.
+  Its `scryne-ubuntu-latest` artifact holds `scry`, `scryned` and
+  `scryne_client.wasm` in one directory.
 
 Deviations: `nav_mut`'s callers keep their names and assertions; only
 their calls change. The editor script's two-minute bound is new test code:
