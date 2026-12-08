@@ -1,7 +1,7 @@
 # Plan 015-groundwork
 
 Spec: [015-groundwork-spec.md](015-groundwork-spec.md).
-Status: Phases 01–08 complete. CI is green on all three verify jobs and all three bundle jobs (run 47949303437); each phase's CI lines below record the fixes it took. Phase 09 is the developer's.
+Status: Phases 01–08 complete. CI is green on all three verify jobs and all three bundle jobs (run 47949303437); each phase's CI lines below record the fixes it took. Phase 09: the review page was looked at by the developer; the by-hand review is deferred to `TODO.md` item 5. Final review: [015-groundwork-final-review.md](015-groundwork-final-review.md).
 
 ## Run rules
 
@@ -1145,9 +1145,11 @@ Deviations:
 Goal: the developer checks what tests cannot.
 
 ### Tasks
-- [ ] Open the review page from `SCRYNE_CAPTURES` and judge it against a real
-      terminal.
-- [ ] When convenient, not blocking: run the CI bundle on the Mac and Windows.
+- [x] Open the review page from `SCRYNE_CAPTURES` and judge it against a real
+      terminal. The developer looked at the page on 2026-12-07; the full
+      by-hand comparison is deferred to the hand-testing pass (`TODO.md` item 5).
+- [-] When convenient, not blocking: run the CI bundle on the Mac and Windows.
+      Deferred to the hand-testing pass (`TODO.md` item 5).
 
 ### Acceptance criteria
 - Each item marked passed, failed or deferred by the developer.
