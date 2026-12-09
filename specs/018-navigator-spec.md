@@ -4,9 +4,10 @@
 
 The navigator shows each workspace, its projects, their agents and shells,
 and one Files tree per project with Git status, and lets the user add,
-rename and remove workspaces, projects, project folders, agents and shells
-without leaving `scry tui`. Every empty level says what belongs there and
-offers the action that adds it.
+rename and remove workspaces, projects, project folders, agents and shells,
+and move agents and shells between projects, without leaving `scry tui`.
+Every empty level says what belongs there and offers the action that adds
+it.
 
 ## Values
 
@@ -31,15 +32,22 @@ its `.txt` screens give exact characters.
 
 1. Workspaces are bands, projects sub-headers and groups labels; only Files
    is an indented tree, and folders never draw as bands.
-2. Under each project, the Agents group lists sessions whose profile is an
-   agent and the Shells group lists the rest. A group with nothing in it is
-   not drawn. Sessions outside every project are listed under the workspace
-   in a `No project` entry, drawn only when it has any.
-3. Rows and tab titles show a name, never a path. Two rows with one name in
+2. A session is an agent when it was launched from a launch profile marked
+   as an agent; every other session is a shell. A shell in which the user
+   starts an agent CLI stays a shell, and a row never moves between groups.
+3. An agent the daemon does not detect is added as a profile marked as an
+   agent in the daemon's settings file. New agent lists every agent
+   profile, and its last row says how to add one.
+4. Under each project, the Agents group lists its agents and the Shells
+   group its shells. A group with nothing in it is not drawn. Sessions
+   outside every project are listed under the workspace in a `No project`
+   entry, drawn only when it has any.
+5. Rows and tab titles show a name, never a path. Two rows with one name in
    a list add their parent folder. The full path shows in the status line
    when a row is selected or hovered, and in Copy path.
-4. A workspace or project's expansion, each folder's expansion and each
-   project's filter persist in client state across restarts.
+6. A workspace or project's expansion, each folder's expansion, and each
+   project's filter and Show hidden files setting persist across restarts
+   in `scry`'s client state on this machine. The daemon never stores them.
 
 ## Files tree
 
@@ -50,9 +58,9 @@ its `.txt` screens give exact characters.
    show `▸` collapsed and `▾` expanded.
 3. Every changed file shows its Git status letter (A, M, D, R, ?, !)
    coloured by its role in every filter mode. A folder holding a change
-   shows a change mark. Ignored entries draw in `git.ignored`. Hidden
-   entries draw in `text.muted`; the filter bar's Show hidden files toggle,
-   on by default, hides them per project.
+   shows a change mark. Ignored entries draw in `git.ignored` and hidden
+   entries in `text.muted`. The filter bar's menu has a Show hidden files
+   toggle, on by default; off, the project's hidden entries are not drawn.
 4. A folder lists its first 2000 entries, then a row saying how many more
    there are and that Find file reaches them.
 5. The filter bar's Changed shows only changed files and the folders above
@@ -68,34 +76,44 @@ its `.txt` screens give exact characters.
 
 | Target | Commands |
 | --- | --- |
-| Workspace | Add workspace…, Rename, Remove, Reconnect |
+| Workspace | Add workspace…, Rename, Remove, Forget and revoke…, Reconnect |
 | Project | New project…, Rename, Remove, Add folder…, Activate |
 | Project folder | Remove from project |
-| Agent, shell | Rename, End, Resume, Remove |
+| Agent, shell | Rename, Move to project…, End, Resume, Remove |
 
 1. Add workspace… asks for a route (this machine, SSH host, Podman or Docker
    container, or a WSS URL) and a name, then hands the terminal to
    `scry login` with those arguments, so passwords and host-key prompts work
    as in a shell, and returns to `scry tui` when it exits. A failed login
    shows its message and keeps the dialog's values.
-2. Renaming a workspace changes its connection profile's name. Removing one
-   deletes its connection profile and stored token on this machine; the
-   daemon, its projects and its sessions are untouched, which the
-   confirmation says.
-3. New project… asks for a name and a first folder. Add folder… adds a
+2. Renaming a workspace changes its connection profile's name. Removing
+   one hides it from the navigator; its connection profile and stored token
+   stay on this machine, and its daemon, projects and sessions are
+   untouched, which the confirmation says. Add workspace… naming a removed
+   workspace's route shows it again with its stored token, without a login.
+3. Forget and revoke… confirms, revokes the connection's own token on the
+   daemon (`credential.revoke`), then deletes the profile and its token on
+   this machine. When the workspace is not connected, it deletes them
+   locally and the confirmation says the token stays valid until revoked on
+   the daemon's host.
+4. New project… asks for a name and a first folder. Add folder… adds a
    folder to a project. Both take a path typed on the workspace's host, with
    `~` for its home and completion inside registered roots, and register the
    folder as a root.
-4. Removing a project confirms, says that it changes every client and
-   deletes no files, and chooses for its agents and shells: keep them running
-   outside any project, or end them, listing them.
-5. Removing a folder from a project deletes no files and is refused, with the
+5. Removing a project confirms and says that it changes every client and
+   deletes no files. When the project has agents or shells, the dialog lists
+   them and offers Keep running, the default button, which moves them to
+   `No project`, and End them.
+6. Removing a folder from a project deletes no files and is refused, with the
    reason, while it is the project's last folder.
-6. End asks for confirmation while the process runs. Resume starts a new
-   session from an exited or lost one with its profile's resume rule. Remove
-   clears an exited or lost one and its kept screen. Rename sets the name
-   shown in rows and tabs.
-7. Each command is in the target's context menu and the palette. A group
+7. Move to project… moves an agent or shell, including one under
+   `No project`, to another project of its workspace (`session.move`).
+8. End asks for confirmation while the process runs. Resume starts a new
+   session from an exited or lost one with its profile's resume rule
+   (`terminal.resume` with `auto`), continuing an agent's conversation.
+   Remove clears an exited or lost one and its kept screen. Rename sets the
+   name shown in rows and tabs.
+9. Each command is in the target's context menu and the palette. A group
    label's `+` runs New agent, New shell or New file in that project; New
    file asks for a name in the project's first folder.
 
@@ -116,15 +134,20 @@ its `.txt` screens give exact characters.
 
 1. End-to-end tests open a changed and an unchanged file from the Files
    tree and from Find file; find folders first with `▸`/`▾`; find the
-   2000-entry row; switch to Changed and back; and find expansion and
-   filter restored after a restart.
+   2000-entry row; switch to Changed and back; and find expansion, filter
+   and Show hidden files restored after a restart.
 2. End-to-end tests run each management command against temporary daemons,
-   including Remove project with each session choice, refusal of a last
-   folder, and a removed workspace whose daemon keeps its sessions.
+   including Remove project with each session choice, Move to project… from
+   `No project`, refusal of a last folder, a removed workspace whose daemon
+   keeps its sessions and which Add workspace… shows again without a login,
+   and Forget and revoke… after which the daemon refuses the token.
 3. A test runs Add workspace… for this machine and for SSH through the
    harness's `sshd`, and finds the new workspace connected; a failed login
    returns to the dialog with its message.
-4. A test starts from `--empty` and reaches a running shell through the
+4. A test launches a fixture profile marked as an agent, and a shell that
+   runs the same program, and finds the first under Agents and the second
+   under Shells.
+5. A test starts from `--empty` and reaches a running shell through the
    empty states alone.
-5. Review captures show the navigator with several workspaces, the filter
+6. Review captures show the navigator with several workspaces, the filter
    modes, and each empty state.

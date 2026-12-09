@@ -38,38 +38,60 @@ it), then `generate-plan` and `implement-spec`.
    crate, `scry tui` end to end, review captures, the `App` split.
 3. [ ] [016 file operations](specs/016-file-operations-spec.md): approve the
    [plan](specs/016-file-operations-plan.md), then implement Phases 01–06.
-   Its draft recovery is the store 020's untitled New file uses. [017
-   questions](specs/017-visual-design-questions-01.md) 3 asks whether it
-   also takes 015's debt T2 and T3.
+   Its draft recovery is the store 020's untitled New file uses. Its Phase
+   01 also takes 015's debt T2 (`live_cwd` skips a report that repeats the
+   last one) and T3 (the protocol reference says when `liveCwd` is null or
+   kept), per [017 questions](specs/017-visual-design-questions-01.md) 3;
+   the plan does not list them yet.
 4. [ ] [017 visual design](specs/017-visual-design-spec.md)
    ([questions](specs/017-visual-design-questions-01.md)): style roles,
    themes and Theme…, title rows instead of boxes, tabs, dividers, drop
-   zones, scrollbars, hover, icons. Its questions 1–4 are about this whole
-   list: which specs come before daily use, their order, and when to try it.
-   The [v3.1 mockup](prototypes/scry-design-v3/README.md) draws 017–020's
-   chrome and navigator; `tokyo-night`'s role colours were sampled from it.
+   zones, scrollbars, hover, icons. Questions 01 are folded (its questions
+   1–4 settled this list's order); [questions
+   02](specs/017-visual-design-questions-02.md) are open. Phase 01 ends
+   direct writes to `App`'s shared state (015's debt T1), before themes and
+   hover add more. The [v3.1 mockup](prototypes/scry-design-v3/README.md)
+   draws 017–020's chrome and navigator; `tokyo-night`'s role colours were
+   sampled from it.
 5. [ ] [018 navigator](specs/018-navigator-spec.md)
    ([questions](specs/018-navigator-questions-01.md)): workspace and project
    bands, Agents and Shells groups, one Files tree with Git status and a
    Changed filter, management of workspaces, projects, folders, agents and
-   shells, empty states and `tui-sandbox --empty`.
+   shells (Move to project…, and Forget and revoke… apart from Remove),
+   empty states and `tui-sandbox --empty`. Questions 01 are folded;
+   [questions 02](specs/018-navigator-questions-02.md) are open.
 6. [ ] [019 arrangement](specs/019-arrangement-spec.md)
    ([questions](specs/019-arrangement-questions-01.md)): eight-entry context
-   menus with More…, New file, agent and shell from any panel, Menu and
-   Layout buttons, tab overflow and Go to tab, Join, Maximize, Close area.
+   menus with More…, New file, agent and shell from any panel, the Layout
+   button and `Ctrl+K Commands` keycap, clicks and the wheel in menus and
+   the palette, tab overflow and Go to tab, Join, Maximize, Close area.
+   Questions 01 are folded; [questions
+   02](specs/019-arrangement-questions-02.md) are open (descriptions and
+   disabled reasons in the status line).
 7. [ ] [020 editing](specs/020-editing-spec.md)
    ([questions](specs/020-editing-questions-01.md)): selection and clipboard
    in Source, Preview, Diff and terminals; find and replace; go to line;
-   Find in files; indentation; untitled New file and Save as.
+   Find in files and Reveal in Files; indentation; untitled New file and
+   Save as. Questions 01 are folded; [questions
+   02](specs/020-editing-questions-02.md) are open (keyboard selection in
+   terminals, Preview and Diff; untitled drafts as scratches).
 8. [ ] [021 protocol 0.3](specs/021-protocol-next-spec.md)
    ([questions](specs/021-protocol-next-questions-01.md)): exact version,
    detected launch profiles, the Git program, `host.open`, resize admission
-   and folder completion outside roots.
+   and folder completion outside roots. Questions 01 are folded; [questions
+   02](specs/021-protocol-next-questions-02.md) are open (removing
+   `terminal.startAgent` and `terminal.create`'s `agent` flag, settings
+   entries and detection, catalog command names that collide). Its plan
+   checks each catalog agent's command, aliases and resume flags against
+   that CLI's current `--help` and install script.
 9. [ ] [022 getting started](specs/022-getting-started-spec.md)
    ([questions](specs/022-getting-started-questions-01.md)): install
    scripts, `scryned service`, `scry tui` starting the local daemon, the
    keyboard and image checks, `REPORT_ALTERNATE_KEYS`, README and
-   `docs/getting-started.md`.
+   `docs/getting-started.md`. Questions 01 are folded; [questions
+   02](specs/022-getting-started-questions-02.md) are open (how `scry`,
+   `scryned` and the protocol are numbered, a Windows logon task for
+   `scryned service`, bare `scry` opening the TUI).
 10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)
     rows, 016 Phase 07 and the By hand rows 017–022 add, each naming the
     terminal or platform only a person can check, on Linux, macOS and
@@ -78,7 +100,11 @@ it), then `generate-plan` and `implement-spec`.
 11. [ ] [023 previews](specs/023-previews-spec.md)
     ([questions](specs/023-previews-questions-01.md)): JSON, YAML, TOML,
     CSV, archives, PDF and media, with daemon-made thumbnails (protocol
-    0.4). Recommended to run after daily use starts.
+    0.4), and Source unavailable for binary files. Runs after daily use
+    starts. Questions 01 are folded; no questions 02 are open. If [022
+    questions 02](specs/022-getting-started-questions-02.md) 1 makes
+    `scryned`'s version follow the protocol's, its plan bumps `scryned` to
+    0.4 with the protocol.
 
 ## Later TUI specs
 
@@ -86,7 +112,11 @@ it), then `generate-plan` and `implement-spec`.
   existing block edits, which become commands on the block under the cursor;
   Mermaid drawn as text or as images on the theme's background.
 - [ ] Code editing: editor quality for small and large edits; completion and
-  LSP later.
+  LSP later. Includes converting tabs to spaces (and back) in a selection or
+  file, as programming editors do; Replace in files with its own review step
+  before writing; and Source gutter marks beside lines changed against the
+  base (`▎` in `git.modified`, as the v3.1 mockup draws), kept current while
+  typing.
 - [ ] Git beyond status, so fewer trips to a shell, including worktrees across
   every project folder (`git.write-v1` under [Worktrees](#worktrees-autonomy-and-optional-workflow)).
 - [ ] Agent conversations: list a tool's past conversations, start an agent
@@ -191,6 +221,15 @@ equal design standing; WSL is an additional Linux deployment.
   client core stays I/O-free and builds for wasm32 so either can use it. Needs
   scoped preview resolution and broker reads, HTML isolation and explicit
   development-server routes, not assumptions about client localhost.
+- [ ] Candidate: sync client settings and presentation state (themes,
+  navigator expansion, filters, Show hidden files) between a user's clients.
+  Today each `scry` keeps them in its own client state on its machine, and
+  the daemon never sees them.
+- [ ] Installing without a checkout: a `curl --proto '=https' --tlsv1.2
+  -sSf https://… | sh` installer (and a PowerShell one) that fetches
+  released `scry` and `scryned`, then packaged installers (Homebrew,
+  `.deb`, a Windows installer). Until then 022's install scripts build
+  from a checkout.
 - [ ] Candidate: browser and phone UIs. A phone is a light client: see when an
   agent is done, read some files and terminals, send the next prompt (possibly
   by voice), make small Markdown edits. It is not a visual file editor.
@@ -247,8 +286,10 @@ neither scheduled nor approved.
 - [ ] Candidate: double-click selects a word, triple-click a line (micro).
 - [ ] Define derived asset context (schema, extracted text, media metadata/time
   ranges) separately from rendering; label extraction and unavailable content.
-- [ ] Candidate previews: standalone Mermaid, notebooks, SQLite, 3D and office
-  formats, each through a bounded adapter.
+- [ ] Candidate previews: standalone Mermaid, fonts, notebooks, SQLite, 3D and
+  office formats, each through a bounded adapter.
+- [ ] Candidate: a hex view and editor for binary files in Source, which 023
+  leaves unavailable for them.
 - [ ] Data files: CSV/TSV, JSON and Parquet models, paging/schema/decoding and
   an explicit read/edit policy; no default whole-file loads for large data.
 

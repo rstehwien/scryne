@@ -50,8 +50,16 @@ Goal: `scryned` creates folders, renames and moves within one filesystem, and de
       Trash, case-only rename, `expectedRevision` checks.
 - [ ] A rename that reports cross-device fails `unsupported` until Phase 02.
 - [ ] Watches report `renamed` with `to` for these operations.
+- [ ] 015 debt T2: `live_cwd` skips a report that repeats the last one, so the
+      blocking `canonicalize` in `terminals/session.rs` runs only when the
+      folder changes and a stale mount cannot stall the session at every
+      prompt.
+- [ ] 015 debt T3: `docs/scryned-protocol.md` says `liveCwd` is null outside
+      every root, and that a report from another host leaves the old value.
 
 ### Acceptance criteria
+- A test sends the same folder report twice and finds one `canonicalize`;
+  T2 and T3 are ticked in the 015 final review's debt register.
 - Tests cover each method's success, conflict, replace, case-only rename,
   changed revision, outside root, link source, unavailable Trash with and
   without `permanent`, operation lookup after a dropped reply, and the watch

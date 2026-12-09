@@ -6,8 +6,8 @@
 `scry tui` needs from the daemon: agents and shells found without
 hand-written settings, Git found on the login `PATH`, opening and revealing
 files on any workspace's host, deliberate resize admission, folder
-completion outside registered roots, an exact-version check with an
-update message, and daemon settings in TOML like the client's. The contract is
+completion outside registered roots, an exact protocol-version check with
+an update message, and daemon settings in TOML like the client's. The contract is
 [scryned-protocol-next](../docs/scryned-protocol-next.md); after this cycle
 [scryned-protocol](../docs/scryned-protocol.md) holds all of it and the
 next-contract document holds nothing implemented.
@@ -24,12 +24,14 @@ next-contract document holds nothing implemented.
 
 ## Exact version
 
-1. The endpoint descriptor and `connection.initialize` carry one `version`.
-   Client and daemon must match major and minor exactly.
-2. A mismatch fails with `-32002 incompatible` and both versions. `scry`
-   prints both and says to install matching `scry` and `scryned`;
-   `scry tui` shows the same on the workspace's band and keeps every other
-   workspace, local configuration and drafts usable.
+1. The endpoint descriptor and `connection.initialize` carry one protocol
+   `version`. Client and daemon must match its major and minor exactly; the
+   programs' own versions are not compared.
+2. A mismatch fails with `-32002 incompatible` and both protocol versions.
+   `scry` prints both and says to install a `scry` and `scryned` that speak
+   the same protocol version; `scry tui` shows the same on the workspace's
+   band and keeps every other workspace, local configuration and drafts
+   usable.
 
 ## Settings file
 
@@ -45,12 +47,41 @@ next-contract document holds nothing implemented.
    lists each found one as a profile with `origin: "detected"`. A settings
    profile with the same ID replaces it. `profileDetection` turns detection
    off or excludes IDs.
-2. The catalog holds `claude`, `codex`, `gemini`, `aider` and `opencode`
-   among agents, and `bash`, `zsh`, `fish`, `nu`, `pwsh`, `powershell` and
-   `cmd` among shells, each with its resume values. The detected login
-   shell (`$SHELL` on Unix, PowerShell on Windows) has ID `shell`; the
-   daemon's default settings define no profiles.
-3. `scry tui`'s New agent and New shell list detected and settings profiles
+2. An entry's profile ID is its command. It is detected when its command or
+   an alias is found, and launches the one found, preferring the command.
+3. Each agent entry's `resume*` and `restore` values are the ones its CLI
+   documents for resuming a conversation; an agent that documents none has
+   none.
+
+   | Agent | Command | Aliases |
+   | --- | --- | --- |
+   | Claude Code | `claude` | |
+   | Codex | `codex` | |
+   | Antigravity CLI | `agy` | |
+   | GitHub Copilot CLI | `copilot` | |
+   | Cursor CLI | `agent` | `cursor-agent` |
+   | Amp | `amp` | |
+   | Factory Droid | `droid` | |
+   | DeepSeek Harness | `dsh` | |
+   | Qwen Code | `qwen` | |
+   | Kimi Code CLI | `kimi` | |
+   | AWS Kiro CLI | `kiro-cli` | `kiro` |
+   | Kilo CLI | `kilo` | |
+   | Cline CLI | `cline` | |
+   | OpenCode | `opencode` | |
+   | Crush | `crush` | |
+   | Goose | `goose` | |
+   | Hermes Agent | `hermes` | |
+   | pi | `pi` | |
+   | Aider | `aider` | |
+
+4. The catalog's shells are `bash`, `zsh`, `fish`, `nu`, `pwsh`,
+   `powershell` and `cmd`. The login shell (`$SHELL` on Unix, PowerShell on
+   Windows) is listed once, with ID `shell`. The daemon's default settings
+   define no profiles.
+5. An agent the catalog lacks is added as a settings profile marked as an
+   agent.
+6. `scry tui`'s New agent and New shell list detected and settings profiles
    together, settings first. A profile's context menu offers Copy settings
    entry, which copies its entry for the settings file. A new
    `scry profiles` command lists every profile with its origin.
@@ -72,9 +103,9 @@ next-contract document holds nothing implemented.
    document defines, including the executable confirmation and
    `no-desktop`.
 2. In `scry tui`, Open in default app and Show in file manager work on every
-   workspace through `host.open`; a host with no desktop session disables
-   them with that reason. An executable asks for confirmation before
-   opening.
+   workspace, this machine's included, through `host.open`; `scry tui` opens
+   nothing itself. A host with no desktop session disables them with that
+   reason. An executable asks for confirmation before opening.
 
 ## Resize admission
 
@@ -82,8 +113,9 @@ next-contract document holds nothing implemented.
    from a free terminal or the current holder, as the next-contract document
    defines.
 2. `scry tui` sends a resize only for a deliberate resize, Fit, or input
-   typed here. A refused resize offers Take control and is not retried
-   later; passive views pad and scroll the canonical screen.
+   typed here. A refused resize shows `Sized by another client · Take
+   control` in the status line and is not retried later; passive views pad
+   and scroll the canonical screen.
 
 ## Folder completion
 
@@ -96,7 +128,7 @@ next-contract document holds nothing implemented.
 ## Acceptance
 
 1. Daemon tests cover reading and reloading `settings.toml`, a version
-   mismatch's error, detection with an
+   mismatch's error, detection through a command and an alias, with an
    override, exclusion and a re-detect, Git resolution from each source and
    none, `host.open` through a test opener seam including the executable
    conflict and `no-desktop`, every resize admission case, and
@@ -106,6 +138,7 @@ next-contract document holds nothing implemented.
    with no settings; Show in file manager on a second temporary daemon
    reaches its opener seam; a passive second `scry tui` never resizes.
 3. The Node conformance clients and the WebAssembly host pass against 0.3.
-4. A test of the real opener runs only when `SCRYNE_TEST_REAL_OPENER=1`,
+4. A test of the real opener, Show in file manager and Open of a `.txt`
+   file, runs only when `SCRYNE_TEST_REAL_OPENER=1`,
    which CI sets on its macOS and Windows runners; the Linux desktop check
    stays a By hand row.

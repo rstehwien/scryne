@@ -18,15 +18,15 @@ The [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them; its
 
 | Element | Draw | Roles | States |
 | --- | --- | --- | --- |
-| Panel | Title row on `surface.strip`, content below on its area's surface; no box. Navigator and Attention sit on `surface.navigation`, work areas on `surface` | `title`, `title.focused` | normal, focused (title in `title.focused`), stale (`text.muted` title, `workspace.disconnected` mark) |
-| Group divider | One cell between groups: `─` `│` | `divider`, `border.focused`, `divider.hover` | normal; the edges of the focused group are heavy (`━` `┃`, joined with `┨` `┡` `┩`) in `border.focused`; hover; dragging (live resize) |
-| Title row | Name left; counts, toggles and the group name right-aligned | `text.muted` | normal, focused |
+| Panel | No box. The navigator and Attention have a title row on `surface.strip` and sit on `surface.navigation`; a group with tabs has no title row, its tab strip serves as its title, and its content sits on `surface` | `title`, `title.focused` | normal, focused (title in `title.focused`), stale (`text.muted` title, `workspace.disconnected` mark) |
+| Group divider | One cell between groups: `─` `│` | `divider`, `border.focused`, `divider.hover` | normal; the edges of the focused group are heavy (`━` `┃`, joined with `┨` `┡` `┩`) in `border.focused`; hover; dragging (live resize). In the `ascii` set the focused edges are `=` and a bold `|` |
+| Title row | Name left; counts and toggles right-aligned | `text.muted` | normal, focused |
 | Tab strip | One row on `surface.strip`; one cell between tabs; each tab has its icon, name and close; the group's name right-aligned | `tab.*` | active in the focused group (`border.focused` background, `text.on-accent`), active in an unfocused group (`surface.selected`, bold), inactive (`text.muted`), hover, temporary (italic), dragging |
 | Tab close | `×` on every tab; a modified tab shows `●` in its place | `tab.close.hover`, `tab.modified` | normal, hover (pill), pressed |
 | Overflow | `‹` `›` at the strip's ends when tabs do not fit | `button`, `button.hover` | shown only on overflow |
 | Presentation row | One row under a document's tabs: a segmented `Source │ Preview │ Diff` with each segment's icon, then document state, then at the right the language chip, the encoding and line ending only when they are not UTF-8 and LF, and the cursor's `line:column` | `surface.selected` segments and chip, `text.muted` state | active segment (`border.focused` background in the focused group, `text.soft` otherwise, `text.on-accent` text), hover, unavailable (`text.disabled`, reason on hover) |
 | Line numbers | Right-aligned gutter in Source; the cursor's line on `line.current` with its number in `text` | `gutter`, `line.current` | normal, current |
-| Scrollbar | One column at the right edge, background colours only | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover` | shown only on overflow; thumb in `border.focused` when its group is focused; thumb hover, dragging |
+| Scrollbar | Vertical: one column at the content's right edge. Horizontal: one row at the content's bottom edge. Background colours only | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover` | shown only on overflow; thumb in `border.focused` when its group is focused; thumb hover, dragging |
 | Drop zone | Wash plus border over the target while dragging a tab | `dropzone`, `dropzone.border` | edge band 25 % of the group (split), centre (move), tab strip (insert mark) |
 | Menu, palette, dialog | Raised surface with a strip title and a one-cell shadow below and right; everything behind it blends 40 % toward `surface` | `surface.raised`, `surface.selected`, `match` | item normal, hover, selected, disabled with reason |
 | Button | `[ Label ]` | `button`, `button.hover`, `button.default` | normal, hover, pressed, default, disabled |
@@ -125,13 +125,23 @@ every Latte surface.
 2. Dragging a divider with the mouse resizes the groups live.
 3. While a tab is dragged, the zone it would land in is drawn; releasing
    outside any zone leaves it where it was.
-4. Every view whose content can overflow shows a scrollbar: Source, Preview,
-   Diff, the navigator, menus, the palette and pickers, Review's columns and
-   the terminal history view. A click on the track moves one page toward the
-   click; dragging the thumb scrolls proportionally.
-5. Every control and every row highlights under the pointer and names its
+4. A scrollbar shows whenever content overflows its view, not only while
+   scrolling. Vertical scrollbars: Source, Preview, Diff, the navigator,
+   menus, the palette and pickers, Review's columns and the terminal history
+   view. A live terminal view whose screen fits shows none.
+5. Text that does not wrap scrolls sideways, with a horizontal scrollbar
+   when it is wider than its view: Source and Diff lines (Source does not
+   soft-wrap), Preview's code blocks and tables (Preview's prose wraps),
+   Review's columns, and a terminal history view whose screen is wider than
+   the view.
+6. A click on a track moves one page toward the click; dragging the thumb
+   scrolls proportionally; a horizontal wheel scrolls any view that has a
+   horizontal scrollbar.
+7. Every control and every row highlights under the pointer and names its
    action in the status line.
-6. The status line's keycaps read `Ctrl+K Commands` and `Ctrl+P Palette`.
+8. An unfocused group's content draws in the same colours as a focused
+   group's; only menus, the palette and dialogs dim what is behind them.
+9. The status line's keycaps read `Ctrl+K Commands` and `Ctrl+P Palette`.
 
 ## Icons
 
@@ -139,12 +149,21 @@ every Latte surface.
    projects, branch, expanded folder, presentation segments, close, modified,
    filter, search and history, from the icon table in TUI design and the
    Nerd Font names resolved in the mockup's README. Each icon keeps a
-   `unicode` and an `ascii` form.
-2. Files in the navigator, tabs and Find file carry an icon by extension or
-   name for common languages, data, documents, images, archives and
-   configuration files, with a generic file icon otherwise. The `unicode`
-   and `ascii` sets use the generic icon only.
+   `unicode` and an `ascii` form. A workspace's icon in `nerd` shows its
+   route (laptop, server or container); `unicode` draws `▣` and `ascii`
+   `#` for every route.
+2. Files in the navigator, tabs and Find file carry an icon from a table of
+   about 60 extensions and names (common languages, data, documents, images,
+   archives and configuration files) adapted from Fresh's or yazi's mapping,
+   with a generic file icon otherwise. The `unicode` and `ascii` sets use
+   the generic icon only.
 3. Glyph check shows the new icons.
+
+## State ownership
+
+1. Each TUI module's state is private to that module and is written only
+   through its owner's methods; no module writes another module's fields
+   on `App`.
 
 ## Acceptance
 
@@ -156,7 +175,9 @@ every Latte surface.
 4. End-to-end tests: Theme… previews, Escape restores and Enter persists
    across a restart; hovering a tab changes its style and names it; dragging
    a divider resizes; a tab drag draws its drop zone; a click on a
-   scrollbar's track pages.
+   scrollbar's track pages; a long Source line, a wide Diff line and a
+   wide Preview table each show a horizontal scrollbar that scrolls
+   sideways when dragged.
 5. Review captures exist for each widget's states in `tokyo-night`,
    `catppuccin-latte` and `terminal`, and one per theme at 172 × 48 cells
    matching the mockup's Documents-focused screen in that theme.

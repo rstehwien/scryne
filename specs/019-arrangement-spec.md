@@ -13,25 +13,29 @@ from keys.
 | Element | Draw | Roles |
 | --- | --- | --- |
 | Context menu | At most eight entries, separator lines between groups, then `More…` | `surface.raised`, `text.muted` separators |
-| Status line buttons | `⊞ Layout`, then keycaps `Ctrl+K Commands` and `Ctrl+P Palette`, at the right end, as the [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them | `button`, `button.hover`, keycap roles from 017 |
+| Status line buttons | `⊞ Layout`, then keycaps `Ctrl+K Commands` and `Ctrl+P Palette`, at the right end, where the [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them | `button`, `button.hover`, keycap roles from 017 |
 | Tab overflow | `‹` and `›` caps at the strip's ends | `button` |
 | Maximized group | Fills everything but the navigator; its tab strip shows a restore mark | `text.accent` |
 
 ## Context menus
 
-1. Right-click on a target opens its context menu: at most eight entries for
-   that target, in groups divided by separator lines, then More…, which
-   opens the palette filtered to commands on that target.
+1. Right-click on a target selects it and focuses its panel, as a click
+   does, then opens its context menu: at most eight entries for that
+   target, in groups divided by separator lines, then More…, which opens
+   the palette filtered to commands on that target.
 
    | Target | Entries |
    | --- | --- |
    | File | Open, Open to the side, New file here, Rename, Copy path, Show changes · Move to…, Move to Trash |
    | Folder | New file, New folder, New agent here, New shell here · Rename, Copy path · Move to Trash |
-   | Project | New agent, New shell, New file · Add folder…, Rename, Activate · Remove |
-   | Workspace | New project…, Reconnect, Rename · Remove |
-   | Agent, shell | Focus, Rename, Scroll history · End, Resume, Remove |
-   | Tab | Close, Close others, Keep open · Split right, Split down, Move to group… · Copy path |
-   | Document text | Toggle checkbox, Add comment here · Source, Preview, Diff · New file, New agent here, New shell here |
+   | Project folder | New file, New folder, New agent here, New shell here · Copy path · Remove from project |
+   | Project | New agent, New shell, New file · New project…, Add folder…, Rename, Activate · Remove |
+   | Workspace | Add workspace…, New project… · Reconnect, Rename · Remove, Forget and revoke… |
+   | Agent, shell, including under `No project` | Copy · Focus, Rename, Move to project…, Scroll history · End, Resume, Remove |
+   | Tab | Close, Close others, Keep open · Split right, Split down, Move to group… · Copy path, Reveal in Files |
+   | Source text | Cut, Copy, Paste · New file, New agent here, New shell here |
+   | Preview text | Copy, Copy as Markdown · Toggle checkbox, Add comment here · New file, New agent here, New shell here |
+   | Diff text | Copy · New file, New agent here, New shell here |
    | Empty panel area | New file, New agent, New shell · Layout… |
 
 2. New file, New agent and New shell from a document, agent, shell or empty
@@ -51,6 +55,9 @@ from keys.
    the palette.
 2. The Ctrl+K root lists the categories with their keys, so a mouse user
    reaches every command that a key reaches.
+3. In the Ctrl+K root and its categories, the palette's list and context
+   menus, a click on a row opens it or runs it, and the wheel over the list
+   scrolls that list, never what is behind it. A click outside closes it.
 
 ## Tabs
 
@@ -79,8 +86,9 @@ from keys.
 
 1. Go to attention focuses the attention panel with its first item that
    needs input selected; with none, the first item.
-2. The Ctrl+K root's File category includes Quit, so quitting from a
-   focused terminal needs no key.
+2. The Ctrl+K root's Files category includes Quit (Ctrl+K f q), so a mouse
+   user quits from a focused terminal through the `Ctrl+K Commands` keycap.
+   Ctrl+Q goes to the focused terminal's program.
 
 ## Acceptance
 
@@ -89,8 +97,13 @@ from keys.
 2. End-to-end tests: New agent here from a right-click on a document starts
    in its folder; New shell with no shell profile shows the how-to dialog;
    tab overflow scrolls and Go to tab switches; Join, Maximize and its exits,
-   and Close area with its return on routing; a middle click closes a tab.
-3. A test reaches each command of one category with the mouse alone, from
-   the `Ctrl+K Commands` keycap.
+   and Close area with its return on routing; a middle click closes a tab;
+   a right-click in an unfocused panel focuses it; Go to attention selects
+   the first item that needs input.
+3. A test, with the mouse alone and a terminal too short for the lists:
+   opens the menu from the `Ctrl+K Commands` keycap, clicks a category,
+   wheels to its last command and runs it with a click; wheels the
+   palette's list and runs a row with a click; and wheels and clicks a
+   context menu's entry. The view behind each list does not scroll.
 4. Review captures show a context menu, the status line buttons, tab
    overflow and a maximized group.

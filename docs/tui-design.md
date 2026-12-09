@@ -276,9 +276,9 @@ Files and folders in the navigator, document tabs and Diff carry these actions. 
 
 Copies go to the system clipboard when the workspace is on this machine and otherwise through the terminal's OSC 52 clipboard sequence. When the terminal refuses OSC 52, as tmux does without `set-clipboard on`, Scry shows the text selected in a copy dialog instead.
 
-Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry carries it out with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable. Open in default app uses `open`, `start` or `xdg-open`.
+Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry sends both to the workspace's daemon as a [host open request](scryned-protocol-next.md#host-open), for a workspace on this machine too, and the daemon carries it out on its host with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable; Open in default app uses `open`, `ShellExecute` or `xdg-open`.
 
-For a workspace on this machine Scry performs both itself on the real file. For a remote workspace the labels name the host, such as Open on build-host, and Scry sends the daemon's [host open request](scryned-protocol-next.md#host-open). The daemon refuses when its host has no desktop session, and the action shows that reason. Opening a file whose type the host would execute asks for confirmation first, naming the program it would run. Opening a separate terminal-emulator window at a location is outside the initial release.
+For a remote workspace the labels name the host, such as Open on build-host. The daemon refuses when its host has no desktop session, and the action shows that reason. Opening a file whose type the host would execute asks for confirmation first, naming the program it would run. Opening a separate terminal-emulator window at a location is outside the initial release.
 
 # Command discovery and proposed keybindings
 
@@ -538,7 +538,7 @@ Basic guidance and actionable empty states are MVP requirements. A guided tutori
 
 # Visual design
 
-Decided for the daily-use spec, from the Phase 08 findings and [014 questions 03](../specs/014-tui-prototype-questions-03.md) (V1–V10 are its questions 19–28).
+Decided for the daily-use specs, from the Phase 08 findings and [014 questions 03](../specs/014-tui-prototype-questions-03.md) (V1–V10 are its questions 19–28), with the themes (V1–V3) as [017 questions 01](../specs/017-visual-design-questions-01.md) settled them.
 
 ## Direction
 
@@ -556,7 +556,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 
 | Widget | Where | States | Reference and notes |
 | --- | --- | --- | --- |
-| Panel frame and title row | every panel | normal, focused, stale | lazygit's title-in-border; focused uses the accent |
+| Panel title row | navigator and Attention; a tab group's tab strip is its title | normal, focused, stale | no box; the focused group's dividers are heavy and in the accent |
 | Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover; overflow arrows | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `<` `>` scroll caps, shortest unique names |
 | Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag |
 | Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
@@ -581,8 +581,8 @@ Scry styles everything through named roles; no widget names a colour. A theme as
 
 | Group | Roles |
 | --- | --- |
-| Surfaces | `surface`, `surface.raised` (menus, palette, dialogs), `surface.strip` (tab strip and status line ground), `surface.hover`, `surface.selected` |
-| Text | `text`, `text.muted`, `text.disabled`, `text.accent`, `text.on-accent` |
+| Surfaces | `surface`, `surface.navigation` (navigator and Attention), `surface.raised` (menus, palette, dialogs), `surface.strip` (tab strip and status line ground), `surface.hover`, `surface.selected` |
+| Text | `text`, `text.soft`, `text.muted`, `text.disabled`, `text.accent`, `text.on-accent` |
 | Structure | `border`, `border.focused`, `divider`, `divider.hover`, `title`, `title.focused` |
 | Tabs | `tab.active`, `tab.active.unfocused`, `tab.inactive`, `tab.hover`, `tab.close.hover`, `tab.modified` |
 | Controls | `button`, `button.hover`, `button.default`, `input`, `input.selection`, `match` (fuzzy match characters) |
@@ -590,7 +590,7 @@ Scry styles everything through named roles; no widget names a colour. A theme as
 | Text views | `cursor`, `selection`, `search.match`, `gutter`, `line.current` |
 | Git | `git.added`, `git.modified`, `git.deleted`, `git.renamed`, `git.untracked`, `git.conflict`, `git.ignored`, `diff.added`, `diff.removed`, `diff.word` |
 | Attention | `attention.input`, `attention.error`, `attention.finished`, `attention.review`, `attention.running`, `attention.stale` |
-| Workspaces | `workspace.connected`, `workspace.disconnected` |
+| Workspaces | `workspace.connected`, `workspace.disconnected`, `workspace.route` |
 
 Syntax colours come from the highlighter's theme, paired with each Scry theme (V3).
 
@@ -598,7 +598,7 @@ Syntax colours come from the highlighter's theme, paired with each Scry theme (V
 
 - Client setting `theme`, beside `glyphs`: `"terminal"` or a built-in or user theme name. Scry draws all chrome locally, so a remote workspace never affects it.
 - **`terminal`** uses only the terminal's 16 colours and modifiers, as Fresh's `terminal.json` does: chrome follows the terminal's own theme (Ghostty's, for instance), and syntax uses `two-face`'s ANSI theme, as today. It is the fallback when the terminal does not report truecolor (`COLORTERM` is not `truecolor` or `24bit`) and the base under `NO_COLOR`.
-- **Built-in RGB themes:** a neutral dark and light, plus Catppuccin (Mocha, Latte), Tokyo Night, Nord, Gruvbox, Dracula and a high-contrast theme. Sources: Fresh's theme files (GPL-3.0-or-later, adapted with their notice) for chrome roles, and palette values from `ratatui-themes` (MIT, Ratatui 0.30) where useful. `two-face` already embeds matching syntax themes for Catppuccin, Dracula, Gruvbox, Nord, Solarized and OneHalf; Tokyo Night needs a `.tmTheme`.
+- **Built-in themes:** `tokyo-night` (dark, the default with truecolor), `catppuccin-latte` (light), `high-contrast` and `terminal`. Each RGB theme comes from a known family and names the syntax theme and the 16-colour terminal palette made to go with it, so code, chrome and session output match. `tokyo-night`'s role colours follow the [v3.1 mockup](../prototypes/scry-design-v3/README.md); its syntax theme is Tokyo Night's own `.tmTheme`, bundled with its notice, and the others' come from `two-face`. More families (Catppuccin Mocha, Gruvbox, Nord, Dracula, Solarized) come later as theme files.
 - **Overrides:** a `[theme.roles]` table in client configuration overrides single roles, as glyph overrides do. User themes are TOML files in the client configuration directory naming the same roles.
 - **Switching:** a Theme… palette command lists themes and previews each as the selection moves; Enter keeps it, Escape restores the previous one. A theme never changes layout, only drawing.
 
@@ -644,9 +644,9 @@ Every empty panel says what goes there and offers its action as a button. The sa
 
 | | Decision |
 | --- | --- |
-| V1 Default theme | Neutral dark RGB theme when truecolor is reported, `terminal` otherwise; one palette command switches |
-| V2 Theme sources | Scry's own roles and theme files; Fresh's themes adapted for chrome roles; `ratatui-themes` palette values only where Fresh lacks a theme; no `opaline` |
-| V3 Syntax colours | Each built-in theme names a `two-face` syntax theme; `terminal` keeps the ANSI one |
+| V1 Default theme | `tokyo-night` when truecolor is reported, `terminal` otherwise; one palette command switches |
+| V2 Theme sources | Scry's own roles and TOML theme files; built-in RGB themes are known families (`tokyo-night`, `catppuccin-latte`) plus `high-contrast` |
+| V3 Syntax colours | Each built-in theme names its family's syntax theme: `two-face`'s, or Tokyo Night's bundled `.tmTheme`; `terminal` keeps the ANSI one |
 | V4 Borders | No full boxes: title row, background shade, single-cell dividers; accent on the focused panel's title and edge |
 | V5 Git status | Status letters coloured by role; folders above a change marked; colours show in every filter mode |
 | V6 File-type icons | In the tree, tabs and Find file |
@@ -662,12 +662,12 @@ Every empty panel says what goes there and offers its action as a button. The sa
 | Terminal support | README and `scry tui --help` recommend Ghostty, kitty, WezTerm or iTerm2 with a Nerd Font such as `JetBrainsMono Nerd Font Mono`, images on; each checked with `scripts/keyprobe.py`. New icons are designed for Nerd only, with a generic fallback |
 | Kitty keyboard check | The startup terminal query asks for kitty keyboard support beside graphics; when missing, a one-time notice names the keys that will not work and the recommended terminals, and About keeps the line. Scry still runs |
 | First-start check | Beside the glyph samples, a small image with the detected protocol and "does this show?"; no turns images off, a setting undoes it |
-| Management | Add, rename and remove workspaces (connection profiles), projects and project folders from right-click and the palette; removal confirms and says what it affects (a project's removal affects every client, deletes no files) |
-| Agents and shells | End terminates (confirmed while running), Remove clears an exited one, Rename sets the name shown in tabs |
+| Management | Add, rename and remove workspaces (connection profiles), projects and project folders from right-click and the palette; removal confirms and says what it affects (a project's removal affects every client, deletes no files). Removing a workspace hides it and keeps its profile and token, so adding the same route back needs no login; Forget and revoke… is the separate, explicit command that revokes the token and deletes both |
+| Agents and shells | A session is an agent when launched from a profile marked as an agent; a shell never becomes one. End terminates (confirmed while running), Remove clears an exited one, Rename sets the name shown in tabs, Move to project… moves one between projects, `No project` included |
 | New file | Opens an untitled scratch draft without a name; the first Save asks for the name, starting in the folder where New file ran; the file then shows in the tree |
-| Context menus | About eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target |
+| Context menus | At most eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target; commands that do not apply are left out. Menus and the palette take clicks and the wheel |
 | Tab overflow | Arrows at the strip's ends scroll it; the active tab stays visible; Go to tab lists all |
-| Arrangement | A Layout button in the status line and the tab's right-click offer Switch layout, Split right, Split down and Join; Join merges a group into its neighbour, also offered when dragging out a group's last tab. Candidate: maximize a panel to fill everything but the navigator, as Fresh and the GPUI client do |
+| Arrangement | A Layout button in the status line and the tab's right-click offer Switch layout, Split right, Split down, Join and Maximize; Join merges a group into its neighbour, and dragging out a group's last tab joins it away. Maximize fills everything but the navigator, as Fresh and the GPUI client do |
 | Git | Status in the tree and the Changed filter; Git operations run in a shell. Fuller Git work, worktrees included, is a later spec |
 
 # Client state and implementation boundaries

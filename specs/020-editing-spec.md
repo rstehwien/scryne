@@ -4,8 +4,8 @@
 
 Editing a file in `scry tui` covers what a developer does daily without
 another editor: select with keys and mouse, cut, copy and paste, find and
-replace in a document, go to a line, find text across a project, and start
-a new file without naming it first. Text in Preview, Diff and terminal views
+replace in a document, go to a line, find text across a project, reveal a
+file in its project's tree, and start a new file without naming it first. Text in Preview, Diff and terminal views
 can be selected and copied.
 
 ## Values
@@ -38,7 +38,8 @@ can be selected and copied.
 ## Clipboard
 
 1. Cut (Ctrl+X), Copy (Ctrl+C) and Paste (Ctrl+V) act on the selection in
-   documents and are in the document-text context menu. In a terminal view,
+   documents and are in the document-text context menu; Preview and Diff
+   offer Copy only. In a terminal view,
    Ctrl+C goes to the program; Ctrl+Shift+C copies only where the terminal
    delivers it distinctly, and the context menu's Copy always does.
 2. Copying uses the existing host route: this machine's clipboard when
@@ -74,8 +75,8 @@ can be selected and copied.
 ## Go to line and language
 
 1. Typing `:` and a line number in the palette (Ctrl+P, then `:42`, or
-   `:42:7` with a column) moves the cursor in Source and scrolls Preview to
-   the block holding that line.
+   `:42:7` with a column), or Go to line… in the palette, moves the cursor
+   in Source and scrolls Preview to the block holding that line.
 2. Source shows line numbers in a gutter; `[documents] line-numbers = false`
    turns them off.
 3. Clicking the cursor position on the presentation row opens Go to line….
@@ -85,9 +86,10 @@ can be selected and copied.
 
 ## Find in files
 
-1. Find in files (Ctrl+Shift+F, and the palette) asks for a query with case,
+1. Find in files (Ctrl+K s p, and the palette) asks for a query with case,
    regular expression, and include and exclude glob fields, then searches
-   the active project's folders on its daemon.
+   the active project's folders on its daemon. A scope switch widens the
+   search to every root of that workspace.
 2. Results open in a Find in files tab, grouped by file, filling in as the
    daemon reports them. Enter or a click opens the file at the match's line
    and column, keeping the results tab.
@@ -95,7 +97,12 @@ can be selected and copied.
    so and how many it found.
 4. Running Find in files again from the results tab refines the same query.
 5. Find file with an empty query lists the files opened most recently in
-   that project first.
+   that project first; the list is kept per project in client state.
+6. Reveal in Files, in a Find in files result's and a document tab's
+   context menus and the palette, focuses the navigator with the file
+   selected in its project's Files tree, expanding the workspace, project
+   and folders above it and scrolling it into view. A filter that would
+   hide the file is set to All first.
 
 ## New file
 
@@ -114,10 +121,14 @@ can be selected and copied.
 1. Model tests cover each selection key and mouse gesture, replacement by
    typing and paste, word motion, find with case and regex, Replace and
    Replace all as one undo step, and go to line.
-   A test sets a file's language, restarts, and finds it kept.
+   A test sets a file's language and opens files to fill the recent list,
+   restarts, and finds both kept.
 2. End-to-end tests: copy in Source, Preview and a terminal view, with the
    copied text read from the OSC 52 sequence; Find in files across two
-   folders, opening a result at its line, cancelling, and the limit note;
+   folders, and with the workspace scope across another project's root,
+   opening a result at its line, cancelling, and the limit note;
+   Reveal in Files from a result and from a tab, for a file three folders
+   down in a collapsed, name-filtered tree, finds it selected and shown;
    New file, typed, killed, restored and saved by name into a new folder,
    then New agent here in that folder reads the file.
 3. Tests never reach the developer's clipboard: `scry tui` under test has no
