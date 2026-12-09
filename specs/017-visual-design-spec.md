@@ -1,0 +1,166 @@
+# Spec 017-visual-design: style roles, themes and chrome that looks like controls
+
+## Goal
+
+`scry tui` draws every cell through named style roles, switches between
+built-in and user themes from the palette, and draws its chrome as a modern
+minimalist workbench: title rows and shades instead of boxes, tabs that look
+like tabs, dividers that look draggable, scrollbars wherever content scrolls,
+hover on every control and row, and file-type icons. Commands, layout and
+keys do not change.
+
+[TUI design](../docs/tui-design.md#visual-design) holds the widget and icon
+tables this spec builds; the values below are the ones the code must match.
+The [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them; its
+`.txt` screens give exact characters.
+
+## Values
+
+| Element | Draw | Roles | States |
+| --- | --- | --- | --- |
+| Panel | Title row on `surface.strip`, content below on its area's surface; no box. Navigator and Attention sit on `surface.navigation`, work areas on `surface` | `title`, `title.focused` | normal, focused (title in `title.focused`), stale (`text.muted` title, `workspace.disconnected` mark) |
+| Group divider | One cell between groups: `─` `│` | `divider`, `border.focused`, `divider.hover` | normal; the edges of the focused group are heavy (`━` `┃`, joined with `┨` `┡` `┩`) in `border.focused`; hover; dragging (live resize) |
+| Title row | Name left; counts, toggles and the group name right-aligned | `text.muted` | normal, focused |
+| Tab strip | One row on `surface.strip`; one cell between tabs; each tab has its icon, name and close; the group's name right-aligned | `tab.*` | active in the focused group (`border.focused` background, `text.on-accent`), active in an unfocused group (`surface.selected`, bold), inactive (`text.muted`), hover, temporary (italic), dragging |
+| Tab close | `×` on every tab; a modified tab shows `●` in its place | `tab.close.hover`, `tab.modified` | normal, hover (pill), pressed |
+| Overflow | `‹` `›` at the strip's ends when tabs do not fit | `button`, `button.hover` | shown only on overflow |
+| Presentation row | One row under a document's tabs: a segmented `Source │ Preview │ Diff` with each segment's icon, then document state, then at the right the language chip, the encoding and line ending only when they are not UTF-8 and LF, and the cursor's `line:column` | `surface.selected` segments and chip, `text.muted` state | active segment (`border.focused` background in the focused group, `text.soft` otherwise, `text.on-accent` text), hover, unavailable (`text.disabled`, reason on hover) |
+| Line numbers | Right-aligned gutter in Source; the cursor's line on `line.current` with its number in `text` | `gutter`, `line.current` | normal, current |
+| Scrollbar | One column at the right edge, background colours only | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover` | shown only on overflow; thumb in `border.focused` when its group is focused; thumb hover, dragging |
+| Drop zone | Wash plus border over the target while dragging a tab | `dropzone`, `dropzone.border` | edge band 25 % of the group (split), centre (move), tab strip (insert mark) |
+| Menu, palette, dialog | Raised surface with a strip title and a one-cell shadow below and right; everything behind it blends 40 % toward `surface` | `surface.raised`, `surface.selected`, `match` | item normal, hover, selected, disabled with reason |
+| Button | `[ Label ]` | `button`, `button.hover`, `button.default` | normal, hover, pressed, default, disabled |
+| Keycap | The key on `surface.selected` in `text.accent`, its label after it in `text.muted` | `surface.selected`, `text.accent` | normal, hover |
+| Session footer | Bottom row of a terminal or agent view, right-aligned: control state, size, `Ctrl+K commands` | `surface.strip`, `text.muted` | free, held here, held elsewhere |
+| Status line | One row on `surface.strip`: `Input → target · project · workspace`, then the selection's full path in `text.disabled`; keycaps and buttons at the right | `text.muted`, `text` for the target | notice, hover name, input destination, mode |
+
+Drag threshold: 3 cells. Hover redraws only when the hovered target changes.
+
+## Style roles
+
+1. Every cell is styled through one of these roles; no widget names a colour.
+   One module maps roles to styles.
+
+   | Group | Roles |
+   | --- | --- |
+   | Surfaces | `surface`, `surface.navigation`, `surface.raised`, `surface.strip`, `surface.hover`, `surface.selected` |
+   | Text | `text`, `text.soft`, `text.muted`, `text.disabled`, `text.accent`, `text.on-accent` |
+   | Structure | `border`, `border.focused`, `divider`, `divider.hover`, `title`, `title.focused` |
+   | Tabs | `tab.active`, `tab.active.unfocused`, `tab.inactive`, `tab.hover`, `tab.close.hover`, `tab.modified` |
+   | Controls | `button`, `button.hover`, `button.default`, `input`, `input.selection`, `match` |
+   | Scrolling and drag | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover`, `dropzone`, `dropzone.border` |
+   | Text views | `cursor`, `selection`, `search.match`, `gutter`, `line.current` |
+   | Git | `git.added`, `git.modified`, `git.deleted`, `git.renamed`, `git.untracked`, `git.conflict`, `git.ignored`, `diff.added`, `diff.removed`, `diff.word` |
+   | Attention | `attention.input`, `attention.error`, `attention.finished`, `attention.review`, `attention.running`, `attention.stale` |
+   | Workspaces | `workspace.connected`, `workspace.disconnected`, `workspace.route` |
+
+2. A theme gives each role a foreground, background and modifiers. A role a
+   theme leaves out takes its group's first role.
+
+## Theme colours
+
+From the mockup's screens and its [review notes](../prototypes/scry-design-v3/docs/scry-tui-design-review.md)
+§11. Roles not listed take colours from the same family's palette. Latte's
+yellow and green are darkened 28 % and 17 % so that badges reach 3:1 on
+every Latte surface.
+
+| Role | `tokyo-night` | `catppuccin-latte` | `terminal` |
+| --- | --- | --- | --- |
+| `surface` | `#1a1b26` | base `#eff1f5` | default background |
+| `surface.navigation` | `#1f2335` | mantle `#e6e9ef` | default background |
+| `surface.strip` | `#16161e` | crust `#dce0e8` | default background |
+| `surface.raised` | `#24283b` | surface0 `#ccd0da` | default background |
+| `surface.selected`, `line.current` | `#292e42` | surface0 `#ccd0da` | selected tree row reversed in blue (4); otherwise none |
+| `text` | `#c0caf5` | text `#4c4f69` | default foreground |
+| `text.soft` | `#a9b1d6` | subtext1 `#5c5f77` | white (7) |
+| `text.muted` | `#828bb8` | subtext0 `#6c6f85` | bright black (8) |
+| `text.disabled` | `#565f89` | overlay1 `#8c8fa1` | bright black (8) |
+| `gutter` | `#545c7e` | overlay1 `#8c8fa1` | bright black (8) |
+| `text.accent`, `border.focused`, `title.focused` | `#7aa2f7` | blue `#1e66f5` | blue (4) |
+| `text.on-accent` | `#1a1b26` | base `#eff1f5` | reverse |
+| `tab.active` in the focused group | accent background | blue background | reverse and bold, blue (4) |
+| `tab.active.unfocused` | `#292e42` background, bold | surface0 background, bold | bold |
+| `divider` | `#3b4261` | surface2 `#acb0be` | bright black (8) |
+| `attention.input`, `git.modified` | `#e0af68` | `#a16615` | yellow (3) |
+| `attention.error`, `git.deleted` | `#f7768e` | red `#d20f39` | red (1) |
+| `attention.finished`, `attention.running`, `git.added`, `git.untracked`, `workspace.connected` | `#9ece6a` | `#358524` | green (2) |
+| `attention.stale` | `#828bb8` | subtext0 `#6c6f85` | bright black (8) |
+| `workspace.route` | `#7dcfff` | sapphire `#209fb5` | cyan (6) |
+| `diff.added`, `diff.removed` backgrounds | `#202c26`, `#2d202a` | green 16 %, red 12 % blended into base | none; gutter bar colour only |
+| `cursor` | reverse | reverse | reverse |
+| `scrollbar.thumb` focused, unfocused | accent, `#565f89` | blue, overlay1 | blue (4), bright black (8), reversed |
+
+## Themes
+
+1. The client setting `theme` in `tui.toml` is `"terminal"` or a theme name.
+   Unset, it is `tokyo-night` when `COLORTERM` is `truecolor` or `24bit`,
+   and `terminal` otherwise.
+2. `terminal` uses only the terminal's 16 colours and modifiers, so chrome
+   follows the terminal's own palette, and syntax uses `two-face`'s ANSI
+   theme. Under `NO_COLOR` every theme draws with modifiers only.
+3. Built-in RGB themes: `tokyo-night`, `catppuccin-latte` and
+   `high-contrast`. Each names the syntax theme it pairs with and carries its
+   family's 16-colour terminal palette. `tokyo-night`'s syntax is Tokyo
+   Night's own TextMate theme, bundled with its licence notice; the others'
+   come from `two-face`.
+4. A user theme is a TOML file in the client configuration directory's
+   `themes/` folder, naming roles as the built-ins do and optionally the
+   theme it extends. `[theme.roles]` in `tui.toml` overrides single roles
+   of whichever theme is active.
+5. A theme file that does not parse, or names an unknown role or colour, is
+   not applied; a notice names the file, line and problem, and the previous
+   theme stays.
+6. The palette's Theme… lists every theme and previews each as the selection
+   moves. Enter keeps it and writes `theme`; Escape restores the theme in use.
+7. In an RGB theme, a session's 16 ANSI colours and its default foreground
+   and background draw with the theme's `[terminal]` colours; colours 16–255
+   and RGB colours pass through. The `terminal` theme passes every colour
+   through.
+8. A theme changes drawing only, never layout or text.
+
+## Chrome
+
+1. Panels, tabs, the presentation switch, dividers, menus, dialogs and the
+   status line draw as the Values table says.
+2. Dragging a divider with the mouse resizes the groups live.
+3. While a tab is dragged, the zone it would land in is drawn; releasing
+   outside any zone leaves it where it was.
+4. Every view whose content can overflow shows a scrollbar: Source, Preview,
+   Diff, the navigator, menus, the palette and pickers, Review's columns and
+   the terminal history view. A click on the track moves one page toward the
+   click; dragging the thumb scrolls proportionally.
+5. Every control and every row highlights under the pointer and names its
+   action in the status line.
+6. The status line's keycaps read `Ctrl+K Commands` and `Ctrl+P Palette`.
+
+## Icons
+
+1. With the `nerd` glyph set, chrome uses icons for workspace routes,
+   projects, branch, expanded folder, presentation segments, close, modified,
+   filter, search and history, from the icon table in TUI design and the
+   Nerd Font names resolved in the mockup's README. Each icon keeps a
+   `unicode` and an `ascii` form.
+2. Files in the navigator, tabs and Find file carry an icon by extension or
+   name for common languages, data, documents, images, archives and
+   configuration files, with a generic file icon otherwise. The `unicode`
+   and `ascii` sets use the generic icon only.
+3. Glyph check shows the new icons.
+
+## Acceptance
+
+1. Tests resolve every role in every built-in theme, and render each review
+   capture under `terminal`, 16 colours and `NO_COLOR` with no RGB colour.
+2. A test fails when any module but the style module constructs a colour.
+3. Tests load a user theme, an override, and a broken theme file whose
+   notice names its line.
+4. End-to-end tests: Theme… previews, Escape restores and Enter persists
+   across a restart; hovering a tab changes its style and names it; dragging
+   a divider resizes; a tab drag draws its drop zone; a click on a
+   scrollbar's track pages.
+5. Review captures exist for each widget's states in `tokyo-night`,
+   `catppuccin-latte` and `terminal`, and one per theme at 172 × 48 cells
+   matching the mockup's Documents-focused screen in that theme.
+6. A test checks that each built-in theme resolves each role in the theme
+   colours table to its listed value, and that a session's ANSI red draws as
+   the theme's red under `tokyo-night` and as indexed colour 1 under
+   `terminal`.

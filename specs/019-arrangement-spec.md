@@ -1,0 +1,96 @@
+# Spec 019-arrangement: short context menus, tab overflow and a Layout button
+
+## Goal
+
+Every right-click in `scry tui` opens a short menu for what was clicked,
+with the rest one step away; creating a file, agent or shell is reachable
+from any panel; tabs that do not fit stay reachable; and groups can be
+split, joined, maximized and closed from a visible Layout button, not only
+from keys.
+
+## Values
+
+| Element | Draw | Roles |
+| --- | --- | --- |
+| Context menu | At most eight entries, separator lines between groups, then `More…` | `surface.raised`, `text.muted` separators |
+| Status line buttons | `⊞ Layout`, then keycaps `Ctrl+K Commands` and `Ctrl+P Palette`, at the right end, as the [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them | `button`, `button.hover`, keycap roles from 017 |
+| Tab overflow | `‹` and `›` caps at the strip's ends | `button` |
+| Maximized group | Fills everything but the navigator; its tab strip shows a restore mark | `text.accent` |
+
+## Context menus
+
+1. Right-click on a target opens its context menu: at most eight entries for
+   that target, in groups divided by separator lines, then More…, which
+   opens the palette filtered to commands on that target.
+
+   | Target | Entries |
+   | --- | --- |
+   | File | Open, Open to the side, New file here, Rename, Copy path, Show changes · Move to…, Move to Trash |
+   | Folder | New file, New folder, New agent here, New shell here · Rename, Copy path · Move to Trash |
+   | Project | New agent, New shell, New file · Add folder…, Rename, Activate · Remove |
+   | Workspace | New project…, Reconnect, Rename · Remove |
+   | Agent, shell | Focus, Rename, Scroll history · End, Resume, Remove |
+   | Tab | Close, Close others, Keep open · Split right, Split down, Move to group… · Copy path |
+   | Document text | Toggle checkbox, Add comment here · Source, Preview, Diff · New file, New agent here, New shell here |
+   | Empty panel area | New file, New agent, New shell · Layout… |
+
+2. New file, New agent and New shell from a document, agent, shell or empty
+   area act in that item's project and folder; from an empty area, in the
+   active project.
+3. With no launch profile of a kind, New agent or New shell opens a dialog
+   saying how to add one: the settings file's path on the workspace's host
+   and an example entry to copy.
+4. Commands that do not apply to the target are left out, not disabled; a
+   command that applies but cannot run now is disabled with its reason.
+
+## Menus and buttons
+
+1. The status line ends with Layout and the keycaps `Ctrl+K Commands` and
+   `Ctrl+P Palette`, each a button. `Ctrl+K Commands` opens the Ctrl+K root
+   as a menu; clicking a category opens its commands. `Ctrl+P Palette` opens
+   the palette.
+2. The Ctrl+K root lists the categories with their keys, so a mouse user
+   reaches every command that a key reaches.
+
+## Tabs
+
+1. When a group's tabs do not fit, `‹` and `›` scroll the strip by one tab;
+   the active tab is always scrolled into view.
+2. Go to tab lists every open tab across groups with its group and project,
+   and switches to the chosen one.
+3. A tab closes with Close (Ctrl+W), its `×` or a middle click. There is one
+   close command; closing a terminal's tab never ends it.
+
+## Layout
+
+1. The Layout button and a tab's context menu offer Switch layout…, Split
+   right, Split down, Join, Maximize and Reset layout.
+2. Join merges the focused group into its neighbour, keeping its tabs in
+   order after the neighbour's. Dragging a group's last tab out of it joins
+   the emptied group away.
+3. Maximize makes the focused group fill everything but the navigator, until
+   Maximize is chosen again or another group is focused. It never resizes
+   another client's terminal.
+4. Close area hides a panel area in the active project only; the area
+   returns when something routes to it, or with Show hidden areas.
+5. Arrangement is saved per project in client state, as now.
+
+## Attention and quitting
+
+1. Go to attention focuses the attention panel with its first item that
+   needs input selected; with none, the first item.
+2. The Ctrl+K root's File category includes Quit, so quitting from a
+   focused terminal needs no key.
+
+## Acceptance
+
+1. A test opens every target's context menu and checks it has at most eight
+   entries plus More…, and that More… lists only that target's commands.
+2. End-to-end tests: New agent here from a right-click on a document starts
+   in its folder; New shell with no shell profile shows the how-to dialog;
+   tab overflow scrolls and Go to tab switches; Join, Maximize and its exits,
+   and Close area with its return on routing; a middle click closes a tab.
+3. A test reaches each command of one category with the mouse alone, from
+   the `Ctrl+K Commands` keycap.
+4. Review captures show a context menu, the status line buttons, tab
+   overflow and a maximized group.

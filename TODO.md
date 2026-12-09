@@ -13,105 +13,72 @@ history.
 | Cycle | State |
 | --- | --- |
 | [013 scryned](specs/013-scryned-plan.md) | Phases 01–13 and 15 complete. Phase 14's developer runs are paused (see [Paused](#paused-platform-acceptance)); 013 stays open until they are recorded |
-| [014 TUI prototype](specs/014-tui-prototype-plan.md) | Closed 2026-12-06. Phase 08's observations move to 017 |
-| [015 groundwork](specs/015-groundwork-spec.md) | Spec approved; [plan](specs/015-groundwork-plan.md) awaits approval |
-| [016 file operations](specs/016-file-operations-spec.md) | Spec and [plan](specs/016-file-operations-plan.md) written (renumbered from 015); the plan awaits approval |
-| 017 daily use | Not drafted; scope below |
+| [014 TUI prototype](specs/014-tui-prototype-plan.md) | Closed 2026-12-06 |
+| [015 groundwork](specs/015-groundwork-spec.md) | Implemented with its final-review phase; CI green on all six jobs |
+| [016 file operations](specs/016-file-operations-spec.md) | Spec and [plan](specs/016-file-operations-plan.md) written; the plan awaits approval |
+| 017–023 | Drafted 2026-12-08 with questions 01 each; see below |
 | GPUI desktop client | Not built since 013; protocol 0.1 and the client are in the commit tagged `gpui-protocol-0.1-final`. Its backlog is [frozen](#frozen-with-the-gpui-01-client) |
 
 ## Toward daily use of `scry`, in order
 
 The goal is the developer working in `scry tui` every day, on real projects,
-to put `scryned` and `scry` to the test. Daily use starts after 017, so it
-begins close to the end goal. Every spec follows `AGENTS.md`'s "Tests, not
-manual checklists": checks run in `cargo test` on Linux, macOS and Windows,
-and hand testing keeps only what no test can reach.
+to put `scryned` and `scry` to the test. The old single 017 daily-use scope
+is split into the specs below, each drafted with its questions. Every spec
+follows `AGENTS.md`'s "Tests, not manual checklists": checks run in
+`cargo test` on Linux, macOS and Windows, CI stays green on every job, and
+hand testing keeps only what no test can reach.
+
+Each spec was drafted ahead of its turn, against the tree after 015. When its
+cycle starts: answer its questions, `fold-questions`, then `review-spec`
+against the tree as it then stands (earlier cycles change the code under
+it), then `generate-plan` and `implement-spec`.
 
 1. [x] Close 014 (owner, 2026-12-06).
-2. [ ] [015 groundwork](specs/015-groundwork-spec.md): spec, plan, implement.
-   One integration-test crate, `app/integration-tests/`, holding every test
-   that runs a built program; `scry tui` driven end to end in a terminal
-   hosted by a temporary `scryned`; the platform scripts' automatable checks
-   as tests, with the scripts left holding the manual and host-specific rows;
-   the Node clients as conformance tests; review captures; the `App` split
-   (014 final review T1, T2, C7); and 014 Phase 08's observations sorted into
-   tests and a short manual list. No new behavior. The spec is folded
-   from [questions 01](specs/015-groundwork-questions-01.md); its [plan](specs/015-groundwork-plan.md) awaits approval. It
-   comes first because 016 Phase 03 extends `tests/cli.rs` and Phase 04 adds
-   dialogs to `App`.
-3. [ ] 016 file operations: approve the plan, then implement Phases 01–06.
-   The plan now runs after 015, sends its fixes to 017, and makes its checks
-   tests (real Trash and case-only rename on CI's runners). Its draft recovery
-   (Phase 05) is the store 017's scratch-first New file needs.
-4. [ ] 017 daily use: spec, plan, implement. Split it into more than one spec
-   if it is too big; previews (below) are the first to move. Draft it while
-   015 and 016 run, from [014 questions 03](specs/014-tui-prototype-questions-03.md)
-   question 2, the [tui-design decisions](docs/tui-design.md#decisions) and the
-   [014 handoff](specs/014-tui-prototype-plan.md#handoff). Scope:
-   - Visual design (V1–V10): style roles; a neutral dark theme and `terminal`,
-     switched from the palette; syntax themes per theme; no full boxes, with
-     title rows, shades and single-cell dividers; tabs that look like tabs;
-     drop marks while dragging; dividers that show they can be dragged;
-     scrollbars wherever content scrolls; hover on every control and row,
-     redrawing only when the hovered target changes (C6); file-type icons;
-     Source, Preview and Diff as a thin segmented control, not tabs.
-   - Navigator: Agents and Shells groups; one Files tree with Git status and a
-     Changed filter (Git operations stay in a shell); names, not paths;
-     workspaces and projects drawn differently from folders.
-   - Management: add, rename and remove workspaces, projects and project
-     folders, with confirmation saying what removal affects; End, Remove and
-     Rename for agents and shells. The protocol already has `project.put`,
-     `root.add`, `terminal.end` and `terminal.rename`.
-   - Menus and arrangement: context menus of about eight entries in groups,
-     then More…; right-click on a document, agent, shell or empty panel area
-     offers New file, New agent and New shell; with no profiles of a kind, New
-     agent or New shell says how to add one. Tab overflow arrows and Go to tab.
-     A Layout button with Switch layout, Split right, Split down and Join. A
-     panel area can be closed per project and comes back when something routes
-     to it. Candidate: maximize a panel. Drop Close tab, which duplicates Close
-     view (C3); the status-line button says Ctrl+P, not `F1 Palette` (C6).
-   - Documents: selection and copy in Source and Preview; New file opens an
-     untitled scratch draft whose first Save asks for the name (on 016's
-     recovery store).
-   - Startup: the kitty keyboard check with a one-time notice; an image check
-     beside the glyph samples; `scripts/tui-sandbox.sh --empty` and the empty
-     states; README and `scry tui --help` name the recommended terminals and
-     font.
-   - Keys ([collisions](docs/tui-design.md#terminal-emulator-collisions)):
-     push `REPORT_ALTERNATE_KEYS` too, so disambiguated Alt+Shift+punctuation
-     reaches programs shifted. Without the protocol, Ctrl+Shift+Z still undoes
-     and Ctrl+Y redoes; Ghostty and others keep Ctrl+Shift+P, Ctrl+Shift+F and
-     Shift+PageUp/PageDown.
-   - Getting started: a guide for using Scry on real projects (`docs/getting-started.md`,
-     linked from the README), separate from the sandbox walkthrough. It covers
-     installing `scry` and `scryned` together (exact protocol versions, so
-     update both), starting the daemon on demand or as a user service, launch
-     profiles for a shell, Claude Code and Codex in `settings.jsonc`, local and
-     remote workspaces (`scry login --ssh` and the others), adding projects,
-     the recommended terminal, font and tmux settings, where drafts and state
-     live, and what happens on a crash, quit or disconnect. The empty states
-     above keep it short.
-   - Previews: images, media thumbnails, PDF first page, archives, JSON, YAML
-     and CSV, each with a fallback naming its reason. Daemon-made thumbnails
-     are a protocol addition (V8) and the largest risk to the spec's size.
-   - Tests from 014's observations ([015 Phase 08](specs/015-groundwork-plan.md#phase-08---014-observations)),
-     end to end: a file opens from the one Files tree, changed or not, and
-     from Find file; the tree lists folders first with ▸/▾ and the
-     2000-entry note; a scratch New file saved by name in a folder, then New
-     agent here in that folder reads it. Settle whether expansion is
-     remembered across restarts.
-   - Questions to settle in the spec: Find in files in the TUI (the daemon's
-     `search.text` exists, the TUI only finds names); what the GPUI app had
-     that the TUI lacks (common editor commands, menus), compared with the
-     owner's `~/src/emacs` setup.
-
-   Suggested phase order, putting what blocks daily use first: style roles and
-   themes (every later phase draws with them), navigator, management, menus and
-   arrangement, documents, startup and keys, getting started, previews.
-5. [ ] Hand testing, then daily use: the short list 015 leaves from 014 Phase
-   08 ([By hand](docs/platform-testing.md#by-hand)), 016 Phase 07 and 017's
-   own, each naming the terminal or platform only a person can check, on
-   Linux, macOS and Windows.
+2. [x] [015 groundwork](specs/015-groundwork-spec.md): one integration-test
+   crate, `scry tui` end to end, review captures, the `App` split.
+3. [ ] [016 file operations](specs/016-file-operations-spec.md): approve the
+   [plan](specs/016-file-operations-plan.md), then implement Phases 01–06.
+   Its draft recovery is the store 020's untitled New file uses. [017
+   questions](specs/017-visual-design-questions-01.md) 3 asks whether it
+   also takes 015's debt T2 and T3.
+4. [ ] [017 visual design](specs/017-visual-design-spec.md)
+   ([questions](specs/017-visual-design-questions-01.md)): style roles,
+   themes and Theme…, title rows instead of boxes, tabs, dividers, drop
+   zones, scrollbars, hover, icons. Its questions 1–4 are about this whole
+   list: which specs come before daily use, their order, and when to try it.
+   The [v3.1 mockup](prototypes/scry-design-v3/README.md) draws 017–020's
+   chrome and navigator; `tokyo-night`'s role colours were sampled from it.
+5. [ ] [018 navigator](specs/018-navigator-spec.md)
+   ([questions](specs/018-navigator-questions-01.md)): workspace and project
+   bands, Agents and Shells groups, one Files tree with Git status and a
+   Changed filter, management of workspaces, projects, folders, agents and
+   shells, empty states and `tui-sandbox --empty`.
+6. [ ] [019 arrangement](specs/019-arrangement-spec.md)
+   ([questions](specs/019-arrangement-questions-01.md)): eight-entry context
+   menus with More…, New file, agent and shell from any panel, Menu and
+   Layout buttons, tab overflow and Go to tab, Join, Maximize, Close area.
+7. [ ] [020 editing](specs/020-editing-spec.md)
+   ([questions](specs/020-editing-questions-01.md)): selection and clipboard
+   in Source, Preview, Diff and terminals; find and replace; go to line;
+   Find in files; indentation; untitled New file and Save as.
+8. [ ] [021 protocol 0.3](specs/021-protocol-next-spec.md)
+   ([questions](specs/021-protocol-next-questions-01.md)): exact version,
+   detected launch profiles, the Git program, `host.open`, resize admission
+   and folder completion outside roots.
+9. [ ] [022 getting started](specs/022-getting-started-spec.md)
+   ([questions](specs/022-getting-started-questions-01.md)): install
+   scripts, `scryned service`, `scry tui` starting the local daemon, the
+   keyboard and image checks, `REPORT_ALTERNATE_KEYS`, README and
+   `docs/getting-started.md`.
+10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)
+    rows, 016 Phase 07 and the By hand rows 017–022 add, each naming the
+    terminal or platform only a person can check, on Linux, macOS and
+    Windows. Fixes found go to a short follow-up spec, not back into a
+    closed one.
+11. [ ] [023 previews](specs/023-previews-spec.md)
+    ([questions](specs/023-previews-questions-01.md)): JSON, YAML, TOML,
+    CSV, archives, PDF and media, with daemon-made thumbnails (protocol
+    0.4). Recommended to run after daily use starts.
 
 ## Later TUI specs
 
@@ -147,6 +114,7 @@ and hand testing keeps only what no test can reach.
 
 Each item is in [scryned-protocol-next](docs/scryned-protocol-next.md); the
 TUI waits on them ([014 handoff](specs/014-tui-prototype-plan.md#handoff)).
+The first four are drafted as [021 protocol 0.3](specs/021-protocol-next-spec.md).
 
 - [ ] Detected launch profiles, so New agent and New shell work without
   hand-written settings.
@@ -286,6 +254,17 @@ neither scheduled nor approved.
 
 ### Agents, attention and recovery
 
+- [ ] Watch rules beyond launch profiles. The daemon already raises attention
+  when output matches a session's `WatchRule` (for example a tunnel asking
+  for a password or showing a sign-in URL), but rules come only from a
+  profile or `terminal.create`. Wanted: `scry new --watch PATTERN=STATUS`;
+  seeing a session's rules in the TUI; and adding or editing rules on a
+  running shell, which needs a protocol method to change them.
+- [ ] Candidate: sessions that start with a project or workspace, such as a
+  tunnel shell running its script, as a WezTerm configuration opens tabs at
+  launch. Daemon sessions already outlive the client; this covers after a
+  reboot or daemon restart. Started visibly by the user's configuration,
+  never as an automated loop.
 - [ ] Pass the selected target cwd through devbox; check its launcher's actual
   interface and fail visibly instead of requiring manual `/cd` every session.
 - [ ] Verify terminal tooltips use live cwd rather than launch cwd; container

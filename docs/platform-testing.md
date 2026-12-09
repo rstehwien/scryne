@@ -310,7 +310,7 @@ missing and writes `scryne-prereqs-<time>.log`. It cannot check that
 What spec 014's developer observations ask that no test reaches: a
 particular terminal emulator's keys, mouse or graphics, the desktop, a real
 agent, or a judgment by eye. The rest of that list are tests (`tests/tui.rs`,
-`tests/platform.rs`) or tasks of specs 016 and 017; [plan
+`tests/platform.rs`) or tasks of specs 016, 018 and 020; [plan
 015](../specs/015-groundwork-plan.md) Phase 08 maps all 39. Judge the
 visual rows on [the review page](#review-captures) first, then in a real
 terminal. Record each as passed, failed or deferred, with the terminal and

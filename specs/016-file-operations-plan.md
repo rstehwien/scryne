@@ -194,7 +194,7 @@ Goal: the developer records the few observations no test can make, with the dail
 ### Tasks
 - [ ] Record the observation listed under Phase 01.
 - [ ] Look over each dialog in the review captures (015) or a real terminal.
-- [ ] Chosen fixes go to the daily-use spec (017).
+- [ ] Chosen fixes go to the next daily-use spec not yet planned (017–022).
 
 ### Acceptance criteria
 - Every observation is marked passed, failed or deferred by the developer.

@@ -41,10 +41,10 @@ marks each gap 013 closed, and those still waiting on developer evidence.
 
 The Scry TUI prototype, [spec 014](../specs/014-tui-prototype-spec.md), is closed:
 it runs the [TUI design](tui-design.md) against live sandbox daemons. Next, toward
-daily use of `scry tui`: [015 groundwork](../specs/015-groundwork-spec.md) (one integration-test
-suite and the TUI model split), [016 file operations](../specs/016-file-operations-spec.md) and
-draft recovery, then 017 daily use. Client editing and previews follow
-[client editing](client-editing.md).
+daily use of `scry tui`: [016 file operations](../specs/016-file-operations-spec.md) and
+draft recovery, then 017–022 (visual design, navigator, arrangement, editing,
+protocol 0.3, getting started), as listed in [TODO](../TODO.md). Client editing
+and previews follow [client editing](client-editing.md).
 
 [TODO](../TODO.md) owns unfinished product work. Numbered specs and Git retain
 decision/implementation history. The developer owns review, commits and delivery.
