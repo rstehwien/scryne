@@ -1138,6 +1138,9 @@ Goal: everything that scrolls vertically shows a scrollbar on overflow, with tra
       `tests/tui.rs`: a click on a track pages.
 - [ ] Captures (three themes): track, thumb, hover, focused and unfocused.
 
+- [ ] Phase 02 finding: under `NO_COLOR`, inline Markdown code is marked
+      again (a modifier on its role), with a test.
+
 ### Acceptance criteria
 - Spec acceptance 4's track part passes.
 
