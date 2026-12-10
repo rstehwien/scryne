@@ -28,7 +28,7 @@ The [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them; its
 | Line numbers | Right-aligned gutter in Source; the cursor's line on `line.current` with its number in `text` | `gutter`, `line.current` | normal, current |
 | Scrollbar | Vertical: one column at the content's right edge. Horizontal: one row at the content's bottom edge. Background colours only | `scrollbar.track`, `scrollbar.thumb`, `scrollbar.thumb.hover` | shown only on overflow; thumb in `border.focused` when its group is focused; thumb hover, dragging |
 | Drop zone | Wash plus border over the target while dragging a tab | `dropzone`, `dropzone.border` | edge band 25 % of the group (split), centre (move), tab strip (insert mark) |
-| Menu, palette, dialog | Raised surface with a strip title and a one-cell shadow below and right; everything behind it blends 40 % toward `surface` | `surface.raised`, `surface.selected`, `match` | item normal, hover, selected, disabled with reason |
+| Menu, palette, dialog | Raised surface with a strip title and a one-cell shadow below and right; everything behind it blends 40 % toward `surface` | `surface.raised`, `surface.selected`, `match` | item normal, hover, selected, disabled (`text.disabled`, reason in the status line) |
 | Button | `[ Label ]` | `button`, `button.hover`, `button.default` | normal, hover, pressed, default, disabled |
 | Keycap | The key on `surface.selected` in `text.accent`, its label after it in `text.muted` | `surface.selected`, `text.accent` | normal, hover |
 | Session footer | Bottom row of a terminal or agent view, right-aligned: control state, size, `Ctrl+K commands` | `surface.strip`, `text.muted` | free, held here, held elsewhere |
@@ -128,20 +128,29 @@ every Latte surface.
 4. A scrollbar shows whenever content overflows its view, not only while
    scrolling. Vertical scrollbars: Source, Preview, Diff, the navigator,
    menus, the palette and pickers, Review's columns and the terminal history
-   view. A live terminal view whose screen fits shows none.
+   view.
 5. Text that does not wrap scrolls sideways, with a horizontal scrollbar
    when it is wider than its view: Source and Diff lines (Source does not
    soft-wrap), Preview's code blocks and tables (Preview's prose wraps),
    Review's columns, and a terminal history view whose screen is wider than
    the view.
-6. A click on a track moves one page toward the click; dragging the thumb
+6. A live terminal view whose screen is larger than the view shows a
+   scrollbar on each axis it clips, drawn over the view's last column or
+   row; the bars never change the size Fit asks for. A live view whose
+   screen fits shows none.
+7. The navigator, menus, the palette and pickers never scroll sideways. A
+   row that does not fit ends in `…`, and hovering or selecting it names the
+   whole row in the status line. A path that does not fit, in a row or in
+   the status line, is cut at its start instead and keeps its end:
+   `…/src/tui/view.rs`.
+8. A click on a track moves one page toward the click; dragging the thumb
    scrolls proportionally; a horizontal wheel scrolls any view that has a
    horizontal scrollbar.
-7. Every control and every row highlights under the pointer and names its
+9. Every control and every row highlights under the pointer and names its
    action in the status line.
-8. An unfocused group's content draws in the same colours as a focused
-   group's; only menus, the palette and dialogs dim what is behind them.
-9. The status line's keycaps read `Ctrl+K Commands` and `Ctrl+P Palette`.
+10. An unfocused group's content draws in the same colours as a focused
+    group's; only menus, the palette and dialogs dim what is behind them.
+11. The status line's keycaps read `Ctrl+K Commands` and `Ctrl+P Palette`.
 
 ## Icons
 
@@ -177,7 +186,10 @@ every Latte surface.
    a divider resizes; a tab drag draws its drop zone; a click on a
    scrollbar's track pages; a long Source line, a wide Diff line and a
    wide Preview table each show a horizontal scrollbar that scrolls
-   sideways when dragged.
+   sideways when dragged; a live terminal screen larger than its view shows
+   both scrollbars and Fit asks for the view's full size; a long navigator
+   row ends in `…`, a long path in Find file starts with `…`, and hovering
+   either names it whole in the status line.
 5. Review captures exist for each widget's states in `tokyo-night`,
    `catppuccin-latte` and `terminal`, and one per theme at 172 × 48 cells
    matching the mockup's Documents-focused screen in that theme.

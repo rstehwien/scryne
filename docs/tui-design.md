@@ -148,7 +148,7 @@ Drag targets and keyboard Move/Split commands must distinguish group-level split
 
 Use a shallow accordion navigator rather than a deeply indented workspace/project/resource tree. Collections are optional, client-local labels grouping multiple workspaces, such as Work, Personal, or Client A. They do not create another daemon or ownership boundary. Support at most one collection level; do not allow nested collections. No collection is required: users with one or two workspaces see workspace headers directly, with no compulsory collection wrapper. Collection headers, when used, can expand independently and retain aggregate attention/change indicators while collapsed.
 
-Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows groups for Agents, Shells, Files and Scratch, each hidden while empty; the project's menu and commands always offer New agent, New shell, New file and New folder. Files is one tree of the project's folders with Git status on every entry, coloured by status in every mode, and a filter bar: All, Changed (changed files and the folders above them) and a name filter. There is no separate Changes group. Rows show names, never full paths; the status line shows the full path of the selected or hovered row.
+Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows groups for Agents, Shells, Files and Scratch, each hidden while empty; an Agents or Shells group holding one row draws no label, and that row takes the label's place, its icon saying whether it is an agent or a shell; the project's menu and commands always offer New agent, New shell, New file and New folder. Files is one tree of the project's folders with Git status on every entry, coloured by status in every mode, and a filter bar: All, Changed (changed files and the folders above them) and a name filter. There is no separate Changes group. Rows show names, never full paths; the status line shows the full path of the selected or hovered row.
 
 Decision: multiple workspaces may be expanded simultaneously, but only one project is expanded in Focus mode across the client window. Workspace disclosure is a browsing operation; expanding one workspace does not collapse another or switch the active project. Activating a project collapses the previously active project, including across workspaces. Browsing or selecting a row must not silently activate another project; Enter or an explicit open activates it when needed. Collapsing a workspace or collection hides navigator contents without changing the active project or its panels. Preserve disclosure state across restarts; background events never expand it. With Focus mode off, multiple projects may be expanded.
 
@@ -387,9 +387,9 @@ Proposed categories: f Files, e Edit, s Search, p Projects and workspaces, a Age
 
 Examples: Prefix w r splits the outer group right; Prefix w d splits down; Prefix w m moves the panel; Prefix w v opens tab-internal split choices. Prefix a n launches a session through an explicit profile picker. Prefix g c shows changes. Prefix p w opens the workspace picker.
 
-Pressing the prefix shows a pending indicator immediately and shortcut hints after approximately 300 ms. Fast sequences execute without waiting. There is no choice timeout. At the pending root, Ctrl+K followed by an arrow always moves focus, regardless of whether the popup has appeared. Enter explicitly enters root-menu browsing, where arrows select items and Enter activates the selection. Entering a category by its shortcut also enables arrow navigation within that category. Items are clickable; clicking Browse commands explicitly enters root-menu browsing. Root hints read: “Arrows: move focus · Enter: browse commands.” Popup timing never changes key meaning. Ctrl+K / opens command search and Ctrl+K Escape cancels.
+Pressing the prefix shows a pending indicator immediately and shortcut hints after approximately 300 ms. Fast sequences execute without waiting. There is no choice timeout. At the pending root, Ctrl+K followed by an arrow always moves focus, regardless of whether the popup has appeared. Enter explicitly enters root-menu browsing, where arrows select items and Enter activates the selection. Entering a category by its shortcut also enables arrow navigation within that category. Items are clickable; clicking Browse commands explicitly enters root-menu browsing. The root's hints, in the status line, read: “Arrows: move focus · Enter: browse commands.” Popup timing never changes key meaning. Ctrl+K / opens command search and Ctrl+K Escape cancels.
 
-Backspace goes up one category; Escape cancels the sequence; slash enters search within the displayed category. Invalid continuations produce feedback and remain in the menu, never leaking into a document or shell. Keep category order stable and show unavailable actions with reasons. Clicking Browse commands opens the menu immediately.
+Backspace goes up one category; Escape cancels the sequence; slash enters search within the displayed category. Invalid continuations produce feedback and remain in the menu, never leaking into a document or shell. Keep category order stable and show unavailable actions dimmed, with the reason in the status line when hovered or selected. Clicking Browse commands opens the menu immediately.
 
 # Embedded terminal input and mouse interaction
 
@@ -401,7 +401,7 @@ The terminal status shows connected/view-only/control state. Decision: one view 
 
 Input and deliberate resizing acquire control atomically when the terminal is free. Accepted input or a deliberate resize renews the five-second lease. A deliberate resize means a user window/divider resize or an explicit fit/resize command, not a response to output, server dimensions, reconnection, background layout changes or automatic collapse/restoration. Resizing never takes control from another holder; report the occupied state and offer explicit Take control. Keep refused desired dimensions locally, but do not queue an automatic takeover or delayed resize when the lease becomes free. On fresh user interaction after synchronization, acquire free control and apply this pane's current dimensions. Passive attach, focus and reconnect never acquire or renew control.
 
-The daemon owns one canonical terminal size. Other clients anchor that screen at the panel's upper left, fill spare space with background, and allow scrolling when the screen exceeds the viewport; do not independently rewrap it. Receiving new server dimensions never triggers a resize back to local dimensions. Hidden panes retain the last server size and never resize to zero. This supports moving between machines while idle clients remain open without competing for size.
+The daemon owns one canonical terminal size. Other clients anchor that screen at the panel's upper left, fill spare space with background, and allow scrolling, with a scrollbar on each clipped axis, when the screen exceeds the viewport; do not independently rewrap it. Receiving new server dimensions never triggers a resize back to local dimensions. Hidden panes retain the last server size and never resize to zero. This supports moving between machines while idle clients remain open without competing for size.
 
 Mouse support includes caret placement, drag selection, double-click word selection, wheel scrolling under the pointer, tab selection, split resizing, panel movement, and context menus. Scrolling does not change keyboard focus. Every drag has a keyboard equivalent with a destination chooser.
 
@@ -561,18 +561,18 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag |
 | Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
 | Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
-| Scrollbar | documents, tree, lists, terminal history | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), click jumps, thumb drags; shown on overflow |
+| Scrollbar | documents, tree, lists, terminal history, a live terminal screen larger than its view | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), click jumps, thumb drags; shown on overflow, vertical and horizontal; on a live terminal drawn over its last column or row, never changing the size Fit asks for. The tree, menus, palette and pickers never scroll sideways: a row that does not fit ends in `…`, a path keeps its end (`…/src/tui/view.rs`), and hover names the whole row in the status line |
 | Tree | Projects panel | workspace, project, folder, file, session rows; hover, selected, expanded; Git status; filtered | one Files tree with status and filters (Phase 08 finding) |
 | Filter bar | top of the tree | off, Changed only, text filter | replaces the separate Changes section |
 | Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click |
 | Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
 | Preview | Markdown, images, diagrams; later media (below) | loading, fallback reason | |
-| Menu | Ctrl+K, context menus | item normal, hover, selected, disabled with reason, key hint | a visible "Command palette  /" row at the Ctrl+K root |
-| Palette and pickers | palette, Find file, panel picker, Theme | input, scope chips, results with match highlight, hints line | Fresh's one palette: `>` for commands, no prefix for files |
+| Menu | Ctrl+K, context menus | item normal, hover, selected, disabled (reason in the status line) | a visible "Command palette  /" row at the Ctrl+K root |
+| Palette and pickers | palette, Find file, panel picker, Theme | input, scope chips, results with match highlight | Fresh's one palette: `>` for commands, no prefix for files |
 | Dialog and prompt | confirm, New file, Review | buttons normal, hover, default, focused | buttons drawn as buttons |
 | Button and checkbox | dialogs, empty states, task lists | normal, hover, pressed, disabled | |
 | Badge | summaries, counts, connection | per attention role | from the glyph table |
-| Status line | bottom | input destination, notice, hover name, attention, modes (history view, drag) | |
+| Status line | bottom | input destination, notice, hover name, a menu row's description or disabled reason, key hints while a menu or the palette is open, attention, modes (history view, drag) | |
 | Empty state | any empty panel or section | | says what goes here and offers the action (below) |
 
 ## Style roles
@@ -619,7 +619,7 @@ Extend the glyph table so chrome uses icons consistently in the `nerd` set (clas
 | `history` | terminal history view | `nf-md-history` |
 | Git status | added, modified, deleted, renamed, untracked, conflict | letters (A M D R ? !) coloured by role, or icons (V5) |
 
-**Workspaces must not read as folders.** The navigator is an accordion, not one tree: a workspace is a full-width header band (route icon, label, host and connection state on `surface.strip`); a project is a sub-header with its own shade and icon; Agents, Shells and Files are labelled groups beneath it, and only Files is an indented tree. Folders never use a band.
+**Workspaces must not read as folders.** The navigator is an accordion, not one tree: a workspace is a full-width header band (route icon, label, host and connection state on `surface.strip`); a project is a sub-header with its own shade and icon; Agents, Shells and Files are labelled groups beneath it, except that an agent or shell alone in its group takes the label's place, and only Files is an indented tree. Folders never use a band.
 
 ## Previews
 

@@ -334,7 +334,7 @@ a possible future extension that Windows cannot offer; it is not part of 0.2.
 | --- | --- |
 | Linux | PTYs and owned process groups; optional user service under systemd where available. Sign-out survival needs deployment configuration such as lingering, verified on the host; otherwise use a manual detached launcher with its stated limits |
 | macOS | Native PTYs/process groups; optional launchd user agent. A user agent is tied to the login session; unattended sign-out survival needs a separately configured service running as the intended user |
-| Windows | ConPTY and native process handles/job containment; do not attach daemon lifetime to the UI's kill-on-close job. Optional user-context service/task deployment; validate sign-out behavior and required installation permissions |
+| Windows | ConPTY and native process handles/job containment; do not attach daemon lifetime to the UI's kill-on-close job. Optional per-user Task Scheduler task at logon running `scryned start` in the user's session (a Windows service would run in session 0, where ConPTY terminals are not the user's), or an `HKCU` `Run` value when the task needs administrator rights; neither restarts a failed daemon nor survives sign-out |
 | Container | PTYs/process containment inside the container; an independent daemon launcher/supervisor, not the exec helper. Mount durable state explicitly; container stop bounds all process guarantees |
 
 [systemd lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html)

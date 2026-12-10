@@ -45,15 +45,17 @@ next-contract document holds nothing implemented.
 1. The daemon detects the agents and shells of its built-in catalog on the
    login `PATH` at start, on settings reload and on `profile.detect`, and
    lists each found one as a profile with `origin: "detected"`. A settings
-   profile with the same ID replaces it. `profileDetection` turns detection
-   off or excludes IDs.
-2. An entry's profile ID is its command. It is detected when its command or
-   an alias is found, and launches the one found, preferring the command.
+   profile is listed whether or not its program is found; one with a
+   catalog entry's ID replaces that entry whole. `profileDetection` turns
+   detection off or excludes IDs.
+2. An entry's profile ID is its command. It is detected when that command
+   is found and, where the table names one, the command it also requires.
+   Detection finds programs by name and never runs them.
 3. Each agent entry's `resume*` and `restore` values are the ones its CLI
    documents for resuming a conversation; an agent that documents none has
    none.
 
-   | Agent | Command | Aliases |
+   | Agent | Command | Also requires |
    | --- | --- | --- |
    | Claude Code | `claude` | |
    | Codex | `codex` | |
@@ -65,7 +67,7 @@ next-contract document holds nothing implemented.
    | DeepSeek Harness | `dsh` | |
    | Qwen Code | `qwen` | |
    | Kimi Code CLI | `kimi` | |
-   | AWS Kiro CLI | `kiro-cli` | `kiro` |
+   | AWS Kiro CLI | `kiro-cli` | |
    | Kilo CLI | `kilo` | |
    | Cline CLI | `cline` | |
    | OpenCode | `opencode` | |
@@ -83,8 +85,19 @@ next-contract document holds nothing implemented.
    agent.
 6. `scry tui`'s New agent and New shell list detected and settings profiles
    together, settings first. A profile's context menu offers Copy settings
-   entry, which copies its entry for the settings file. A new
-   `scry profiles` command lists every profile with its origin.
+   entry, which copies its full entry for the settings file. A new
+   `scry profiles` command lists every profile with its origin. Both show a
+   detected profile's resolved program path.
+7. A wrong detection is corrected in the settings file: listing its ID in
+   `profileDetection.exclude` removes it, and a settings profile with its
+   ID replaces it.
+
+## Agent sessions
+
+1. A session is an agent exactly when its launch profile is marked as one;
+   a launch by `argv` is a shell. `terminal.create` takes no `agent` flag,
+   protocol 0.3 has no `terminal.startAgent`, and `scryne-status` has no
+   `start_agent`.
 
 ## Git program
 
@@ -128,8 +141,9 @@ next-contract document holds nothing implemented.
 ## Acceptance
 
 1. Daemon tests cover reading and reloading `settings.toml`, a version
-   mismatch's error, detection through a command and an alias, with an
-   override, exclusion and a re-detect, Git resolution from each source and
+   mismatch's error, detection by command and Cursor CLI's second command,
+   a settings profile listed with its program missing, an override,
+   exclusion and a re-detect, `terminal.create` refusing an `agent` field, Git resolution from each source and
    none, `host.open` through a test opener seam including the executable
    conflict and `no-desktop`, every resize admission case, and
    `host.listFolders` paging and refusal of a file path.

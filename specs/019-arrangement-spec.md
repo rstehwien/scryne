@@ -13,6 +13,7 @@ from keys.
 | Element | Draw | Roles |
 | --- | --- | --- |
 | Context menu | At most eight entries, separator lines between groups, then `More…` | `surface.raised`, `text.muted` separators |
+| Menu and palette row | The label, then its key at the right; a menu is as wide as its longest label and key | `text`, `text.muted` key, `text.disabled` when disabled |
 | Status line buttons | `⊞ Layout`, then keycaps `Ctrl+K Commands` and `Ctrl+P Palette`, at the right end, where the [v3.1 mockup](../prototypes/scry-design-v3/README.md) draws them | `button`, `button.hover`, keycap roles from 017 |
 | Tab overflow | `‹` and `›` caps at the strip's ends | `button` |
 | Maximized group | Fills everything but the navigator; its tab strip shows a restore mark | `text.accent` |
@@ -45,7 +46,7 @@ from keys.
    saying how to add one: the settings file's path on the workspace's host
    and an example entry to copy.
 4. Commands that do not apply to the target are left out, not disabled; a
-   command that applies but cannot run now is disabled with its reason.
+   command that applies but cannot run now is disabled.
 
 ## Menus and buttons
 
@@ -58,6 +59,13 @@ from keys.
 3. In the Ctrl+K root and its categories, the palette's list and context
    menus, a click on a row opens it or runs it, and the wheel over the list
    scrolls that list, never what is behind it. A click outside closes it.
+4. Rows in these lists show the label and its key only. The hovered row,
+   or with no pointer over the list the selected row, puts in the status
+   line its description, or for a disabled row its reason, after the whole
+   label when the row ends in `…`. Clicking a disabled row leaves the list
+   open and its reason in the status line.
+5. While a menu or the palette is open, its key hints show in the status
+   line, never as a line at its foot.
 
 ## Tabs
 
@@ -105,5 +113,9 @@ from keys.
    wheels to its last command and runs it with a click; wheels the
    palette's list and runs a row with a click; and wheels and clicks a
    context menu's entry. The view behind each list does not scroll.
-4. Review captures show a context menu, the status line buttons, tab
+4. A test hovers and selects rows in a Ctrl+K category, a context menu and
+   the palette, and checks the status line shows each row's description or,
+   for a disabled row, its reason, before and after a click on it; and that
+   no row shows more than its label and key.
+5. Review captures show a context menu, the status line buttons, tab
    overflow and a maximized group.

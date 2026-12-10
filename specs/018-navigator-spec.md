@@ -20,7 +20,7 @@ its `.txt` screens give exact characters.
 | Workspace | Full-width band: route icon, name; at the right the route word (`local`, `ssh`, `podman`, `docker`, `wss`) and a connection mark (`●` connected, `◌ stale`, `⊘` unreachable) | `surface.strip`, `workspace.route`, `workspace.connected` / `workspace.disconnected` |
 | Project | Sub-header on its own shade: `▸`/`▾`, project icon, name, its folder's branch when it has one folder, and at the right its badges: attention count with the top attention glyph, and `± N` changed files | `surface.raised`; name in `text.accent` for the active project |
 | Group | `AGENTS`, `SHELLS`, `FILES` label rows indented one step under the project, each with a `+` at the right | `text.muted` |
-| Agent, shell | Icon, name, last folder when it fits, state at the right (`↻` running, `? input`, `✗` error) | `text`, `attention.*` |
+| Agent, shell | Indented under its group label, or at the label's indent when it is the group's only row; icon, name, last folder when it fits, state at the right (`↻` running, `? input`, `✗` error) | `text`, `attention.*` |
 | Filter bar | One row under `FILES`: `All │ Changed` as a segmented control, then a name filter field | `surface.selected` segments; active segment `border.focused` in the focused group, `text.soft` otherwise |
 | Project folder | Top-level Files entry of a project with several folders: `▸`/`▾`, folder icon, name, and at the right its branch with ahead and behind counts (`main ↑1`) | `text`, `text.muted` |
 | Folder, file | Indented tree: `▸`/`▾`, icon, name, Git status letter at the right | `text`, `git.*` |
@@ -39,9 +39,12 @@ its `.txt` screens give exact characters.
    agent in the daemon's settings file. New agent lists every agent
    profile, and its last row says how to add one.
 4. Under each project, the Agents group lists its agents and the Shells
-   group its shells. A group with nothing in it is not drawn. Sessions
-   outside every project are listed under the workspace in a `No project`
-   entry, drawn only when it has any.
+   group its shells. A group with nothing in it is not drawn. An Agents or
+   Shells group holding one row draws no label: that row takes the label's
+   place, one step under the project, and its icon says whether it is an
+   agent or a shell. Each group follows this on its own. Sessions outside
+   every project are listed under the workspace in a `No project` entry,
+   drawn only when it has any.
 5. Rows and tab titles show a name, never a path. Two rows with one name in
    a list add their parent folder. The full path shows in the status line
    when a row is selected or hovered, and in Copy path.
@@ -81,16 +84,22 @@ its `.txt` screens give exact characters.
 | Project folder | Remove from project |
 | Agent, shell | Rename, Move to project…, End, Resume, Remove |
 
-1. Add workspace… asks for a route (this machine, SSH host, Podman or Docker
-   container, or a WSS URL) and a name, then hands the terminal to
-   `scry login` with those arguments, so passwords and host-key prompts work
-   as in a shell, and returns to `scry tui` when it exits. A failed login
-   shows its message and keeps the dialog's values.
+1. Add workspace… asks in one dialog for a route (this machine, SSH host,
+   Podman or Docker container, or a WSS URL) and a name, and logs in from
+   inside `scry tui`. This machine starts the local daemon if none runs and
+   mints a token with `scryned token new`, asking nothing; Connect to this
+   machine does the same. Podman and Docker mint the token in the
+   background. WSS asks for the URL, workspace ID, certificate pin or CA,
+   and the token secret in a masked field. SSH runs `ssh` with `BatchMode`
+   first; only when `ssh` needs a password, passphrase or host-key answer
+   does `scry tui` suspend, rerun it in the same terminal, and return when it
+   exits. A failed login shows its message and keeps the dialog's values.
 2. Renaming a workspace changes its connection profile's name. Removing
    one hides it from the navigator; its connection profile and stored token
    stay on this machine, and its daemon, projects and sessions are
    untouched, which the confirmation says. Add workspace… naming a removed
-   workspace's route shows it again with its stored token, without a login.
+   workspace's route (this machine, SSH destination, container or URL) shows
+   it again with its stored token, without a login.
 3. Forget and revoke… confirms, revokes the connection's own token on the
    daemon (`credential.revoke`), then deletes the profile and its token on
    this machine. When the workspace is not connected, it deletes them
@@ -98,14 +107,16 @@ its `.txt` screens give exact characters.
    the daemon's host.
 4. New project… asks for a name and a first folder. Add folder… adds a
    folder to a project. Both take a path typed on the workspace's host, with
-   `~` for its home and completion inside registered roots, and register the
-   folder as a root.
+   `~` for its home, complete from `~` and inside registered roots, and
+   register the folder as a root. The navigator never shows roots or asks
+   about them.
 5. Removing a project confirms and says that it changes every client and
    deletes no files. When the project has agents or shells, the dialog lists
    them and offers Keep running, the default button, which moves them to
    `No project`, and End them.
-6. Removing a folder from a project deletes no files and is refused, with the
-   reason, while it is the project's last folder.
+6. Removing a folder from a project deletes no files, leaves its root
+   registered, and is refused, with the reason, while it is the project's
+   last folder.
 7. Move to project… moves an agent or shell, including one under
    `No project`, to another project of its workspace (`session.move`).
 8. End asks for confirmation while the process runs. Resume starts a new
@@ -115,7 +126,8 @@ its `.txt` screens give exact characters.
    name shown in rows and tabs.
 9. Each command is in the target's context menu and the palette. A group
    label's `+` runs New agent, New shell or New file in that project; New
-   file asks for a name in the project's first folder.
+   file asks for a name in the project's first folder. New agent and New
+   shell are also in the project's context menu and the palette.
 
 ## Empty states
 
@@ -141,12 +153,13 @@ its `.txt` screens give exact characters.
    `No project`, refusal of a last folder, a removed workspace whose daemon
    keeps its sessions and which Add workspace… shows again without a login,
    and Forget and revoke… after which the daemon refuses the token.
-3. A test runs Add workspace… for this machine and for SSH through the
-   harness's `sshd`, and finds the new workspace connected; a failed login
-   returns to the dialog with its message.
+3. A test runs Add workspace… for this machine, which asks nothing, and for
+   SSH through the harness's `sshd`, and finds the new workspace connected;
+   a failed login returns to the dialog with its message.
 4. A test launches a fixture profile marked as an agent, and a shell that
-   runs the same program, and finds the first under Agents and the second
-   under Shells.
+   runs the same program, and finds each in its group's place with no
+   label; after a second agent and a second shell start, the fixture agent
+   is under Agents and the shell under Shells.
 5. A test starts from `--empty` and reaches a running shell through the
    empty states alone.
 6. Review captures show the navigator with several workspaces, the filter
