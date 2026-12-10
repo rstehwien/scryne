@@ -270,6 +270,24 @@ impl Panels {
         }
     }
 
+    /// Moves a tab into a group before another tab of it, or after its
+    /// last with none: a tab dropped among a strip's tabs.
+    pub fn insert_tab(&mut self, id: u64, group: &str, before: Option<u64>, remember: bool) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else { return };
+        let mut tab = self.tabs.remove(index);
+        tab.group = group.to_string();
+        let at = before
+            .filter(|before| *before != id)
+            .and_then(|before| self.tabs.iter().position(|tab| tab.id == before && tab.group == group));
+        match at {
+            Some(at) => self.tabs.insert(at, tab),
+            None => self.tabs.push(tab),
+        }
+        if remember {
+            self.remember(id);
+        }
+    }
+
     pub fn close_tab(&mut self, id: u64) {
         self.tabs.retain(|tab| tab.id != id);
         self.selected.retain(|_, selected| *selected != id);
@@ -328,6 +346,24 @@ mod tests {
         assert_eq!(panels.tabs, Vec::new());
         assert_eq!(panels.placement["session alpha s1"], "documents", "kept for reopening");
         assert_eq!(panels.find(&session("s1")), None);
+    }
+
+    #[test]
+    fn a_tab_inserted_goes_before_its_neighbour_or_last() {
+        let mut panels = Panels::default();
+        let [a, b, c] = ["s1", "s2", "s3"].map(|id| panels.open("agents", Role::Agent, None, session(id)));
+        let d = panels.open("documents", Role::Agent, None, session("s4"));
+        let ids = |panels: &Panels, group: &str| {
+            panels.shown(group, &Filter::default()).map(|tab| tab.id).collect::<Vec<_>>()
+        };
+        panels.insert_tab(c, "agents", Some(a), false);
+        assert_eq!(ids(&panels, "agents"), [c, a, b]);
+        panels.insert_tab(d, "agents", Some(b), true);
+        assert_eq!(ids(&panels, "agents"), [c, a, d, b]);
+        assert_eq!(ids(&panels, "documents"), Vec::<u64>::new());
+        assert_eq!(panels.placement["session alpha s4"], "agents", "remembered");
+        panels.insert_tab(c, "agents", None, false);
+        assert_eq!(ids(&panels, "agents"), [a, d, b, c]);
     }
 
     #[test]

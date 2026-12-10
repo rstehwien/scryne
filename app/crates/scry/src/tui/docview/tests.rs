@@ -147,7 +147,12 @@ fn browsing_replaces_a_projects_temporary_tab_and_keeping_or_moving_stops_that()
     open(&mut app, "/s/atlas/README.md", "p1");
     let tab = tab_of(&app, "/s/atlas/README.md").unwrap();
     assert!(temporary(&app, "/s/atlas/README.md"));
-    assert!(draw(&mut app).contains("~README.md"), "a Temporary tab is marked");
+    let buf = buffer(&mut app);
+    let rect = app.hits().iter().find(|(_, hit)| matches!(hit, Hit::Tab { tab: of, .. } if *of == tab)).unwrap().0;
+    let row = &text(&buf)[usize::from(rect.y)];
+    let name = row[..row.find("README.md").unwrap()].chars().count();
+    let cell = &buf[(u16::try_from(name).unwrap(), rect.y)];
+    assert!(cell.modifier.contains(ratatui::style::Modifier::ITALIC), "a Temporary tab is italic");
     // The next file replaces it, in the same tab.
     open(&mut app, "/s/atlas/docs/guide.md", "p1");
     assert_eq!(tab_of(&app, "/s/atlas/README.md"), None);
@@ -409,7 +414,7 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     let mut app = app();
     opened(&mut app, "/s/atlas/README.md", "# Notes\n\nText.\n");
     let shown = draw(&mut app);
-    assert!(shown.contains("[ Source │ Preview │ Diff ]"), "a bracketed button group: {shown}");
+    assert!(shown.contains("┃  ≡ Source │ ◉ Preview │ ± Diff    Following file"), "a segmented control: {shown}");
     let cell = |app: &mut App, choice: Presentation| {
         let rect = segment(app, choice);
         buffer(app)[(rect.x + 1, rect.y)].style()
@@ -425,7 +430,9 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     assert_eq!(cell(&mut app, Presentation::Source), role(&app, Paint::Text));
     // Hover marks a segment and names it in the status line.
     mouse(&mut app, MouseEventKind::Moved, (source.x + 2, source.y));
-    assert_eq!(cell(&mut app, Presentation::Source), role(&app, Paint::TabHover), "hover");
+    let mut lit = ratatui::buffer::Cell::default();
+    lit.set_style(app.styles().of(Paint::SurfaceHover).patch(app.styles().of(Paint::Text)));
+    assert_eq!(cell(&mut app, Presentation::Source), lit.style(), "hover");
     assert!(draw(&mut app).contains("Click: show Source"));
     // The wheel over the document's rows and its header still scrolls it.
     let key = ("alpha".to_string(), "/s/atlas/README.md".to_string());
@@ -452,4 +459,105 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (diff.x + 1, diff.y));
     assert_eq!(app.presentation_of(&file("/s/notes/todo.txt")), Presentation::Source);
     assert!(app.notice().is_some_and(|notice| notice.starts_with("Diff: ")), "{:?}", app.notice());
+}
+
+// 017 Phase 09: the presentation row, the current line and modified tabs.
+
+/// `app()` in colour, in `tokyo-night`.
+fn coloured() -> App {
+    let now = Instant::now();
+    let mut alpha = Workspace::new("alpha", id("w1"), true);
+    alpha.apply(Update::Snapshot(rows()), now);
+    alpha.apply(Update::Link(Link::Connected), now);
+    let mut app = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.set_theme(style::built_in("tokyo-night").unwrap());
+    app.set_now(now);
+    draw(&mut app);
+    app
+}
+
+/// The screen column where `needle` starts in a drawn row.
+fn column(row: &str, needle: &str) -> u16 {
+    u16::try_from(row[..row.find(needle).unwrap()].chars().count()).unwrap()
+}
+
+#[test]
+fn the_presentation_row_shows_segments_with_icons_the_language_line_endings_and_the_cursor() {
+    use crossterm::event::{KeyCode, MouseEventKind};
+    use style::Role as Paint;
+    let mut app = coloured();
+    opened(&mut app, "/s/atlas/src/main.rs", "fn main() {\r\n    run();\r\n}\r\n");
+    let buf = buffer(&mut app);
+    let styles = app.styles().clone();
+    let source = segment(&app, Presentation::Source);
+    let header = text(&buf)[usize::from(source.y)].clone();
+    assert!(header.contains("┃  ≡ Source │ ◉ Preview │ ± Diff    Following file"), "{header}");
+    // At the right: the language chip, CRLF with the encoding, and the cursor.
+    assert!(header.contains(" Rust   UTF-8 · CRLF   1:1 ┃"), "{header}");
+    let at = |buf: &ratatui::buffer::Buffer, x: u16, y: u16| (buf[(x, y)].fg, buf[(x, y)].bg);
+    let fg = |role: Paint| styles.of(role).fg.unwrap();
+    let bg = |role: Paint| styles.of(role).bg.unwrap();
+    assert_eq!(at(&buf, column(&header, "Rust"), source.y), (fg(Paint::Text), bg(Paint::SurfaceSelected)), "the chip");
+    // Active in the focused group: the accent. Unavailable: dim on surface.selected.
+    assert_eq!(at(&buf, source.x + 3, source.y), (fg(Paint::TabActive), bg(Paint::TabActive)));
+    let preview = segment(&app, Presentation::Preview);
+    assert!(app.switch_unavailable(tab_of(&app, "/s/atlas/src/main.rs").unwrap(), Presentation::Preview).is_some());
+    assert_eq!(at(&buf, preview.x + 3, preview.y), (fg(Paint::TextDisabled), bg(Paint::SurfaceSelected)));
+    // Available and hovered: lit.
+    let diff = segment(&app, Presentation::Diff);
+    assert_eq!(at(&buf, diff.x + 3, diff.y), (fg(Paint::Text), bg(Paint::SurfaceSelected)));
+    mouse(&mut app, MouseEventKind::Moved, (diff.x + 3, diff.y));
+    assert_eq!(at(&buffer(&mut app), diff.x + 3, diff.y), (fg(Paint::Text), bg(Paint::SurfaceHover)));
+
+    // The cursor's line is on line.current, its number in text.
+    app.key(crate::tui::app::plain(KeyCode::Down));
+    let buf = buffer(&mut app);
+    let rows = text(&buf);
+    assert!(rows[usize::from(source.y)].contains(" Rust   UTF-8 · CRLF   2:1 "), "{}", rows[usize::from(source.y)]);
+    let (one, two) = (usize::from(source.y) + 1, usize::from(source.y) + 2);
+    assert!(rows[two].contains("2     run();"), "{}", rows[two]);
+    let number = column(&rows[two], "2     run();");
+    let y = u16::try_from(two).unwrap();
+    assert_eq!(at(&buf, number, y), (fg(Paint::Text), bg(Paint::LineCurrent)));
+    assert_eq!(buf[(column(&rows[two], "run"), y)].bg, bg(Paint::LineCurrent), "across the line");
+    let y = u16::try_from(one).unwrap();
+    assert_eq!(at(&buf, number, y), (fg(Paint::Gutter), bg(Paint::Surface)));
+
+    // In another group the active segment is filled with text.soft.
+    app.focus_group("projects");
+    let buf = buffer(&mut app);
+    assert_eq!(at(&buf, source.x + 3, source.y), (fg(Paint::TextOnAccent), fg(Paint::TextSoft)));
+
+    // UTF-8 with LF goes unsaid; Markdown's chip names it.
+    opened(&mut app, "/s/atlas/README.md", "# Notes\n");
+    let buf = buffer(&mut app);
+    let header = text(&buf)[usize::from(source.y)].clone();
+    assert!(header.contains(" Markdown ") && !header.contains("UTF-8"), "{header}");
+}
+
+#[test]
+fn a_modified_tab_shows_its_mark_until_its_close_button_is_hovered() {
+    use crossterm::event::{KeyCode, MouseButton, MouseEventKind};
+    use style::Role as Paint;
+    let mut app = coloured();
+    opened(&mut app, "/s/atlas/src/main.rs", "fn main() {}\n");
+    let tab = tab_of(&app, "/s/atlas/src/main.rs").unwrap();
+    let close = |app: &App| {
+        app.hits().iter().find(|(_, hit)| matches!(hit, Hit::TabClose { tab: of, .. } if *of == tab)).unwrap().0
+    };
+    let (x, y) = (close(&app).x, close(&app).y);
+    assert_eq!(buffer(&mut app)[(x, y)].symbol(), "×");
+    app.key(crate::tui::app::plain(KeyCode::Char('x')));
+    let buf = buffer(&mut app);
+    assert!(text(&buf)[usize::from(y)].contains(" · main.rs ● "), "{}", text(&buf)[usize::from(y)]);
+    assert_eq!(buf[(x, y)].fg, app.styles().of(Paint::TabModified).fg.unwrap());
+    // Under the pointer it is a close button again, and closing asks first.
+    mouse(&mut app, MouseEventKind::Moved, (x, y));
+    let buf = buffer(&mut app);
+    assert_eq!((buf[(x, y)].symbol(), buf[(x, y)].bg), ("×", app.styles().of(Paint::TabCloseHover).bg.unwrap()));
+    assert!(draw(&mut app).contains("unsaved changes: Save, Discard or Cancel first"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (x, y));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (x, y));
+    assert!(draw(&mut app).contains("Close an unsaved draft?"));
+    assert!(tab_of(&app, "/s/atlas/src/main.rs").is_some());
 }

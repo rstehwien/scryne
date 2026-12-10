@@ -1,5 +1,7 @@
 //! Mouse handling: clicks and double clicks, right clicks, drags of tabs
-//! and dividers, the wheel, and hover: the control or row under the
+//! (onto a group, its edges or in among its tabs) and dividers, a tab's
+//! close button pressed and released, the strip's `‹` `›` caps, the wheel,
+//! and hover: the control or row under the
 //! pointer, which highlights and names itself in the status line. A move
 //! that keeps the hovered target changes nothing drawn, so the event loop
 //! skips that draw ([`App::take_quiet`]).
@@ -25,6 +27,16 @@ pub enum Hit {
     Tab {
         group: String,
         tab: u64,
+    },
+    /// A tab's close button (or its modified mark, which closes too).
+    TabClose {
+        group: String,
+        tab: u64,
+    },
+    /// A tab strip's `‹` (`forward` false) or `›` cap.
+    Overflow {
+        group: String,
+        forward: bool,
     },
     Content {
         group: String,
@@ -75,6 +87,8 @@ impl Hit {
         matches!(
             self,
             Self::Tab { .. }
+                | Self::TabClose { .. }
+                | Self::Overflow { .. }
                 | Self::NavRow { .. }
                 | Self::AttentionRow { .. }
                 | Self::Divider(_)
@@ -91,6 +105,20 @@ impl Hit {
             Self::Tab { tab, .. } => {
                 let tab = app.panels().tab(*tab)?;
                 Some(format!("{}: click to show, drag to move", app.tab_label(tab)))
+            }
+            Self::TabClose { tab, .. } => {
+                let found = app.panels().tab(*tab)?;
+                let label = app.tab_label(found);
+                Some(match &found.view {
+                    Resource::File { workspace, path } if app.modified(&(workspace.clone(), path.clone())) => {
+                        format!("Click: close {label}, which has unsaved changes: Save, Discard or Cancel first")
+                    }
+                    Resource::Session { .. } => format!("Click: close {label}; it keeps running"),
+                    _ => format!("Click: close {label}"),
+                })
+            }
+            Self::Overflow { forward, .. } => {
+                Some((if *forward { "Click: scroll the tabs right" } else { "Click: scroll the tabs left" }).into())
             }
             Self::NavRow { key, .. } => {
                 let item = nav_item(key);
@@ -148,6 +176,11 @@ pub enum Drag {
         moved: bool,
     },
     Divider(Divider),
+    /// A tab's close button held down: it closes the tab if released
+    /// over it.
+    Close {
+        tab: u64,
+    },
 }
 
 impl Drag {
@@ -166,7 +199,16 @@ pub const DRAG_THRESHOLD: u16 = 3;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Drop {
     Move(String),
-    Split { group: String, right: bool },
+    Split {
+        group: String,
+        right: bool,
+    },
+    /// Into a group's tab strip, before a tab or, with none, after its
+    /// last.
+    Insert {
+        group: String,
+        before: Option<u64>,
+    },
 }
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -206,6 +248,11 @@ impl App {
         self.pointing.pointer
     }
 
+    /// Where the pointer was last reported, whatever is open or held.
+    pub(in crate::tui) fn pointer(&self) -> Option<(u16, u16)> {
+        self.pointing.pointer
+    }
+
     /// Whether the pointer hovers over `rect`.
     pub(in crate::tui) fn hovering(&self, rect: Rect) -> bool {
         self.hover_point().is_some_and(|(x, y)| rect.contains((x, y).into()))
@@ -233,20 +280,64 @@ impl App {
         self.hits.iter().rev().find(|(rect, _)| rect.contains((x, y).into())).map(|(_, hit)| hit.clone())
     }
 
-    /// Where a tab dropped at a cell would go: a group's right or bottom
-    /// quarter splits it; elsewhere the tab moves into it.
+    /// Where a tab dropped at a cell would go: onto a group's strip, in
+    /// among its tabs; into the right or bottom quarter of its content, a
+    /// split; elsewhere in its content, into the group.
     pub fn drop_at(&self, tab: u64, x: u16, y: u16) -> Option<Drop> {
         let (group, rect) = self.arranged.groups.iter().find(|(_, rect)| rect.contains((x, y).into()))?;
         let from = self.panels.tab(tab)?.group.clone();
-        if x >= rect.x + rect.width * 3 / 4 {
+        if y == rect.y {
+            return self.insert_at(tab, group, x, y);
+        }
+        let content = crate::tui::chrome::content(*rect);
+        if x >= content.x + content.width * 3 / 4 {
             Some(Drop::Split { group: group.clone(), right: true })
-        } else if y >= rect.y + rect.height * 3 / 4 {
+        } else if y >= content.y + content.height * 3 / 4 {
             Some(Drop::Split { group: group.clone(), right: false })
         } else if *group == from {
             None
         } else {
             Some(Drop::Move(group.clone()))
         }
+    }
+
+    /// The tabs a group's strip on row `y` shows, as last drawn, left to
+    /// right.
+    pub(in crate::tui) fn strip_tabs(&self, group: &str, y: u16) -> Vec<(Rect, u64)> {
+        let mut shown: Vec<(Rect, u64)> = self
+            .hits
+            .iter()
+            .filter_map(|(rect, hit)| match hit {
+                Hit::Tab { group: of, tab } if of == group && rect.y == y => Some((*rect, *tab)),
+                _ => None,
+            })
+            .collect();
+        shown.sort_by_key(|(rect, _)| rect.x);
+        shown
+    }
+
+    /// Where among a strip's tabs a tab dropped at column `x` would go:
+    /// before the first tab shown whose middle is right of `x`, else after
+    /// the last shown. Nowhere when that is where it already is.
+    fn insert_at(&self, tab: u64, group: &str, x: u16, y: u16) -> Option<Drop> {
+        let shown = self.strip_tabs(group, y);
+        let order: Vec<u64> = self.panels.shown(group, &self.filter()).map(|tab| tab.id).collect();
+        let before = match shown.iter().find(|(rect, _)| x < rect.x + rect.width / 2) {
+            Some((_, before)) => Some(*before),
+            // After the last shown: before the next, when the strip
+            // scrolls on past it.
+            None => shown.last().and_then(|(_, last)| {
+                let at = order.iter().position(|id| id == last)?;
+                order.get(at + 1).copied()
+            }),
+        };
+        if let Some(at) = order.iter().position(|id| *id == tab) {
+            let next = order.get(at + 1).copied();
+            if before == Some(tab) || before == next {
+                return None;
+            }
+        }
+        Some(Drop::Insert { group: group.to_string(), before })
     }
 
     /// Handles a mouse event.
@@ -304,7 +395,7 @@ impl App {
                         self.live.resize(&divider, at.saturating_sub(divider.start));
                         self.rearrange();
                     }
-                    None => {}
+                    Some(Drag::Close { .. }) | None => {}
                 }
                 Vec::new()
             }
@@ -313,8 +404,19 @@ impl App {
                     Some(Drag::Tab { tab, moved: true, .. }) => match self.pointing.drop.take() {
                         Some(Drop::Move(group)) => self.move_tab(tab, &group),
                         Some(Drop::Split { group, right }) => self.split_into(tab, &group, right),
+                        Some(Drop::Insert { group, before }) => self.insert_tab(tab, &group, before),
                         None => {}
                     },
+                    Some(Drag::Close { tab }) => {
+                        // A button acts on its release over it.
+                        if let Some(Hit::TabClose { group, tab: under }) = hit
+                            && under == tab
+                        {
+                            self.pointing.drop = None;
+                            let target = self.tab_target(tab, group);
+                            return self.invoke(Cmd::CloseView, target);
+                        }
+                    }
                     Some(Drag::Divider(_)) => {
                         self.dirty = true;
                         // A deliberate resize: terminals fit their new views.
@@ -410,6 +512,8 @@ impl App {
                 self.set_focus(Point { group, tab: Some(tab) });
                 self.pointing.drag = Some(Drag::Tab { tab, from: (x, y), moved: false });
             }
+            Some(Hit::TabClose { tab, .. }) => self.pointing.drag = Some(Drag::Close { tab }),
+            Some(Hit::Overflow { group, forward }) => self.strips.scroll(&group, forward),
             Some(Hit::Divider(divider)) => self.pointing.drag = Some(Drag::Divider(divider)),
             Some(Hit::View { group, tab }) => self.set_focus(Point { group, tab: Some(tab) }),
             Some(Hit::Content { group }) => self.focus_group(&group),
@@ -478,9 +582,12 @@ impl App {
                 let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
                 self.tab_target(tab, group)
             }
-            Some(Hit::Tab { group, tab } | Hit::View { group, tab } | Hit::Presentation { tab, group, .. }) => {
-                self.tab_target(tab, group)
-            }
+            Some(
+                Hit::Tab { group, tab }
+                | Hit::TabClose { group, tab }
+                | Hit::View { group, tab }
+                | Hit::Presentation { tab, group, .. },
+            ) => self.tab_target(tab, group),
             Some(Hit::Content { group }) => match self.selected_tab(&group).map(|tab| tab.id) {
                 Some(tab) => self.tab_target(tab, group),
                 None => Target { item: Item::None, tab: None, group: Some(group) },

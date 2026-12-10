@@ -492,6 +492,17 @@ impl App {
         self.tidy(&from);
     }
 
+    /// Moves a tab in among a group's tabs, before `before` or last: a
+    /// tab dropped on a strip.
+    pub fn insert_tab(&mut self, tab: u64, group: &str, before: Option<u64>) {
+        let Some(from) = self.panels.tab(tab).map(|tab| tab.group.clone()) else { return };
+        self.keep(tab);
+        self.panels.insert_tab(tab, group, before, self.layouts.remember_placement);
+        self.set_focus(Point { group: group.to_string(), tab: Some(tab) });
+        self.tidy(&from);
+        self.dirty = true;
+    }
+
     /// Splits a group and moves a tab into the new group.
     pub fn split_into(&mut self, tab: u64, group: &str, right: bool) {
         let Some(from) = self.panels.tab(tab).map(|tab| tab.group.clone()) else { return };

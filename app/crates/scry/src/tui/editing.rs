@@ -1067,6 +1067,14 @@ impl App {
         self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
 
+    /// Whether a document has changes not yet saved: its tab shows the
+    /// modified mark in place of its close button.
+    pub fn modified(&self, key: &DocKey) -> bool {
+        self.docs()
+            .get(key)
+            .is_some_and(|doc| doc.state == State::Editing || doc.saving.is_some() || doc.queued.is_some())
+    }
+
     /// Documents with a draft or a save not settled yet.
     fn unsettled(&self) -> Vec<DocKey> {
         self.docs()

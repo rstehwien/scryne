@@ -36,7 +36,8 @@ syntax = "tokyo-night"
 "tab.active.unfocused" = { fg = "#c0caf5", bg = "#292e42", bold = true }
 "tab.inactive" = { fg = "#828bb8" }
 "tab.hover" = { bg = "#323852" }
-"tab.close.hover" = { fg = "#f7768e" }
+# A pill: terminal_black under red.
+"tab.close.hover" = { fg = "#f7768e", bg = "#414868" }
 "tab.modified" = { fg = "#e0af68" }
 "button" = { fg = "#c0caf5", bg = "#3b4261" }
 "button.hover" = { fg = "#c0caf5", bg = "#414868", bold = true }

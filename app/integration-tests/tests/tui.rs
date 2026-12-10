@@ -1533,14 +1533,14 @@ fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
     tty.key(Key::Right);
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
-    tty.wait_for("~README.md");
-    tty.wait_for("[ Source │ Preview │ Diff ] Following file");
+    tty.wait_for("· README.md ×");
+    tty.wait_for("Source │ Preview │ Diff   Following file");
     tty.wait_for("A fixture repository for the Scry TUI");
 
     // The wheel scrolls Preview; the pointer over a segment names it.
     tty.wheel(tty.shot().locate("Following file"), -3);
     tty.wait_gone("A fixture repository for the Scry TUI");
-    tty.hover(tty.shot().locate("Diff ]"));
+    tty.hover(tty.shot().locate("Diff   Following"));
     tty.wait_for("Click: show Diff");
 
     tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
@@ -1656,6 +1656,30 @@ mod bytes {
     pub const ESC: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 }
 
+/// 017 Phase 09, spec acceptance 4: hovering a tab lights it in
+/// `tab.hover` and names it in the status line.
+#[test]
+fn hovering_a_tab_changes_its_style_and_names_it() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    // Kept, so TODO.md opens beside it rather than in its place.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('k')]);
+    tty.click(tty.wait_for("· TODO.md").locate("TODO.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("· TODO.md ×");
+    let tab = tab_at(&tty.shot(), "README.md ×");
+    let before = tty.shot().run_at(tab.0, tab.1).and_then(|run| run.bg);
+    assert_ne!(before, Some(Color::Index(8)), "{}", tty.shot().text());
+    tty.hover(tab);
+    let shot = tty.wait_for("README.md: click to show, drag to move");
+    assert_eq!(shot.run_at(tab.0, tab.1).and_then(|run| run.bg), Some(Color::Index(8)), "terminal's tab.hover");
+    // Off it, it is as it was.
+    tty.hover((tab.0, tab.1 + 4));
+    let shot = tty.wait_gone("README.md: click to show");
+    assert_eq!(shot.run_at(tab.0, tab.1).and_then(|run| run.bg), before);
+}
+
 /// Opens atlas's `README.md` from Changes as the walkthrough does, and
 /// waits for its Preview.
 /// From 014's observations, end to end: New file here refuses a `..`,
@@ -1749,7 +1773,7 @@ fn open_readme(tty: &scryne_integration_tests::Tty) {
     tty.key(Key::Right);
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
-    tty.wait_for("[ Source │ Preview │ Diff ] Following file");
+    tty.wait_for("Source │ Preview │ Diff   Following file");
     tty.wait_for("A fixture repository for the Scry TUI");
 }
 

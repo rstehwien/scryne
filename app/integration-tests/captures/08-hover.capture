@@ -22,7 +22,7 @@ key Right
 wait "· README.md"
 click "README.md"
 key Enter
-wait "[ Source │ Preview │ Diff ] Following file"
-hover "Diff ]"
+wait "Source │ Preview │ Diff   Following file"
+hover "Diff   Following"
 wait "Click: show Diff"
 capture hover

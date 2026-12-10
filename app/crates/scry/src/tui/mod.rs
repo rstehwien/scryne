@@ -40,7 +40,8 @@
 //! | [`style`] | Style roles, themes, `NO_COLOR`; the only module that names a colour | 017/02 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
-//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers | 017/07 |
+//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |
+//! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps | 017/09 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -91,6 +92,7 @@ pub mod screen;
 pub mod scripted;
 pub mod style;
 pub mod summary;
+pub mod tabstrip;
 pub mod terminal;
 pub mod theming;
 

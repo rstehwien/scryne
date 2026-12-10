@@ -140,3 +140,36 @@ its `{}` for Source is two cells, where every glyph is one.
 
    **Draft in use (Phase 06):** the mark is drawn in every set
    (`App::tab_icon`, `icons::file`).
+
+## Tab strip and presentation row
+
+Checked: `specs/017-visual-design-spec.md` Values (Tab strip, Overflow,
+Presentation row), `docs/tui-design.md` Visual design ("Tab overflow"),
+the v3.1 mockup and its review §4–§5. Raised in Phase 09.
+
+7. What does the presentation row give up when a document's group is too
+   narrow for it? At the default 120 columns Documents is 44 cells wide,
+   and the mockup's row (` ≡ Source │ ◉ Preview │ ± Diff`, three cells,
+   the state) needs 50 for `Following file`.
+
+   **Recommendation:** in order, until the state fits: the facts at the
+   right (the cursor's `line:column` first, then the encoding and line
+   ending, then the language chip), then the segments' icons, with two
+   cells before the state instead of three. The state says what the
+   document is doing, so it outlasts decoration. If wrong: the row keeps
+   its icons and the state is cut at the group's edge.
+
+   **Draft in use (Phase 09):** as recommended (`docview.rs`
+   `draw_document`, `draw_facts`).
+
+8. Do the overflow caps scroll the strip away from the active tab?
+   TUI design reads "Arrows at the strip's ends scroll it; the active tab
+   stays visible".
+
+   **Recommendation:** the caps scroll one tab at a time and may scroll
+   the active tab out of view; whenever a group's selected tab changes,
+   its strip scrolls just enough to show it. Holding the active tab in
+   view always would leave the caps nothing to do when it is at one end.
+   If wrong: the caps stop where the active tab would leave the strip.
+
+   **Draft in use (Phase 09):** as recommended (`tabstrip.rs`).

@@ -2,7 +2,8 @@
 //! boxes: each has one strip row at its top (a title row for the navigator
 //! and Attention, a tab strip otherwise), and one-cell dividers separate
 //! them, the focused group's edges heavy in `border.focused` with mixed
-//! joins (`┨ ┡ ┩`). Also keycaps, and the footer row of a session view.
+//! joins (`┨ ┡ ┩`). Also keycaps, the footer row of a session view, and
+//! what a dragged tab would land in: a drop zone or a strip's insert mark.
 
 use std::collections::BTreeMap;
 
@@ -155,6 +156,17 @@ pub fn drop_zone(buf: &mut Buffer, rect: Rect, set: GlyphSet, styles: &Styles) {
             buf[(x, y)].set_char(line(arms, set)).set_style(border);
         }
     }
+}
+
+/// Where a dragged tab would go in among a strip's tabs: a bar in
+/// `dropzone.border` on `dropzone`, in the cell between two tabs.
+pub fn insert_mark(buf: &mut Buffer, (x, y): (u16, u16), set: GlyphSet, styles: &Styles) {
+    if !buf.area.contains((x, y).into()) {
+        return;
+    }
+    let style = styles.of(Role::Dropzone).patch(styles.of(Role::DropzoneBorder)).add_modifier(Modifier::BOLD);
+    let mark = if set == GlyphSet::Ascii { '|' } else { '┃' };
+    buf[(x, y)].set_char(mark).set_style(style);
 }
 
 /// How heavy a line leaving a cell is.

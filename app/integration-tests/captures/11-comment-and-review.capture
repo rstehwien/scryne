@@ -5,7 +5,7 @@ key Right
 wait "· README.md"
 click "README.md"
 key Enter
-wait "[ Source │ Preview │ Diff ] Following file"
+wait "Source │ Preview │ Diff   Following file"
 click "A fixture repository"
 key Enter
 wait "Add comment here"

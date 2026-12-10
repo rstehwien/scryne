@@ -46,6 +46,28 @@ fn cells(text: &str) -> u16 {
     u16::try_from(width(text)).unwrap_or(u16::MAX)
 }
 
+/// What a tab shows: its lead (a space, or its icon between spaces), its
+/// name, then its close button or modified mark (and whether it is that
+/// mark) and a space.
+struct TabFace {
+    lead: String,
+    name: String,
+    close: Option<(String, bool)>,
+}
+
+impl TabFace {
+    fn text(&self) -> String {
+        match &self.close {
+            Some((glyph, _)) => format!("{}{} {glyph} ", self.lead, self.name),
+            None => format!("{}{} ", self.lead, self.name),
+        }
+    }
+
+    fn width(&self) -> u16 {
+        cells(&self.text())
+    }
+}
+
 impl App {
     /// Draws everything into the frame.
     pub fn render(&mut self, frame: &mut Frame) {
@@ -83,8 +105,13 @@ impl App {
             }
             self.record([(divider.rect, Hit::Divider(divider))]);
         }
-        if let Some(zone) = self.dropping().and_then(|drop| self.drop_zone(drop)) {
-            chrome::drop_zone(buf, zone, self.glyphs().set(), self.styles());
+        if let Some(drop) = self.dropping()
+            && let Some(zone) = self.drop_zone(drop)
+        {
+            match drop {
+                Drop::Insert { .. } => chrome::insert_mark(buf, (zone.x, zone.y), self.glyphs().set(), self.styles()),
+                _ => chrome::drop_zone(buf, zone, self.glyphs().set(), self.styles()),
+            }
         }
         if let Some(Overlay::Resize { .. }) = self.overlay() {
             for row in [true, false] {
@@ -108,11 +135,22 @@ impl App {
     }
 
     /// Where a dragged tab would land, drawn as its drop zone: the target
-    /// group's content for a move, its right or bottom half for a split.
+    /// group's content for a move, its right or bottom half for a split,
+    /// and for an insert the one cell before the tab it would go before,
+    /// or after the strip's last tab.
     pub fn drop_zone(&self, drop: &Drop) -> Option<Rect> {
-        let (Drop::Move(group) | Drop::Split { group, .. }) = drop;
-        let content = chrome::content(self.arranged().rect(group)?);
+        let (Drop::Move(group) | Drop::Split { group, .. } | Drop::Insert { group, .. }) = drop;
+        let rect = self.arranged().rect(group)?;
+        let content = chrome::content(rect);
         Some(match drop {
+            Drop::Insert { before, .. } => {
+                let shown = self.strip_tabs(group, rect.y);
+                let x = match before.and_then(|before| shown.iter().find(|(_, tab)| *tab == before)) {
+                    Some((tab, _)) => tab.x.saturating_sub(1),
+                    None => shown.last().map_or(rect.x, |(tab, _)| tab.right()),
+                };
+                Rect { x: x.clamp(rect.x, rect.right().saturating_sub(1)), y: rect.y, width: 1, height: 1 }
+            }
             Drop::Move(_) => content,
             Drop::Split { right: true, .. } => {
                 let half = content.width / 2;
@@ -147,12 +185,17 @@ impl App {
         }
     }
 
-    /// A tab's label: its view's; a Temporary tab's starts with `~`.
+    /// A tab's label where it is named in text: its strip name, a
+    /// Temporary tab's starting with `~` (its strip draws it italic).
     pub fn tab_label(&self, tab: &Tab) -> String {
+        let name = self.tab_name(tab);
+        if tab.temporary { format!("~{name}") } else { name }
+    }
+
+    /// A tab's name in its strip: its view's label, marked when it is
+    /// shown across projects.
+    fn tab_name(&self, tab: &Tab) -> String {
         let mut label = self.view_label(&tab.view);
-        if tab.temporary {
-            label = format!("~{label}");
-        }
         if tab.across {
             label.push_str(" ·all");
         }
@@ -160,11 +203,26 @@ impl App {
     }
 
     /// The icon drawn before a tab's label: a file's type icon (the
-    /// generic file icon outside `nerd`); none for other views yet.
+    /// generic file icon outside `nerd`), or an agent's or shell's mark;
+    /// none for Projects and Attention.
     pub fn tab_icon(&self, tab: &Tab) -> Option<&str> {
         match &tab.view {
             Resource::File { path, .. } => Some(icons::file(self.glyphs(), path)),
-            _ => None,
+            Resource::Session { workspace, session } => {
+                let space = self.workspace(workspace)?;
+                let row = space.row("session", &Id::new(session).ok()?)?;
+                Some(self.glyphs().get(if space.is_agent(row) { Glyph::Agent } else { Glyph::Shell }))
+            }
+            Resource::Projects | Resource::Attention => None,
+        }
+    }
+
+    /// Whether a tab's view has changes not saved, so it shows the
+    /// modified mark in place of its close button.
+    fn tab_modified(&self, tab: &Tab) -> bool {
+        match &tab.view {
+            Resource::File { workspace, path } => self.modified(&(workspace.clone(), path.clone())),
+            _ => false,
         }
     }
 
@@ -240,8 +298,11 @@ impl App {
         }
     }
 
-    /// A tab strip on `surface.strip`: the tabs from the left, the group's
-    /// name right-aligned, marked when the selected view is stale.
+    /// A tab strip on `surface.strip`: after a one-cell margin, the tabs
+    /// with one cell between them, each its icon, name and close button;
+    /// the group's name right-aligned, marked when the selected view is
+    /// stale. Tabs that do not fit scroll between `‹` and `›` caps, which
+    /// take the margin and the last cell, and the name gives way.
     fn draw_strip(
         &mut self,
         group: &str,
@@ -253,38 +314,104 @@ impl App {
     ) {
         let styles = self.styles().clone();
         buf.set_style(strip, styles.of(Role::SurfaceStrip));
-        let end = strip.right();
-        let mut x = strip.x;
-        for tab in tabs {
+        let faces: Vec<TabFace> = tabs.iter().map(|tab| self.tab_face(tab)).collect();
+        let widths: Vec<u16> = faces.iter().map(TabFace::width).collect();
+        let index = selected.and_then(|id| tabs.iter().position(|tab| tab.id == id));
+        let fitted = self.strips_mut().fit(group, &widths, index.zip(selected), strip.width);
+        let end = if fitted.overflow { strip.right().saturating_sub(1) } else { strip.right() };
+        let mut x = strip.x.saturating_add(1);
+        for (tab, face) in tabs.iter().zip(&faces).skip(fitted.first).take(fitted.shown) {
             if x >= end {
                 break;
             }
-            let text = match self.tab_icon(tab) {
-                Some(icon) => format!(" {icon} {} ", self.tab_label(tab)),
-                None => format!(" {} ", self.tab_label(tab)),
-            };
-            let shown = cells(&text).min(end - x);
-            let mut style = styles.of(match (Some(tab.id) == selected, focused) {
-                (true, true) => Role::TabActive,
-                (true, false) => Role::TabActiveUnfocused,
-                _ => Role::TabInactive,
-            });
-            if tab.temporary {
-                style = style.add_modifier(Modifier::ITALIC);
+            let rect = Rect { x, y: strip.y, width: face.width().min(end - x), height: 1 };
+            self.draw_tab(group, tab, face, rect, (Some(tab.id) == selected, focused), buf);
+            x = x.saturating_add(rect.width + 1);
+        }
+        if fitted.overflow {
+            let more = [fitted.first > 0, fitted.first + fitted.shown < tabs.len()];
+            for (forward, at, cap) in [(false, strip.x, "‹"), (true, end, "›")] {
+                if strip.width < 3 {
+                    break;
+                }
+                let rect = Rect { x: at, y: strip.y, width: 1, height: 1 };
+                let style = match (more[usize::from(forward)], self.hovering(rect)) {
+                    (false, _) => styles.of(Role::TextDisabled),
+                    (true, false) => styles.of(Role::Button),
+                    (true, true) => styles.of(Role::ButtonHover),
+                };
+                let cap = if self.glyphs().set() == GlyphSet::Ascii { if forward { ">" } else { "<" } } else { cap };
+                buf.set_string(at, strip.y, cap, style);
+                self.record([(rect, Hit::Overflow { group: group.to_string(), forward })]);
             }
-            buf.set_stringn(x, strip.y, &text, usize::from(shown), style);
-            self.record([(
-                Rect { x, y: strip.y, width: shown, height: 1 },
-                Hit::Tab { group: group.to_string(), tab: tab.id },
-            )]);
-            x += shown;
+            return;
         }
         let label = self.live().label(group);
         let current = selected.and_then(|id| tabs.iter().find(|tab| tab.id == id));
         let mark = self.glyphs().get(Glyph::Stale).to_string();
         let stale = current.is_some_and(|tab| self.stale(&tab.view));
         let title = Title { name: &label, focused, stale: stale.then_some(mark.as_str()) };
-        chrome::strip_title(buf, strip, x - strip.x, &title, &styles);
+        chrome::strip_title(buf, strip, x.saturating_sub(strip.x), &title, &styles);
+    }
+
+    /// What a tab shows: ` icon name close `.
+    fn tab_face(&self, tab: &Tab) -> TabFace {
+        let lead = match self.tab_icon(tab) {
+            Some(icon) => format!(" {icon} "),
+            None => " ".into(),
+        };
+        let close = (!tab.view.is_fixed()).then(|| {
+            let glyph = if self.tab_modified(tab) { Glyph::Modified } else { Glyph::Close };
+            (self.glyphs().get(glyph).to_string(), glyph == Glyph::Modified)
+        });
+        TabFace { lead, name: self.tab_name(tab), close }
+    }
+
+    /// Draws one tab in `rect`: active in the focused group (`tab.active`)
+    /// or another (`tab.active.unfocused`), else inactive, lit under the
+    /// pointer; italic while Temporary; washed in `dropzone` while dragged.
+    /// Its close button shows a pill under the pointer and swaps it while
+    /// pressed; a modified tab's `●` stands in for it until hovered.
+    fn draw_tab(&mut self, group: &str, tab: &Tab, face: &TabFace, rect: Rect, state: (bool, bool), buf: &mut Buffer) {
+        let styles = self.styles().clone();
+        let (active, focused) = state;
+        let mut style = styles.of(match (active, focused) {
+            (true, true) => Role::TabActive,
+            (true, false) => Role::TabActiveUnfocused,
+            _ => Role::TabInactive,
+        });
+        if !active && self.hovering(rect) {
+            style = style.patch(styles.of(Role::TabHover));
+        }
+        if tab.temporary {
+            style = style.add_modifier(Modifier::ITALIC);
+        }
+        if matches!(self.dragging(), Some(Drag::Tab { tab: held, moved: true, .. }) if *held == tab.id) {
+            style = style.patch(styles.of(Role::Dropzone));
+        }
+        let text = face.text();
+        buf.set_stringn(rect.x, rect.y, &text, usize::from(rect.width), style);
+        self.record([(rect, Hit::Tab { group: group.to_string(), tab: tab.id })]);
+        let Some((glyph, modified)) = &face.close else { return };
+        let x = rect.x + cells(&face.lead) + cells(&face.name) + 1;
+        let button = Rect { x, y: rect.y, width: cells(glyph).max(1), height: 1 };
+        if button.right() > rect.right() {
+            return;
+        }
+        let pressed = matches!(self.dragging(), Some(Drag::Close { tab: held }) if *held == tab.id)
+            && self.pointer().is_some_and(|(x, y)| button.contains((x, y).into()));
+        let close = self.glyphs().get(Glyph::Close).to_string();
+        let (shown, style) = if pressed {
+            (close.as_str(), style.patch(styles.pressed(Role::TabCloseHover)))
+        } else if self.hovering(button) {
+            (close.as_str(), style.patch(styles.of(Role::TabCloseHover)))
+        } else if *modified {
+            (glyph.as_str(), style.patch(styles.of(Role::TabModified)))
+        } else {
+            (glyph.as_str(), style)
+        };
+        buf.set_stringn(x, rect.y, shown, usize::from(button.width), style);
+        self.record([(button, Hit::TabClose { group: group.to_string(), tab: tab.id })]);
     }
 
     fn draw_empty(&self, group: &str, inner: Rect, buf: &mut Buffer) {
@@ -475,6 +602,13 @@ impl App {
         if let Some(drop) = self.dropping() {
             let text = match drop {
                 Drop::Move(group) => format!("Drop: move to {}", self.live().label(group)),
+                Drop::Insert { group, before } => {
+                    let group = self.live().label(group);
+                    match before.and_then(|before| self.panels().tab(before)) {
+                        Some(tab) => format!("Drop: insert in {group} before {}", self.tab_label(tab)),
+                        None => format!("Drop: insert at the end of {group}"),
+                    }
+                }
                 Drop::Split { group, right } => {
                     format!("Drop: split {} {}", self.live().label(group), if *right { "right" } else { "down" })
                 }
@@ -484,7 +618,7 @@ impl App {
         match self.dragging() {
             Some(Drag::Tab { moved: true, .. }) => {
                 return Line::styled(
-                    " Drag onto a group to move the tab there; its right or bottom edge splits it",
+                    " Drag onto a group to move the tab there, onto its tabs to place it among them; its right or bottom edge splits it",
                     plain,
                 );
             }
@@ -674,7 +808,7 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
             "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
         ),
         Line::from(
-            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a divider to resize; right-click selects the row or block under the pointer and opens its context actions.",
+            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
     ];

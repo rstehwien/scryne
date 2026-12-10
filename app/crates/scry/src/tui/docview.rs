@@ -873,17 +873,20 @@ impl App {
         self.check(cmd, &super::commands::Target { item, tab: Some(tab), group: None }).err()
     }
 
-    /// Draws the one-row Source, Preview and Diff control: a bracketed
-    /// button group, unlike a tab strip or text. Each segment is normal,
-    /// hovered (underlined), active (reversed) or unavailable (dim).
-    /// Returns where the status text may start.
-    fn draw_switch(&mut self, key: &DocKey, tab: u64, body: Rect, buf: &mut Buffer) -> u16 {
+    /// Draws the presentation row's segmented control after a one-cell
+    /// margin: ` icon Source │ icon Preview │ icon Diff ` on
+    /// `surface.selected`'s ground. The active segment is filled with the
+    /// accent in the focused group and with `text.soft` in another; a
+    /// hovered one lights up, an unavailable one is in `text.disabled` (its
+    /// reason on hover). `compact`, it has no icons. Returns where it ends.
+    fn draw_switch(&mut self, key: &DocKey, tab: u64, body: Rect, compact: bool, buf: &mut Buffer) -> u16 {
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
         let group = self.panels().tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+        let focused = group == self.focus();
         let separator = if self.glyphs().set() == GlyphSet::Ascii { "|" } else { "│" };
         let end = body.right();
-        let mut x = body.x;
+        let mut x = body.x.saturating_add(1).min(end);
         let put = |x: &mut u16, text: &str, style: Style, buf: &mut Buffer| -> Option<Rect> {
             let width = u16::try_from(super::glyphs::width(text)).unwrap_or(u16::MAX).min(end.saturating_sub(*x));
             if width == 0 {
@@ -895,31 +898,123 @@ impl App {
             Some(rect)
         };
         let styles = self.styles().clone();
-        put(&mut x, "[", muted(&styles), buf);
+        let ground = styles.ground(style::Role::SurfaceSelected);
         for (index, choice) in Presentation::ALL.into_iter().enumerate() {
             if index > 0 {
-                put(&mut x, separator, muted(&styles), buf);
+                put(&mut x, separator, ground.patch(muted(&styles)), buf);
             }
-            let label = format!(" {} ", choice.label());
-            let width = u16::try_from(label.len()).unwrap_or(u16::MAX);
+            let label = self.segment_label(choice, compact);
+            let width = u16::try_from(super::glyphs::width(&label)).unwrap_or(u16::MAX);
             let rect = Rect { x, y: body.y, width, height: 1 };
-            let hovered = self.hovering(rect);
-            let role = if choice == presentation {
-                style::Role::TabActive
+            let style = if choice == presentation && focused {
+                styles.of(style::Role::TabActive)
+            } else if choice == presentation {
+                styles.filled(style::Role::TextSoft).add_modifier(Modifier::BOLD)
             } else if self.switch_unavailable(tab, choice).is_some() {
-                style::Role::TextDisabled
-            } else if hovered {
-                style::Role::TabHover
+                ground.patch(styles.of(style::Role::TextDisabled))
+            } else if self.hovering(rect) {
+                ground.patch(styles.of(style::Role::SurfaceHover)).patch(styles.of(style::Role::Text))
             } else {
-                style::Role::Text
+                ground.patch(styles.of(style::Role::Text))
             };
-            let style = styles.of(role);
             let Some(rect) = put(&mut x, &label, style, buf) else { break };
             let hit = Hit::Presentation { group: group.clone(), tab, presentation: choice };
             self.record([(rect, hit)]);
         }
-        put(&mut x, "]", muted(&styles), buf);
         x
+    }
+
+    /// A segment's text: ` icon Label `, or ` Label ` when `compact`.
+    fn segment_label(&self, choice: Presentation, compact: bool) -> String {
+        if compact {
+            return format!(" {} ", choice.label());
+        }
+        let icon = self.glyphs().get(match choice {
+            Presentation::Source => Glyph::Source,
+            Presentation::Preview => Glyph::Preview,
+            Presentation::Diff => Glyph::Diff,
+        });
+        format!(" {icon} {} ", choice.label())
+    }
+
+    /// The cells the presentation control takes, its separators included.
+    fn switch_width(&self, compact: bool) -> usize {
+        let labels: usize = Presentation::ALL
+            .into_iter()
+            .map(|choice| super::glyphs::width(&self.segment_label(choice, compact)))
+            .sum();
+        labels + Presentation::ALL.len() - 1
+    }
+
+    /// What the presentation row shows at its right, in order: the
+    /// language chip; the encoding and line ending, only when they are not
+    /// UTF-8 and LF; and in Source the cursor's `line:column`.
+    pub fn document_facts(&self, key: &DocKey, presentation: Presentation) -> Vec<String> {
+        let Some(doc) = self.documents().get(key) else { return Vec::new() };
+        let binary = doc.content.as_ref().is_some_and(document::Content::binary);
+        let language = match document::format_of(&key.1) {
+            _ if binary => "Binary".to_string(),
+            Format::Image { svg: false } => "Image".to_string(),
+            _ => super::highlight::syntax_for(&document::hint_of(&key.1))
+                .map_or_else(|| "Plain Text".to_string(), |syntax| syntax.name.clone()),
+        };
+        let mut facts = vec![language];
+        let lossy = doc.content.as_ref().is_some_and(|content| content.lossy);
+        let crlf = match &doc.buffer {
+            Some(buffer) => buffer.newline() == "\r\n",
+            None => doc.text().is_some_and(|text| text.contains("\r\n")),
+        };
+        if (lossy || crlf) && !binary {
+            facts.push(format!("{} · {}", if lossy { "not UTF-8" } else { "UTF-8" }, if crlf { "CRLF" } else { "LF" }));
+        }
+        if let Some(buffer) = &doc.buffer
+            && super::editing::shows_source(presentation, &key.1)
+        {
+            let (line, column) = buffer.position(buffer.cursor());
+            facts.push(format!("{}:{}", line + 1, column + 1));
+        }
+        facts
+    }
+
+    /// Draws the presentation row's right end: the language chip on
+    /// `surface.selected`'s ground, then the other facts in `text.muted`,
+    /// the last one cell from the edge. Facts that do not fit after
+    /// `used` go, the last first. Returns where they start.
+    fn draw_facts(&self, facts: &[String], row: Rect, used: u16, buf: &mut Buffer) -> u16 {
+        let styles = self.styles();
+        let pieces = |count: usize| -> Vec<String> {
+            facts
+                .iter()
+                .take(count)
+                .enumerate()
+                .map(|(index, fact)| match index {
+                    0 => format!(" {fact} "),
+                    1 => format!("  {fact}"),
+                    _ => format!("   {fact}"),
+                })
+                .collect()
+        };
+        let mut count = facts.len();
+        let width = |pieces: &[String]| pieces.iter().map(|piece| super::glyphs::width(piece)).sum::<usize>() + 1;
+        while count > 0 && usize::from(used) + width(&pieces(count)) > usize::from(row.width) {
+            count -= 1;
+        }
+        let shown = pieces(count);
+        if shown.is_empty() {
+            return row.right();
+        }
+        let start = row.right() - u16::try_from(width(&shown)).unwrap_or(row.width);
+        let mut x = start;
+        for (index, piece) in shown.iter().enumerate() {
+            let style = if index == 0 {
+                styles.ground(style::Role::SurfaceSelected).patch(styles.of(style::Role::Text))
+            } else {
+                muted(styles)
+            };
+            buf.set_string(x, row.y, piece, style);
+            x += u16::try_from(super::glyphs::width(piece)).unwrap_or(0);
+        }
+        start
     }
 
     /// What a document view's header says after its switch.
@@ -990,11 +1085,19 @@ impl App {
         }
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
-        let x = self.draw_switch(key, tab, body, buf);
-        let end = body.right();
-        if x + 1 < end {
-            let status = self.document_status(key, presentation);
-            buf.set_stringn(x + 1, body.y, status, usize::from(end - x - 1), muted(self.styles()));
+        // The state three cells after the control; the facts at the right
+        // when they fit after it. Where the state would not fit, the
+        // control drops its icons and the gap is two cells.
+        let status = self.document_status(key, presentation);
+        let compact = 1 + self.switch_width(false) + 3 + super::glyphs::width(&status) > usize::from(body.width);
+        let x = self.draw_switch(key, tab, body, compact, buf);
+        let state = x.saturating_add(if compact { 2 } else { 3 });
+        let wanted = if status.is_empty() { 0 } else { super::glyphs::width(&status) + 2 };
+        let used = u16::try_from(usize::from(state - body.x) + wanted).unwrap_or(u16::MAX);
+        let facts = self.document_facts(key, presentation);
+        let end = self.draw_facts(&facts, Rect { height: 1, ..body }, used, buf);
+        if state < end {
+            buf.set_stringn(state, body.y, status, usize::from(end - state), muted(self.styles()));
         }
         let area = Rect { y: body.y + 1, height: body.height.saturating_sub(1), ..body };
         if area.height == 0 {
@@ -1177,8 +1280,9 @@ fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
 }
 
 /// Draws Source: the buffer's lines, or the bytes as read when they are
-/// not editable text. Returns the cursor's screen position and the
-/// gutter's width.
+/// not editable text, numbered in `gutter`, the cursor's line on
+/// `line.current`. Returns the cursor's screen position and the gutter's
+/// width.
 fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) -> (Option<(u16, u16)>, u16) {
     let Some(text) = doc.text().cloned() else { return (None, 0) };
     if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
@@ -1224,7 +1328,14 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles
         };
         let y = area.y + u16::try_from(row).unwrap_or(0);
         let label = format!("{:>width$} ", number + 1, width = usize::from(gutter.saturating_sub(1)));
-        buf.set_stringn(area.x, y, label, usize::from(gutter), styles.of(style::Role::Gutter));
+        // The cursor's line is on `line.current`, its number in `text`.
+        let number_style = if cursor.is_some_and(|(line, _)| line == number) {
+            buf.set_style(Rect { y, height: 1, ..area }, styles.of(style::Role::LineCurrent));
+            styles.of(style::Role::Text)
+        } else {
+            styles.of(style::Role::Gutter)
+        };
+        buf.set_stringn(area.x, y, label, usize::from(gutter), number_style);
         // Highlighting from an earlier generation still fits a line whose text is unchanged.
         let line = highlighted
             .and_then(|lines| lines.get(number))

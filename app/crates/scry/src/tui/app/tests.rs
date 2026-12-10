@@ -1270,7 +1270,7 @@ fn a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path() {
     }
     let rows = screen(&mut app, 160, 40);
     let strip = rows.iter().find(|row| row.contains("Terminals")).unwrap();
-    assert!(strip.contains(" bash · widgets  bash · atlas ") && !strip.contains("/home/res"), "{strip}");
+    assert!(strip.contains(" ❯ bash · widgets ×   ❯ bash · atlas × ") && !strip.contains("/home/res"), "{strip}");
     // A file's tab is its name.
     let file = Item::File { workspace: "alpha".into(), path: "/s/atlas/docs/design.md".into() };
     app.open_item(&file);
@@ -1366,6 +1366,7 @@ fn app_and_each_concerns_state_keep_their_fields_private() {
         ("recovery.rs", include_str!("../recovery.rs"), "Recovery"),
         ("browse.rs", include_str!("../browse.rs"), "Finder"),
         ("theming.rs", include_str!("../theming.rs"), "Theming"),
+        ("tabstrip.rs", include_str!("../tabstrip.rs"), "Strips"),
     ];
     let mut wider = Vec::new();
     for (file, source, name) in owned {
@@ -1764,7 +1765,9 @@ fn a_dragged_tab_draws_its_drop_zone_where_it_would_land() {
     // Outside any zone nothing is drawn, and a release there leaves the tab.
     let buf = drag(&mut app, 70, 39);
     assert_eq!(app.dropping(), None);
-    assert!(!buf.content().iter().any(|cell| cell.bg == wash), "no zone");
+    let washed = |x: u16, y: u16| buf[(x, y)].bg == wash;
+    assert!((0..160).all(|x| (1..40).all(|y| !washed(x, y))), "no zone");
+    assert!(washed(tab.x + 1, tab.y), "the dragged tab is washed as it is held");
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 70, 39);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
 }
@@ -1782,4 +1785,209 @@ fn a_held_divider_stays_lit_and_resizes_live() {
     assert!(text(&buf)[39].starts_with(" Resizing: release to keep the new sizes"), "{}", text(&buf)[39]);
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), x + 4, y);
     assert_eq!(app.dragging(), None);
+}
+
+// 017 Phase 09: tab strip and presentation row.
+
+use ratatui::style::Modifier;
+
+/// Opens files of atlas as kept tabs, in Documents.
+fn file_tabs(app: &mut App, names: &[&str]) -> Vec<u64> {
+    names
+        .iter()
+        .map(|name| {
+            let path = format!("/s/atlas/{name}");
+            app.open_item(&Item::File { workspace: "alpha".into(), path: path.clone() });
+            let tab = app.panels.find(&Resource::File { workspace: "alpha".into(), path }).unwrap();
+            app.keep(tab);
+            tab
+        })
+        .collect()
+}
+
+fn tab_rect(app: &App, tab: u64) -> Rect {
+    hit_rect(app, |hit| matches!(hit, Hit::Tab { tab: of, .. } if *of == tab))
+}
+
+fn close_rect(app: &App, tab: u64) -> Rect {
+    hit_rect(app, |hit| matches!(hit, Hit::TabClose { tab: of, .. } if *of == tab))
+}
+
+/// A group's strip row as drawn.
+fn strip_of(app: &App, buf: &ratatui::buffer::Buffer, group: &str) -> String {
+    let rect = app.arranged().rect(group).unwrap();
+    (rect.x..rect.right()).map(|x| buf[(x, rect.y)].symbol().to_string()).collect()
+}
+
+#[test]
+fn tabs_draw_active_inactive_hovered_and_temporary_with_a_close_button_that_closes_on_release() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let [first, second] = file_tabs(&mut app, &["a.md", "b.md"])[..] else { panic!() };
+    app.open_item(&Item::File { workspace: "alpha".into(), path: "/s/atlas/c.md".into() });
+    let temporary =
+        app.panels.find(&Resource::File { workspace: "alpha".into(), path: "/s/atlas/c.md".into() }).unwrap();
+    app.focus_group("documents");
+    let buf = redraw(&mut app);
+    let styles = app.styles().clone();
+    // A margin, then each tab's icon, name and close, one cell between.
+    let strip = strip_of(&app, &buf, "documents");
+    assert!(strip.starts_with("  · a.md ×   · b.md ×   · c.md × ") && strip.ends_with(" Documents "), "{strip}");
+    let name = |app: &App, tab: u64| (tab_rect(app, tab).x + 3, tab_rect(app, tab).y);
+    // Active in the focused group, italic while Temporary; inactive on the strip.
+    let cell = &buf[name(&app, temporary)];
+    assert_eq!((cell.fg, cell.bg), (styles.of(Paint::TabActive).fg.unwrap(), styles.of(Paint::TabActive).bg.unwrap()));
+    assert!(cell.modifier.contains(Modifier::ITALIC), "Temporary");
+    let cell = &buf[name(&app, first)];
+    assert_eq!(
+        (cell.fg, cell.bg),
+        (styles.of(Paint::TabInactive).fg.unwrap(), styles.of(Paint::SurfaceStrip).bg.unwrap())
+    );
+    assert!(!cell.modifier.contains(Modifier::ITALIC), "kept");
+    // Active in another group: surface.selected and bold.
+    app.focus_group("projects");
+    let buf = redraw(&mut app);
+    let cell = &buf[name(&app, temporary)];
+    assert_eq!(cell.bg, styles.of(Paint::TabActiveUnfocused).bg.unwrap());
+    assert!(cell.modifier.contains(Modifier::BOLD));
+
+    // Hover lights an inactive tab and names it.
+    let (x, y) = name(&app, first);
+    mouse(&mut app, MouseEventKind::Moved, x, y);
+    let buf = redraw(&mut app);
+    assert_eq!(buf[(x, y)].bg, styles.of(Paint::TabHover).bg.unwrap());
+    assert!(text(&buf)[39].starts_with(" a.md: click to show, drag to move"), "{}", text(&buf)[39]);
+    // Its close button shows a pill and says what a click does.
+    let close = close_rect(&app, first);
+    assert_eq!(buf[(close.x, close.y)].symbol(), "×");
+    mouse(&mut app, MouseEventKind::Moved, close.x, close.y);
+    let buf = redraw(&mut app);
+    assert_eq!(buf[(close.x, close.y)].bg, styles.of(Paint::TabCloseHover).bg.unwrap(), "the pill");
+    assert_eq!(buf[(close.x, close.y)].fg, styles.of(Paint::TabCloseHover).fg.unwrap());
+    assert!(text(&buf)[39].starts_with(" Click: close a.md · Input →"), "{}", text(&buf)[39]);
+    // Pressed, the pill reverses; released elsewhere, nothing closes.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), close.x, close.y);
+    let buf = redraw(&mut app);
+    assert!(buf[(close.x, close.y)].modifier.contains(Modifier::REVERSED), "pressed");
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), close.x + 3, close.y);
+    let buf = redraw(&mut app);
+    assert!(!buf[(close.x, close.y)].modifier.contains(Modifier::REVERSED), "off the button: not pressed");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), close.x + 3, close.y);
+    assert!(app.panels.tab(first).is_some(), "released off the button");
+    // Released over it, the tab closes.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), close.x, close.y);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), close.x, close.y);
+    assert!(app.panels.tab(first).is_none() && app.panels.tab(second).is_some());
+    let buf = redraw(&mut app);
+    assert!(strip_of(&app, &buf, "documents").starts_with("  · b.md ×   · c.md × "));
+}
+
+#[test]
+fn tabs_that_do_not_fit_scroll_between_caps_and_a_new_active_tab_scrolls_into_view() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let names: Vec<String> = (1..=9).map(|n| format!("chapter-{n}.md")).collect();
+    let tabs = file_tabs(&mut app, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    app.set_focus(Point { group: "documents".into(), tab: tabs.last().copied() });
+    let buf = redraw(&mut app);
+    let styles = app.styles().clone();
+    let documents = app.arranged().rect("documents").unwrap();
+    let strip = strip_of(&app, &buf, "documents");
+    // The caps take the margin and the last cell; the group's name gives way.
+    assert!(strip.starts_with("‹ ") && strip.ends_with('›') && !strip.contains("Documents"), "{strip}");
+    assert!(strip.contains("chapter-9.md") && !strip.contains("chapter-1.md"), "the active tab in view: {strip}");
+    let (left, right) = ((documents.x, documents.y), (documents.right() - 1, documents.y));
+    assert_eq!(buf[left].bg, styles.of(Paint::Button).bg.unwrap(), "more to the left");
+    assert_eq!(buf[right].fg, styles.of(Paint::TextDisabled).fg.unwrap(), "nothing more to the right");
+    // A cap lights under the pointer and says what it does.
+    mouse(&mut app, MouseEventKind::Moved, left.0, left.1);
+    let buf = redraw(&mut app);
+    assert_eq!(buf[left].bg, styles.of(Paint::ButtonHover).bg.unwrap());
+    assert!(text(&buf)[39].starts_with(" Click: scroll the tabs left"), "{}", text(&buf)[39]);
+    // ‹ scrolls a tab at a time, to the first.
+    for _ in 0..9 {
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), left.0, left.1);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), left.0, left.1);
+        redraw(&mut app);
+    }
+    let buf = redraw(&mut app);
+    let strip = strip_of(&app, &buf, "documents");
+    assert!(strip.starts_with("‹ · chapter-1.md × ") && !strip.contains("chapter-9.md"), "{strip}");
+    assert_eq!(buf[left].fg, styles.of(Paint::TextDisabled).fg.unwrap(), "nothing more to the left");
+    // › scrolls back one.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), right.0, right.1);
+    let buf = redraw(&mut app);
+    let strip = strip_of(&app, &buf, "documents");
+    assert!(strip.starts_with("‹ · chapter-2.md × "), "{strip}");
+    // Another tab chosen scrolls into view.
+    app.set_focus(Point { group: "documents".into(), tab: Some(tabs[7]) });
+    let buf = redraw(&mut app);
+    let strip = strip_of(&app, &buf, "documents");
+    assert!(strip.contains("chapter-8.md ×") && !strip.contains("chapter-2.md"), "{strip}");
+}
+
+#[test]
+fn a_tab_dropped_on_a_strip_goes_in_at_its_insert_mark() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let tabs = file_tabs(&mut app, &["a.md", "b.md", "c.md"]);
+    redraw(&mut app);
+    let styles = app.styles().clone();
+    let order = |app: &App, group: &str| app.panels.shown(group, &app.filter()).map(|tab| tab.id).collect::<Vec<_>>();
+    let [a, b, c] = [tabs[0], tabs[1], tabs[2]].map(|tab| tab_rect(&app, tab));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), c.x + 3, c.y);
+    // Over the left half of a: before it, marked in the cell before it.
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), a.x + 2, a.y);
+    assert_eq!(app.dropping(), Some(&Drop::Insert { group: "documents".into(), before: Some(tabs[0]) }));
+    let buf = redraw(&mut app);
+    let mark = &buf[(a.x - 1, a.y)];
+    assert_eq!(
+        (mark.symbol(), mark.fg, mark.bg),
+        ("┃", styles.of(Paint::DropzoneBorder).fg.unwrap(), styles.of(Paint::Dropzone).bg.unwrap())
+    );
+    assert!(text(&buf)[39].starts_with(" Drop: insert in Documents before a.md"), "{}", text(&buf)[39]);
+    // Where it already is, it would not move.
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), c.right() - 2, c.y);
+    assert_eq!(app.dropping(), None);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), b.right() - 2, b.y);
+    assert_eq!(app.dropping(), None, "just after b is where it is");
+    // Over the left half of b: dropped between a and b.
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), b.x + 1, b.y);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), b.x + 1, b.y);
+    assert_eq!(order(&app, "documents"), [tabs[0], tabs[2], tabs[1]]);
+    assert_eq!(app.point().tab, Some(tabs[2]), "focused where it landed");
+
+    // Onto another group's strip: in among its tabs, here the first.
+    let buf = redraw(&mut app);
+    let agents = app.arranged().rect("agents").unwrap();
+    let a = tab_rect(&app, tabs[0]);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), a.x + 3, a.y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), agents.x + 6, agents.y);
+    assert_eq!(app.dropping(), Some(&Drop::Insert { group: "agents".into(), before: None }));
+    let marked = redraw(&mut app);
+    assert_eq!(marked[(agents.x, agents.y)].symbol(), "┃", "an empty strip is marked at its start");
+    assert_ne!(buf[(agents.x, agents.y)].symbol(), "┃");
+    assert!(text(&marked)[39].starts_with(" Drop: insert at the end of Agents"), "{}", text(&marked)[39]);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), agents.x + 6, agents.y);
+    assert_eq!(order(&app, "agents"), [tabs[0]]);
+    assert_eq!(order(&app, "documents"), [tabs[2], tabs[1]]);
+}
+
+#[test]
+fn a_session_tab_carries_its_agent_or_shell_mark_and_fixed_panels_no_close() {
+    let mut app = app();
+    select_session(&mut app, "s1");
+    press(&mut app, KeyCode::Enter);
+    app.focus_group("projects");
+    select_session(&mut app, "s2");
+    press(&mut app, KeyCode::Enter);
+    let rows = screen(&mut app, 160, 40);
+    let agents = rows.iter().find(|row| row.ends_with(" Agents")).unwrap();
+    assert!(agents.contains(" ◆ fixture agent × "), "{agents}");
+    let terminals = rows.iter().find(|row| row.contains(" Terminals")).unwrap();
+    assert!(terminals.contains(" ❯ build shell × "), "{terminals}");
+    // Projects beside another tab: a strip tab with no close button.
+    let projects = app.panels.find(&Resource::Projects).unwrap();
+    app.move_tab(projects, "agents");
+    let rows = screen(&mut app, 160, 40);
+    let agents = rows.iter().find(|row| row.contains(" fixture agent × ")).unwrap();
+    assert!(agents.contains("  Projects  "), "{agents}");
+    assert!(!app.hits.iter().any(|(_, hit)| matches!(hit, Hit::TabClose { tab, .. } if *tab == projects)));
 }

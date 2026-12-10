@@ -63,8 +63,10 @@ syntax = "Catppuccin Latte"
 "tab.active" = { fg = "#eff1f5", bg = "#1e66f5", bold = true }
 "tab.active.unfocused" = { fg = "#4c4f69", bg = "#ccd0da", bold = true }
 "tab.inactive" = { fg = "#6c6f85" }
-"tab.hover" = { bg = "#dce0e8" }
-"tab.close.hover" = { fg = "#d20f39" }
+# surface0: crust is the strip's own colour.
+"tab.hover" = { bg = "#ccd0da" }
+# A pill: surface2 under red.
+"tab.close.hover" = { fg = "#d20f39", bg = "#acb0be" }
 "tab.modified" = { fg = "#a16615" }
 # surface1, surface2
 "button" = { fg = "#4c4f69", bg = "#bcc0cc" }

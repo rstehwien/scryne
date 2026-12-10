@@ -177,7 +177,7 @@ fn files_browses_each_roots_folders_on_expansion_and_any_file_opens() {
     app.focus_group("projects");
     app.select_row(notes.clone());
     press(&mut app, KeyCode::Left);
-    assert!(!draw(&mut app).contains("· ideas.md"));
+    assert!(!draw(&mut app).replace(" · ideas.md × ", "").contains("· ideas.md"), "only its tab is left");
     press(&mut app, KeyCode::Right);
     assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), None)], "the root afresh; drafts as listed");
 
@@ -299,7 +299,7 @@ fn files_tabs_and_find_file_carry_file_type_icons() {
     let tab = tab_of(&app, "/s/notes/main.rs").unwrap();
     assert_eq!(app.tab_icon(app.panels().tab(tab).unwrap()), Some(rust));
     let shown = draw(&mut app);
-    assert!(shown.contains(&format!(" {rust} ~main.rs ")), "{shown}");
+    assert!(shown.contains(&format!(" {rust} main.rs {} ", nerd(Glyph::Close))), "{shown}");
 
     // Find file: changed files and name matches by type, roots as folders.
     app.activate_project("alpha", &id("p1"));
@@ -340,7 +340,7 @@ fn files_tabs_and_find_file_carry_file_type_icons() {
     press(&mut app, KeyCode::Esc);
     app.activate_project("alpha", &id("p2"));
     let shown = draw(&mut app);
-    assert!(shown.contains(" · ~main.rs ") && shown.contains("· main.rs") && !shown.contains(rust), "{shown}");
+    assert!(shown.contains(" · main.rs × ") && shown.contains("· main.rs") && !shown.contains(rust), "{shown}");
 }
 
 /// Opens New file here on atlas's root and enters `name`; returns the

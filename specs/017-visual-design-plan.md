@@ -872,20 +872,20 @@ Goal: every recorded hit highlights under the pointer and names itself, redrawin
 Goal: tabs look like tabs and documents get the presentation row and current-line gutter.
 
 ### Tasks
-- [ ] Tab strip on `surface.strip`: icon, name, close; one cell between
+- [x] Tab strip on `surface.strip`: icon, name, close; one cell between
       tabs; group name right; active focused, active unfocused, inactive,
       hover, temporary, dragging; `×` with hover pill and pressed, `●` when
       modified; `‹` `›` overflow keeping the active tab visible.
-- [ ] Tab-strip insert: a tab dragged over a strip shows an insert mark and
+- [x] Tab-strip insert: a tab dragged over a strip shows an insert mark and
       drops at that position (`Drop::Insert`).
-- [ ] `docview.rs` `draw_switch`: segmented `Source │ Preview │ Diff` with
+- [x] `docview.rs` `draw_switch`: segmented `Source │ Preview │ Diff` with
       icons; active, hover, unavailable (reason on hover); state, language
       chip, encoding and line ending only when not UTF-8 and LF, `line:column`.
-- [ ] Source gutter in `gutter`; the cursor's line on `line.current`.
-- [ ] Tests: tab states and close, overflow, insert, segments, chip text,
+- [x] Source gutter in `gutter`; the cursor's line on `line.current`.
+- [x] Tests: tab states and close, overflow, insert, segments, chip text,
       current line; `tests/tui.rs`: hovering a tab changes its style and
       names it.
-- [ ] Captures (three themes) for each tab, close, overflow and segment state.
+- [x] Captures (three themes) for each tab, close, overflow and segment state.
 
 ### Acceptance criteria
 - Spec acceptance 4's tab-hover part passes.
@@ -898,6 +898,99 @@ Goal: tabs look like tabs and documents get the presentation row and current-lin
 
 ### Notes
 - Shortest unique tab names stay as today.
+
+### Evidence
+
+- **Modules added.** `tui/tabstrip.rs`: `Strips` (each group's first
+  shown tab and the selected tab it last showed; private fields, in the
+  ownership check) with `fit` (all tabs from a one-cell margin when they
+  fit; otherwise `‹` and `›` take the margin and the last cell and whole
+  tabs show from where the strip is scrolled, a new selection scrolled
+  just into view, never past where the last tabs fill it) and `scroll`.
+- **Modules changed.** `screen.rs`: `draw_strip` draws each tab as
+  ` icon name close ` (`TabFace`, `tab_face`, `draw_tab`) one cell apart:
+  `tab.active` focused, `tab.active.unfocused`, `tab.inactive`, `tab.hover`
+  on an inactive tab under the pointer, italic while Temporary, washed in
+  `dropzone` while dragged; `×` (`Hit::TabClose`) with its pill in
+  `tab.close.hover`, swapped while pressed (`Styles::pressed`), `●` in
+  `tab.modified` for a document with unsaved changes until hovered;
+  Projects and Attention have no close; overflow caps in `button`,
+  `button.hover`, `text.disabled` at an end (`Hit::Overflow`); the strip
+  no longer shows `~` (`tab_label` keeps it for text, `tab_name` is the
+  strip's); `tab_icon` gives sessions the agent or shell mark;
+  `drop_zone` and the drag status text cover `Drop::Insert`; help names
+  the close button, caps and strip insert. `app/mouse.rs`: `Hit::TabClose`
+  and `Hit::Overflow` (hover, names, right-click), `Drag::Close` (closes
+  through Close view, so a draft asks first, only when released over its
+  button), `Drop::Insert { group, before }`, `drop_at` (a strip row
+  inserts; the split bands are 25 % of the content, no longer of the
+  whole group), `strip_tabs`, `insert_at` (no drop where the tab already
+  is), `pointer`. `app/focus.rs` `insert_tab`; `panels.rs`
+  `Panels::insert_tab`; `editing.rs` `modified`; `app.rs` `strips` and
+  `strips_mut`. `chrome.rs` `insert_mark` (`┃`, `|` in `ascii`, in
+  `dropzone.border` on `dropzone`). `docview.rs`: `draw_switch` after a
+  one-cell margin, ` icon Label ` segments joined by `│` on
+  `surface.selected`'s ground (`Styles::ground`): active `tab.active` in
+  the focused group, else `text.soft` filled under `text.on-accent`
+  (`Styles::filled`), hovered on `surface.hover`, unavailable in
+  `text.disabled`; the state three cells on; `document_facts` and
+  `draw_facts` (the language chip from `highlight::syntax_for`, `Image`
+  or `Binary`; `UTF-8 · CRLF` or `not UTF-8 · LF` only when either is not
+  the default; `line:column` in Source); `draw_source` puts the cursor's
+  line on `line.current` with its number in `text`. `style.rs`:
+  `ground`, `filled`, `pressed`. Themes: `tab.close.hover` gains a pill
+  background (`#414868`, Latte surface2 `#acb0be`, high-contrast
+  `#383a49`, `terminal` reversed red); Latte's `tab.hover` is surface0
+  `#ccd0da`, since crust is the strip's own colour. `mod.rs` module
+  table. Captures: `18-tab-strip.capture` (new, 172 × 48, `themes
+  tokyo-night catppuccin-latte terminal`): `tabs`, `tab-hover`,
+  `close-hover`, `close-pressed`, `source-and-unavailable`,
+  `segment-hover`, `unfocused`, `modified`, `insert`, `overflow` (at
+  80 × 32), `overflow-hover`; scripts 06, 08, 09, 11, 13 and 15 wait for
+  the new row.
+- **Tests added:** `tabstrip::tests::{tabs_that_fit_show_from_the_margin_without_caps,
+  an_overflowing_strip_scrolls_to_a_new_selection_and_the_caps_scroll_it,
+  a_tab_wider_than_the_strip_is_shown_cut}`,
+  `panels::tests::a_tab_inserted_goes_before_its_neighbour_or_last`,
+  `app::tests::{tabs_draw_active_inactive_hovered_and_temporary_with_a_close_button_that_closes_on_release,
+  tabs_that_do_not_fit_scroll_between_caps_and_a_new_active_tab_scrolls_into_view,
+  a_tab_dropped_on_a_strip_goes_in_at_its_insert_mark,
+  a_session_tab_carries_its_agent_or_shell_mark_and_fixed_panels_no_close}`,
+  `docview::tests::{the_presentation_row_shows_segments_with_icons_the_language_line_endings_and_the_cursor,
+  a_modified_tab_shows_its_mark_until_its_close_button_is_hovered}`,
+  `tests/tui.rs::hovering_a_tab_changes_its_style_and_names_it` (spec
+  acceptance 4's tab-hover part), `captures::tab_strip_and_presentation_row`.
+- **Updated:** the switch's text and hover style
+  (`docview::tests::the_presentation_switch_is_a_control_that_hovers_and_switches_on_click`,
+  `tests/tui.rs`), a Temporary tab checked italic instead of `~`, tab text
+  with marks and `×` (`app`, `browse` tests), the drop-zone test (the
+  dragged tab is washed).
+- **Test count:** 760 before, 772 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - A group too narrow for the row's state drops the facts, then the
+    segments' icons, with two cells before the state
+    (`017-visual-design-questions-03.md` question 7). At 120 columns the
+    default Documents is 44 cells, so the 120-column tests and scripts
+    wait for `Source │ Preview │ Diff   Following file`; the new script
+    runs at 172 × 48 to show the icons.
+  - The caps scroll a tab at a time and may scroll the active tab away;
+    a change of selection scrolls it back into view (question 8).
+  - The strip draws no `~`; a Temporary tab is italic alone, as the
+    mockup draws it. Names in text (hover, Go to tab) keep `~`.
+  - The close pill needs a background the theme table does not list, so
+    `tab.close.hover` gained one in each built-in theme. A pressed
+    button is its hover style with reversing toggled.
+  - The active tab does not change under the pointer (it already has
+    the accent); it still names itself.
+  - Session tabs carry the agent or shell mark, as the mockup draws.
+  - Docs (`tui-walkthrough.md`, `platform-testing.md` H17) still show
+    `[ Source │ Preview │ Diff ]`; Phase 14 updates them.
+- **Developer observations added to Phase 15:** none.
 
 ## Phase 10 - Menus, palette, dialogs and row fitting
 

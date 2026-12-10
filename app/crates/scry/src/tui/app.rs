@@ -40,6 +40,7 @@ use super::recovery::Recovery;
 use super::render::Job;
 use super::style::{Catalogue, Styles, Theme};
 use super::summary::Need;
+use super::tabstrip::Strips;
 use super::terminal::Term;
 use super::theming::Theming;
 
@@ -84,7 +85,7 @@ pub enum Effect {
 /// The model. Its fields are what more than one concern reads; each
 /// concern's own state is in its module's part (`focusing`, `pointing`,
 /// `syncing`, `documents`, `operations`, `probes`, `recovery`, `finder`,
-/// `theming`),
+/// `theming`, `strips`),
 /// whose fields only that module sees. Every field is private: other
 /// modules read through the accessors below and change the shared fields
 /// through named methods.
@@ -138,6 +139,8 @@ pub struct App {
     recovery: Recovery,
     /// The file finder while it is open.
     finder: Option<Finder>,
+    /// Where each group's tab strip is scrolled to.
+    strips: Strips,
     focusing: focus::Focusing,
     pointing: mouse::Pointing,
     syncing: connection::Syncing,
@@ -195,6 +198,7 @@ impl App {
             probes: Probes::default(),
             recovery: Recovery::default(),
             finder: None,
+            strips: Strips::default(),
             focusing: focus::Focusing::default(),
             pointing: mouse::Pointing::default(),
             syncing: connection::Syncing::default(),
@@ -332,6 +336,11 @@ impl App {
     /// The attention panel, changed through its own methods.
     pub(in crate::tui) fn panel_mut(&mut self) -> &mut Panel {
         &mut self.panel
+    }
+
+    /// The tab strips' scrolling, changed through its own methods.
+    pub(in crate::tui) fn strips_mut(&mut self) -> &mut Strips {
+        &mut self.strips
     }
 
     pub(in crate::tui) fn glyphs(&self) -> &Glyphs {

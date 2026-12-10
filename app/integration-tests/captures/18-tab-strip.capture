@@ -1,0 +1,70 @@
+# Tab strips and the presentation row (017 Phase 09): tabs active,
+# inactive, hovered and temporary (TODO.md, italic); a close button
+# hovered and pressed; the Rust chip, the cursor's line:column and the
+# current line, with Preview unavailable; another group focused; a
+# modified tab's mark; a tab dragged in among a strip's tabs; and a strip
+# too narrow for its tabs, scrolled between its caps.
+size 172 48
+themes tokyo-night catppuccin-latte terminal
+click "atlas"
+key Ctrl+K p a
+wait "▾ atlas"
+key Ctrl+P Backspace
+type "README.md"
+wait "› · README.md"
+key Enter
+wait "≡ Source │ ◉ Preview │ ± Diff    Following file"
+key Ctrl+K f k
+key Ctrl+P Backspace
+type "routes.rs"
+wait "src/routes.rs"
+key Enter
+wait "Rust"
+key Ctrl+K f k
+key Ctrl+P Backspace
+type "TODO.md"
+wait "› · TODO.md"
+key Enter
+wait "· TODO.md ×"
+capture tabs
+hover "README.md ×"
+wait "README.md: click to show"
+capture tab-hover
+hover "README.md ×" +10,0
+wait "Click: close README.md"
+capture close-hover
+drag "README.md ×" +10,0 to "README.md ×" +10,0
+capture close-pressed
+drop
+wait "Input → document TODO.md"
+click "routes.rs ×"
+key Down Down
+wait "Rust   3:1"
+hover "◉ Preview"
+wait "Preview: "
+capture source-and-unavailable
+hover "± Diff"
+wait "Click: show Diff"
+capture segment-hover
+click "atlas"
+wait "Input → Projects navigator"
+capture unfocused
+click "routes.rs ×"
+type "x"
+wait "· routes.rs ●"
+capture modified
+drag "TODO.md ×" to "routes.rs ●"
+wait "Drop: insert in Documents before routes.rs"
+capture insert
+drop
+key Ctrl+P Backspace
+type "design.md"
+wait "› · docs/design.md"
+key Enter
+wait "· design.md ×"
+size 80 32
+wait "›"
+capture overflow
+hover "›"
+wait "Click: scroll the tabs right"
+capture overflow-hover

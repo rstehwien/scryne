@@ -8,7 +8,7 @@ key Right
 wait "· README.md"
 click "README.md"
 key Enter
-wait "[ Source │ Preview │ Diff ] Following file"
+wait "Source │ Preview │ Diff   Following file"
 drag "README.md" to "Agents is empty." +4,6
 wait "Drop: move to Agents"
 capture dragging

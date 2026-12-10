@@ -4,7 +4,7 @@ key Right
 wait "· README.md"
 click "README.md"
 key Enter
-wait "[ Source │ Preview │ Diff ] Following file"
+wait "Source │ Preview │ Diff   Following file"
 wait "A fixture repository for the Scry TUI"
 capture preview
 key Ctrl+K e s

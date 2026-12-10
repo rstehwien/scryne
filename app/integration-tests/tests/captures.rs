@@ -36,6 +36,7 @@ scripts! {
     file_commands => "14-file-commands",
     draft_recovery => "15-draft-recovery",
     panels_dividers_and_status_line => "17-panels",
+    tab_strip_and_presentation_row => "18-tab-strip",
 }
 
 #[test]

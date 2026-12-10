@@ -379,6 +379,45 @@ impl Styles {
         }
     }
 
+    /// Only the role's background: a control's ground under text styled
+    /// by another role. A role drawn by reversing, as `terminal`'s
+    /// `surface.selected` is, gives none.
+    pub fn ground(&self, role: Role) -> Style {
+        match self.of(role).bg {
+            Some(bg) => Style::new().bg(bg),
+            None => Style::new(),
+        }
+    }
+
+    /// The role's colour as a fill under `text.on-accent`, as the accent
+    /// fills an active tab: its foreground becomes the background. Where
+    /// `text.on-accent` reverses (`terminal`, `NO_COLOR`), the role's
+    /// foreground is reversed instead.
+    pub fn filled(&self, role: Role) -> Style {
+        let (fill, ink) = (self.of(role), self.of(Role::TextOnAccent));
+        match (fill.fg, ink.fg) {
+            (Some(fill), Some(ink)) => Style::new().fg(ink).bg(fill),
+            (fill, _) => {
+                let style = Style::new().add_modifier(ink.add_modifier | Modifier::REVERSED);
+                match fill {
+                    Some(fill) => style.fg(fill),
+                    None => style,
+                }
+            }
+        }
+    }
+
+    /// A control's pressed look: its hover style with reversing toggled,
+    /// so a pill held down shows its colours swapped in every theme.
+    pub fn pressed(&self, role: Role) -> Style {
+        let style = self.of(role);
+        if style.add_modifier.contains(Modifier::REVERSED) {
+            style.remove_modifier(Modifier::REVERSED)
+        } else {
+            style.add_modifier(Modifier::REVERSED)
+        }
+    }
+
     /// Clears `area` to the theme's `surface`, as an overlay starts.
     pub fn clear(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
         use ratatui::widgets::Widget;

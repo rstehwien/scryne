@@ -71,7 +71,7 @@ syntax = "Catppuccin Mocha"
 "tab.inactive" = { fg = "#b3b3b3" }
 "tab.hover" = { bg = "#1a1a1a" }
 # errorForeground
-"tab.close.hover" = { fg = "#f48771" }
+"tab.close.hover" = { fg = "#f48771", bg = "#383a49" }
 "tab.modified" = { fg = "#e2c08d" }
 "button" = { fg = "#ffffff", bg = "#383a49" }
 "button.hover" = { fg = "#000000", bg = "#6fc3df", bold = true }

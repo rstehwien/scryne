@@ -39,7 +39,7 @@ syntax = "ansi"
 "tab.active.unfocused" = { bold = true }
 "tab.inactive" = { fg = "bright-black" }
 "tab.hover" = { bg = "bright-black" }
-"tab.close.hover" = { fg = "red" }
+"tab.close.hover" = { fg = "red", reversed = true }
 "tab.modified" = { fg = "yellow" }
 "button" = { reversed = true }
 "button.hover" = { reversed = true, bold = true }
