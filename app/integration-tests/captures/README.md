@@ -53,6 +53,7 @@ hyphens.
 | `drop` | The held button released where the drag ended |
 | `wait "TEXT"` | Waits up to 30 s for the text anywhere on the screen |
 | `restart "TEXT"` | Waits up to 30 s for a draft holding the text in the recovery store, kills `scry tui` as a crash would, and starts it again at its size once both workspaces show |
+| `stop beta` | Stops beta's daemon, so what `scry tui` shows of beta goes stale; once per script |
 | `capture NAME` | Waits for the screen to stay the same for 0.3 s (at most 5 s) and captures it as `NAME`: lowercase letters, digits and hyphens, once per script |
 
 A `KEY` is one character (`w`, `?`), `Space`, `Enter`, `Esc`, `Tab`,

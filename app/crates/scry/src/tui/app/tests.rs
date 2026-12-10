@@ -105,12 +105,12 @@ fn the_default_layout_shows_both_workspaces_attention_and_the_input_destination(
     let mut app = app();
     let rows = screen(&mut app, 160, 40);
     let all = rows.join("\n");
-    assert!(all.contains("▶ Projects") && all.contains("Focus mode"), "{all}");
+    assert!(rows[0].starts_with(" Attention") && all.contains(" Projects ") && all.contains("Focus mode"), "{all}");
     assert!(all.contains("▾ alpha") && all.contains("▸ atlas") && all.contains("▾ beta  Connecting…"), "{all}");
     assert!(all.contains("? alpha · atlas · fixture agent"), "{all}");
     assert!(all.contains("Documents") && all.contains("Terminals") && all.contains("Agents"), "{all}");
-    assert!(rows[39].starts_with("Input → Projects navigator"), "{}", rows[39]);
-    assert!(rows[39].contains("Ctrl+K Commands") && rows[39].contains("F1 Palette"), "{}", rows[39]);
+    assert!(rows[39].starts_with(" Input → Projects navigator"), "{}", rows[39]);
+    assert!(rows[39].ends_with(" Ctrl+K  Commands   Ctrl+P  Palette"), "{}", rows[39]);
 }
 
 #[test]
@@ -130,7 +130,8 @@ fn the_screen_draws_through_roles_the_same_with_and_without_colour() {
         plain.content().iter().filter(|cell| cell.fg != blank.fg || cell.bg != blank.bg).collect();
     assert!(coloured.is_empty(), "under NO_COLOR every cell keeps the terminal's colours: {:?}", coloured.first());
     assert!(shown.content().iter().any(|cell| cell.fg != blank.fg), "with colour, some roles colour their cells");
-    // The focused group's selected tab is drawn in tab.active, whatever the colour.
+    // The focused group's title, the navigator's, is drawn in title.focused,
+    // whatever the colour.
     for (app, buf) in [(&colored, &shown), (&mono, &plain)] {
         let focus = app.focus().to_string();
         let selected = app.selected_tab(&focus).map(|tab| tab.id);
@@ -139,9 +140,9 @@ fn the_screen_draws_through_roles_the_same_with_and_without_colour() {
             .iter()
             .find(|(_, hit)| matches!(hit, Hit::Tab { group, tab } if *group == focus && Some(*tab) == selected))
             .cloned()
-            .expect("the focused group's selected tab");
+            .expect("the focused group's title");
         let cell = &buf[(rect.x + 1, rect.y)];
-        let role = app.styles().of(Paint::TabActive);
+        let role = app.styles().of(Paint::TitleFocused);
         assert_eq!(role.fg.unwrap_or_default(), cell.fg);
         assert!(cell.modifier.contains(role.add_modifier), "{cell:?} holds {role:?}");
     }
@@ -515,10 +516,10 @@ fn dragging_a_tab_moves_it_or_splits_a_group_and_a_border_resizes() {
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), terminals.right() - 2, terminals.y + 2);
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), terminals.right() - 2, terminals.y + 2);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("split-1"));
-    // The navigation border: drag it right.
+    // The navigation divider: drag it right.
     screen(&mut app, 160, 40);
     let projects = app.arranged.rect("projects").unwrap();
-    let border = projects.right() - 1;
+    let border = projects.right();
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), border, projects.y + 3);
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), border + 6, projects.y + 3);
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), border + 6, projects.y + 3);
@@ -574,7 +575,7 @@ fn focus_mode_shows_each_projects_tabs_and_keeps_global_panels() {
     assert_eq!(app.nav.active, Some(("alpha".into(), id("p2"))));
     let agents_title = |app: &mut App| {
         let rows = screen(app, 160, 40);
-        rows.iter().find(|row| row.contains(" Agents ")).cloned().unwrap()
+        rows.iter().find(|row| row.ends_with(" Agents")).cloned().unwrap()
     };
     let title = agents_title(&mut app);
     assert!(title.contains(" notes agent ") && !title.contains(" fixture agent "), "{title}");
@@ -1062,8 +1063,11 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
     assert!(all.contains("New shell here") && all.contains("bash") && !all.contains("claude  "), "{all}");
     // The filter prompt is labeled; only the selected row carries ›.
     let prompt = rows.iter().find(|row| row.contains("Search: ▏")).expect("the prompt");
+    let prompt = &prompt[prompt.find("Search: ▏").unwrap_or_default()..];
     assert!(!prompt.contains('›'), "{prompt}");
-    assert_eq!(rows.iter().filter(|row| row.contains('›') && !row.contains(" › ")).count(), 1, "{all}");
+    // Inside the picker, past its left edge: the navigator beside it marks its own.
+    let picked = rows.iter().filter(|row| row.contains("│›")).count();
+    assert_eq!(picked, 1, "{all}");
     let effects = io(press(&mut app, KeyCode::Enter));
     let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
     assert_eq!(create.profile, id("ps"));
@@ -1072,7 +1076,8 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
     let terminals = app.arranged.rect("terminals").unwrap();
     assert_eq!(
         create.size,
-        Size::new(u32::from(terminals.width - 2), u32::from(terminals.height - 2)).unwrap(),
+        // The group's width; its height less the strip and the footer.
+        Size::new(u32::from(terminals.width), u32::from(terminals.height - 2)).unwrap(),
         "the size its view will have"
     );
     app.workspaces[0].apply(Update::Changes(vec![put(session("s9", Some("p1"), "running", "bash"))]), now);
@@ -1229,7 +1234,7 @@ fn a_tab_holds_one_view_and_a_saved_split_tab_restores_as_tabs() {
     assert_ne!(s1, s3, "each view in its own tab");
     assert_eq!(group_of(&again, &session_resource("s3")).as_deref(), Some("agents"));
     again.nav.focus_mode = false;
-    let title = screen(&mut again, 160, 40).into_iter().find(|row| row.contains(" Agents ")).unwrap();
+    let title = screen(&mut again, 160, 40).into_iter().find(|row| row.ends_with(" Agents")).unwrap();
     assert!(title.contains(" fixture agent ") && title.contains(" notes agent "), "{title}");
 }
 
@@ -1380,4 +1385,202 @@ fn the_ownership_check_reads_struct_fields() {
     assert_eq!(struct_fields(source, "Shown"), Some(vec!["pub key: u8,", "area: u8,"]));
     assert_eq!(struct_fields(source, "Other"), Some(vec!["x: u8,"]));
     assert_eq!(struct_fields(source, "Missing"), None);
+}
+
+// 017 Phase 07: panels, dividers, status line and session footers.
+
+use crate::tui::style::Role as Paint;
+
+/// An app in `tokyo-night` and a glyph set, drawn at 160 × 40.
+fn drawn(set: GlyphSet, focus: &str) -> (App, ratatui::buffer::Buffer) {
+    let mut app = App::new(workspaces(), set, BTreeMap::new(), false, true);
+    app.set_theme(crate::tui::style::built_in("tokyo-night").unwrap());
+    app.focus_group(focus);
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    (app, terminal.backend().buffer().clone())
+}
+
+#[test]
+fn groups_are_one_divider_cell_apart_with_strips_and_no_boxes() {
+    let (app, buf) = drawn(GlyphSet::Unicode, "documents");
+    let arranged = app.arranged().clone();
+    let (attention, projects) = (arranged.rect("attention").unwrap(), arranged.rect("projects").unwrap());
+    let documents = arranged.rect("documents").unwrap();
+    assert_eq!((attention.x, attention.y, projects.x), (0, 0, 0), "no outer border");
+    assert_eq!(attention.bottom() + 1, projects.y);
+    assert_eq!(projects.right() + 1, documents.x);
+    assert_eq!(documents.y, 0);
+    let rows = text(&buf);
+    // The navigator and Attention alone: title rows, counts and toggles right.
+    let left = |row: &str| row.split(['│', '┃']).next().unwrap_or_default().to_string();
+    assert!(left(&rows[0]).starts_with(" Attention ") && left(&rows[0]).ends_with(" 1 "), "{}", rows[0]);
+    let title = left(&rows[usize::from(projects.y)]);
+    assert!(title.starts_with(" Projects ") && title.ends_with(" Focus mode "), "{title}");
+    assert!(!rows.iter().any(|row| row.contains('▶')), "no ▶ marker:\n{}", rows.join("\n"));
+    // Title rows on surface.strip, the navigator under it on surface.navigation.
+    let styles = app.styles().clone();
+    assert_eq!(buf[(projects.x + 20, projects.y)].bg, styles.of(Paint::SurfaceStrip).bg.unwrap());
+    assert_eq!(buf[(projects.x + 30, projects.y + 10)].bg, styles.of(Paint::SurfaceNavigation).bg.unwrap());
+    // A tab group: its strip names it at the right, its content on surface.
+    let strip = &rows[0][..];
+    assert!(strip.contains(" Documents ┃"), "{strip}");
+    assert_eq!(buf[(documents.x + 5, documents.y)].bg, styles.of(Paint::SurfaceStrip).bg.unwrap());
+    assert_eq!(buf[(documents.x + 5, documents.y + 10)].bg, styles.of(Paint::Surface).bg.unwrap());
+    // The divider cell is the boundary a drag moves.
+    assert!(matches!(app.hit_at(projects.right(), projects.y + 3), Some(Hit::Divider(_))));
+}
+
+#[test]
+fn the_focused_groups_edges_are_heavy_in_each_glyph_set() {
+    for set in GlyphSet::ALL {
+        let (app, buf) = drawn(set, "projects");
+        let styles = app.styles().clone();
+        let projects = app.arranged().rect("projects").unwrap();
+        let documents = app.arranged().rect("documents").unwrap();
+        let at = |x: u16, y: u16| (buf[(x, y)].symbol().to_string(), buf[(x, y)].style());
+        let (top, right) = (projects.y - 1, projects.right());
+        let ascii = set == GlyphSet::Ascii;
+        // Its top edge, its right edge, and their join with Attention's divider.
+        // The join: heavy left and down, Attention's light edge up.
+        let (across, along, join) = if ascii { ("=", "|", "+") } else { ("━", "┃", "┪") };
+        for (cell, want) in [(at(5, top), across), (at(right, projects.y + 5), along), (at(right, top), join)] {
+            assert_eq!(cell.0, want, "{}", set.name());
+            assert_eq!(cell.1.fg, styles.of(Paint::BorderFocused).fg, "{}", set.name());
+            assert_eq!(
+                cell.1.add_modifier.contains(ratatui::style::Modifier::BOLD),
+                ascii,
+                "bold only in ascii: {}",
+                set.name()
+            );
+        }
+        // Other dividers are light, in `divider`.
+        let (light, cross) = if ascii { ("|", "-") } else { ("│", "─") };
+        let middle = documents.right();
+        assert_eq!(at(middle, 3), (light.to_string(), at(middle, 3).1));
+        assert_eq!(at(middle, 3).1.fg, styles.of(Paint::Divider).fg);
+        assert_eq!(at(documents.x + 3, documents.bottom()).0, cross);
+        // Where the light divider below Documents meets the focused edge.
+        let meet = at(right, documents.bottom()).0;
+        assert_eq!(meet, if ascii { "+" } else { "┠" }, "{}", set.name());
+    }
+    // Focus elsewhere moves the heavy edges: Documents' joins, as in the mockup.
+    let (app, buf) = drawn(GlyphSet::Unicode, "documents");
+    let documents = app.arranged().rect("documents").unwrap();
+    let corner = |x: u16| buf[(x, documents.bottom())].symbol().to_string();
+    assert_eq!((corner(documents.x - 1), corner(documents.right())), ("┡".into(), "┩".into()));
+    assert_eq!(buf[(documents.x + 4, documents.bottom())].symbol(), "━");
+}
+
+#[test]
+fn an_unfocused_groups_content_draws_as_a_focused_groups_does() {
+    let (app, focused) = drawn(GlyphSet::Unicode, "projects");
+    let (_, unfocused) = drawn(GlyphSet::Unicode, "documents");
+    let content = crate::tui::chrome::content(app.arranged().rect("projects").unwrap());
+    for y in content.top()..content.bottom() {
+        for x in content.left()..content.right() {
+            assert_eq!(focused[(x, y)], unfocused[(x, y)], "the navigator's cell {x},{y}");
+        }
+    }
+    // The selected row stays on surface.selected.
+    let selected = app.styles().of(Paint::SurfaceSelected).bg;
+    assert!((content.left()..content.right()).any(|x| unfocused[(x, content.y)].bg == selected.unwrap()));
+}
+
+#[test]
+fn the_status_line_names_where_input_goes_the_selections_path_and_has_keycaps() {
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.set_theme(crate::tui::style::built_in("tokyo-night").unwrap());
+    app.nav.activate("alpha", &id("p1"));
+    app.nav.select(Key::Project("alpha".into(), id("p1")));
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    let row = &text(&buf)[39];
+    assert!(row.starts_with(" Input → Projects navigator   /s/atlas"), "{row}");
+    assert!(row.ends_with(" Ctrl+K  Commands   Ctrl+P  Palette"), "{row}");
+    let styles = app.styles().clone();
+    let x = |needle: &str| u16::try_from(row.find(needle).unwrap()).unwrap();
+    let at = |needle: &str| buf[(x(needle), 39)].style();
+    assert_eq!(at("Input").fg, styles.of(Paint::TextMuted).fg);
+    assert_eq!(at("Projects").fg, styles.of(Paint::Text).fg);
+    assert_eq!(at("/s/atlas").fg, styles.of(Paint::TextDisabled).fg);
+    let cap = styles.of(Paint::SurfaceSelected).patch(styles.of(Paint::TextAccent));
+    assert_eq!((at("Ctrl+K").fg, at("Ctrl+K").bg), (cap.fg, cap.bg));
+    assert_eq!(at("Palette").fg, styles.of(Paint::TextMuted).fg);
+    assert_eq!(app.hit_at(x("Commands"), 39), Some(Hit::Commands));
+    assert_eq!(app.hit_at(x("Ctrl+P"), 39), Some(Hit::Palette));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x("Palette"), 39);
+    assert!(matches!(app.overlay, Some(Overlay::Picker(..))), "the Palette keycap opens the palette");
+}
+
+#[test]
+fn a_session_footer_sits_under_its_screen_in_each_control_state_and_fit_leaves_it_room() {
+    let mut app = app();
+    let info = DaemonInfo {
+        version: "0.0.1".into(),
+        protocol: Version { major: 0, minor: 2 },
+        platform: "linux".into(),
+        workspace_id: id("w1"),
+        connection_id: id("c1"),
+    };
+    app.apply(Message { workspace: 0, update: Update::Daemon(info) });
+    attached(&mut app, "s2", 20, 5);
+    let group = app.arranged().rect(&group_of(&app, &session_resource("s2")).unwrap()).unwrap();
+    let pane = app.pane(&session_resource("s2")).unwrap();
+    assert_eq!(pane, Rect { y: group.y + 1, height: group.height - 2, ..group }, "under the strip, over the footer");
+    assert_eq!(
+        app.pane_size(&session_resource("s2")),
+        Size::new(u32::from(group.width), u32::from(group.height - 2)),
+        "Fit asks for the view less the footer"
+    );
+    let footer = |app: &mut App, holder: Option<&str>| {
+        let mut row = session("s2", Some("p1"), "running", "build shell");
+        let control = match holder {
+            Some(holder) => serde_json::json!({"generation": "3", "holder": holder, "leaseRemainingMs": 1000}),
+            None => serde_json::json!({"generation": "3"}),
+        };
+        row.value.insert("control".into(), control);
+        app.workspaces[0].apply(Update::Changes(vec![put(row)]), Instant::now());
+        let rows = screen(app, 160, 40);
+        let line = &rows[usize::from(group.bottom() - 1)];
+        let end = line.char_indices().nth(usize::from(group.right())).map_or(line.len(), |(at, _)| at);
+        line[..end].to_string()
+    };
+    // Right-aligned with a cell to spare; a footer too long keeps its start.
+    for (holder, state) in [(None, "control free"), (Some("c1"), "control yours"), (Some("c2"), "view only")] {
+        let line = footer(&mut app, holder);
+        assert!(line.contains(state) && line.ends_with(' '), "{holder:?}: {line:?}");
+        if holder.is_none() {
+            assert!(line.ends_with(" · 20×5 padded · Ctrl+K commands "), "{line:?}");
+        }
+    }
+}
+
+#[test]
+fn a_panel_showing_a_disconnected_workspace_is_marked_stale() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "projects");
+    select_session(&mut app, "s2");
+    press(&mut app, KeyCode::Enter);
+    let group = group_of(&app, &session_resource("s2")).unwrap();
+    let title = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let rect = app.arranged().rect(&group).unwrap();
+        let row = text(&buf)[usize::from(rect.y)].trim_end_matches(['┃', '│', ' ']).to_string();
+        let at = row.find(" Terminals").map(|at| row[..at].chars().count()).unwrap();
+        let x = u16::try_from(at).unwrap();
+        (row, buf[(x - 1, rect.y)].clone(), buf[(x + 1, rect.y)].clone())
+    };
+    let (row, _, name) = title(&mut app);
+    assert!(row.contains(" build shell ") && row.ends_with("   Terminals"), "{row}");
+    assert_eq!(name.fg, app.styles().of(Paint::TextMuted).fg.unwrap());
+    let lost = Link::Disconnected { reason: "gone".into(), retry: None };
+    app.workspaces[0].apply(Update::Link(lost), Instant::now());
+    let (row, mark, name) = title(&mut app);
+    assert!(row.ends_with(" ◌ Terminals"), "the stale mark before the name: {row}");
+    assert_eq!(mark.symbol(), "◌");
+    assert_eq!(mark.fg, app.styles().of(Paint::WorkspaceDisconnected).fg.unwrap());
+    assert_eq!(name.fg, app.styles().of(Paint::TextMuted).fg.unwrap());
 }

@@ -171,8 +171,10 @@ impl App {
                         self.pointing.drop = self.drop_at(tab, x, y);
                     }
                     Some(Drag::Divider(divider)) => {
+                        // The divider follows the pointer: the first child
+                        // ends just before it.
                         let at = if divider.row { x } else { y };
-                        self.live.resize(&divider, (at + 1).saturating_sub(divider.start));
+                        self.live.resize(&divider, at.saturating_sub(divider.start));
                         self.rearrange();
                     }
                     None => {}

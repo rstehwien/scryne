@@ -9,6 +9,7 @@ use scryne_protocol::types::{Id, Size};
 
 use super::{App, Point};
 use crate::tui::attention;
+use crate::tui::chrome;
 use crate::tui::commands::{Cmd, Item};
 use crate::tui::layout::{Divider, Layouts, Live, Request, Role};
 use crate::tui::menus::Direction;
@@ -558,10 +559,10 @@ impl App {
             }
             let d = divider.rect;
             if row {
-                let at = if far { rect.right().saturating_sub(1) == d.x } else { rect.x == d.x + 1 };
+                let at = if far { rect.right() == d.x } else { rect.x == d.x + 1 };
                 at && rect.y >= d.y && rect.bottom() <= d.bottom()
             } else {
-                let at = if far { rect.bottom().saturating_sub(1) == d.y } else { rect.y == d.y + 1 };
+                let at = if far { rect.bottom() == d.y } else { rect.y == d.y + 1 };
                 at && rect.x >= d.x && rect.right() <= d.right()
             }
         };
@@ -603,12 +604,7 @@ impl App {
         let mut shown = Vec::new();
         for (group, rect) in &self.arranged.groups {
             let Some(tab) = self.selected_tab(group) else { continue };
-            let body = Rect {
-                x: rect.x + 1,
-                y: rect.y + 1,
-                width: rect.width.saturating_sub(2),
-                height: rect.height.saturating_sub(2),
-            };
+            let body = chrome::screen(*rect);
             if let view @ Resource::Session { .. } = &tab.view
                 && body.width > 0
                 && body.height > 0

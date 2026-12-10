@@ -659,22 +659,22 @@ Goal: chrome icons and file-type icons exist in all three glyph sets and show in
 Goal: groups draw without boxes, separated by one-cell dividers with heavy focused edges, over the new status line and session footer.
 
 ### Tasks
-- [ ] `tui/chrome.rs` (new): title row, divider, keycap.
-- [ ] `layout.rs`: groups separated by one divider cell instead of two
+- [x] `tui/chrome.rs` (new): title row, divider, keycap.
+- [x] `layout.rs`: groups separated by one divider cell instead of two
       borders; `Divider::rect` is that cell.
-- [ ] `screen.rs` `draw_group`: no `Block`; the navigator and Attention get
+- [x] `screen.rs` `draw_group`: no `Block`; the navigator and Attention get
       a title row on `surface.strip` over `surface.navigation` (counts and
       toggles right); a group with tabs uses its strip as title; drop `▶`.
-- [ ] Focused group's edges heavy in `border.focused` with `┨ ┡ ┩` joins;
+- [x] Focused group's edges heavy in `border.focused` with `┨ ┡ ┩` joins;
       `ascii` uses `=` and bold `|`; stale panels per the Values table.
-- [ ] Status line on `surface.strip`: `Input → target · project ·
+- [x] Status line on `surface.strip`: `Input → target · project ·
       workspace`, the selection's path in `text.disabled`, keycaps `Ctrl+K
       Commands` and `Ctrl+P Palette`.
-- [ ] Session footer as the view's bottom row (free, held here, held
+- [x] Session footer as the view's bottom row (free, held here, held
       elsewhere); Fit asks for the view minus the footer.
-- [ ] Tests: divider geometry, focused edges in each glyph set, unfocused
+- [x] Tests: divider geometry, focused edges in each glyph set, unfocused
       content styled as focused, status line text, footer states.
-- [ ] Captures in the three themes: panels focused, unfocused, stale.
+- [x] Captures in the three themes: panels focused, unfocused, stale.
 
 ### Acceptance criteria
 - The tests pass; existing tests updated only where geometry changed.
@@ -688,6 +688,89 @@ Goal: groups draw without boxes, separated by one-cell dividers with heavy focus
 
 ### Notes
 - A group holding the navigator or Attention with other tabs keeps a strip.
+
+### Evidence
+
+- **Modules added.** `tui/chrome.rs`: `content` (a group less its strip
+  row), `screen` and `footer_row` (a session view's screen and footer),
+  `Title`, `title_row`, `strip_title`, `footer`, `keycap`, `Arm`, `line`
+  (every light/heavy arm combination of U+2500–U+257F; `ascii` `|`, `-`,
+  `=` and `+`), `divider_cells` (a divider cell reaches along its divider
+  to both ends and across to a divider cell beside it; an arm is heavy
+  where both its cells lie on the outline one cell outside the focused
+  group) and `draw_dividers` (`border.focused` heavy, bold in `ascii`;
+  `divider` light).
+- **Modules changed.** `layout.rs`: siblings are placed one cell apart
+  (`spacing(1)`); `Divider::rect` is that cell across the node; a row's or
+  column's minimum counts its dividers. `screen.rs`: `draw_group` draws no
+  `Block` and no `▶`: a title row (`Projects` with `Focus mode`,
+  `Attention` with its count; the name is the panel's tab hit) when the
+  navigator or Attention is alone in its group, else `draw_strip` (tabs on
+  `surface.strip`, the group's name right-aligned, `◌` in
+  `workspace.disconnected` and the name in `text.muted` when the selected
+  view's workspace is not live); content on `surface.navigation` or
+  `surface`; dividers drawn after the groups and hit as the cell itself; a
+  session view's bottom row is its footer (`terminal::status`, right-aligned
+  on `surface.strip`); the status line starts with a space, `Input →` in
+  `text.muted` and the target in `text`, then the selection's path
+  (`App::place` of the captured target) in `text.disabled`, indicators,
+  and keycaps `Ctrl+K Commands` and `Ctrl+P Palette` (hits `Commands`,
+  `Palette`); help says divider for border. `app/focus.rs`:
+  `shown_terminals` takes `chrome::screen`, `edge` finds the one-cell
+  dividers. `app/mouse.rs`: a dragged divider follows the pointer.
+  `docview.rs` `shown_documents` and `actions.rs` `size_for` take
+  `chrome::content` and `chrome::screen`. `navigator.rs`, `attention.rs`,
+  `docview.rs`: the selected row is on `surface.selected` whether or not
+  its group is focused (Chrome 10; the mockup's unfocused navigator shows
+  it so), and their `focused` parameters are gone. `mod.rs`: module table.
+  `integration-tests/src/capture.rs` and `captures/README.md`: a `stop
+  beta` step (beta's daemon stops, so its views go stale; once per
+  script). `captures/17-panels.capture` (new, 140 × 32, `themes
+  tokyo-night catppuccin-latte terminal`): `navigator-focused`,
+  `terminal-focused` (footer `control yours`), `navigator-unfocused`,
+  `stale`; `09-tab-drag` and `13-narrow-column` drag `"README.md"`.
+- **Tests added:** `chrome::tests::{lines_join_light_and_heavy_arms,
+  every_box_character_names_its_own_arms,
+  a_group_strip_content_screen_and_footer_stack}`;
+  `app::tests::{groups_are_one_divider_cell_apart_with_strips_and_no_boxes,
+  the_focused_groups_edges_are_heavy_in_each_glyph_set,
+  an_unfocused_groups_content_draws_as_a_focused_groups_does,
+  the_status_line_names_where_input_goes_the_selections_path_and_has_keycaps,
+  a_session_footer_sits_under_its_screen_in_each_control_state_and_fit_leaves_it_room,
+  a_panel_showing_a_disconnected_workspace_is_marked_stale}`;
+  `captures::panels_dividers_and_status_line`. `layout::tests::groups_fill_the_screen_with_preferred_sizes_and_weights`
+  also checks each divider is the cell between its children; the capture
+  parser tests cover `stop beta` and its refusals.
+- **Updated for geometry only:** `layout` (122 → 120 cells beside
+  Projects), `app::tests` (title rows for `▶ Projects`, the status line's
+  leading space and keycaps, the divider dragged at `projects.right()`, the
+  Agents strip found by its right-aligned name, the picker's own `›`, a new
+  shell's size less strip and footer, the focused title in
+  `title.focused`), `tests/tui.rs` (no `┏▶`, `┃›` or `━` after a tab; tabs
+  found on the top row by `tab_at`; keycap and `Input →` columns;
+  `left_column` stops at any vertical divider character).
+- **Test count:** 743 before, 753 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - Footer wording is unchanged: held here reads `control yours`, held
+    elsewhere `view only: another client has control` (as `tests/tui.rs`
+    waits for). A footer too long for its view keeps its start.
+  - Stale applies to tab groups (the selected view's workspace is not
+    live); the navigator's and Attention's title rows span every workspace
+    and are never stale. A strip too full for the group's name drops it,
+    stale mark included, so `17-panels` runs at 140 × 32.
+  - Projects' toggle stays the words `Focus mode` / `Focus mode off`; the
+    mockup's `◉` has no glyph-table entry or `ascii` form.
+  - An empty group's name moves to the right of its strip, as every
+    strip's. The status line drops its `│` separators; F1 still opens the
+    palette though the keycap reads Ctrl+P.
+  - New script number 17: 16 stays Phase 13's `16-documents-focused`.
+- **Developer observations added to Phase 15:** none (its first task
+  already covers the heavy joins in the four terminals).
 
 ## Phase 08 - Hover and drag
 

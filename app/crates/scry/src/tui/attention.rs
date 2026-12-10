@@ -115,14 +115,14 @@ impl Panel {
         self.index(items).map(|index| &items[index])
     }
 
-    /// Draws the items; returns each drawn row and its item's index.
+    /// Draws the items, the chosen one on `surface.selected` focused or
+    /// not; returns each drawn row and its item's index.
     pub fn render(
         &mut self,
         lines: &[Line<'static>],
         items: &[Item],
         area: Rect,
         buf: &mut Buffer,
-        focused: bool,
         styles: &Styles,
     ) -> Vec<(u16, usize)> {
         let mut rows = Vec::new();
@@ -149,7 +149,7 @@ impl Panel {
             let chosen = selected == Some(index);
             buf.set_string(area.x, y, if chosen { "›" } else { " " }, styles.of(Role::TextAccent));
             buf.set_line(area.x + 1, y, line, area.width.saturating_sub(1));
-            if chosen && focused {
+            if chosen {
                 buf.set_style(
                     Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 },
                     styles.of(Role::SurfaceSelected),

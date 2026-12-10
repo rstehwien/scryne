@@ -40,6 +40,7 @@
 //! | [`style`] | Style roles, themes, `NO_COLOR`; the only module that names a colour | 017/02 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
+//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers | 017/07 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -57,6 +58,7 @@ pub mod attachments;
 pub mod attention;
 pub mod browse;
 pub mod buffer;
+pub mod chrome;
 pub mod commands;
 pub mod config;
 pub mod document;

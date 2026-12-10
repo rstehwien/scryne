@@ -362,7 +362,7 @@ pub struct Divider {
     pub second: usize,
     /// In a row: the boundary is a vertical line.
     pub row: bool,
-    /// The two border cells on either side of the boundary.
+    /// The one-cell line between the two children, across the node.
     pub rect: Rect,
     /// Where the first child starts, and both children's lengths.
     pub start: u16,
@@ -499,7 +499,9 @@ impl Live {
             Kind::Group => (MIN_WIDTH, MIN_HEIGHT),
             Kind::Row | Kind::Column => {
                 let sizes: Vec<(u16, u16)> = node.children.iter().map(|child| self.min_size(child)).collect();
-                let sum = |pick: fn(&(u16, u16)) -> u16| sizes.iter().map(pick).fold(0u16, u16::saturating_add);
+                // One divider cell between each two children.
+                let gaps = u16::try_from(sizes.len().saturating_sub(1)).unwrap_or(u16::MAX);
+                let sum = |pick: fn(&(u16, u16)) -> u16| sizes.iter().map(pick).fold(gaps, u16::saturating_add);
                 let max = |pick: fn(&(u16, u16)) -> u16| sizes.iter().map(pick).max().unwrap_or(0);
                 if node.kind == Kind::Row { (sum(|s| s.0), max(|s| s.1)) } else { (max(|s| s.0), sum(|s| s.1)) }
             }
@@ -537,16 +539,18 @@ impl Live {
             None => Constraint::Fill(node.weight(*index)),
         });
         let row = node.kind == Kind::Row;
-        let rects = if row { Layout::horizontal(constraints) } else { Layout::vertical(constraints) }.split(area);
+        // Children are one divider cell apart.
+        let rects =
+            if row { Layout::horizontal(constraints) } else { Layout::vertical(constraints) }.spacing(1).split(area);
         for (n, index) in visible.iter().enumerate() {
             self.place_node(&node.children[*index], rects[n], hidden, out);
             if let (Some(next), Some(next_rect)) = (visible.get(n + 1), rects.get(n + 1)) {
                 let a = rects[n];
                 let (rect, start, first_len, second_len) = if row {
-                    let rect = Rect { x: a.right().saturating_sub(1), y: area.y, width: 2, height: area.height };
+                    let rect = Rect { x: a.right(), y: area.y, width: 1, height: area.height };
                     (rect, a.x, a.width, next_rect.width)
                 } else {
-                    let rect = Rect { x: area.x, y: a.bottom().saturating_sub(1), width: area.width, height: 2 };
+                    let rect = Rect { x: area.x, y: a.bottom(), width: area.width, height: 1 };
                     (rect, a.y, a.height, next_rect.height)
                 };
                 out.dividers.push(Divider {
@@ -946,9 +950,23 @@ mod tests {
         assert_eq!(arranged.rect("projects").unwrap().width, 38);
         let documents = arranged.rect("documents").unwrap();
         let agents = arranged.rect("agents").unwrap();
-        assert_eq!(documents.width + agents.width, 122);
+        assert_eq!(documents.width + agents.width, 120, "160 less projects and two dividers");
         assert!(documents.width > agents.width);
         assert_eq!(arranged.dividers.len(), 4, "screen ×2, navigation, center");
+        // Each divider is the one cell between its two children.
+        for divider in &arranged.dividers {
+            let (row, rect) = (divider.row, divider.rect);
+            if row {
+                assert_eq!((rect.width, rect.height), (1, 40));
+                assert_eq!(rect.x, divider.start + divider.first_len);
+            } else {
+                assert_eq!(rect.height, 1);
+                assert_eq!(rect.y, divider.start + divider.first_len);
+            }
+        }
+        let attention = arranged.rect("attention").unwrap();
+        assert_eq!(attention.bottom() + 1, arranged.rect("projects").unwrap().y);
+        assert_eq!(documents.right() + 1, agents.x);
     }
 
     #[test]

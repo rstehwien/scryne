@@ -35,6 +35,7 @@ scripts! {
     narrow_column => "13-narrow-column",
     file_commands => "14-file-commands",
     draft_recovery => "15-draft-recovery",
+    panels_dividers_and_status_line => "17-panels",
 }
 
 #[test]

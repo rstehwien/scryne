@@ -692,17 +692,10 @@ impl Navigator {
         self.selected = Some(Key::Session(workspace.name.clone(), project, session.clone()));
     }
 
-    /// Draws the rows into `area`, the selected one marked by a caret (and
-    /// reversed while the navigator has focus), keeping the scroll anchor.
+    /// Draws the rows into `area`, the selected one marked by a caret and
+    /// on `surface.selected`, focused or not, keeping the scroll anchor.
     /// Returns each drawn line's row and the entry it belongs to.
-    pub fn render(
-        &mut self,
-        entries: &[Entry],
-        area: Rect,
-        buf: &mut Buffer,
-        focused: bool,
-        styles: &Styles,
-    ) -> Vec<(u16, Key)> {
+    pub fn render(&mut self, entries: &[Entry], area: Rect, buf: &mut Buffer, styles: &Styles) -> Vec<(u16, Key)> {
         let mut rows = Vec::new();
         if area.height == 0 || area.width == 0 || entries.is_empty() {
             return rows;
@@ -739,7 +732,7 @@ impl Navigator {
                 buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
                 buf.set_line(row.x, row.y, line, row.width);
-                if index == selected && focused {
+                if index == selected {
                     buf.set_style(row, styles.of(Role::SurfaceSelected));
                 }
                 y += 1;
@@ -1020,7 +1013,7 @@ mod tests {
         let entries = nav.entries(&workspaces, look(&glyphs), 29);
         terminal
             .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), true, &PLAIN);
+                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN);
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", " ▾ beta", "›  ▸ beacon"]);
@@ -1028,7 +1021,7 @@ mod tests {
         nav.select(Key::Workspace("beta".into()));
         terminal
             .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), true, &PLAIN);
+                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN);
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", "›▾ beta", "   ▸ beacon"]);

@@ -1438,12 +1438,15 @@ fn the_first_screen_shows_both_workspaces_and_their_projects() {
     let (col, row) = shot.locate("alpha");
     let selected = shot.run_at(col, row).and_then(|run| run.flags).unwrap_or_default();
     assert_ne!(selected & flags::INVERSE, 0, "the selected row is reversed: {selected}");
-    for shown in ["▸ notes", "▾ beta", "┏▶ Projects", "Focus mode", "Nothing needs you.", "Documents is empty."]
-    {
+    for shown in ["▸ notes", "▾ beta", " Projects ", "Focus mode", "Nothing needs you.", "Documents is empty."] {
         assert!(shot.contains(shown), "{shown:?} is shown:\n{}", shot.text());
     }
-    assert!(shot.has_at(0, 31, "Input → Projects navigator"), "{}", shot.line(31));
-    assert!(shot.has_at(109, 31, "F1 Palette "), "{}", shot.line(31));
+    // No boxes: Projects' focused edges are heavy, on the divider beside it.
+    let (_, projects) = shot.locate(" Projects ");
+    assert!(shot.line(projects).contains("Focus mode ┃"), "{}", shot.text());
+    assert!(!shot.contains("▶") && !shot.contains("┏"), "{}", shot.text());
+    assert!(shot.has_at(1, 31, "Input → Projects navigator"), "{}", shot.line(31));
+    assert!(shot.has_at(104, 31, "Ctrl+P  Palette"), "{}", shot.line(31));
     let modes = &shot.screen.modes;
     assert_eq!(shot.screen.active, ScreenName::Alternate);
     assert_eq!((modes.mouse, modes.mouse_encoding, modes.bracketed_paste), (Mouse::Any, MouseEncoding::Sgr, true));
@@ -1467,7 +1470,7 @@ fn ctrl_p_opens_the_palette_which_filters_and_runs_a_command() {
     tty.wait_gone("Named layouts");
 
     // The status line's button opens it too, and the layout chosen is current.
-    tty.click(tty.shot().locate("F1 Palette"));
+    tty.click(tty.shot().locate("Ctrl+P  Palette"));
     tty.wait_for("Search: >");
     tty.type_text("switch layout");
     tty.wait_for("› Switch layout");
@@ -1514,11 +1517,11 @@ fn a_right_click_selects_the_row_and_opens_its_context_menu() {
     for item in ["alpha › atlas", "Activate project", "Show changes", "New file here", "New shell here"] {
         assert!(shot.contains(item), "{item:?} is offered:\n{}", shot.text());
     }
-    assert!(shot.line(atlas.1).starts_with("┃›"), "the row clicked is selected:\n{}", shot.text());
+    assert!(shot.line(atlas.1).starts_with('›'), "the row clicked is selected:\n{}", shot.text());
     tty.click(shot.locate("Show changes"));
     let shot = tty.wait_for("· README.md");
     let (_, changes) = shot.locate("▾ Changes");
-    assert!(shot.line(changes).starts_with("┃›"), "Changes is selected:\n{}", shot.text());
+    assert!(shot.line(changes).starts_with('›'), "Changes is selected:\n{}", shot.text());
     assert!(shot.contains("· TODO.md  untracked") && shot.contains("atlas on main   1 ahead"), "{}", shot.text());
 }
 
@@ -1555,12 +1558,15 @@ fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
     assert!(saved.starts_with(&start), "{saved:?}");
 
     // A tab dragged onto another group moves there.
-    let tab = tty.shot().locate("README.md ━");
+    let tab = tab_at(&tty.shot(), "README.md");
     let agents = tty.shot().locate("Agents is empty.");
     tty.drag(tab, &[(tab.0 + 4, tab.1 + 3), (agents.0 + 4, agents.1 + 6)]);
     let shot = tty.wait_for("Documents is empty.");
-    let (_, row) = shot.locate("README.md");
-    assert!(shot.line(row).contains("━ Agents ┓") && !shot.contains("Agents is empty."), "{}", shot.text());
+    // Agents' strip, right of Documents', holds it.
+    let strips = shot.line(tab_at(&shot, "README.md").1);
+    let order = ["Documents", "README.md", "Agents"].map(|text| strips.find(text));
+    assert!(order[0] < order[1] && order[1] < order[2], "{}", shot.text());
+    assert!(!shot.contains("Agents is empty."), "{}", shot.text());
 }
 
 #[test]
@@ -1582,17 +1588,17 @@ fn a_resize_redraws_at_each_size_collapsing_when_narrow() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
     tty.resize(100, 30);
-    tty.wait_for_at((89, 29), "F1 Palette ");
-    tty.wait_for_at((0, 29), "Input → Projects navigator");
+    tty.wait_for_at((84, 29), "Ctrl+P  Palette");
+    tty.wait_for_at((1, 29), "Input → Projects navigator");
     tty.resize(70, 30);
     // The focused group never hides.
     let shot = tty.wait_for("Compact: Agents hidden");
-    assert!(shot.contains("┏▶ Projects") && !shot.contains("Agents is empty."), "{}", shot.text());
+    assert!(shot.contains(" Projects ") && !shot.contains("Agents is empty."), "{}", shot.text());
     tty.resize(18, 5);
     let shot = tty.wait_for("18×5");
     assert!(shot.contains("Terminal too") && shot.contains("needs 20×6"), "{}", shot.text());
     tty.resize(120, 32);
-    tty.wait_for_at((109, 31), "F1 Palette ");
+    tty.wait_for_at((104, 31), "Ctrl+P  Palette");
     tty.wait_for("▸ atlas   3 files · 1 review");
     assert!(tty.screens() >= 5, "each resize attached again: {}", tty.screens());
 }
@@ -1671,7 +1677,7 @@ fn new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict(
     tty.wait_for("Save makes any that are missing");
     tty.type_text("drafts/new/plan.md");
     tty.key(Key::Enter);
-    tty.wait_for("plan.md ━");
+    tty.wait_until("plan.md's tab", |shot| shot.line(0).contains("plan.md"));
     let plan = sandbox.alpha.work.join("atlas").join("drafts").join("new").join("plan.md");
     assert!(!plan.parent().unwrap().exists(), "nothing made before Save");
     tty.type_text("# Plan");
@@ -1681,13 +1687,13 @@ fn new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict(
 
     // The same name again: the draft opens saying so, and its save conflicts.
     tty.key(Key::Ctrl('w'));
-    tty.wait_gone("plan.md ━");
+    tty.wait_until("plan.md's tab closed", |shot| !shot.line(0).contains("plan.md"));
     tty.click(tty.shot().locate("atlas"));
     tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('h')]);
     tty.wait_for("Save makes any that are missing");
     tty.type_text("drafts/new/plan.md");
     tty.key(Key::Enter);
-    tty.wait_for("plan.md ━");
+    tty.wait_until("plan.md's tab", |shot| shot.line(0).contains("plan.md"));
     tty.type_text("Mine");
     tty.key(Key::Ctrl('s'));
     tty.wait_for("so nothing was written");
@@ -1756,15 +1762,25 @@ fn shell_in_atlas(tty: &scryne_integration_tests::Tty) {
 }
 
 /// The left column's panels, Attention and Projects, as one line: each
-/// row's text inside the border, trimmed, joined with spaces.
+/// row's text left of the divider, trimmed, joined with spaces; the
+/// divider between them left out.
 fn left_column(shot: &Shot) -> String {
     let lines = shot.lines();
+    // Box-drawing characters but the horizontal lines.
+    let divider = |c: &char| ('│'..='\u{257f}').contains(c);
     let rows = lines.iter().map(|line| {
-        let inside: String =
-            line.chars().skip(1).take_while(|c| !matches!(c, '┃' | '│' | '┐' | '┓' | '┘' | '┛')).collect();
+        let inside: String = line.chars().take_while(|c| !divider(c)).collect();
         inside.trim().to_string()
     });
-    rows.filter(|row| !row.is_empty()).collect::<Vec<_>>().join(" ")
+    rows.filter(|row| !row.is_empty() && !row.chars().all(|c| matches!(c, '─' | '━'))).collect::<Vec<_>>().join(" ")
+}
+
+/// Where a tab named `name` starts: on the top row, where the tab strips
+/// of the default layout's Documents and Agents are.
+fn tab_at(shot: &Shot, name: &str) -> (u16, u16) {
+    let (col, row) = shot.locate(name);
+    assert_eq!(row, 0, "{name:?} is a tab on the top row:\n{}", shot.text());
+    (col, row)
 }
 
 /// Whether a row, inside a panel's border or not, shows exactly `text`.
@@ -1916,7 +1932,7 @@ fn a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed() {
 
     // README.md moved by hand to Agents; TODO.md opened, then closed.
     open_readme(&tty);
-    let tab = tty.shot().locate("README.md ━");
+    let tab = tab_at(&tty.shot(), "README.md");
     let agents = tty.shot().locate("Agents is empty.");
     tty.drag(tab, &[(tab.0 + 4, tab.1 + 3), (agents.0 + 4, agents.1 + 6)]);
     tty.wait_for("Documents is empty.");
@@ -1934,7 +1950,7 @@ fn a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed() {
     let shot = again.wait_for("A fixture repository for the Scry");
     let (_, row) = shot.locate("README.md");
     assert!(shot.line(row).contains("Agents"), "README.md is back in Agents:\n{}", shot.text());
-    assert!(shot.contains("Documents is empty.") && !shot.contains("TODO.md ━"), "{}", shot.text());
+    assert!(shot.contains("Documents is empty.") && !shot.line(0).contains("TODO.md"), "{}", shot.text());
     again.key(Key::Ctrl('p'));
     again.type_text("switch layout");
     again.wait_for("› Switch layout");

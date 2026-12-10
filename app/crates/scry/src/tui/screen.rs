@@ -4,11 +4,13 @@
 //! with the input destination, overlays and menus. Every clickable cell is
 //! recorded as a [`Hit`] for the mouse.
 //!
-//! The focused group has a heavy border and a ▶ marker; its selected tab is
-//! in `tab.active`, other groups' in `tab.active.unfocused`; the active
-//! project is underlined in Projects; overlays name their target
-//! separately, so focus and command target never look alike. Every cell
-//! takes its style from a [`Role`].
+//! Groups have no boxes: each has a strip row (a title row for the
+//! navigator and Attention alone, a tab strip otherwise) and one-cell
+//! dividers between them, the focused group's edges heavy (see
+//! [`chrome`]). Its selected tab is in `tab.active`, other groups' in
+//! `tab.active.unfocused`; the active project is underlined in Projects;
+//! overlays name their target separately, so focus and command target never
+//! look alike. Every cell takes its style from a [`Role`].
 
 use std::fmt::Write;
 
@@ -17,12 +19,13 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::about;
 use super::app::{App, Drag, Drop, Hit, Overlay};
 use super::attention;
+use super::chrome::{self, Title};
 use super::commands::{Category, Cmd, Needs};
 use super::glyphs::{Glyph, GlyphSet, icon_sample, sample, width};
 use super::icons;
@@ -36,7 +39,8 @@ use super::terminal::{self, Attach};
 pub const MIN_WIDTH: u16 = 20;
 pub const MIN_HEIGHT: u16 = 6;
 
-const BUTTONS: [(&str, Hit); 2] = [(" Ctrl+K Commands ", Hit::Commands), (" F1 Palette ", Hit::Palette)];
+/// The status line's keycaps: key, label and what a click does.
+const KEYCAPS: [(&str, &str, Hit); 2] = [("Ctrl+K", "Commands", Hit::Commands), ("Ctrl+P", "Palette", Hit::Palette)];
 
 fn cells(text: &str) -> u16 {
     u16::try_from(width(text)).unwrap_or(u16::MAX)
@@ -69,11 +73,11 @@ impl App {
         for (group, rect) in self.arranged().groups.clone() {
             self.draw_group(&group, rect, buf);
         }
-        for divider in self.arranged().dividers.clone() {
-            // A column's boundary is clicked on the upper group's border,
-            // leaving the lower group's tabs to their own clicks.
-            let rect = if divider.row { divider.rect } else { Rect { height: 1, ..divider.rect } };
-            self.record([(rect, Hit::Divider(divider))]);
+        let dividers = self.arranged().dividers.clone();
+        let focused = self.arranged().rect(self.focus());
+        chrome::draw_dividers(buf, &dividers, focused, self.glyphs().set(), &self.styles().clone());
+        for divider in dividers {
+            self.record([(divider.rect, Hit::Divider(divider))]);
         }
         if let Some(Overlay::Resize { .. }) = self.overlay() {
             for row in [true, false] {
@@ -138,33 +142,92 @@ impl App {
         }
     }
 
+    /// Whether a view shows a workspace that is not connected.
+    fn stale(&self, view: &Resource) -> bool {
+        match view {
+            Resource::Session { workspace, .. } | Resource::File { workspace, .. } => {
+                self.workspace(workspace).is_some_and(|space| !space.live())
+            }
+            Resource::Projects | Resource::Attention => false,
+        }
+    }
+
+    /// Draws a group: its strip row, a title row for the navigator or
+    /// Attention alone and a tab strip otherwise, then its selected view on
+    /// `surface.navigation` (navigator, Attention) or `surface`.
     fn draw_group(&mut self, group: &str, rect: Rect, buf: &mut Buffer) {
         let focused = group == self.focus();
         let filter = self.filter();
         let tabs: Vec<Tab> = self.panels().shown(group, &filter).cloned().collect();
         let selected = self.panels().selected(group, &filter);
         let styles = self.styles().clone();
-        let dim = styles.of(Role::TextMuted);
-        let block = if focused {
-            Block::bordered().border_type(BorderType::Thick).border_style(styles.of(Role::BorderFocused))
-        } else {
-            Block::bordered().border_style(styles.of(Role::Border))
-        };
-        let inner = block.inner(rect);
-        block.render(rect, buf);
         self.record([(rect, Hit::Content { group: group.to_string() })]);
+        let strip = Rect { height: rect.height.min(1), ..rect };
+        let inner = chrome::content(rect);
+        let current = selected.and_then(|id| tabs.iter().find(|tab| tab.id == id));
+        let navigation = matches!(current.map(|tab| &tab.view), Some(Resource::Projects | Resource::Attention));
+        buf.set_style(inner, styles.of(if navigation { Role::SurfaceNavigation } else { Role::Surface }));
+        match current {
+            Some(tab) if navigation && tabs.len() == 1 => {
+                let (name, right) = if tab.view == Resource::Projects {
+                    ("Projects", (if self.nav().focus_mode { "Focus mode" } else { "Focus mode off" }).to_string())
+                } else {
+                    ("Attention", attention::items(self.workspaces()).len().to_string())
+                };
+                let title = Title { name, focused, stale: None };
+                let named = chrome::title_row(buf, strip, &title, &right, &styles);
+                self.record([(named, Hit::Tab { group: group.to_string(), tab: tab.id })]);
+            }
+            _ => self.draw_strip(group, strip, &tabs, selected, focused, buf),
+        }
+        match current {
+            None => self.draw_empty(group, inner, buf),
+            Some(tab) => match tab.view {
+                Resource::Projects => {
+                    self.set_nav_width(usize::from(inner.width.saturating_sub(1)));
+                    let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
+                    let rows = self.nav_mut().render(&entries, inner, buf, &styles);
+                    for (y, key) in rows {
+                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                        self.record([(row, Hit::NavRow { group: group.to_string(), key })]);
+                    }
+                }
+                Resource::Attention => {
+                    let items = attention::items(self.workspaces());
+                    let lines: Vec<Line<'static>> = items
+                        .iter()
+                        .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles))
+                        .collect();
+                    let rows = self.panel_mut().render(&lines, &items, inner, buf, &styles);
+                    for (y, index) in rows {
+                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                        self.record([(row, Hit::AttentionRow { group: group.to_string(), index })]);
+                    }
+                }
+                _ => {
+                    let tab = tab.clone();
+                    self.draw_view(group, &tab, inner, focused, buf);
+                }
+            },
+        }
+    }
 
-        let label = self.live().label(group);
-        let end = rect.right().saturating_sub(1);
-        let mut x = rect.x + 1;
-        if focused && x < end {
-            buf.set_string(x, rect.y, "▶", styles.of(Role::TitleFocused));
-            x += 1;
-        }
-        if tabs.is_empty() {
-            buf.set_stringn(x, rect.y, format!(" {label} "), usize::from(end.saturating_sub(x)), dim);
-        }
-        for tab in &tabs {
+    /// A tab strip on `surface.strip`: the tabs from the left, the group's
+    /// name right-aligned, marked when the selected view is stale.
+    fn draw_strip(
+        &mut self,
+        group: &str,
+        strip: Rect,
+        tabs: &[Tab],
+        selected: Option<u64>,
+        focused: bool,
+        buf: &mut Buffer,
+    ) {
+        let styles = self.styles().clone();
+        buf.set_style(strip, styles.of(Role::SurfaceStrip));
+        let end = strip.right();
+        let mut x = strip.x;
+        for tab in tabs {
             if x >= end {
                 break;
             }
@@ -181,57 +244,19 @@ impl App {
             if tab.temporary {
                 style = style.add_modifier(Modifier::ITALIC);
             }
-            buf.set_stringn(x, rect.y, &text, usize::from(shown), style);
+            buf.set_stringn(x, strip.y, &text, usize::from(shown), style);
             self.record([(
-                Rect { x, y: rect.y, width: shown, height: 1 },
+                Rect { x, y: strip.y, width: shown, height: 1 },
                 Hit::Tab { group: group.to_string(), tab: tab.id },
             )]);
             x += shown;
         }
+        let label = self.live().label(group);
         let current = selected.and_then(|id| tabs.iter().find(|tab| tab.id == id));
-        let right = match current.map(|tab| &tab.view) {
-            Some(Resource::Projects) => {
-                (if self.nav().focus_mode { "Focus mode" } else { "Focus mode off" }).to_string()
-            }
-            Some(Resource::Attention) => attention::items(self.workspaces()).len().to_string(),
-            Some(_) => label.clone(),
-            None => String::new(),
-        };
-        let right_width = cells(&right) + 2;
-        if !right.is_empty() && x + right_width < end {
-            buf.set_string(end - right_width, rect.y, format!(" {right} "), dim);
-        }
-
-        match current {
-            None => self.draw_empty(group, inner, buf),
-            Some(tab) => match tab.view {
-                Resource::Projects => {
-                    self.set_nav_width(usize::from(inner.width.saturating_sub(1)));
-                    let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
-                    let rows = self.nav_mut().render(&entries, inner, buf, focused, &styles);
-                    for (y, key) in rows {
-                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
-                        self.record([(row, Hit::NavRow { group: group.to_string(), key })]);
-                    }
-                }
-                Resource::Attention => {
-                    let items = attention::items(self.workspaces());
-                    let lines: Vec<Line<'static>> = items
-                        .iter()
-                        .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles))
-                        .collect();
-                    let rows = self.panel_mut().render(&lines, &items, inner, buf, focused, &styles);
-                    for (y, index) in rows {
-                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
-                        self.record([(row, Hit::AttentionRow { group: group.to_string(), index })]);
-                    }
-                }
-                _ => {
-                    let tab = tab.clone();
-                    self.draw_view(group, &tab, inner, focused, buf);
-                }
-            },
-        }
+        let mark = self.glyphs().get(Glyph::Stale).to_string();
+        let stale = current.is_some_and(|tab| self.stale(&tab.view));
+        let title = Title { name: &label, focused, stale: stale.then_some(mark.as_str()) };
+        chrome::strip_title(buf, strip, x - strip.x, &title, &styles);
     }
 
     fn draw_empty(&self, group: &str, inner: Rect, buf: &mut Buffer) {
@@ -252,17 +277,17 @@ impl App {
         let keys_here = focused && self.overlay().is_none() && self.menu().is_none();
         let view = &tab.view;
         self.record([(inner, Hit::View { group: group.to_string(), tab: tab.id })]);
-        if let Some(status) = self.terminal_status(view, inner)
-            && inner.width > 4
-        {
-            // The status sits on the group's bottom border.
-            buf.set_stringn(
-                inner.x + 1,
-                inner.bottom(),
-                format!(" {status} "),
-                usize::from(inner.width - 2),
-                self.styles().of(Role::TextMuted),
-            );
+        let mut inner = inner;
+        if let Resource::Session { .. } = view {
+            // A session's footer is its view's bottom row, under its screen.
+            let screen = Rect { height: inner.height.saturating_sub(1), ..inner };
+            let footer = Rect { y: screen.bottom(), height: inner.height.min(1), ..inner };
+            let styles = self.styles().clone();
+            match self.terminal_status(view, screen) {
+                Some(status) if footer.height > 0 => chrome::footer(buf, footer, &status, &styles),
+                _ => buf.set_style(footer, styles.of(Role::SurfaceStrip)),
+            }
+            inner = screen;
         }
         let term = match view {
             Resource::Session { workspace, session } => {
@@ -403,9 +428,21 @@ impl App {
         }
     }
 
-    /// The status line: what keys reach and any notice on the left;
-    /// compact and attention indicators on the right.
-    fn status_text(&self) -> (String, String) {
+    /// The full path of what commands would act on: a document's, or the
+    /// navigator's selected file or folder.
+    fn selection_path(&self) -> Option<String> {
+        if self.overlay().is_some() || self.menu().is_some() {
+            return None;
+        }
+        self.place(&self.capture().item).map(|place| place.path)
+    }
+
+    /// The status line: modes, hover names and notices, then where input
+    /// goes (`Input → target · project · workspace`) and the selection's
+    /// path on the left; compact and attention indicators on the right.
+    fn status_text(&self) -> (Line<'static>, String) {
+        let styles = self.styles();
+        let (plain, muted) = (styles.of(Role::Text), styles.of(Role::TextMuted));
         if let Some(drop) = self.dropping() {
             let text = match drop {
                 Drop::Move(group) => format!("Drop: move to {}", self.live().label(group)),
@@ -413,38 +450,49 @@ impl App {
                     format!("Drop: split {} {}", self.live().label(group), if *right { "right" } else { "down" })
                 }
             };
-            return (text, String::new());
+            return (Line::styled(format!(" {text}"), plain), String::new());
         }
         if let Some(Drag::Tab { moved: true, .. }) = self.dragging() {
             return (
-                "Drag onto a group to move the tab there; its right or bottom edge splits it".into(),
+                Line::styled(" Drag onto a group to move the tab there; its right or bottom edge splits it", plain),
                 String::new(),
             );
         }
-        let mut left = Vec::new();
+        let mut lead = Vec::new();
         // The control under the pointer is named, as a tooltip would.
         if self.overlay().is_none()
             && self.menu().is_none()
             && let Some(Hit::Presentation { tab, presentation, .. }) =
                 self.pointer().and_then(|(x, y)| self.hit_at(x, y))
         {
-            left.push(match self.switch_unavailable(tab, presentation) {
+            lead.push(match self.switch_unavailable(tab, presentation) {
                 Some(reason) => format!("{}: {reason}", presentation.label()),
                 None => format!("Click: show {}", presentation.label()),
             });
         }
         if let Some(notice) = self.notice() {
-            left.push(notice.to_string());
+            lead.push(notice.to_string());
         }
         if let Some(menus::Menu::Pending { .. }) = self.menu() {
-            left.push("Ctrl+K …".into());
+            lead.push("Ctrl+K …".into());
         }
-        left.push(format!("Input → {}", self.destination()));
+        let mut spans = vec![Span::raw(" ")];
+        if !lead.is_empty() {
+            spans.push(Span::styled(format!("{} · ", lead.join(" · ")), plain));
+        }
+        spans.push(Span::styled("Input → ", muted));
+        spans.push(Span::styled(self.destination(), plain));
         if let Some(Overlay::Resize { .. }) = self.overlay() {
-            left.push(format!(
-                "Resize {}: ←→ its side · ↑↓ its top or bottom · Enter keep · Esc undo",
-                self.live().label(self.focus())
+            spans.push(Span::styled(
+                format!(
+                    " · Resize {}: ←→ its side · ↑↓ its top or bottom · Enter keep · Esc undo",
+                    self.live().label(self.focus())
+                ),
+                plain,
             ));
+        }
+        if let Some(path) = self.selection_path() {
+            spans.push(Span::styled(format!("   {path}"), styles.of(Role::TextDisabled)));
         }
         let mut right = Vec::new();
         if !self.arranged().auto_hidden.is_empty() {
@@ -459,33 +507,34 @@ impl App {
         if !attention_shown && waiting > 0 {
             right.push(format!("{} {waiting} need you", self.glyphs().get(Glyph::Input)));
         }
-        (left.join(" · "), right.join(" · "))
+        (Line::from(spans), right.join(" · "))
     }
 
+    /// The status line on `surface.strip`: its text, then the indicators
+    /// and the keycaps at the right.
     fn draw_status(&mut self, status: Rect, buf: &mut Buffer) {
         let styles = self.styles().clone();
         buf.set_style(status, styles.of(Role::SurfaceStrip));
         let (left, right) = self.status_text();
         let mut end = status.right();
-        // The buttons go first when space is short; the indicators stay.
-        let buttons: u16 = BUTTONS.iter().map(|(label, _)| cells(label) + 1).sum();
+        // The keycaps go first when space is short; the indicators stay.
+        let keycaps: u16 = KEYCAPS.iter().map(|(key, label, _)| chrome::keycap_width(key, label) + 2).sum();
         let indicators = if right.is_empty() { 0 } else { cells(&right) + 2 };
-        if status.width >= buttons + indicators + 30 {
-            let mut x = end - buttons;
-            end = x;
-            for (label, hit) in BUTTONS {
-                buf.set_string(x, status.y, "│", styles.of(Role::Divider));
-                buf.set_string(x + 1, status.y, label, styles.of(Role::Button));
-                self.record([(Rect { x: x + 1, y: status.y, width: cells(label), height: 1 }, hit)]);
-                x += cells(label) + 1;
+        if status.width >= keycaps + indicators + 30 {
+            // Two cells between keycaps, one after the last.
+            let mut x = end - keycaps + 1;
+            end = x - 1;
+            for (key, label, hit) in KEYCAPS {
+                let rect = chrome::keycap(buf, x, status.y, key, label, &styles);
+                self.record([(rect, hit)]);
+                x += rect.width + 2;
             }
         }
         if indicators > 0 && end >= status.x + indicators + 10 {
             end -= indicators;
-            buf.set_string(end, status.y, "│", styles.of(Role::Divider));
-            buf.set_string(end + 1, status.y, format!("{right} "), styles.of(Role::Title));
+            buf.set_string(end, status.y, format!("{right}  "), styles.of(Role::Text));
         }
-        buf.set_stringn(status.x, status.y, left, usize::from(end - status.x), styles.of(Role::Text));
+        buf.set_line(status.x, status.y, &left, end - status.x);
     }
 
     fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
@@ -581,10 +630,10 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
             "Ctrl+K Ctrl+K sends one literal Ctrl+K to the focused terminal, which takes every other key, Ctrl+C, Ctrl+Q, F1 and Ctrl+] included. Shift+PageUp/PageDown and the wheel scroll its history; typing returns to the live screen.",
         ),
         Line::from(
-            "Terminals keep their size until you resize the window, drag a border, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
+            "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
         ),
         Line::from(
-            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a border to resize; right-click selects the row or block under the pointer and opens its context actions.",
+            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's right or bottom edge to split it; drag a divider to resize; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
     ];

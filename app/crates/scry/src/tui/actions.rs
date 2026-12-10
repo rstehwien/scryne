@@ -686,9 +686,8 @@ impl App {
         let (group, _) = self.live().route(&request, None, None);
         self.arranged()
             .rect(&group)
-            .and_then(|rect| {
-                Size::new(u32::from(rect.width.saturating_sub(2)), u32::from(rect.height.saturating_sub(2)))
-            })
+            .map(super::chrome::screen)
+            .and_then(|rect| Size::new(u32::from(rect.width), u32::from(rect.height)))
             .unwrap_or(Size { cols: 80, rows: 24 })
     }
 

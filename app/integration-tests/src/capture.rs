@@ -86,6 +86,8 @@ pub enum Step {
     /// Once a draft holding the text is in the recovery store, `scry tui`
     /// is killed as a crash would and started again at the size it had.
     Restart(String),
+    /// Beta's daemon stops, so what `scry tui` shows of it goes stale.
+    StopBeta,
     Capture(String),
 }
 
@@ -265,6 +267,9 @@ fn step(word: &str, rest: &str, held: &mut bool, script: &Script) -> Result<Step
         "type" => Ok(Step::Type(only_text(rest)?)),
         "wait" => Ok(Step::Wait(only_text(rest)?)),
         "restart" => Ok(Step::Restart(only_text(rest)?)),
+        "stop" if rest != "beta" => Err(format!("stop beta: only beta's daemon stops, not {rest:?}")),
+        "stop" if script.steps.contains(&Step::StopBeta) => Err("beta is already stopped".into()),
+        "stop" => Ok(Step::StopBeta),
         "click" => Ok(Step::Click(only_target(rest)?)),
         "right-click" => Ok(Step::RightClick(only_target(rest)?)),
         "hover" => Ok(Step::Hover(only_target(rest)?)),
@@ -438,14 +443,14 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// run has its own sandbox, since a script may change files, drafts and
 /// sessions a second run would start from.
 pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
-    let sandbox = Sandbox::new();
+    let mut sandbox = Sandbox::new();
     if let Some(theme) = &variant.theme {
         sandbox.write_theme(theme);
     }
     let env: Vec<(&str, &str)> = variant.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-    let start = |(cols, rows): (u16, u16)| sandbox.started_with(cols, rows, script.glyphs(), &env);
+    let start = |sandbox: &Sandbox, (cols, rows): (u16, u16)| sandbox.started_with(cols, rows, script.glyphs(), &env);
     let mut size = script.setup.size;
-    let mut tty = start(size);
+    let mut tty = start(&sandbox, size);
     let mut held = None;
     let mut taken = Vec::new();
     for step in &script.steps {
@@ -473,8 +478,10 @@ pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
             Step::Restart(text) => {
                 sandbox.wait_for_draft(text);
                 sandbox.crash(&tty);
-                tty = start(size);
+                tty = start(&sandbox, size);
             }
+            // Alpha's, beta's and the host's, in that order.
+            Step::StopBeta => drop(sandbox.daemons.remove(1)),
             Step::Capture(name) => taken.push(Taken { name: name.clone(), shot: settled(&tty) }),
         }
     }
@@ -633,7 +640,8 @@ click "F1 Palette"
 right-click "atlas" +2,-1
 hover 4,7
 restart "Typed"
-drag "README.md ━" to "Agents is empty." +4,6
+stop beta
+drag "README.md" to "Agents is empty." +4,6
 capture tab-drag
 drop
 size 70 20
@@ -662,7 +670,8 @@ capture after-the-drop
                 Step::RightClick(text("atlas", (2, -1))),
                 Step::Hover(Target::Cell(4, 7)),
                 Step::Restart("Typed".into()),
-                Step::Drag(text("README.md ━", (0, 0)), text("Agents is empty.", (4, 6))),
+                Step::StopBeta,
+                Step::Drag(text("README.md", (0, 0)), text("Agents is empty.", (4, 6))),
                 Step::Capture("tab-drag".into()),
                 Step::Drop,
                 Step::Size(70, 20),
@@ -792,6 +801,8 @@ capture start
             ("size 80", "bad line 2: size COLS ROWS, each 1 to 65535"),
             ("drop now", "bad line 2: drop takes nothing"),
             ("restart", "bad line 2: text goes in double quotes: "),
+            ("stop alpha", "bad line 2: stop beta: only beta's daemon stops, not \"alpha\""),
+            ("stop beta\nstop beta", "bad line 3: beta is already stopped"),
             ("capture Start", "bad line 2: a capture's name is lowercase letters, digits and hyphens: Start"),
             ("capture start", "bad line 2: a second capture named start"),
         ] {

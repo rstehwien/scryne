@@ -1,0 +1,25 @@
+# Panels without boxes (017 Phase 07): title rows for the navigator and
+# Attention, tab strips naming their group at the right, one-cell dividers
+# with the focused group's edges heavy, the status line with its keycaps,
+# and a session's footer. Then a panel whose workspace is disconnected,
+# marked stale.
+themes tokyo-night catppuccin-latte terminal
+size 140 32
+wait "▸ atlas   3 files · 1 review"
+wait "▸ beacon   3 files · 1 review"
+capture navigator-focused
+click "atlas"
+key Ctrl+K a t
+wait "control free"
+type "echo panels"
+key Enter
+wait "control yours"
+capture terminal-focused
+click "beacon"
+key Ctrl+K a t
+wait "Input → shell Shell · beacon"
+wait "control free"
+capture navigator-unfocused
+stop beta
+wait "◌ Terminals"
+capture stale

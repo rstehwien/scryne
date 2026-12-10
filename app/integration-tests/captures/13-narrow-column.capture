@@ -7,7 +7,7 @@ wait "· README.md"
 click "README.md"
 key Enter
 wait "[ Source │ Preview │ Diff ] Following file"
-drag "README.md ━" to "Agents is empty." +4,6
+drag "README.md" to "Agents is empty." +4,6
 drop
 wait "Documents is empty."
 wait "↳ "

@@ -327,12 +327,7 @@ impl App {
         let mut shown = Vec::new();
         for (group, rect) in &self.arranged().groups {
             let Some(tab) = self.selected_tab(group) else { continue };
-            let body = Rect {
-                x: rect.x + 1,
-                y: rect.y + 1,
-                width: rect.width.saturating_sub(2),
-                height: rect.height.saturating_sub(2),
-            };
+            let body = super::chrome::content(*rect);
             let view = &tab.view;
             let Some(key) = key_of(view) else { continue };
             if body.width == 0 || body.height < 2 {
@@ -1031,7 +1026,7 @@ impl App {
         match (presentation, format) {
             (Presentation::Diff, _) => draw_diff(doc, area, buf, &styles),
             (Presentation::Preview, Format::Markdown) => {
-                draw_preview(doc, area, buf, &styles, focused);
+                draw_preview(doc, area, buf, &styles);
                 hits = (0..area.height)
                     .map(|y| {
                         let row = doc.scroll(Presentation::Preview) + usize::from(y);
@@ -1296,7 +1291,7 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) 
     }
 }
 
-fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles, focused: bool) {
+fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) {
     let rows = match doc.preview.as_ref().map(|made| &made.value) {
         Some(Ok(rendered)) => doc.rows(rendered),
         Some(Err(reason)) => {
@@ -1360,7 +1355,7 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
             }
             _ => {}
         }
-        if focused && row == selected && !matches!(shown, Row::Picture { .. }) {
+        if row == selected && !matches!(shown, Row::Picture { .. }) {
             buf.set_style(Rect { y, height: 1, ..area }, styles.of(style::Role::SurfaceSelected));
         }
     }
