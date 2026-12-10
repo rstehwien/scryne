@@ -223,7 +223,13 @@ async fn connect(context: &Context, start: bool) -> Result<Connected> {
     let installation = profiles.installation_id.is_none();
     let config = config(&mut profiles, profile.workspace_id.clone(), secret);
     if installation {
-        profiles.save(&context.client.config).map_err(failed)?;
+        let id = profiles.installation_id.clone();
+        Profiles::update(&context.client.config, |stored| {
+            if stored.installation_id.is_none() {
+                stored.installation_id = id;
+            }
+        })
+        .map_err(failed)?;
     }
     let session = Session::open(&endpoint, config).await.map_err(failed)?;
     let mut connected = Connected {
@@ -463,22 +469,185 @@ impl Login {
     /// Whom a private WSS profile trusts: the given pin, the given CA's
     /// certificates, or the operating system's.
     fn trust(&self) -> Result<Trust> {
-        if let Some(pin) = &self.pin {
-            let hex = pin.strip_prefix("sha256:").unwrap_or(pin).to_ascii_lowercase();
-            let spki_sha256 = scryne_protocol::types::Digest::parse(&hex)
-                .ok_or_else(|| Error::Usage(format!("{pin} is not a SHA-256 public-key pin (64 hex digits)")))?;
-            if self.ca.is_some() {
-                return Err(Error::Usage("give --pin or --ca, not both".into()));
-            }
-            return Ok(Trust::Pin { spki_sha256 });
-        }
-        if let Some(ca) = &self.ca {
-            let pem = std::fs::read_to_string(ca).map_err(|error| failed(format!("{}: {error}", ca.display())))?;
-            native::pem_roots(&pem).map_err(|error| failed(format!("{}: {error}", ca.display())))?;
-            return Ok(Trust::Ca { pem });
-        }
-        Ok(Trust::System)
+        trust(self.pin.as_deref(), self.ca.as_deref())
     }
+}
+
+/// Whom a private WSS profile trusts: a pin (64 hex digits, `sha256:`
+/// before them or not), the certificates of a CA's PEM file, or the
+/// operating system's when neither is given.
+pub fn trust(pin: Option<&str>, ca: Option<&std::path::Path>) -> Result<Trust> {
+    if let Some(pin) = pin {
+        let hex = pin.strip_prefix("sha256:").unwrap_or(pin).to_ascii_lowercase();
+        let spki_sha256 = scryne_protocol::types::Digest::parse(&hex)
+            .ok_or_else(|| Error::Usage(format!("{pin} is not a SHA-256 public-key pin (64 hex digits)")))?;
+        if ca.is_some() {
+            return Err(Error::Usage("give --pin or --ca, not both".into()));
+        }
+        return Ok(Trust::Pin { spki_sha256 });
+    }
+    if let Some(ca) = ca {
+        let pem = std::fs::read_to_string(ca).map_err(|error| failed(format!("{}: {error}", ca.display())))?;
+        native::pem_roots(&pem).map_err(|error| failed(format!("{}: {error}", ca.display())))?;
+        return Ok(Trust::Ca { pem });
+    }
+    Ok(Trust::System)
+}
+
+/// How a login gets its token secret.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Secret {
+    /// Read from the terminal or standard input, as `scry login` does.
+    Read,
+    /// Given, such as typed into a dialog's masked field.
+    Given(String),
+    /// Minted on this machine with `scryned token new`, as `scry remote
+    /// login` mints on a daemon's host: the local route, asking nothing.
+    Mint,
+}
+
+/// Never shows the secret itself.
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Read => "Read",
+            Self::Given(_) => "Given(…)",
+            Self::Mint => "Mint",
+        })
+    }
+}
+
+/// A login to attempt: the route, and for a private WSS route the
+/// workspace it expects and whom it trusts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    pub route: Route,
+    pub workspace: Option<Id>,
+    pub trust: Option<Trust>,
+    /// The label of a token minted for it.
+    pub label: String,
+    pub secret: Secret,
+    /// Inside `scry tui`: the administration channel's standard error goes
+    /// into a failure's message instead of the terminal.
+    pub quiet: bool,
+}
+
+/// What a login made, nothing stored yet.
+pub struct Signed {
+    pub profile: Profile,
+    pub secret: String,
+    /// The token minted for it, if one was.
+    pub minted: Option<Id>,
+}
+
+/// A token minted by this machine's `scryned token new`: its credential ID
+/// and secret. Its standard error goes into a failure's message.
+pub(crate) fn mint(label: &str) -> Result<(Id, String)> {
+    let exe = scryned_exe()?;
+    let minted = std::process::Command::new(&exe)
+        .args(["token", "new", "--label", label])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| failed(format!("cannot run {}: {error}", exe.display())))?;
+    let text = String::from_utf8_lossy(&minted.stdout);
+    let mut lines = text.lines();
+    let (Some(credential), Some(secret), true) = (lines.next(), lines.next(), minted.status.success()) else {
+        let why = String::from_utf8_lossy(&minted.stderr);
+        let why = why.trim();
+        let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+        return Err(failed(format!("{} token new failed ({}){why}", exe.display(), minted.status)));
+    };
+    let credential_id = Id::new(credential).map_err(|_| failed("scryned printed no credential ID"))?;
+    Ok((credential_id, secret.to_string()))
+}
+
+/// The core of a login: reaches the daemon by the route, gets a token
+/// secret, and opens a session with it. It stores nothing and prints
+/// nothing; only [`Secret::Read`] asks for anything. The local route starts
+/// the daemon when none answers.
+pub async fn sign_in(daemon: &Paths, installation: &Id, attempt: Attempt) -> Result<Signed> {
+    let Attempt { route, workspace, trust, label, secret, quiet } = attempt;
+    let given = |secret: Secret| match secret {
+        Secret::Given(secret) if !secret.trim().is_empty() => Ok(secret.trim().to_string()),
+        Secret::Given(_) => Err(Error::Usage("no secret given".into())),
+        Secret::Read | Secret::Mint => read_secret(),
+    };
+    let (profile, endpoint, secret, minted) = match &route {
+        Route::Local => {
+            let paths = daemon.clone();
+            let mints = secret == Secret::Mint;
+            let label = label.clone();
+            let (descriptor, minted) = tokio::task::spawn_blocking(move || {
+                let descriptor = local(&paths, true)?;
+                let minted = if mints { Some(mint(&label)?) } else { None };
+                Ok::<_, Error>((descriptor, minted))
+            })
+            .await
+            .map_err(failed)??;
+            let endpoint = Endpoint::pinned(&descriptor.url, descriptor.spki_sha256);
+            let profile = Profile { route, workspace_id: descriptor.workspace_id, trust: None };
+            match minted {
+                Some((credential, secret)) => (profile, endpoint, secret, Some(credential)),
+                None => (profile, endpoint, given(secret)?, None),
+            }
+        }
+        Route::Ssh { .. } | Route::Container { .. } => {
+            let start = matches!(route, Route::Ssh { .. });
+            let bootstrap = route::bootstrap(&route, &label, start, quiet).await?;
+            let trust = Some(Trust::Pin { spki_sha256: bootstrap.descriptor.spki_sha256 });
+            let endpoint = route::endpoint(&route, trust.as_ref(), start)?;
+            let profile = Profile { route, workspace_id: bootstrap.descriptor.workspace_id, trust };
+            (profile, endpoint, bootstrap.secret, Some(bootstrap.credential_id))
+        }
+        Route::Wss { .. } => {
+            let workspace = workspace.ok_or_else(|| {
+                Error::Usage("a private WSS profile names the workspace it expects with --workspace".into())
+            })?;
+            let endpoint = route::endpoint(&route, trust.as_ref(), false)?;
+            (Profile { route, workspace_id: workspace, trust }, endpoint, given(secret)?, None)
+        }
+    };
+    let mut scratch = Profiles { installation_id: Some(installation.clone()), ..Profiles::default() };
+    let config = config(&mut scratch, profile.workspace_id.clone(), secret.clone());
+    match Session::open(&endpoint, config).await {
+        Ok(session) => session.close().await,
+        Err(error) => {
+            let message = match &minted {
+                Some(minted) => format!(
+                    "{error}; token {0} was minted but not stored: revoke it on the daemon's host with \
+                     `scryned token revoke {0}`",
+                    minted.as_str()
+                ),
+                None => error.to_string(),
+            };
+            return Err(failed(message));
+        }
+    }
+    Ok(Signed { profile, secret, minted })
+}
+
+/// This installation's ID, as stored, or a new one that [`keep`] stores.
+pub fn installation(client: &ClientDirs) -> Result<Id> {
+    let profiles = Profiles::load(&client.config).map_err(|error| failed(format!("profiles: {error}")))?;
+    Ok(profiles.installation_id.unwrap_or_else(scryned::server::new_id))
+}
+
+/// Stores a login: its secret, then its profile under `name`, with the
+/// installation ID it used when none is stored. It becomes the current
+/// profile when `current` is set or none is. Other profiles stored
+/// meanwhile are kept.
+pub fn keep(client: &ClientDirs, name: &str, signed: &Signed, installation: &Id, current: bool) -> Result<()> {
+    secrets::open(&client.state)
+        .set(name, &signed.secret)
+        .map_err(|error| failed(format!("cannot store the token: {error}")))?;
+    Profiles::update(&client.config, |profiles| {
+        profiles.installation_id.get_or_insert_with(|| installation.clone());
+        profiles.profiles.insert(name.to_string(), signed.profile.clone());
+        if current || profiles.current.is_none() {
+            profiles.current = Some(name.to_string());
+        }
+    })
+    .map_err(failed)
 }
 
 /// `scry login [profile]`: with no route, the local daemon, started when
@@ -493,65 +662,35 @@ pub async fn login(context: &Context, name: Option<&str>, login: &Login) -> Resu
     if !valid_name(&name) {
         return Err(Error::Usage(format!("{name} is not a profile name (letters, digits, `.`, `_`, `-`)")));
     }
-    let (profile, endpoint, secret, minted) = match &route {
-        Route::Local => {
-            let descriptor = local(&context.daemon, true)?;
-            let endpoint = Endpoint::pinned(&descriptor.url, descriptor.spki_sha256);
-            let profile = Profile { route, workspace_id: descriptor.workspace_id, trust: None };
-            (profile, endpoint, read_secret()?, None)
-        }
-        Route::Ssh { .. } | Route::Container { .. } => {
-            let label = login.label.clone().unwrap_or_else(|| format!("scry {name}"));
-            let start = matches!(route, Route::Ssh { .. });
-            let bootstrap = route::bootstrap(&route, &label, start).await?;
-            let trust = Some(Trust::Pin { spki_sha256: bootstrap.descriptor.spki_sha256 });
-            let endpoint = route::endpoint(&route, trust.as_ref(), start)?;
-            let profile = Profile { route, workspace_id: bootstrap.descriptor.workspace_id, trust };
-            (profile, endpoint, bootstrap.secret, Some(bootstrap.credential_id))
-        }
-        Route::Wss { .. } => {
-            let workspace = id(login.workspace.as_deref().unwrap_or_default())?;
-            let trust = Some(login.trust()?);
-            let endpoint = route::endpoint(&route, trust.as_ref(), false)?;
-            (Profile { route, workspace_id: workspace, trust }, endpoint, read_secret()?, None)
-        }
+    let wss = matches!(route, Route::Wss { .. });
+    let attempt = Attempt {
+        workspace: if wss { Some(id(login.workspace.as_deref().unwrap_or_default())?) } else { None },
+        trust: if wss { Some(login.trust()?) } else { None },
+        label: login.label.clone().unwrap_or_else(|| format!("scry {name}")),
+        route,
+        secret: Secret::Read,
+        quiet: false,
     };
-    let mut profiles = context.profiles()?;
-    let config = config(&mut profiles, profile.workspace_id.clone(), secret.clone());
-    let session = match Session::open(&endpoint, config).await {
-        Ok(session) => session,
-        Err(error) => {
-            let message = match &minted {
-                Some(minted) => format!(
-                    "{error}; token {0} was minted but not stored: revoke it on the daemon's host with \
-                     `scryned token revoke {0}`",
-                    minted.as_str()
-                ),
-                None => error.to_string(),
-            };
-            return Err(failed(message));
-        }
-    };
-    session.close().await;
-    secrets::open(&context.client.state)
-        .set(&name, &secret)
-        .map_err(|error| failed(format!("cannot store the token: {error}")))?;
-    let workspace = profile.workspace_id.clone();
-    profiles.profiles.insert(name.clone(), profile);
-    profiles.current = Some(name.clone());
-    profiles.save(&context.client.config).map_err(failed)?;
-    println!("{name}\t{}", workspace.as_str());
+    let installation = installation(&context.client)?;
+    let signed = sign_in(&context.daemon, &installation, attempt).await?;
+    keep(&context.client, &name, &signed, &installation, true)?;
+    println!("{name}\t{}", signed.profile.workspace_id.as_str());
     Ok(())
 }
 
 /// `scry use <profile>`.
 pub fn use_profile(context: &Context, name: &str) -> Result<()> {
-    let mut profiles = context.profiles()?;
-    if !profiles.profiles.contains_key(name) {
+    let known = Profiles::update(&context.client.config, |profiles| {
+        let known = profiles.profiles.contains_key(name);
+        if known {
+            profiles.current = Some(name.to_string());
+        }
+        known
+    })
+    .map_err(|error| failed(format!("profiles: {error}")))?;
+    if !known {
         return Err(failed(format!("no profile named {name}")));
     }
-    profiles.current = Some(name.to_string());
-    profiles.save(&context.client.config).map_err(failed)?;
     println!("{name}");
     Ok(())
 }

@@ -112,6 +112,8 @@ pub enum Cmd {
     ToggleFocusMode,
     ActivateProject,
     GoToWorkspace,
+    AddWorkspace,
+    ConnectThisMachine,
     Reconnect,
     ReconnectAll,
     NewAgentHere,
@@ -236,7 +238,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 73] = [
+    pub const ALL: [Self; 75] = [
         Self::FindFile,
         Self::NewFileHere,
         Self::NewFolder,
@@ -269,6 +271,8 @@ impl Cmd {
         Self::ToggleFocusMode,
         Self::ActivateProject,
         Self::GoToWorkspace,
+        Self::AddWorkspace,
+        Self::ConnectThisMachine,
         Self::Reconnect,
         Self::ReconnectAll,
         Self::NewAgentHere,
@@ -606,6 +610,28 @@ impl Cmd {
             Self::GoToWorkspace => {
                 m("workspace.go-to", "Go to workspace", Projects, 'w', Needs::Nothing, "Select a workspace in Projects")
             }
+            Self::AddWorkspace => Meta {
+                aliases: "login connect daemon ssh container podman docker wss remote",
+                ..m(
+                    "workspace.add",
+                    "Add workspace…",
+                    Projects,
+                    'n',
+                    Needs::Nothing,
+                    "Log in to a daemon here, in a container or on a host",
+                )
+            },
+            Self::ConnectThisMachine => Meta {
+                aliases: "login local daemon",
+                ..m(
+                    "workspace.connect-local",
+                    "Connect to this machine",
+                    Projects,
+                    'l',
+                    Needs::Nothing,
+                    "This machine's daemon, started if needed; asks nothing",
+                )
+            },
             Self::Reconnect => Meta {
                 aliases: "connect retry",
                 ..m(

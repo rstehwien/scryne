@@ -78,6 +78,8 @@ pub enum Overlay {
     Progress {
         selected: usize,
     },
+    /// Add workspace…: the route, what it needs and the name.
+    Workspace(Box<crate::tui::workspaces::Dialog>),
 }
 
 impl Overlay {
@@ -99,6 +101,7 @@ impl Overlay {
             Self::Prompt(_) => "New file here",
             Self::Entry(dialog) => dialog.title(),
             Self::Progress { .. } => "File operations",
+            Self::Workspace(_) => "Add workspace",
         }
     }
 }
@@ -369,6 +372,10 @@ impl App {
             dialog.paste(text);
             return Vec::new();
         }
+        if let Some(Overlay::Workspace(dialog)) = &mut self.overlay {
+            dialog.paste(text);
+            return Vec::new();
+        }
         if self.paste_document(text) {
             return Vec::new();
         }
@@ -534,6 +541,7 @@ impl App {
             Overlay::Scripted(script) => self.scripted_key(*script, key.code),
             Overlay::Prompt(prompt) => self.prompt_key(*prompt, key),
             Overlay::Entry(dialog) => self.entry_key(*dialog, key),
+            Overlay::Workspace(dialog) => self.workspace_key(*dialog, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
@@ -614,6 +622,10 @@ impl App {
                 self.open_item(&item);
             }
             Some(key @ Key::Group(..)) => return self.nav_plus(&key.clone()),
+            Some(Key::Offer(cmd)) => {
+                let cmd = *cmd;
+                return self.invoke(cmd, Target { item: Item::None, tab: None, group: Some(self.focus.clone()) });
+            }
             Some(Key::Listing(..)) => {}
             _ => {
                 self.nav.enter();

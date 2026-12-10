@@ -365,6 +365,8 @@ impl App {
                 return vec![Effect::Reconnect(index)];
             }
             Cmd::ReconnectAll => return vec![Effect::Reconnect(None)],
+            Cmd::AddWorkspace => self.add_workspace_dialog(),
+            Cmd::ConnectThisMachine => return self.connect_this_machine(),
             Cmd::SwitchLayout => {
                 let choices = self
                     .layouts()

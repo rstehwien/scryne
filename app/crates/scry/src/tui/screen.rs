@@ -900,6 +900,7 @@ impl App {
             Overlay::Scripted(script) => self.draw_scripted(script, area, buf),
             Overlay::Prompt(prompt) => self.draw_prompt(prompt, area, buf),
             Overlay::Entry(dialog) => self.draw_entry(dialog, area, buf),
+            Overlay::Workspace(dialog) => self.draw_workspace(dialog, area, buf),
             Overlay::Progress { selected } => self.draw_progress(*selected, area, buf),
             Overlay::Resize { .. } => {}
         }

@@ -630,6 +630,7 @@ impl App {
                     self.choose(*picker, target)
                 }
                 (Overlay::Entry(dialog), Some(Hit::Picker(n))) => self.entry_click(*dialog, n),
+                (Overlay::Workspace(dialog), Some(Hit::Picker(n))) => self.workspace_click(*dialog, n),
                 (Overlay::Progress { .. }, Some(Hit::Picker(n))) => {
                     self.overlay = Some(Overlay::Progress { selected: n });
                     Vec::new()
@@ -674,6 +675,11 @@ impl App {
             Some(Hit::Content { group }) => self.focus_group(&group),
             Some(Hit::NavRow { group, key }) => {
                 self.focus_group(&group);
+                // An offer is a button: one click runs it.
+                if let Key::Offer(cmd) = key {
+                    self.select_row(key);
+                    return self.invoke(cmd, Target { item: Item::None, tab: None, group: Some(group) });
+                }
                 self.select_row(key);
                 if double {
                     let effects = self.navigator_enter();

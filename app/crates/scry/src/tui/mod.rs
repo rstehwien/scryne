@@ -4,8 +4,8 @@
 //! Module map. Each phase of plan 014 adds modules beside these; none of
 //! them does I/O except `link` and this one, the connection worker's
 //! `attachments`, `fetch` (reads, watches, diffs, listings, name searches)
-//! and `save`, `host`, `render`'s job runner, and `recovery`'s store of
-//! drafts in the client state directory.
+//! and `save`, `host`, `render`'s job runner, `recovery`'s store of
+//! drafts in the client state directory, and `workspaces`' login job.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -44,6 +44,7 @@
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps | 017/09 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
+//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news | 018/02 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -98,9 +99,11 @@ pub mod summary;
 pub mod tabstrip;
 pub mod terminal;
 pub mod theming;
+pub mod workspaces;
 
 use std::io::{Write, stdout};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -124,7 +127,7 @@ use self::layout::Layouts;
 use self::link::{Command, Dialer};
 use self::model::{Link, Message, RouteKind, Workspace};
 use self::render::{Done, Runner};
-use crate::profiles::{Profiles, Route};
+use crate::profiles::{Profile, Profiles, Route};
 use crate::run::{self, Context, failed};
 use crate::secrets;
 
@@ -228,20 +231,38 @@ pub fn dialers(context: &Context, profiles: &mut Profiles) -> run::Result<(Vec<W
     let mut dialers = Vec::new();
     let all: Vec<_> = profiles.profiles.iter().map(|(name, profile)| (name.clone(), profile.clone())).collect();
     for (name, profile) in all {
-        let config = match store.get(&name) {
-            Ok(Some(secret)) => Ok(session_config(profiles, profile.workspace_id.clone(), secret)),
+        let secret = match store.get(&name) {
+            Ok(Some(secret)) => Ok(secret),
             Ok(None) => Err(format!("no token stored for {name}; run `scry login {name}`")),
             Err(error) => Err(format!("the credential store: {error}")),
         };
-        let workspace = Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local);
-        workspaces.push(workspace.with_route(RouteKind::of(&profile.route)));
-        let pending = Some(context.client.state.clone());
-        dialers.push(Dialer { name, profile, config, daemon: context.daemon.clone(), pending });
+        let (workspace, dialer) = dial(context, profiles, name, profile, secret);
+        workspaces.push(workspace);
+        dialers.push(dialer);
     }
-    if installation && profiles.installation_id.is_some() {
-        profiles.save(&context.client.config).map_err(failed)?;
+    if installation && let Some(id) = profiles.installation_id.clone() {
+        Profiles::update(&context.client.config, |stored| {
+            stored.installation_id.get_or_insert(id);
+        })
+        .map_err(failed)?;
     }
     Ok((workspaces, dialers))
+}
+
+/// The workspace and dialer of one connection profile, with its secret
+/// or why there is none.
+fn dial(
+    context: &Context,
+    profiles: &mut Profiles,
+    name: String,
+    profile: Profile,
+    secret: Result<String, String>,
+) -> (Workspace, Dialer) {
+    let config = secret.map(|secret| session_config(profiles, profile.workspace_id.clone(), secret));
+    let workspace = Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local)
+        .with_route(RouteKind::of(&profile.route));
+    let pending = Some(context.client.state.clone());
+    (workspace, Dialer { name, profile, config, daemon: context.daemon.clone(), pending })
 }
 
 /// Starts a worker per dialer; returns their command senders and the
@@ -254,11 +275,19 @@ pub fn connect(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, Unbounde
 /// Starts a connection worker for each workspace, and the file operations'
 /// starter, whose news arrives with the workers' updates.
 pub fn start(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, jobs::Jobs, UnboundedReceiver<Message>) {
+    let (commands, jobs, _, received) = launch(dialers);
+    (commands, jobs, received)
+}
+
+/// [`start`], with the sender a worker added later reports on.
+fn launch(
+    dialers: Vec<Dialer>,
+) -> (Vec<UnboundedSender<Command>>, jobs::Jobs, UnboundedSender<Message>, UnboundedReceiver<Message>) {
     let (updates, received) = unbounded_channel();
     let jobs = jobs::Jobs::new(&dialers, updates.clone());
     let commands =
         dialers.into_iter().enumerate().map(|(index, dialer)| link::spawn(index, dialer, updates.clone())).collect();
-    (commands, jobs, received)
+    (commands, jobs, updates, received)
 }
 
 /// `scry tui`.
@@ -304,14 +333,27 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     // snapshot restores them too but writes nothing.
     let opened = recovery::Store::open(&context.client.state, recovery::BUDGET);
     app.open_recovery(opened, options.snapshot.is_none());
-    let (commands, jobs, updates) = start(dialers);
+    let (commands, jobs, sender, updates) = launch(dialers);
     let (runner, rendered) = Runner::new(render::Limits::default());
-    let loops = Loops { commands: &commands, runner: &runner, jobs: Some(&jobs) };
+    let (news, heard) = unbounded_channel();
+    let adding = Adding {
+        context: Context { client: context.client.clone(), daemon: context.daemon.clone(), profile: None },
+        updates: sender,
+        news,
+        probing: Arc::new(AtomicBool::new(false)),
+    };
+    let mut loops = Loops { commands, runner: &runner, jobs: Some(jobs), adding: Some(adding) };
     if let Some((width, height)) = options.snapshot {
+        if app.wants_local_daemon() {
+            let paths = context.daemon.clone();
+            let answers = tokio::task::spawn_blocking(move || scryned::daemon::answering(&paths).is_some()).await;
+            app.set_local_daemon(answers.unwrap_or(false));
+        }
         return snapshot(app, updates, rendered, &loops, &options, width, height).await;
     }
     let paths = Paths { settings: path, state: state_path };
-    interactive(app, updates, rendered, &loops, &paths, disambiguates(&settings, cfg!(windows))).await
+    let inputs = (updates, rendered, heard);
+    interactive(app, inputs, &mut loops, &paths, disambiguates(&settings, cfg!(windows))).await
 }
 
 /// Whether to push the keyboard flags: the setting, except on Windows,
@@ -383,12 +425,78 @@ fn pop_keyboard_on_panic() {
     }));
 }
 
-/// Where effects go: the connection workers and the render runner.
+/// Where effects go: the connection workers, the render runner, file
+/// operations and logins.
 struct Loops<'a> {
-    commands: &'a [UnboundedSender<Command>],
+    /// Each workspace's connection worker, by the workspace's index.
+    commands: Vec<UnboundedSender<Command>>,
     runner: &'a Runner,
     /// File operations; a snapshot or scripted run starts none.
-    jobs: Option<&'a jobs::Jobs>,
+    jobs: Option<jobs::Jobs>,
+    /// Logins and the workers they add; a test's loops have none.
+    adding: Option<Adding>,
+}
+
+/// What adds a workspace while `scry tui` runs: the directories a login
+/// stores into and dials with, where a new worker reports, and where
+/// logins and the local daemon's check report.
+struct Adding {
+    context: Context,
+    updates: UnboundedSender<Message>,
+    news: UnboundedSender<workspaces::News>,
+    /// A check whether a daemon on this machine answers is under way.
+    probing: Arc<AtomicBool>,
+}
+
+impl Loops<'_> {
+    /// Runs a login as a task of its own; its news comes back on the
+    /// logins' channel.
+    fn log_in(&self, app: &mut App, login: workspaces::Login) {
+        let Some(adding) = &self.adding else {
+            app.login_failed(login.request, "this run adds no workspace".into());
+            return;
+        };
+        let (client, daemon, news) =
+            (adding.context.client.clone(), adding.context.daemon.clone(), adding.news.clone());
+        tokio::spawn(async move {
+            let _ = news.send(workspaces::log_in(client, daemon, login).await);
+        });
+    }
+
+    /// Asks, off the event loop, whether a daemon on this machine answers,
+    /// unless a check is under way.
+    fn probe(&self) {
+        let Some(adding) = &self.adding else { return };
+        if adding.probing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (paths, news, probing) = (adding.context.daemon.clone(), adding.news.clone(), adding.probing.clone());
+        tokio::task::spawn_blocking(move || {
+            let answers = scryned::daemon::answering(&paths).is_some();
+            probing.store(false, Ordering::SeqCst);
+            let _ = news.send(workspaces::News::Local(answers));
+        });
+    }
+
+    /// A login's or the check's news: a stored workspace gets its worker,
+    /// at the next index, and joins the model at the same one.
+    fn heard(&mut self, app: &mut App, news: workspaces::News) {
+        match news {
+            workspaces::News::Added { request, name, profile, secret } => {
+                let Some(adding) = &self.adding else { return };
+                let mut profiles = Profiles::load(&adding.context.client.config).unwrap_or_default();
+                let (workspace, dialer) = dial(&adding.context, &mut profiles, name, profile, Ok(secret));
+                let index = self.commands.len();
+                self.commands.push(link::spawn(index, dialer.clone(), adding.updates.clone()));
+                if let Some(jobs) = &mut self.jobs {
+                    jobs.add(dialer);
+                }
+                app.workspace_added(request, workspace);
+            }
+            workspaces::News::Failed { request, message } => app.login_failed(request, message),
+            workspaces::News::Local(answers) => app.set_local_daemon(answers),
+        }
+    }
 }
 
 /// The terminal's graphics: Kitty, Sixel or iTerm2 when it answers the
@@ -479,6 +587,7 @@ async fn snapshot(
                 // A snapshot never touches the clipboard or the desktop.
                 Effect::Host(action) => eprintln!("scry: a snapshot does not {}", host::describe(&action)),
                 Effect::File(_) => eprintln!("scry: a snapshot changes no files"),
+                Effect::AddWorkspace(_) => eprintln!("scry: a snapshot adds no workspace"),
                 _ => {}
             }
         }
@@ -516,9 +625,12 @@ struct Paths {
 
 async fn interactive(
     mut app: App,
-    updates: UnboundedReceiver<Message>,
-    rendered: UnboundedReceiver<Done>,
-    loops: &Loops<'_>,
+    (updates, rendered, news): (
+        UnboundedReceiver<Message>,
+        UnboundedReceiver<Done>,
+        UnboundedReceiver<workspaces::News>,
+    ),
+    loops: &mut Loops<'_>,
     paths: &Paths,
     disambiguate: bool,
 ) -> run::Result<()> {
@@ -543,7 +655,7 @@ async fn interactive(
         }
     });
     let result = match reader {
-        Ok(_) => event_loop(app, terminal, Inputs { input, updates, rendered }, loops, paths).await,
+        Ok(_) => event_loop(app, terminal, Inputs { input, updates, rendered, news }, loops, paths).await,
         Err(error) => Err(failed(error)),
     };
     let _ = crossterm::execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
@@ -554,7 +666,7 @@ async fn interactive(
 
 /// Carries out effects; true when the TUI should quit.
 fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths, host: &mut Host) -> bool {
-    let commands = loops.commands;
+    let commands = &loops.commands;
     for effect in effects {
         match effect {
             Effect::Link(index, command) => {
@@ -564,10 +676,11 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths
             }
             Effect::Render(job) => loops.runner.submit(*job),
             Effect::File(job) => {
-                if let Some(jobs) = loops.jobs {
+                if let Some(jobs) = &loops.jobs {
                     jobs.start(*job);
                 }
             }
+            Effect::AddWorkspace(login) => loops.log_in(app, *login),
             Effect::Host(action) => {
                 let outcome = host.perform(&action, &mut stdout());
                 app.hosted(outcome);
@@ -615,16 +728,21 @@ struct Inputs {
     input: UnboundedReceiver<Event>,
     updates: UnboundedReceiver<Message>,
     rendered: UnboundedReceiver<Done>,
+    /// Logins' news, and whether a daemon on this machine answers.
+    news: UnboundedReceiver<workspaces::News>,
 }
 
 async fn event_loop(
     mut app: App,
     mut terminal: ratatui::DefaultTerminal,
     inputs: Inputs,
-    loops: &Loops<'_>,
+    loops: &mut Loops<'_>,
     paths: &Paths,
 ) -> run::Result<()> {
-    let Inputs { mut input, mut updates, mut rendered } = inputs;
+    let Inputs { mut input, mut updates, mut rendered, mut news } = inputs;
+    if app.wants_local_daemon() {
+        loops.probe();
+    }
     // Every wake redraws: an input event, a batch of updates, finished
     // renderings, the clock that counts down a retry, the Ctrl+K hints or a
     // document refresh coming due. A pointer move that keeps the hovered
@@ -702,7 +820,16 @@ async fn event_loop(
                 }
                 app.stats_mut().applied(count, started.elapsed());
             }
-            _ = tick.tick() => {}
+            Some(heard) = news.recv() => {
+                app.set_now(Instant::now());
+                loops.heard(&mut app, heard);
+            }
+            _ = tick.tick() => {
+                // The empty state's Connect to this machine follows the daemon.
+                if app.wants_local_daemon() {
+                    loops.probe();
+                }
+            }
         }
     }
 }
@@ -764,7 +891,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let paths = Paths { settings: dir.join("settings.toml"), state: dir.join("state.json") };
         let (runner, _done) = Runner::new(render::Limits::default());
-        let loops = Loops { commands: &[], runner: &runner, jobs: None };
+        let loops = Loops { commands: Vec::new(), runner: &runner, jobs: None, adding: None };
         let mut host = Host::default();
         let mut app = docview::tests::app();
         let mut walked = 0;

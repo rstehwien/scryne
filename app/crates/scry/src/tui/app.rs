@@ -80,6 +80,8 @@ pub enum Effect {
     Render(Box<Job>),
     /// A file operation, run off the connection workers.
     File(Box<super::jobs::Job>),
+    /// Log in to a new workspace, off the event loop.
+    AddWorkspace(Box<super::workspaces::Login>),
 }
 
 /// The model. Its fields are what more than one concern reads; each
@@ -573,10 +575,22 @@ impl App {
         self.workspaces.iter_mut().find(|workspace| workspace.name == name)
     }
 
-    /// Adds a workspace, as a test's second connection.
-    #[cfg(test)]
+    /// Adds a workspace at the end, where its connection worker's index
+    /// names it.
     pub(in crate::tui) fn add_workspace(&mut self, workspace: Workspace) {
         self.workspaces.push(workspace);
+    }
+
+    /// Whether a daemon on this machine answers, which the empty state's
+    /// Connect to this machine needs.
+    pub fn set_local_daemon(&mut self, answers: bool) {
+        self.nav.local_daemon = answers;
+    }
+
+    /// There are no workspaces, so the empty state asks whether a daemon on
+    /// this machine answers.
+    pub fn wants_local_daemon(&self) -> bool {
+        self.workspaces.is_empty()
     }
 
     /// The terminal's graphics, detected before the event loop starts.
@@ -603,7 +617,7 @@ impl App {
 /// The item a navigator row stands for.
 pub fn nav_item(key: &Key) -> Item {
     match key {
-        Key::Empty => Item::None,
+        Key::Empty | Key::Offer(_) => Item::None,
         Key::Workspace(workspace)
         | Key::Note(workspace, None, _)
         | Key::NoProject(workspace)

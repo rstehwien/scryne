@@ -153,26 +153,26 @@ Goal: the navigator draws the mockup's title row, workspace bands, project sub-h
 Goal: Add workspace… and Connect to this machine log in from inside `scry tui`, and the new workspace connects without a restart.
 
 ### Tasks
-- [ ] `run.rs` `login`: split a core that returns the profile, secret and
+- [x] `run.rs` `login`: split a core that returns the profile, secret and
       minted credential, printing and prompting nothing; `scry login`
       keeps its output. `route::bootstrap` gains a mode that captures
       standard error for the dialog.
-- [ ] This machine: start the local daemon when none answers
+- [x] This machine: start the local daemon when none answers
       (`run::local`), mint with `scryned token new` as
       `route::remote_login` does, store profile and secret; nothing asked.
-- [ ] `tui/mod.rs`, `tui/link.rs`, `tui/app.rs`: add a workspace and spawn
+- [x] `tui/mod.rs`, `tui/link.rs`, `tui/app.rs`: add a workspace and spawn
       its worker while running (`dialers` and `start` build them once now).
-- [ ] New `tui/workspaces.rs`: the Add workspace… dialog (route: this
+- [x] New `tui/workspaces.rs`: the Add workspace… dialog (route: this
       machine, SSH host, Podman, Docker, WSS URL; name from
       `route::default_name`; WSS: URL, workspace ID, pin or CA, masked
       secret) run as a job off the event loop. A failure shows its message
       and keeps the values.
-- [ ] Empty state 1: with no profiles, the explanation and Add workspace…,
+- [x] Empty state 1: with no profiles, the explanation and Add workspace…,
       plus Connect to this machine when a local daemon answers.
-- [ ] Finding (016): `profiles.rs` `Profiles` and `PendingFile`, and
+- [x] Finding (016): `profiles.rs` `Profiles` and `PendingFile`, and
       `secrets.rs` `FileSecrets`, read-modify-write under an exclusive lock
       on a sibling lock file.
-- [ ] `integration-tests/src/sandbox.rs`: `Sandbox::empty()`: no profiles,
+- [x] `integration-tests/src/sandbox.rs`: `Sandbox::empty()`: no profiles,
       projects or roots, and alpha's daemon not started.
 
 ### Acceptance criteria
@@ -195,6 +195,74 @@ Goal: Add workspace… and Connect to this machine log in from inside `scry tui`
 ### Notes
 - `route::bootstrap` inherits standard error today; in `scry tui` that
   would draw over the screen.
+
+### Evidence
+
+- **Modules added or changed.** `run.rs` (`login` split: `sign_in`, the
+  core, takes an `Attempt` with a `Secret` — read, given or minted — and
+  prints nothing; `keep` stores secret then profile; `installation`;
+  `trust` shared by `--pin`/`--ca` and the dialog; `mint` runs `scryned
+  token new` with its standard error captured; `use_profile` and the
+  installation ID write through `Profiles::update`); `route.rs`
+  (`bootstrap` takes `quiet`, capturing standard error into the failure;
+  `remote_login` mints through `run::mint`); `profiles.rs` (`locked`, an
+  exclusive `File::lock` on a sibling `.lock` file; `Profiles::update`;
+  `PendingFile` put and remove locked); `secrets.rs` (`FileSecrets` set
+  and delete locked); new `tui/workspaces.rs` (the dialog, `Login`,
+  `News`, the `log_in` job); `tui/mod.rs` (`dial` per profile; `Loops`
+  owns the worker senders and `Jobs`, adds a worker at the next index on
+  `News::Added`; the logins' channel; the local daemon checked each second
+  while there are no workspaces; module map row); `tui/jobs.rs`
+  (`Jobs::add`); `tui/app.rs` (`Effect::AddWorkspace`, `add_workspace`
+  for real, `set_local_daemon`, `wants_local_daemon`); `tui/app/keys.rs`,
+  `tui/app/mouse.rs`, `tui/screen.rs` (`Overlay::Workspace`, keys, paste,
+  clicks; an offer row runs on one click or Enter); `tui/actions.rs`,
+  `tui/commands.rs` (`Cmd::AddWorkspace` `Ctrl+K p n`,
+  `Cmd::ConnectThisMachine` `Ctrl+K p l`, both `Needs::Nothing`);
+  `tui/navigator.rs` (`Key::Offer`, `local_daemon`, the empty state's
+  explanation and offers); `integration-tests/src/sandbox.rs`
+  (`Sandbox::empty`, `Sandbox::started_empty`).
+- **Tests added.** profiles:
+  `concurrent_changes_lose_no_record_or_profile`; secrets:
+  `concurrent_sets_lose_no_secret` (both fail with the lock taken out);
+  workspaces: `the_empty_state_explains_a_workspace_and_offers_to_add_one`,
+  `add_workspace_for_this_machine_asks_nothing`,
+  `a_failed_wss_login_says_why_and_keeps_the_values`,
+  `a_wss_trust_is_a_pin_a_ca_file_or_the_systems`,
+  `values_are_checked_before_a_login`,
+  `a_containers_name_follows_until_one_is_typed`,
+  `routes_and_fields_answer_clicks`, `connect_to_this_machine_asks_nothing`;
+  `tests/navigator.rs`:
+  `add_workspace_for_this_machine_asks_nothing_and_connects` (stops the
+  daemon it starts with a `Detached` guard),
+  `connect_to_this_machine_once_a_daemon_answers`,
+  `add_workspace_over_wss_says_why_a_wrong_secret_fails_and_keeps_the_values`,
+  `add_workspace_for_a_podman_container`,
+  `add_workspace_for_a_docker_container` (Linux; skip through
+  `require::skip` without the engine; both ran here).
+- **Test count.** 827 before, 842 after.
+- **Checks.** All nine pass: fmt, clippy, test (842 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests changed.** `tui/app/tests.rs`
+  `the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  scrolls help 23 rows, not 21, past the two new Projects commands. No
+  navigator text changed.
+- **Deviations.** SSH host is a route in the dialog, but submitting it
+  refuses with "run `scry login --ssh …` in a shell" until Phase 03
+  (a run without BatchMode could prompt over the screen). Containers take
+  a Remote scry field (default `scry`), since the test container's `scry`
+  is `/opt/scryne/scry`; no user or published-port field. Pin or CA is
+  one field: 64 hex digits (with or without `sha256:`) is a pin, other
+  text a CA PEM file read when the login runs, empty the system's roots.
+  A name a workspace or stored profile already has is refused (re-adding a
+  hidden profile is Phase 04). The added profile becomes current only when
+  none is. Esc during a login closes the dialog; the login carries on and
+  its outcome goes to the status line. Review captures of the dialog and
+  empty state are left to Phase 10's `24-empty-states` and
+  `25-workspace-dialogs`.
+- **Drafts used.** None of questions 03.
+- **Developer observations.** None added.
 
 ## Phase 03 - SSH login inside the TUI
 

@@ -1,0 +1,302 @@
+//! Add workspace… and Connect to this machine in the model: the empty
+//! state's offers, the dialog's fields and checks, and a login's outcome.
+
+use std::collections::BTreeMap;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use super::*;
+use crate::tui::app::{Overlay, plain, text};
+use crate::tui::commands::{Cmd, Target};
+use crate::tui::glyphs::GlyphSet;
+use crate::tui::model::RouteKind;
+
+fn empty() -> App {
+    let mut app = App::new(Vec::new(), GlyphSet::Unicode, BTreeMap::new(), false, false);
+    screen(&mut app);
+    app
+}
+
+fn screen(app: &mut App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    text(terminal.backend().buffer()).join("\n")
+}
+
+fn dialog(app: &App) -> Dialog {
+    match app.overlay() {
+        Some(Overlay::Workspace(dialog)) => (**dialog).clone(),
+        other => panic!("no Add workspace dialog: {other:?}"),
+    }
+}
+
+fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
+    app.key(plain(code))
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+}
+
+/// The login the effects ask for; writing the client state may come too.
+fn login(effects: &[Effect]) -> Login {
+    let mut logins = effects.iter().filter(|effect| **effect != Effect::Persist);
+    match (logins.next(), logins.next()) {
+        (Some(Effect::AddWorkspace(login)), None) => (**login).clone(),
+        _ => panic!("no login: {effects:?}"),
+    }
+}
+
+/// The effects ask for no login.
+fn no_login(effects: &[Effect]) -> bool {
+    !effects.iter().any(|effect| matches!(effect, Effect::AddWorkspace(_)))
+}
+
+/// Where `needle` is on the screen.
+fn find(screen: &str, needle: &str) -> (u16, u16) {
+    for (row, line) in screen.lines().enumerate() {
+        if let Some(at) = line.find(needle) {
+            let column = line[..at].chars().count();
+            return (u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+        }
+    }
+    panic!("no {needle:?} on\n{screen}");
+}
+
+fn click(app: &mut App, (column, row): (u16, u16)) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        effects.extend(app.mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }));
+    }
+    effects
+}
+
+/// Empty state 1: with no profiles, what a workspace is and Add
+/// workspace…; Connect to this machine only once a daemon here answers.
+#[test]
+fn the_empty_state_explains_a_workspace_and_offers_to_add_one() {
+    let mut app = empty();
+    let shown = screen(&mut app);
+    assert!(shown.contains("No workspaces."), "{shown}");
+    assert!(shown.contains("A workspace is a scryned daemon on") && shown.contains("remote host."), "{shown}");
+    assert!(shown.contains("+ Add workspace…"), "{shown}");
+    assert!(!shown.contains("Connect to this machine"), "no daemon answers:\n{shown}");
+    assert!(app.wants_local_daemon());
+    app.set_local_daemon(true);
+    let shown = screen(&mut app);
+    assert!(shown.contains("+ Connect to this machine"), "{shown}");
+    app.set_local_daemon(false);
+    assert!(!screen(&mut app).contains("Connect to this machine"));
+}
+
+/// Clicking the offer opens the dialog on this machine, named `local`;
+/// Enter logs in, asking nothing: the local route, a minted token, the
+/// administration channel quiet.
+#[test]
+fn add_workspace_for_this_machine_asks_nothing() {
+    let mut app = empty();
+    let shown = screen(&mut app);
+    assert!(no_login(&click(&mut app, find(&shown, "Add workspace…"))));
+    let opened = dialog(&app);
+    assert_eq!((opened.way, opened.name.as_str(), opened.focus), (Way::ThisMachine, "local", Field::Route));
+    assert_eq!(opened.fields(), [Field::Route, Field::Name]);
+    let shown = screen(&mut app);
+    assert!(shown.contains("This machine") && shown.contains("asks nothing"), "{shown}");
+    let asked = login(&press(&mut app, KeyCode::Enter));
+    assert_eq!(asked.name, "local");
+    assert_eq!(asked.attempt.route, Route::Local);
+    assert_eq!(asked.attempt.secret, Secret::Mint);
+    assert!(asked.attempt.quiet && asked.ca.is_none());
+    assert_eq!(dialog(&app).running, Some(asked.request));
+    assert!(screen(&mut app).contains("Logging in to local…"));
+    assert!(no_login(&press(&mut app, KeyCode::Enter)), "one login at a time");
+
+    let workspace = Workspace::new("local", Id::new("w1").unwrap(), true).with_route(RouteKind::Local);
+    app.workspace_added(asked.request, workspace);
+    assert!(app.overlay().is_none(), "the dialog closes");
+    assert_eq!(app.workspaces().len(), 1);
+    assert_eq!(app.nav().selected, Some(Key::Workspace("local".into())));
+    assert_eq!(app.notice(), Some("Added workspace local"));
+    assert!(!app.wants_local_daemon());
+    let shown = screen(&mut app);
+    assert!(shown.contains("local") && !shown.contains("No workspaces."), "{shown}");
+}
+
+/// WSS takes the URL, workspace ID, a pin and the secret, masked; a failed
+/// login returns to the dialog with its message, every value kept.
+#[test]
+fn a_failed_wss_login_says_why_and_keeps_the_values() {
+    let mut app = empty();
+    app.run(Cmd::AddWorkspace, Target::none());
+    press(&mut app, KeyCode::Left);
+    assert_eq!(dialog(&app).way, Way::Wss, "← turns from the first route to the last");
+    assert_eq!(
+        dialog(&app).fields(),
+        [Field::Route, Field::Url, Field::Workspace, Field::Trust, Field::Secret, Field::Name]
+    );
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "wss://beta.lan:7443/rpc");
+    assert_eq!(dialog(&app).name, "beta.lan", "the name follows the URL's host");
+    press(&mut app, KeyCode::Down);
+    type_text(&mut app, "w2");
+    press(&mut app, KeyCode::Tab);
+    let pin = "ab".repeat(32);
+    app.paste(&format!("sha256:{pin}"));
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "s3cret");
+    let shown = screen(&mut app);
+    assert!(!shown.contains("s3cret") && shown.contains("••••••"), "the secret is masked:\n{shown}");
+    let asked = login(&press(&mut app, KeyCode::Enter));
+    assert_eq!(asked.name, "beta.lan");
+    assert_eq!(asked.attempt.route, Route::Wss { url: "wss://beta.lan:7443/rpc".into() });
+    assert_eq!(asked.attempt.workspace, Some(Id::new("w2").unwrap()));
+    assert!(matches!(asked.attempt.trust, Some(Trust::Pin { .. })));
+    assert_eq!(asked.attempt.secret, Secret::Given("s3cret".into()));
+    assert!(!format!("{asked:?}").contains("s3cret"), "never shown in a debug line");
+
+    let before = dialog(&app);
+    app.login_failed(asked.request, "the daemon refused the token".into());
+    let after = dialog(&app);
+    assert_eq!(after.reason.as_deref(), Some("the daemon refused the token"));
+    assert_eq!(after.running, None);
+    assert_eq!(
+        (after.url, after.workspace, after.trust, after.secret),
+        (before.url, before.workspace, before.trust, before.secret)
+    );
+    assert!(screen(&mut app).contains("Not added: the daemon refused the token"));
+    assert_eq!(login(&press(&mut app, KeyCode::Enter)).name, "beta.lan", "tried again as it was");
+}
+
+/// A trust that is not a pin names a CA's PEM file, read when the login
+/// runs; an empty one trusts the system's certificates.
+#[test]
+fn a_wss_trust_is_a_pin_a_ca_file_or_the_systems() {
+    let mut dialog = Dialog { way: Way::Wss, url: "wss://h:1/rpc".into(), workspace: "w".into(), ..Dialog::default() };
+    dialog.secret = "s".into();
+    dialog.name = "h".into();
+    let ca = dialog.clone();
+    let login = Dialog { trust: "/etc/ca.pem".into(), ..ca }.login(1).unwrap();
+    assert_eq!(login.ca, Some(PathBuf::from("/etc/ca.pem")));
+    let system = dialog.login(1).unwrap();
+    assert_eq!((system.attempt.trust, system.ca), (Some(Trust::System), None));
+}
+
+/// What is wrong is said before any login starts, and the dialog stays.
+#[test]
+fn values_are_checked_before_a_login() {
+    let refused = |dialog: Dialog| dialog.login(1).unwrap_err();
+    let base = Dialog::default();
+    assert!(refused(Dialog { name: "a/b".into(), ..base.clone() }).contains("not a name"));
+    let wss = Dialog { way: Way::Wss, name: "w".into(), ..base.clone() };
+    assert!(refused(Dialog { url: "http://x".into(), ..wss.clone() }).contains("wss://host:port/rpc"));
+    let reachable = Dialog { url: "wss://x:1/rpc".into(), ..wss };
+    assert!(refused(reachable.clone()).contains("workspace ID"));
+    let named = Dialog { workspace: "w1".into(), ..reachable };
+    assert!(
+        refused(Dialog { trust: "sha256:zz".into(), ..named.clone() }).contains("secret"),
+        "a CA path, then the secret"
+    );
+    assert!(refused(named).contains("token secret"));
+    let podman = Dialog { way: Way::Podman, name: "c".into(), ..base.clone() };
+    assert!(refused(Dialog { container: "-v".into(), ..podman.clone() }).contains("not a container"));
+    assert!(refused(Dialog { container: "c1".into(), scry: " ".into(), ..podman }).contains("scry"));
+    let ssh = Dialog { way: Way::Ssh, destination: "dev@box".into(), name: "box".into(), ..base };
+    assert!(refused(ssh).contains("scry login --ssh dev@box"), "SSH inside scry tui is Phase 03's");
+
+    let mut app = empty();
+    app.add_workspace(Workspace::new("local", Id::new("w1").unwrap(), false));
+    app.run(Cmd::AddWorkspace, Target::none());
+    assert_eq!(dialog(&app).name, "local-2", "a name no workspace has");
+    press(&mut app, KeyCode::Down);
+    for _ in 0..2 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    assert!(no_login(&press(&mut app, KeyCode::Enter)));
+    assert!(dialog(&app).reason.unwrap().contains("named local is here already"));
+}
+
+/// Podman and Docker name the container and the scry in it; the name
+/// follows the container until one is typed, and sticks then.
+#[test]
+fn a_containers_name_follows_until_one_is_typed() {
+    let mut app = empty();
+    app.run(Cmd::AddWorkspace, Target::none());
+    press(&mut app, KeyCode::Right);
+    press(&mut app, KeyCode::Right);
+    assert_eq!(dialog(&app).way, Way::Podman);
+    press(&mut app, KeyCode::Down);
+    type_text(&mut app, "dev box");
+    assert_eq!(dialog(&app).name, "dev-box");
+    press(&mut app, KeyCode::Down);
+    for _ in 0.."scry".len() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    type_text(&mut app, "/opt/scryne/scry");
+    press(&mut app, KeyCode::Down);
+    assert_eq!(dialog(&app).focus, Field::Name);
+    press(&mut app, KeyCode::Backspace);
+    type_text(&mut app, "X");
+    press(&mut app, KeyCode::BackTab);
+    press(&mut app, KeyCode::BackTab);
+    type_text(&mut app, "2");
+    assert_eq!(dialog(&app).name, "dev-boX", "a typed name sticks");
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Right);
+    assert_eq!(dialog(&app).way, Way::Docker);
+    assert_eq!(dialog(&app).container, "dev box2", "the values stay across routes");
+    press(&mut app, KeyCode::Down);
+    for _ in 0..5 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    type_text(&mut app, "box");
+    let asked = login(&press(&mut app, KeyCode::Enter));
+    let Route::Container { engine, container, scry, .. } = asked.attempt.route else { panic!("{asked:?}") };
+    assert_eq!(
+        (engine, container.as_str(), scry.as_str()),
+        (crate::profiles::Engine::Docker, "devbox", "/opt/scryne/scry")
+    );
+    assert_eq!(asked.attempt.secret, Secret::Mint);
+    assert_eq!(asked.name, "dev-boX");
+}
+
+/// A click on a route chooses it, on a field focuses it.
+#[test]
+fn routes_and_fields_answer_clicks() {
+    let mut app = empty();
+    app.run(Cmd::AddWorkspace, Target::none());
+    let shown = screen(&mut app);
+    click(&mut app, find(&shown, "Docker"));
+    assert_eq!(dialog(&app).way, Way::Docker);
+    let shown = screen(&mut app);
+    let (_, row) = find(&shown, "Container");
+    let (column, _) = find(&shown, "Container");
+    click(&mut app, (column + 14, row));
+    assert_eq!(dialog(&app).focus, Field::Container);
+    let shown = screen(&mut app);
+    assert!(shown.contains("› Container"), "{shown}");
+}
+
+/// Connect to this machine logs in at once, asking nothing; with this
+/// machine a workspace already, it says so.
+#[test]
+fn connect_to_this_machine_asks_nothing() {
+    let mut app = empty();
+    app.set_local_daemon(true);
+    let shown = screen(&mut app);
+    let asked = login(&click(&mut app, find(&shown, "Connect to this machine")));
+    assert_eq!(
+        (asked.name.as_str(), &asked.attempt.route, &asked.attempt.secret),
+        ("local", &Route::Local, &Secret::Mint)
+    );
+    assert!(app.overlay().is_none());
+    app.login_failed(asked.request, "no daemon".into());
+    assert_eq!(app.notice(), Some("The workspace was not added: no daemon"));
+
+    app.add_workspace(Workspace::new("here", Id::new("w1").unwrap(), true));
+    assert!(no_login(&app.run(Cmd::ConnectThisMachine, Target::none())));
+    assert_eq!(app.notice(), Some("This machine is already the workspace here"));
+}

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::native::{self, Dial, Endpoint};
 use crate::profiles::{Engine, Route, Trust};
-use crate::run::{Error, Result, failed, local, scryned_exe};
+use crate::run::{Error, Result, failed, local, mint};
 
 /// What `scry remote login` prints: the descriptor and a token minted for
 /// this login.
@@ -124,8 +124,9 @@ pub fn endpoint(route: &Route, trust: Option<&Trust>, start: bool) -> Result<End
 
 /// Runs `scry remote login` over the administration channel once: `ssh`
 /// for an SSH route, `exec` for a container. Its standard error, prompts
-/// and host-key questions included, is the user's.
-pub async fn bootstrap(route: &Route, label: &str, start: bool) -> Result<Bootstrap> {
+/// and host-key questions included, is the user's; `quiet` captures it
+/// instead, into a failure's message, as `scry tui` needs.
+pub async fn bootstrap(route: &Route, label: &str, start: bool, quiet: bool) -> Result<Bootstrap> {
     let (program, args) = match route {
         Route::Ssh { destination, scry } => {
             let mut command = vec![scry.as_str(), "remote", "login", "--label", label];
@@ -145,13 +146,16 @@ pub async fn bootstrap(route: &Route, label: &str, start: bool) -> Result<Bootst
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(if quiet { Stdio::piped() } else { Stdio::inherit() })
         .output()
         .await
         .map_err(|error| failed(format!("cannot run {name}: {error}")))?;
     if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.trim();
+        let said = if said.is_empty() { String::new() } else { format!(": {said}") };
         return Err(failed(format!(
-            "{name} could not read the daemon's descriptor ({}); no token was received",
+            "{name} could not read the daemon's descriptor ({}); no token was received{said}",
             output.status
         )));
     }
@@ -171,20 +175,8 @@ pub fn remote_login(paths: &Paths, label: &str, start: bool) -> Result<()> {
         return Err(Error::Usage("a label is 1 to 128 bytes".into()));
     }
     let descriptor = local(paths, start)?;
-    let exe = scryned_exe()?;
-    let minted = std::process::Command::new(&exe)
-        .args(["token", "new", "--label", label])
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| failed(format!("cannot run {}: {error}", exe.display())))?;
-    let text = String::from_utf8_lossy(&minted.stdout);
-    let mut lines = text.lines();
-    let (Some(credential), Some(secret), true) = (lines.next(), lines.next(), minted.status.success()) else {
-        return Err(failed(format!("{} token new failed ({})", exe.display(), minted.status)));
-    };
-    let credential_id = Id::new(credential).map_err(|_| failed("scryned printed no credential ID"))?;
-    let bootstrap = Bootstrap { descriptor, credential_id, secret: secret.to_string() };
+    let (credential_id, secret) = mint(label)?;
+    let bootstrap = Bootstrap { descriptor, credential_id, secret };
     println!("{}", serde_json::to_string(&bootstrap).expect("a bootstrap serializes"));
     Ok(())
 }

@@ -139,6 +139,11 @@ impl Jobs {
         Self { dialers: dialers.to_vec(), updates }
     }
 
+    /// A workspace added while running, at the next index.
+    pub fn add(&mut self, dialer: Dialer) {
+        self.dialers.push(dialer);
+    }
+
     /// Runs a job as its own task.
     pub fn start(&self, job: Job) {
         let jobs = self.clone();

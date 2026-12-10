@@ -14,8 +14,9 @@ use crate::{ChildDaemon, World, fixtures, git, programs};
 
 /// Both workspaces and the host; the daemons stop when it is dropped.
 pub struct Sandbox {
-    /// Alpha's, beta's and the host's, in that order. Dropped first, so
-    /// each daemon stops before its directories go.
+    /// Alpha's, beta's and the host's, in that order ([`Sandbox::empty`]
+    /// has no alpha's). Dropped first, so each daemon stops before its
+    /// directories go.
     pub daemons: Vec<ChildDaemon>,
     /// The local workspace, whose client directory `scry tui` uses.
     pub alpha: World,
@@ -43,6 +44,37 @@ impl Sandbox {
     /// fixture agent's program in a launch profile not marked as an agent.
     pub fn with_agent_and_its_twin() -> Self {
         Self::build(Profiles::Twin)
+    }
+
+    /// A sandbox with no connection profiles, projects or roots, for the
+    /// empty states: beta's and the host's daemons run, alpha's does not.
+    /// Alpha's daemon directories and Shell launch profile are ready for
+    /// `scry tui` to start it ([`Sandbox::started_empty`]); a test that
+    /// does stops it.
+    pub fn empty() -> Self {
+        let (mut alpha, mut beta, mut host) = (World::new(), World::new(), World::new());
+        for world in [&mut alpha, &mut beta, &mut host] {
+            if cfg!(unix) {
+                world.env.push(("SHELL".into(), "/bin/sh".into()));
+            }
+        }
+        for world in [&alpha, &beta] {
+            std::fs::write(&world.paths.settings, SETTINGS).unwrap();
+        }
+        let daemons = vec![ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
+        Self { daemons, alpha, beta, host }
+    }
+
+    /// `scry tui` at `cols` by `rows` with the Unicode glyph set and
+    /// alpha's directories, which may start alpha's daemon (`SCRYNED_BIN`
+    /// names the built `scryned`), once its empty state is drawn.
+    pub fn started_empty(&self, cols: u16, rows: u16, env: &[(&str, &str)]) -> Tty {
+        let scryned = programs::scryned().to_string_lossy().into_owned();
+        let mut all = vec![("SCRYNED_BIN", scryned.as_str())];
+        all.extend_from_slice(env);
+        let tty = self.tui_with(cols, rows, &["--glyphs", "unicode"], &all);
+        tty.wait_for("No workspaces.");
+        tty
     }
 
     fn build(profiles: Profiles) -> Self {

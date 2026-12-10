@@ -63,6 +63,8 @@ impl Group {
 pub enum Key {
     /// The empty state, with no workspaces.
     Empty,
+    /// A row of an empty state that runs a command, such as Add workspace….
+    Offer(Cmd),
     Workspace(String),
     /// A note in place of a workspace's projects or a project's groups.
     Note(String, Option<Id>, String),
@@ -86,7 +88,7 @@ impl Key {
     /// The row this one sits under.
     pub fn parent(&self) -> Option<Key> {
         match self {
-            Self::Empty | Self::Workspace(_) => None,
+            Self::Empty | Self::Offer(_) | Self::Workspace(_) => None,
             Self::Project(workspace, _) | Self::Note(workspace, None, _) | Self::NoProject(workspace) => {
                 Some(Self::Workspace(workspace.clone()))
             }
@@ -136,7 +138,7 @@ impl Key {
     /// The workspace this row belongs to.
     pub fn workspace(&self) -> Option<&str> {
         match self {
-            Self::Empty => None,
+            Self::Empty | Self::Offer(_) => None,
             Self::Workspace(workspace)
             | Self::Note(workspace, ..)
             | Self::Project(workspace, _)
@@ -220,6 +222,9 @@ pub struct Navigator {
     selected_index: usize,
     /// The row drawn at the top.
     top: Option<Key>,
+    /// A daemon on this machine answers: the empty state offers Connect to
+    /// this machine.
+    pub local_daemon: bool,
 }
 
 impl Default for Navigator {
@@ -233,6 +238,7 @@ impl Default for Navigator {
             selected: None,
             selected_index: 0,
             top: None,
+            local_daemon: false,
         }
     }
 }
@@ -394,15 +400,34 @@ impl Navigator {
     /// Every row, top to bottom, laid out for `width` cells.
     pub fn entries(&self, workspaces: &[Workspace], look: Look<'_>, width: usize) -> Vec<Entry> {
         if workspaces.is_empty() {
-            let mut lines = vec![Line::from("No workspaces.")];
-            for row in wrap("Add one with `scry login`, then start `scry tui` again.", width) {
-                lines.push(Line::styled(row, look.styles.of(Role::TextMuted)));
-            }
-            return vec![Entry::new(Key::Empty, lines)];
+            return self.empty_entries(look, width);
         }
         let mut entries = Vec::new();
         for (index, workspace) in workspaces.iter().enumerate() {
             self.workspace_entries(workspace, index > 0, look, width, &mut entries);
+        }
+        entries
+    }
+
+    /// The empty state with no connection profiles: what a workspace is,
+    /// then Add workspace…, and Connect to this machine when a daemon here
+    /// answers.
+    fn empty_entries(&self, look: Look<'_>, width: usize) -> Vec<Entry> {
+        let mut lines = vec![Line::from("No workspaces.")];
+        let about = "A workspace is a scryned daemon on this machine, in a container or on a remote host.";
+        for row in wrap(about, width) {
+            lines.push(Line::styled(row, look.styles.of(Role::TextMuted)));
+        }
+        let mut entries = vec![Entry::new(Key::Empty, lines)];
+        let offers = [Cmd::AddWorkspace].into_iter().chain(self.local_daemon.then_some(Cmd::ConnectThisMachine));
+        for (index, cmd) in offers.enumerate() {
+            let line = Line::from(vec![
+                Span::styled("+ ", look.styles.of(Role::TextAccent)),
+                Span::styled(cmd.meta().label, look.styles.of(Role::Text)),
+            ]);
+            let mut entry = Entry::new(Key::Offer(cmd), vec![line]);
+            entry.gap = index == 0;
+            entries.push(entry);
         }
         entries
     }

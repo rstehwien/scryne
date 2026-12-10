@@ -2,6 +2,7 @@
 //! must serve. Secrets are kept apart, in [`crate::secrets`].
 
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -104,6 +105,21 @@ fn save<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     platform::write_private(path, &serde_json::to_vec_pretty(value).expect("client files serialize"))
 }
 
+/// Runs `work`, a read-modify-write of `path`, under an exclusive lock on
+/// the sibling lock file `path` with `.lock` for its extension, so that
+/// programs and threads changing the file at once lose none of each
+/// other's changes. Writes replace the file atomically, so a reader needs
+/// no lock.
+pub(crate) fn locked<T>(path: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    if let Some(dir) = path.parent() {
+        platform::private_dir(dir)?;
+    }
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
+    lock.lock()?;
+    // The lock is released when `lock` closes, after the work.
+    work()
+}
+
 /// A profile name: 1 to 64 letters, digits, `.`, `_` or `-`.
 pub fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -120,6 +136,22 @@ impl Profiles {
 
     pub fn save(&self, config: &Path) -> io::Result<()> {
         save(&Self::path(config), self)
+    }
+
+    /// Changes the stored profiles with `change`, under the file's lock:
+    /// what another program or thread stored meanwhile is kept. Saved only
+    /// when `change` changed something; its result is returned.
+    pub fn update<T>(config: &Path, change: impl FnOnce(&mut Self) -> T) -> io::Result<T> {
+        let path = Self::path(config);
+        locked(&path, || {
+            let mut profiles: Self = load(&path)?;
+            let before = profiles.clone();
+            let result = change(&mut profiles);
+            if profiles != before {
+                save(&path, &profiles)?;
+            }
+            Ok(result)
+        })
     }
 }
 
@@ -142,19 +174,23 @@ impl PendingStore for PendingFile {
     type Error = io::Error;
 
     fn put(&mut self, pending: &Pending) -> io::Result<()> {
-        let mut all = self.all()?;
-        all.retain(|record| {
-            !(record.workspace_id == pending.workspace_id && record.operation_id == pending.operation_id)
-        });
-        all.push(pending.clone());
-        save(&self.path, &all)
+        locked(&self.path, || {
+            let mut all = self.all()?;
+            all.retain(|record| {
+                !(record.workspace_id == pending.workspace_id && record.operation_id == pending.operation_id)
+            });
+            all.push(pending.clone());
+            save(&self.path, &all)
+        })
     }
 
     fn remove(&mut self, workspace_id: &Id, operation_id: &Id) -> io::Result<()> {
-        let mut all = self.all()?;
-        let before = all.len();
-        all.retain(|record| !(&record.workspace_id == workspace_id && &record.operation_id == operation_id));
-        if all.len() == before { Ok(()) } else { save(&self.path, &all) }
+        locked(&self.path, || {
+            let mut all = self.all()?;
+            let before = all.len();
+            all.retain(|record| !(&record.workspace_id == workspace_id && &record.operation_id == operation_id));
+            if all.len() == before { Ok(()) } else { save(&self.path, &all) }
+        })
     }
 
     fn list(&self, workspace_id: &Id) -> io::Result<Vec<Pending>> {
@@ -204,6 +240,38 @@ mod tests {
         assert_eq!(pending.list(&record.workspace_id).unwrap(), vec![record.clone()]);
         pending.remove(&record.workspace_id, &record.operation_id).unwrap();
         assert_eq!(pending.list(&record.workspace_id).unwrap(), Vec::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Threads putting distinct pending records and profiles at once, each
+    /// a read-modify-write of one file, lose none of them.
+    #[test]
+    fn concurrent_changes_lose_no_record_or_profile() {
+        let dir = std::env::temp_dir().join(format!("scry-profiles-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let workspace = Id::new("w1").unwrap();
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let (dir, workspace) = (&dir, &workspace);
+                scope.spawn(move || {
+                    for n in 0..10 {
+                        let record = Pending {
+                            workspace_id: workspace.clone(),
+                            operation_id: Id::new(format!("op{thread}-{n}")).unwrap(),
+                            method: "file.save".into(),
+                            params: scryne_protocol::types::Object::new(),
+                            sent_ms: 1,
+                        };
+                        PendingFile::new(dir).put(&record).unwrap();
+                        let name = format!("p{thread}-{n}");
+                        let profile = Profile { route: Route::Local, workspace_id: workspace.clone(), trust: None };
+                        Profiles::update(dir, |profiles| profiles.profiles.insert(name, profile)).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(PendingFile::new(&dir).list(&workspace).unwrap().len(), 80);
+        assert_eq!(Profiles::load(&dir).unwrap().profiles.len(), 80);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

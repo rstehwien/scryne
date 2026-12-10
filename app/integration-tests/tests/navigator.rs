@@ -1,7 +1,7 @@
 //! Spec 018's navigator end to end: the built `scry tui` in a terminal
 //! session of the sandbox's host daemon, against its temporary workspaces.
 
-use scryne_integration_tests::{Key, Sandbox, Shot, out};
+use scryne_integration_tests::{ChildDaemon, Detached, Key, Sandbox, Shot, Tty, out};
 
 /// Atlas's project ID on alpha.
 fn atlas(sandbox: &Sandbox) -> String {
@@ -68,4 +68,130 @@ fn agents_and_shells_are_told_apart_by_launch_profile_alone() {
     for (_, row) in rows_with(&shot, "◆ Fixture agent").into_iter().chain(rows_with(&shot, "❯ Fixture shell")) {
         assert!(row.starts_with("   ") && !row.starts_with("    "), "one step under the label: {row:?}");
     }
+}
+
+/// The band of the workspace `name` shows `route ●`: connected.
+fn connected(tty: &Tty, name: &str, route: &str) -> Shot {
+    tty.wait_until(&format!("{name} connected over {route}"), |shot| {
+        rows_with(shot, name).iter().any(|(_, row)| row.ends_with(&format!("{route} ●")))
+    })
+}
+
+/// Spec acceptance 3, this machine: from no profiles and no daemon, Add
+/// workspace… for this machine asks nothing, starts alpha's daemon, mints
+/// its token, and the band shows `local ●`; the profile is stored and
+/// current.
+#[test]
+fn add_workspace_for_this_machine_asks_nothing_and_connects() {
+    let sandbox = Sandbox::empty();
+    // Stops the daemon this test starts through the TUI, however it ends.
+    let _started = Detached::started_by(&sandbox.alpha, None);
+    let tty = sandbox.started_empty(120, 32, &[]);
+    let shot = tty.shot();
+    assert!(shot.contains("A workspace is a scryned daemon on"), "{}", shot.text());
+    assert!(!shot.contains("Connect to this machine"), "no daemon answers:\n{}", shot.text());
+    tty.click(shot.locate("Add workspace…"));
+    tty.wait_for("asks nothing");
+    tty.key(Key::Enter);
+    connected(&tty, "local", "local");
+    let profiles = sandbox.alpha.profiles();
+    assert!(profiles.contains("\"local\"") && profiles.contains("\"current\": \"local\""), "{profiles}");
+    assert!(sandbox.alpha.descriptor().url.starts_with("wss://"), "alpha's daemon runs");
+}
+
+/// Spec acceptance 3's other half: Connect to this machine appears once a
+/// daemon here answers, and connects without asking.
+#[test]
+fn connect_to_this_machine_once_a_daemon_answers() {
+    let sandbox = Sandbox::empty();
+    let tty = sandbox.started_empty(120, 32, &[]);
+    assert!(!tty.shot().contains("Connect to this machine"));
+    let _alpha = ChildDaemon::serve(&sandbox.alpha);
+    let shot = tty.wait_for("Connect to this machine");
+    tty.click(shot.locate("Connect to this machine"));
+    connected(&tty, "local", "local");
+}
+
+/// WSS with beta's URL, workspace ID and pin: a wrong secret returns to
+/// the dialog with the daemon's message and every value kept; the minted
+/// secret then connects.
+#[test]
+fn add_workspace_over_wss_says_why_a_wrong_secret_fails_and_keeps_the_values() {
+    let sandbox = Sandbox::empty();
+    let tty = sandbox.started_empty(140, 32, &[]);
+    tty.click(tty.shot().locate("Add workspace…"));
+    tty.wait_for("asks nothing");
+    let descriptor = sandbox.beta.descriptor();
+    let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
+    tty.key(Key::Left);
+    tty.wait_for("Workspace ID");
+    tty.key(Key::Tab);
+    tty.paste(&descriptor.url);
+    tty.key(Key::Tab);
+    tty.paste(descriptor.workspace_id.as_str());
+    tty.key(Key::Tab);
+    tty.paste(&format!("sha256:{}", pin.as_str().unwrap()));
+    tty.key(Key::Tab);
+    tty.type_text("wrong");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Not added:");
+    assert!(shot.contains(&descriptor.url) && shot.contains(descriptor.workspace_id.as_str()), "{}", shot.text());
+    assert!(shot.contains("•••••") && !shot.contains("wrong"), "{}", shot.text());
+    assert!(!sandbox.alpha.profiles().contains("127.0.0.1"), "nothing stored: {}", sandbox.alpha.profiles());
+    for _ in 0.."wrong".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.paste(&sandbox.beta.mint());
+    tty.key(Key::Enter);
+    connected(&tty, "127.0.0.1", "wss");
+    assert!(sandbox.alpha.profiles().contains("\"127.0.0.1\""), "{}", sandbox.alpha.profiles());
+}
+
+/// Podman or Docker, when this host has it: the container's `scry` mints
+/// the token over exec, asking nothing. Linux only: the container runs
+/// this build's binaries.
+#[cfg(target_os = "linux")]
+fn add_container(engine: &str) {
+    use scryne_integration_tests::{container, free_port, require::skip};
+    let container = match container(engine, free_port()) {
+        Ok(container) => container,
+        Err(why) => {
+            skip(&format!("Add workspace… for {engine}"), engine, &why);
+            return;
+        }
+    };
+    let sandbox = Sandbox::empty();
+    // The engine finds its containers under the user's own home.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let tty = sandbox.started_empty(140, 32, &[("HOME", &home)]);
+    tty.click(tty.shot().locate("Add workspace…"));
+    tty.wait_for("asks nothing");
+    tty.keys(&if engine == "podman" { vec![Key::Right, Key::Right] } else { vec![Key::Right, Key::Right, Key::Right] });
+    tty.wait_for("Remote scry");
+    tty.key(Key::Down);
+    tty.paste(&container.name);
+    tty.key(Key::Down);
+    tty.keys(&[Key::Backspace; 4]);
+    tty.paste("/opt/scryne/scry");
+    tty.key(Key::Enter);
+    tty.wait_until(&format!("the {engine} band connected"), |shot| {
+        shot.lines().iter().any(|line| row(line).ends_with(&format!("{engine} ●")))
+    });
+    let profiles = sandbox.alpha.profiles();
+    assert!(
+        profiles.contains(&format!("\"engine\": \"{engine}\"")) && profiles.contains(&container.name),
+        "{profiles}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn add_workspace_for_a_podman_container() {
+    add_container("podman");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn add_workspace_for_a_docker_container() {
+    add_container("docker");
 }

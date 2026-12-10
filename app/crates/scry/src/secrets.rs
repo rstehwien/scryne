@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use scryned::platform;
 
+use crate::profiles::locked;
+
 pub trait Secrets {
     fn get(&self, profile: &str) -> io::Result<Option<String>>;
     fn set(&self, profile: &str, secret: &str) -> io::Result<()>;
@@ -44,17 +46,21 @@ impl Secrets for FileSecrets {
     }
 
     fn set(&self, profile: &str, secret: &str) -> io::Result<()> {
-        let mut secrets = self.load()?;
-        secrets.insert(profile.to_string(), secret.to_string());
-        self.save(&secrets)
+        locked(&self.path, || {
+            let mut secrets = self.load()?;
+            secrets.insert(profile.to_string(), secret.to_string());
+            self.save(&secrets)
+        })
     }
 
     fn delete(&self, profile: &str) -> io::Result<()> {
-        let mut secrets = self.load()?;
-        if secrets.remove(profile).is_some() {
-            self.save(&secrets)?;
-        }
-        Ok(())
+        locked(&self.path, || {
+            let mut secrets = self.load()?;
+            if secrets.remove(profile).is_some() {
+                self.save(&secrets)?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -120,6 +126,27 @@ mod tests {
         store.delete("local").unwrap();
         assert_eq!(store.get("local").unwrap(), None);
         assert_eq!(store.get("other").unwrap().as_deref(), Some("s2"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Threads setting distinct secrets at once lose none of them.
+    #[test]
+    fn concurrent_sets_lose_no_secret() {
+        let dir = std::env::temp_dir().join(format!("scry-secrets-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("secrets.json");
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    let store = FileSecrets { path: path.clone() };
+                    for n in 0..10 {
+                        store.set(&format!("p{thread}-{n}"), "s").unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(FileSecrets { path }.load().unwrap().len(), 80);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
