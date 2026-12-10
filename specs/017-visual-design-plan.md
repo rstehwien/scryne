@@ -1,0 +1,517 @@
+# Plan 017-visual-design
+
+Spec: [017-visual-design-spec.md](017-visual-design-spec.md).
+Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+
+## Run rules
+
+Phases 01–14 run one at a time, each in a fresh subagent; Phase 15 is the
+developer's. Every agent phase follows these rules.
+
+- Pass all nine checks in `AGENTS.md`, the Windows cross-build and
+  `cargo audit` included, before marking a phase complete.
+- No new crate. `syntect`'s `plist-load` (already on through
+  `default-fancy`) loads the bundled Tokyo Night `.tmTheme`; `toml` reads
+  themes. The bundled theme and the icon table adapted from Fresh
+  (GPL-3.0) keep their notices and name their source repository and commit;
+  confirm the theme's licence is GPL-3.0-compatible before adding it. Stop
+  and report if a crate seems needed or a licence fails.
+- Tests never touch the user's own daemon, client directories (`tui.toml`,
+  `themes/`) or Trash: they use temporary client directories, the sandbox
+  and temporary daemons, and set `COLORTERM` and `NO_COLOR` themselves.
+- A check a test can make is a test, run by `cargo test --workspace` on
+  Linux, macOS and Windows. Model tests use `TestBackend` beside their
+  module (`tui/app/tests.rs`, `tui/docview/tests.rs`, …); end-to-end tests
+  go in `app/integration-tests/tests/tui.rs` with `Sandbox` and `Tty`;
+  each new widget state gets review captures in `app/integration-tests/captures/`
+  listed in `tests/captures.rs`.
+- Each phase ends with an Evidence block under its heading: modules added
+  or changed, tests added, check results, deviations, and any developer
+  observations added to Phase 15.
+- A developer observation is never marked passed by an agent and never
+  stops the run.
+
+## Gaps
+
+- `specs/017-visual-design-spec.md:102`: `high-contrast` has no colours, syntax theme or terminal palette in the spec or mockup; Phase 04 drafts them and `017-visual-design-questions-03.md` asks the developer to confirm.
+- `specs/017-visual-design-spec.md:194`: the mockup's Documents-focused screen draws 018's navigator and 019's Layout button and has no `high-contrast` version; Phase 13 compares only 017's elements and gives `high-contrast` no reference.
+- `app/crates/scry/src/tui/app/mouse.rs:76`: `Drop` has no tab-strip insert and `drop_at` (line 119) splits only right and bottom; Phase 09 adds the insert, and the edge bands stay right and bottom.
+- `app/integration-tests/src/capture.rs:274`: a capture script cannot choose a theme or environment; Phase 03 adds it.
+
+## Phase 01 - State ownership
+
+Goal: each TUI module's state is private to it and written only through its owner's methods (015 debt T1).
+
+### Tasks
+- [ ] List every `pub(super)` field on `App` (`tui/app.rs`) and the modules
+      writing it (`editing`, `actions`, `entries`, `docview`, `screen`,
+      `recovery`, `newfile`, `buffer`, `scripted`, `attachments`, `browse`).
+- [ ] Move each concern's fields into a struct in its own module with
+      private fields, as `Pointing` in `app/mouse.rs` does: documents and
+      reads (`docview`), drafts and Review (`editing`), file jobs
+      (`entries`), probes (`newfile`), recovery, the finder (`browse`).
+- [ ] Shared fields (`notice`, `overlay`, `menu`, `focus`, `hits`, `dirty`,
+      `cursor`) stay with `app` and change through named methods
+      (`notify`, `open_overlay`, `mark_dirty`, …).
+- [ ] A source test in `tui/app/tests.rs` fails when `App` or a concern's
+      state struct declares a field wider than private; privacy then makes
+      the compiler refuse writes from other modules.
+- [ ] Tick T1 in `specs/015-groundwork-final-review.md`.
+
+### Acceptance criteria
+- The ownership test passes; behaviour is unchanged: every existing unit,
+  `tests/tui.rs` and capture test passes with no edits to its assertions.
+
+### Out of scope
+- Any visual change; new state for themes or hover.
+
+### Risks / blockers
+- About 200 writes across 11 modules; if the diff gets large, land it module
+  by module inside the phase, running the tests after each.
+
+### Notes
+- Keep the integration-test accessors (`App::workspaces` and the like) as
+  read-only methods.
+
+## Phase 02 - Style roles and the style module
+
+Goal: every cell is drawn through a named role resolved by one style module, with `terminal` and `NO_COLOR` working.
+
+### Tasks
+- [ ] `tui/style.rs` (new): `Role` with every role in the spec's table,
+      `Theme` (fg, bg, modifiers per role; a missing role takes its group's
+      first), `Styles` (the active theme plus `NO_COLOR`), and the built-in
+      `terminal` theme from the theme colours table.
+- [ ] Replace every `Color::`, `Style::new()…` and `dim()` in `screen`,
+      `docview`, `markdown`, `highlight`, `summary`, `terminal`, `navigator`,
+      `menus`, `palette`, `location`, `entries`, `editing`, `attention`,
+      `about`, `newfile`, `scripted` with `Styles::of(Role)`.
+- [ ] Move into the style module: syntect colour conversion
+      (`highlight.rs:61`), session colour mapping (`terminal.rs:188`), the
+      diagram background (`render.rs:365`), and `App::color`.
+- [ ] `NO_COLOR` keeps modifiers and drops every colour in every theme.
+- [ ] Unit tests: every role resolves in `terminal`; group fallback;
+      `NO_COLOR` yields no colour.
+- [ ] Source test: any file under `src/tui/` but the style module that
+      names `Color::` or a colour constructor fails it.
+
+### Acceptance criteria
+- Spec acceptance 2 passes; tests compare styles with `Styles::of(Role)`,
+  never with a colour.
+- Existing captures and `tests/tui.rs` pass; chrome geometry is unchanged.
+
+### Out of scope
+- RGB themes, theme files, any new chrome.
+
+### Risks / blockers
+- Markdown and Diff use colours no role names; map them as Notes says
+  rather than adding roles.
+
+### Notes
+- Markdown: headings `title.focused` bold, links `text.accent` underlined,
+  quotes and rules `text.muted`, inline code `text.soft`, notes
+  `attention.input` italic. Diff lines `diff.added` / `diff.removed`, hunk
+  headers `text.accent`. Summary glyphs use their `attention.*` and `git.*`
+  roles.
+
+## Phase 03 - Captures across themes
+
+Goal: capture scripts choose a theme and environment, and every capture is checked for RGB under `terminal`, 16 colours and `NO_COLOR`.
+
+### Tasks
+- [ ] Capture format (`src/capture.rs`, `captures/README.md`): leading
+      steps `theme NAME` (writes `theme` to the sandbox client's `tui.toml`),
+      `env NAME VALUE`, `glyphs SET`, and `themes A B C` to run the script
+      once per theme with captures named `<capture>.<theme>`.
+- [ ] `Sandbox::tui_with` pins `COLORTERM` (empty unless a step sets it).
+- [ ] `tests/captures.rs`: each script also runs as `theme terminal`, with
+      `COLORTERM` empty and no theme, and with `NO_COLOR=1`; each capture's
+      runs (`Shot` fg and bg) hold no `Color::Rgb`.
+- [ ] The HTML index groups a script's captures by theme.
+
+### Acceptance criteria
+- Spec acceptance 1's capture half passes for all existing scripts.
+- Parser tests cover the new steps and their refusals.
+
+### Out of scope
+- New captures for new widgets (each later phase adds its own).
+
+### Risks / blockers
+- Three extra runs per script lengthen the suite; reuse one sandbox per
+  script and restart only `scry tui` between variants.
+- A fixture session emitting RGB would pass through under `terminal`;
+  fixtures must stay within 16 colours.
+
+### Notes
+- `theme` works only after Phase 04 adds the setting; until then the
+  harness writes it and the TUI ignores it.
+
+## Phase 04 - Built-in themes and session colours
+
+Goal: `tokyo-night`, `catppuccin-latte` and `high-contrast` ship with their syntax themes and terminal palettes, chosen by `theme` or `COLORTERM`.
+
+### Tasks
+- [ ] Built-in themes as TOML in `tui/style/themes/` (included at build),
+      the same format as user themes (Phase 05), each with `syntax` and a
+      `[terminal]` table of 16 colours plus default foreground and background.
+- [ ] `tokyo-night` and `catppuccin-latte` role values from the spec's theme
+      colours table; unlisted roles from the family's palette.
+- [ ] `high-contrast` drafted from a published high-contrast theme with a
+      GPL-compatible licence (source and notice kept); values recorded in
+      `017-visual-design-questions-03.md` for the developer to confirm.
+- [ ] Bundle Tokyo Night's `.tmTheme` with its licence notice; Latte from
+      `two-face`; `terminal` keeps the ANSI theme. `highlight.rs` takes the
+      active theme's syntax.
+- [ ] `config.rs`: `theme` setting; unset, `tokyo-night` when `COLORTERM`
+      is `truecolor` or `24bit`, else `terminal` (read in `tui/mod.rs`).
+- [ ] Session colours: in RGB themes ANSI 0–15 and default fg/bg map to
+      `[terminal]`; 16–255 and RGB pass through; `terminal` passes all.
+- [ ] Tests: spec acceptance 6; every role resolves in every built-in;
+      Latte's badge roles reach 3:1 on every Latte surface; default by
+      `COLORTERM`.
+
+### Acceptance criteria
+- Spec acceptance 6 and the first half of acceptance 1 pass.
+
+### Out of scope
+- User themes, overrides, Theme…; more families (later theme files).
+
+### Risks / blockers
+- `high-contrast`'s values are a draft until the developer answers
+  questions-03; nothing waits on that answer.
+
+### Notes
+- Changing themes rebuilds highlighted documents; cache by theme.
+
+## Phase 05 - User themes, overrides and Theme…
+
+Goal: user theme files and role overrides load or are refused with their line, and Theme… previews, restores and persists.
+
+### Tasks
+- [ ] Theme files in the client configuration directory's `themes/`, with
+      `extends`; `[theme.roles]` in `tui.toml` overrides the active theme.
+- [ ] A file that does not parse, or names an unknown role or colour, is
+      not applied; the notice names file, line and problem (`toml` spans);
+      the previous theme stays.
+- [ ] `Cmd::Theme` (Views category) opens a picker of every theme; moving
+      the selection previews; Enter saves `theme` (`config::save_theme`,
+      keeping other keys, as `save_glyphs` does); Escape restores.
+- [ ] Unit tests: a user theme, `extends`, an override, broken files.
+- [ ] `tests/tui.rs`: Theme… previews, Escape restores, Enter persists
+      across a restart (spec acceptance 3 and its acceptance 4 Theme part).
+
+### Acceptance criteria
+- The tests above pass; a theme switch changes no text or layout (a test
+  compares `screen::text` before and after).
+
+### Out of scope
+- Reloading theme files while running; a theme editor.
+
+### Risks / blockers
+- Picker preview needs a selection-moved hook in `palette.rs`; keep it to
+  `Pick::Theme`.
+
+### Notes
+- A user theme without `extends` takes `terminal`'s syntax and session
+  colours.
+
+## Phase 06 - Icons
+
+Goal: chrome icons and file-type icons exist in all three glyph sets and show in Glyph check.
+
+### Tasks
+- [ ] `glyphs.rs`: workspace by route, project, branch, folder-open,
+      source/preview/diff, close, modified, filter, search, history, with
+      the mockup README's Nerd names; `unicode` and `ascii` forms; one
+      workspace glyph (`▣`, `#`) outside `nerd`.
+- [ ] `tui/icons.rs` (new): about 60 extensions and names adapted from
+      Fresh's `view/file_icons.rs` (commit `c3b9259846fd`), with its notice;
+      generic file icon otherwise and in `unicode` and `ascii`.
+- [ ] Use file icons in the navigator, tabs (label) and Find file.
+- [ ] Glyph check (`screen.rs` `glyph_check`) shows the new icons.
+- [ ] Tests: every icon is one cell and has three forms; lookups by name and
+      extension; Glyph check lists them.
+
+### Acceptance criteria
+- The tests above pass; a capture shows Glyph check with the icons.
+
+### Out of scope
+- Git status icons (letters stay); navigator accordion (018).
+
+### Risks / blockers
+- Fresh's table may name icons outside the Nerd Font Mono width rules;
+  keep only one-cell codepoints.
+
+### Notes
+- The width test in `glyphs.rs` covers the new entries.
+
+## Phase 07 - Panels, dividers and status line
+
+Goal: groups draw without boxes, separated by one-cell dividers with heavy focused edges, over the new status line and session footer.
+
+### Tasks
+- [ ] `tui/chrome.rs` (new): title row, divider, keycap.
+- [ ] `layout.rs`: groups separated by one divider cell instead of two
+      borders; `Divider::rect` is that cell.
+- [ ] `screen.rs` `draw_group`: no `Block`; the navigator and Attention get
+      a title row on `surface.strip` over `surface.navigation` (counts and
+      toggles right); a group with tabs uses its strip as title; drop `▶`.
+- [ ] Focused group's edges heavy in `border.focused` with `┨ ┡ ┩` joins;
+      `ascii` uses `=` and bold `|`; stale panels per the Values table.
+- [ ] Status line on `surface.strip`: `Input → target · project ·
+      workspace`, the selection's path in `text.disabled`, keycaps `Ctrl+K
+      Commands` and `Ctrl+P Palette`.
+- [ ] Session footer as the view's bottom row (free, held here, held
+      elsewhere); Fit asks for the view minus the footer.
+- [ ] Tests: divider geometry, focused edges in each glyph set, unfocused
+      content styled as focused, status line text, footer states.
+- [ ] Captures in the three themes: panels focused, unfocused, stale.
+
+### Acceptance criteria
+- The tests pass; existing tests updated only where geometry changed.
+
+### Out of scope
+- Tabs, hover, menus, scrollbars; the Layout button (019).
+
+### Risks / blockers
+- Groups grow (one divider cell for two borders, no top or bottom border); size assertions in `tests/tui.rs` and
+  `layout.rs` thresholds shift; check compact collapse still triggers.
+
+### Notes
+- A group holding the navigator or Attention with other tabs keeps a strip.
+
+## Phase 08 - Hover and drag
+
+Goal: every recorded hit highlights under the pointer and names itself, redrawing only when the target changes, and drags follow the spec's threshold and zones.
+
+### Tasks
+- [ ] `app/mouse.rs`: `Pointing` keeps the hovered `Hit`; `Hit::name()`
+      gives the status-line name; a move that keeps the target returns no
+      redraw, and the event loop (`tui/mod.rs`) skips that draw.
+- [ ] Hover states for nav and Attention rows (`surface.hover`), keycaps,
+      segments, dividers (`divider.hover`).
+- [ ] 3-cell drag threshold for tabs; divider drag resizes live (exists).
+- [ ] Drop zones: wash and border (`dropzone`, `dropzone.border`) over the
+      target, right and bottom 25 % bands split, centre moves; release
+      outside any zone leaves the tab.
+- [ ] Tests: hover redraw decision; names; threshold; zones.
+- [ ] `tests/tui.rs`: dragging a divider resizes; a tab drag draws its zone.
+- [ ] Captures (three themes): hover, divider hover and drag, each zone.
+
+### Acceptance criteria
+- Spec acceptance 4's divider and drop-zone parts pass.
+
+### Out of scope
+- New drop targets beyond the spec's; arrangement commands (019).
+
+### Risks / blockers
+- Terminals that report motion only with a button held send no hover;
+  that is a developer observation.
+
+### Notes
+- `08-hover` and `09-tab-drag` captures are updated, not replaced.
+
+## Phase 09 - Tab strip and presentation row
+
+Goal: tabs look like tabs and documents get the presentation row and current-line gutter.
+
+### Tasks
+- [ ] Tab strip on `surface.strip`: icon, name, close; one cell between
+      tabs; group name right; active focused, active unfocused, inactive,
+      hover, temporary, dragging; `×` with hover pill and pressed, `●` when
+      modified; `‹` `›` overflow keeping the active tab visible.
+- [ ] Tab-strip insert: a tab dragged over a strip shows an insert mark and
+      drops at that position (`Drop::Insert`).
+- [ ] `docview.rs` `draw_switch`: segmented `Source │ Preview │ Diff` with
+      icons; active, hover, unavailable (reason on hover); state, language
+      chip, encoding and line ending only when not UTF-8 and LF, `line:column`.
+- [ ] Source gutter in `gutter`; the cursor's line on `line.current`.
+- [ ] Tests: tab states and close, overflow, insert, segments, chip text,
+      current line; `tests/tui.rs`: hovering a tab changes its style and
+      names it.
+- [ ] Captures (three themes) for each tab, close, overflow and segment state.
+
+### Acceptance criteria
+- Spec acceptance 4's tab-hover part passes.
+
+### Out of scope
+- Clickable language chip (020); tab reordering commands.
+
+### Risks / blockers
+- The chip needs the syntax name from `highlight::syntax_for`.
+
+### Notes
+- Shortest unique tab names stay as today.
+
+## Phase 10 - Menus, palette, dialogs and row fitting
+
+Goal: overlays draw raised with a shadow over a dimmed screen, controls look like controls, and long rows end in `…`.
+
+### Tasks
+- [ ] `menus.rs`, `palette.rs`, `location.rs`, `entries.rs`, `editing.rs`,
+      `newfile.rs`, `screen.rs` dialogs: `surface.raised`, strip title,
+      one-cell shadow, items normal, hover, selected, disabled with reason in
+      the status line; `match` characters.
+- [ ] Behind an overlay, every cell blends 40 % toward `surface` (style
+      module); in 16 colours and `NO_COLOR` it adds `DIM`.
+- [ ] Buttons `[ Label ]`: normal, hover, pressed, default, disabled.
+- [ ] Rows in the navigator, menus, palette and pickers end in `…`; paths
+      cut at the start (`…/src/tui/view.rs`) in rows and the status line;
+      hover or selection names the whole row.
+- [ ] Tests for each; `tests/tui.rs`: a long navigator row ends in `…`, a
+      long Find file path starts with `…`, hovering names each whole.
+- [ ] Captures (three themes): menu, palette, dialog, button states.
+
+### Acceptance criteria
+- Spec acceptance 4's row and path parts pass.
+
+### Out of scope
+- New commands or menu entries (019).
+
+### Risks / blockers
+- Blending needs RGB for both cells; indexed cells take `DIM`.
+
+### Notes
+- Ctrl+K root keeps its "Command palette" row.
+
+## Phase 11 - Vertical scrollbars
+
+Goal: everything that scrolls vertically shows a scrollbar on overflow, with track paging and thumb dragging.
+
+### Tasks
+- [ ] `tui/scrollbar.rs` (new): vertical and horizontal bars in background
+      colours only; shown only on overflow; thumb `border.focused` in the
+      focused group; hover and dragging; `Hit::Scrollbar` and `Drag::Thumb`.
+- [ ] Vertical bars on Source, Preview, Diff, the navigator, menus, the
+      palette and pickers, Review's columns and the terminal history view.
+- [ ] Track click pages toward the click; thumb drag scrolls proportionally.
+- [ ] Tests: thumb size and place, overflow only, paging, dragging;
+      `tests/tui.rs`: a click on a track pages.
+- [ ] Captures (three themes): track, thumb, hover, focused and unfocused.
+
+### Acceptance criteria
+- Spec acceptance 4's track part passes.
+
+### Out of scope
+- Horizontal bars (Phase 12).
+
+### Risks / blockers
+- The bar takes a column from Source and Preview; Preview's wrap width and
+  image fit shrink by one.
+
+### Notes
+- Live terminal bars come in Phase 12.
+
+## Phase 12 - Horizontal scrolling
+
+Goal: text that does not wrap scrolls sideways with a horizontal scrollbar, and clipped live terminals show their bars.
+
+### Tasks
+- [ ] Horizontal bars and sideways scroll: Source (`doc.hscroll` exists),
+      Diff, Preview's code blocks and tables (per block; prose wraps),
+      Review's columns, the terminal history view wider than its view.
+- [ ] A live terminal larger than its view draws a bar on each clipped
+      axis over its last column or row; Fit asks for the full view.
+- [ ] The horizontal wheel scrolls any view with a horizontal bar
+      (`app/mouse.rs` `ScrollLeft`/`ScrollRight`).
+- [ ] Tests for each view; `tests/tui.rs`: a long Source line, a wide Diff
+      line and a wide Preview table each show a bar that scrolls when
+      dragged; a larger live screen shows both bars and Fit asks the full size.
+- [ ] Captures (three themes): Source, Preview table, clipped terminal.
+
+### Acceptance criteria
+- Spec acceptance 4's horizontal and live-terminal parts pass.
+
+### Out of scope
+- Soft wrap in Source (020).
+
+### Risks / blockers
+- Preview has no per-block scroll state; add it to `Document` keyed by
+  block, reset when the rendering changes.
+
+### Notes
+- The navigator, menus and pickers never scroll sideways (Phase 10).
+
+## Phase 13 - Mockup captures
+
+Goal: every widget state has captures in three themes, and each built-in theme has a 172 × 48 capture of the Documents-focused screen.
+
+### Tasks
+- [ ] `captures/16-documents-focused.capture`: 172 × 48, the mockup's
+      arrangement (navigator, Attention, Documents with three tabs, Agents
+      with the fixture agent), run for each built-in theme.
+- [ ] A test in `tests/captures.rs` maps each Values-table widget to its
+      capture names and fails when one is missing in any of the three themes.
+- [ ] Fix differences from the mockup in 017's elements found on review.
+
+### Acceptance criteria
+- Spec acceptance 5 passes as the test above.
+
+### Out of scope
+- The navigator accordion (018) and Layout button (019) seen in the mockup.
+
+### Risks / blockers
+- The comparison is a visual judgment (developer observation).
+
+### Notes
+- Second Gap applies.
+
+## Phase 14 - Walkthrough and docs
+
+Goal: `docs/tui-walkthrough.md` covers themes and the new chrome with scenarios that run against the sandbox.
+
+### Tasks
+- [ ] Scenarios: Theme… preview, Escape and Enter; a user theme in the
+      sandbox's `themes/`, an override and a broken file; `COLORTERM` and
+      `NO_COLOR` launches; hover names; divider drag; drop zones and strip
+      insert; tab overflow and close; presentation row; scrollbars and
+      sideways scrolling; clipped live terminal; row `…`; Glyph check icons.
+- [ ] Update `docs/tui-design.md` where shipped behaviour differs, the
+      `tui.toml` keys in `config.rs`'s doc and the walkthrough's settings,
+      and `tui/mod.rs`'s module table.
+- [ ] Run every scenario against the sandbox through the terminal driver.
+
+### Acceptance criteria
+- Every scenario runs against the sandbox as written.
+
+### Out of scope
+- Empty-start sandbox (022).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- Follow 016 Phase 06's way of running scenarios without touching the
+  developer's own sandbox.
+
+## Phase 15 - Developer testing
+
+Deferred by the developer (2026-12-10) until the daily driver (017–022) is
+ready; integration tests stay current meanwhile.
+
+Goal: the developer records the observations no test can make.
+
+### Tasks
+- [ ] Nerd icons and heavy joins (`┨ ┡ ┩`) in Ghostty, kitty, WezTerm and
+      iTerm2 with JetBrainsMono Nerd Font Mono. Not automated: glyph
+      rendering depends on the emulator and font.
+- [ ] Hover with no button held, and the horizontal wheel or trackpad, in
+      those terminals and Windows Terminal. Not automated: the emulator's
+      mouse reporting is outside the test PTY.
+- [ ] `terminal` follows the host terminal's own palette (a Ghostty theme).
+      Not automated: the PTY records indices, not the host's colours.
+- [ ] The 172 × 48 captures against the mockup per theme, and Latte's
+      readability. Not automated: visual judgment.
+- [ ] Chosen fixes go to the next daily-use spec not yet planned.
+
+### Acceptance criteria
+- Every observation is marked passed, failed or deferred by the developer.
+
+### Out of scope
+- Fixes (routed to later specs).
+
+### Risks / blockers
+- None.
+
+### Notes
+- Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
