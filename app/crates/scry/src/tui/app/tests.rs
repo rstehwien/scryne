@@ -623,6 +623,25 @@ fn compact_collapse_hides_navigation_keeps_attention_reachable_and_restores() {
 }
 
 #[test]
+fn a_long_status_line_ends_in_an_ellipsis_a_cell_before_the_indicators() {
+    let mut app = app();
+    select_session(&mut app, "s1");
+    press(&mut app, KeyCode::Enter);
+    let cut = |app: &mut App| {
+        let rows = screen(app, 80, 24);
+        let status = rows.last().unwrap().clone();
+        let at = status.find("Compact: navigation hidden").unwrap_or_else(|| panic!("the indicator: {status}"));
+        assert!(status[..at].ends_with("… "), "cut with … and a cell before the indicator: {status:?}");
+        status
+    };
+    let status = cut(&mut app);
+    assert!(status.starts_with(" Input → agent fixture agent "), "the long target itself is cut: {status:?}");
+    app.notify("Theme: dusk is not applied: themes/dusk.toml line 3: unknown role text.loud");
+    let status = cut(&mut app);
+    assert!(status.starts_with(" Theme: dusk"), "a notice before the target: {status:?}");
+}
+
+#[test]
 fn hiding_an_area_is_kept_until_shown_again() {
     let mut app = app();
     keys(&mut app, "ctrl+k,w,h,t,e,r,m,enter");

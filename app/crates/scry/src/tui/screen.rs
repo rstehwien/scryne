@@ -771,11 +771,14 @@ impl App {
         if indicators > 0 && end >= status.x + indicators + 10 {
             end -= indicators;
             buf.set_string(end, status.y, format!("{right}  "), styles.of(Role::Text));
+            // A cell clear of the indicators; the keycaps keep their own.
+            end -= 1;
         }
         let (mut left, name) = self.status_text();
+        let width = end - status.x;
         // The path or row name takes what room is left, three cells on; a
         // path cut keeps its end.
-        let room = usize::from(end - status.x).saturating_sub(left.width() + 3);
+        let room = usize::from(width).saturating_sub(left.width() + 3);
         if let Some(name) = name.filter(|_| room > 1) {
             let fitted = if name.contains(['/', '\\']) {
                 chrome::fit_path(&name, room)
@@ -784,7 +787,8 @@ impl App {
             };
             left.spans.push(Span::styled(format!("   {fitted}"), styles.of(Role::TextDisabled)));
         }
-        buf.set_line(status.x, status.y, &left, end - status.x);
+        // Text too long for its room ends in `…`.
+        buf.set_line(status.x, status.y, &chrome::fit_end(&left, usize::from(width)), width);
     }
 
     fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {

@@ -1,7 +1,7 @@
 # Plan 017-visual-design
 
 Spec: [017-visual-design-spec.md](017-visual-design-spec.md).
-Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–14 and 16 complete (2026-12-10); Phase 15 deferred by the developer until the daily driver is ready. Open drafts: `017-visual-design-questions-03.md`.
 
 ## Run rules
 
@@ -1627,11 +1627,11 @@ pending Ctrl+K after an unknown key) go to the specs that own those areas.
 Goal: settings writes keep the user's `tui.toml`, and the status line fits at any width.
 
 ### Tasks
-- [ ] Theme… and Glyph check change only their own key in `tui.toml`:
+- [x] Theme… and Glyph check change only their own key in `tui.toml`:
       comments, order and the `[theme.roles]` table's form survive. A
       direct dependency on `toml_edit` is allowed if needed (already in the
       tree through `toml`; check its licence).
-- [ ] At 80 columns the status line ends in `…` and keeps a cell before the
+- [x] At 80 columns the status line ends in `…` and keeps a cell before the
       compact indicator.
 
 ### Acceptance criteria
@@ -1642,3 +1642,38 @@ Goal: settings writes keep the user's `tui.toml`, and the status line fits at an
 
 ### Out of scope
 - The other Phase 14 findings.
+
+### Evidence
+
+- **Modules changed.** `tui/config.rs`: `save` edits the file with
+  `toml_edit::DocumentMut` instead of parsing and re-serialising a
+  `toml::Table`; `put` sets one key and keeps the comment beside a value it
+  replaces; `save_theme` writes `name` into a `[theme]` table (a standard
+  table, an inline `theme = { … }`, or the implicit one `[theme.roles]`
+  alone makes, whose header then goes in) and `theme` otherwise; module
+  doc updated. `tui/screen.rs` `draw_status`: the left text goes through
+  `chrome::fit_end`, so a cut ends in `…`, and a cell is kept clear before
+  the indicators (the keycaps already had one). `tui/mod.rs` module table
+  (`config` row). `crates/scry/Cargo.toml`: direct dependency `toml_edit
+  0.25` (`parse`, `display`), MIT OR Apache-2.0, both in `deny.toml`; it
+  was in the tree through `proc-macro-crate` (zbus, Linux), not `toml`;
+  `display` adds `toml_writer`, already in the tree through `toml`.
+  `docs/tui-walkthrough.md` 11.2 steps 2 and 5, `docs/tui-design.md`
+  Switching and the Status line row.
+- **Tests added:** `tui::config::tests::saving_changes_only_its_own_key_in_a_commented_file`
+  (a commented `theme = "…"` file, a `[theme]` + `[theme.roles]` file and
+  a `[theme.roles]`-only file; each output compared whole with the input
+  plus only the changed or added lines),
+  `tui::app::tests::a_long_status_line_ends_in_an_ellipsis_a_cell_before_the_indicators`
+  (80 × 24, the long agent target alone, then with a long notice; red
+  before the fix: `…themes/dCompact: navigation hidden`). **Test count:**
+  816 before, 818 after, 0 failed, 0 ignored. No capture changed.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (the 11 allowed
+  warnings, none new); `cargo deny check licenses` pass.
+- **Deviations.** With `[theme.roles]` alone, the added `[theme]` header and
+  `name` (and an added `glyphs`) go in above the file's first line, with no
+  blank line between; no existing line changes.
+- **Developer observations added to Phase 15:** none.

@@ -14,7 +14,7 @@
 //! | [`model`] | Per-workspace state: link, daemon, last rows, changed files | 01 |
 //! | [`summary`] | Counts and adaptive summary layout | 01 |
 //! | [`glyphs`] | The glyph table (status marks and chrome icons), sets, overrides, widths | 01, 017/06 |
-//! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents, the keyboard | 01, 017/05 |
+//! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents, the keyboard; saves change only their own key | 01, 017/05, 017/16 |
 //! | [`navigator`] | The Projects navigator: disclosure, Focus mode, selection, drawing | 01 |
 //! | [`attention`] | The global attention panel | 01 |
 //! | [`about`] | About and the event loop's measurements | 01 |

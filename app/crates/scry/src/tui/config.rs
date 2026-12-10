@@ -8,8 +8,8 @@
 //! `extends`). With role overrides, the name moves into a `[theme]` table,
 //! since TOML cannot have `theme` be both a name and a table; a problem in
 //! `[theme.roles]` drops only the overrides. Theme… and the glyph check
-//! write their choice back through `save`, which keeps every key but
-//! not the file's comments or layout:
+//! write their choice back through `save`, which changes only that key:
+//! every other line, comment and table form stays as written:
 //!
 //! ```toml
 //! glyphs = "unicode"
@@ -159,45 +159,58 @@ impl Settings {
     }
 }
 
-/// Records the chosen glyph set in `path`, keeping the file's other keys.
+/// Records the chosen glyph set in `path`, changing only its `glyphs` key.
 pub fn save_glyphs(path: &Path, set: GlyphSet) -> io::Result<()> {
-    save(path, |table| {
-        table.insert("glyphs".into(), toml::Value::String(set.name().into()));
-    })
+    save(path, |root| put(root, "glyphs", set.name()))
 }
 
-/// Records the chosen theme in `path`, keeping the file's other keys: as
-/// `name` in its `[theme]` table when it has one, otherwise as `theme`.
+/// Records the chosen theme in `path`, changing only that key: `name` in
+/// its `[theme]` table when it has one, otherwise `theme`.
 pub fn save_theme(path: &Path, name: &str) -> io::Result<()> {
-    save(path, |table| {
-        let value = toml::Value::String(name.into());
-        match table.get_mut("theme") {
-            Some(toml::Value::Table(theme)) => {
-                theme.insert("name".into(), value);
-            }
-            _ => {
-                table.insert("theme".into(), value);
-            }
+    save(path, |root| match root.get_mut("theme") {
+        Some(toml_edit::Item::Table(theme)) => {
+            // `[theme.roles]` alone leaves `[theme]` implicit: its header
+            // goes in with `name`, after the comments and keys above it.
+            theme.set_implicit(false);
+            put(theme, "name", name);
         }
+        Some(toml_edit::Item::Value(toml_edit::Value::InlineTable(theme))) => put(theme, "name", name),
+        _ => put(root, "theme", name),
     })
 }
 
-/// Changes `path`'s settings with `change`, keeping the rest, and writes
-/// them whole.
-fn save(path: &Path, change: impl FnOnce(&mut toml::Table)) -> io::Result<()> {
+/// Sets `key` to `text` in `table`, keeping the comment beside a value
+/// it replaces.
+fn put(table: &mut dyn toml_edit::TableLike, key: &str, text: &str) {
+    match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+        Some(value) => {
+            let decor = value.decor().clone();
+            *value = text.into();
+            *value.decor_mut() = decor;
+        }
+        None => {
+            table.insert(key, toml_edit::value(text));
+        }
+    }
+}
+
+/// Changes `path`'s settings with `change` and writes them back, every
+/// other line, comment and table form as it was.
+fn save(path: &Path, change: impl FnOnce(&mut toml_edit::Table)) -> io::Result<()> {
     let invalid = |error: String| io::Error::new(io::ErrorKind::InvalidData, error);
-    let mut table = match std::fs::read_to_string(path) {
-        Ok(text) => text.parse::<toml::Table>().map_err(|error| invalid(format!("{}: {error}", path.display())))?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => toml::Table::new(),
+    let mut document = match std::fs::read_to_string(path) {
+        Ok(text) => {
+            text.parse::<toml_edit::DocumentMut>().map_err(|error| invalid(format!("{}: {error}", path.display())))?
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => toml_edit::DocumentMut::new(),
         Err(error) => return Err(error),
     };
-    change(&mut table);
+    change(document.as_table_mut());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = toml::to_string(&table).map_err(|error| invalid(error.to_string()))?;
     let partial = path.with_extension("toml.partial");
-    std::fs::write(&partial, text)?;
+    std::fs::write(&partial, document.to_string())?;
     std::fs::rename(&partial, path)
 }
 
@@ -267,6 +280,63 @@ mod tests {
         save_theme(&path, "dusk").unwrap();
         let settings = Settings::load(&path).unwrap();
         assert_eq!((settings.theme.as_deref(), settings.theme_roles.roles().count()), (Some("dusk"), 1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saving_changes_only_its_own_key_in_a_commented_file() {
+        let dir = std::env::temp_dir().join(format!("scry-tui-commented-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = Settings::path(&dir);
+        let file = |before: &str, save: &dyn Fn(&Path), after: &str| {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, before).unwrap();
+            save(&path);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+            Settings::load(&path).unwrap()
+        };
+        let named = "# My Scry settings.\n\
+                     glyphs = \"nerd\"  # the font has icons\n\
+                     theme = \"terminal\" # follows Ghostty\n\
+                     \n\
+                     # Off: every file opens Kept.\n\
+                     [documents]\n\
+                     temporary-tabs = false\n\
+                     \n\
+                     [glyph-overrides]\n\
+                     changed = \"Δ\"   # a delta\n";
+        let both = |path: &Path| {
+            save_theme(path, "catppuccin-latte").unwrap();
+            save_glyphs(path, GlyphSet::Ascii).unwrap();
+        };
+        let settings = file(
+            named,
+            &both,
+            &named.replace("\"nerd\"  #", "\"ascii\"  #").replace("\"terminal\" #", "\"catppuccin-latte\" #"),
+        );
+        assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("catppuccin-latte"), GlyphSet::Ascii));
+        let table = "glyphs = \"unicode\"\n\
+                     \n\
+                     [theme] # mine\n\
+                     name = \"dusk\"\n\
+                     \n\
+                     # Quieter muted text.\n\
+                     [theme.roles]\n\
+                     \"text.muted\" = { fg = \"#6c6f85\", italic = true }\n\
+                     \"tab.active\" = { bold = true }\n";
+        let settings = file(table, &both, &table.replace("unicode", "ascii").replace("dusk", "catppuccin-latte"));
+        assert_eq!((settings.theme.as_deref(), settings.theme_roles.roles().count()), (Some("catppuccin-latte"), 2));
+        // `[theme.roles]` alone: `glyphs`, then `[theme]` with `name`, go in
+        // above the file's first line; no line of the file changes.
+        let roles = "# Overrides only.\n\
+                     [theme.roles]\n\
+                     \"text.muted\" = { fg = \"#6c6f85\", italic = true } # softer\n\
+                     \n\
+                     [keyboard]\n\
+                     disambiguate = false\n";
+        let added = format!("glyphs = \"ascii\"\n[theme]\nname = \"catppuccin-latte\"\n{roles}");
+        let settings = file(roles, &both, &added);
+        assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("catppuccin-latte"), GlyphSet::Ascii));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

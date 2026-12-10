@@ -58,6 +58,9 @@ tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 # `scry tui`'s client settings, named layouts and client state files.
 toml = "1"
+# `scry tui`'s Theme… and glyph check writing one key into `tui.toml`,
+# keeping the user's comments, order and table forms.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 # Extra syntaxes and themes for `syntect` (TOML, TypeScript and more).
 two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }
 

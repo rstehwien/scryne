@@ -1043,17 +1043,17 @@ the screen. The built-in themes are `terminal`, `tokyo-night`,
 
 **Expected:**
 - Step 2: the status line says `theme "broken" not applied:
-  themes/broken.toml line 3: "text.loud" is not a role` (cut at its end if
-  the line is short). Nothing else changes.
+  themes/broken.toml line 3: "text.loud" is not a role` (ending in `…`
+  if the line is short). Nothing else changes.
 - Step 3: after the built-in themes the picker lists `broken
   themes/broken.toml line 3: "text.loud" is not a role`, greyed, and `dusk
   themes/dusk.toml`. With `broken` selected the screen keeps the theme in
   use. `dusk` draws as `tokyo-night` with orange focused edges and titles,
   and is kept.
 - Step 4: the active tab in the focused group is green; the rest is `dusk`.
-- Step 5: `[theme]` now reads `name = "tokyo-night"`, and the override is
-  kept, written back as a `[theme.roles."tab.active"]` table. The override
-  applies to whichever theme is active.
+- Step 5: `[theme]` now reads `name = "tokyo-night"`; every other line,
+  the override's included, is as you wrote it. The override applies to
+  whichever theme is active.
 - Step 6: the status line says `[theme.roles] not applied: tui.toml line 5:
   tab.active: "nope" is not a colour: …`, and the TUI draws `tokyo-night`
   without the override. The other settings still apply.
