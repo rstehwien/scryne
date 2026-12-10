@@ -116,7 +116,8 @@ impl Panel {
     }
 
     /// Draws the items, the chosen one on `surface.selected` focused or
-    /// not; returns each drawn row and its item's index.
+    /// not, another on row `hover` on `surface.hover`; returns each drawn
+    /// row and its item's index.
     pub fn render(
         &mut self,
         lines: &[Line<'static>],
@@ -124,6 +125,7 @@ impl Panel {
         area: Rect,
         buf: &mut Buffer,
         styles: &Styles,
+        hover: Option<u16>,
     ) -> Vec<(u16, usize)> {
         let mut rows = Vec::new();
         if area.height == 0 {
@@ -149,11 +151,11 @@ impl Panel {
             let chosen = selected == Some(index);
             buf.set_string(area.x, y, if chosen { "›" } else { " " }, styles.of(Role::TextAccent));
             buf.set_line(area.x + 1, y, line, area.width.saturating_sub(1));
+            let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
             if chosen {
-                buf.set_style(
-                    Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 },
-                    styles.of(Role::SurfaceSelected),
-                );
+                buf.set_style(row, styles.of(Role::SurfaceSelected));
+            } else if hover == Some(y) {
+                buf.set_style(row, styles.of(Role::SurfaceHover));
             }
         }
         rows

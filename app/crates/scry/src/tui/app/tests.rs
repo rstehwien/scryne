@@ -1584,3 +1584,202 @@ fn a_panel_showing_a_disconnected_workspace_is_marked_stale() {
     assert_eq!(mark.fg, app.styles().of(Paint::WorkspaceDisconnected).fg.unwrap());
     assert_eq!(name.fg, app.styles().of(Paint::TextMuted).fg.unwrap());
 }
+
+// 017 Phase 08: hover and drag.
+
+/// Draws the app again at 160 × 40 and returns the buffer.
+fn redraw(app: &mut App) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+/// The recorded rectangle of the first hit `wanted` accepts.
+fn hit_rect(app: &App, wanted: impl Fn(&Hit) -> bool) -> Rect {
+    app.hits.iter().find(|(_, hit)| wanted(hit)).map(|(rect, _)| *rect).expect("a recorded hit")
+}
+
+fn nav_row(app: &App, key: &Key) -> Rect {
+    hit_rect(app, |hit| matches!(hit, Hit::NavRow { key: row, .. } if row == key))
+}
+
+#[test]
+fn a_pointer_move_redraws_only_when_the_hovered_target_changes() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "projects");
+    app.take_dirty();
+    let workspace = nav_row(&app, &Key::Workspace("alpha".into()));
+    let project = nav_row(&app, &Key::Project("alpha".into(), id("p1")));
+    let documents = crate::tui::chrome::content(app.arranged().rect("documents").unwrap());
+    // A group's content is no control: nothing hovered before or after.
+    mouse(&mut app, MouseEventKind::Moved, documents.x + 5, documents.y + 5);
+    assert!(app.take_quiet(), "onto no control");
+    mouse(&mut app, MouseEventKind::Moved, workspace.x + 2, workspace.y);
+    assert!(!app.take_quiet(), "onto a row");
+    redraw(&mut app);
+    mouse(&mut app, MouseEventKind::Moved, workspace.x + 6, workspace.y);
+    assert!(app.take_quiet(), "along the same row");
+    assert!(!app.take_quiet(), "reading clears it");
+    mouse(&mut app, MouseEventKind::Moved, project.x + 6, project.y);
+    assert!(!app.take_quiet(), "onto another row");
+    redraw(&mut app);
+    mouse(&mut app, MouseEventKind::Moved, documents.x + 5, documents.y + 5);
+    assert!(!app.take_quiet(), "off the row");
+    // Anything but a move draws.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), documents.x + 5, documents.y + 5);
+    assert!(!app.take_quiet(), "a click");
+}
+
+#[test]
+fn hovered_rows_and_controls_highlight_and_name_themselves_in_the_status_line() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    app.nav.select(Key::Workspace("alpha".into()));
+    redraw(&mut app);
+    let styles = app.styles().clone();
+    let status = |buf: &ratatui::buffer::Buffer| text(buf)[39].clone();
+    let hover = |app: &mut App, rect: Rect, dx: u16| {
+        mouse(app, MouseEventKind::Moved, rect.x + dx, rect.y);
+        redraw(app)
+    };
+
+    // A navigator row: surface.hover, its whole name where the path goes.
+    let project = nav_row(&app, &Key::Project("alpha".into(), id("p1")));
+    let buf = hover(&mut app, project, 3);
+    assert_eq!(buf[(project.x + 3, project.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
+    assert!(status(&buf).contains("Input → Documents (empty)   /s/atlas"), "{}", status(&buf));
+    // The selected row stays selected under the pointer.
+    let workspace = nav_row(&app, &Key::Workspace("alpha".into()));
+    let buf = hover(&mut app, workspace, 3);
+    assert_eq!(buf[(workspace.x + 3, workspace.y)].bg, styles.of(Paint::SurfaceSelected).bg.unwrap());
+    assert_eq!(buf[(project.x + 3, project.y)].bg, styles.of(Paint::SurfaceNavigation).bg.unwrap());
+
+    // An Attention row names its session.
+    let row = hit_rect(&app, |hit| matches!(hit, Hit::AttentionRow { index: 0, .. }));
+    let buf = hover(&mut app, row, 3);
+    assert_eq!(buf[(row.x + 3, row.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
+    assert!(status(&buf).contains("   alpha › atlas › fixture agent"), "{}", status(&buf));
+
+    // A divider lights up whole and says it resizes.
+    let divider = hit_rect(&app, |hit| matches!(hit, Hit::Divider(divider) if divider.row));
+    let buf = hover(&mut app, divider, 0);
+    for y in [divider.top(), divider.bottom() - 1] {
+        assert_eq!(buf[(divider.x, y)].fg, styles.of(Paint::DividerHover).fg.unwrap(), "row {y}");
+    }
+    assert!(status(&buf).starts_with(" Divider: drag left or right to resize · Input →"), "{}", status(&buf));
+
+    // A keycap's label lights up; it says what a click does.
+    let commands = hit_rect(&app, |hit| *hit == Hit::Commands);
+    let buf = hover(&mut app, commands, 1);
+    let label = commands.right() - 2;
+    assert_eq!(buf[(label, commands.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
+    assert!(status(&buf).starts_with(" Click: the commands menu, as Ctrl+K opens it"), "{}", status(&buf));
+
+    // A panel's title is its tab.
+    let title = hit_rect(&app, |hit| matches!(hit, Hit::Tab { group, .. } if group == "attention"));
+    let buf = hover(&mut app, title, 1);
+    assert!(status(&buf).starts_with(" Attention: click to show, drag to move"), "{}", status(&buf));
+
+    // Under an overlay nothing hovers.
+    keys(&mut app, "ctrl+p");
+    let buf = hover(&mut app, project, 3);
+    assert_ne!(buf[(project.x + 3, project.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
+    assert!(!status(&buf).contains("/s/atlas"), "{}", status(&buf));
+}
+
+#[test]
+fn a_pressed_tab_moves_only_once_dragged_three_cells() {
+    let mut app = app();
+    select_session(&mut app, "s1");
+    press(&mut app, KeyCode::Enter);
+    screen(&mut app, 160, 40);
+    let tab = tab_hit(&app, &session_resource("s1"));
+    let documents = app.arranged.rect("documents").unwrap();
+    // Two cells off: still a click.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), tab.x + 1, tab.y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), tab.x + 3, tab.y + 2);
+    assert!(matches!(app.dragging(), Some(Drag::Tab { moved: false, .. })), "{:?}", app.dragging());
+    assert_eq!(app.dropping(), None);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), tab.x + 3, tab.y + 2);
+    assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
+    // Three cells down: it moves, and stays moving when the pointer comes back.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), tab.x + 1, tab.y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), tab.x + 1, tab.y + 3);
+    assert!(matches!(app.dragging(), Some(Drag::Tab { moved: true, .. })), "{:?}", app.dragging());
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), tab.x + 2, tab.y);
+    assert!(matches!(app.dragging(), Some(Drag::Tab { moved: true, .. })));
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), documents.x + 5, documents.y + 5);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), documents.x + 5, documents.y + 5);
+    assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("documents"));
+}
+
+#[test]
+fn a_dragged_tab_draws_its_drop_zone_where_it_would_land() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "projects");
+    select_session(&mut app, "s1");
+    press(&mut app, KeyCode::Enter);
+    redraw(&mut app);
+    let styles = app.styles().clone();
+    let tab = tab_hit(&app, &session_resource("s1"));
+    let documents = app.arranged.rect("documents").unwrap();
+    let content = crate::tui::chrome::content(documents);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), tab.x + 1, tab.y);
+    let drag = |app: &mut App, x: u16, y: u16| {
+        mouse(app, MouseEventKind::Drag(MouseButton::Left), x, y);
+        redraw(app)
+    };
+    let corner = |buf: &ratatui::buffer::Buffer, x: u16, y: u16| {
+        let cell = &buf[(x, y)];
+        (cell.symbol().to_string(), cell.fg, cell.bg)
+    };
+    let (border, wash) = (styles.of(Paint::DropzoneBorder).fg.unwrap(), styles.of(Paint::Dropzone).bg.unwrap());
+
+    // The centre moves: the whole content, washed inside a box.
+    let buf = drag(&mut app, documents.x + 5, documents.y + 5);
+    assert_eq!(app.dropping(), Some(&Drop::Move("documents".into())));
+    assert_eq!(app.drop_zone(app.dropping().unwrap()), Some(content));
+    assert_eq!(corner(&buf, content.x, content.y), ("┌".into(), border, wash));
+    assert_eq!(corner(&buf, content.right() - 1, content.bottom() - 1), ("┘".into(), border, wash));
+    assert_eq!(buf[(content.x + 3, content.y + 3)].bg, wash);
+    assert!(
+        text(&buf).iter().any(|row| row.contains("documents, scratches open here.")),
+        "the text stays readable:\n{}",
+        text(&buf).join("\n")
+    );
+    assert!(text(&buf)[39].starts_with(" Drop: move to Documents"));
+
+    // The right quarter splits right: the right half.
+    let buf = drag(&mut app, documents.right() - 2, documents.y + 5);
+    assert_eq!(app.dropping(), Some(&Drop::Split { group: "documents".into(), right: true }));
+    let half = content.x + content.width / 2;
+    assert_eq!(corner(&buf, half, content.y).0, "┌");
+    assert_ne!(buf[(half - 1, content.y + 3)].bg, wash, "the left half is not washed");
+    assert!(text(&buf)[39].starts_with(" Drop: split Documents right"));
+
+    // The bottom quarter splits down: the bottom half.
+    let buf = drag(&mut app, documents.x + 5, documents.bottom() - 2);
+    assert_eq!(app.dropping(), Some(&Drop::Split { group: "documents".into(), right: false }));
+    let half = content.y + content.height / 2;
+    assert_eq!(corner(&buf, content.x, half).0, "┌");
+    assert_ne!(buf[(content.x + 3, half - 1)].bg, wash, "the top half is not washed");
+
+    // Outside any zone nothing is drawn, and a release there leaves the tab.
+    let buf = drag(&mut app, 70, 39);
+    assert_eq!(app.dropping(), None);
+    assert!(!buf.content().iter().any(|cell| cell.bg == wash), "no zone");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 70, 39);
+    assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
+}
+
+#[test]
+fn a_held_divider_stays_lit_and_resizes_live() {
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let projects = app.arranged().rect("projects").unwrap();
+    let (x, y) = (projects.right(), projects.y + 3);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), x + 4, y);
+    let buf = redraw(&mut app);
+    assert_eq!(app.arranged().rect("projects").unwrap().width, projects.width + 4, "live, before the release");
+    assert_eq!(buf[(x + 4, y)].fg, app.styles().of(Paint::DividerHover).fg.unwrap(), "lit while held");
+    assert!(text(&buf)[39].starts_with(" Resizing: release to keep the new sizes"), "{}", text(&buf)[39]);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), x + 4, y);
+    assert_eq!(app.dragging(), None);
+}

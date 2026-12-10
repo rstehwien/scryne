@@ -777,18 +777,18 @@ Goal: groups draw without boxes, separated by one-cell dividers with heavy focus
 Goal: every recorded hit highlights under the pointer and names itself, redrawing only when the target changes, and drags follow the spec's threshold and zones.
 
 ### Tasks
-- [ ] `app/mouse.rs`: `Pointing` keeps the hovered `Hit`; `Hit::name()`
+- [x] `app/mouse.rs`: `Pointing` keeps the hovered `Hit`; `Hit::name()`
       gives the status-line name; a move that keeps the target returns no
       redraw, and the event loop (`tui/mod.rs`) skips that draw.
-- [ ] Hover states for nav and Attention rows (`surface.hover`), keycaps,
+- [x] Hover states for nav and Attention rows (`surface.hover`), keycaps,
       segments, dividers (`divider.hover`).
-- [ ] 3-cell drag threshold for tabs; divider drag resizes live (exists).
-- [ ] Drop zones: wash and border (`dropzone`, `dropzone.border`) over the
+- [x] 3-cell drag threshold for tabs; divider drag resizes live (exists).
+- [x] Drop zones: wash and border (`dropzone`, `dropzone.border`) over the
       target, right and bottom 25 % bands split, centre moves; release
       outside any zone leaves the tab.
-- [ ] Tests: hover redraw decision; names; threshold; zones.
-- [ ] `tests/tui.rs`: dragging a divider resizes; a tab drag draws its zone.
-- [ ] Captures (three themes): hover, divider hover and drag, each zone.
+- [x] Tests: hover redraw decision; names; threshold; zones.
+- [x] `tests/tui.rs`: dragging a divider resizes; a tab drag draws its zone.
+- [x] Captures (three themes): hover, divider hover and drag, each zone.
 
 ### Acceptance criteria
 - Spec acceptance 4's divider and drop-zone parts pass.
@@ -802,6 +802,70 @@ Goal: every recorded hit highlights under the pointer and names itself, redrawin
 
 ### Notes
 - `08-hover` and `09-tab-drag` captures are updated, not replaced.
+
+### Evidence
+
+- **Modules changed.** `tui/app/mouse.rs`: `Hit::hovers` (tabs and
+  title rows, navigator and Attention rows, dividers, presentation
+  segments, the keycaps), `Hit::name(&App)` (a tab's label with "click to
+  show, drag to move"; a navigator row's path, or its breadcrumb when it
+  has none; an Attention row's breadcrumb; a divider's direction; a
+  segment's action or reason; what a keycap opens), `Hit::is_row`;
+  `Pointing` keeps `hovered` (settled by each draw, `settle_hover`) and
+  `quiet`; `hover_point` (none while an overlay, the Ctrl+K menu or a drag
+  is up), `hovering`, `hover_hit`, `take_quiet` (a move whose target equals
+  the one last drawn, with no effects); `Drag::Tab` carries `from` and
+  moves once the pointer is `DRAG_THRESHOLD` (3) cells away on either axis;
+  `Drag::holds`. `tui/mod.rs`: the event loop skips the draw after a quiet
+  move. `screen.rs`: a hovered or held divider in `divider.hover`;
+  `App::drop_zone` (a move's whole content, a split's right or bottom
+  half) drawn over the groups; the status line records its keycaps before
+  its text, names a hovered control before `Input →` and a hovered row's
+  whole name where the selection's path goes, and says "Resizing: release
+  to keep the new sizes" while a divider is held; `indicators` split from
+  `status_text`. `chrome.rs`: `keycap` takes its rect and a hovered flag
+  (label in `text` on `surface.hover`); `drop_zone` (wash in `dropzone`,
+  light box in `dropzone.border`, `+ - |` in `ascii`). `navigator.rs`,
+  `attention.rs`: `render` takes the hovered row; that entry (every line
+  of it) is on `surface.hover` unless selected. `docview.rs`: segments
+  hover through `hovering`. Captures: `08-hover` (now `themes tokyo-night
+  catppuccin-latte terminal`: `row-hover`, `keycap-hover`,
+  `divider-hover`, `divider-drag`, `hover`) and `09-tab-drag` (same themes:
+  `dragging`, `dropped`, `split-down`, `split-right`).
+- **Tests added:** `app::tests::{a_pointer_move_redraws_only_when_the_hovered_target_changes,
+  hovered_rows_and_controls_highlight_and_name_themselves_in_the_status_line,
+  a_pressed_tab_moves_only_once_dragged_three_cells,
+  a_dragged_tab_draws_its_drop_zone_where_it_would_land,
+  a_held_divider_stays_lit_and_resizes_live}`,
+  `chrome::tests::a_drop_zone_washes_its_rect_inside_a_box_in_each_glyph_set`,
+  `tests/tui.rs::dragging_a_divider_resizes_and_a_held_tab_draws_its_drop_zone`
+  (spec acceptance 4's divider and drop-zone parts: the divider follows
+  the pointer before the release; a held tab's box and `dropzone` wash
+  over Agents; released off every group, the tab stays).
+- **Test count:** 753 before, 760 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - `Hit::name` takes `&App`: a hit holds ids, and its name needs labels
+    and paths.
+  - A hovered row's name stands where the selection's path does (as TUI
+    design's "the status line shows the full path of the selected or
+    hovered row"), so a long path never pushes `Input →` off the line; a
+    control's name leads, as the segment's did. Cutting a long path at its
+    start is Phase 10's.
+  - Tabs hover only by name here; their hover style is Phase 09's. Menu,
+    palette, picker and dialog rows do not hover yet (Phase 10), and
+    nothing under an overlay hovers.
+  - The drop zone washes the half a split would take, as Fresh draws it,
+    and a move's whole content; the 25 % bands are still measured over
+    the whole group, strip included, until Phase 09 gives the strip its
+    insert.
+  - The threshold counts 3 cells on either axis (Fresh starts past 3).
+- **Developer observations added to Phase 15:** none (its second task
+  already covers hover with no button held).
 
 ## Phase 09 - Tab strip and presentation row
 

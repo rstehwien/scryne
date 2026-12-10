@@ -77,7 +77,14 @@ impl App {
         let focused = self.arranged().rect(self.focus());
         chrome::draw_dividers(buf, &dividers, focused, self.glyphs().set(), &self.styles().clone());
         for divider in dividers {
+            // Hovered or held, a divider lights up whole.
+            if self.hovering(divider.rect) || self.dragging().is_some_and(|drag| drag.holds(&divider)) {
+                buf.set_style(divider.rect, self.styles().of(Role::DividerHover));
+            }
             self.record([(divider.rect, Hit::Divider(divider))]);
+        }
+        if let Some(zone) = self.dropping().and_then(|drop| self.drop_zone(drop)) {
+            chrome::drop_zone(buf, zone, self.glyphs().set(), self.styles());
         }
         if let Some(Overlay::Resize { .. }) = self.overlay() {
             for row in [true, false] {
@@ -97,6 +104,25 @@ impl App {
             self.record([(rect, Hit::Overlay)]);
             self.record(rows.into_iter().map(|(row, choice)| (row, Hit::Menu(choice))));
         }
+        self.settle_hover();
+    }
+
+    /// Where a dragged tab would land, drawn as its drop zone: the target
+    /// group's content for a move, its right or bottom half for a split.
+    pub fn drop_zone(&self, drop: &Drop) -> Option<Rect> {
+        let (Drop::Move(group) | Drop::Split { group, .. }) = drop;
+        let content = chrome::content(self.arranged().rect(group)?);
+        Some(match drop {
+            Drop::Move(_) => content,
+            Drop::Split { right: true, .. } => {
+                let half = content.width / 2;
+                Rect { x: content.x + half, width: content.width - half, ..content }
+            }
+            Drop::Split { right: false, .. } => {
+                let half = content.height / 2;
+                Rect { y: content.y + half, height: content.height - half, ..content }
+            }
+        })
     }
 
     /// A view's short label, as its tab shows it: a file's name; an agent's
@@ -186,7 +212,8 @@ impl App {
                 Resource::Projects => {
                     self.set_nav_width(usize::from(inner.width.saturating_sub(1)));
                     let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
-                    let rows = self.nav_mut().render(&entries, inner, buf, &styles);
+                    let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
+                    let rows = self.nav_mut().render(&entries, inner, buf, &styles, hover);
                     for (y, key) in rows {
                         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
                         self.record([(row, Hit::NavRow { group: group.to_string(), key })]);
@@ -198,7 +225,8 @@ impl App {
                         .iter()
                         .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles))
                         .collect();
-                    let rows = self.panel_mut().render(&lines, &items, inner, buf, &styles);
+                    let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
+                    let rows = self.panel_mut().render(&lines, &items, inner, buf, &styles, hover);
                     for (y, index) in rows {
                         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
                         self.record([(row, Hit::AttentionRow { group: group.to_string(), index })]);
@@ -437,10 +465,11 @@ impl App {
         self.place(&self.capture().item).map(|place| place.path)
     }
 
-    /// The status line: modes, hover names and notices, then where input
-    /// goes (`Input → target · project · workspace`) and the selection's
-    /// path on the left; compact and attention indicators on the right.
-    fn status_text(&self) -> (Line<'static>, String) {
+    /// The status line's left part: modes, a hovered control's name and
+    /// notices, then where input goes (`Input → target · project ·
+    /// workspace`) and the selection's path, or the hovered row's whole
+    /// name in its place. Read once the status line's own hits are recorded.
+    fn status_text(&self) -> Line<'static> {
         let styles = self.styles();
         let (plain, muted) = (styles.of(Role::Text), styles.of(Role::TextMuted));
         if let Some(drop) = self.dropping() {
@@ -450,26 +479,28 @@ impl App {
                     format!("Drop: split {} {}", self.live().label(group), if *right { "right" } else { "down" })
                 }
             };
-            return (Line::styled(format!(" {text}"), plain), String::new());
+            return Line::styled(format!(" {text}"), plain);
         }
-        if let Some(Drag::Tab { moved: true, .. }) = self.dragging() {
-            return (
-                Line::styled(" Drag onto a group to move the tab there; its right or bottom edge splits it", plain),
-                String::new(),
-            );
+        match self.dragging() {
+            Some(Drag::Tab { moved: true, .. }) => {
+                return Line::styled(
+                    " Drag onto a group to move the tab there; its right or bottom edge splits it",
+                    plain,
+                );
+            }
+            Some(Drag::Divider(_)) => return Line::styled(" Resizing: release to keep the new sizes", plain),
+            _ => {}
         }
         let mut lead = Vec::new();
-        // The control under the pointer is named, as a tooltip would.
-        if self.overlay().is_none()
-            && self.menu().is_none()
-            && let Some(Hit::Presentation { tab, presentation, .. }) =
-                self.pointer().and_then(|(x, y)| self.hit_at(x, y))
-        {
-            lead.push(match self.switch_unavailable(tab, presentation) {
-                Some(reason) => format!("{}: {reason}", presentation.label()),
-                None => format!("Click: show {}", presentation.label()),
-            });
-        }
+        // The control or row under the pointer is named, as a tooltip would:
+        // a control's action first, a row's name where the path goes.
+        let hovered = self.hover_hit();
+        let (row_name, control_name) = match hovered.as_ref().and_then(|hit| Some((hit.is_row(), hit.name(self)?))) {
+            Some((true, name)) => (Some(name), None),
+            Some((false, name)) => (None, Some(name)),
+            None => (None, None),
+        };
+        lead.extend(control_name);
         if let Some(notice) = self.notice() {
             lead.push(notice.to_string());
         }
@@ -491,9 +522,17 @@ impl App {
                 plain,
             ));
         }
-        if let Some(path) = self.selection_path() {
+        if let Some(name) = row_name {
+            spans.push(Span::styled(format!("   {name}"), styles.of(Role::TextDisabled)));
+        } else if let Some(path) = self.selection_path() {
             spans.push(Span::styled(format!("   {path}"), styles.of(Role::TextDisabled)));
         }
+        Line::from(spans)
+    }
+
+    /// The status line's indicators: compact areas hidden, and how many
+    /// need you while Attention is not shown.
+    fn indicators(&self) -> String {
         let mut right = Vec::new();
         if !self.arranged().auto_hidden.is_empty() {
             right.push(format!("Compact: {} hidden", self.arranged().auto_hidden.join(", ")));
@@ -507,7 +546,7 @@ impl App {
         if !attention_shown && waiting > 0 {
             right.push(format!("{} {waiting} need you", self.glyphs().get(Glyph::Input)));
         }
-        (Line::from(spans), right.join(" · "))
+        right.join(" · ")
     }
 
     /// The status line on `surface.strip`: its text, then the indicators
@@ -515,7 +554,7 @@ impl App {
     fn draw_status(&mut self, status: Rect, buf: &mut Buffer) {
         let styles = self.styles().clone();
         buf.set_style(status, styles.of(Role::SurfaceStrip));
-        let (left, right) = self.status_text();
+        let right = self.indicators();
         let mut end = status.right();
         // The keycaps go first when space is short; the indicators stay.
         let keycaps: u16 = KEYCAPS.iter().map(|(key, label, _)| chrome::keycap_width(key, label) + 2).sum();
@@ -525,7 +564,8 @@ impl App {
             let mut x = end - keycaps + 1;
             end = x - 1;
             for (key, label, hit) in KEYCAPS {
-                let rect = chrome::keycap(buf, x, status.y, key, label, &styles);
+                let rect = Rect { x, y: status.y, width: chrome::keycap_width(key, label), height: 1 };
+                chrome::keycap(buf, rect, key, label, self.hovering(rect), &styles);
                 self.record([(rect, hit)]);
                 x += rect.width + 2;
             }
@@ -534,6 +574,7 @@ impl App {
             end -= indicators;
             buf.set_string(end, status.y, format!("{right}  "), styles.of(Role::Text));
         }
+        let left = self.status_text();
         buf.set_line(status.x, status.y, &left, end - status.x);
     }
 

@@ -2229,3 +2229,49 @@ fn a_large_folder_lists_its_first_2000_entries_and_find_file_reaches_the_rest() 
     tty.type_text("entry-2499");
     tty.wait_for("many/entry-2499.md");
 }
+
+/// The column of the first divider character on a row, right of `from`.
+fn divider_at(shot: &Shot, row: u16, from: u16) -> Option<u16> {
+    let line = shot.line(row);
+    let at = line.chars().skip(usize::from(from)).position(|c| ('│'..='\u{257f}').contains(&c))?;
+    u16::try_from(at).ok().map(|at| at + from)
+}
+
+/// 017 Phase 08, spec acceptance 4's divider and drop-zone parts: a
+/// divider dragged with the mouse resizes the groups beside it while it
+/// moves; a tab held over another group draws the zone it would land in, a
+/// box washed in `dropzone` over the group's content; released outside any
+/// zone, the tab stays where it was.
+#[test]
+fn dragging_a_divider_resizes_and_a_held_tab_draws_its_drop_zone() {
+    use scryne_integration_tests::{Button, Pointer};
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    let tab = tab_at(&tty.shot(), "README.md");
+    let agents = tty.shot().locate("Agents is empty.");
+    tty.pointer(Pointer::Press(Button::Left), tab);
+    tty.pointer(Pointer::Drag(Button::Left), (tab.0 + 4, tab.1 + 3));
+    tty.pointer(Pointer::Drag(Button::Left), (agents.0 + 4, agents.1 + 6));
+    let shot = tty.wait_for("Drop: move to Agents");
+    assert!(shot.has_at(agents.0, agents.1, "┌──"), "the zone's box over Agents' content:\n{}", shot.text());
+    let wash = shot.run_at(agents.0 + 3, agents.1 + 3).and_then(|run| run.bg);
+    assert_eq!(wash, Some(Color::Index(4)), "washed in terminal's dropzone, blue");
+    // Off every group: no zone, and the release leaves the tab.
+    tty.pointer(Pointer::Drag(Button::Left), (agents.0, 31));
+    tty.wait_for("Drag onto a group to move the tab there");
+    tty.wait_for_at(agents, "Agents is empty.");
+    tty.pointer(Pointer::Release(Button::Left), (agents.0, 31));
+    tty.wait_gone("Drag onto a group");
+    assert_eq!(tab_at(&tty.shot(), "README.md"), tab, "{}", tty.shot().text());
+
+    let (_, row) = tty.shot().locate("Focus mode");
+    let x = divider_at(&tty.shot(), row, 0).expect("the divider right of Projects");
+    tty.pointer(Pointer::Press(Button::Left), (x, row + 2));
+    tty.pointer(Pointer::Drag(Button::Left), (x + 6, row + 2));
+    tty.wait_until("the divider at the pointer", |shot| divider_at(shot, row, 0) == Some(x + 6));
+    tty.wait_for("Resizing: release to keep the new sizes");
+    tty.pointer(Pointer::Release(Button::Left), (x + 6, row + 2));
+    tty.wait_gone("Resizing:");
+    assert_eq!(divider_at(&tty.shot(), row, 0), Some(x + 6), "{}", tty.shot().text());
+}

@@ -1,4 +1,8 @@
-# A document's tab dragged towards the Agents group, then dropped there.
+# A document's tab dragged (017 Phase 08): held over Agents, the zone it
+# would move into, a box washed over Agents' content; dropped there. Then
+# held over Documents' bottom quarter and Terminals' right quarter, the
+# halves a split would take.
+themes tokyo-night catppuccin-latte terminal
 click "atlas"
 key Right
 wait "· README.md"
@@ -11,3 +15,12 @@ capture dragging
 drop
 wait "Documents is empty."
 capture dropped
+drag "README.md" to "Documents is empty." +4,14
+wait "Drop: split Documents down"
+capture split-down
+drop
+wait "Drag a tab here"
+drag "README.md" to "Terminals is empty." +38,2
+wait "Drop: split Terminals right"
+capture split-right
+drop

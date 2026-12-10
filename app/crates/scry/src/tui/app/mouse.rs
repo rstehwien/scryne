@@ -1,5 +1,8 @@
 //! Mouse handling: clicks and double clicks, right clicks, drags of tabs
-//! and dividers, the wheel, and the pointer's place for hover.
+//! and dividers, the wheel, and hover: the control or row under the
+//! pointer, which highlights and names itself in the status line. A move
+//! that keeps the hovered target changes nothing drawn, so the event loop
+//! skips that draw ([`App::take_quiet`]).
 
 use std::time::{Duration, Instant};
 
@@ -64,12 +67,100 @@ pub enum Hit {
     },
 }
 
+impl Hit {
+    /// Whether the hit answers the pointer: a control or a row, which
+    /// highlights under it and names itself. Areas (a group's content, a
+    /// view, a document's rows) and overlays do not.
+    pub fn hovers(&self) -> bool {
+        matches!(
+            self,
+            Self::Tab { .. }
+                | Self::NavRow { .. }
+                | Self::AttentionRow { .. }
+                | Self::Divider(_)
+                | Self::Presentation { .. }
+                | Self::Commands
+                | Self::Palette
+        )
+    }
+
+    /// What the status line says while the pointer is on the hit, as a
+    /// tooltip would: a control's action, or a row's whole name.
+    pub fn name(&self, app: &App) -> Option<String> {
+        match self {
+            Self::Tab { tab, .. } => {
+                let tab = app.panels().tab(*tab)?;
+                Some(format!("{}: click to show, drag to move", app.tab_label(tab)))
+            }
+            Self::NavRow { key, .. } => {
+                let item = nav_item(key);
+                if matches!(item, Item::None) {
+                    return None;
+                }
+                Some(
+                    app.place(&item)
+                        .map_or_else(|| app.breadcrumb(&Target { item, tab: None, group: None }), |place| place.path),
+                )
+            }
+            Self::AttentionRow { index, .. } => {
+                let item = attention::items(app.workspaces()).get(*index)?.clone();
+                let workspace = app.workspaces().get(item.workspace)?;
+                let item = Item::Session {
+                    workspace: workspace.name.clone(),
+                    project: workspace.project_of(&item.session),
+                    session: item.session,
+                };
+                Some(app.breadcrumb(&Target { item, tab: None, group: None }))
+            }
+            Self::Divider(divider) => Some(
+                (if divider.row {
+                    "Divider: drag left or right to resize"
+                } else {
+                    "Divider: drag up or down to resize"
+                })
+                .into(),
+            ),
+            Self::Presentation { tab, presentation, .. } => Some(match app.switch_unavailable(*tab, *presentation) {
+                Some(reason) => format!("{}: {reason}", presentation.label()),
+                None => format!("Click: show {}", presentation.label()),
+            }),
+            Self::Commands => Some("Click: the commands menu, as Ctrl+K opens it".into()),
+            Self::Palette => Some("Click: the command palette, as Ctrl+P opens it".into()),
+            _ => None,
+        }
+    }
+
+    /// Whether the hit names a row, whose name stands in the status line
+    /// where the selection's path does, rather than a control's action.
+    pub fn is_row(&self) -> bool {
+        matches!(self, Self::NavRow { .. } | Self::AttentionRow { .. })
+    }
+}
+
 /// A mouse drag in progress.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Drag {
-    Tab { tab: u64, moved: bool },
+    /// A tab pressed at `from`; it moves only once the pointer has gone
+    /// [`DRAG_THRESHOLD`] cells from there.
+    Tab {
+        tab: u64,
+        from: (u16, u16),
+        moved: bool,
+    },
     Divider(Divider),
 }
+
+impl Drag {
+    /// Whether this drag holds `divider`: the same boundary, wherever the
+    /// live resize has moved it.
+    pub fn holds(&self, divider: &Divider) -> bool {
+        matches!(self, Self::Divider(held) if held.node == divider.node && held.first == divider.first)
+    }
+}
+
+/// How far, in cells along either axis, a pressed tab must be dragged
+/// before it moves: a click that wobbles stays a click.
+pub const DRAG_THRESHOLD: u16 = 3;
 
 /// Where a dragged tab would go.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +180,10 @@ pub(super) struct Pointing {
     drop: Option<Drop>,
     /// Where the mouse pointer was last reported, for hover.
     pointer: Option<(u16, u16)>,
+    /// The hovered target as last drawn.
+    hovered: Option<Hit>,
+    /// The last event was a move that kept the hovered target.
+    quiet: bool,
 }
 
 impl App {
@@ -102,9 +197,35 @@ impl App {
         self.pointing.drop.as_ref()
     }
 
-    /// Where the mouse pointer was last reported, for hover.
-    pub(in crate::tui) fn pointer(&self) -> Option<(u16, u16)> {
+    /// Where the pointer hovers: nowhere while an overlay or the Ctrl+K
+    /// menu is open, or while a drag is held.
+    pub(in crate::tui) fn hover_point(&self) -> Option<(u16, u16)> {
+        if self.overlay.is_some() || self.menu.is_some() || self.pointing.drag.is_some() {
+            return None;
+        }
         self.pointing.pointer
+    }
+
+    /// Whether the pointer hovers over `rect`.
+    pub(in crate::tui) fn hovering(&self, rect: Rect) -> bool {
+        self.hover_point().is_some_and(|(x, y)| rect.contains((x, y).into()))
+    }
+
+    /// The control or row under the pointer, among the hits recorded so far.
+    pub(in crate::tui) fn hover_hit(&self) -> Option<Hit> {
+        let (x, y) = self.hover_point()?;
+        self.hit_at(x, y).filter(Hit::hovers)
+    }
+
+    /// Keeps the hovered target once a draw has recorded every hit.
+    pub(in crate::tui) fn settle_hover(&mut self) {
+        self.pointing.hovered = self.hover_hit();
+    }
+
+    /// Whether the last mouse event was a move that kept the hovered
+    /// target, so drawing again would change nothing; reading clears it.
+    pub fn take_quiet(&mut self) -> bool {
+        std::mem::take(&mut self.pointing.quiet)
     }
 
     /// The topmost recorded hit at a cell.
@@ -135,6 +256,10 @@ impl App {
         if self.take_dirty() {
             effects.push(Effect::Persist);
         }
+        // Hits are the last draw's, so the target under the pointer now is
+        // compared with the one that draw showed hovered.
+        self.pointing.quiet =
+            event.kind == MouseEventKind::Moved && effects.is_empty() && self.hover_hit() == self.pointing.hovered;
         effects
     }
 
@@ -157,7 +282,7 @@ impl App {
                     (cx, cy) == (x, y) && self.now.saturating_duration_since(at) <= DOUBLE_CLICK
                 });
                 self.pointing.click = Some((self.now, x, y));
-                self.left_click(hit, double)
+                self.left_click(hit, double, (x, y))
             }
             MouseEventKind::Down(MouseButton::Right) => {
                 self.menu = None;
@@ -166,9 +291,11 @@ impl App {
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 match self.pointing.drag.clone() {
-                    Some(Drag::Tab { tab, .. }) => {
-                        self.pointing.drag = Some(Drag::Tab { tab, moved: true });
-                        self.pointing.drop = self.drop_at(tab, x, y);
+                    Some(Drag::Tab { tab, from, moved }) => {
+                        let moved =
+                            moved || x.abs_diff(from.0) >= DRAG_THRESHOLD || y.abs_diff(from.1) >= DRAG_THRESHOLD;
+                        self.pointing.drag = Some(Drag::Tab { tab, from, moved });
+                        self.pointing.drop = if moved { self.drop_at(tab, x, y) } else { None };
                     }
                     Some(Drag::Divider(divider)) => {
                         // The divider follows the pointer: the first child
@@ -183,7 +310,7 @@ impl App {
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 match self.pointing.drag.take() {
-                    Some(Drag::Tab { tab, moved: true }) => match self.pointing.drop.take() {
+                    Some(Drag::Tab { tab, moved: true, .. }) => match self.pointing.drop.take() {
                         Some(Drop::Move(group)) => self.move_tab(tab, &group),
                         Some(Drop::Split { group, right }) => self.split_into(tab, &group, right),
                         None => {}
@@ -216,7 +343,7 @@ impl App {
         }
     }
 
-    fn left_click(&mut self, hit: Option<Hit>, double: bool) -> Vec<Effect> {
+    fn left_click(&mut self, hit: Option<Hit>, double: bool, (x, y): (u16, u16)) -> Vec<Effect> {
         if let Some(menu) = self.menu {
             self.menu = None;
             return match hit {
@@ -281,7 +408,7 @@ impl App {
             }
             Some(Hit::Tab { group, tab }) => {
                 self.set_focus(Point { group, tab: Some(tab) });
-                self.pointing.drag = Some(Drag::Tab { tab, moved: false });
+                self.pointing.drag = Some(Drag::Tab { tab, from: (x, y), moved: false });
             }
             Some(Hit::Divider(divider)) => self.pointing.drag = Some(Drag::Divider(divider)),
             Some(Hit::View { group, tab }) => self.set_focus(Point { group, tab: Some(tab) }),

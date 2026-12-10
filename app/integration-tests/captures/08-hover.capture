@@ -1,5 +1,22 @@
-# The pointer over a document's Diff control: underlined and named in the
-# status line.
+# Hover (017 Phase 08): the control or row under the pointer lights up and
+# names itself in the status line, a row's whole name where the path goes:
+# a navigator row, a keycap, a divider, then the divider held mid-drag and
+# a document's Diff segment.
+themes tokyo-night catppuccin-latte terminal
+wait "▸ atlas"
+hover "atlas"
+wait "work/atlas"
+capture row-hover
+hover "Ctrl+K  Commands"
+wait "Click: the commands menu"
+capture keycap-hover
+hover 38,12
+wait "Divider: drag left or right to resize"
+capture divider-hover
+drag 38,12 to 34,12
+wait "Resizing: release to keep the new sizes"
+capture divider-drag
+drop
 click "atlas"
 key Right
 wait "· README.md"

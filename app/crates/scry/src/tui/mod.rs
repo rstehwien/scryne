@@ -621,17 +621,22 @@ async fn event_loop(
     let Inputs { mut input, mut updates, mut rendered } = inputs;
     // Every wake redraws: an input event, a batch of updates, finished
     // renderings, the clock that counts down a retry, the Ctrl+K hints or a
-    // document refresh coming due.
+    // document refresh coming due. A pointer move that keeps the hovered
+    // target is the one exception: it changes nothing drawn.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut host = Host::default();
     let mut mouse = true;
+    let mut draw = true;
     loop {
         app.set_now(Instant::now());
         // Transitions commit at once, typing within a period.
         app.checkpoint(false);
-        let started = Instant::now();
-        terminal.draw(|frame| app.render(frame)).map_err(failed)?;
-        app.stats_mut().rendered(started.elapsed());
+        if draw {
+            let started = Instant::now();
+            terminal.draw(|frame| app.render(frame)).map_err(failed)?;
+            app.stats_mut().rendered(started.elapsed());
+        }
+        draw = true;
         let effects = app.reconcile();
         if perform(&mut app, effects, loops, paths, &mut host) {
             return Ok(());
@@ -656,7 +661,11 @@ async fn event_loop(
                 app.set_now(Instant::now());
                 let effects = match event {
                     Event::Key(key) => app.key(key),
-                    Event::Mouse(mouse) => app.mouse(mouse),
+                    Event::Mouse(mouse) => {
+                        let effects = app.mouse(mouse);
+                        draw = !app.take_quiet();
+                        effects
+                    }
                     Event::Paste(text) => app.paste(&text),
                     Event::Resize(..) => {
                         app.resized();

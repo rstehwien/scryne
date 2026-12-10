@@ -693,9 +693,18 @@ impl Navigator {
     }
 
     /// Draws the rows into `area`, the selected one marked by a caret and
-    /// on `surface.selected`, focused or not, keeping the scroll anchor.
-    /// Returns each drawn line's row and the entry it belongs to.
-    pub fn render(&mut self, entries: &[Entry], area: Rect, buf: &mut Buffer, styles: &Styles) -> Vec<(u16, Key)> {
+    /// on `surface.selected`, focused or not, keeping the scroll anchor;
+    /// the entry with a line on row `hover` on `surface.hover` unless it is
+    /// the selected one. Returns each drawn line's row and the entry it
+    /// belongs to.
+    pub fn render(
+        &mut self,
+        entries: &[Entry],
+        area: Rect,
+        buf: &mut Buffer,
+        styles: &Styles,
+        hover: Option<u16>,
+    ) -> Vec<(u16, Key)> {
         let mut rows = Vec::new();
         if area.height == 0 || area.width == 0 || entries.is_empty() {
             return rows;
@@ -722,12 +731,15 @@ impl Navigator {
         self.top = Some(entries[first].key.clone());
         let mut y = area.y;
         let bottom = area.y + area.height;
-        for (index, entry) in entries.iter().enumerate().skip(first) {
+        // Each drawn line's row and its entry's index.
+        let mut drawn = Vec::new();
+        'entries: for (index, entry) in entries.iter().enumerate().skip(first) {
             for (n, line) in entry.lines.iter().enumerate() {
                 if y >= bottom {
-                    return rows;
+                    break 'entries;
                 }
                 rows.push((y, entry.key.clone()));
+                drawn.push((y, index));
                 let caret = if index == selected && n == 0 { "›" } else { " " };
                 buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
@@ -736,6 +748,13 @@ impl Navigator {
                     buf.set_style(row, styles.of(Role::SurfaceSelected));
                 }
                 y += 1;
+            }
+        }
+        let hovered = drawn.iter().find(|(y, _)| Some(*y) == hover).map(|&(_, index)| index);
+        if let Some(hovered) = hovered.filter(|&index| index != selected) {
+            for &(y, _) in drawn.iter().filter(|(_, index)| *index == hovered) {
+                let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
+                buf.set_style(row, styles.of(Role::SurfaceHover));
             }
         }
         rows
@@ -1013,7 +1032,7 @@ mod tests {
         let entries = nav.entries(&workspaces, look(&glyphs), 29);
         terminal
             .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN);
+                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN, None);
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", " ▾ beta", "›  ▸ beacon"]);
@@ -1021,7 +1040,7 @@ mod tests {
         nav.select(Key::Workspace("beta".into()));
         terminal
             .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN);
+                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN, None);
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", "›▾ beta", "   ▸ beacon"]);
