@@ -10,6 +10,7 @@
 //! with the text that stands in for it. The text is only ever read: nothing
 //! here rewrites the document.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -120,9 +121,29 @@ impl Piece {
 pub struct Rendered {
     pub pieces: Vec<Piece>,
     pub blocks: Vec<Block>,
+    /// The width it was laid out at, in cells.
+    pub width: u16,
 }
 
 impl Rendered {
+    /// The code blocks and tables wider than the layout, which do not wrap
+    /// but scroll sideways: each block's widest line, in cells.
+    pub fn wide(&self) -> BTreeMap<usize, usize> {
+        let mut wide = BTreeMap::new();
+        for piece in &self.pieces {
+            let Piece::Line(line) = piece else { continue };
+            let Some(block) = line.block else { continue };
+            if !matches!(self.blocks.get(block).map(|found| &found.kind), Some(Kind::Code(_) | Kind::Table)) {
+                continue;
+            }
+            let width: usize = line.spans.iter().map(|span| super::buffer::columns(&span.text)).sum();
+            let widest = wide.entry(block).or_insert(0);
+            *widest = width.max(*widest);
+        }
+        wide.retain(|_, widest| *widest > usize::from(self.width));
+        wide
+    }
+
     /// The innermost block holding a byte of the document.
     pub fn block_at(&self, offset: usize) -> Option<usize> {
         self.blocks
@@ -800,7 +821,9 @@ pub fn render(text: &str, width: u16, styles: &Styles) -> Rendered {
         layout.event(event, range);
     }
     layout.flush();
-    layout.out
+    let mut out = layout.out;
+    out.width = width;
+    out
 }
 
 #[cfg(test)]

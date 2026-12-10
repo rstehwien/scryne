@@ -368,6 +368,32 @@ impl App {
         }
     }
 
+    /// Scrolls a document sideways by `delta` cells: Source or Diff whole,
+    /// and in Preview the code block or table on `row` when it is wider
+    /// than the view. Drawing keeps each within its widest line.
+    pub(super) fn scroll_document_sideways(&mut self, key: &DocKey, row: Option<usize>, delta: isize) {
+        let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
+        let presentation = self.presentation_of(&resource);
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
+        match presentation {
+            Presentation::Source => doc.hscroll = doc.hscroll.saturating_add_signed(delta),
+            Presentation::Diff => doc.diff_hscroll = doc.diff_hscroll.saturating_add_signed(delta),
+            Presentation::Preview => {
+                let Some(rendered) = doc.rendered() else { return };
+                let rows = doc.rows(rendered);
+                let block = row
+                    .and_then(|row| rows.get(row))
+                    .and_then(|shown| rendered.pieces.get(shown.piece()))
+                    .and_then(Piece::block)
+                    .filter(|block| rendered.wide().contains_key(block));
+                if let Some(block) = block {
+                    let left = doc.block_hscroll.entry(block).or_insert(0);
+                    *left = left.saturating_add_signed(delta);
+                }
+            }
+        }
+    }
+
     /// Documents are being read or rendered: a snapshot waits for them.
     pub fn waiting_on_documents(&self) -> bool {
         !self.documents().reads.is_empty() || self.docs().values().any(|doc| !doc.jobs.is_empty())
@@ -1128,7 +1154,7 @@ impl App {
             return;
         }
         let mut hits = Vec::new();
-        let scrolled = match (presentation, format) {
+        let scrolled: Scrolled = match (presentation, format) {
             (Presentation::Diff, _) => draw_diff(doc, area, buf, &styles),
             (Presentation::Preview, Format::Markdown) => {
                 let scrolled = draw_preview(doc, area, buf, &styles);
@@ -1148,11 +1174,13 @@ impl App {
                 }
                 let doc = &self.docs()[key];
                 if doc.buffer.is_some() {
-                    let (top, scrolled) = (doc.scroll(Presentation::Source), doc.hscroll);
-                    hits = (0..area.height)
+                    let (top, scrolled_off) = (doc.scroll(Presentation::Source), doc.hscroll);
+                    // The rows above the bar sideways, when there is one.
+                    let shown = area.height - u16::from(!scrolled.sideways.is_empty());
+                    hits = (0..shown)
                         .map(|y| {
                             let rect = Rect { y: area.y + y, height: 1, ..area };
-                            let source = Some((area.x + gutter, scrolled));
+                            let source = Some((area.x + gutter, scrolled_off));
                             (rect, Hit::Doc { tab, row: top + usize::from(y), source })
                         })
                         .collect();
@@ -1162,10 +1190,14 @@ impl App {
         };
         self.record(hits);
         let group_focused = self.panels().tab(tab).is_some_and(|found| found.group == self.focus());
-        if let Some((rows, extent)) = scrolled
+        if let Some((rows, extent)) = scrolled.rows
             && let Some(bar) = Bar::vertical(Rect { y: rows.y, height: rows.height, ..column }, extent)
         {
             self.draw_bar(buf, bar, Scrolls::Document(tab), (group_focused, style::Role::Surface));
+        }
+        for (bar, block) in scrolled.sideways {
+            let scrolls = block.map_or(Scrolls::Document(tab), |block| Scrolls::Block(tab, block));
+            self.draw_bar(buf, bar, scrolls, (group_focused, style::Role::Surface));
         }
     }
 }
@@ -1266,7 +1298,7 @@ fn styled(line: &Line<'static>, styles: &Styles) -> Line<'static> {
 }
 
 /// A line's text from the cells scrolled off on, tabs as spaces.
-fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
+pub(super) fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
     let mut skip = scrolled;
     let mut spans = Vec::new();
     for span in &line.spans {
@@ -1289,8 +1321,25 @@ fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Where a presentation scrolled: the rows it scrolls in, and its extent.
-type Scrolled = Option<(Rect, Extent)>;
+/// Where a presentation scrolled: the rows its bar runs beside and their
+/// extent, and its bars sideways, each with the Preview block it scrolls
+/// (none for Source and Diff, which scroll sideways whole).
+#[derive(Default)]
+struct Scrolled {
+    rows: Option<(Rect, Extent)>,
+    sideways: Vec<(Bar, Option<usize>)>,
+}
+
+impl Scrolled {
+    fn rows(rows: Rect, extent: Extent) -> Self {
+        Self { rows: Some((rows, extent)), sideways: Vec::new() }
+    }
+}
+
+/// A line's width in cells, tabs as spaces.
+fn line_width(line: &Line<'_>) -> usize {
+    line.spans.iter().map(|span| super::buffer::columns(&span.content)).sum()
+}
 
 /// Draws Source: the buffer's lines, or the bytes as read when they are
 /// not editable text, numbered in `gutter`, the cursor's line on
@@ -1302,19 +1351,25 @@ fn draw_source(
     buf: &mut Buffer,
     styles: &Styles,
 ) -> (Option<(u16, u16)>, u16, Scrolled) {
-    let Some(text) = doc.text().cloned() else { return (None, 0, None) };
+    let Some(text) = doc.text().cloned() else { return (None, 0, Scrolled::default()) };
     if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
         let text = format!(
             "A binary file of {} bytes; Source shows text. Open in default app shows it.",
             content.version.length.0
         );
         Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
-        return (None, 0, None);
+        return (None, 0, Scrolled::default());
     }
     let total = doc.buffer.as_ref().map_or_else(|| text.lines().count(), super::buffer::Buffer::lines).max(1);
     let gutter = u16::try_from(total.to_string().len() + 1).unwrap_or(8).min(area.width / 2);
     let room = usize::from(area.width.saturating_sub(gutter)).max(1);
     let cursor = doc.buffer.as_ref().map(|buffer| buffer.position(buffer.cursor()));
+    // Lines do not wrap: wider than the view, they scroll sideways, with a
+    // bar on the bottom row. The cursor after a line's end counts.
+    let widest = doc.widest().max(cursor.map_or(0, |(_, column)| column + 1));
+    let wide = widest > room && area.height > 1;
+    let full = area;
+    let area = Rect { height: area.height - u16::from(wide), ..area };
     if doc.reveal
         && let Some((line, column)) = cursor
     {
@@ -1333,6 +1388,7 @@ fn draw_source(
         doc.reveal = false;
     }
     let top = clamp(doc, Presentation::Source, total, area.height);
+    doc.hscroll = doc.hscroll.min(widest.saturating_sub(room));
     let scrolled = doc.hscroll;
     let highlighted = doc.source.as_ref().and_then(|made| made.value.as_ref().ok());
     for row in 0..usize::from(area.height) {
@@ -1366,7 +1422,12 @@ fn draw_source(
         let column = column.checked_sub(scrolled).filter(|column| *column < room)?;
         Some((area.x + gutter + u16::try_from(column).ok()?, area.y + u16::try_from(row).ok()?))
     });
-    (shown, gutter, Some((area, Extent::new(total, usize::from(area.height), top))))
+    let mut bars = Scrolled::rows(full, Extent::new(total, usize::from(area.height), top));
+    let text_area = Rect { x: full.x + gutter, width: full.width.saturating_sub(gutter), ..full };
+    if let Some(bar) = Bar::horizontal(text_area, Extent::new(widest, room, scrolled)).filter(|_| wide) {
+        bars.sideways.push((bar, None));
+    }
+    (shown, gutter, bars)
 }
 
 /// What a highlighted patch depends on: the patch and the styles, so a
@@ -1385,12 +1446,12 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) 
                 "Not in a Git repository the daemon found, so there is no diff.".to_string()
             };
             Paragraph::new(Line::styled(text, muted(styles))).render(area, buf);
-            return None;
+            return Scrolled::default();
         }
         Some(Made { value: Err(reason), .. }) => {
             let text = format!("The diff could not be read: {reason}");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
-            return None;
+            return Scrolled::default();
         }
         Some(Made { value: Ok(patch), stamp }) => (patch.clone(), stamp.clone()),
     };
@@ -1413,12 +1474,23 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) 
         Some(Made { value: Ok(lines), .. }) => lines.iter().map(|line| styled(line, styles)).collect(),
         _ => patch.text.lines().map(|line| Line::from(line.to_string())).collect(),
     };
-    let (total, top) = (lines.len(), clamp(doc, Presentation::Diff, lines.len(), body.height));
-    for (row, line) in lines.into_iter().skip(top).take(usize::from(body.height)).enumerate() {
-        let y = body.y + u16::try_from(row).unwrap_or(0);
-        draw_line(line, body.x, y, body.width, buf);
+    // Lines do not wrap: wider than the view, they scroll sideways, with a
+    // bar on the bottom row.
+    let widest = lines.iter().map(line_width).max().unwrap_or(0);
+    let wide = widest > usize::from(body.width) && body.height > 1;
+    let rows = Rect { height: body.height - u16::from(wide), ..body };
+    let (total, top) = (lines.len(), clamp(doc, Presentation::Diff, lines.len(), rows.height));
+    doc.diff_hscroll = doc.diff_hscroll.min(widest.saturating_sub(usize::from(body.width)));
+    for (row, line) in lines.into_iter().skip(top).take(usize::from(rows.height)).enumerate() {
+        let y = rows.y + u16::try_from(row).unwrap_or(0);
+        draw_line(shift(&line, doc.diff_hscroll), rows.x, y, rows.width, buf);
     }
-    Some((body, Extent::new(total, usize::from(body.height), top)))
+    let mut bars = Scrolled::rows(body, Extent::new(total, usize::from(rows.height), top));
+    let across = Extent::new(widest, usize::from(body.width), doc.diff_hscroll);
+    if let Some(bar) = Bar::horizontal(body, across).filter(|_| wide) {
+        bars.sideways.push((bar, None));
+    }
+    bars
 }
 
 fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) -> Scrolled {
@@ -1427,13 +1499,22 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
         Some(Err(reason)) => {
             let text = format!("Preview could not lay it out ({reason}); Ctrl+K e s shows Source.");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
-            return None;
+            return Scrolled::default();
         }
         None => {
             Paragraph::new(Line::styled("Laying out…", muted(styles))).render(area, buf);
-            return None;
+            return Scrolled::default();
         }
     };
+    // Code blocks and tables wider than the view scroll sideways, each on
+    // its own, kept within its widest line.
+    let wide = doc.rendered().map(super::markdown::Rendered::wide).unwrap_or_default();
+    let most = |block: &usize| wide.get(block).map_or(0, |widest| widest.saturating_sub(usize::from(area.width)));
+    doc.block_hscroll.retain(|block, left| {
+        *left = (*left).min(most(block));
+        *left > 0
+    });
+    let lefts = doc.block_hscroll.clone();
     doc.selected = doc.selected.min(rows.len().saturating_sub(1));
     if doc.reveal {
         let height = usize::from(area.height).max(1);
@@ -1446,7 +1527,7 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
         doc.reveal = false;
     }
     let top = clamp(doc, Presentation::Preview, rows.len(), area.height);
-    let scrolled = Some((area, Extent::new(rows.len(), usize::from(area.height), top)));
+    let mut scrolled = Scrolled::rows(area, Extent::new(rows.len(), usize::from(area.height), top));
     let selected = doc.selected;
     let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return scrolled };
     let note = styles.of(style::Role::AttentionInput).add_modifier(Modifier::ITALIC);
@@ -1458,7 +1539,15 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
             (Row::Line(_), Some(Piece::Line(line))) => {
                 let spans: Vec<Span<'static>> =
                     line.spans.iter().map(|span| Span::styled(span.text.clone(), styles.content(span.style))).collect();
-                draw_line(Line::from(spans), area.x, y, area.width, buf);
+                let left = line.block.and_then(|block| lefts.get(&block)).copied().unwrap_or(0);
+                draw_line(shift(&Line::from(spans), left), area.x, y, area.width, buf);
+            }
+            (Row::Bar { block, .. }, _) => {
+                let left = lefts.get(block).copied().unwrap_or(0);
+                let across = Extent::new(wide.get(block).copied().unwrap_or(0), usize::from(area.width), left);
+                if let Some(bar) = Bar::horizontal(Rect { y, height: 1, ..area }, across) {
+                    scrolled.sideways.push((bar, Some(*block)));
+                }
             }
             (Row::Picture { piece, row: offset }, Some(Piece::Visual(visual))) => {
                 if !pictured.insert(*piece) {
@@ -1486,7 +1575,7 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
             }
             _ => {}
         }
-        if row == selected && !matches!(shown, Row::Picture { .. }) {
+        if row == selected && !matches!(shown, Row::Picture { .. } | Row::Bar { .. }) {
             buf.set_style(Rect { y, height: 1, ..area }, styles.of(style::Role::SurfaceSelected));
         }
     }
@@ -1503,16 +1592,16 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
                 let position = SignedPosition { x: 0, y: i16::try_from(-signed(top)).unwrap_or(i16::MIN) };
                 SlicedImage::new(&picture.protocol, position).render(area, buf);
             }
-            Some((area, Extent::new(rows, usize::from(area.height), top)))
+            Scrolled::rows(area, Extent::new(rows, usize::from(area.height), top))
         }
         Some(Slot::Failed(reason)) => {
             let text = format!("The image is not shown: {reason}");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
-            None
+            Scrolled::default()
         }
         Some(Slot::Rendering) | None => {
             Paragraph::new(Line::styled("Rendering…", muted(styles))).render(area, buf);
-            None
+            Scrolled::default()
         }
     }
 }

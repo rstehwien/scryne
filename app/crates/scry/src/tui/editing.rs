@@ -23,10 +23,11 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::app::{App, Effect, Hit, Overlay, Scrolls};
-use super::buffer::Motion;
+use super::buffer::{self, Motion};
 use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
 use super::document::{self, DocKey, Document, Format, Presentation, Queued, Saving, State, Target};
+use super::docview;
 use super::host::Action;
 use super::link::Command;
 use super::markdown::{Kind, Rendered};
@@ -882,10 +883,10 @@ impl App {
         if doc.server.is_none() {
             doc.recheck = true;
         }
-        self.open_overlay(Overlay::Review { key: key.clone(), top: 0 });
+        self.open_overlay(Overlay::Review { key: key.clone(), top: 0, left: 0 });
     }
 
-    pub(super) fn review_key(&mut self, key: DocKey, top: usize, code: KeyCode) -> Vec<Effect> {
+    pub(super) fn review_key(&mut self, key: DocKey, (top, left): (usize, usize), code: KeyCode) -> Vec<Effect> {
         let mut top = top;
         match code {
             KeyCode::Esc => return Vec::new(),
@@ -914,19 +915,27 @@ impl App {
                 let local = self.workspace(&key.0).is_some_and(|space| space.local);
                 if let Some(text) = self.documents().get(&key).and_then(Document::text) {
                     let action = Action::Copy { text: text.to_string(), local, what: "the draft".into() };
-                    self.open_overlay(Overlay::Review { key, top });
+                    self.open_overlay(Overlay::Review { key, top, left });
                     return vec![Effect::Host(action)];
                 }
             }
             _ => {}
         }
-        self.open_overlay(Overlay::Review { key, top });
+        self.open_overlay(Overlay::Review { key, top, left });
         Vec::new()
     }
 
     /// Draws Review changes: base, draft and server side by side, a mark
-    /// where a line differs from the base. No merge is computed.
-    pub(super) fn draw_review(&mut self, key: &DocKey, top: &mut usize, area: Rect, buf: &mut Buffer) {
+    /// where a line differs from the base. No merge is computed. The
+    /// columns scroll together, up and down and, when a line is wider
+    /// than a column, sideways.
+    pub(super) fn draw_review(
+        &mut self,
+        key: &DocKey,
+        (top, left): (&mut usize, &mut usize),
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
         let rect = Rect {
             x: area.x + 1,
             y: area.y + 1,
@@ -975,8 +984,16 @@ impl App {
         };
         let (base, draft, server) = (lines(&base), lines(&draft), lines(&server));
         let total = base.len().max(draft.len()).max(server.len());
-        let body = inner.height.saturating_sub(3);
+        // Each column's text runs from after its mark to before its bar.
+        let room = column.saturating_sub(2);
+        let widest =
+            [&base, &draft, &server].iter().flat_map(|side| side.iter()).map(|line| buffer::columns(line)).max();
+        let wide = widest.unwrap_or(0) > usize::from(room);
+        let track = inner.height.saturating_sub(3);
+        // A row at the bottom holds the bars sideways when a line is wider.
+        let body = track.saturating_sub(u16::from(wide && track > 1));
         *top = (*top).min(total.saturating_sub(usize::from(body)));
+        *left = (*left).min(widest.unwrap_or(0).saturating_sub(usize::from(room)));
         let (differs, plain) = (self.styles().of(Role::GitModified), self.styles().of(Role::Text));
         for row in 0..usize::from(body) {
             let index = *top + row;
@@ -990,15 +1007,22 @@ impl App {
                 let x = inner.x + column * u16::try_from(column_index).unwrap_or(0);
                 let mark = if column_index > 0 && line != base_line { "▌" } else { " " };
                 buf.set_stringn(x, y, mark, 1, differs);
-                buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), plain);
+                let shown = docview::shift(&Line::styled(line.to_string(), plain), *left);
+                shown.render(Rect { x: x + 1, y, width: room, height: 1 }, buf);
             }
         }
-        // Each column's last cell holds its bar; the three scroll together.
+        // Each column's last cell holds its bar, and its bottom row its
+        // bar sideways; the three scroll together.
         let extent = Extent::new(total, usize::from(body), *top);
+        let across = Extent::new(widest.unwrap_or(0), usize::from(room), *left);
         for index in 0..3 {
             let x = inner.x + column * index;
-            let rows = Rect { x, y: inner.y + 2, width: column, height: body };
+            let rows = Rect { x, y: inner.y + 2, width: column, height: track };
             if let Some(bar) = Bar::vertical(rows, extent) {
+                self.draw_bar(buf, bar, Scrolls::Review, (true, Role::SurfaceRaised));
+            }
+            let text = Rect { x: x + 1, width: room, ..rows };
+            if let Some(bar) = Bar::horizontal(text, across).filter(|_| wide) {
                 self.draw_bar(buf, bar, Scrolls::Review, (true, Role::SurfaceRaised));
             }
         }

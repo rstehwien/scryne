@@ -2372,3 +2372,119 @@ fn a_click_on_a_scrollbars_track_pages_the_view() {
     tty.click((bar, row));
     tty.wait_for(" 1 # Atlas");
 }
+
+/// Whether the cell at `(col, row)` is drawn reversed: a scrollbar's thumb
+/// in the 16-colour `terminal` theme the sandbox draws in.
+fn reversed_at(shot: &Shot, col: u16, row: u16) -> bool {
+    shot.run_at(col, row).and_then(|run| run.flags).unwrap_or(0) & flags::INVERSE != 0
+}
+
+/// The first column from `from` on whose cell in `row` is reversed.
+fn thumb_in(shot: &Shot, row: u16, from: u16) -> Option<u16> {
+    (from..shot.size().0).find(|col| reversed_at(shot, *col, row))
+}
+
+/// 017 Phase 12, spec acceptance 4's horizontal part: a long Source line, a
+/// wide Diff line and a wide Preview table each show a bar on the bottom
+/// row of what scrolls, in background colours only, that scrolls it
+/// sideways when its thumb is dragged.
+#[test]
+fn a_long_source_line_a_wide_diff_line_and_a_wide_preview_table_scroll_sideways_by_their_bars() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
+    let shot = tty.wait_for(" 1 # Atlas");
+    let (col, row) = shot.locate(" 1 # Atlas");
+    // Documents ends above Terminals' strip, whose top edge is heavy; its
+    // last row holds the bar, under the text right of the gutter.
+    let bottom = shot.locate("┡").1 - 1;
+    let gutter = col + 3;
+    assert!(reversed_at(&shot, gutter, bottom), "the thumb at the bar's start:\n{}", shot.text());
+    assert!(!reversed_at(&shot, gutter - 1, bottom), "the gutter does not scroll");
+    let end = divider_at(&shot, row, col).expect("the divider right of Documents");
+    let cells: String = shot.line(bottom).chars().skip(usize::from(gutter)).take(usize::from(end - gutter)).collect();
+    assert!(cells.trim().is_empty(), "background only: {cells:?}\n{}", shot.text());
+    tty.drag((gutter, bottom), &[(gutter + 4, bottom), (gutter + 12, bottom)]);
+    let shot = tty.wait_gone(" 1 # Atlas");
+    let number: String = shot.line(row).chars().skip(usize::from(col)).take(3).collect();
+    assert_eq!(number, " 1 ", "the numbers stay:\n{}", shot.text());
+    assert!(thumb_in(&shot, bottom, gutter) > Some(gutter), "the thumb went along:\n{}", shot.text());
+
+    // Diff: its patch scrolls sideways under its header line, on its own.
+    tty.click(shot.locate("Diff   "));
+    let shot = tty.wait_for("diff --git a/README.md");
+    let (start, _) = shot.locate("Diff · ");
+    assert!(reversed_at(&shot, start, bottom), "the thumb at the bar's start:\n{}", shot.text());
+    tty.drag((start, bottom), &[(start + 4, bottom), (start + 12, bottom)]);
+    let shot = tty.wait_gone("diff --git a/README.md");
+    assert!(shot.contains("Diff · "), "the header line stays:\n{}", shot.text());
+
+    // Preview: the table under Routes scrolls on its own; the prose wraps.
+    tty.keys(&[Key::Ctrl('p'), Key::Backspace]);
+    tty.type_text("design.md");
+    tty.wait_for("› · docs/design.md");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("· design.md");
+    let (x, y) = shot.locate("Design notes");
+    tty.wheel((x, y + 2), -12);
+    let shot = tty.wait_for("wss   │");
+    let (table, wss) = shot.locate("wss   │");
+    let bar = wss + 1;
+    assert!(reversed_at(&shot, table, bar), "the table's bar right under it:\n{}", shot.text());
+    assert!(shot.contains("Disconnected workspaces keep"), "the quote after it wraps:\n{}", shot.text());
+    tty.drag((table, bar), &[(table + 4, bar), (table + 12, bar)]);
+    let shot = tty.wait_gone("wss   │");
+    assert!(shot.contains("Disconnected workspaces keep"), "the prose stays:\n{}", shot.text());
+}
+
+/// 017 Phase 12, spec acceptance 4's live-terminal part: a shell's screen
+/// fitted to Documents, moved into half of the shorter Terminals group, is
+/// larger than its view both ways: it shows a bar on each axis over the
+/// view's last column and row, the thumbs drag it, and Fit asks for the
+/// view's full size, after which no bar shows.
+#[test]
+fn a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_full_view() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(160, 40);
+    shell_in_atlas(&tty);
+    let documents = tty.shot().locate("Documents is empty.");
+    tty.drag(
+        tty.shot().locate("Shell · atlas"),
+        &[(documents.0 + 10, documents.1 + 2), (documents.0 + 20, documents.1 + 6)],
+    );
+    tty.wait_for("Terminals is empty.");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('f')]);
+    tty.wait_until("the screen fitted to Documents", |shot| {
+        shot.contains("control free") && !shot.contains("padded") && !shot.contains("clipped")
+    });
+    // Into a new group splitting Terminals, right of its last quarter.
+    let terminals = tty.shot().locate("Terminals is empty.");
+    let edge = (terminals.0 + 60, terminals.1 + 4);
+    tty.drag(tty.shot().locate("Shell · atlas"), &[(edge.0 - 6, edge.1), edge]);
+    let shot = tty.wait_for("67×21 clipped");
+    let (footer_x, footer) = shot.locate("control free");
+    let right = divider_at(&shot, footer, footer_x).expect("the view's right edge") - 1;
+    let prompt = shot.locate("$");
+    let (left, top) = (prompt.0, prompt.1);
+    let last = footer - 1;
+    assert!(reversed_at(&shot, right, top), "the vertical thumb at the top of the last column:\n{}", shot.text());
+    assert!(reversed_at(&shot, left, last), "the horizontal thumb at the start of the last row:\n{}", shot.text());
+    assert!(!reversed_at(&shot, right, last - 1) && !reversed_at(&shot, right - 1, last), "tracks beyond them");
+
+    // The thumbs scroll the screen: sideways, then down.
+    tty.drag((left, last), &[(left + 4, last), (left + 12, last)]);
+    let shot = tty.wait_until("the screen scrolled sideways", |shot| !reversed_at(shot, left, last));
+    assert!(!shot.line(top).contains('$'), "the prompt scrolled off to the left:\n{}", shot.text());
+    tty.drag((right, top), &[(right, top + 3), (right, last)]);
+    tty.wait_until("the screen scrolled down", |shot| !reversed_at(shot, right, top));
+
+    // Fit: the screen takes the view's full size, bars' cells included.
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('f')]);
+    let shot = tty.wait_until("the screen fitted to its view", |shot| {
+        shot.contains("control free") && !shot.contains("padded") && !shot.contains("clipped")
+    });
+    let size = format!("{}×{}", right - left + 1, last - top + 1);
+    assert!(shot.contains(&format!("control free · {size}")), "Fit asked for {size}:\n{}", shot.text());
+    assert!(!reversed_at(&shot, right, top + 1) && !reversed_at(&shot, left + 1, last), "no bars:\n{}", shot.text());
+}

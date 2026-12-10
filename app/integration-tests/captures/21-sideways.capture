@@ -1,0 +1,44 @@
+# Sideways scrolling (017 Phase 12): text that does not wrap scrolls
+# sideways, with a bar on the bottom row of what scrolls, in background
+# colours only. README's long lines in Source, then scrolled by the
+# thumb; the Routes table in docs/design.md's Preview, its bar right under
+# it while the prose around it wraps; a shell's screen fitted to
+# Documents, then moved into half of Terminals, clipped both ways with a
+# bar over the view's last column and last row.
+size 160 40
+themes tokyo-night catppuccin-latte terminal
+click "atlas"
+key Right
+wait "· README.md"
+click "README.md"
+key Enter
+wait "Following file"
+key Ctrl+K e s
+wait " 1 # Atlas"
+capture source
+# Documents' text starts right of the three-cell gutter at column 42; its
+# last row, 22, holds the bar.
+drag 42,22 to 54,22
+drop
+wait " 3 pository for the Scry TUI"
+capture source-scrolled
+key Ctrl+P Backspace
+type "design.md"
+wait "› · docs/design.md"
+key Enter
+wait "Design notes"
+key End
+wait "wss   │"
+capture preview-table
+click "atlas"
+key Ctrl+K a t
+wait "control free"
+drag "Shell · atlas" to "Routes" +20,0
+drop
+wait "Terminals is empty."
+key Ctrl+K a f
+wait "· 67×21 ·"
+drag "Shell · atlas" to "Terminals is empty." +60,4
+drop
+wait "67×21 clipped"
+capture clipped-terminal

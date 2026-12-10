@@ -39,6 +39,7 @@ scripts! {
     tab_strip_and_presentation_row => "18-tab-strip",
     menus_palette_and_dialogs => "19-overlays",
     scrollbars => "20-scrollbars",
+    sideways_scrolling => "21-sideways",
 }
 
 #[test]

@@ -1249,17 +1249,17 @@ Goal: everything that scrolls vertically shows a scrollbar on overflow, with tra
 Goal: text that does not wrap scrolls sideways with a horizontal scrollbar, and clipped live terminals show their bars.
 
 ### Tasks
-- [ ] Horizontal bars and sideways scroll: Source (`doc.hscroll` exists),
+- [x] Horizontal bars and sideways scroll: Source (`doc.hscroll` exists),
       Diff, Preview's code blocks and tables (per block; prose wraps),
       Review's columns, the terminal history view wider than its view.
-- [ ] A live terminal larger than its view draws a bar on each clipped
+- [x] A live terminal larger than its view draws a bar on each clipped
       axis over its last column or row; Fit asks for the full view.
-- [ ] The horizontal wheel scrolls any view with a horizontal bar
+- [x] The horizontal wheel scrolls any view with a horizontal bar
       (`app/mouse.rs` `ScrollLeft`/`ScrollRight`).
-- [ ] Tests for each view; `tests/tui.rs`: a long Source line, a wide Diff
+- [x] Tests for each view; `tests/tui.rs`: a long Source line, a wide Diff
       line and a wide Preview table each show a bar that scrolls when
       dragged; a larger live screen shows both bars and Fit asks the full size.
-- [ ] Captures (three themes): Source, Preview table, clipped terminal.
+- [x] Captures (three themes): Source, Preview table, clipped terminal.
 
 ### Acceptance criteria
 - Spec acceptance 4's horizontal and live-terminal parts pass.
@@ -1273,6 +1273,87 @@ Goal: text that does not wrap scrolls sideways with a horizontal scrollbar, and 
 
 ### Notes
 - The navigator, menus and pickers never scroll sideways (Phase 10).
+
+### Evidence
+
+- **Modules changed.** `terminal.rs`: `Clip` and `clip` (a view's screen
+  cells and its bars: a screen wider than the view gets a horizontal bar
+  over the last row, and the rows above it scroll; the history view, or a
+  live screen taller than those rows, a vertical bar over the last
+  column; with both, the columns left of it scroll), `Term::screen_extent`
+  and `scroll_screen_to` (the live view scrolls through the screen alone),
+  `columns`, `pan_to`; `draw` keeps `left` within the screen.
+  `screen.rs`: a terminal view draws in `clip`'s cells and both bars
+  (`Scrolls::Terminal`), the cursor hidden under either; help names the
+  horizontal wheel. `app/focus.rs`: `terminal_view` (the cells a
+  terminal's screen is drawn in), used by the wheel and history keys;
+  Fit still uses `pane`. `app/mouse.rs`: `Scrolls::Block(tab, block)`;
+  `scroll_to` takes the bar and scrolls along its axis (Source and Diff
+  sideways, a Preview block, a terminal's pan, Review's `left`); a held
+  thumb lights only its own axis; `sideways`: the horizontal wheel over a
+  horizontal bar, Review, a document (in Preview the block under the
+  pointer) or a terminal. `app/keys.rs`: `Overlay::Review { left }`.
+  `document.rs`: `diff_hscroll`, `block_hscroll` (cleared by each new
+  Preview layout), `widest` (Source's widest line, per generation),
+  `set_sideways`; `Row::Bar { piece, block }` under each code block or
+  table wider than the layout. `markdown.rs`: `Rendered::width`,
+  `Rendered::wide` (code blocks and tables wider than the layout, by
+  block). `docview.rs`: `Scrolled` (rows and extent, and bars sideways);
+  Source's and Diff's lines shift by their own offset, with a bar on the
+  bottom row while a line is wider than the view (Source's under the text,
+  right of the gutter); Preview shifts each wide block's lines and draws
+  its bar on its `Row::Bar`; `scroll_document_sideways`; `shift` is
+  shared. `editing.rs`: Review's three columns scroll sideways together,
+  a bar under each. `mod.rs`: module table. Fixture
+  `integration-tests/fixtures/repo/docs/design.md`: a wide Routes table.
+  Capture `21-sideways.capture` (new, 160 × 40, `themes tokyo-night
+  catppuccin-latte terminal`): `source`, `source-scrolled`,
+  `preview-table`, `clipped-terminal`.
+- **Tests added:** `terminal::tests::a_screen_larger_than_its_view_has_a_bar_on_each_axis_it_clips`,
+  `document::tests::a_code_block_or_table_wider_than_the_layout_has_a_bar_row_under_it_and_a_new_layout_resets_it`,
+  `docview::tests::{source_and_diff_lines_wider_than_the_view_scroll_sideways_by_their_bar_and_the_wheel,
+  a_wide_preview_table_or_code_block_scrolls_sideways_on_its_own_while_prose_wraps}`,
+  `app::tests::{a_live_screen_larger_than_its_view_shows_both_bars_that_scroll_it_and_fit_asks_for_the_whole_view,
+  a_history_view_wider_than_its_view_scrolls_sideways_too,
+  reviews_columns_scroll_sideways_together_when_a_line_is_wider}`,
+  `tests/tui.rs::{a_long_source_line_a_wide_diff_line_and_a_wide_preview_table_scroll_sideways_by_their_bars,
+  a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_full_view}`
+  (spec acceptance 4's horizontal and live-terminal parts),
+  `captures::sideways_scrolling`. Changed: Phase 11's
+  `source_preview_and_diff_show_a_bar_in_their_last_column_only_when_they_overflow`
+  (its 300-cell lines now also have a bar sideways, so the view is one
+  row shorter).
+- **Test count:** 803 before, 813 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - Source and Diff give up their bottom row to the bar only while a line
+    is wider than the view. The vertical bar keeps the full height, the
+    corner included, so its track does not move as the bar sideways comes
+    and goes. Source's width counts the cursor after a line's end.
+  - Preview's bar for a wide code block or table is a row of its own,
+    right under the block (`Row::Bar`), so no line is hidden. A block's
+    quote or list indent scrolls with it. The horizontal wheel scrolls the
+    block under the pointer; prose rows scroll nothing.
+  - Terminals: the bar over the last row shortens the rows the view
+    scrolls through by one, so the screen's last row can be shown; with
+    both bars the columns likewise. A vertical bar alone (the history
+    view, or a screen taller only) is drawn over the last column without
+    narrowing the view, as in Phase 11, so a screen exactly the view's
+    width keeps that column under the bar rather than gaining a bar
+    sideways. The live view's vertical bar scrolls through the screen
+    only; the history view's through history too.
+  - Review draws a bar sideways under each column; the three move
+    together, and the horizontal wheel anywhere over Review scrolls them.
+    Its lines now draw tabs as spaces.
+  - No keys scroll sideways (spec Goal: keys do not change).
+  - The `docs/design.md` fixture gained a table, used by the capture and
+    the end-to-end test.
+- **Developer observations added to Phase 15:** none (the horizontal
+  wheel and trackpad observation is already listed).
 
 ## Phase 13 - Mockup captures
 

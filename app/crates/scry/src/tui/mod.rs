@@ -42,7 +42,7 @@
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps | 017/09 |
-//! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11 |
+//! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what

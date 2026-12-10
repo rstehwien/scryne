@@ -631,6 +631,17 @@ impl App {
         self.shown_terminals().into_iter().find(|(view, _)| view == resource).map(|(_, rect)| rect)
     }
 
+    /// The cells a terminal's screen is drawn in within its view: the view
+    /// less the bars over its last column or row, when it shows them.
+    pub(in crate::tui) fn terminal_view(&self, resource: &Resource) -> Option<Rect> {
+        let rect = self.pane(resource)?;
+        let Resource::Session { workspace, session } = resource else { return Some(rect) };
+        Some(match self.terms.get(&(workspace.clone(), session.clone())) {
+            Some(term) => crate::tui::terminal::clip(term, rect).view,
+            None => rect,
+        })
+    }
+
     /// The terminal size a resource's view has room for.
     pub fn pane_size(&self, resource: &Resource) -> Option<Size> {
         self.pane(resource).and_then(|rect| Size::new(u32::from(rect.width), u32::from(rect.height)))

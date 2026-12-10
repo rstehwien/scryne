@@ -333,6 +333,9 @@ pub enum Row {
     Note { piece: usize, text: String },
     /// A line standing in for a visual.
     Fallback { piece: usize, line: usize },
+    /// The bar under a code block or table wider than the view: the
+    /// block's last line, by piece, and the block.
+    Bar { piece: usize, block: usize },
 }
 
 impl Row {
@@ -341,7 +344,8 @@ impl Row {
             Self::Line(piece)
             | Self::Picture { piece, .. }
             | Self::Note { piece, .. }
-            | Self::Fallback { piece, .. } => *piece,
+            | Self::Fallback { piece, .. }
+            | Self::Bar { piece, .. } => *piece,
         }
     }
 }
@@ -471,6 +475,13 @@ pub struct Document {
     pub pick: Option<usize>,
     /// Source's first column shown, in cells.
     pub hscroll: usize,
+    /// Diff's first column shown, in cells.
+    pub diff_hscroll: usize,
+    /// Preview's first column shown in each code block and table wider
+    /// than the view, by block; a new layout starts them again.
+    pub block_hscroll: BTreeMap<usize, usize>,
+    /// Source's widest line in cells, and the generation it was measured at.
+    pub widest: Option<(u64, usize)>,
     /// Source scrolls to show the cursor at the next draw.
     pub reveal: bool,
     /// The draft's record in the recovery store, once it has one.
@@ -505,6 +516,29 @@ impl Document {
 
     pub fn set_scroll(&mut self, presentation: Presentation, top: usize) {
         self.scroll[presentation.index()] = top;
+    }
+
+    /// Scrolls Source or Diff sideways to start `left` cells in; Preview
+    /// scrolls sideways by block instead.
+    pub fn set_sideways(&mut self, presentation: Presentation, left: usize) {
+        match presentation {
+            Presentation::Source => self.hscroll = left,
+            Presentation::Diff => self.diff_hscroll = left,
+            Presentation::Preview => {}
+        }
+    }
+
+    /// The widest line of the text shown, in cells, measured once per
+    /// generation.
+    pub fn widest(&mut self) -> usize {
+        if let Some((generation, widest)) = self.widest
+            && generation == self.generation
+        {
+            return widest;
+        }
+        let widest = self.text().map_or(0, |text| text.lines().map(super::buffer::columns).max().unwrap_or(0));
+        self.widest = Some((self.generation, widest));
+        widest
     }
 
     /// The text shown: the buffer's, or the bytes as read when they are
@@ -667,6 +701,7 @@ impl Document {
         match (done.what, done.outcome) {
             (For::Preview, Ok(Output::Preview(rendered))) => {
                 self.preview = Some(Made { stamp, value: Ok(rendered) });
+                self.block_hscroll.clear();
                 return true;
             }
             (For::Preview, Err(reason)) => self.preview = Some(Made { stamp, value: Err(reason) }),
@@ -694,9 +729,18 @@ impl Document {
     /// picture, a note and the lines standing in for it.
     pub fn rows(&self, rendered: &Rendered) -> Vec<Row> {
         let mut rows = Vec::new();
+        let wide = rendered.wide();
         for (index, piece) in rendered.pieces.iter().enumerate() {
             match piece {
-                Piece::Line(_) => rows.push(Row::Line(index)),
+                Piece::Line(line) => {
+                    rows.push(Row::Line(index));
+                    // A block wider than the layout has its bar under its last line.
+                    if let Some(block) = line.block.filter(|block| wide.contains_key(block))
+                        && rendered.pieces.get(index + 1).and_then(Piece::block) != Some(block)
+                    {
+                        rows.push(Row::Bar { piece: index, block });
+                    }
+                }
                 Piece::Visual(visual) => {
                     let key = visual_key(&visual.embed);
                     match self.pictures.get(&key).map(|(_, slot)| slot) {
@@ -885,6 +929,48 @@ mod tests {
         let rows = doc.rows(&rendered);
         let note = rows.iter().position(|row| matches!(row, Row::Note { text, .. } if text == "no such file")).unwrap();
         assert!(matches!(rows[note + 1], Row::Fallback { line: 0, .. }));
+    }
+
+    #[test]
+    fn a_code_block_or_table_wider_than_the_layout_has_a_bar_row_under_it_and_a_new_layout_resets_it() {
+        let wide = "x".repeat(60);
+        let text = format!(
+            "A paragraph long enough to wrap at twenty cells.\n\n| a | b |\n| - | - |\n| 1 | {wide} |\n\n```\n{wide}\nnext\n```\n\n```\nshort\n```\n"
+        );
+        let styles = crate::tui::style::Styles::terminal(false);
+        let rendered = markdown::render(&text, 20, &styles);
+        assert_eq!(rendered.width, 20);
+        let wide_blocks = rendered.wide();
+        assert_eq!(wide_blocks.len(), 2, "the table and the wide code block; prose wraps: {wide_blocks:?}");
+        let mut doc = Document::new('/');
+        let rows = doc.rows(&rendered);
+        let bars: Vec<usize> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Bar { block, .. } => Some(*block),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars, wide_blocks.keys().copied().collect::<Vec<_>>(), "one bar per wide block");
+        for (at, row) in rows.iter().enumerate() {
+            if let Row::Bar { piece, block } = row {
+                assert_eq!(rows[at - 1], Row::Line(*piece), "right under the block's last line");
+                assert_eq!(rendered.pieces[*piece].block(), Some(*block));
+            }
+        }
+        // A new layout starts every block at its left again.
+        doc.block_hscroll.insert(bars[0], 9);
+        let key: DocKey = ("alpha".into(), "/s/a.md".into());
+        let job = doc.job(&key, For::Preview, "1 20", None, || Work::Highlight {
+            text: "".into(),
+            hint: String::new(),
+            styles: styles.clone(),
+        });
+        assert!(job.is_some());
+        let done =
+            Done { doc: key, what: For::Preview, stamp: "1 20".into(), outcome: Ok(Output::Preview(rendered.clone())) };
+        assert!(doc.finished(done));
+        assert!(doc.block_hscroll.is_empty());
     }
 
     #[test]

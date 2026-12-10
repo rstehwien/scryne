@@ -2311,3 +2311,103 @@ fn a_terminals_history_view_shows_a_bar_over_its_last_column_and_the_live_screen
     assert_ne!(term_of(&app, "s2").top, before, "a click on the track pages");
     assert!(term_of(&app, "s2").history, "still in the history view");
 }
+
+// 017 Phase 12: horizontal scrolling.
+
+use crate::tui::scrollbar::Extent;
+
+/// The bars that scroll `scrolls`, as last drawn, by axis.
+fn bars_for(app: &App, scrolls: &Scrolls) -> (Option<crate::tui::scrollbar::Bar>, Option<crate::tui::scrollbar::Bar>) {
+    use crate::tui::scrollbar::Axis;
+    let of = |axis: Axis| {
+        app.hits.iter().find_map(|(_, hit)| match hit {
+            Hit::Scrollbar { scrolls: of, bar, thumb: false } if of == scrolls && bar.axis == axis => Some(*bar),
+            _ => None,
+        })
+    };
+    (of(Axis::Vertical), of(Axis::Horizontal))
+}
+
+#[test]
+fn a_live_screen_larger_than_its_view_shows_both_bars_that_scroll_it_and_fit_asks_for_the_whole_view() {
+    let mut app = app();
+    attached(&mut app, "s2", 400, 100);
+    redraw(&mut app);
+    let tab = app.panels.find(&session_resource("s2")).unwrap();
+    let body = app.pane(&session_resource("s2")).unwrap();
+    let (down, across) = bars_for(&app, &Scrolls::Terminal(tab));
+    let (down, across) = (down.expect("taller than the view"), across.expect("wider than the view"));
+    assert_eq!(down.track, Rect { x: body.right() - 1, width: 1, ..body }, "over the view's last column");
+    assert_eq!(across.track, Rect { y: body.bottom() - 1, height: 1, width: body.width - 1, ..body });
+    assert_eq!(down.extent, Extent::new(100, usize::from(body.height - 1), 0), "the screen alone, live");
+    assert_eq!(across.extent, Extent::new(400, usize::from(body.width - 1), 0));
+    assert!(!term_of(&app, "s2").history, "live, not the history view");
+
+    // The thumb dragged sideways pans; the horizontal wheel pans on.
+    let thumb = across.thumb_rect();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), thumb.x, thumb.y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), across.track.right() + 5, thumb.y);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), across.track.right() + 5, thumb.y);
+    assert_eq!(term_of(&app, "s2").left, 400 - u32::from(body.width - 1), "dragged to the end");
+    mouse(&mut app, MouseEventKind::ScrollLeft, body.x + 2, body.y + 2);
+    assert_eq!(term_of(&app, "s2").left, 400 - u32::from(body.width - 1) - 4);
+    // A click below the vertical thumb pages down the screen.
+    page_down(&mut app, down);
+    assert_eq!(term_of(&app, "s2").screen_extent(body.height - 1).offset, usize::from(body.height - 1));
+    assert!(!term_of(&app, "s2").history, "still live");
+
+    // Fit asks for the view's full size: the bars take none of it.
+    let fit = app.fit("alpha", "s2");
+    let size = Size::new(u32::from(body.width), u32::from(body.height)).unwrap();
+    assert!(matches!(fit, Some(Effect::Link(0, Command::Resize { size: asked, .. })) if asked == size), "{fit:?}");
+}
+
+#[test]
+fn a_history_view_wider_than_its_view_scrolls_sideways_too() {
+    let mut app = app();
+    attached(&mut app, "s2", 400, 5);
+    keys(&mut app, "shift+pageup");
+    redraw(&mut app);
+    let tab = app.panels.find(&session_resource("s2")).unwrap();
+    let (down, across) = bars_for(&app, &Scrolls::Terminal(tab));
+    assert!(down.is_some() && across.is_some(), "history up and down, the screen's width sideways");
+    mouse(&mut app, MouseEventKind::ScrollRight, across.unwrap().track.x, across.unwrap().track.y);
+    assert_eq!(term_of(&app, "s2").left, 4, "the wheel over the bar");
+    assert!(term_of(&app, "s2").history, "still in the history view");
+}
+
+#[test]
+fn reviews_columns_scroll_sideways_together_when_a_line_is_wider() {
+    use crate::tui::docview::tests::{app as documents, opened};
+    use crate::tui::scrollbar::Axis;
+    let mut app = documents();
+    opened(&mut app, "/s/atlas/notes.md", &format!("short\n{}END\n", "z".repeat(300)));
+    app.review(&("alpha".to_string(), "/s/atlas/notes.md".to_string()));
+    redraw(&mut app);
+    let across: Vec<_> = app
+        .hits
+        .iter()
+        .filter_map(|(_, hit)| match hit {
+            Hit::Scrollbar { scrolls: Scrolls::Review, bar, thumb: false } if bar.axis == Axis::Horizontal => {
+                Some(*bar)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(across.len(), 3, "one under each column");
+    assert!(across.iter().all(|bar| bar.extent == across[0].extent && bar.track.y == across[0].track.y));
+    assert_eq!(across[0].extent.total, 303);
+    // The horizontal wheel anywhere over Review scrolls the three.
+    mouse(&mut app, MouseEventKind::ScrollRight, across[1].track.x + 2, across[1].track.y - 1);
+    let Some(Overlay::Review { left, .. }) = app.overlay() else { panic!("Review stays open") };
+    assert_eq!(*left, 4);
+    // A thumb dragged to the end shows the line's end in every column.
+    let thumb = across[2].thumb_rect();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), thumb.x, thumb.y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), across[2].track.right() + 3, thumb.y);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), across[2].track.right() + 3, thumb.y);
+    let Some(Overlay::Review { left, .. }) = app.overlay() else { panic!("Review stays open") };
+    assert_eq!(*left, across[2].extent.most());
+    let screen = screen(&mut app, 160, 40).join("\n");
+    assert_eq!(screen.matches("zEND").count(), 2, "the draft and the base; the server's text is still read: {screen}");
+}

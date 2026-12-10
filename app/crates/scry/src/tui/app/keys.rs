@@ -56,10 +56,12 @@ pub enum Overlay {
         message: String,
         action: Action,
     },
-    /// Review changes: base, draft and server texts, scrolled to `top`.
+    /// Review changes: base, draft and server texts, scrolled to `top`
+    /// and, together, `left` cells sideways.
     Review {
         key: DocKey,
         top: usize,
+        left: usize,
     },
     /// The comment surface, typing into the document.
     Comment(Box<Comment>),
@@ -268,7 +270,7 @@ impl App {
     /// too, and is not used here, so it goes on to the program.
     fn history_key(&mut self, workspace: &str, session: &str, key: &KeyEvent) -> bool {
         let resource = Resource::Session { workspace: workspace.to_string(), session: session.to_string() };
-        let height = self.pane(&resource).map_or(10, |rect| rect.height);
+        let height = self.terminal_view(&resource).map_or(10, |rect| rect.height);
         let Some(term) = self.terms.get_mut(&(workspace.to_string(), session.to_string())) else { return false };
         let page = i64::from(height.saturating_sub(1).max(1));
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -526,7 +528,7 @@ impl App {
                 }
                 Vec::new()
             }
-            Overlay::Review { key: doc, top } => self.review_key(doc, top, key.code),
+            Overlay::Review { key: doc, top, left } => self.review_key(doc, (top, left), key.code),
             Overlay::Comment(comment) => self.comment_key(*comment, key),
             Overlay::Ask(ask) => self.ask_key(*ask, key.code),
             Overlay::Scripted(script) => self.scripted_key(*script, key.code),

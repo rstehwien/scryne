@@ -23,6 +23,13 @@ stateDiagram-v2
     Disconnected --> Connecting
 ```
 
+## Routes
+
+| Route | Reaches | Trust | Notes on reconnecting |
+| --- | --- | --- | --- |
+| local | the daemon on this machine, through its socket or named pipe | its owner | reconnects at once, and keeps every row it had |
+| wss | a daemon on another machine, through a pinned certificate | the pin | backs off, marking that workspace's rows stale meanwhile |
+
 > **Decision:** Disconnected workspaces keep their rows, marked stale.
 
 - [ ] Review the state names

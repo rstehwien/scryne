@@ -482,13 +482,15 @@ impl App {
             _ => None,
         };
         if let Some(term) = term {
-            let cursor = terminal::draw(term, inner, buf, self.styles());
-            // Its history view shows where it is, over the last column.
-            let bar = Bar::vertical(inner, term.extent(inner.height)).filter(|_| term.history);
+            // Its history view, or a screen larger than the view, shows a
+            // bar over the view's last column or row.
+            let clip = terminal::clip(term, inner);
+            let cursor = terminal::draw(term, clip.view, buf, self.styles());
+            let under = |bar: Option<Bar>, (x, y): (u16, u16)| bar.is_some_and(|bar| bar.track.contains((x, y).into()));
             if keys_here {
-                self.set_cursor(cursor.filter(|(x, _)| bar.is_none_or(|bar| *x < bar.track.x)));
+                self.set_cursor(cursor.filter(|at| !under(clip.vertical, *at) && !under(clip.horizontal, *at)));
             }
-            if let Some(bar) = bar {
+            for bar in [clip.vertical, clip.horizontal].into_iter().flatten() {
                 self.draw_bar(buf, bar, Scrolls::Terminal(tab.id), (focused, Role::Surface));
             }
         } else if let Resource::File { workspace, path } = view {
@@ -851,9 +853,9 @@ impl App {
                 let rect = dialog(area, buf, &styles, "Confirm", vec![Line::from(message.clone())]);
                 self.record([(rect, Hit::Overlay)]);
             }
-            Overlay::Review { key, top } => {
+            Overlay::Review { key, top, left } => {
                 let key = key.clone();
-                self.draw_review(&key, top, area, buf);
+                self.draw_review(&key, (top, left), area, buf);
             }
             Overlay::Comment(comment) => self.draw_comment(comment, area, buf),
             Overlay::Ask(ask) => self.draw_ask(ask, area, buf),
@@ -885,7 +887,7 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
             "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
         ),
         Line::from(
-            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; right-click selects the row or block under the pointer and opens its context actions.",
+            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; the horizontal wheel scrolls sideways what has a bar along its bottom; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
     ];

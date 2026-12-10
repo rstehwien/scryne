@@ -17,7 +17,7 @@ use scryne_protocol::screen::{Modes, RowData, ScreenName};
 use scryne_protocol::types::{Id, Row, Size};
 use serde_json::Value;
 
-use super::scrollbar::Extent;
+use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 
 /// Where an attachment stands.
@@ -165,11 +165,52 @@ impl Term {
         self.scroll(i64::try_from(delta).unwrap_or(if delta < 0 { i64::MIN } else { i64::MAX }), height);
     }
 
+    /// The rows of the screen alone, as the live view scrolls through them
+    /// in a view `height` rows high, and where it is.
+    pub fn screen_extent(&self, height: u16) -> Extent {
+        let rows = self.size().map_or(0, |size| size.rows);
+        let offset = self.view_top(height).saturating_sub(self.screen_start());
+        Extent::new(
+            usize::try_from(rows).unwrap_or(usize::MAX),
+            usize::from(height),
+            usize::try_from(offset).unwrap_or(usize::MAX),
+        )
+    }
+
+    /// Scrolls so that the view starts `offset` rows into the screen, as
+    /// [`Term::screen_extent`] counts them.
+    pub fn scroll_screen_to(&mut self, offset: usize, height: u16) {
+        let target = self.screen_start().saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+        let delta = i128::from(target) - i128::from(self.view_top(height));
+        self.scroll(i64::try_from(delta).unwrap_or(if delta < 0 { i64::MIN } else { i64::MAX }), height);
+    }
+
+    /// The furthest left can go in a view `width` columns wide.
+    fn most_left(&self, width: u16) -> u32 {
+        self.size().map_or(0, |size| size.cols).saturating_sub(u32::from(width))
+    }
+
+    /// The columns of the screen as a view `width` columns wide shows
+    /// them, and where it is.
+    pub fn columns(&self, width: u16) -> Extent {
+        let cols = self.size().map_or(0, |size| size.cols);
+        let left = self.left.min(self.most_left(width));
+        Extent::new(
+            usize::try_from(cols).unwrap_or(usize::MAX),
+            usize::from(width),
+            usize::try_from(left).unwrap_or(usize::MAX),
+        )
+    }
+
     /// Scrolls sideways by `delta` columns within the screen's width.
     pub fn pan(&mut self, delta: i64, width: u16) {
-        let cols = self.size().map_or(0, |size| size.cols);
-        let most = i64::from(cols.saturating_sub(u32::from(width)));
+        let most = i64::from(self.most_left(width));
         self.left = u32::try_from((i64::from(self.left) + delta).clamp(0, most)).unwrap_or_default();
+    }
+
+    /// Scrolls sideways so that the view starts `offset` columns in.
+    pub fn pan_to(&mut self, offset: usize, width: u16) {
+        self.left = u32::try_from(offset).unwrap_or(u32::MAX).min(self.most_left(width));
     }
 
     /// Back to the live screen, out of the history view, as typing does.
@@ -249,14 +290,41 @@ fn draw_row(row: &RowData, x: u16, y: u16, width: u16, left: u32, buf: &mut Buff
     }
 }
 
+/// How a view shows its terminal: the cells the screen is drawn in, and
+/// a bar on each axis it clips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub view: Rect,
+    pub vertical: Option<Bar>,
+    pub horizontal: Option<Bar>,
+}
+
+/// Lays a terminal's view out in `area`. A screen wider than the area has
+/// a horizontal bar over the area's last row, and the rows above it scroll
+/// through the screen. The history view, or a live screen taller than
+/// those rows, has a vertical bar over the area's last column; with both
+/// bars, the columns left of it scroll through the screen's width. The
+/// bars never change the size the view asks for: that is all of `area`.
+pub fn clip(term: &Term, area: Rect) -> Clip {
+    let cols = term.size().map_or(0, |size| size.cols);
+    let wide = cols > u32::from(area.width) && area.height > 1;
+    let height = area.height - u16::from(wide);
+    let rows = if term.history { term.extent(height) } else { term.screen_extent(height) };
+    let vertical = Bar::vertical(area, rows);
+    let width = area.width - u16::from(wide && vertical.is_some() && area.width > 1);
+    let horizontal = if wide { Bar::horizontal(Rect { width, ..area }, term.columns(width)) } else { None };
+    Clip { view: Rect { width, height, ..area }, vertical, horizontal }
+}
+
 /// Draws the terminal into `area`; returns where its cursor is, if shown.
 pub fn draw(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles) -> Option<(u16, u16)> {
     let replica = term.replica.as_ref()?;
     let top = term.view_top(area.height);
+    let left = term.left.min(term.most_left(area.width));
     for y in 0..area.height {
         let index = top + u64::from(y);
         match term.row(index) {
-            Some(row) => draw_row(row, area.x, area.y + y, area.width, term.left, buf, styles),
+            Some(row) => draw_row(row, area.x, area.y + y, area.width, left, buf, styles),
             None if index < term.screen_start() => {
                 buf.set_string(area.x, area.y + y, "…", styles.of(Role::TextMuted));
             }
@@ -270,12 +338,12 @@ pub fn draw(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles) -> Optio
         && term.stale.is_none()
         && row >= top
         && row < top + u64::from(area.height)
-        && col >= u64::from(term.left)
-        && col < u64::from(term.left) + u64::from(area.width);
+        && col >= u64::from(left)
+        && col < u64::from(left) + u64::from(area.width);
     if !shown {
         return None;
     }
-    let x = u16::try_from(col - u64::from(term.left)).ok()?;
+    let x = u16::try_from(col - u64::from(left)).ok()?;
     let y = u16::try_from(row - top).ok()?;
     Some((area.x + x, area.y + y))
 }
@@ -630,6 +698,54 @@ pub(crate) mod tests {
         large.follow();
         large.left = 0;
         assert_eq!(drawn(&large, 3, 3).0, ["s0", "s1", "s2"]);
+    }
+
+    #[test]
+    fn a_screen_larger_than_its_view_has_a_bar_on_each_axis_it_clips() {
+        let area = Rect::new(0, 0, 8, 4);
+        let fits = clip(&term(8, 4, 3), area);
+        assert_eq!(fits, Clip { view: area, vertical: None, horizontal: None }, "a screen that fits shows none");
+        assert_eq!(clip(&term(5, 2, 3), area).view, area, "nor does a smaller one");
+
+        // Wider only: a bar over the last row, the whole row long.
+        let shown = clip(&term(20, 2, 3), area);
+        assert_eq!(shown.horizontal.map(|bar| bar.track), Some(Rect::new(0, 3, 8, 1)));
+        assert_eq!((shown.vertical, shown.view), (None, Rect::new(0, 0, 8, 3)));
+
+        // Wider and as tall: the bar over the last row hides the screen's
+        // last row, so the rows above it scroll through the screen too.
+        let mut wide = term(20, 4, 3);
+        let shown = clip(&wide, area);
+        let across = shown.horizontal.expect("wider than the view");
+        assert_eq!(across.track, Rect::new(0, 3, 7, 1), "over the view's last row, short of the other bar");
+        assert_eq!(across.extent, Extent::new(20, 7, 0));
+        let down = shown.vertical.expect("the bar sideways hides the screen's last row");
+        assert_eq!((down.track, down.extent), (Rect::new(7, 0, 1, 4), Extent::new(4, 3, 0)));
+        assert_eq!(shown.view, Rect::new(0, 0, 7, 3), "both bars: the screen is drawn left of and above them");
+        wide.pan_to(99, shown.view.width);
+        assert_eq!(wide.left, 13, "kept within the screen's width");
+        assert_eq!(wide.columns(7), Extent::new(20, 7, 13));
+        let (rows, _) = drawn(&wide, 7, 3);
+        assert!(rows.iter().all(String::is_empty), "scrolled past the rows' text: {rows:?}");
+        wide.scroll_screen_to(1, 3);
+        assert_eq!(wide.screen_extent(3).offset, 1, "the last row shows");
+        assert_eq!(wide.top, Some(4), "within the screen, not its history");
+
+        // Taller only: the vertical bar over the last column, through the
+        // screen alone while live and through its history in the history view.
+        let mut tall = term(8, 10, 3);
+        let shown = clip(&tall, area);
+        assert_eq!(shown.horizontal, None);
+        assert_eq!(shown.vertical.map(|bar| bar.extent), Some(Extent::new(10, 4, 0)));
+        assert_eq!(shown.view, area, "drawn over the last column, as the history view's bar is");
+        tall.history = true;
+        assert_eq!(clip(&tall, area).vertical.map(|bar| bar.extent.total), Some(13));
+
+        // Fit asks for the whole view whatever bars it shows: the status
+        // calls the screen clipped against the view, not the cells it draws.
+        let large = term(10, 6, 0);
+        assert!(status(&large, &Control::Free, Size::new(8, 4).unwrap()).contains("10×6 clipped"));
+        assert!(!status(&term(8, 4, 0), &Control::Free, Size::new(8, 4).unwrap()).contains("clipped"));
     }
 
     #[test]

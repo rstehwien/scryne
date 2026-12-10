@@ -21,14 +21,19 @@ use crate::tui::layout::Divider;
 use crate::tui::menus::{Menu, Row};
 use crate::tui::navigator::Key;
 use crate::tui::panels::Resource;
-use crate::tui::scrollbar::Bar;
+use crate::tui::scrollbar::{Axis, Bar};
 
 /// What a scrollbar scrolls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scrolls {
-    /// A document view's presentation, by its tab.
+    /// A document view's presentation, by its tab: up and down, and
+    /// sideways in Source and Diff.
     Document(u64),
-    /// A terminal's history view, by its tab.
+    /// A code block or table of a document's Preview, sideways: its tab
+    /// and the block.
+    Block(u64, usize),
+    /// A terminal's view, by its tab: its history view, or the live screen
+    /// when it is larger than the view.
     Terminal(u64),
     Navigator,
     Attention,
@@ -470,7 +475,7 @@ impl App {
                     let grab = bar.grab((x, y));
                     self.pointing.drag = Some(Drag::Thumb { scrolls, bar, grab });
                 } else {
-                    self.scroll_to(&scrolls, bar.page((x, y)), bar.extent.view);
+                    self.scroll_to(&scrolls, &bar, bar.page((x, y)));
                 }
                 Vec::new()
             }
@@ -511,7 +516,7 @@ impl App {
                         self.rearrange();
                     }
                     Some(Drag::Thumb { scrolls, bar, grab }) => {
-                        self.scroll_to(&scrolls, bar.drag(grab, (x, y)), bar.extent.view);
+                        self.scroll_to(&scrolls, &bar, bar.drag(grab, (x, y)));
                     }
                     Some(Drag::Close { .. } | Drag::Press(_)) | None => {}
                 }
@@ -564,12 +569,8 @@ impl App {
                 Vec::new()
             }
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
-                if let Some((key, rect)) = self.terminal_at(hit) {
-                    let delta = if event.kind == MouseEventKind::ScrollLeft { -4 } else { 4 };
-                    if let Some(term) = self.terms.get_mut(&key) {
-                        term.pan(delta, rect.width);
-                    }
-                }
+                let delta = if event.kind == MouseEventKind::ScrollLeft { -4 } else { 4 };
+                self.sideways(hit, delta);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -750,7 +751,7 @@ impl App {
         {
             // The wheel over a bar moves the view, never a selection.
             let offset = bar.extent.offset.saturating_add_signed(delta).min(bar.extent.most());
-            self.scroll_to(scrolls, offset, bar.extent.view);
+            self.scroll_to(scrolls, bar, offset);
             return;
         }
         match (&mut self.overlay, hit) {
@@ -785,10 +786,46 @@ impl App {
         }
     }
 
-    /// Scrolls what a scrollbar scrolls so that its view, `view` rows
-    /// high, starts at `offset`. A list that keeps its selection in view
-    /// moves a selection scrolled out to the nearest row still shown.
-    fn scroll_to(&mut self, scrolls: &Scrolls, offset: usize, view: usize) {
+    /// The horizontal wheel: it scrolls sideways the bar under the
+    /// pointer, or the view under it that scrolls sideways: Review, a
+    /// document (in Preview, the block under the pointer) or a terminal.
+    fn sideways(&mut self, hit: Option<Hit>, delta: isize) {
+        let open = self.overlay.is_some() || self.menu.is_some();
+        if let Some(Hit::Scrollbar { scrolls, bar, .. }) = &hit
+            && bar.axis == Axis::Horizontal
+            && (scrolls.in_overlay() || !open)
+        {
+            let offset = bar.extent.offset.saturating_add_signed(delta).min(bar.extent.most());
+            self.scroll_to(scrolls, bar, offset);
+            return;
+        }
+        if let Some(Overlay::Review { left, .. }) = &mut self.overlay {
+            // Drawing keeps it within the widest line.
+            *left = left.saturating_add_signed(delta);
+            return;
+        }
+        if open {
+            return;
+        }
+        if let Some(key) = self.document_at(hit.clone()) {
+            let row = match hit {
+                Some(Hit::Doc { row, .. }) => Some(row),
+                _ => None,
+            };
+            self.scroll_document_sideways(&key, row, delta);
+        } else if let Some((key, rect)) = self.terminal_at(hit)
+            && let Some(term) = self.terms.get_mut(&key)
+        {
+            term.pan(i64::try_from(delta).unwrap_or_default(), rect.width);
+        }
+    }
+
+    /// Scrolls what a scrollbar scrolls, along the bar, so that its view
+    /// starts at `offset`. A list that keeps its selection in view moves a
+    /// selection scrolled out to the nearest row still shown.
+    fn scroll_to(&mut self, scrolls: &Scrolls, bar: &Bar, offset: usize) {
+        let view = bar.extent.view;
+        let across = bar.axis == Axis::Horizontal;
         match scrolls {
             Scrolls::Document(tab) => {
                 let Some(resource) = self.panels.tab(*tab).map(|found| found.view.clone()) else { return };
@@ -796,7 +833,18 @@ impl App {
                 if let Resource::File { workspace, path } = resource
                     && let Some(doc) = self.documents_mut().get_mut(&(workspace, path))
                 {
-                    doc.set_scroll(presentation, offset);
+                    if across {
+                        doc.set_sideways(presentation, offset);
+                    } else {
+                        doc.set_scroll(presentation, offset);
+                    }
+                }
+            }
+            Scrolls::Block(tab, block) => {
+                if let Some(Resource::File { workspace, path }) = self.panels.tab(*tab).map(|found| found.view.clone())
+                    && let Some(doc) = self.documents_mut().get_mut(&(workspace, path))
+                {
+                    doc.block_hscroll.insert(*block, offset);
                 }
             }
             Scrolls::Terminal(tab) => {
@@ -806,7 +854,19 @@ impl App {
                 };
                 let key = (workspace.clone(), session.clone());
                 if let Some(term) = self.terms.get_mut(&key) {
-                    term.scroll_to(offset, u16::try_from(view).unwrap_or(u16::MAX));
+                    let view = u16::try_from(view).unwrap_or(u16::MAX);
+                    if across {
+                        term.pan_to(offset, view);
+                    } else if term.history {
+                        term.scroll_to(offset, view);
+                    } else {
+                        term.scroll_screen_to(offset, view);
+                    }
+                }
+            }
+            _ if across => {
+                if let (Scrolls::Review, Some(Overlay::Review { left, .. })) = (scrolls, &mut self.overlay) {
+                    *left = offset;
                 }
             }
             Scrolls::Navigator => {
@@ -861,7 +921,8 @@ impl App {
         scrolls: Scrolls,
         (focused, ground): (bool, crate::tui::style::Role),
     ) {
-        let held = matches!(&self.pointing.drag, Some(Drag::Thumb { scrolls: held, .. }) if *held == scrolls);
+        let held = matches!(&self.pointing.drag, Some(Drag::Thumb { scrolls: held, bar: was, .. })
+            if *held == scrolls && was.axis == bar.axis);
         let pointer = if scrolls.in_overlay() { self.pointing.pointer } else { self.hover_point() };
         let lit = held || pointer.is_some_and(|at| bar.on_thumb(at));
         crate::tui::scrollbar::draw(buf, &bar, (focused, lit), ground, &self.styles().clone());
@@ -879,14 +940,15 @@ impl App {
         }
     }
 
-    /// The terminal under the pointer and its view: scrolling it moves no focus.
+    /// The terminal under the pointer and the cells its screen is drawn
+    /// in: scrolling it moves no focus.
     fn terminal_at(&self, hit: Option<Hit>) -> Option<((String, String), Rect)> {
         let resource = match hit? {
             Hit::View { tab, .. } => self.panels.tab(tab)?.view.clone(),
             Hit::Content { group } => self.selected_tab(&group)?.view.clone(),
             _ => return None,
         };
-        let rect = self.pane(&resource)?;
+        let rect = self.terminal_view(&resource)?;
         match resource {
             Resource::Session { workspace, session } => Some(((workspace, session), rect)),
             _ => None,

@@ -590,7 +590,10 @@ fn source_preview_and_diff_show_a_bar_in_their_last_column_only_when_they_overfl
     let styles = app.styles().clone();
     let documents = app.arranged().rect("documents").unwrap();
     let bar = bar_of(&app, &Scrolls::Document(tab)).expect("a hundred lines overflow");
-    let height = usize::from(bar.track.height);
+    // The lines are wider than the view too: the rows stop above the bar
+    // sideways, and the column's bar runs on beside it.
+    let height = bar.extent.view;
+    assert_eq!(usize::from(bar.track.height), height + 1, "the bar runs the view's full height");
     assert_eq!(bar.track.x, documents.right() - 1, "the content's last column");
     assert_eq!(bar.extent, Extent::new(101, height, 0), "the empty line after the last newline counts");
     // Text stops short of it: the bar is background only.
@@ -668,4 +671,150 @@ fn source_preview_and_diff_show_a_bar_in_their_last_column_only_when_they_overfl
     let diff = bar_of(&app, &Scrolls::Document(readme)).expect("a long patch overflows");
     assert_eq!(diff.extent.total, 84);
     assert_eq!(diff.track.y, shown.area.y + 1, "below Diff's own header line");
+}
+
+// 017 Phase 12: lines that do not wrap scroll sideways.
+
+/// The bar sideways that scrolls `scrolls`, as last drawn.
+fn across_of(app: &App, scrolls: &Scrolls) -> Option<Bar> {
+    app.hits().iter().find_map(|(_, hit)| match hit {
+        Hit::Scrollbar { scrolls: of, bar, thumb: false }
+            if of == scrolls && bar.axis == scrollbar::Axis::Horizontal =>
+        {
+            Some(*bar)
+        }
+        _ => None,
+    })
+}
+
+/// Drags a bar's thumb from its first cell to `to`.
+fn drag_thumb(app: &mut App, bar: Bar, to: (u16, u16)) {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let thumb = bar.thumb_rect();
+    mouse(app, MouseEventKind::Down(MouseButton::Left), (thumb.x, thumb.y));
+    mouse(app, MouseEventKind::Drag(MouseButton::Left), to);
+    mouse(app, MouseEventKind::Up(MouseButton::Left), to);
+}
+
+#[test]
+fn source_and_diff_lines_wider_than_the_view_scroll_sideways_by_their_bar_and_the_wheel() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let mut app = coloured();
+    opened(&mut app, "/s/atlas/src/short.rs", "fn main() {}\n");
+    buffer(&mut app);
+    let short = tab_of(&app, "/s/atlas/src/short.rs").unwrap();
+    assert_eq!(across_of(&app, &Scrolls::Document(short)), None, "lines that fit have no bar");
+
+    let text = format!("fn main() {{}}\n// {}END\n", "x".repeat(200));
+    opened(&mut app, "/s/atlas/src/wide.rs", &text);
+    let tab = tab_of(&app, "/s/atlas/src/wide.rs").unwrap();
+    let key = ("alpha".to_string(), "/s/atlas/src/wide.rs".to_string());
+    let buf = buffer(&mut app);
+    let shown = app.shown_documents().into_iter().find(|shown| shown.tab == tab).unwrap();
+    let bar = across_of(&app, &Scrolls::Document(tab)).expect("a line wider than the view");
+    // Under the text, right of the two-cell gutter, on the view's last row.
+    assert_eq!(
+        bar.track,
+        Rect { x: shown.area.x + 2, y: shown.area.bottom() - 1, width: shown.area.width - 2, height: 1 }
+    );
+    let room = usize::from(bar.track.width);
+    assert_eq!(bar.extent, Extent::new(206, room, 0));
+    assert!((bar.track.x..bar.track.right()).all(|x| buf[(x, bar.track.y)].symbol() == " "), "background only");
+    let down = bar_of(&app, &Scrolls::Document(tab)).filter(|bar| bar.axis == scrollbar::Axis::Vertical);
+    assert_eq!(down, None, "three lines fit the rows above the bar");
+
+    // A click right of the thumb pages one view sideways.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (bar.track.right() - 1, bar.track.y));
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (bar.track.right() - 1, bar.track.y));
+    assert_eq!(app.docs()[&key].hscroll, room);
+    // The thumb dragged to the end shows the line's end.
+    buffer(&mut app);
+    let bar = across_of(&app, &Scrolls::Document(tab)).unwrap();
+    drag_thumb(&mut app, bar, (bar.track.right() + 9, bar.track.y));
+    assert_eq!(app.docs()[&key].hscroll, 206 - room);
+    assert!(draw(&mut app).contains("xxEND"));
+    // The horizontal wheel over the text scrolls it back, and never past the end.
+    let row = (shown.area.x + 10, shown.area.y + 1);
+    mouse(&mut app, MouseEventKind::ScrollLeft, row);
+    assert_eq!(app.docs()[&key].hscroll, 206 - room - 4);
+    for _ in 0..5 {
+        mouse(&mut app, MouseEventKind::ScrollRight, row);
+    }
+    buffer(&mut app);
+    assert_eq!(app.docs()[&key].hscroll, 206 - room, "drawing keeps it within the line");
+
+    // Diff: a patch line wider than the view, its header line kept still.
+    opened(&mut app, "/s/atlas/README.md", "# Notes\n");
+    let readme = tab_of(&app, "/s/atlas/README.md").unwrap();
+    app.invoke(Cmd::ShowDiff, target(&app, "/s/atlas/README.md"));
+    let effects = settle(&mut app);
+    let request = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Diff { request, .. })) => Some(*request),
+            _ => None,
+        })
+        .unwrap();
+    let patch = format!(
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Notes\n+# {}WIDE\n",
+        "y".repeat(240)
+    );
+    let outcome = Ok(DiffText { text: patch, binary: false, untracked: false });
+    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    settle(&mut app);
+    buffer(&mut app);
+    let bar = across_of(&app, &Scrolls::Document(readme)).expect("a patch line wider than the view");
+    let shown = app.shown_documents().into_iter().find(|shown| shown.tab == readme).unwrap();
+    assert_eq!(bar.track, Rect { y: shown.area.bottom() - 1, height: 1, ..shown.area }, "the view's last row");
+    assert_eq!(bar.extent.total, 247);
+    drag_thumb(&mut app, bar, (bar.track.right() + 9, bar.track.y));
+    let doc = &app.docs()[&("alpha".to_string(), "/s/atlas/README.md".to_string())];
+    assert_eq!((doc.diff_hscroll, doc.hscroll), (247 - usize::from(shown.area.width), 0), "Source keeps its own");
+    let screen = draw(&mut app);
+    assert!(screen.contains("yyWIDE") && screen.contains("Diff · "), "{screen}");
+}
+
+#[test]
+fn a_wide_preview_table_or_code_block_scrolls_sideways_on_its_own_while_prose_wraps() {
+    use crossterm::event::MouseEventKind;
+    let mut app = coloured();
+    let wide = "x".repeat(150);
+    let prose = "words that wrap ".repeat(30);
+    let text = format!(
+        "# Notes\n\n{prose}\n\n| Name | Value |\n| --- | --- |\n| a | {wide}TABLE |\n\n```\nlet code = \"{wide}CODE\";\n```\n\nShort.\n"
+    );
+    opened(&mut app, "/s/atlas/README.md", &text);
+    let tab = tab_of(&app, "/s/atlas/README.md").unwrap();
+    let key = ("alpha".to_string(), "/s/atlas/README.md".to_string());
+    buffer(&mut app);
+    let shown = app.shown_documents().into_iter().find(|shown| shown.tab == tab).unwrap();
+    let bars: Vec<(usize, Bar)> = app
+        .hits()
+        .iter()
+        .filter_map(|(_, hit)| match hit {
+            Hit::Scrollbar { scrolls: Scrolls::Block(of, block), bar, thumb: false } if *of == tab => {
+                Some((*block, *bar))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bars.len(), 2, "the table and the code block; the prose wraps: {bars:?}");
+    assert_eq!(across_of(&app, &Scrolls::Document(tab)), None, "Preview never scrolls sideways whole");
+    let [(table, table_bar), (code, code_bar)] = bars[..] else { unreachable!() };
+    assert!(table_bar.track.y < code_bar.track.y);
+    assert_eq!((table_bar.track.x, table_bar.track.width), (shown.area.x, shown.area.width));
+
+    // The wheel over the table's row scrolls the table alone.
+    let table_row = (shown.area.x + 3, table_bar.track.y - 1);
+    mouse(&mut app, MouseEventKind::ScrollRight, table_row);
+    assert_eq!(app.docs()[&key].block_hscroll.get(&table), Some(&4));
+    assert_eq!(app.docs()[&key].block_hscroll.get(&code), None);
+    // The code block's thumb dragged to the end shows its end, the table as it was.
+    drag_thumb(&mut app, code_bar, (code_bar.track.right() + 9, code_bar.track.y));
+    let screen = draw(&mut app);
+    assert!(screen.contains("xxCODE\";") && !screen.contains("TABLE"), "{screen}");
+    assert_eq!(app.docs()[&key].block_hscroll.get(&table), Some(&4));
+    // The wheel over prose scrolls nothing sideways.
+    mouse(&mut app, MouseEventKind::ScrollRight, (shown.area.x + 3, shown.area.y + 3));
+    assert_eq!(app.docs()[&key].block_hscroll.len(), 2);
 }
