@@ -3,7 +3,7 @@
 //! unknown outcome prints its operation ID.
 
 use std::io::{self, BufRead, IsTerminal};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::dirs::ClientDirs;
 use crate::native::{Endpoint, Session, describe};
 use crate::profiles::{PendingFile, Profile, Profiles, Route, Trust, valid_name};
+use crate::secrets::Secrets;
 use crate::{native, route, secrets};
 
 /// How a command ended.
@@ -662,6 +663,66 @@ pub fn keep(client: &ClientDirs, name: &str, signed: &Signed, installation: &Id,
     .map_err(failed)
 }
 
+/// Renames a connection profile and its token's key together: the token
+/// under the new name first, then the profile, then the old token's entry
+/// deleted, so a failure part way leaves the profile usable under one name
+/// or the other, and at most an entry no profile names. The current profile follows. Other profiles stored meanwhile are
+/// kept.
+pub fn rename_profile(config: &Path, secrets: &dyn Secrets, from: &str, to: &str) -> Result<()> {
+    if !valid_name(to) {
+        return Err(Error::Usage(format!("{to} is not a profile name (letters, digits, `.`, `_`, `-`)")));
+    }
+    let profiles = Profiles::load(config).map_err(|error| failed(format!("profiles: {error}")))?;
+    if profiles.profiles.contains_key(to) {
+        return Err(failed(format!("a connection profile named {to} exists already")));
+    }
+    let secret = secrets.get(from).map_err(|error| failed(format!("cannot read the token: {error}")))?;
+    if let Some(secret) = &secret {
+        secrets.set(to, secret).map_err(|error| failed(format!("cannot store the token: {error}")))?;
+    }
+    let moved = Profiles::update(config, |profiles| {
+        if profiles.profiles.contains_key(to) {
+            return Err(format!("a connection profile named {to} exists already"));
+        }
+        let profile = profiles.profiles.remove(from).ok_or_else(|| format!("no connection profile named {from}"))?;
+        profiles.profiles.insert(to.to_string(), profile);
+        if profiles.current.as_deref() == Some(from) {
+            profiles.current = Some(to.to_string());
+        }
+        Ok(())
+    });
+    match moved {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => {
+            let _ = secrets.delete(to);
+            return Err(failed(why));
+        }
+        Err(error) => {
+            let _ = secrets.delete(to);
+            return Err(failed(format!("profiles: {error}")));
+        }
+    }
+    // The profile is renamed; an old entry left behind names no profile.
+    if secret.is_some() {
+        let _ = secrets.delete(from);
+    }
+    Ok(())
+}
+
+/// Deletes a connection profile, then its token: a failure part way leaves
+/// at most a token no profile names. The current profile is cleared when
+/// it was this one.
+pub fn forget_profile(config: &Path, secrets: &dyn Secrets, name: &str) -> Result<()> {
+    Profiles::update(config, |profiles| {
+        profiles.profiles.remove(name);
+        if profiles.current.as_deref() == Some(name) {
+            profiles.current = None;
+        }
+    })
+    .map_err(|error| failed(format!("profiles: {error}")))?;
+    secrets.delete(name).map_err(|error| failed(format!("cannot delete the token: {error}")))
+}
+
 /// `scry login [profile]`: with no route, the local daemon, started when
 /// missing, and a secret read from the terminal or standard input. With
 /// `--ssh`, `--podman` or `--docker`, one run of `scry remote login` on the
@@ -839,6 +900,43 @@ pub async fn op_ack(context: &Context, operation: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rename moves the profile, its token and the current profile together,
+    /// keeping the others; a taken or invalid name changes nothing. Forget
+    /// deletes the profile and its token.
+    #[test]
+    fn renaming_and_forgetting_a_profile_carry_its_token() {
+        let dir = std::env::temp_dir().join(format!("scry-run-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let secrets = crate::secrets::FileSecrets { path: dir.join("secrets.json") };
+        let profile = |id: &str| Profile { route: Route::Local, workspace_id: Id::new(id).unwrap(), trust: None };
+        Profiles::update(&dir, |profiles| {
+            profiles.profiles.insert("alpha".into(), profile("w1"));
+            profiles.profiles.insert("beta".into(), profile("w2"));
+            profiles.current = Some("alpha".into());
+        })
+        .unwrap();
+        secrets.set("alpha", "s1").unwrap();
+        secrets.set("beta", "s2").unwrap();
+
+        assert!(rename_profile(&dir, &secrets, "alpha", "beta").is_err());
+        assert!(rename_profile(&dir, &secrets, "alpha", "my box").is_err());
+        assert!(rename_profile(&dir, &secrets, "gamma", "delta").is_err(), "no such profile");
+        assert_eq!(secrets.get("delta").unwrap(), None, "nothing is left behind");
+        rename_profile(&dir, &secrets, "alpha", "home").unwrap();
+        let profiles = Profiles::load(&dir).unwrap();
+        assert_eq!(profiles.profiles.keys().collect::<Vec<_>>(), ["beta", "home"]);
+        assert_eq!(profiles.profiles["home"], profile("w1"));
+        assert_eq!(profiles.current.as_deref(), Some("home"));
+        assert_eq!((secrets.get("home").unwrap().as_deref(), secrets.get("alpha").unwrap()), (Some("s1"), None));
+
+        forget_profile(&dir, &secrets, "home").unwrap();
+        let profiles = Profiles::load(&dir).unwrap();
+        assert_eq!(profiles.profiles.keys().collect::<Vec<_>>(), ["beta"]);
+        assert_eq!((profiles.current, secrets.get("home").unwrap()), (None, None));
+        assert_eq!(secrets.get("beta").unwrap().as_deref(), Some("s2"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn remote_paths_are_sent_as_typed_and_local_ones_made_absolute() {

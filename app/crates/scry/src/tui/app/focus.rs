@@ -120,6 +120,9 @@ impl App {
             live.splits = state.splits;
         }
         self.live = live;
+        for workspace in &mut self.workspaces {
+            workspace.hidden = state.hidden_workspaces.contains(&workspace.name);
+        }
         self.apply_disclosure(&state.navigator);
         self.recent = state.recent.iter().filter_map(|id| Cmd::by_id(id)).collect();
         self.panels =
@@ -181,6 +184,12 @@ impl App {
                 collapsed_sections: Vec::new(),
             },
             recent: self.recent.iter().map(|cmd| cmd.meta().id.to_string()).collect(),
+            hidden_workspaces: self
+                .workspaces
+                .iter()
+                .filter(|workspace| workspace.hidden && !workspace.name.is_empty())
+                .map(|workspace| workspace.name.clone())
+                .collect(),
         }
     }
 

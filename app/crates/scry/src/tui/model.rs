@@ -40,6 +40,9 @@ pub struct DaemonInfo {
     pub workspace_id: Id,
     /// This client's connection, which a session's control names.
     pub connection_id: Id,
+    /// The token this connection authenticated with, which Forget and
+    /// revoke… revokes.
+    pub credential_id: Id,
 }
 
 /// One changed file of a repository, as `git.status` lists it.
@@ -160,6 +163,9 @@ pub enum Update {
         id: u64,
         news: super::jobs::News,
     },
+    /// How revoking the connection's own token ended: on success the
+    /// worker has stopped, as the daemon closes the connection.
+    Revoked(Result<(), String>),
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -222,6 +228,13 @@ pub struct Workspace {
     pub local: bool,
     /// How it is reached.
     pub route: RouteKind,
+    /// Its connection profile's route, by which Add workspace… finds a
+    /// removed workspace again.
+    pub address: Option<Route>,
+    /// Removed from the navigator: its worker is stopped and its rows are
+    /// gone, while its profile and token stay on this machine. It keeps its
+    /// place in the list, which its worker's index names.
+    pub hidden: bool,
     pub link: Link,
     /// When the next automatic attempt is due.
     pub retry_at: Option<Instant>,
@@ -256,6 +269,8 @@ impl Workspace {
             workspace_id,
             local,
             route: if local { RouteKind::Local } else { RouteKind::Ssh },
+            address: None,
+            hidden: false,
             link: Link::Connecting,
             retry_at: None,
             daemon: None,
@@ -271,6 +286,25 @@ impl Workspace {
     pub fn with_route(mut self, route: RouteKind) -> Self {
         self.route = route;
         self
+    }
+
+    /// The same workspace, reached by its connection profile's `route`.
+    #[must_use]
+    pub fn with_address(mut self, route: Route) -> Self {
+        self.route = RouteKind::of(&route);
+        self.address = Some(route);
+        self
+    }
+
+    /// The same workspace as a fresh start would show it: not connected,
+    /// no rows, nothing listed; its name, ID and route kept.
+    #[must_use]
+    pub fn reset(&self) -> Self {
+        let mut fresh = Self::new(&self.name, self.workspace_id.clone(), self.local);
+        fresh.route = self.route;
+        fresh.address.clone_from(&self.address);
+        fresh.hidden = self.hidden;
+        fresh
     }
 
     /// Applies one update; `now` dates a retry.
@@ -326,7 +360,8 @@ impl Workspace {
             | Update::Earlier { .. }
             | Update::Names { .. }
             | Update::Probed { .. }
-            | Update::Job { .. } => {}
+            | Update::Job { .. }
+            | Update::Revoked(_) => {}
         }
     }
 

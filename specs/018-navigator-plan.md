@@ -363,21 +363,21 @@ Goal: Add workspace… over SSH runs `ssh` in BatchMode and, only when `ssh` nee
 Goal: Rename, Remove, re-adding by route, Forget and revoke…, Reconnect and Edit workspace settings… run from the band's context menu and the palette.
 
 ### Tasks
-- [ ] `commands.rs`: Add workspace…, Rename, Remove, Forget and revoke…,
+- [x] `commands.rs`: Add workspace…, Rename, Remove, Forget and revoke…,
       Edit workspace settings… with `Needs::Workspace`, beside Reconnect;
       in the band's context menu and the palette.
-- [ ] Rename: the profile's name in `profiles.json`, its secret's key, and
+- [x] Rename: the profile's name in `profiles.json`, its secret's key, and
       `tui-state.toml`'s keys for that workspace change together.
-- [ ] Remove: the confirmation says the daemon, projects, sessions,
+- [x] Remove: the confirmation says the daemon, projects, sessions,
       profile and token stay; `persist::State` gains hidden workspaces; the
       worker stops.
-- [ ] Add workspace… naming a hidden profile's route (local, SSH
+- [x] Add workspace… naming a hidden profile's route (local, SSH
       destination, engine and container, URL) shows it again with its
       stored token, no login.
-- [ ] Forget and revoke…: `model::DaemonInfo` keeps initialize's
+- [x] Forget and revoke…: `model::DaemonInfo` keeps initialize's
       `credentialId`; connected, `credential.revoke` of it then local
       deletion; not connected, local deletion with the spec's warning.
-- [ ] Edit workspace settings…: unavailable with the reason
+- [x] Edit workspace settings…: unavailable with the reason
       (questions 03, 4).
 
 ### Acceptance criteria
@@ -399,6 +399,77 @@ Goal: Rename, Remove, re-adding by route, Forget and revoke…, Reconnect and Ed
 ### Notes
 - Hidden workspaces live in client state; `scry` CLI commands still see
   the profile.
+
+### Evidence
+
+- **Modules added or changed.** New `tui/workspaces/manage.rs` (Rename
+  workspace…'s prompt `Renaming`, Remove's question, `hide`/`show` by
+  index, Forget and revoke…'s question, `forget`, `revoked`,
+  `check_workspace`, `same_route`) and its `tests.rs`; `tui/commands.rs`
+  (`RenameWorkspace` `Ctrl+K p m`, `RemoveWorkspace` `p x`,
+  `ForgetWorkspace` `p v`, `WorkspaceSettings` `p s` as `Needs::Later`; the
+  band's menu: Add workspace…, Rename, Remove, Forget and revoke…,
+  Reconnect, Reconnect all, Edit workspace settings…); `tui/model.rs`
+  (`DaemonInfo.credential_id`, `Workspace.address` and `hidden`,
+  `with_address`, `reset`, `Update::Revoked`); `tui/attachments.rs`
+  (`Command::Revoke`); `tui/link.rs` (`revoke`: `credential.revoke`, then
+  the worker stops; a Revoke met while disconnected says so); `tui/app.rs`
+  (effects `RenameWorkspace`, `HideWorkspace`, `ShowWorkspace`,
+  `ForgetWorkspace`; `wants_local_daemon` counts shown workspaces);
+  `tui/app/connection.rs` (a hidden workspace's messages dropped;
+  `rename_keys`, `forget_creating`); `tui/app/focus.rs` (hidden workspaces
+  saved and restored); `tui/app/keys.rs`, `tui/screen.rs`
+  (`Overlay::RenameWorkspace`); `tui/editing.rs` (`Answer::RemoveWorkspace`,
+  `Answer::Forget`); `tui/actions.rs` (checks; Go to workspace skips hidden);
+  `tui/navigator.rs` (hidden bands not drawn; `rename_workspace`,
+  `forget_workspace`, `Key::rename_workspace`); `tui/panels.rs`
+  (`rename_workspace`: tabs, homes, placement, presentation, selection
+  keys); `tui/persist.rs` (`hidden_workspaces`); `tui/workspaces.rs`
+  (`Dialog::route`; a hidden workspace's route shows it again);
+  `tui/mod.rs` (`Loops.dialers`, `stop`, `resume`, `rename`, `forget`; a
+  hidden workspace gets no worker at start; `settled` skips it);
+  `tui/jobs.rs` (`Jobs::rename`); `tui/about.rs`, `tui/location.rs` (skip
+  hidden); `run.rs` (`rename_profile`, `forget_profile`).
+- **Tests added.** manage: `routes_match_by_where_they_reach`,
+  `a_band_offers_the_workspace_commands_and_settings_waits_for_021`,
+  `remove_hides_a_workspace_whose_sessions_run_on_and_its_route_shows_it_again`,
+  `connect_to_this_machine_and_a_wss_url_show_their_removed_workspaces`,
+  `removed_workspaces_stay_removed_after_a_restart`,
+  `rename_carries_the_name_through_the_model_and_the_client_state`,
+  `forget_and_revoke_revokes_when_connected_and_deletes_here_when_not`,
+  `rename_waits_for_open_documents_and_remove_and_forget_for_drafts`; run:
+  `renaming_and_forgetting_a_profile_carry_its_token`; `tests/navigator.rs`:
+  `a_removed_workspace_keeps_its_sessions_and_add_workspace_shows_it_again_without_a_login`
+  (no token minted, the shell still running),
+  `forget_and_revoke_revokes_the_token_so_a_copy_of_it_is_refused`,
+  `forget_while_disconnected_deletes_here_and_the_daemon_still_accepts_the_token`,
+  `a_renamed_workspace_keeps_its_name_and_expansion_after_a_restart`.
+  persist's round trip gained `hidden_workspaces`.
+- **Test count.** 850 before, 863 after.
+- **Checks.** All nine pass: fmt, clippy, test (863 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests changed.** `tui/app/tests.rs`
+  `the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  scrolls help 30 rows, not 23, past the four new Projects commands;
+  about's and the app's `DaemonInfo` values gained `credential_id`. No
+  navigator text changed.
+- **Deviations.** The palette labels are "Rename workspace…" and "Remove
+  workspace…" (the spec's Rename and Remove), apart from the file
+  commands'. Rename is refused while the workspace has documents open
+  (documents, drafts and recovery records are keyed by its name);
+  Remove and Forget and revoke… are refused while it has unsaved drafts.
+  Remove and Forget close the workspace's views (sessions keep running). A
+  removed workspace keeps its index, hidden; a forgotten one keeps it,
+  nameless. A removed workspace shown again keeps its own name, whatever
+  the dialog's name field says. Route matching: this machine; SSH
+  destination; container engine and name; WSS URL ignoring case and a
+  trailing `/`. Questions answer with their letter keys (`r`, `f`, `c`) as
+  other questions do. Review captures of Rename, Remove and Forget are left
+  to Phase 10's `25-workspace-dialogs`, as Phase 02's were.
+- **Drafts used.** Questions 03, 4 (Edit workspace settings… unavailable
+  with its reason).
+- **Developer observations.** None added.
 
 ## Phase 05 - One Files tree with Git status
 

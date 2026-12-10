@@ -109,8 +109,16 @@ async fn work(mut worker: Worker) {
             Some(delay) => tokio::time::timeout(delay, worker.commands.recv()).await,
             None => Ok(worker.commands.recv().await),
         };
-        if matches!(woke, Ok(None)) {
-            return;
+        match woke {
+            Ok(None) => return,
+            // Nothing is connected to revoke on; the TUI says so.
+            Ok(Some(Command::Revoke(_))) => {
+                let why = "the workspace is not connected, so nothing was revoked or deleted";
+                if !worker.send(Update::Revoked(Err(why.into()))) {
+                    return;
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -167,6 +175,7 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         platform: platform.unwrap_or_default(),
         workspace_id: initialized.workspace_id.clone(),
         connection_id: initialized.connection_id.clone(),
+        credential_id: initialized.credential_id.clone(),
     };
     if !worker.send(Update::Daemon(info)) {
         return Ended::Quit;
@@ -295,6 +304,26 @@ async fn refresh(
     Ok(())
 }
 
+/// Revokes this connection's own token. The daemon replies, then closes
+/// the connection; the worker then stops rather than reconnect with a
+/// token it no longer accepts.
+async fn revoke(out: &Reporter<'_>, session: &mut Session, credential: &Id) -> Result<(), Ended> {
+    let params = json!({"credentialId": credential});
+    match super::attachments::mutate(session, "credential.revoke", params).await {
+        Ok(Ok(_)) => {
+            out.send(Update::Revoked(Ok(())))?;
+            Err(Ended::Quit)
+        }
+        Ok(Err(why)) => out.send(Update::Revoked(Err(why))),
+        // The connection went before the reply: whether it was revoked is
+        // not known, and the next connection tells.
+        Err(ended) => {
+            out.send(Update::Revoked(Err("the connection went before the daemon replied; try again".into())))?;
+            Err(ended)
+        }
+    }
+}
+
 async fn follow(
     worker: &mut Worker,
     session: &mut Session,
@@ -339,6 +368,7 @@ async fn follow_terminals(
                 Woke::Other(Some(Command::Lookup { operation, sent_ms })) => {
                     worker.saves.lookup(&out, session, operation, sent_ms).await?;
                 }
+                Woke::Other(Some(Command::Revoke(credential))) => revoke(&out, session, &credential).await?,
                 Woke::Other(Some(command)) => terminals.command(&out, session, view, command).await?,
                 Woke::Daemon => {}
             }

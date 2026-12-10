@@ -85,6 +85,27 @@ pub enum Key {
 }
 
 impl Key {
+    /// The same row, its workspace `from` called `to`.
+    pub fn rename_workspace(&mut self, from: &str, to: &str) {
+        match self {
+            Self::Empty | Self::Offer(_) => {}
+            Self::Workspace(workspace)
+            | Self::Note(workspace, ..)
+            | Self::Project(workspace, _)
+            | Self::NoProject(workspace)
+            | Self::Group(workspace, ..)
+            | Self::Session(workspace, ..)
+            | Self::Root(workspace, ..)
+            | Self::Folder(workspace, ..)
+            | Self::File(workspace, ..)
+            | Self::Listing(workspace, ..) => {
+                if workspace == from {
+                    to.clone_into(workspace);
+                }
+            }
+        }
+    }
+
     /// The row this one sits under.
     pub fn parent(&self) -> Option<Key> {
         match self {
@@ -398,15 +419,65 @@ impl Navigator {
     }
 
     /// Every row, top to bottom, laid out for `width` cells.
+    /// Workspaces removed from the navigator are not drawn; with none
+    /// left, the empty state is.
     pub fn entries(&self, workspaces: &[Workspace], look: Look<'_>, width: usize) -> Vec<Entry> {
-        if workspaces.is_empty() {
+        let shown: Vec<&Workspace> = workspaces.iter().filter(|workspace| !workspace.hidden).collect();
+        if shown.is_empty() {
             return self.empty_entries(look, width);
         }
         let mut entries = Vec::new();
-        for (index, workspace) in workspaces.iter().enumerate() {
+        for (index, workspace) in shown.into_iter().enumerate() {
             self.workspace_entries(workspace, index > 0, look, width, &mut entries);
         }
         entries
+    }
+
+    /// The workspace `from` is called `to` now: what is expanded, active
+    /// and selected in it follows.
+    pub fn rename_workspace(&mut self, from: &str, to: &str) {
+        let rename = |name: &mut String| {
+            if name == from {
+                to.clone_into(name);
+            }
+        };
+        if let Some((workspace, _)) = &mut self.active {
+            rename(workspace);
+        }
+        if self.collapsed_workspaces.remove(from) {
+            self.collapsed_workspaces.insert(to.to_string());
+        }
+        self.expanded_projects = std::mem::take(&mut self.expanded_projects)
+            .into_iter()
+            .map(|(mut workspace, project)| {
+                rename(&mut workspace);
+                (workspace, project)
+            })
+            .collect();
+        self.expanded_folders = std::mem::take(&mut self.expanded_folders)
+            .into_iter()
+            .map(|(mut workspace, project, root, segments)| {
+                rename(&mut workspace);
+                (workspace, project, root, segments)
+            })
+            .collect();
+        for key in [&mut self.selected, &mut self.top].into_iter().flatten() {
+            key.rename_workspace(from, to);
+        }
+    }
+
+    /// Forgets what was expanded, active and selected in a workspace
+    /// removed from the navigator or forgotten.
+    pub fn forget_workspace(&mut self, name: &str) {
+        if self.active.as_ref().is_some_and(|(workspace, _)| workspace == name) {
+            self.active = None;
+        }
+        self.expanded_folders.retain(|(workspace, ..)| workspace != name);
+        for key in [&mut self.selected, &mut self.top] {
+            if key.as_ref().and_then(Key::workspace).is_some_and(|workspace| workspace == name) {
+                *key = None;
+            }
+        }
     }
 
     /// The empty state with no connection profiles: what a workspace is,

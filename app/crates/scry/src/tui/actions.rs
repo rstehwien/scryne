@@ -144,9 +144,10 @@ impl App {
             Needs::Nothing => {}
             Needs::Workspace => {
                 let workspace = target.item.workspace().ok_or("select a workspace first")?;
-                if self.workspace(workspace).is_none() {
+                if self.workspace(workspace).is_none_or(|space| space.hidden) {
                     return Err(gone());
                 }
+                self.check_workspace(cmd, workspace)?;
             }
             Needs::Project => {
                 if let Some((workspace, project)) = self.resolve_project(target)
@@ -351,6 +352,7 @@ impl App {
                 let choices = self
                     .workspaces()
                     .iter()
+                    .filter(|workspace| !workspace.hidden)
                     .map(|workspace| {
                         let mut choice = Choice::new(workspace.name.clone(), Pick::Workspace(workspace.name.clone()));
                         choice.detail = if workspace.live() { "live" } else { "not live" }.into();
@@ -366,6 +368,12 @@ impl App {
             }
             Cmd::ReconnectAll => return vec![Effect::Reconnect(None)],
             Cmd::AddWorkspace => self.add_workspace_dialog(),
+            Cmd::RenameWorkspace | Cmd::RemoveWorkspace | Cmd::ForgetWorkspace => {
+                if let Some(workspace) = target.item.workspace() {
+                    let workspace = workspace.to_string();
+                    return self.workspace_command(cmd, &workspace);
+                }
+            }
             Cmd::ConnectThisMachine => return self.connect_this_machine(),
             Cmd::SwitchLayout => {
                 let choices = self
@@ -608,7 +616,7 @@ impl App {
                     .collect();
                 self.picker("Scripted scenarios", "Labeled walk-throughs; nothing is written", choices, target);
             }
-            Cmd::NewScratch | Cmd::FindInDocument | Cmd::EndSession => {}
+            Cmd::NewScratch | Cmd::FindInDocument | Cmd::EndSession | Cmd::WorkspaceSettings => {}
         }
         Vec::new()
     }

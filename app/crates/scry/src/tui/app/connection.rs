@@ -28,7 +28,13 @@ impl App {
         let Some(name) = self.workspaces.get(message.workspace).map(|workspace| workspace.name.clone()) else {
             return;
         };
+        // A removed workspace's worker has stopped; what it said last is
+        // dropped.
+        if self.workspaces[message.workspace].hidden {
+            return;
+        }
         match message.update {
+            Update::Revoked(outcome) => self.revoked(message.workspace, outcome),
             Update::Terminal { session, event } => self.terminal_event(&name, session.as_str(), event),
             Update::Created { request, outcome } => self.created(request, outcome),
             Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
@@ -48,6 +54,33 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The workspace `from` is called `to` now: its terminals, the sessions
+    /// starting in it and the focus the daemon was told of follow.
+    pub(in crate::tui) fn rename_keys(&mut self, from: &str, to: &str) {
+        self.terms = std::mem::take(&mut self.terms)
+            .into_iter()
+            .map(|((workspace, session), term)| {
+                ((if workspace == from { to.to_string() } else { workspace }, session), term)
+            })
+            .collect();
+        if let Some((workspace, _)) = &mut self.syncing.reported_focus
+            && workspace == from
+        {
+            to.clone_into(workspace);
+        }
+        for (workspace, ..) in self.creating.values_mut() {
+            if workspace == from {
+                to.clone_into(workspace);
+            }
+        }
+    }
+
+    /// Forgets the sessions asked for in a workspace that leaves the
+    /// navigator: they open no view.
+    pub(in crate::tui) fn forget_creating(&mut self, name: &str) {
+        self.creating.retain(|_, (workspace, ..)| workspace != name);
     }
 
     /// A workspace's connection went: its attachments went with it.

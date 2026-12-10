@@ -82,6 +82,23 @@ pub enum Effect {
     File(Box<super::jobs::Job>),
     /// Log in to a new workspace, off the event loop.
     AddWorkspace(Box<super::workspaces::Login>),
+    /// Rename a workspace's connection profile and its token's key on this
+    /// machine; the model follows once both are renamed.
+    RenameWorkspace {
+        index: usize,
+        from: String,
+        to: String,
+    },
+    /// Stop the worker of a workspace removed from the navigator.
+    HideWorkspace(usize),
+    /// Start the worker of a removed workspace shown again.
+    ShowWorkspace(usize),
+    /// Delete a forgotten workspace's connection profile and token on this
+    /// machine, and stop its worker.
+    ForgetWorkspace {
+        index: usize,
+        name: String,
+    },
 }
 
 /// The model. Its fields are what more than one concern reads; each
@@ -575,6 +592,11 @@ impl App {
         self.workspaces.iter_mut().find(|workspace| workspace.name == name)
     }
 
+    /// The workspace at `index`, which its worker's messages name.
+    pub(in crate::tui) fn workspace_at_mut(&mut self, index: usize) -> Option<&mut Workspace> {
+        self.workspaces.get_mut(index)
+    }
+
     /// Adds a workspace at the end, where its connection worker's index
     /// names it.
     pub(in crate::tui) fn add_workspace(&mut self, workspace: Workspace) {
@@ -587,10 +609,10 @@ impl App {
         self.nav.local_daemon = answers;
     }
 
-    /// There are no workspaces, so the empty state asks whether a daemon on
-    /// this machine answers.
+    /// The navigator shows no workspace, so the empty state asks whether a
+    /// daemon on this machine answers.
     pub fn wants_local_daemon(&self) -> bool {
-        self.workspaces.is_empty()
+        self.workspaces.iter().all(|workspace| workspace.hidden)
     }
 
     /// The terminal's graphics, detected before the event loop starts.

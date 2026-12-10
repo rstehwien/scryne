@@ -76,6 +76,13 @@ pub enum Answer {
         key: DocKey,
         tab: u64,
     },
+    /// Remove a workspace from the navigator.
+    RemoveWorkspace(String),
+    /// Forget a workspace, revoking its token first when connected.
+    Forget {
+        workspace: String,
+        revoke: bool,
+    },
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -1104,6 +1111,8 @@ impl App {
                 Vec::new()
             }
             Answer::SaveClose { key, tab } => self.save_document(&key, Some(tab)),
+            Answer::RemoveWorkspace(workspace) => self.remove_workspace(&workspace),
+            Answer::Forget { workspace, revoke } => self.forget(&workspace, revoke),
         }
     }
 
@@ -1125,7 +1134,7 @@ impl App {
     }
 
     /// Documents with a draft or a save not settled yet.
-    fn unsettled(&self) -> Vec<DocKey> {
+    pub(super) fn unsettled(&self) -> Vec<DocKey> {
         self.docs()
             .iter()
             .filter(|(_, doc)| doc.state == State::Editing || doc.saving.is_some() || doc.queued.is_some())

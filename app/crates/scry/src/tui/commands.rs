@@ -114,8 +114,12 @@ pub enum Cmd {
     GoToWorkspace,
     AddWorkspace,
     ConnectThisMachine,
+    RenameWorkspace,
+    RemoveWorkspace,
+    ForgetWorkspace,
     Reconnect,
     ReconnectAll,
+    WorkspaceSettings,
     NewAgentHere,
     NewShellHere,
     TakeControl,
@@ -238,7 +242,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 75] = [
+    pub const ALL: [Self; 79] = [
         Self::FindFile,
         Self::NewFileHere,
         Self::NewFolder,
@@ -273,8 +277,12 @@ impl Cmd {
         Self::GoToWorkspace,
         Self::AddWorkspace,
         Self::ConnectThisMachine,
+        Self::RenameWorkspace,
+        Self::RemoveWorkspace,
+        Self::ForgetWorkspace,
         Self::Reconnect,
         Self::ReconnectAll,
+        Self::WorkspaceSettings,
         Self::NewAgentHere,
         Self::NewShellHere,
         Self::TakeControl,
@@ -630,6 +638,50 @@ impl Cmd {
                     'l',
                     Needs::Nothing,
                     "This machine's daemon, started if needed; asks nothing",
+                )
+            },
+            Self::RenameWorkspace => Meta {
+                aliases: "rename workspace connection profile name",
+                ..m(
+                    "workspace.rename",
+                    "Rename workspace…",
+                    Projects,
+                    'm',
+                    Needs::Workspace,
+                    "Its connection profile's name, on this machine only",
+                )
+            },
+            Self::RemoveWorkspace => Meta {
+                aliases: "remove hide workspace",
+                ..m(
+                    "workspace.remove",
+                    "Remove workspace…",
+                    Projects,
+                    'x',
+                    Needs::Workspace,
+                    "Hide it here; its daemon, agents, shells, profile and token stay",
+                )
+            },
+            Self::ForgetWorkspace => Meta {
+                aliases: "forget revoke token credential delete profile logout workspace",
+                ..m(
+                    "workspace.forget",
+                    "Forget and revoke…",
+                    Projects,
+                    'v',
+                    Needs::Workspace,
+                    "Revoke its token on the daemon, then delete its profile and token here",
+                )
+            },
+            Self::WorkspaceSettings => Meta {
+                aliases: "daemon settings file profiles agent configure",
+                ..m(
+                    "workspace.settings",
+                    "Edit workspace settings…",
+                    Projects,
+                    's',
+                    Needs::Later("opens the daemon's settings file once protocol 0.3 (021) serves it"),
+                    "The daemon's settings file: launch profiles, agents",
                 )
             },
             Self::Reconnect => Meta {
@@ -1015,13 +1067,22 @@ impl Target {
 /// The commands a context menu offers for a target, in the design's order.
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
-        ActivateProject, CopyPath, CopyRelativePath, CopyTo, DismissAttention, Duplicate, EndSession, FitTerminal,
-        MoveTo, MoveToTrash, NewAgentHere, NewFileHere, NewFolder, NewShellHere, Open, OpenDefaultApp, Reconnect,
-        ReconnectAll, Rename, ScrollHistory, ShowChanges, ShowInFileManager, TakeControl,
+        ActivateProject, AddWorkspace, CopyPath, CopyRelativePath, CopyTo, DismissAttention, Duplicate, EndSession,
+        FitTerminal, ForgetWorkspace, MoveTo, MoveToTrash, NewAgentHere, NewFileHere, NewFolder, NewShellHere, Open,
+        OpenDefaultApp, Reconnect, ReconnectAll, RemoveWorkspace, Rename, RenameWorkspace, ScrollHistory, ShowChanges,
+        ShowInFileManager, TakeControl, WorkspaceSettings,
     };
     let mut commands = match &target.item {
         Item::None => Vec::new(),
-        Item::Workspace(_) => vec![Reconnect, ReconnectAll],
+        Item::Workspace(_) => vec![
+            AddWorkspace,
+            RenameWorkspace,
+            RemoveWorkspace,
+            ForgetWorkspace,
+            Reconnect,
+            ReconnectAll,
+            WorkspaceSettings,
+        ],
         Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewFolder, NewAgentHere, NewShellHere],
         Item::Session { .. } => vec![Open, TakeControl, FitTerminal, ScrollHistory, DismissAttention, EndSession],
         Item::Change { .. } | Item::Entry { folder: false, .. } => vec![

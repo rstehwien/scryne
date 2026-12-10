@@ -715,7 +715,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..23 {
+    for _ in 0..30 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -1152,6 +1152,7 @@ fn the_daemon_connection_names_who_holds_control() {
         platform: "linux".into(),
         workspace_id: id("w1"),
         connection_id: id("c1"),
+        credential_id: id("k1"),
     };
     app.apply(Message { workspace: 0, update: Update::Daemon(info) });
     attached(&mut app, "s2", 20, 5);
@@ -1557,6 +1558,7 @@ fn a_session_footer_sits_under_its_screen_in_each_control_state_and_fit_leaves_i
         platform: "linux".into(),
         workspace_id: id("w1"),
         connection_id: id("c1"),
+        credential_id: id("k1"),
     };
     app.apply(Message { workspace: 0, update: Update::Daemon(info) });
     attached(&mut app, "s2", 20, 5);

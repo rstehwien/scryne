@@ -13,7 +13,11 @@
 //! ([`run::sign_in`]), then the profile and secret stored ([`run::keep`]).
 //! Its [`News`] comes back to the model: the new workspace, whose
 //! connection worker the event loop starts, or the failure, which the
-//! dialog shows with the values kept.
+//! dialog shows with the values kept. A route that reaches a workspace
+//! removed from the navigator shows it again instead, with no login.
+//!
+//! [`manage`] holds a workspace's own commands: Rename, Remove and Forget
+//! and revoke….
 
 use std::path::PathBuf;
 
@@ -34,6 +38,10 @@ use crate::dirs::ClientDirs;
 use crate::profiles::{Profile, Profiles, Route, Trust, valid_name};
 use crate::run::{self, Attempt, Secret};
 use crate::{native, route};
+
+mod manage;
+
+pub use self::manage::{Renaming, same_route};
 
 /// How the new workspace is reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,6 +280,33 @@ impl Dialog {
         self.type_text(text);
     }
 
+    /// The route the values name, as far as typed: what a removed
+    /// workspace is matched by, before anything else is checked.
+    pub fn route(&self) -> Option<Route> {
+        let scry = self.scry.trim().to_string();
+        match self.way {
+            Way::ThisMachine => Some(Route::Local),
+            Way::Ssh => {
+                let destination = self.destination.trim().to_string();
+                (!destination.is_empty()).then_some(Route::Ssh { destination, scry })
+            }
+            Way::Podman | Way::Docker => {
+                let container = self.container.trim().to_string();
+                (!container.is_empty()).then(|| Route::Container {
+                    engine: route::engine(self.way == Way::Podman),
+                    container,
+                    user: None,
+                    scry,
+                    published: None,
+                })
+            }
+            Way::Wss => {
+                let url = self.url.trim().to_string();
+                (!url.is_empty()).then_some(Route::Wss { url })
+            }
+        }
+    }
+
     /// The login the values ask for, or why they cannot: the name, and the
     /// attempt with any CA file left to read.
     pub fn login(&self, request: u64) -> Result<Login, String> {
@@ -454,7 +489,10 @@ impl App {
     /// Connect to this machine: Add workspace… for this machine at once,
     /// with no dialog.
     pub(super) fn connect_this_machine(&mut self) -> Vec<Effect> {
-        if let Some(workspace) = self.workspaces().iter().find(|workspace| workspace.local) {
+        if let Some(index) = self.hidden_reached_by(&Route::Local) {
+            return self.show_workspace(index);
+        }
+        if let Some(workspace) = self.workspaces().iter().find(|workspace| workspace.local && !workspace.hidden) {
             let name = workspace.name.clone();
             self.notify(format!("This machine is already the workspace {name}"));
             return Vec::new();
@@ -521,8 +559,19 @@ impl App {
         if dialog.running.is_some() {
             return self.keep_workspace_dialog(dialog);
         }
-        if self.workspace(dialog.name.trim()).is_some() {
-            dialog.reason = Some(format!("a workspace named {} is here already; choose another name", dialog.name));
+        // A removed workspace's route shows it again, with its stored token.
+        if let Some(index) = dialog.route().and_then(|route| self.hidden_reached_by(&route)) {
+            return self.show_workspace(index);
+        }
+        if let Some(workspace) = self.workspace(dialog.name.trim()) {
+            dialog.reason = Some(if workspace.hidden {
+                format!(
+                    "{} names a workspace removed from the navigator by another route; choose another name",
+                    dialog.name
+                )
+            } else {
+                format!("a workspace named {} is here already; choose another name", dialog.name)
+            });
             return self.keep_workspace_dialog(dialog);
         }
         let request = self.new_request();

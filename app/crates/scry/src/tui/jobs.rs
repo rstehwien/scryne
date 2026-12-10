@@ -144,6 +144,13 @@ impl Jobs {
         self.dialers.push(dialer);
     }
 
+    /// The workspace at `index` is called `name` now.
+    pub fn rename(&mut self, index: usize, name: &str) {
+        if let Some(dialer) = self.dialers.get_mut(index) {
+            name.clone_into(&mut dialer.name);
+        }
+    }
+
     /// Runs a job as its own task.
     pub fn start(&self, job: Job) {
         let jobs = self.clone();

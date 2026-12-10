@@ -61,10 +61,11 @@ pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats, styles: &
         Line::from(""),
         Line::from("Workspaces").style(styles.of(Role::Title)),
     ];
-    if workspaces.is_empty() {
+    let shown: Vec<&Workspace> = workspaces.iter().filter(|workspace| !workspace.hidden).collect();
+    if shown.is_empty() {
         lines.push(Line::styled("  none: add one with `scry login`", dim));
     }
-    for workspace in workspaces {
+    for workspace in shown {
         let state = match &workspace.link {
             Link::Connected => "live",
             Link::Connecting => "connecting",
@@ -125,6 +126,7 @@ mod tests {
             platform: "linux".into(),
             workspace_id: id("w1"),
             connection_id: id("c1"),
+            credential_id: id("k1"),
         };
         let mut alpha = Workspace::new("alpha", id("w1"), true);
         alpha.apply(Update::Daemon(info("0.0.1")), now);

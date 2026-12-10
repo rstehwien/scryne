@@ -133,9 +133,11 @@ impl Browser {
     pub fn rows(&self, workspaces: &[Workspace], verb: &str) -> Vec<Row> {
         let space = |name: &str| workspaces.iter().find(|space| space.name == name);
         match &self.level {
-            Level::Workspaces => {
-                workspaces.iter().map(|space| Row::Workspace { name: space.name.clone(), live: space.live() }).collect()
-            }
+            Level::Workspaces => workspaces
+                .iter()
+                .filter(|space| !space.hidden)
+                .map(|space| Row::Workspace { name: space.name.clone(), live: space.live() })
+                .collect(),
             Level::Projects { workspace } => {
                 let mut rows = vec![Row::Up("‹ Workspaces".into())];
                 let projects: Vec<Row> = space(workspace)

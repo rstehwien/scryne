@@ -80,6 +80,8 @@ pub enum Overlay {
     },
     /// Add workspace…: the route, what it needs and the name.
     Workspace(Box<crate::tui::workspaces::Dialog>),
+    /// Rename workspace…'s name prompt.
+    RenameWorkspace(Box<crate::tui::workspaces::Renaming>),
 }
 
 impl Overlay {
@@ -102,6 +104,7 @@ impl Overlay {
             Self::Entry(dialog) => dialog.title(),
             Self::Progress { .. } => "File operations",
             Self::Workspace(_) => "Add workspace",
+            Self::RenameWorkspace(_) => "Rename workspace",
         }
     }
 }
@@ -376,6 +379,10 @@ impl App {
             dialog.paste(text);
             return Vec::new();
         }
+        if let Some(Overlay::RenameWorkspace(renaming)) = &mut self.overlay {
+            renaming.paste(text);
+            return Vec::new();
+        }
         if self.paste_document(text) {
             return Vec::new();
         }
@@ -542,6 +549,7 @@ impl App {
             Overlay::Prompt(prompt) => self.prompt_key(*prompt, key),
             Overlay::Entry(dialog) => self.entry_key(*dialog, key),
             Overlay::Workspace(dialog) => self.workspace_key(*dialog, key),
+            Overlay::RenameWorkspace(renaming) => self.rename_key(*renaming, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],

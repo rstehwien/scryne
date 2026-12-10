@@ -1,8 +1,8 @@
 //! Client state: `tui-state.toml` in the client state directory. It holds
 //! the active layout as the user adjusted it, hidden areas, remembered
 //! placement, the open tabs (explicitly closed ones are simply absent),
-//! focus, navigator disclosure and recent commands. The daemon never sees
-//! it; two clients keep their own.
+//! focus, navigator disclosure, recent commands and the workspaces removed
+//! from the navigator. The daemon never sees it; two clients keep their own.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,10 @@ pub struct State {
     pub navigator: Disclosure,
     /// Recent command IDs, newest first.
     pub recent: Vec<String>,
+    /// Workspaces removed from the navigator, by connection profile name:
+    /// their profiles and tokens stay, and no worker connects them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_workspaces: Vec<String>,
 }
 
 pub fn path(state: &Path) -> PathBuf {
@@ -112,6 +116,7 @@ mod tests {
                 collapsed_sections: Vec::new(),
             },
             recent: vec!["view.split-right".into()],
+            hidden_workspaces: vec!["gamma".into()],
         };
         let dir = std::env::temp_dir().join(format!("scry-tui-persist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

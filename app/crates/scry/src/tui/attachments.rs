@@ -93,6 +93,9 @@ pub enum Command {
         operation: Id,
         sent_ms: u64,
     },
+    /// Revoke this connection's own token (`credential.revoke`); once it
+    /// is revoked the worker stops instead of reconnecting.
+    Revoke(Id),
 }
 
 /// Where a worker's reports go.
@@ -181,7 +184,7 @@ async fn attachment_call(session: &mut Session, method: &str, params: Value) -> 
 }
 
 /// A mutation with its operation fields: the value on success, or why not.
-async fn mutate(
+pub(super) async fn mutate(
     session: &mut Session,
     method: &str,
     mut params: Value,
@@ -250,7 +253,8 @@ impl Terminals {
     ) -> Result<(), Ended> {
         match command {
             // The worker gives file commands to its files and saves to its saves.
-            Command::Reconnect | Command::Files(_) | Command::Save(_) | Command::Lookup { .. } => {}
+            Command::Reconnect | Command::Files(_) | Command::Save(_) | Command::Lookup { .. } | Command::Revoke(_) => {
+            }
             Command::Attach(id) => self.attach(out, session, &id).await?,
             Command::Detach(id) => {
                 if let Some(mut old) = self.attached.remove(&id) {

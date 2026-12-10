@@ -196,6 +196,160 @@ fn add_workspace_for_a_docker_container() {
     add_container("docker");
 }
 
+/// Opens the context menu of the band of `name` and chooses `command`.
+fn band_command(tty: &Tty, name: &str, command: &str) {
+    tty.right_click(tty.wait_for(&format!("▣ {name}")).locate(&format!("▣ {name}")));
+    tty.click(tty.wait_for(command).locate(command));
+}
+
+/// The secret alpha's client stores for the profile `name`.
+fn stored_secret(sandbox: &Sandbox, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(sandbox.alpha.client.join("secrets.json")).unwrap_or_default();
+    let secrets: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    secrets.get(name).and_then(serde_json::Value::as_str).map(str::to_string)
+}
+
+/// Logs the host's client in to beta with `secret`, as another client with
+/// a copy of the token would; whether beta took it.
+fn copy_logs_in(sandbox: &Sandbox, name: &str, secret: &str) -> bool {
+    let descriptor = sandbox.beta.descriptor();
+    let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
+    let login = [
+        "login",
+        name,
+        "--url",
+        &descriptor.url,
+        "--workspace",
+        descriptor.workspace_id.as_str(),
+        "--pin",
+        &format!("sha256:{}", pin.as_str().unwrap()),
+    ];
+    sandbox.host.scry(&login, &format!("{secret}\n")).status.success()
+}
+
+/// The sessions alpha's daemon lists, by ID.
+fn session_ids(sandbox: &Sandbox) -> Vec<String> {
+    let listed = out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "ls"], ""));
+    listed.lines().filter_map(|line| line.split('\t').next()).map(str::to_string).collect()
+}
+
+/// The tokens alpha's daemon has issued, as `scry token list` lists them.
+fn tokens(sandbox: &Sandbox) -> usize {
+    out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "token", "list"], "")).lines().count()
+}
+
+/// Spec Management 2 and acceptance 2: Remove says what stays and hides
+/// alpha, whose daemon keeps its running shell; its profile and token stay
+/// and the client state lists it hidden. Add workspace… for this machine
+/// then shows it again with its stored token: no token is minted.
+#[test]
+fn a_removed_workspace_keeps_its_sessions_and_add_workspace_shows_it_again_without_a_login() {
+    let sandbox = Sandbox::new();
+    let project = atlas(&sandbox);
+    launch(&sandbox, &project, "shell");
+    let sessions = session_ids(&sandbox);
+    assert_eq!(sessions.len(), 1, "the shell runs");
+    let minted = tokens(&sandbox);
+    let tty = sandbox.started(120, 32);
+    band_command(&tty, "alpha", "Remove workspace…");
+    let shot = tty.wait_for("Remove workspace alpha?");
+    assert!(shot.contains("untouched and keep running"), "{}", shot.text());
+    tty.key(Key::Char('r'));
+    let shot = tty.wait_gone("▣ alpha");
+    assert!(shot.contains("▣ beta") && shot.contains("Removed alpha from the navigator"), "{}", shot.text());
+    let state = std::fs::read_to_string(sandbox.alpha.client.join("tui-state.toml")).unwrap();
+    assert!(state.contains("hidden_workspaces = [\"alpha\"]"), "{state}");
+    assert!(sandbox.alpha.profiles().contains("\"alpha\"") && stored_secret(&sandbox, "alpha").is_some());
+    assert_eq!(session_ids(&sandbox), sessions, "its shell runs on");
+    assert_eq!(sandbox.alpha.state_of(&sessions[0]), "running");
+
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('n')]);
+    tty.wait_for("asks nothing");
+    tty.key(Key::Enter);
+    let shot = connected(&tty, "alpha", "local");
+    assert!(shot.contains("no login was needed"), "{}", shot.text());
+    assert_eq!(tokens(&sandbox), minted, "no token was minted");
+    assert!(
+        !std::fs::read_to_string(sandbox.alpha.client.join("tui-state.toml")).unwrap().contains("hidden_workspaces")
+    );
+}
+
+/// Spec Management 3 and acceptance 2, connected: Forget and revoke…
+/// revokes the connection's token on beta's daemon, so a client with a
+/// copy of it is refused, then deletes beta's profile and token here.
+#[test]
+fn forget_and_revoke_revokes_the_token_so_a_copy_of_it_is_refused() {
+    let sandbox = Sandbox::new();
+    let secret = stored_secret(&sandbox, "beta").expect("beta's token is stored");
+    assert!(copy_logs_in(&sandbox, "copy", &secret), "the copy works before");
+    let tty = sandbox.started(120, 32);
+    band_command(&tty, "beta", "Forget and revoke…");
+    let shot = tty.wait_for("Forget and revoke beta?");
+    assert!(shot.contains("Revokes this connection's token"), "{}", shot.text());
+    tty.key(Key::Char('f'));
+    let shot = tty.wait_for("Revoked beta's token");
+    assert!(!shot.contains("▣ beta") && shot.contains("▣ alpha"), "{}", shot.text());
+    assert!(!sandbox.alpha.profiles().contains("\"beta\""), "{}", sandbox.alpha.profiles());
+    assert_eq!(stored_secret(&sandbox, "beta"), None);
+    let refused = sandbox.host.scry(&["--connection", "copy", "project", "list"], "");
+    assert!(!refused.status.success(), "the daemon refuses the revoked token");
+    assert!(!copy_logs_in(&sandbox, "again", &secret), "and every login with it");
+}
+
+/// Spec Management 3 and acceptance 2, not connected: with beta's daemon
+/// stopped, Forget and revoke… says the token stays valid until revoked on
+/// its host, deletes beta's profile and token here, and the daemon, once
+/// running again, still accepts the token.
+#[test]
+fn forget_while_disconnected_deletes_here_and_the_daemon_still_accepts_the_token() {
+    let mut sandbox = Sandbox::new();
+    let secret = stored_secret(&sandbox, "beta").expect("beta's token is stored");
+    let tty = sandbox.started(120, 32);
+    drop(sandbox.daemons.remove(1));
+    tty.wait_until("beta unreachable", |shot| rows_with(shot, "▣ beta").iter().any(|(_, row)| !row.ends_with('●')));
+    band_command(&tty, "beta", "Forget and revoke…");
+    let shot = tty.wait_for("Forget and revoke beta?");
+    assert!(shot.contains("beta is not connected") && shot.contains("token stays valid until it"), "{}", shot.text());
+    tty.key(Key::Char('f'));
+    let shot = tty.wait_gone("▣ beta");
+    assert!(shot.contains("Forgot beta"), "{}", shot.text());
+    assert!(!sandbox.alpha.profiles().contains("\"beta\""), "{}", sandbox.alpha.profiles());
+    assert_eq!(stored_secret(&sandbox, "beta"), None);
+    sandbox.daemons.push(ChildDaemon::serve(&sandbox.beta));
+    assert!(copy_logs_in(&sandbox, "copy", &secret), "the daemon still accepts the token");
+}
+
+/// Spec Management 2: Rename changes the profile's name, its token's key
+/// and the client state's keys together; after a restart the band has the
+/// new name and atlas is still expanded under it.
+#[test]
+fn a_renamed_workspace_keeps_its_name_and_expansion_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.wait_for("▾ ◇ atlas");
+    band_command(&tty, "alpha", "Rename workspace…");
+    tty.wait_for("Name: alpha");
+    tty.keys(&[Key::Backspace; 5]);
+    tty.type_text("home");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("▣ home");
+    assert!(shot.contains("▾ ◇ atlas") && !shot.contains("▣ alpha"), "{}", shot.text());
+    let profiles = sandbox.alpha.profiles();
+    assert!(profiles.contains("\"home\"") && !profiles.contains("\"alpha\""), "{profiles}");
+    assert!(stored_secret(&sandbox, "home").is_some() && stored_secret(&sandbox, "alpha").is_none());
+    assert!(out(&sandbox.alpha.scry_ok(&["--connection", "home", "project", "list"], "")).contains("atlas"));
+    tty.key(Key::Ctrl('q'));
+    tty.wait_until("the shell's own screen", |shot| shot.screen.active == scryne_protocol::screen::ScreenName::Primary);
+
+    let again = sandbox.started(120, 32);
+    let shot = again.wait_for("▣ home");
+    assert!(shot.contains("▾ ◇ atlas") && !shot.contains("▣ alpha"), "{}", shot.text());
+    let state = std::fs::read_to_string(sandbox.alpha.client.join("tui-state.toml")).unwrap();
+    assert!(state.contains("home") && !state.contains("alpha"), "{state}");
+}
+
 /// The harness's `sshd` on beta's world, whose daemon a session there
 /// reaches, or why the test skips.
 #[cfg(unix)]

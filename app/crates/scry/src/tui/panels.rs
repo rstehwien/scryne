@@ -42,6 +42,15 @@ impl Resource {
         }
     }
 
+    /// The same resource, its workspace `from` called `to`.
+    fn rename_workspace(&mut self, from: &str, to: &str) {
+        if let Self::Session { workspace, .. } | Self::File { workspace, .. } = self
+            && workspace == from
+        {
+            to.clone_into(workspace);
+        }
+    }
+
     /// Panels the TUI always keeps open somewhere.
     pub fn is_fixed(&self) -> bool {
         matches!(self, Self::Projects | Self::Attention)
@@ -250,6 +259,46 @@ impl Panels {
         let id = self.next_id;
         self.tabs.push(Tab { id, group: group.to_string(), role, home, across: false, view, temporary: false });
         id
+    }
+
+    /// The workspace `from` is called `to` now: its tabs, their home
+    /// projects, and what is remembered under its resources' and projects'
+    /// keys follow.
+    pub fn rename_workspace(&mut self, from: &str, to: &str) {
+        for tab in &mut self.tabs {
+            tab.view.rename_workspace(from, to);
+            if let Some(home) = &mut tab.home
+                && home.workspace == from
+            {
+                to.clone_into(&mut home.workspace);
+            }
+        }
+        // A resource's key is its kind, workspace and the rest.
+        let resource_key = |key: String| match key.split_once(' ') {
+            Some((kind, rest)) if rest.strip_prefix(from).is_some_and(|rest| rest.starts_with(' ')) => {
+                format!("{kind} {to}{}", &rest[from.len()..])
+            }
+            _ => key,
+        };
+        self.placement =
+            std::mem::take(&mut self.placement).into_iter().map(|(key, group)| (resource_key(key), group)).collect();
+        self.presentation = std::mem::take(&mut self.presentation)
+            .into_iter()
+            .map(|(key, presentation)| (resource_key(key), presentation))
+            .collect();
+        // A group's selection in Focus mode is kept under the group, then
+        // the active project's workspace and ID.
+        let selected_key = |key: String| {
+            let mut parts = key.rsplitn(3, ' ');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(project), Some(workspace), Some(group)) if workspace == from => {
+                    format!("{group} {to} {project}")
+                }
+                _ => key,
+            }
+        };
+        self.selected =
+            std::mem::take(&mut self.selected).into_iter().map(|(key, tab)| (selected_key(key), tab)).collect();
     }
 
     /// Records where a tab's view lives now.

@@ -44,7 +44,7 @@
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps | 017/09 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
-//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news | 018/02, 018/03 |
+//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke… | 018/02, 018/03, 018/04 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
@@ -127,7 +127,7 @@ use self::glyphs::GlyphSet;
 use self::host::Host;
 use self::layout::Layouts;
 use self::link::{Command, Dialer};
-use self::model::{Link, Message, RouteKind, Workspace};
+use self::model::{Link, Message, Workspace};
 use self::render::{Done, Runner};
 use crate::profiles::{Profile, Profiles, Route};
 use crate::run::{self, Context, failed};
@@ -262,7 +262,7 @@ fn dial(
 ) -> (Workspace, Dialer) {
     let config = secret.map(|secret| session_config(profiles, profile.workspace_id.clone(), secret));
     let workspace = Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local)
-        .with_route(RouteKind::of(&profile.route));
+        .with_address(profile.route.clone());
     let pending = Some(context.client.state.clone());
     (workspace, Dialer { name, profile, config, daemon: context.daemon.clone(), pending })
 }
@@ -277,19 +277,36 @@ pub fn connect(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, Unbounde
 /// Starts a connection worker for each workspace, and the file operations'
 /// starter, whose news arrives with the workers' updates.
 pub fn start(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, jobs::Jobs, UnboundedReceiver<Message>) {
-    let (commands, jobs, _, received) = launch(dialers);
+    let (commands, jobs, _, received) = launch(dialers, &[]);
     (commands, jobs, received)
 }
 
-/// [`start`], with the sender a worker added later reports on.
+/// [`start`], with the sender a worker added later reports on. A workspace
+/// at an index `hidden` marks, removed from the navigator, gets no worker:
+/// its sender is closed.
 fn launch(
     dialers: Vec<Dialer>,
+    hidden: &[bool],
 ) -> (Vec<UnboundedSender<Command>>, jobs::Jobs, UnboundedSender<Message>, UnboundedReceiver<Message>) {
     let (updates, received) = unbounded_channel();
     let jobs = jobs::Jobs::new(&dialers, updates.clone());
-    let commands =
-        dialers.into_iter().enumerate().map(|(index, dialer)| link::spawn(index, dialer, updates.clone())).collect();
+    let commands = dialers
+        .into_iter()
+        .enumerate()
+        .map(|(index, dialer)| {
+            if hidden.get(index).copied().unwrap_or(false) {
+                closed()
+            } else {
+                link::spawn(index, dialer, updates.clone())
+            }
+        })
+        .collect();
     (commands, jobs, updates, received)
+}
+
+/// A sender no worker reads: what a stopped workspace's commands go to.
+fn closed() -> UnboundedSender<Command> {
+    unbounded_channel().0
 }
 
 /// `scry tui`.
@@ -335,7 +352,8 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     // snapshot restores them too but writes nothing.
     let opened = recovery::Store::open(&context.client.state, recovery::BUDGET);
     app.open_recovery(opened, options.snapshot.is_none());
-    let (commands, jobs, sender, updates) = launch(dialers);
+    let hidden: Vec<bool> = app.workspaces().iter().map(|workspace| workspace.hidden).collect();
+    let (commands, jobs, sender, updates) = launch(dialers.clone(), &hidden);
     let (runner, rendered) = Runner::new(render::Limits::default());
     let (news, heard) = unbounded_channel();
     let adding = Adding {
@@ -344,7 +362,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         news,
         probing: Arc::new(AtomicBool::new(false)),
     };
-    let mut loops = Loops { commands, runner: &runner, jobs: Some(jobs), adding: Some(adding) };
+    let mut loops = Loops { commands, dialers, runner: &runner, jobs: Some(jobs), adding: Some(adding) };
     if let Some((width, height)) = options.snapshot {
         if app.wants_local_daemon() {
             let paths = context.daemon.clone();
@@ -433,8 +451,11 @@ fn pop_keyboard_on_panic() {
 /// Where effects go: the connection workers, the render runner, file
 /// operations and logins.
 struct Loops<'a> {
-    /// Each workspace's connection worker, by the workspace's index.
+    /// Each workspace's connection worker, by the workspace's index; a
+    /// closed sender for a workspace removed from the navigator.
     commands: Vec<UnboundedSender<Command>>,
+    /// How each workspace's worker reaches it, to start one again.
+    dialers: Vec<Dialer>,
     runner: &'a Runner,
     /// File operations; a snapshot or scripted run starts none.
     jobs: Option<jobs::Jobs>,
@@ -483,6 +504,57 @@ impl Loops<'_> {
         });
     }
 
+    /// Stops a workspace's worker: dropping its sender ends it, closing its
+    /// connection.
+    fn stop(&mut self, index: usize) {
+        if let Some(sender) = self.commands.get_mut(index) {
+            *sender = closed();
+        }
+    }
+
+    /// Starts a stopped workspace's worker again at its index.
+    fn resume(&mut self, index: usize) {
+        let (Some(adding), Some(dialer)) = (&self.adding, self.dialers.get(index)) else { return };
+        let sender = link::spawn(index, dialer.clone(), adding.updates.clone());
+        if let Some(slot) = self.commands.get_mut(index) {
+            *slot = sender;
+        }
+    }
+
+    /// Renames a workspace's profile and its token's key on this machine,
+    /// then in the model and the dialers.
+    fn rename(&mut self, app: &mut App, index: usize, from: &str, to: &str) {
+        let Some(adding) = &self.adding else {
+            app.rename_failed(from, "this run renames nothing");
+            return;
+        };
+        let client = &adding.context.client;
+        let store = secrets::open(&client.state);
+        if let Err(error) = run::rename_profile(&client.config, store.as_ref(), from, to) {
+            app.rename_failed(from, &error.to_string());
+            return;
+        }
+        app.workspace_renamed(from, to);
+        if let Some(dialer) = self.dialers.get_mut(index) {
+            to.clone_into(&mut dialer.name);
+        }
+        if let Some(jobs) = &mut self.jobs {
+            jobs.rename(index, to);
+        }
+    }
+
+    /// Deletes a forgotten workspace's profile and token on this machine
+    /// and stops its worker.
+    fn forget(&mut self, app: &mut App, index: usize, name: &str) {
+        self.stop(index);
+        let Some(adding) = &self.adding else { return };
+        let client = &adding.context.client;
+        let store = secrets::open(&client.state);
+        if let Err(error) = run::forget_profile(&client.config, store.as_ref(), name) {
+            app.forget_failed(name, &error.to_string());
+        }
+    }
+
     /// A login's or the check's news: a stored workspace gets its worker,
     /// at the next index, and joins the model at the same one.
     fn heard(&mut self, app: &mut App, news: workspaces::News) {
@@ -493,6 +565,7 @@ impl Loops<'_> {
                 let (workspace, dialer) = dial(&adding.context, &mut profiles, name, profile, Ok(secret));
                 let index = self.commands.len();
                 self.commands.push(link::spawn(index, dialer.clone(), adding.updates.clone()));
+                self.dialers.push(dialer.clone());
                 if let Some(jobs) = &mut self.jobs {
                     jobs.add(dialer);
                 }
@@ -519,9 +592,10 @@ fn detect_graphics() -> ratatui_image::picker::Picker {
         .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks())
 }
 
-/// Every workspace has connected and synchronized, or failed.
+/// Every workspace has connected and synchronized, or failed; a removed
+/// one connects not at all.
 fn settled(app: &App) -> bool {
-    app.workspaces().iter().all(|workspace| match workspace.link {
+    app.workspaces().iter().filter(|workspace| !workspace.hidden).all(|workspace| match workspace.link {
         Link::Connecting => false,
         Link::Connected => workspace.live(),
         Link::Refused(_) | Link::Disconnected { .. } => true,
@@ -596,6 +670,12 @@ async fn snapshot(
                 Effect::Host(action) => eprintln!("scry: a snapshot does not {}", host::describe(&action)),
                 Effect::File(_) => eprintln!("scry: a snapshot changes no files"),
                 Effect::AddWorkspace(_) => eprintln!("scry: a snapshot adds no workspace"),
+                Effect::RenameWorkspace { .. }
+                | Effect::HideWorkspace(_)
+                | Effect::ShowWorkspace(_)
+                | Effect::ForgetWorkspace { .. } => {
+                    eprintln!("scry: a snapshot changes no workspace");
+                }
                 _ => {}
             }
         }
@@ -672,15 +752,22 @@ async fn interactive(
 }
 
 /// Carries out effects; true when the TUI should quit.
-fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths, host: &mut Host) -> bool {
-    let commands = &loops.commands;
+fn perform(app: &mut App, effects: Vec<Effect>, loops: &mut Loops<'_>, paths: &Paths, host: &mut Host) -> bool {
     for effect in effects {
+        let commands = &loops.commands;
         match effect {
             Effect::Link(index, command) => {
                 if let Some(sender) = commands.get(index) {
                     let _ = sender.send(command);
                 }
             }
+            Effect::RenameWorkspace { index, from, to } => {
+                loops.rename(app, index, &from, &to);
+                save_state(app, paths);
+            }
+            Effect::HideWorkspace(index) => loops.stop(index),
+            Effect::ShowWorkspace(index) => loops.resume(index),
+            Effect::ForgetWorkspace { index, name } => loops.forget(app, index, &name),
             Effect::Render(job) => loops.runner.submit(*job),
             Effect::File(job) => {
                 if let Some(jobs) = &loops.jobs {
@@ -949,7 +1036,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let paths = Paths { settings: dir.join("settings.toml"), state: dir.join("state.json") };
         let (runner, _done) = Runner::new(render::Limits::default());
-        let loops = Loops { commands: Vec::new(), runner: &runner, jobs: None, adding: None };
+        let mut loops = Loops { commands: Vec::new(), dialers: Vec::new(), runner: &runner, jobs: None, adding: None };
         let mut host = Host::default();
         let mut app = docview::tests::app();
         let mut walked = 0;
@@ -983,7 +1070,7 @@ mod tests {
                     effects.extend(app.key(KeyEvent::new(code, KeyModifiers::NONE)));
                 }
                 assert!(effects.is_empty(), "{scenario:?}: {effects:?}");
-                assert!(!perform(&mut app, effects, &loops, &paths, &mut host));
+                assert!(!perform(&mut app, effects, &mut loops, &paths, &mut host));
                 walked += 1;
             }
         }
