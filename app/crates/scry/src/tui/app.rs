@@ -69,6 +69,8 @@ pub enum Effect {
     Host(Action),
     /// Render off the input path.
     Render(Box<Job>),
+    /// A file operation, run off the connection workers.
+    File(Box<super::jobs::Job>),
 }
 
 /// The model. Its fields are what more than one concern reads; each
@@ -117,6 +119,11 @@ pub struct App {
     pub(super) finder: Option<super::browse::Finder>,
     /// New files whose folder is being checked, by request number.
     pub(super) probes: BTreeMap<u64, super::newfile::Draft>,
+    /// File operations under way, by number.
+    pub(super) jobs: BTreeMap<u64, super::entries::Running>,
+    /// Effects found outside a reconcile, such as a watch to end after a
+    /// document followed its file; the next reconcile sends them.
+    pub(super) queued: Vec<Effect>,
     focusing: focus::Focusing,
     pointing: mouse::Pointing,
     syncing: connection::Syncing,
@@ -172,6 +179,8 @@ impl App {
             reads: BTreeMap::new(),
             finder: None,
             probes: BTreeMap::new(),
+            jobs: BTreeMap::new(),
+            queued: Vec::new(),
             focusing: focus::Focusing::default(),
             pointing: mouse::Pointing::default(),
             syncing: connection::Syncing::default(),

@@ -240,6 +240,11 @@ impl App {
                     picker.select(n);
                     self.choose(*picker, target)
                 }
+                (Overlay::Entry(dialog), Some(Hit::Picker(n))) => self.entry_click(*dialog, n),
+                (Overlay::Progress { .. }, Some(Hit::Picker(n))) => {
+                    self.overlay = Some(Overlay::Progress { selected: n });
+                    Vec::new()
+                }
                 (Overlay::Context(menu), Some(Hit::Context(cmd))) => {
                     if let Err(reason) = self.check(cmd, &menu.target) {
                         // Refused: the menu stays, its reason beside the entry.

@@ -33,6 +33,7 @@ scripts! {
     comment_and_review => "11-comment-and-review",
     highlighted_source => "12-highlighting",
     narrow_column => "13-narrow-column",
+    file_commands => "14-file-commands",
 }
 
 #[test]

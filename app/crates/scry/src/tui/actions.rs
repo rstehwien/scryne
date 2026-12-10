@@ -216,6 +216,15 @@ impl App {
                     return Err(format!("{} is not connected", place.workspace));
                 }
             }
+            Needs::Entry => {
+                let place = self.place(&target.item).ok_or("select a file or folder first")?;
+                if place.segments.is_empty() {
+                    return Err("a project's root folder is changed in its project settings, not here".into());
+                }
+                if !self.workspace(&place.workspace).is_some_and(super::model::Workspace::live) {
+                    return Err(format!("{} is not connected", place.workspace));
+                }
+            }
             Needs::Terminal => {
                 let Item::Session { workspace, session, .. } = &target.item else {
                     return Err("select a terminal first".into());
@@ -316,6 +325,10 @@ impl App {
             Cmd::Quit => return self.quit(),
             Cmd::FindFile => self.file_finder(target),
             Cmd::NewFileHere => self.new_file_prompt(&target),
+            Cmd::NewFolder | Cmd::Rename | Cmd::MoveTo | Cmd::CopyTo | Cmd::Duplicate | Cmd::MoveToTrash => {
+                self.entry_dialog(cmd, &target);
+            }
+            Cmd::FileOperations => self.show_progress(),
             Cmd::Open => {
                 self.open_item(&target.item);
             }

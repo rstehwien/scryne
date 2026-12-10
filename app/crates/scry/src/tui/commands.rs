@@ -82,6 +82,13 @@ impl Category {
 pub enum Cmd {
     FindFile,
     NewFileHere,
+    NewFolder,
+    Rename,
+    MoveTo,
+    CopyTo,
+    Duplicate,
+    MoveToTrash,
+    FileOperations,
     Open,
     Save,
     NewScratch,
@@ -164,6 +171,10 @@ pub enum Needs {
     /// A folder to create a file in: a folder or root, a file's folder, or
     /// a project's first root.
     Folder,
+    /// A file or folder under a root, not the root itself, in a connected
+    /// workspace: what Rename, Move to…, Copy to…, Duplicate and Move to
+    /// Trash change.
+    Entry,
     /// A session whose terminal this client shows.
     Terminal,
     /// A tab.
@@ -223,9 +234,16 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 71] = [
         Self::FindFile,
         Self::NewFileHere,
+        Self::NewFolder,
+        Self::Rename,
+        Self::MoveTo,
+        Self::CopyTo,
+        Self::Duplicate,
+        Self::MoveToTrash,
+        Self::FileOperations,
         Self::Open,
         Self::Save,
         Self::NewScratch,
@@ -323,6 +341,76 @@ impl Cmd {
                     'h',
                     Needs::Folder,
                     "Name it, type, then Save creates it only if absent",
+                )
+            },
+            Self::NewFolder => Meta {
+                aliases: "mkdir create directory add folder",
+                ..m(
+                    "file.new-folder",
+                    "New folder",
+                    Files,
+                    'w',
+                    Needs::Folder,
+                    "Name it; it is made in the target's folder, with any missing folders in the name",
+                )
+            },
+            Self::Rename => Meta {
+                aliases: "rename name mv",
+                ..m(
+                    "file.rename",
+                    "Rename",
+                    Files,
+                    'e',
+                    Needs::Entry,
+                    "A new name for the file or folder, in its folder",
+                )
+            },
+            Self::MoveTo => Meta {
+                aliases: "move mv relocate",
+                ..m(
+                    "file.move-to",
+                    "Move to…",
+                    Files,
+                    'x',
+                    Needs::Entry,
+                    "Choose a workspace, project and folder; open documents follow",
+                )
+            },
+            Self::CopyTo => Meta {
+                aliases: "copy cp",
+                ..m(
+                    "file.copy-to",
+                    "Copy to…",
+                    Files,
+                    'y',
+                    Needs::Entry,
+                    "Choose a workspace, project and folder for a copy",
+                )
+            },
+            Self::Duplicate => Meta {
+                aliases: "copy clone cp",
+                ..m("file.duplicate", "Duplicate", Files, 'd', Needs::Entry, "A copy beside it, with a name you choose")
+            },
+            Self::MoveToTrash => Meta {
+                aliases: "delete remove rm trash",
+                ..m(
+                    "file.trash",
+                    "Move to Trash",
+                    Files,
+                    't',
+                    Needs::Entry,
+                    "Asks first; Trash keeps it. Without a Trash, Delete permanently asks again",
+                )
+            },
+            Self::FileOperations => Meta {
+                aliases: "progress jobs cancel copying moving",
+                ..m(
+                    "file.operations",
+                    "File operations in progress",
+                    Files,
+                    'j',
+                    Needs::Nothing,
+                    "Progress of running copies and moves, and Cancel",
                 )
             },
             Self::Open => m("file.open", "Open", Files, 'r', Needs::Openable, "Open or reveal the target's panel"),
@@ -882,18 +970,29 @@ impl Target {
 /// The commands a context menu offers for a target, in the design's order.
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
-        ActivateProject, CopyPath, CopyRelativePath, DismissAttention, EndSession, FitTerminal, NewAgentHere,
-        NewFileHere, NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, ScrollHistory, ShowChanges,
-        ShowInFileManager, TakeControl,
+        ActivateProject, CopyPath, CopyRelativePath, CopyTo, DismissAttention, Duplicate, EndSession, FitTerminal,
+        MoveTo, MoveToTrash, NewAgentHere, NewFileHere, NewFolder, NewShellHere, Open, OpenDefaultApp, Reconnect,
+        ReconnectAll, Rename, ScrollHistory, ShowChanges, ShowInFileManager, TakeControl,
     };
     let mut commands = match &target.item {
         Item::None => Vec::new(),
         Item::Workspace(_) => vec![Reconnect, ReconnectAll],
-        Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewAgentHere, NewShellHere],
+        Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewFolder, NewAgentHere, NewShellHere],
         Item::Session { .. } => vec![Open, TakeControl, FitTerminal, ScrollHistory, DismissAttention, EndSession],
-        Item::Change { .. } | Item::Entry { folder: false, .. } => {
-            vec![Open, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
-        }
+        Item::Change { .. } | Item::Entry { folder: false, .. } => vec![
+            Open,
+            Rename,
+            MoveTo,
+            CopyTo,
+            Duplicate,
+            MoveToTrash,
+            CopyPath,
+            CopyRelativePath,
+            OpenDefaultApp,
+            ShowInFileManager,
+            NewShellHere,
+            NewAgentHere,
+        ],
         Item::File { .. } => vec![
             Cmd::Save,
             Cmd::ReviewChanges,
@@ -914,11 +1013,23 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             NewAgentHere,
         ],
         Item::Root { .. } => {
-            vec![NewFileHere, CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
+            vec![NewFileHere, NewFolder, CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
         }
-        Item::Entry { folder: true, .. } => {
-            vec![NewFileHere, CopyPath, CopyRelativePath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
-        }
+        Item::Entry { folder: true, .. } => vec![
+            NewFileHere,
+            NewFolder,
+            Rename,
+            MoveTo,
+            CopyTo,
+            Duplicate,
+            MoveToTrash,
+            CopyPath,
+            CopyRelativePath,
+            OpenDefaultApp,
+            ShowInFileManager,
+            NewShellHere,
+            NewAgentHere,
+        ],
     };
     if target.tab.is_some() {
         commands.extend([

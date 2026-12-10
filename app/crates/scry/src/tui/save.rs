@@ -15,9 +15,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use scryne_client::files::{LightSave, Outcome, judge, submitted};
-use scryne_client::pending::{MemoryStore, Pending, PendingStore, Verdict, may_have_run, reconcile};
+use scryne_client::pending::{
+    EntryCall, EntryOutcome, MemoryStore, Pending, PendingStore, Verdict, may_have_run, reconcile,
+};
 use scryne_protocol::events::DaemonEvent;
-use scryne_protocol::methods::{Accepted, OperationResult};
+use scryne_protocol::methods::{Accepted, FileMkdir, OperationResult};
 use scryne_protocol::types::{FileVersion, Id, Location, Object, Operation, OperationState, Revision};
 use serde_json::json;
 use tokio::time::Instant;
@@ -27,6 +29,10 @@ use super::model::Update;
 use crate::native::{Session, describe};
 use crate::profiles::PendingFile;
 use crate::run::wall_ms;
+use crate::transfer::{End, Step, Watch, entry, outcome_error};
+
+/// The deadline of the folder a new file's first save makes.
+const FOLDER_DEADLINE_MS: u32 = 60_000;
 
 /// The longest a save's upload waits for the daemon to move.
 const STALL: Duration = Duration::from_secs(60);
@@ -37,6 +43,9 @@ const STALL: Duration = Duration::from_secs(60);
 pub struct SaveRequest {
     pub operation: Id,
     pub file: Location,
+    /// A folder to make first, with its missing parents: a new file's
+    /// folders that do not exist yet.
+    pub folder: Option<Location>,
     pub expected: Option<Revision>,
     pub bytes: Arc<Vec<u8>>,
     pub deadline_ms: u32,
@@ -84,12 +93,20 @@ impl SaveOutcome {
 
 /// Where pending records are kept: Scry's file in the client state
 /// directory, or memory when there is none.
-enum Store {
+pub(super) enum Store {
     File(PendingFile),
     Memory(MemoryStore),
 }
 
 impl Store {
+    /// The store of the client state directory `state`, or memory.
+    pub(super) fn open(state: Option<&Path>) -> Self {
+        match state {
+            Some(state) => Self::File(PendingFile::new(state)),
+            None => Self::Memory(MemoryStore::default()),
+        }
+    }
+
     fn put(&mut self, pending: &Pending) -> Result<(), String> {
         match self {
             Self::File(file) => file.put(pending).map_err(|error| error.to_string()),
@@ -131,10 +148,7 @@ pub struct Saves {
 impl Saves {
     /// Saves recorded in the client state directory `state`, or in memory.
     pub fn new(state: Option<&Path>) -> Self {
-        match state {
-            Some(state) => Self { store: Store::File(PendingFile::new(state)), kept: Some(state.join("saves")) },
-            None => Self { store: Store::Memory(MemoryStore::default()), kept: None },
-        }
+        Self { store: Store::open(state), kept: state.map(|state| state.join("saves")) }
     }
 
     /// Saves a document's text and reports how it ended.
@@ -156,6 +170,11 @@ impl Saves {
         request: SaveRequest,
     ) -> Result<(SaveOutcome, Option<String>), Ended> {
         let workspace = session.initialized().workspace_id.clone();
+        if let Some(folder) = request.folder
+            && let Err(outcome) = self.make_folder(out, session, &workspace, folder).await?
+        {
+            return Ok((outcome, None));
+        }
         let save = LightSave::new(request.operation, request.file, request.expected, request.bytes.to_vec());
         if let Err(error) = self.store.put(&save.record(&workspace, wall_ms())) {
             out.send(Update::Notice(format!("{} ({error})", scryne_client::files::NOT_DURABLE)))?;
@@ -191,8 +210,48 @@ impl Saves {
                 }
             },
         };
-        let mut store = StoreRef(&mut self.store);
-        Ok((SaveOutcome::of(save.settle(&mut store, &workspace, &operation)), None))
+        Ok((SaveOutcome::of(save.settle(&mut self.store, &workspace, &operation)), None))
+    }
+
+    /// Makes a new file's folder, and any missing above it, before its
+    /// save; why nothing was saved when that did not happen. Making a
+    /// folder that exists changes nothing, so the save may be sent again.
+    async fn make_folder(
+        &mut self,
+        out: &Reporter<'_>,
+        session: &mut Session,
+        workspace: &Id,
+        folder: Location,
+    ) -> Result<Result<(), SaveOutcome>, Ended> {
+        let call = EntryCall::Mkdir(FileMkdir {
+            operation_id: scryned::server::new_id(),
+            deadline_ms: FOLDER_DEADLINE_MS,
+            location: folder.clone(),
+        });
+        let mut end = End { session, workspace_id: workspace, pending: &mut self.store };
+        let mut notices = Notices(Vec::new());
+        let made = entry(&mut end, &call, &mut notices).await;
+        for notice in notices.0 {
+            out.send(Update::Notice(notice))?;
+        }
+        let shown = crate::files::display(&folder);
+        Ok(match made {
+            Ok(EntryOutcome::Done(_)) => Ok(()),
+            Ok(EntryOutcome::Conflict { kind: Some(kind), location, .. }) => {
+                let at = location.map_or(shown, |location| crate::files::display(&location));
+                Err(SaveOutcome::Failed(format!(
+                    "its folder could not be made: a {} is in the way at {at}",
+                    crate::files::kind_name(kind)
+                )))
+            }
+            Ok(other) => Err(SaveOutcome::NotRun(format!(
+                "its folder {shown} was not made ({}), so nothing was saved",
+                outcome_error(other, &shown)
+            ))),
+            Err(error) => {
+                Err(SaveOutcome::NotRun(format!("its folder {shown} was not made ({error}), so nothing was saved")))
+            }
+        })
     }
 
     /// Looks up a save whose outcome went unknown, as the TUI asks after
@@ -296,23 +355,33 @@ fn outcome_of(operation: &Operation) -> SaveOutcome {
     SaveOutcome::of(judge(operation))
 }
 
-/// The store as `LightSave::settle` takes it.
-struct StoreRef<'a>(&'a mut Store);
-
-impl PendingStore for StoreRef<'_> {
+impl PendingStore for Store {
     type Error = String;
 
     fn put(&mut self, pending: &Pending) -> Result<(), String> {
-        self.0.put(pending)
+        Self::put(self, pending)
     }
 
     fn remove(&mut self, workspace_id: &Id, operation_id: &Id) -> Result<(), String> {
-        self.0.remove(workspace_id, operation_id);
+        Self::remove(self, workspace_id, operation_id);
         Ok(())
     }
 
     fn list(&self, workspace_id: &Id) -> Result<Vec<Pending>, String> {
-        Ok(self.0.list(workspace_id))
+        Ok(Self::list(self, workspace_id))
+    }
+}
+
+/// Notices an entry change gives, kept for the worker to report.
+struct Notices(Vec<String>);
+
+impl Watch for Notices {
+    fn step(&mut self, _: &Step) -> bool {
+        true
+    }
+
+    fn notice(&mut self, notice: String) {
+        self.0.push(notice);
     }
 }
 

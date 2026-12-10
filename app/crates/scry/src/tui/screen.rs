@@ -529,6 +529,8 @@ impl App {
             Overlay::Ask(ask) => self.draw_ask(ask, area, buf),
             Overlay::Scripted(script) => self.draw_scripted(script, area, buf),
             Overlay::Prompt(prompt) => self.draw_prompt(prompt, area, buf),
+            Overlay::Entry(dialog) => self.draw_entry(dialog, area, buf),
+            Overlay::Progress { selected } => self.draw_progress(*selected, area, buf),
             Overlay::Resize { .. } => {}
         }
         self.overlay = Some(overlay);

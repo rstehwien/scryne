@@ -2,11 +2,12 @@
 //! in a Kept Source tab. Nothing is written until Save, whose first save
 //! creates the file only if nothing has its name ([`super::editing`]).
 //!
-//! A name may hold folders, which must already exist: the name is checked
-//! here (not empty, nothing above the folder), and the folders by a
-//! worker's [`FileCommand::Probe`] before the draft opens, so a missing
-//! folder is refused with the reason before any save is sent. A name
-//! already taken still opens the draft, saying its save would conflict.
+//! A name may hold folders: the name is checked here (not empty, nothing
+//! above the folder), and the folders by a worker's [`FileCommand::Probe`]
+//! before the draft opens. Folders in the name that are not there yet are
+//! made by the first save, before it creates the file; a folder chosen
+//! that has gone is refused with the reason. A name already taken still
+//! opens the draft, saying its save would conflict.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -50,6 +51,8 @@ pub struct Draft {
     pub file: Location,
     /// The file's path on its host.
     pub path: String,
+    /// The folder the file goes in, under its root.
+    pub folder: Location,
 }
 
 /// The parts of a typed name below its folder, or why it is refused: it
@@ -158,23 +161,19 @@ impl App {
         self.next_request += 1;
         let request = self.next_request;
         self.notice = Some(format!("New file {}: checking its folder…", parts.join("/")));
-        self.probes.insert(request, Draft { prompt, parts, file: file.clone(), path });
+        self.probes.insert(request, Draft { prompt, parts, file: file.clone(), path, folder: folder.clone() });
         vec![Effect::Link(index, Command::Files(FileCommand::Probe { request, folder, file }))]
     }
 
-    /// The folder check came back: a missing folder is refused with the
-    /// reason; otherwise the draft opens.
+    /// The folder check came back: folders in the name that are not there
+    /// are made by the first save; a folder chosen that has gone is refused
+    /// with the reason. Otherwise the draft opens.
     pub(super) fn probed(&mut self, request: u64, outcome: Probed) {
         let Some(draft) = self.probes.remove(&request) else { return };
-        let taken = match outcome {
+        let (taken, missing) = match outcome {
+            Probed::Missing(_) if draft.parts.len() > 1 => (false, true),
             Probed::Missing(reason) => {
-                let folder = &draft.prompt.folder_path;
-                let text = if draft.parts.len() > 1 {
-                    let above = draft.parts[..draft.parts.len() - 1].join("/");
-                    format!("{above} is not a folder in {folder} ({reason}); New file here creates no folders")
-                } else {
-                    format!("{folder} could not be listed ({reason})")
-                };
+                let text = format!("{} could not be listed ({reason})", draft.prompt.folder_path);
                 if self.overlay.is_none() {
                     self.refuse(draft.prompt, text);
                 } else {
@@ -182,15 +181,15 @@ impl App {
                 }
                 return;
             }
-            Probed::Taken => true,
-            Probed::Free => false,
+            Probed::Taken => (true, false),
+            Probed::Free => (false, false),
         };
-        self.open_draft(draft, taken);
+        self.open_draft(draft, taken, missing);
     }
 
     /// An empty draft of the new file, in a Kept Source tab, focused.
-    fn open_draft(&mut self, draft: Draft, taken: bool) {
-        let Draft { prompt, parts, file, path } = draft;
+    fn open_draft(&mut self, draft: Draft, taken: bool, missing: bool) {
+        let Draft { prompt, parts, file, path, folder } = draft;
         let workspace = prompt.workspace.clone();
         let key = (workspace.clone(), path.clone());
         let resource = Resource::File { workspace: workspace.clone(), path };
@@ -213,6 +212,7 @@ impl App {
         doc.repository = repository;
         doc.state = State::Editing;
         doc.new_file = true;
+        doc.folder = missing.then_some(folder);
         doc.recheck = false;
         doc.watched = watched;
         doc.buffer = Some(TextBuffer::new(""));
@@ -224,6 +224,9 @@ impl App {
             format!(
                 "{name} already exists, so saving this draft conflicts and writes nothing; Files or Find file opens it"
             )
+        } else if missing {
+            let above = parts[..parts.len() - 1].join("/");
+            format!("New file {name}: nothing is written until Save (Ctrl+S) makes {above} and creates it")
         } else {
             format!("New file {name}: nothing is written until Save (Ctrl+S) creates it")
         });
@@ -253,7 +256,7 @@ impl App {
             lines.push(Line::from(format!("Not created: {reason}")));
         }
         lines.push(Line::styled(
-            "Use / for folders that exist. Nothing is written until Save creates the file, only if absent.",
+            "Use / for folders; Save makes any that are missing. Nothing is written until Save creates the file, only if absent.",
             dim,
         ));
         let choices = [('\n', "Create draft".to_string()), ('\u{1b}', "Cancel".to_string())];

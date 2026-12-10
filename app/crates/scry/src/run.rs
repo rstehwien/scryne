@@ -57,6 +57,18 @@ impl Error {
     }
 }
 
+/// The message, as the TUI tells it; an unknown outcome names its operation.
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(message) | Self::Usage(message) => f.write_str(message),
+            Self::Unknown { operation_id, message } => {
+                write!(f, "{message}; the outcome is unknown (operation {})", operation_id.as_str())
+            }
+        }
+    }
+}
+
 pub(crate) fn failed(error: impl std::fmt::Display) -> Error {
     Error::Failed(error.to_string())
 }

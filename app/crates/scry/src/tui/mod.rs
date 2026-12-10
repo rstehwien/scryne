@@ -57,12 +57,15 @@ pub mod config;
 pub mod document;
 pub mod docview;
 pub mod editing;
+pub mod entries;
 pub mod fetch;
 pub mod glyphs;
 pub mod highlight;
 pub mod host;
+pub mod jobs;
 pub mod layout;
 pub mod link;
+pub mod location;
 pub mod markdown;
 pub mod menus;
 pub mod model;
@@ -227,10 +230,18 @@ pub fn dialers(context: &Context, profiles: &mut Profiles) -> run::Result<(Vec<W
 /// Starts a worker per dialer; returns their command senders and the
 /// channel their updates arrive on.
 pub fn connect(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, UnboundedReceiver<Message>) {
+    let (commands, _, received) = start(dialers);
+    (commands, received)
+}
+
+/// Starts a connection worker for each workspace, and the file operations'
+/// starter, whose news arrives with the workers' updates.
+pub fn start(dialers: Vec<Dialer>) -> (Vec<UnboundedSender<Command>>, jobs::Jobs, UnboundedReceiver<Message>) {
     let (updates, received) = unbounded_channel();
+    let jobs = jobs::Jobs::new(&dialers, updates.clone());
     let commands =
         dialers.into_iter().enumerate().map(|(index, dialer)| link::spawn(index, dialer, updates.clone())).collect();
-    (commands, received)
+    (commands, jobs, received)
 }
 
 /// `scry tui`.
@@ -266,9 +277,9 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     if !notices.is_empty() {
         app.notice = Some(notices.join("; "));
     }
-    let (commands, updates) = connect(dialers);
+    let (commands, jobs, updates) = start(dialers);
     let (runner, rendered) = Runner::new(render::Limits::default());
-    let loops = Loops { commands: &commands, runner: &runner };
+    let loops = Loops { commands: &commands, runner: &runner, jobs: Some(&jobs) };
     if let Some((width, height)) = options.snapshot {
         return snapshot(app, updates, rendered, &loops, &options, width, height).await;
     }
@@ -349,6 +360,8 @@ fn pop_keyboard_on_panic() {
 struct Loops<'a> {
     commands: &'a [UnboundedSender<Command>],
     runner: &'a Runner,
+    /// File operations; a snapshot or scripted run starts none.
+    jobs: Option<&'a jobs::Jobs>,
 }
 
 /// The terminal's graphics: Kitty, Sixel or iTerm2 when it answers the
@@ -438,6 +451,7 @@ async fn snapshot(
                 }
                 // A snapshot never touches the clipboard or the desktop.
                 Effect::Host(action) => eprintln!("scry: a snapshot does not {}", host::describe(&action)),
+                Effect::File(_) => eprintln!("scry: a snapshot changes no files"),
                 _ => {}
             }
         }
@@ -522,6 +536,11 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths
                 }
             }
             Effect::Render(job) => loops.runner.submit(*job),
+            Effect::File(job) => {
+                if let Some(jobs) = loops.jobs {
+                    jobs.start(*job);
+                }
+            }
             Effect::Host(action) => {
                 let outcome = host.perform(&action, &mut stdout());
                 app.hosted(outcome);
@@ -697,7 +716,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let paths = Paths { settings: dir.join("settings.toml"), state: dir.join("state.json") };
         let (runner, _done) = Runner::new(render::Limits::default());
-        let loops = Loops { commands: &[], runner: &runner };
+        let loops = Loops { commands: &[], runner: &runner, jobs: None };
         let mut host = Host::default();
         let mut app = docview::tests::app();
         let mut walked = 0;

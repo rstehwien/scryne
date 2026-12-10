@@ -22,6 +22,7 @@ use ratatui_image::sliced::{SignedPosition, SlicedImage};
 use scryne_protocol::types::{Id, Location, Name};
 
 use super::app::{App, Effect, Hit, Point};
+use super::browse::host_path;
 use super::document::{
     self, Asset, Content, DocKey, Document, Format, Made, Patch, Presentation, Row, Slot, State, Timings, visual_key,
 };
@@ -69,7 +70,7 @@ pub enum Pending {
 }
 
 impl Pending {
-    fn key(&self) -> &DocKey {
+    pub(super) fn key(&self) -> &DocKey {
         match self {
             Self::Document(key) | Self::Asset(key, _) | Self::Diff(key) => key,
         }
@@ -361,7 +362,11 @@ impl App {
             if !live {
                 continue;
             }
-            // A new file's draft has no file to watch until its save creates it.
+            // A new file's draft has no file to watch until its save creates
+            // it, nor a deleted one until Save restores it.
+            if doc.deleted {
+                continue;
+            }
             if !doc.watched && !doc.new_file {
                 doc.watched = true;
                 doc.recheck = true;
@@ -689,12 +694,41 @@ impl App {
             }
             match news {
                 FileNews::Changed => doc.refresh.changed(now),
+                // Handled below, once the loop lets go of the documents.
+                FileNews::Renamed(_) | FileNews::Deleted => {}
                 FileNews::Resync(reason) => {
                     doc.watched = false;
                     doc.stale = Some(format!("the watch ended ({reason}); checking again"));
                 }
                 FileNews::Failed(reason) => doc.stale = Some(format!("not watched ({reason}); Refresh now reads it")),
             }
+        }
+        let path = self
+            .docs
+            .iter()
+            .find(|((name, _), doc)| name == workspace && doc.location.as_ref() == Some(file))
+            .map(|((_, path), doc)| (path.clone(), doc.separator));
+        let Some((path, separator)) = path else { return };
+        match news {
+            FileNews::Renamed(to) => {
+                let segments: Vec<String> = to.segments.iter().map(|name| name.value.clone()).collect();
+                let moved =
+                    self.workspace(workspace).and_then(|space| host_path(space.row("root", &to.root_id)?, &segments));
+                match moved {
+                    Some(moved) => {
+                        self.follow((workspace, &path), (workspace, &moved), separator);
+                        self.notice =
+                            Some(format!("{} was renamed or moved on its host; its tab follows it", name_of(&path)));
+                    }
+                    None => self.mark_deleted(workspace, &path, separator),
+                }
+            }
+            FileNews::Deleted => {
+                self.mark_deleted(workspace, &path, separator);
+                self.notice =
+                    Some(format!("{} was deleted on its host; its text is kept · Save restores it", name_of(&path)));
+            }
+            _ => {}
         }
     }
 
@@ -805,6 +839,9 @@ impl App {
         let mut parts = vec![doc.state.label().to_string()];
         if doc.new_file {
             parts.push("new file: Save creates it if nothing has its name".into());
+        }
+        if doc.deleted {
+            parts.push("Deleted on host · Save (Ctrl+S) restores it".into());
         }
         if let Some(saving) = &doc.saving {
             parts.push(match &saving.unknown {

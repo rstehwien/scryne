@@ -22,7 +22,7 @@ use scryne_protocol::descriptor;
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::methods::InitializeResult;
 use scryne_protocol::rpc::RpcError;
-use scryne_protocol::types::{Digest, Object};
+use scryne_protocol::types::Digest;
 use scryne_protocol::{PATH, SUBPROTOCOL};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -265,6 +265,10 @@ impl Helper {
     }
 }
 
+/// Looks beside a call while it waits: given nothing on each tick, or the
+/// reply to its own last request, it may send one more request.
+pub type Beside<'a> = dyn FnMut(Option<Result<Value, RpcError>>) -> Option<(&'static str, Value)> + Send + 'a;
+
 /// A ready connection to one daemon. Binary frames and events that
 /// arrive while a reply is awaited are kept, in order, for the caller.
 pub struct Session {
@@ -475,9 +479,7 @@ impl Session {
     /// Sends one request and waits for its reply. `Err` means the
     /// connection was lost first, so whether the request ran is unknown.
     pub async fn call(&mut self, method: &str, params: Value) -> Result<Result<Value, RpcError>, Lost> {
-        let Value::Object(params) = params else { panic!("params are an object") };
-        let params: Object = params;
-        let id = self.core.request(method, params).map_err(|refused| Lost::Protocol(format!("{refused:?}")))?;
+        let id = self.request(method, params)?;
         loop {
             match self.next(None::<&mut mpsc::UnboundedReceiver<()>>).await {
                 Ok(Next::Core(Output::Reply { id: reply, outcome, .. })) if reply == id => return Ok(outcome),
@@ -485,6 +487,51 @@ impl Session {
                 _ => {}
             }
         }
+    }
+
+    /// [`Session::call`], and meanwhile requests beside it on the same
+    /// connection, which the daemon answers while the first runs: every
+    /// `every`, `beside(None)` may name one to send, and each one's reply
+    /// goes to `beside(Some(reply))`, which may name the next. A job's
+    /// progress is looked up and its cancellation asked for this way.
+    pub async fn call_beside(
+        &mut self,
+        method: &str,
+        params: Value,
+        every: Duration,
+        beside: &mut Beside<'_>,
+    ) -> Result<Result<Value, RpcError>, Lost> {
+        let id = self.request(method, params)?;
+        let mut asides = Vec::new();
+        let mut tick = Instant::now() + every;
+        loop {
+            let next = tokio::time::timeout_at(tick, self.next(None::<&mut mpsc::UnboundedReceiver<()>>)).await;
+            let aside = match next {
+                Err(_) => {
+                    tick = Instant::now() + every;
+                    beside(None)
+                }
+                Ok(Ok(Next::Core(Output::Reply { id: reply, outcome, .. }))) if reply == id => return Ok(outcome),
+                Ok(Ok(Next::Core(Output::Reply { id: reply, outcome, .. }))) if asides.contains(&reply) => {
+                    asides.retain(|aside| *aside != reply);
+                    beside(Some(outcome))
+                }
+                Ok(Ok(Next::Core(output))) => {
+                    self.kept(output)?;
+                    None
+                }
+                _ => None,
+            };
+            if let Some((method, params)) = aside {
+                asides.push(self.request(method, params)?);
+            }
+        }
+    }
+
+    /// Sends one request; its ID.
+    fn request(&mut self, method: &str, params: Value) -> Result<scryne_protocol::types::Id, Lost> {
+        let Value::Object(params) = params else { panic!("params are an object") };
+        self.core.request(method, params).map_err(|refused| Lost::Protocol(format!("{refused:?}")))
     }
 
     /// Closes normally, letting a route helper carry the close through.

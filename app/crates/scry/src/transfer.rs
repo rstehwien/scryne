@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use scryne_client::files::{LightSave, Outcome};
 use scryne_client::pending::{EntryCall, EntryOutcome, PendingStore, may_have_run};
 use scryne_protocol::methods::{Accepted, EntryKind, FileDelete, FileEntry, FileMkdir};
-use scryne_protocol::rpc::ErrorKind;
+use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Id, Location, Name, Page, Revision};
 use serde_json::json;
 
@@ -47,7 +47,25 @@ pub trait Watch: Send {
     /// Something the user is told, such as a pending record that could not
     /// be stored.
     fn notice(&mut self, notice: String);
+    /// While an entry change runs: every [`BESIDE`], `None`, and each reply
+    /// to a request this named; it may name one to send beside the change
+    /// on its connection, such as the operation's lookup for its progress,
+    /// or its cancellation. None by default.
+    fn beside(
+        &mut self,
+        operation: &Id,
+        reply: Option<std::result::Result<serde_json::Value, RpcError>>,
+    ) -> Option<(&'static str, serde_json::Value)> {
+        let _ = (operation, reply);
+        None
+    }
 }
+
+/// How often [`Watch::beside`] is asked while an entry change runs.
+pub const BESIDE: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Why a transfer whose [`Watch`] stopped it ended.
+pub const STOPPED: &str = "the transfer was stopped";
 
 /// The deadline of a folder or delete change.
 const ENTRY_DEADLINE_MS: u32 = 60_000;
@@ -123,13 +141,15 @@ pub async fn is_folder(session: &mut Session, location: &Location) -> Result<boo
 pub async fn entry<S: PendingStore>(
     end: &mut End<'_, S>,
     call: &EntryCall,
-    watch: &mut dyn Watch,
+    watch: &mut (dyn Watch + Send),
 ) -> Result<EntryOutcome> {
     if let Some(notice) = call.prepare(end.pending, end.workspace_id, wall_ms()) {
         watch.notice(notice);
     }
     let operation_id = call.operation_id().clone();
-    let operation = match end.session.call(call.method(), call.params()).await {
+    let mut beside = |reply| watch.beside(&operation_id, reply);
+    let replied = end.session.call_beside(call.method(), call.params(), BESIDE, &mut beside).await;
+    let operation = match replied {
         Err(lost) => return Err(Error::Unknown { operation_id, message: describe(&lost) }),
         Ok(Err(error)) if may_have_run(&error) => return Err(Error::Unknown { operation_id, message: error.message }),
         Ok(Err(error)) => {
@@ -263,7 +283,7 @@ pub async fn transfer<A: PendingStore, B: PendingStore>(
     to: &mut End<'_, B>,
     request: &Request,
     temp: &Path,
-    watch: &mut dyn Watch,
+    watch: &mut (dyn Watch + Send),
 ) -> std::result::Result<Report, Stop> {
     let mut report = Report::default();
     let stop = |error: Error, arrived: &[Location]| Stop::Interrupted { error, arrived: arrived.to_vec() };
@@ -334,7 +354,7 @@ pub async fn transfer<A: PendingStore, B: PendingStore>(
             }
         };
         if !watch.step(&Step { done: n + 1, total, location: landed }) {
-            return Err(stop(Error::Failed("the transfer was stopped".into()), &arrived(&carried)));
+            return Err(stop(Error::Failed(STOPPED.into()), &arrived(&carried)));
         }
     }
     drop(temporary);
@@ -374,7 +394,7 @@ async fn carry<A: PendingStore, B: PendingStore>(
     request: &Request,
     names: &[Name],
     temp: &Path,
-    watch: &mut dyn Watch,
+    watch: &mut (dyn Watch + Send),
 ) -> Result<Carried> {
     let source = at(&request.source, names);
     let version = stat_of(from.session, &source).await?;

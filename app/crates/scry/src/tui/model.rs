@@ -152,6 +152,11 @@ pub enum Update {
         request: u64,
         outcome: super::fetch::Probed,
     },
+    /// News of a file operation the TUI started, by number.
+    Job {
+        id: u64,
+        news: super::jobs::News,
+    },
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -262,7 +267,8 @@ impl Workspace {
             | Update::Saved { .. }
             | Update::Earlier { .. }
             | Update::Names { .. }
-            | Update::Probed { .. } => {}
+            | Update::Probed { .. }
+            | Update::Job { .. } => {}
         }
     }
 

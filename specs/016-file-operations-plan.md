@@ -377,19 +377,19 @@ Implemented 2026-12-09 (implement-spec, Phase 03 subagent).
 Goal: every file and folder operation is available in `scry tui`.
 
 ### Tasks
-- [ ] New folder, Rename, Move to…, Copy to…, Duplicate and Move to Trash in the
+- [x] New folder, Rename, Move to…, Copy to…, Duplicate and Move to Trash in the
       navigator context menu, palette and menus (`tui/commands.rs`, `tui/menus.rs`).
-- [ ] New file creates missing folders (`tui/newfile.rs`).
-- [ ] One dialog per command; a location browser stepping workspace, project,
+- [x] New file creates missing folders (`tui/newfile.rs`).
+- [x] One dialog per command; a location browser stepping workspace, project,
       then folder, as one component that 020's Save as reuses.
-- [ ] Trash confirmation; Delete permanently with a second confirmation.
-- [ ] Conflict dialog with Replace or another name.
-- [ ] Open documents follow renames; deleted ones show Deleted on host with Save
+- [x] Trash confirmation; Delete permanently with a second confirmation.
+- [x] Conflict dialog with Replace or another name.
+- [x] Open documents follow renames; deleted ones show Deleted on host with Save
       and restore.
-- [ ] Progress and cancel for copies, moves and transfers.
-- [ ] From 014's observations (015 Phase 08), end to end: New file with new
+- [x] Progress and cancel for copies, moves and transfers.
+- [x] From 014's observations (015 Phase 08), end to end: New file with new
       folders, a `..` refusal, and the create conflict and its Review.
-- [ ] Trash and the destination collision replace their scripted
+- [x] Trash and the destination collision replace their scripted
       scenarios (Phase 05: backup failure); the scripted ones left still say
       so and write nothing.
 
@@ -401,6 +401,96 @@ Goal: every file and folder operation is available in `scry tui`.
 
 ### Out of scope
 - Draft recovery.
+
+### Evidence
+
+Implemented 2026-12-09 (implement-spec, Phase 04 subagent).
+
+- Modules added or changed:
+  - `scry/src/tui/jobs.rs` (new): file operations off the connection
+    workers. `Jobs` opens a session of its own per workspace from a cloned
+    `Dialer` (`link::endpoint` now `pub(super)`), records each change in the
+    client's pending store (`save::Store`, now a `PendingStore`), and runs
+    `Work::{Mkdir, Delete, Within, Transfer}` through Phase 03's
+    `transfer::entry` and `transfer::transfer`, observing the source's and a
+    replaced destination's revisions first. `News::{Progress, Notice,
+    Ended(Outcome)}` arrive as `Update::Job`. `Effect::File` starts one;
+    `tui::start` returns the workers and `Jobs` (`connect` kept).
+  - `scry/src/native.rs`: `Session::call_beside` (a `Beside` callback each
+    tick and for its own replies); `transfer::Watch::beside` uses it so a
+    within-workspace copy or move polls `operation.get` for progress and
+    sends `operation.cancel` once stopped. `transfer::STOPPED`.
+    `run::Error` has `Display`.
+  - `scry/src/tui/location.rs` (new): the location browser, workspace ›
+    project › folder of its Files tree, folders only from the shared
+    listings (`browse::list_folder` lists the browser's folder); knows only
+    the verb of its "here" row, for 020's Save as.
+  - `scry/src/tui/entries.rs` (new): New folder, Rename, Move to…, Copy
+    to…, Duplicate, Move to Trash dialogs (`Overlay::Entry`), conflict
+    (Replace or Another name), no Trash → Delete permanently → second
+    confirmation naming the item, `Overlay::Progress` with Cancel, job news,
+    documents following (`follow`, tabs, presentation and placement) and
+    Deleted on host (`mark_deleted`).
+  - `commands.rs`: seven commands (`file.new-folder`, `file.rename`,
+    `file.move-to`, `file.copy-to`, `file.duplicate`, `file.trash`,
+    `file.operations`), `Needs::Entry`, context menus; menus and palette
+    come from the registry. `actions.rs`, `app.rs` (`jobs`, `queued`),
+    `app/keys.rs`, `app/mouse.rs`, `app/connection.rs`, `screen.rs`,
+    `mod.rs` wired.
+  - `fetch.rs`: watch news `Renamed(to)` and `Deleted`. `docview.rs`: they
+    follow or mark the document; a deleted one is neither watched nor read
+    and its status says `Deleted on host · Save (Ctrl+S) restores it`.
+    `document.rs`: `deleted`, `folder`. `editing.rs`: Save restores
+    (create-if-absent, its folder made again), `Restored` notice.
+  - `newfile.rs`, `save.rs`: missing folders in a new file's name open the
+    draft; its first save sends `SaveRequest.folder`, made by `file.mkdir`
+    before the create.
+  - `scripted.rs`: the Save-as collision and scratch Trash scenarios
+    removed; three remain, still labeled and writing nothing.
+    `docs/tui-walkthrough.md` sections 6.4 and 7 updated to match.
+- Tests added: `tui::location::tests::it_steps_through_workspace_project_and_folder_and_chooses_the_folder_shown`;
+  `tui::entries::tests::{files_and_folders_offer_the_file_commands_and_a_root_is_not_renamed,
+  new_folder_asks_for_a_name_and_makes_missing_folders,
+  rename_runs_a_job_and_open_documents_follow_it,
+  move_to_chooses_a_folder_in_the_browser_and_a_conflict_offers_replace_or_another_name,
+  a_folder_chosen_in_another_workspace_is_a_transfer,
+  trash_confirms_and_no_trash_asks_twice_before_deleting_permanently,
+  watch_news_of_a_rename_or_delete_follows_or_marks_the_document,
+  a_copy_shows_progress_and_cancel_stops_it,
+  duplicate_suggests_a_copy_name_beside_it}`;
+  `integration-tests/tests/tui.rs`:
+  `file_commands_run_against_two_daemons_and_open_documents_follow` (alpha
+  local, beta pinned WSS: rename with the open document following, Move to…
+  conflict and Replace into the test Trash, Copy to… beta, a cancelled
+  transfer stopping with the source untouched, Move to Trash then Deleted on
+  host and Save restoring, New folder with a missing parent) and
+  `new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict`
+  (the built `scry tui` in the sandbox). Changed:
+  `browse::tests::new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save`,
+  `unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once`
+  (missing folders now made, `..` refused, Review of the create conflict),
+  `editing::tests::scripted_dialogs_are_labeled_and_never_produce_an_effect`.
+  Capture `14-file-commands` (file context menu, Rename, conflict, Move to…
+  and its roots level, Move to Trash, New folder).
+- Test count (`cargo test --workspace`, Linux): 669 before, 682 after, all
+  passing.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace --all-targets`
+  pass; `cargo test --workspace` pass (682); both wasm32 builds pass;
+  Windows cross clippy and build pass; `cargo audit` pass (the 11 existing
+  allowed warnings, none new); `cargo deny check licenses` pass. No new
+  dependency.
+- Deviations: the no-Trash and Delete permanently dialogs and the progress
+  dialog have no review capture (the sandbox's test Trash always works and
+  its copies end before a capture settles); TestBackend tests draw and
+  check them. A within-workspace copy's or move's progress and cancel
+  (`operation.get`, `operation.cancel` beside the call) are tested in the
+  model only; against daemons the cancel test stops a transfer, whose stop
+  is deterministic. Rename takes a name only; a name with folders is
+  refused toward Move to…. A project root is not renamed, moved or trashed
+  here.
+- Risk: a job and its workspace's worker share `pending.json` by
+  read-modify-write, as the CLI and TUI already do.
+- Developer observations added to Phase 07: none.
 
 ## Phase 05 - Draft recovery
 

@@ -592,6 +592,12 @@ fn scripted_dialogs_are_labeled_and_never_produce_an_effect() {
     app.invoke(Cmd::Scripted, crate::tui::commands::Target::none());
     app.dirty = false;
     assert!(draw(&mut app).contains("Scripted scenarios"));
+    // Move to Trash and a destination in the way are real file commands now.
+    assert!(
+        Scenario::ALL
+            .iter()
+            .all(|scenario| !scenario.label().contains("Trash") && !scenario.label().contains("destination exists"))
+    );
     for scenario in Scenario::ALL {
         // The first choice each time, to the end, then Enter closes it.
         app.overlay = Some(Overlay::Scripted(Box::new(Script::new(scenario))));

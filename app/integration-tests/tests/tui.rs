@@ -15,6 +15,7 @@ use ratatui::backend::TestBackend;
 use scry::profiles::{Profile, Route, Trust};
 use scry::tui::app::{App, text};
 use scry::tui::glyphs::GlyphSet;
+use scry::tui::jobs::Jobs;
 use scry::tui::link::{Command as LinkCommand, Dialer};
 use scry::tui::model::{Link, Message, Workspace};
 use scry::tui::summary;
@@ -74,11 +75,22 @@ async fn until(app: &mut App, updates: &mut UnboundedReceiver<Message>, what: &s
 /// Sends what the TUI asks and runs render jobs inline, as the runner
 /// would.
 fn perform(app: &mut App, commands: &[UnboundedSender<LinkCommand>], effects: Vec<scry::tui::app::Effect>) {
+    perform_with(app, commands, None, effects);
+}
+
+/// As [`perform`], starting file operations with `jobs`.
+fn perform_with(
+    app: &mut App,
+    commands: &[UnboundedSender<LinkCommand>],
+    jobs: Option<&Jobs>,
+    effects: Vec<scry::tui::app::Effect>,
+) {
     use scry::tui::app::Effect;
     use scry::tui::render::{Done, Limits, run};
     for effect in effects {
         match effect {
             Effect::Link(index, command) => commands[index].send(command).unwrap(),
+            Effect::File(job) => jobs.expect("this test starts no file operations").start(*job),
             Effect::Render(job) => {
                 let job = *job;
                 let outcome = run(job.work, &job.cancel, &Limits::default());
@@ -97,13 +109,24 @@ async fn drive(
     updates: &mut UnboundedReceiver<Message>,
     commands: &[UnboundedSender<LinkCommand>],
     what: &str,
+    done: impl FnMut(&mut App) -> bool,
+) {
+    drive_with(app, updates, (commands, None), what, done).await;
+}
+
+/// As [`drive`], starting file operations with `jobs`.
+async fn drive_with(
+    app: &mut App,
+    updates: &mut UnboundedReceiver<Message>,
+    (commands, jobs): (&[UnboundedSender<LinkCommand>], Option<&Jobs>),
+    what: &str,
     mut done: impl FnMut(&mut App) -> bool,
 ) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let shown = screen(app);
         let effects = app.reconcile();
-        perform(app, commands, effects);
+        perform_with(app, commands, jobs, effects);
         if done(app) {
             return;
         }
@@ -1068,24 +1091,44 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         })
         .await;
 
-        // New file here: a name in a missing folder is refused, nothing sent.
+        // New file here: a `..` is refused, nothing sent.
         let at_root = Target {
             item: Item::Root { workspace: "alpha".into(), project: project.clone(), root: root.clone() },
             tab: None,
             group: None,
         };
         invoke(&mut app, &commands, Cmd::NewFileHere, at_root.clone());
-        typed(&mut app, &commands, "drafts/spec.md");
+        typed(&mut app, &commands, "../escape.md");
         press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
-        drive(&mut app, &mut updates, &commands, "the refusal", |app| match app.overlay() {
+        match app.overlay() {
             Some(Overlay::Prompt(prompt)) => {
-                prompt.reason.as_deref().is_some_and(|why| why.contains("creates no folders"))
+                assert!(prompt.reason.as_deref().is_some_and(|why| why.contains("no `.` or `..`")), "{prompt:?}");
             }
-            _ => false,
+            other => panic!("the refusal: {other:?}"),
+        }
+        press(&mut app, &commands, KeyCode::Esc, KeyModifiers::NONE);
+
+        // A name in new folders: its first save makes them, then the file.
+        invoke(&mut app, &commands, Cmd::NewFileHere, at_root.clone());
+        typed(&mut app, &commands, "drafts/new/plan.md");
+        press(&mut app, &commands, KeyCode::Enter, KeyModifiers::NONE);
+        let plan = repo.join("drafts").join("new").join("plan.md");
+        let plan_key = ("alpha".to_string(), shown(&plan));
+        drive(&mut app, &mut updates, &commands, "the draft in new folders", |app| {
+            app.docs().get(&plan_key).is_some_and(|doc| doc.new_file)
         })
         .await;
-        assert!(!repo.join("drafts").exists());
-        press(&mut app, &commands, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!repo.join("drafts").exists(), "nothing made before Save");
+        typed(&mut app, &commands, "# Plan\n");
+        press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
+        drive(&mut app, &mut updates, &commands, "the folders and the file", |app| {
+            app.docs()[&plan_key].state == State::Following
+        })
+        .await;
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), "# Plan\n");
+        let file = Resource::File { workspace: "alpha".into(), path: plan_key.1.clone() };
+        let tab = app.panels().find(&file).expect("its tab");
+        app.close_tab(tab);
 
         // The draft, created on its first save and replaced on the next.
         invoke(&mut app, &commands, Cmd::NewFileHere, at_root.clone());
@@ -1132,6 +1175,238 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         assert_eq!(doc.state, State::Editing);
         assert_eq!(doc.text().unwrap().as_ref(), "Another draft.\n", "the draft is kept");
         assert!(app.notice().unwrap_or_default().contains("already exists, so nothing was written"));
+        // Review shows the file that is there beside the draft.
+        drive(&mut app, &mut updates, &commands, "the existing file read", |app| {
+            app.docs()[&spec_key].server.is_some() || app.docs()[&spec_key].content.is_some()
+        })
+        .await;
+        let target = Target {
+            item: Item::File { workspace: "alpha".into(), path: spec_path.clone() },
+            tab: app.panels().find(&file),
+            group: None,
+        };
+        invoke(&mut app, &commands, Cmd::ReviewChanges, target);
+        let review = screen(&mut app);
+        assert!(review.contains("Questions below.") && review.contains("Another draft."), "{review}");
+        drop(commands);
+    });
+}
+
+/// File commands as jobs against two daemons: alpha on the local route and
+/// beta on a pinned WSS route, as the sandbox runs them. Rename and Move
+/// to… carry the open document along; an entry in the way offers Replace;
+/// Copy to… beta carries a folder between the daemons, and a cancelled one
+/// stops with the source untouched; Move to Trash marks the open document
+/// Deleted on host and Save restores it.
+#[test]
+fn file_commands_run_against_two_daemons_and_open_documents_follow() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use scry::tui::app::Overlay;
+    use scry::tui::commands::{Cmd, Item, Target};
+    use scry::tui::entries::Stage;
+    use scry::tui::panels::Resource;
+
+    struct Ui<'a> {
+        commands: &'a [UnboundedSender<LinkCommand>],
+        jobs: &'a Jobs,
+    }
+    impl Ui<'_> {
+        fn press(&self, app: &mut App, code: KeyCode) {
+            let effects = app.key(KeyEvent::new(code, KeyModifiers::NONE));
+            perform_with(app, self.commands, Some(self.jobs), effects);
+        }
+        fn name(&self, app: &mut App, name: &str) {
+            for _ in 0..40 {
+                self.press(app, KeyCode::Backspace);
+            }
+            for c in name.chars() {
+                self.press(app, KeyCode::Char(c));
+            }
+        }
+        fn invoke(&self, app: &mut App, cmd: Cmd, target: Target) {
+            let effects = app.invoke(cmd, target);
+            perform_with(app, self.commands, Some(self.jobs), effects);
+        }
+    }
+
+    let alpha = World::new();
+    let beta = World::new();
+    let _alpha_daemon = serve(&alpha, Settings::default());
+    let _beta_daemon = serve(&beta, Settings::default());
+    let (alpha_secret, beta_secret) = (alpha.mint(), beta.mint());
+    let repo = alpha.root.join("atlas");
+    std::fs::create_dir_all(repo.join("notes")).unwrap();
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    std::fs::write(repo.join("notes").join("a.md"), "# A\n").unwrap();
+    std::fs::write(repo.join("notes").join("more.md"), "# More\n").unwrap();
+    std::fs::write(repo.join("docs").join("b.md"), "in the way\n").unwrap();
+    project(&alpha, &alpha_secret, "atlas", &repo);
+    let beacon = beta.root.join("beacon");
+    std::fs::create_dir_all(&beacon).unwrap();
+    let beacon = std::fs::canonicalize(&beacon).unwrap();
+    project(&beta, &beta_secret, "beacon", &beacon);
+
+    let alpha_workspace = alpha.descriptor().workspace_id;
+    let descriptor = beta.descriptor();
+    let dialers = vec![
+        Dialer {
+            name: "alpha".into(),
+            profile: Profile { route: Route::Local, workspace_id: alpha_workspace.clone(), trust: None },
+            config: Ok(config(alpha_workspace.clone(), alpha_secret)),
+            daemon: alpha.paths.clone(),
+            pending: Some(alpha.client.join("state")),
+        },
+        Dialer {
+            name: "beta".into(),
+            profile: Profile {
+                route: Route::Wss { url: descriptor.url.clone() },
+                workspace_id: descriptor.workspace_id.clone(),
+                trust: Some(Trust::Pin { spki_sha256: descriptor.spki_sha256 }),
+            },
+            config: Ok(config(descriptor.workspace_id.clone(), beta_secret)),
+            daemon: alpha.paths.clone(),
+            pending: None,
+        },
+    ];
+    let workspaces = vec![
+        Workspace::new("alpha", alpha_workspace, true),
+        Workspace::new("beta", descriptor.workspace_id.clone(), false),
+    ];
+    let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::default(), false, false);
+    let shown = |path: &Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (commands, jobs, mut updates) = scry::tui::start(dialers);
+        let ui = Ui { commands: &commands, jobs: &jobs };
+        let io = (&commands[..], Some(&jobs));
+        until(&mut app, &mut updates, "both projects", |app| {
+            app.workspaces().iter().all(|space| space.live() && !space.projects().is_empty())
+        })
+        .await;
+        let project = app.workspaces()[0].projects()[0].id.clone();
+        let root = app.workspaces()[0].roots_of(&project)[0].id.clone();
+        app.activate_project("alpha", &project);
+        let entry = |segments: &[&str], folder: bool| Target {
+            item: Item::Entry {
+                workspace: "alpha".into(),
+                project: project.clone(),
+                root: root.clone(),
+                segments: segments.iter().map(|name| (*name).to_string()).collect(),
+                folder,
+            },
+            tab: None,
+            group: None,
+        };
+        let key = |path: &Path| ("alpha".to_string(), shown(path));
+
+        // An open document, then Rename: the file and its tab move.
+        let a = repo.join("notes").join("a.md");
+        app.open_document(Resource::File { workspace: "alpha".into(), path: shown(&a) }, None);
+        drive_with(&mut app, &mut updates, io, "a.md read", |app| {
+            app.docs().get(&key(&a)).is_some_and(|doc| doc.content.is_some())
+        })
+        .await;
+        ui.invoke(&mut app, Cmd::Rename, entry(&["notes", "a.md"], false));
+        ui.name(&mut app, "b.md");
+        ui.press(&mut app, KeyCode::Enter);
+        let b = repo.join("notes").join("b.md");
+        drive_with(&mut app, &mut updates, io, "the rename", |app| {
+            app.docs().get(&key(&b)).is_some_and(|doc| doc.content.is_some() && !doc.deleted)
+        })
+        .await;
+        assert!(!a.exists() && std::fs::read_to_string(&b).unwrap() == "# A\n");
+        assert!(app.docs().get(&key(&a)).is_none());
+        assert!(app.panels().find(&Resource::File { workspace: "alpha".into(), path: shown(&b) }).is_some());
+
+        // Move to… docs, where b.md is in the way: Replace sends it to Trash.
+        ui.invoke(&mut app, Cmd::MoveTo, entry(&["notes", "b.md"], false));
+        ui.press(&mut app, KeyCode::Left);
+        drive_with(&mut app, &mut updates, io, "the root listed in the browser", |app| screen(app).contains("▸ docs"))
+            .await;
+        ui.press(&mut app, KeyCode::Down);
+        ui.press(&mut app, KeyCode::Enter);
+        ui.press(&mut app, KeyCode::Enter);
+        drive_with(&mut app, &mut updates, io, "the conflict", |app| {
+            matches!(app.overlay(), Some(Overlay::Entry(dialog)) if matches!(dialog.stage, Stage::Conflict { .. }))
+        })
+        .await;
+        assert!(screen(&mut app).contains("Name in use"));
+        assert!(b.exists(), "nothing changed");
+        ui.press(&mut app, KeyCode::Char('r'));
+        let moved = repo.join("docs").join("b.md");
+        drive_with(&mut app, &mut updates, io, "the replacing move", |app| {
+            app.docs().get(&key(&moved)).is_some_and(|doc| doc.content.is_some())
+        })
+        .await;
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "# A\n");
+        assert!(!b.exists());
+        let trash = alpha.paths.test_trash.clone().unwrap();
+        let trashed = |dir: &Path| std::fs::read_dir(dir).map_or(0, Iterator::count);
+        assert!(trashed(&trash) > 0, "what was in the way went to the test Trash");
+
+        // Copy to… beta: the folder is carried between the daemons.
+        ui.invoke(&mut app, Cmd::CopyTo, entry(&["notes"], true));
+        for _ in 0..3 {
+            ui.press(&mut app, KeyCode::Left);
+        }
+        ui.press(&mut app, KeyCode::Down);
+        for _ in 0..3 {
+            ui.press(&mut app, KeyCode::Enter);
+        }
+        assert!(screen(&mut app).contains("To: beta › beacon"), "{}", screen(&mut app));
+        ui.press(&mut app, KeyCode::Enter);
+        drive_with(&mut app, &mut updates, io, "the copy to beta", |app| {
+            app.notice().unwrap_or_default().starts_with("Copied notes")
+        })
+        .await;
+        assert_eq!(std::fs::read_to_string(beacon.join("notes").join("more.md")).unwrap(), "# More\n");
+        assert!(repo.join("notes").join("more.md").exists(), "a copy keeps its source");
+
+        // Again under another name, cancelled at once: it stops, the source untouched.
+        ui.invoke(&mut app, Cmd::CopyTo, entry(&["notes"], true));
+        for _ in 0..3 {
+            ui.press(&mut app, KeyCode::Left);
+        }
+        ui.press(&mut app, KeyCode::Down);
+        for _ in 0..3 {
+            ui.press(&mut app, KeyCode::Enter);
+        }
+        ui.name(&mut app, "notes2");
+        ui.press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.overlay(), Some(Overlay::Progress { .. })), "{:?}", app.overlay());
+        ui.press(&mut app, KeyCode::Char('c'));
+        drive_with(&mut app, &mut updates, io, "the stop", |app| {
+            app.notice().unwrap_or_default().contains("stopped; the source is untouched")
+        })
+        .await;
+        assert!(app.overlay().is_none());
+        assert!(repo.join("notes").join("more.md").exists());
+
+        // Move to Trash with the document open: Deleted on host, then Save restores it.
+        ui.invoke(&mut app, Cmd::MoveToTrash, entry(&["docs", "b.md"], false));
+        assert!(screen(&mut app).contains("Move file b.md to Trash?"));
+        ui.press(&mut app, KeyCode::Enter);
+        drive_with(&mut app, &mut updates, io, "the trash", |app| app.docs()[&key(&moved)].deleted).await;
+        assert!(!moved.exists());
+        assert!(
+            app.notice().unwrap_or_default().contains("to Trash")
+                || app.notice().unwrap_or_default().contains("deleted on its host")
+        );
+        let effects = app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        perform_with(&mut app, &commands, Some(&jobs), effects);
+        drive_with(&mut app, &mut updates, io, "the restore", |app| !app.docs()[&key(&moved)].deleted).await;
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "# A\n");
+
+        // New folder, with a missing folder above it.
+        ui.invoke(&mut app, Cmd::NewFolder, entry(&["docs"], true));
+        ui.name(&mut app, "x/y");
+        ui.press(&mut app, KeyCode::Enter);
+        drive_with(&mut app, &mut updates, io, "the folders", |app| {
+            app.notice().unwrap_or_default().starts_with("Made folder")
+        })
+        .await;
+        assert!(repo.join("docs").join("x").join("y").is_dir());
         drop(commands);
     });
 }
@@ -1377,6 +1652,51 @@ mod bytes {
 
 /// Opens atlas's `README.md` from Changes as the walkthrough does, and
 /// waits for its Preview.
+/// From 014's observations, end to end: New file here refuses a `..`,
+/// makes the new folders in a name on its first save, and a second create
+/// of the name conflicts, writes nothing and opens Review.
+#[test]
+fn new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('h')]);
+    tty.wait_for("New file here");
+    tty.type_text("../x.md");
+    tty.key(Key::Enter);
+    tty.wait_for("no `.` or `..` parts");
+    tty.key(Key::Esc);
+
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('h')]);
+    tty.wait_for("Save makes any that are missing");
+    tty.type_text("drafts/new/plan.md");
+    tty.key(Key::Enter);
+    tty.wait_for("plan.md ━");
+    let plan = sandbox.alpha.work.join("atlas").join("drafts").join("new").join("plan.md");
+    assert!(!plan.parent().unwrap().exists(), "nothing made before Save");
+    tty.type_text("# Plan");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Created plan.md");
+    assert_eq!(std::fs::read_to_string(&plan).unwrap(), "# Plan");
+
+    // The same name again: the draft opens saying so, and its save conflicts.
+    tty.key(Key::Ctrl('w'));
+    tty.wait_gone("plan.md ━");
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('h')]);
+    tty.wait_for("Save makes any that are missing");
+    tty.type_text("drafts/new/plan.md");
+    tty.key(Key::Enter);
+    tty.wait_for("plan.md ━");
+    tty.type_text("Mine");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("so nothing was written");
+    assert_eq!(std::fs::read_to_string(&plan).unwrap(), "# Plan", "never overwritten");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('v')]);
+    tty.wait_for("Review changes · plan.md");
+    tty.wait_until("the file there beside the draft", |shot| shot.contains("# Plan") && shot.contains("Mine"));
+}
+
 fn open_readme(tty: &scryne_integration_tests::Tty) {
     tty.click(tty.shot().locate("atlas"));
     tty.key(Key::Right);

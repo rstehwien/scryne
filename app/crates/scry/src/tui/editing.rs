@@ -596,7 +596,7 @@ impl App {
             self.notice = Some(format!("Save: it is sent once {} has been read again", name_of(&key.1)));
             return Vec::new();
         }
-        if doc.state == State::Following && close.is_none() {
+        if doc.state == State::Following && close.is_none() && !doc.deleted {
             self.notice = Some("Nothing to save: it follows the file".into());
             return Vec::new();
         }
@@ -604,7 +604,7 @@ impl App {
         // restarted, which would refuse it although the file is unchanged:
         // the file is read again first, and the save goes only if it still
         // has the base's bytes.
-        if !doc.new_file && doc.content.as_ref().is_some_and(|content| content.outdated) {
+        if !doc.new_file && !doc.deleted && doc.content.as_ref().is_some_and(|content| content.outdated) {
             doc.queued = Some(Queued { close });
             if doc.reading.is_none() {
                 doc.recheck = true;
@@ -615,8 +615,9 @@ impl App {
         let (Some(location), Some(buffer)) = (&doc.location, &doc.buffer) else {
             return Vec::new();
         };
-        // A new file's first save creates it only if absent: no revision.
-        let expected = if doc.new_file {
+        // A new file's first save, or the restore of a deleted one, creates
+        // it only if absent: no revision.
+        let expected = if doc.new_file || doc.deleted {
             None
         } else {
             let Some(content) = &doc.content else { return Vec::new() };
@@ -627,6 +628,16 @@ impl App {
         let request = SaveRequest {
             operation: operation.clone(),
             file: location.clone(),
+            // A restore makes its folder again too, in case it went with it.
+            folder: if doc.new_file {
+                doc.folder.clone()
+            } else if doc.deleted && location.segments.len() > 1 {
+                let mut folder = location.clone();
+                folder.segments.pop();
+                Some(folder)
+            } else {
+                None
+            },
             expected,
             bytes: bytes.clone(),
             deadline_ms: SAVE_DEADLINE_MS,
@@ -640,7 +651,13 @@ impl App {
             looking: false,
             close,
         });
-        let verb = if doc.new_file { "Creating" } else { "Saving" };
+        let verb = if doc.new_file {
+            "Creating"
+        } else if doc.deleted {
+            "Restoring"
+        } else {
+            "Saving"
+        };
         self.notice = Some(format!("{verb} {}…", name_of(&key.1)));
         vec![Effect::Link(index, Command::Save(request))]
     }
@@ -656,12 +673,20 @@ impl App {
         let file = name_of(&key.1).to_string();
         let mut close = None;
         let created = doc.new_file;
+        let restored = doc.deleted;
         let mut listed = None;
         self.notice = Some(match outcome {
             SaveOutcome::Saved(version) => {
-                let saved = if created { "Created" } else { "Saved" };
-                if created {
-                    // The folder it went into shows it when listed again.
+                let saved = if created {
+                    "Created"
+                } else if restored {
+                    "Restored"
+                } else {
+                    "Saved"
+                };
+                if created || restored {
+                    // The folders it went into show it, and any folders made
+                    // for it, when listed again.
                     let mut segments: Vec<String> = version.file.segments.iter().map(|n| n.value.clone()).collect();
                     segments.pop();
                     listed = Some((version.file.root_id.clone(), segments));
@@ -680,6 +705,12 @@ impl App {
                 } else {
                     format!("{saved} {file} as it was when you saved; your later edits stay in Editing draft")
                 }
+            }
+            SaveOutcome::Conflict(_) if restored => {
+                doc.recheck = true;
+                format!(
+                    "{file} is back on its host already, so nothing was written; your text is kept · Review changes"
+                )
             }
             SaveOutcome::Conflict(_) if created => {
                 // Something has the name: nothing was written, and Review
@@ -713,7 +744,9 @@ impl App {
             }
         });
         if let Some((root, segments)) = listed {
-            self.relist(workspace, &root, &segments);
+            for depth in 0..=segments.len() {
+                self.relist(workspace, &root, &segments[..depth]);
+            }
         }
         if let Some(tab) = close {
             self.close_tab(tab);
@@ -1083,7 +1116,7 @@ impl App {
                 if doc.queued.is_some() {
                     return Err("a save is waiting for the file to be read again".into());
                 }
-                if doc.state == State::Following {
+                if doc.state == State::Following && !doc.deleted {
                     return Err("nothing to save: it follows the file".into());
                 }
             }

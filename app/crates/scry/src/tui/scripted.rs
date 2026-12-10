@@ -1,7 +1,8 @@
 //! Scripted scenarios: the dialogs for behavior the implemented protocol
-//! and this prototype do not provide (scratch Save as, destination
-//! collisions, Trash, configuration reset with an affected draft, backup
-//! failure, cancellation), walked through as the design describes them.
+//! and this prototype do not provide (scratch Save as, configuration reset
+//! with an affected draft, backup failure, cancellation), walked through
+//! as the design describes them. A destination in the way and Move to
+//! Trash are real now: File commands ([`super::entries`]).
 //!
 //! Every screen says it is scripted, and every ending says nothing was
 //! written: choosing here never produces an effect, so no destination,
@@ -18,8 +19,6 @@ use super::app::{App, Effect, Hit};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scenario {
     SaveAs,
-    Collision,
-    Trash,
     ConfigReset,
     BackupFailure,
 }
@@ -43,13 +42,11 @@ const NOTHING: &str = "Scripted: nothing was written.";
 const CANCELLED: Next = Next::End("Cancelled: everything stays as it was.");
 
 impl Scenario {
-    pub const ALL: [Self; 5] = [Self::SaveAs, Self::Collision, Self::Trash, Self::ConfigReset, Self::BackupFailure];
+    pub const ALL: [Self; 3] = [Self::SaveAs, Self::ConfigReset, Self::BackupFailure];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::SaveAs => "Save as: a scratch to a new file",
-            Self::Collision => "Save as: the destination exists",
-            Self::Trash => "Delete a scratch to Trash, restore or empty it",
             Self::ConfigReset => "Restore defaults with an affected draft",
             Self::BackupFailure => "Restore defaults when the backup fails",
         }
@@ -58,8 +55,6 @@ impl Scenario {
     pub fn steps(self) -> &'static [Step] {
         match self {
             Self::SaveAs => SAVE_AS,
-            Self::Collision => COLLISION,
-            Self::Trash => TRASH,
             Self::ConfigReset => CONFIG_RESET,
             Self::BackupFailure => BACKUP_FAILURE,
         }
@@ -108,72 +103,6 @@ const SAVE_AS: &[Step] = &[
             "It succeeds",
             Next::End("The submitted text becomes the file's saved base; your newer typing stays in Editing draft."),
         )],
-    },
-];
-
-const COLLISION: &[Step] = &[
-    Step {
-        title: "Save as · atlas/notes.md exists",
-        lines: &["The path you chose already holds a file."],
-        choices: &[
-            ('n', "It is not open in this client", Next::Step(1)),
-            ('o', "It is open in this client", Next::Step(2)),
-            (
-                'a',
-                "It appeared after you chose the path",
-                Next::End("Reported as a collision; the file that appeared is never replaced by itself."),
-            ),
-            ('c', "Cancel", CANCELLED),
-        ],
-    },
-    Step {
-        title: "Replace atlas/notes.md?",
-        lines: &[
-            "Replacing it needs your explicit choice and a save checked against the revision you saw.",
-            "If it changes meanwhile, the save conflicts instead of overwriting it.",
-        ],
-        choices: &[
-            ('r', "Replace", Next::End("Replaced with a revision-checked save.")),
-            ('p', "Choose another path", Next::Step(0)),
-            ('c', "Cancel", CANCELLED),
-        ],
-    },
-    Step {
-        title: "atlas/notes.md is open here",
-        lines: &[
-            "One file has one document: resolve that document (Save, Discard or Cancel) and close it before replacing it.",
-            "Two drafts or undo histories are never combined.",
-        ],
-        choices: &[
-            ('p', "Choose another path", Next::Step(0)),
-            ('s', "Show existing document", Next::End("The existing document is shown; nothing was replaced.")),
-            ('c', "Cancel", CANCELLED),
-        ],
-    },
-];
-
-const TRASH: &[Step] = &[
-    Step {
-        title: "Delete scratch “Old ideas”",
-        lines: &["It moves to Trash, which never expires by itself; Restore brings it back."],
-        choices: &[('d', "Move to Trash", Next::Step(1)), ('c', "Cancel", CANCELLED)],
-    },
-    Step {
-        title: "Trash · “Old ideas”",
-        lines: &["Deleted scratches stay here until you restore them or empty Trash."],
-        choices: &[
-            ('r', "Restore", Next::End("Restored: the scratch is back with its text.")),
-            ('e', "Empty trash…", Next::Step(2)),
-            ('c', "Close", Next::End("It stays in Trash.")),
-        ],
-    },
-    Step {
-        title: "Empty trash?",
-        lines: &["This deletes everything in Trash permanently."],
-        choices: &[
-            ('e', "Empty trash", Next::End("Trash emptied permanently.")),
-            ('c', "Cancel", Next::End("Trash is unchanged.")),
-        ],
     },
 ];
 

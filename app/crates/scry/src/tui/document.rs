@@ -419,6 +419,13 @@ pub struct Document {
     /// no watch; its first save creates the file only if nothing has its
     /// name, and from then on it is the file's document like any other.
     pub new_file: bool,
+    /// A new file's folder that is not there yet: its first save makes it,
+    /// with any missing above it, before creating the file.
+    pub folder: Option<Location>,
+    /// The file was deleted on its host, as a watch or this client's Move
+    /// to Trash said. The document keeps its text; Save restores the file,
+    /// creating it only if nothing has its name.
+    pub deleted: bool,
     /// The base: the file's bytes as last read or saved, with their version.
     pub content: Option<Content>,
     /// The text Source and Preview show and edit; none for bytes that are
@@ -528,6 +535,8 @@ impl Document {
     pub fn saved(&mut self, version: FileVersion, bytes: &[u8], generation: u64) {
         self.content = Some(Content::new(version, bytes.to_vec()));
         self.new_file = false;
+        self.folder = None;
+        self.deleted = false;
         if generation == self.generation {
             self.state = State::Following;
             self.server = None;

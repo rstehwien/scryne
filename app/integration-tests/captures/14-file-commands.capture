@@ -1,0 +1,39 @@
+# File commands from a file's context menu: Rename's name dialog, a folder
+# in the way with Replace or another name, Move to…'s location browser,
+# Move to Trash's question, and New folder on a root.
+click "atlas"
+key Right
+wait "· README.md"
+right-click "README.md"
+wait "Move to Trash"
+capture file-context-menu
+click "Rename"
+wait "Name: README.md"
+capture rename
+key Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace
+type "docs"
+key Enter
+wait "Name in use"
+capture conflict
+key Esc
+right-click "README.md"
+wait "Move to…"
+click "Move to…"
+wait "Move here"
+capture move-to
+key Left
+wait "choose a folder"
+capture move-to-roots
+key Esc
+right-click "README.md"
+wait "Move to Trash"
+click "Move to Trash"
+wait "to Trash?"
+capture trash
+key Esc
+right-click "▾ Files" +2,1
+wait "New folder"
+click "New folder"
+wait "Make folder"
+type "drafts/june"
+capture new-folder

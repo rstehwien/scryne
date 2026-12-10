@@ -330,16 +330,34 @@ fn new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save() {
     assert!(draw(&mut app).contains("Not created: the name has an empty part"));
     press(&mut app, KeyCode::Esc);
 
-    // A name in a folder that does not exist is refused before anything is sent.
-    let (request, checked, file) = new_file(&mut app, "drafts/spec.md");
+    // A name in folders that do not exist opens a draft whose first save
+    // makes them first; nothing is sent before Save.
+    let (request, checked, file) = new_file(&mut app, "drafts/new/spec.md");
     assert_eq!(
         (segments(&checked), segments(&file)),
-        (vec!["drafts".to_string()], vec!["drafts".to_string(), "spec.md".to_string()])
+        (vec!["drafts".to_string(), "new".to_string()], vec!["drafts".into(), "new".into(), "spec.md".into()])
     );
     update(&mut app, Update::Probed { request, outcome: Probed::Missing("The directory: not found".into()) });
-    assert!(prompt_reason(&app).contains("drafts is not a folder in /s/atlas"), "{}", prompt_reason(&app));
-    assert!(prompt_reason(&app).contains("creates no folders"));
-    assert!(app.docs.is_empty() && saves(&settle(&mut app)).is_empty());
+    let nested: crate::tui::document::DocKey = ("alpha".into(), "/s/atlas/drafts/new/spec.md".into());
+    assert!(app.docs[&nested].new_file && app.overlay.is_none());
+    assert!(app.notice.as_deref().unwrap_or_default().contains("makes drafts/new and creates it"), "{:?}", app.notice);
+    assert!(saves(&settle(&mut app)).is_empty(), "nothing written before Save");
+    typed(&mut app, "# Nested\n");
+    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
+    assert_eq!(save.folder.as_ref().map(segments), Some(vec!["drafts".to_string(), "new".to_string()]));
+    assert_eq!(save.expected, None, "create mode");
+    let created = SaveOutcome::Saved(Box::new(version("# Nested\n", "rev0")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: created });
+    assert!(app.docs[&nested].folder.is_none() && !app.docs[&nested].new_file);
+    let tab = tab_of(&app, "/s/atlas/drafts/new/spec.md").unwrap();
+    app.close_tab(tab);
+    settle(&mut app);
+
+    // The folder chosen itself gone is refused, nothing sent.
+    let (request, ..) = new_file(&mut app, "gone.md");
+    update(&mut app, Update::Probed { request, outcome: Probed::Missing("The directory: not found".into()) });
+    assert!(prompt_reason(&app).contains("/s/atlas could not be listed"), "{}", prompt_reason(&app));
+    assert!(saves(&settle(&mut app)).is_empty(), "nothing sent");
     press(&mut app, KeyCode::Esc);
 
     let (request, checked, file) = new_file(&mut app, "spec.md");

@@ -279,17 +279,19 @@ impl App {
             if !self.nav.folder_shown(&name, &project, &root, &segments) {
                 continue;
             }
-            let Some(index) = self.workspaces.iter().position(|space| space.name == name) else { continue };
-            let space = &mut self.workspaces[index];
-            if !space.live() || space.row("root", &root).is_none() {
-                continue;
-            }
-            let folder = space.folder_location(&root, &segments);
-            let listing = space.listings.entry((root, segments)).or_default();
-            if let Some(cursor) = listing.wanted() {
-                listing.loading = true;
-                effects.push(Effect::Link(index, Command::Files(FileCommand::List { folder, cursor })));
-            }
+            self.list_folder(&name, root, segments, effects);
+        }
+        // The location browser's folder, listed as the navigator's are.
+        let browsing = match &self.overlay {
+            Some(Overlay::Entry(dialog)) => dialog
+                .browser
+                .as_ref()
+                .and_then(super::location::Browser::listing)
+                .map(|(name, root, segments)| (name.to_string(), root.clone(), segments.to_vec())),
+            _ => None,
+        };
+        if let Some((name, root, segments)) = browsing {
+            self.list_folder(&name, root, segments, effects);
         }
         if self.finder_picker().is_none() {
             // The finder closed: its searches are no longer wanted.
@@ -315,6 +317,21 @@ impl App {
         let scope = format!("{} · searching names…", finder.scope);
         if let Some(picker) = self.finder_picker() {
             picker.scope = scope;
+        }
+    }
+
+    /// Asks for a folder's next page, if it wants one.
+    fn list_folder(&mut self, name: &str, root: Id, segments: Vec<String>, effects: &mut Vec<Effect>) {
+        let Some(index) = self.workspaces.iter().position(|space| space.name == name) else { return };
+        let space = &mut self.workspaces[index];
+        if !space.live() || space.row("root", &root).is_none() {
+            return;
+        }
+        let folder = space.folder_location(&root, &segments);
+        let listing = space.listings.entry((root, segments)).or_default();
+        if let Some(cursor) = listing.wanted() {
+            listing.loading = true;
+            effects.push(Effect::Link(index, Command::Files(FileCommand::List { folder, cursor })));
         }
     }
 

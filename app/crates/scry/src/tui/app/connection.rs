@@ -39,6 +39,7 @@ impl App {
             Update::Earlier { operation, outcome, kept } => self.earlier(&name, &operation, outcome, kept),
             Update::Names { request, outcome } => self.names_done(request, outcome),
             Update::Probed { request, outcome } => self.probed(request, outcome),
+            Update::Job { id, news } => self.job_news(id, news),
             update => {
                 let link = matches!(update, Update::Link(_));
                 self.workspaces[message.workspace].apply(update, self.now);
@@ -200,7 +201,7 @@ impl App {
     /// and fetches history scrolled into. Nothing else resizes: focus,
     /// attaching, reconnecting, server sizes and automatic collapse never do.
     pub fn reconcile(&mut self) -> Vec<Effect> {
-        let mut effects = Vec::new();
+        let mut effects = std::mem::take(&mut self.queued);
         let wanted: BTreeSet<(String, String)> = self
             .panels
             .tabs

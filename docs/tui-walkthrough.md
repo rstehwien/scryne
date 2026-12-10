@@ -578,9 +578,9 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
   a moment (`searching names…` shows meanwhile). A changed file is listed once,
   as its change. `CHANGELOG.md` opens.
 - Step 4: the prompt shows the folder (`In …/atlas · alpha › atlas`). `drafts`
-  does not exist, so the prompt says `drafts is not a folder in …; New file
-  here creates no folders`, and nothing is created. `../x.md` and an empty name
-  are refused with the reason before anything is sent.
+  does not exist, so the draft opens saying Save makes `drafts` and creates
+  the file; nothing is on disk until Save. `../x.md` and an empty name are
+  refused with the reason before anything is sent.
 - Step 5: a Kept tab opens in Source with `Editing draft · new file` and an
   empty text. Nothing is on disk until the first Save, which says `Created
   docs/spec.md`. The header returns to `Following file`, and `spec.md` appears
@@ -606,8 +606,6 @@ that writes nothing.
 2. Open Help › Scripted scenarios (Ctrl+K ? s, or type `scripted` in the
    palette). Run each:
    - Save as: a scratch to a new file
-   - Save as: the destination exists
-   - Delete a scratch to Trash, restore or empty it
    - Restore defaults with an affected draft
    - Restore defaults when the backup fails
 3. Follow every branch, including Cancel and Esc.

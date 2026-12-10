@@ -69,6 +69,13 @@ pub enum Overlay {
     Scripted(Box<Script>),
     /// New file here's name prompt.
     Prompt(Box<crate::tui::newfile::Prompt>),
+    /// A file command's dialog: New folder, Rename, Move to…, Copy to…,
+    /// Duplicate or Move to Trash, and its conflict or confirmation.
+    Entry(Box<crate::tui::entries::Dialog>),
+    /// File operations in progress, the selected one first to cancel.
+    Progress {
+        selected: usize,
+    },
 }
 
 impl Overlay {
@@ -88,6 +95,8 @@ impl Overlay {
             Self::Ask(_) => "Question",
             Self::Scripted(_) => "Scripted scenario",
             Self::Prompt(_) => "New file here",
+            Self::Entry(dialog) => dialog.title(),
+            Self::Progress { .. } => "File operations",
         }
     }
 }
@@ -345,6 +354,10 @@ impl App {
             prompt.reason = None;
             return Vec::new();
         }
+        if let Some(Overlay::Entry(dialog)) = &mut self.overlay {
+            dialog.paste(text);
+            return Vec::new();
+        }
         if self.paste_document(text) {
             return Vec::new();
         }
@@ -509,6 +522,8 @@ impl App {
             Overlay::Ask(ask) => self.ask_key(*ask, key.code),
             Overlay::Scripted(script) => self.scripted_key(*script, key.code),
             Overlay::Prompt(prompt) => self.prompt_key(*prompt, key),
+            Overlay::Entry(dialog) => self.entry_key(*dialog, key),
+            Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
                 KeyCode::Esc | KeyCode::Char('n') => Vec::new(),

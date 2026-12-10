@@ -33,7 +33,9 @@ use crate::native::{Endpoint, OpenError, Session, Woke, describe};
 use crate::profiles::{Profile, Route};
 use crate::{route, run};
 
-/// Everything a worker needs to reach one workspace.
+/// Everything a worker needs to reach one workspace; file operations
+/// open sessions of their own with it too.
+#[derive(Clone)]
 pub struct Dialer {
     pub name: String,
     pub profile: Profile,
@@ -116,7 +118,7 @@ async fn work(mut worker: Worker) {
 /// Where the profile's daemon is. The local route reads the descriptor of
 /// the daemon directories it was given each time and checks its workspace
 /// before anything is sent; nothing starts a daemon.
-async fn endpoint(dialer: &Dialer) -> Result<Endpoint, Ended> {
+pub(super) async fn endpoint(dialer: &Dialer) -> Result<Endpoint, Ended> {
     let reason = |error: run::Error| match error {
         run::Error::Failed(message) | run::Error::Usage(message) | run::Error::Unknown { message, .. } => message,
     };

@@ -1,0 +1,494 @@
+//! File operations, run off the connection workers: New folder, Rename,
+//! Move to…, Copy to…, Duplicate and Move to Trash. Each job opens its own
+//! session to every workspace it touches, so a long copy never holds up a
+//! worker's terminals, reads or saves.
+//!
+//! Within one workspace the daemon does the work (`file.mkdir`,
+//! `file.rename`, `file.copy`, `file.delete`), each recorded in the
+//! pending-operation store before it is sent, through
+//! [`crate::transfer::entry`]; a copy or move looks its operation up
+//! beside it for progress, and a stop asks the daemon to cancel it.
+//! Between two workspaces [`crate::transfer::transfer`] carries the
+//! entries, as `scry mv` and `scry cp` do, and a stop ends it before the
+//! next entry, the source untouched. A source's revision, and an existing
+//! destination's when it is replaced, are observed here just before the
+//! change, as the CLI observes them.
+//!
+//! Each job reports [`News`] for the workspace it started from.
+
+use scryne_client::pending::{EntryCall, EntryDone, EntryOutcome};
+use scryne_protocol::methods::{
+    DeleteEffect, EntryKind, FileCopy, FileDelete, FileMkdir, FileRename, MkdirEffect, OperationResult, RenameEffect,
+};
+use scryne_protocol::rpc::{ErrorKind, RpcError};
+use scryne_protocol::types::{Id, Location};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::attachments::Ended;
+use super::link::{self, Dialer};
+use super::model::{Message, Update};
+use super::render::Cancel;
+use super::save::Store;
+use crate::files::{display, stat_of};
+use crate::native::Session;
+use crate::run;
+use crate::transfer::{self, End, Report, Request, Step, Stop, Watch, entry, kind_of};
+
+/// The deadline of a folder or delete change.
+const DEADLINE_MS: u32 = 60_000;
+
+/// A file operation the TUI asked for: its number, the flag that stops
+/// it, and the work.
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub id: u64,
+    pub cancel: Cancel,
+    pub work: Work,
+}
+
+impl PartialEq for Job {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.work == other.work
+    }
+}
+
+impl Eq for Job {}
+
+/// What a job does, by the workspaces' indexes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// A folder and any missing above it.
+    Mkdir { workspace: usize, location: Location },
+    /// To Trash, or deleted permanently.
+    Delete { workspace: usize, location: Location, permanent: bool },
+    /// A rename or move (`moving`), or a copy, within one workspace.
+    Within { workspace: usize, from: Location, to: Location, moving: bool, replace: bool },
+    /// A move or copy between two workspaces, which `scry` carries.
+    Transfer { from: usize, to: usize, source: Location, destination: Location, moving: bool, replace: bool },
+}
+
+impl Work {
+    /// The workspace it starts from, which its news is reported for.
+    pub fn workspace(&self) -> usize {
+        match self {
+            Self::Mkdir { workspace, .. } | Self::Delete { workspace, .. } | Self::Within { workspace, .. } => {
+                *workspace
+            }
+            Self::Transfer { from, .. } => *from,
+        }
+    }
+}
+
+/// News of a job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// How far it has come, for its progress.
+    Progress(String),
+    /// Something to tell, such as a pending record not stored.
+    Notice(String),
+    Ended(Outcome),
+}
+
+/// How a job ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done(Done),
+    /// An entry is in the way; nothing changed.
+    Exists {
+        location: Location,
+        kind: EntryKind,
+    },
+    /// The source changed since it was looked at; nothing changed.
+    Changed(String),
+    /// The host has no Trash; nothing was deleted.
+    NoTrash(String),
+    /// Stopped by the user, with what is left.
+    Stopped(String),
+    Failed(String),
+    /// It may or may not have happened; the reason names the operation.
+    Unknown(String),
+}
+
+/// What a finished job did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    /// Where the entry is now: made, renamed, moved or copied.
+    pub location: Option<Location>,
+    /// Nothing needed doing: the folder was there, or the name was the same.
+    pub unchanged: bool,
+    /// An existing destination went to Trash first.
+    pub replaced: bool,
+    /// Entries that are neither files nor folders, not copied or moved.
+    pub skipped: usize,
+    /// A delete went to Trash, not away for good.
+    pub trashed: bool,
+    /// A move between workspaces kept its source, having skipped entries.
+    pub kept: bool,
+}
+
+/// Starts jobs: it knows how to reach every workspace, and where news goes.
+#[derive(Clone)]
+pub struct Jobs {
+    dialers: Vec<Dialer>,
+    updates: UnboundedSender<Message>,
+}
+
+impl Jobs {
+    pub fn new(dialers: &[Dialer], updates: UnboundedSender<Message>) -> Self {
+        Self { dialers: dialers.to_vec(), updates }
+    }
+
+    /// Runs a job as its own task.
+    pub fn start(&self, job: Job) {
+        let jobs = self.clone();
+        tokio::spawn(async move { Box::pin(jobs.run(job)).await });
+    }
+
+    /// Runs a job to its end, reporting as it goes.
+    pub async fn run(&self, job: Job) {
+        let tell = Tell { workspace: job.work.workspace(), id: job.id, updates: &self.updates };
+        let outcome = match Box::pin(self.work(&job, &tell)).await {
+            Ok(outcome) => outcome,
+            Err(reason) => Outcome::Failed(reason),
+        };
+        tell.send(News::Ended(outcome));
+    }
+
+    async fn work(&self, job: &Job, tell: &Tell<'_>) -> Result<Outcome, String> {
+        let mut watch = Progress { tell, cancel: job.cancel.clone(), cancelled: false };
+        match &job.work {
+            Work::Mkdir { workspace, location } => {
+                let mut one = self.open(*workspace).await?;
+                let call = EntryCall::Mkdir(FileMkdir {
+                    operation_id: scryned::server::new_id(),
+                    deadline_ms: DEADLINE_MS,
+                    location: location.clone(),
+                });
+                let outcome = settled(entry(&mut one.end(), &call, &mut watch).await);
+                one.session.close().await;
+                Ok(outcome)
+            }
+            Work::Delete { workspace, location, permanent } => {
+                let mut one = self.open(*workspace).await?;
+                let outcome = delete(&mut one, location, *permanent, &mut watch).await;
+                one.session.close().await;
+                Ok(outcome)
+            }
+            Work::Within { workspace, from, to, moving, replace } => {
+                let mut one = self.open(*workspace).await?;
+                let outcome = within(&mut one, from, to, (*moving, *replace), &mut watch).await;
+                one.session.close().await;
+                Ok(outcome)
+            }
+            Work::Transfer { from, to, source, destination, moving, replace } => {
+                let mut source_end = self.open(*from).await?;
+                let mut destination_end = self.open(*to).await?;
+                let request = Request {
+                    source: source.clone(),
+                    to: destination.clone(),
+                    moving: *moving,
+                    replace: *replace,
+                    revision: None,
+                };
+                let temp = source_end
+                    .state
+                    .clone()
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("transfers")
+                    .join(scryned::server::new_id().as_str());
+                let result = Box::pin(transfer::transfer(
+                    &mut source_end.end(),
+                    &mut destination_end.end(),
+                    &request,
+                    &temp,
+                    &mut watch,
+                ))
+                .await;
+                source_end.session.close().await;
+                destination_end.session.close().await;
+                Ok(transferred(result, &request))
+            }
+        }
+    }
+
+    /// A session of its own to the workspace at `index`.
+    async fn open(&self, index: usize) -> Result<Opened, String> {
+        let dialer = self.dialers.get(index).ok_or("that workspace is gone")?;
+        let mut config = dialer.config.clone()?;
+        config.client.instance_id = scryned::server::new_id();
+        let endpoint = link::endpoint(dialer).await.map_err(|ended| match ended {
+            Ended::Refused(reason) | Ended::Lost(reason) => format!("{} could not be reached: {reason}", dialer.name),
+            Ended::Quit => "the TUI is quitting".into(),
+        })?;
+        let session = Session::open(&endpoint, config)
+            .await
+            .map_err(|error| format!("{} could not be reached: {error}", dialer.name))?;
+        let workspace_id = session.initialized().workspace_id.clone();
+        Ok(Opened {
+            session,
+            workspace_id,
+            store: Store::open(dialer.pending.as_deref()),
+            state: dialer.pending.clone(),
+        })
+    }
+}
+
+/// A job's session to one workspace.
+struct Opened {
+    session: Session,
+    workspace_id: Id,
+    store: Store,
+    /// The client state directory, for a transfer's temporary storage.
+    state: Option<std::path::PathBuf>,
+}
+
+impl Opened {
+    fn end(&mut self) -> End<'_, Store> {
+        End { session: &mut self.session, workspace_id: &self.workspace_id, pending: &mut self.store }
+    }
+}
+
+/// Where a job's news goes.
+struct Tell<'a> {
+    workspace: usize,
+    id: u64,
+    updates: &'a UnboundedSender<Message>,
+}
+
+impl Tell<'_> {
+    fn send(&self, news: News) {
+        let _ = self.updates.send(Message { workspace: self.workspace, update: Update::Job { id: self.id, news } });
+    }
+}
+
+/// Follows a job: transfer steps and the daemon's progress become news,
+/// and a stop ends a transfer before its next entry or asks the daemon to
+/// cancel its operation.
+struct Progress<'a> {
+    tell: &'a Tell<'a>,
+    cancel: Cancel,
+    cancelled: bool,
+}
+
+impl Watch for Progress<'_> {
+    fn step(&mut self, step: &Step) -> bool {
+        let name = step.location.segments.last().map_or_else(String::new, |name| name.value.clone());
+        self.tell.send(News::Progress(format!("{} of {} · {name}", step.done, step.total)));
+        !self.cancel.cancelled()
+    }
+
+    fn notice(&mut self, notice: String) {
+        self.tell.send(News::Notice(notice));
+    }
+
+    fn beside(&mut self, operation: &Id, reply: Option<Result<Value, RpcError>>) -> Option<(&'static str, Value)> {
+        match reply {
+            None if self.cancel.cancelled() && !self.cancelled => {
+                self.cancelled = true;
+                Some(("operation.cancel", json!({"operationId": operation})))
+            }
+            None => Some(("operation.get", json!({"operationId": operation}))),
+            Some(Ok(value)) => {
+                let progress =
+                    serde_json::from_value::<OperationResult>(value).ok().and_then(|result| result.operation?.progress);
+                // The daemon's own words, such as the entries and bytes
+                // copied; else its count, which a copy keeps in KiB.
+                if let Some(progress) = progress {
+                    let text = if progress.message.is_empty() {
+                        let total = progress.total.map_or_else(String::new, |total| format!(" of {total}"));
+                        format!("{}{total} KiB", progress.done)
+                    } else {
+                        progress.message
+                    };
+                    self.tell.send(News::Progress(text));
+                }
+                None
+            }
+            Some(Err(_)) => None,
+        }
+    }
+}
+
+/// An entry change's outcome as the TUI acts on it.
+fn settled(outcome: run::Result<EntryOutcome>) -> Outcome {
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(error @ run::Error::Unknown { .. }) => return Outcome::Unknown(error.to_string()),
+        Err(error) => return Outcome::Failed(error.to_string()),
+    };
+    match outcome {
+        EntryOutcome::Done(done) => Outcome::Done(match done {
+            EntryDone::Made(made) => Done {
+                location: Some(made.location),
+                unchanged: made.effect == MkdirEffect::Unchanged,
+                ..Done::default()
+            },
+            EntryDone::Renamed(renamed) => Done {
+                location: Some(renamed.location),
+                unchanged: renamed.effect == RenameEffect::Unchanged,
+                replaced: renamed.replaced,
+                ..Done::default()
+            },
+            EntryDone::Copied(copied) => Done {
+                location: Some(copied.location),
+                replaced: copied.replaced,
+                skipped: copied.skipped.len(),
+                ..Done::default()
+            },
+            EntryDone::Deleted(deleted) => Done {
+                location: Some(deleted.location),
+                trashed: deleted.effect == DeleteEffect::Trashed,
+                ..Done::default()
+            },
+        }),
+        EntryOutcome::Conflict { kind: Some(kind), location: Some(location), .. } => Outcome::Exists { location, kind },
+        EntryOutcome::Conflict { revision: Some(_), .. } => {
+            Outcome::Changed("it changed since it was looked at, so nothing was changed; try again".into())
+        }
+        EntryOutcome::Conflict { error, location, .. } => Outcome::Failed(match location {
+            Some(location) => format!("{}: {}", error.message, display(&location)),
+            None => error.message,
+        }),
+        EntryOutcome::Failed { error, .. } if error.kind() == Some(ErrorKind::Cancelled) => {
+            Outcome::Stopped("cancelled; nothing it started is left".into())
+        }
+        EntryOutcome::Failed { error, partial: true } => {
+            Outcome::Failed(format!("{} (some of it was done)", error.message))
+        }
+        EntryOutcome::Failed { error, partial: false } => Outcome::Failed(error.message),
+        EntryOutcome::Unknown(operation) => {
+            let message = operation.error.map_or_else(|| "the daemon does not know".into(), |error| error.message);
+            Outcome::Unknown(format!("{message}; operation {}", operation.operation_id.as_str()))
+        }
+        EntryOutcome::Running => Outcome::Unknown("it is still running on the daemon".into()),
+    }
+}
+
+/// The kind of what is at `location`, which must be there.
+async fn kind_here(one: &mut Opened, location: &Location) -> Result<EntryKind, Outcome> {
+    match kind_of(&mut one.session, location).await {
+        Ok(Some(kind)) => Ok(kind),
+        Ok(None) => Err(Outcome::Failed(format!("{} is not there any more", display(location)))),
+        Err(error) => Err(Outcome::Failed(error.to_string())),
+    }
+}
+
+/// A file's revision as observed now; a folder has none.
+async fn revision_here(
+    one: &mut Opened,
+    location: &Location,
+    kind: EntryKind,
+) -> Result<Option<scryne_protocol::types::Revision>, Outcome> {
+    if kind != EntryKind::File {
+        return Ok(None);
+    }
+    stat_of(&mut one.session, location)
+        .await
+        .map(|version| Some(version.revision))
+        .map_err(|error| Outcome::Failed(error.to_string()))
+}
+
+async fn delete(one: &mut Opened, location: &Location, permanent: bool, watch: &mut Progress<'_>) -> Outcome {
+    let observed = match kind_here(one, location).await {
+        Ok(kind) => revision_here(one, location, kind).await,
+        Err(outcome) => Err(outcome),
+    };
+    let expected_revision = match observed {
+        Ok(revision) => revision,
+        Err(outcome) => return outcome,
+    };
+    let call = EntryCall::Delete(FileDelete {
+        operation_id: scryned::server::new_id(),
+        deadline_ms: DEADLINE_MS,
+        location: location.clone(),
+        expected_revision,
+        permanent: permanent.then_some(true),
+    });
+    match entry(&mut one.end(), &call, watch).await {
+        Ok(EntryOutcome::Failed { error, partial: false })
+            if error.kind() == Some(ErrorKind::Unsupported) && !permanent =>
+        {
+            Outcome::NoTrash(error.message)
+        }
+        other => settled(other),
+    }
+}
+
+async fn within(
+    one: &mut Opened,
+    from: &Location,
+    to: &Location,
+    (moving, replace): (bool, bool),
+    watch: &mut Progress<'_>,
+) -> Outcome {
+    let kind = match kind_here(one, from).await {
+        Ok(kind) => kind,
+        Err(outcome) => return outcome,
+    };
+    let expected_revision = match revision_here(one, from, kind).await {
+        Ok(revision) => revision,
+        Err(outcome) => return outcome,
+    };
+    let replace_revision = if replace {
+        match kind_of(&mut one.session, to).await {
+            Ok(Some(kind)) => match revision_here(one, to, kind).await {
+                Ok(revision) => revision,
+                Err(outcome) => return outcome,
+            },
+            Ok(None) => None,
+            Err(error) => return Outcome::Failed(error.to_string()),
+        }
+    } else {
+        None
+    };
+    let (operation_id, deadline_ms) = (scryned::server::new_id(), one.session.initialized().limits.job_deadline_max_ms);
+    let replace = replace.then_some(true);
+    let call = if moving {
+        EntryCall::Rename(FileRename {
+            operation_id,
+            deadline_ms,
+            location: from.clone(),
+            to: to.clone(),
+            expected_revision,
+            replace,
+            replace_revision,
+        })
+    } else {
+        EntryCall::Copy(FileCopy {
+            operation_id,
+            deadline_ms,
+            location: from.clone(),
+            to: to.clone(),
+            expected_revision,
+            replace,
+            replace_revision,
+        })
+    };
+    settled(entry(&mut one.end(), &call, watch).await)
+}
+
+/// A transfer's end as the TUI acts on it.
+fn transferred(result: Result<Report, Stop>, request: &Request) -> Outcome {
+    match result {
+        Ok(report) => Outcome::Done(Done {
+            location: Some(request.to.clone()),
+            replaced: report.replaced,
+            skipped: report.skipped.len(),
+            kept: request.moving && !report.source_deleted,
+            ..Done::default()
+        }),
+        Err(Stop::Exists { location, kind }) => Outcome::Exists { location, kind },
+        Err(Stop::Interrupted { error, arrived }) => {
+            let left = format!(
+                "the source is untouched, and {} of its files arrived and stay at the destination",
+                arrived.len()
+            );
+            match error {
+                run::Error::Failed(why) if why == transfer::STOPPED => Outcome::Stopped(format!("stopped; {left}")),
+                error @ run::Error::Unknown { .. } => Outcome::Unknown(format!("{error}; {left}")),
+                error => Outcome::Failed(format!("{error}; {left}")),
+            }
+        }
+    }
+}

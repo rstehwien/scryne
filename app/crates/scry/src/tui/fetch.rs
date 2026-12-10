@@ -112,8 +112,13 @@ pub struct DiffText {
 /// News of a watched file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileNews {
-    /// Changed, replaced, deleted, renamed or unknown: worth a look.
+    /// Changed, replaced or unknown: worth a look.
     Changed,
+    /// Renamed or moved to this location in the workspace: an open
+    /// document follows it.
+    Renamed(Location),
+    /// Deleted on the host.
+    Deleted,
     /// The daemon ended the watch; watch again and recheck.
     Resync(String),
     /// The watch could not be made.
@@ -359,18 +364,26 @@ impl Files {
         Ok(())
     }
 
-    /// A watch event: one change report per watched file it touches.
+    /// A watch event: one report per watched file it touches, of its last
+    /// change: renamed with where to, deleted, or changed.
     pub fn event(&self, out: &Reporter<'_>, event: &FileEvent) -> Result<(), Ended> {
         let Some((_, file)) = self.watches.iter().find(|(id, _)| *id == event.subscription_id) else { return Ok(()) };
-        let worth = event.changes.iter().any(|change| {
+        let last = event.changes.iter().rev().find(|change| {
             !matches!(
                 change.kind,
                 FileChangeKind::ChildAdded | FileChangeKind::ChildRemoved | FileChangeKind::ChildRenamed
             )
         });
-        if worth {
-            out.send(Update::File { file: file.clone(), news: FileNews::Changed })?;
-        }
+        let news = match last {
+            None => return Ok(()),
+            Some(change) if change.location != *file => FileNews::Changed,
+            Some(change) => match (&change.kind, &change.to) {
+                (FileChangeKind::Renamed, Some(to)) => FileNews::Renamed(to.clone()),
+                (FileChangeKind::Deleted, _) => FileNews::Deleted,
+                _ => FileNews::Changed,
+            },
+        };
+        out.send(Update::File { file: file.clone(), news })?;
         Ok(())
     }
 
