@@ -2,7 +2,7 @@
 # specs/014-tui-prototype-plan.md and scripts/tui-sandbox.sh, which this
 # mirrors.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\tui-sandbox.ps1 [-Reset] [-NoTui] [-Keep] [-Dir DIR] [-Bin DIR] [<scry tui options>]
+#   powershell -ExecutionPolicy Bypass -File scripts\tui-sandbox.ps1 [-Reset] [-Empty] [-NoTui] [-Keep] [-Dir DIR] [-Bin DIR] [<scry tui options>]
 #   powershell -ExecutionPolicy Bypass -File scripts\tui-sandbox.ps1 -Stop [-Only alpha|beta]
 #
 # Two daemons, alpha and beta, each with its own state, settings and runtime
@@ -13,6 +13,11 @@
 # daemons stop when it exits.
 #
 #   -Reset    stop the daemons and rebuild the sandbox from the fixtures
+#   -Empty    the daemons, their launch profiles and the fixture folders
+#             under work\, but no connection profiles, projects or roots
+#             (spec 018), so `scry tui` opens on its empty states. A sandbox
+#             set up the other way is rebuilt, as is an empty one run
+#             without -Empty.
 #   -NoTui    set up and start the daemons, print how to run `scry tui`
 #             against them, and leave them running (-Stop stops them)
 #   -Keep     leave the daemons running after `scry tui` exits
@@ -26,6 +31,7 @@
 
 param(
     [switch]$Reset,
+    [switch]$Empty,
     [switch]$NoTui,
     [switch]$Keep,
     [switch]$Stop,
@@ -211,6 +217,11 @@ function Initialize-Sandbox {
     $beta = Get-Descriptor 'beta'
     $port = ($beta.url -replace '^wss://[^:]+:', '') -replace '/rpc$', ''
     Write-Settings 'beta' "127.0.0.1:$port"
+    if ($Empty) {
+        Set-Content -LiteralPath (Join-Path $Dir 'ready') -Value 'empty'
+        Say "no connection profiles, projects or roots; the fixture folders are in $(Join-Path $Dir 'work')"
+        return
+    }
 
     Use-Daemon 'alpha'
     $secret = & $scryned token new --label tui-sandbox | Select-Object -Last 1
@@ -235,6 +246,16 @@ $marker = Join-Path $Dir '.tui-sandbox'
 if ((Get-ChildItem -LiteralPath $Dir -Force | Measure-Object).Count -gt 0 -and -not (Test-Path -LiteralPath $marker)) {
     Write-Error "tui-sandbox: $Dir is not empty and not a sandbox; give another -Dir"
     exit 2
+}
+# `ready` holds `empty` for an -Empty sandbox; another kind is rebuilt.
+$wanted = if ($Empty) { 'empty' } else { 'full' }
+$ready = Join-Path $Dir 'ready'
+if ((Test-Path -LiteralPath $ready) -and -not $Reset) {
+    $made = if ((Get-Content -LiteralPath $ready -Raw) -match '^\s*empty\s*$') { 'empty' } else { 'full' }
+    if ($made -ne $wanted) {
+        Say "$Dir was set up $made; rebuilding it $wanted"
+        $Reset = $true
+    }
 }
 if ($Reset) {
     Stop-Daemon 'alpha'
@@ -261,6 +282,16 @@ if ($NoTui) {
     Write-Host "  `$env:SCRYNED_BIN = '$scryned'; & '$scry' tui"
     Write-Host ''
     Write-Host "Stop one daemon with ``$PSCommandPath -Stop -Only beta``, both with ``-Stop``."
+    if ($Empty) {
+        $beta = Get-Descriptor 'beta'
+        Write-Host ''
+        Write-Host "Beta, for the WSS URL route of Add workspace: URL $($beta.url),"
+        Write-Host "workspace ID $($beta.workspaceId), pin sha256:$($beta.spkiSha256)."
+        Write-Host 'Mint its token secret with:'
+        Write-Host ''
+        Write-Host "  `$env:SCRYNED_STATE_DIR = '$(Join-Path $Dir 'beta\state')'; `$env:SCRYNED_CONFIG = '$(Join-Path $Dir 'beta\settings.jsonc')'"
+        Write-Host "  & '$scryned' token new --label tui-sandbox"
+    }
     exit 0
 }
 

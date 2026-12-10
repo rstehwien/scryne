@@ -895,3 +895,57 @@ fn end_resume_and_remove_the_fixture_agent() {
     assert!(shot.contains("Removed Fixture agent"), "{}", shot.text());
     assert_eq!(session_ids(&sandbox), [second], "the daemon cleared it");
 }
+
+/// A command line whose output, `one-two`, is not in its own text.
+const ECHO: &str = if cfg!(windows) { "echo one^-two\r" } else { "echo one''-two\r" };
+
+/// Spec acceptance 5 and Empty states 1–3, with questions 03, 5's draft:
+/// from no profiles, projects or roots, the empty states' rows alone lead
+/// to a running shell. Add workspace… for this machine, then New project…
+/// from the workspace's empty state, then New shell here from the new
+/// project's, which starts in its folder and runs a command; with a shell
+/// running, the project offers neither.
+#[test]
+fn from_nothing_to_a_running_shell_through_the_empty_states_alone() {
+    let sandbox = Sandbox::empty();
+    // Stops the daemon this test starts through the TUI, however it ends.
+    let _started = Detached::started_by(&sandbox.alpha, None);
+    let first = sandbox.alpha.work.join("first");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::write(first.join("plan.md"), "# Plan\n").unwrap();
+    let first = first.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let tty = sandbox.started_empty(120, 32, &[]);
+
+    tty.click(tty.shot().locate("Add workspace…"));
+    tty.wait_for("asks nothing");
+    tty.key(Key::Enter);
+    connected(&tty, "local", "local");
+    let shot = tty.wait_for("+ New project…");
+    assert!(shot.contains("No projects"), "{}", shot.text());
+
+    tty.click(shot.locate("+ New project…"));
+    tty.wait_for("In workspace local, for every client");
+    tty.type_text("first");
+    tty.key(Key::Tab);
+    tty.type_text(&first);
+    tty.key(Key::Enter);
+    tty.wait_for("Created project first in local");
+    let shot = tty.wait_for("+ New shell here");
+    let at = |text: &str| rows_with(&shot, text).first().map(|(at, _)| *at);
+    let rows = ["◇ first", "+ New agent here", "+ New shell here", "FILES"].map(at);
+    assert!(rows.iter().all(Option::is_some), "{rows:?}\n{}", shot.text());
+    assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{rows:?}\n{}", shot.text());
+
+    tty.click(shot.locate("+ New shell here"));
+    tty.wait_for("Input → shell Shell · first");
+    tty.type_text(ECHO);
+    tty.wait_until("the shell's output, one-two", |shot| {
+        shot.lines()
+            .iter()
+            .any(|line| line.trim_matches(|c: char| c == '┃' || c == '│' || c.is_whitespace()) == "one-two")
+    });
+    let shot = tty.wait_gone("+ New shell here");
+    assert!(!shot.contains("+ New agent here"), "a project with a shell offers neither:\n{}", shot.text());
+    let listed = out(&sandbox.alpha.scry_ok(&["--connection", "local", "ls"], ""));
+    assert!(listed.lines().any(|line| line.contains("\trunning\t")), "{listed}");
+}

@@ -452,3 +452,41 @@ fn an_empty_project_offers_a_folder_an_agent_and_a_shell() {
     press(&mut app, KeyCode::Enter);
     assert!(app.notice().unwrap().contains("New shell here"), "{:?}", app.notice());
 }
+
+/// Questions 03, 5 (draft): a project with folders and no sessions offers
+/// New agent here and New shell here where its groups would be; Enter on
+/// New shell here starts a shell in its first folder. A project with a
+/// session offers neither.
+#[test]
+fn a_project_without_sessions_offers_an_agent_and_a_shell_in_its_first_folder() {
+    let mut app = app();
+    let shell = profile("ps", "bash", false);
+    let change = scryne_protocol::events::RowChange {
+        action: scryne_protocol::events::Action::Put,
+        kind: shell.kind.clone(),
+        id: shell.id.clone(),
+        row: Some(shell),
+    };
+    app.apply(crate::tui::model::Message { workspace: 0, update: Update::Changes(vec![change]) });
+    app.activate_project("alpha", &id("p2"));
+    let shown = screen(&mut app);
+    let rows: Vec<u16> =
+        ["◇ notes", "+ New agent here", "+ New shell here", "FILES"].iter().map(|text| find(&shown, text).1).collect();
+    assert!(rows.windows(2).all(|pair| pair[1] == pair[0] + 1), "under the project, before Files: {rows:?}\n{shown}");
+    app.focus_group("projects");
+    app.select_row(Key::Action("alpha".into(), Some(id("p2")), Cmd::NewShellHere));
+    let effects = press(&mut app, KeyCode::Enter);
+    let create = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Link(0, Command::Create(create)) => Some(create.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a shell starts: {effects:?}"));
+    assert_eq!((&create.profile, create.project.as_ref()), (&id("ps"), Some(&id("p2"))));
+    assert_eq!((&create.cwd.root_id, create.cwd.segments.is_empty()), (&id("r3"), true), "its first folder");
+
+    app.activate_project("alpha", &id("p1"));
+    let shown = screen(&mut app);
+    assert!(!shown.contains("+ New agent here") && !shown.contains("+ New shell here"), "atlas has sessions:\n{shown}");
+}

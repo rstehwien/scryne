@@ -79,3 +79,25 @@ of later phases as unavailable with the reason.
    daemon's configuration folder, and nothing for other hosts.
 
    **Draft in use:** Phase 04.
+
+## A project with no folders
+
+Checked: `specs/018-navigator-spec.md` Management 4 (New project… asks for a
+first folder), Empty states 3 (a project with no folders or sessions offers
+New shell here) and Acceptance 5 (reach a running shell from `--empty`
+through the empty states alone); `docs/tui-design.md` ("Creating a project
+does not require a folder"). As written, no empty state reaches New shell
+here: a new project always has a folder, and a project with folders and
+no sessions draws no Shells group.
+
+5. Does New project… require a first folder?
+
+   **Recommendation:** yes, it stays required. Any project without sessions
+   offers New agent here and New shell here, each starting in its first
+   folder. Empty state 3 is then reached by every new project. Under
+   protocol 0.2 a project with no folders cannot start a session, because
+   `terminal.create` needs a `cwd` in a registered folder. If wrong: a
+   project without folders starts its sessions in the host's home, which
+   registers `~` as a folder and puts the whole home in the name index.
+
+   **Draft in use:** Phase 09.

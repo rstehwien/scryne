@@ -788,6 +788,13 @@ impl Navigator {
         }
         let before = entries.len();
         session_groups(workspace, Some(id), look, width, entries);
+        // Without sessions, a project with folders offers to start one in
+        // its first folder where Agents and Shells would be.
+        if entries.len() == before && !roots.is_empty() {
+            for cmd in [Cmd::NewAgentHere, Cmd::NewShellHere] {
+                entries.push(offer_entry(Key::Action(name.clone(), Some(id.clone()), cmd), 2, look));
+            }
+        }
         if !roots.is_empty() {
             entries.push(label(name, Some(id), Group::Files, look, width));
             let filter = self.files_filter(name, id);
@@ -1908,13 +1915,16 @@ mod tests {
         workspaces[0].apply(Update::Changes(vec![remove("session", "s333")]), now);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
         assert_eq!(&shown[2..4], ["  ◆ Fixture agent       ? input", "  ❯ cargo watch               ↻"]);
-        // No sessions: neither group is drawn.
+        // No sessions: neither group is drawn, and the project offers to
+        // start an agent or a shell in its place.
         workspaces[0].apply(Update::Changes(vec![remove("session", "s22"), remove("session", "s4444")]), now);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
         assert_eq!(
-            &shown[1..5],
+            &shown[1..7],
             [
                 "▾ ◇ tab-strip               ± 3",
+                "  + New agent here",
+                "  + New shell here",
                 "  FILES                       +",
                 "    All │ Changed   ⌕ filter",
                 "   ▸ scryne             main ↑1"
@@ -2234,9 +2244,11 @@ mod tests {
         nav.activate("alpha", &id("p1"));
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
         assert_eq!(
-            &shown[1..6],
+            &shown[1..8],
             [
                 "▾ ◇ atlas  main ↑1",
+                "  + New agent here",
+                "  + New shell here",
                 "  FILES                               +",
                 "    All │ Changed   ⌕ filter",
                 "   ▸ docs",
@@ -2253,6 +2265,8 @@ mod tests {
             &shown[2..],
             [
                 "▾ ◇ notes",
+                "  + New agent here",
+                "  + New shell here",
                 "  FILES                               +",
                 "    All │ Changed   ⌕ filter",
                 "   ▸ notes  one                 main ↓2",
@@ -2267,7 +2281,7 @@ mod tests {
         assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p2"), id("r4"), Vec::new())]);
         list(&mut workspaces[0], "r4", &[], &[("todo.md", false, false, false)]);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[7..], ["   ▾ plain", "       · todo.md", "   + Add folder…"]);
+        assert_eq!(&shown[9..], ["   ▾ plain", "       · todo.md", "   + Add folder…"]);
 
         // Ahead and behind in ASCII are words.
         let ascii = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
@@ -2323,9 +2337,10 @@ mod tests {
         let mut nav = Navigator::default();
         nav.activate("alpha", &id("p1"));
         let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
-        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 17));
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 19));
+        assert_eq!(&text(&buffer)[2..4], ["   + New agent here", "   + New shell here"]);
         assert_eq!(
-            &text(&buffer)[2..14],
+            &text(&buffer)[4..16],
             [
                 "   FILES                       +",
                 "     All │ Changed   ⌕ filter",
@@ -2342,17 +2357,17 @@ mod tests {
             ]
         );
         let at = |x: u16, y: u16| buffer.cell((x, y)).unwrap().style().fg;
-        assert_eq!(at(31, 5), tokyo.of(Role::GitModified).fg, "a folder holding a change");
-        assert_eq!(at(31, 8), tokyo.of(Role::GitAdded).fg);
-        assert_eq!(at(31, 9), tokyo.of(Role::GitConflict).fg);
-        assert_eq!(at(31, 10), tokyo.of(Role::GitIgnored).fg);
-        assert_eq!(at(31, 11), tokyo.of(Role::GitModified).fg);
-        assert_eq!(at(31, 12), tokyo.of(Role::GitRenamed).fg);
-        assert_eq!(at(8, 10), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
-        assert_eq!(at(6, 6), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
-        assert_eq!(at(6, 4), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
-        assert_eq!(at(8, 7), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
-        assert_eq!(at(8, 13), tokyo.of(Role::Text).fg, "an unchanged file's name");
+        assert_eq!(at(31, 7), tokyo.of(Role::GitModified).fg, "a folder holding a change");
+        assert_eq!(at(31, 10), tokyo.of(Role::GitAdded).fg);
+        assert_eq!(at(31, 11), tokyo.of(Role::GitConflict).fg);
+        assert_eq!(at(31, 12), tokyo.of(Role::GitIgnored).fg);
+        assert_eq!(at(31, 13), tokyo.of(Role::GitModified).fg);
+        assert_eq!(at(31, 14), tokyo.of(Role::GitRenamed).fg);
+        assert_eq!(at(8, 12), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
+        assert_eq!(at(6, 8), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
+        assert_eq!(at(6, 6), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
+        assert_eq!(at(8, 9), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
+        assert_eq!(at(8, 15), tokyo.of(Role::Text).fg, "an unchanged file's name");
         // Untracked deep below: each folder above it marked, the file `?`.
         let mut workspaces = workspaces;
         list(&mut workspaces[0], "r1", &["src"], &[("deep", true, false, false)]);
@@ -2440,10 +2455,11 @@ mod tests {
         nav.activate("alpha", &id("p1"));
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[4..], ["   ▸ .github", "     · .env", "     · README.md", "   + Add folder…"]);
+        assert_eq!(&shown[2..4], ["  + New agent here", "  + New shell here"]);
+        assert_eq!(&shown[6..], ["   ▸ .github", "     · .env", "     · README.md", "   + Add folder…"]);
         nav.change_filter("alpha", &id("p1"), |filter| filter.hidden = false);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[4..], ["     · README.md", "   + Add folder…"]);
+        assert_eq!(&shown[6..], ["     · README.md", "   + Add folder…"]);
     }
 
     /// A folder lists its first 2000 entries, then says how many more the
@@ -2481,7 +2497,7 @@ mod tests {
         let shown = texts(&nav.entries(&[alpha], look(&glyphs), 60));
         assert_eq!(shown[shown.len() - 2], "     5 more entries; Find file reaches them");
         assert_eq!(shown.last().map(String::as_str), Some("   + Add folder…"));
-        assert_eq!(shown.len(), 2 + 2 + 2000 + 2);
+        assert_eq!(shown.len(), 2 + 2 + 2 + 2000 + 2);
     }
 
     #[test]

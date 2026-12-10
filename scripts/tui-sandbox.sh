@@ -2,7 +2,7 @@
 # The Scry TUI sandbox for Linux and macOS (spec 014). See
 # specs/014-tui-prototype-plan.md.
 #
-#   scripts/tui-sandbox.sh [--reset] [--no-tui] [--keep] [--dir DIR] [--bin DIR] [-- <scry tui options>]
+#   scripts/tui-sandbox.sh [--reset] [--empty] [--no-tui] [--keep] [--dir DIR] [--bin DIR] [-- <scry tui options>]
 #   scripts/tui-sandbox.sh --stop [alpha|beta]
 #
 # Two daemons, alpha and beta, each with its own state, settings and runtime
@@ -13,6 +13,11 @@
 # daemons stop when it exits.
 #
 #   --reset     stop the daemons and rebuild the sandbox from the fixtures
+#   --empty     the daemons, their launch profiles and the fixture folders
+#               under work/, but no connection profiles, projects or roots
+#               (spec 018), so `scry tui` opens on its empty states. A
+#               sandbox set up the other way is rebuilt, as is an empty one
+#               run without --empty.
 #   --no-tui    set up and start the daemons, print how to run `scry tui`
 #               against them, and leave them running (--stop stops them)
 #   --keep      leave the daemons running after `scry tui` exits
@@ -30,11 +35,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(dirname "$here")
 fixtures="$repo/app/integration-tests/fixtures"
-dir="$repo/app/target/tui-sandbox" bin="" reset=0 tui=1 keep=0 stop="" stopping=0
+dir="$repo/app/target/tui-sandbox" bin="" reset=0 empty=0 tui=1 keep=0 stop="" stopping=0
 args=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --reset) reset=1 ;;
+        --empty) empty=1 ;;
         --no-tui) tui=0 ;;
         --keep) keep=1 ;;
         --stop)
@@ -44,7 +50,7 @@ while [ $# -gt 0 ]; do
         --dir) dir=$2; shift ;;
         --bin) bin=$2; shift ;;
         --) shift; args=("$@"); break ;;
-        -h | --help) sed -n '2,26p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,31p' "$0"; exit 0 ;;
         *) echo "tui-sandbox: unknown option $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -191,6 +197,11 @@ setup() {
     port=${url##*:}
     port=${port%/rpc}
     write_settings beta "127.0.0.1:$port"
+    if [ "$empty" = 1 ]; then
+        echo empty >"$dir/ready"
+        say "no connection profiles, projects or roots; the fixture folders are in $dir/work"
+        return 0
+    fi
 
     daemon_env alpha
     secret=$("$bin/scryned" token new --label tui-sandbox | tail -1)
@@ -214,6 +225,17 @@ setup() {
 if [ -n "$(ls -A "$dir")" ] && [ ! -f "$dir/.tui-sandbox" ]; then
     echo "tui-sandbox: $dir is not empty and not a sandbox; give another --dir" >&2
     exit 2
+fi
+# `ready` holds `empty` for an --empty sandbox; another kind is rebuilt.
+wanted=full made=""
+[ "$empty" = 1 ] && wanted=empty
+if [ -f "$dir/ready" ]; then
+    made=full
+    [ "$(cat "$dir/ready")" = empty ] && made=empty
+fi
+if [ -n "$made" ] && [ "$made" != "$wanted" ] && [ "$reset" = 0 ]; then
+    say "$dir was set up $made; rebuilding it $wanted"
+    reset=1
 fi
 if [ "$reset" = 1 ]; then
     stop_daemon alpha
@@ -241,6 +263,17 @@ tui-sandbox: ready. Run the TUI against it with:
 
 Stop one daemon with \`$0 --stop beta\`, both with \`$0 --stop\`.
 EOF
+    if [ "$empty" = 1 ]; then
+        cat <<EOF
+
+Beta, for the WSS URL route of Add workspace: URL $(descriptor beta url),
+workspace ID $(descriptor beta workspaceId), pin sha256:$(descriptor beta spkiSha256).
+Mint its token secret with:
+
+  SCRYNED_STATE_DIR='$dir/beta/state' SCRYNED_CONFIG='$dir/beta/settings.jsonc' \\
+  '$bin/scryned' token new --label tui-sandbox
+EOF
+    fi
     exit 0
 fi
 

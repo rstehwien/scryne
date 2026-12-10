@@ -6,6 +6,7 @@
 //! unless `SCRYNE_TEST_REQUIRE` names it. The TUI sandbox script runs:
 //! `scripts/tui-sandbox.sh` on macOS and Linux, `tui-sandbox.ps1` on Windows.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -95,6 +96,19 @@ struct TuiSandbox {
 }
 
 impl TuiSandbox {
+    /// A sandbox at `sandbox` in a new world, or `None`, the test skipped,
+    /// on a host without the script's shell.
+    fn open(test: &str) -> Option<Self> {
+        let shell = if cfg!(windows) { find("powershell", &[]) } else { find("bash", &[]) };
+        let Some(shell) = shell else {
+            skip(test, "bash", "no bash on this host");
+            return None;
+        };
+        let world = World::new();
+        let dir = world.root.join("sandbox");
+        Some(Self { world, dir, shell })
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         let mut command = Command::new(&self.shell);
         if cfg!(windows) {
@@ -120,6 +134,44 @@ impl TuiSandbox {
             .output()
             .unwrap()
     }
+
+    /// `program` with `args` and `stdin` against the sandbox's `daemon`,
+    /// alpha or beta, with the world's own client directory: a look from
+    /// outside that leaves the sandbox's client directory as it was.
+    fn outside(&self, daemon: &str, program: &Path, args: &[&str], stdin: &str) -> Output {
+        let mut command = Command::new(program);
+        self.world.env(&mut command);
+        let daemon = self.dir.join(daemon);
+        command
+            .env("SCRYNED_STATE_DIR", daemon.join("state"))
+            .env("SCRYNED_CONFIG", daemon.join("settings.jsonc"))
+            .env("SCRYNED_TEST_TRASH_DIR", daemon.join("trash"))
+            .args(args);
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{} {args:?}:\n{}{}", program.display(), out(&output), err(&output));
+        output
+    }
+
+    /// Logs in to the sandbox's `daemon` from outside as `name`, with a
+    /// token minted there: alpha on the local route, beta on its WSS one.
+    fn log_in_from_outside(&self, daemon: &str, name: &str) {
+        let minted =
+            self.outside(daemon, &scryne_integration_tests::scryned(), &["token", "new", "--label", "check"], "");
+        let secret = format!("{}\n", out(&minted).lines().last().unwrap());
+        let scry = scryne_integration_tests::scry();
+        if daemon == "alpha" {
+            self.outside(daemon, &scry, &["login", name], &secret);
+            return;
+        }
+        let descriptor = self.dir.join(daemon).join("state").join("run").join("endpoint.json");
+        let descriptor: serde_json::Value = serde_json::from_slice(&std::fs::read(descriptor).unwrap()).unwrap();
+        let field = |key: &str| descriptor[key].as_str().unwrap().to_string();
+        let pin = format!("sha256:{}", field("spkiSha256"));
+        let login = ["login", name, "--url", &field("url"), "--workspace", &field("workspaceId"), "--pin", &pin];
+        self.outside(daemon, &scry, &login, &secret);
+    }
 }
 
 impl Drop for TuiSandbox {
@@ -137,14 +189,8 @@ impl Drop for TuiSandbox {
 #[test]
 fn the_tui_sandbox_script_sets_up_both_workspaces_and_passes_scry_tui_options_on() {
     const TEST: &str = "the_tui_sandbox_script_sets_up_both_workspaces_and_passes_scry_tui_options_on";
-    let shell = if cfg!(windows) { find("powershell", &[]) } else { find("bash", &[]) };
-    let Some(shell) = shell else {
-        skip(TEST, "bash", "no bash on this host");
-        return;
-    };
-    let world = World::new();
-    let dir = world.root.join("sandbox");
-    let sandbox = TuiSandbox { dir: dir.clone(), world, shell };
+    let Some(sandbox) = TuiSandbox::open(TEST) else { return };
+    let dir = sandbox.dir.clone();
     let (dir_arg, bin) = (dir.to_str().unwrap().to_string(), bin_dir().to_str().unwrap().to_string());
     let setup: Vec<&str> = if cfg!(windows) {
         vec!["-NoTui", "-Dir", &dir_arg, "-Bin", &bin]
@@ -187,4 +233,61 @@ fn the_tui_sandbox_script_sets_up_both_workspaces_and_passes_scry_tui_options_on
     for daemon in ["alpha", "beta"] {
         assert!(!dir.join(daemon).join("pid").exists(), "{daemon} was stopped");
     }
+}
+
+/// Spec 018 Empty states 4: `--empty` (`-Empty` on Windows) starts both
+/// daemons with their launch profiles and the fixture folders, but no
+/// connection profiles, projects or roots, so `scry tui` opens on its first
+/// empty state and offers Connect to this machine, alpha answering. Run
+/// without it, the sandbox is rebuilt with both workspaces.
+#[test]
+fn the_tui_sandbox_script_starts_empty_with_no_profiles_projects_or_roots() {
+    const TEST: &str = "the_tui_sandbox_script_starts_empty_with_no_profiles_projects_or_roots";
+    let Some(sandbox) = TuiSandbox::open(TEST) else { return };
+    let dir = sandbox.dir.clone();
+    let (dir_arg, bin) = (dir.to_str().unwrap().to_string(), bin_dir().to_str().unwrap().to_string());
+    let (empty, no_tui, dir_flag, bin_flag) =
+        if cfg!(windows) { ("-Empty", "-NoTui", "-Dir", "-Bin") } else { ("--empty", "--no-tui", "--dir", "--bin") };
+    let set_up = sandbox.run(&[empty, no_tui, dir_flag, &dir_arg, bin_flag, &bin]);
+    assert!(set_up.status.success(), "the sandbox did not start:\n{}{}", out(&set_up), err(&set_up));
+    for said in ["no connection profiles, projects or roots", "tui-sandbox: ready", "token new"] {
+        assert!(out(&set_up).contains(said), "{said:?}:\n{}", out(&set_up));
+    }
+    assert!(!dir.join("client").join("profiles.json").exists(), "no connection profiles");
+    for folder in [["alpha", "atlas"], ["alpha", "notes"], ["beta", "beacon"]] {
+        assert!(dir.join("work").join(folder[0]).join(folder[1]).is_dir(), "{folder:?} to add");
+    }
+
+    // Both daemons run with no roots or projects, seen from a client
+    // directory of the test's own.
+    let scry = scryne_integration_tests::scry();
+    for daemon in ["alpha", "beta"] {
+        sandbox.log_in_from_outside(daemon, daemon);
+        for list in ["root", "project"] {
+            let listed = sandbox.outside(daemon, &scry, &["--connection", daemon, list, "list"], "");
+            assert_eq!(out(&listed).trim(), "", "{daemon}'s {list}s");
+        }
+    }
+    assert!(!dir.join("client").join("profiles.json").exists(), "the sandbox's client is untouched");
+
+    let snapshot: Vec<&str> = if cfg!(windows) {
+        vec![empty, dir_flag, &dir_arg, bin_flag, &bin, "--snapshot", "120x32"]
+    } else {
+        vec![empty, dir_flag, &dir_arg, bin_flag, &bin, "--", "--snapshot", "120x32"]
+    };
+    let shown = sandbox.run(&snapshot);
+    assert!(shown.status.success(), "{}{}", out(&shown), err(&shown));
+    for text in ["No workspaces.", "Add workspace…", "Connect to this machine"] {
+        assert!(out(&shown).contains(text), "{text:?} in the snapshot:\n{}", out(&shown));
+    }
+    for daemon in ["alpha", "beta"] {
+        assert!(!dir.join(daemon).join("pid").exists(), "{daemon} was stopped");
+    }
+
+    // Without --empty, the empty sandbox is rebuilt with both workspaces.
+    let full = sandbox.run(&[no_tui, dir_flag, &dir_arg, bin_flag, &bin]);
+    assert!(full.status.success(), "{}{}", out(&full), err(&full));
+    assert!(out(&full).contains("was set up empty; rebuilding it full"), "{}", out(&full));
+    let profiles = std::fs::read_to_string(dir.join("client").join("profiles.json")).unwrap();
+    assert!(profiles.contains("\"alpha\"") && profiles.contains("\"beta\""), "{profiles}");
 }

@@ -930,11 +930,15 @@ Goal: Rename, Move to project…, End, Resume and Remove run on agent and shell 
 Goal: `--empty` sandboxes start with no profiles, projects or roots, and a test reaches a running shell through the empty states alone.
 
 ### Tasks
-- [ ] `scripts/tui-sandbox.sh --empty` and `scripts/tui-sandbox.ps1 -Empty`.
-- [ ] `tests/platform.rs`: `--empty` leaves no profiles, projects or roots.
-- [ ] Spec acceptance 5: from `Sandbox::empty()`, Add workspace… for this
+- [x] `scripts/tui-sandbox.sh --empty` and `scripts/tui-sandbox.ps1 -Empty`.
+- [x] `tests/platform.rs`: `--empty` leaves no profiles, projects or roots.
+- [x] Spec acceptance 5: from `Sandbox::empty()`, Add workspace… for this
       machine, New project…, New shell here, and the shell runs a command,
       using only the empty states' rows.
+- [x] Any project without sessions offers New agent here and New shell
+      here, each starting in its first folder; New project…'s first folder
+      stays required (draft answer to `018-navigator-questions-03.md`
+      question 5).
 
 ### Acceptance criteria
 - Both tests pass on the three runners.
@@ -948,6 +952,62 @@ Goal: `--empty` sandboxes start with no profiles, projects or roots, and a test 
 ### Notes
 - Follow the scripts' existing guard against clearing a directory they
   did not make.
+
+### Evidence
+
+- **Modules changed.** `scripts/tui-sandbox.sh` (`--empty`; `setup`
+  stops after both daemons start and beta's port is fixed, writing
+  `empty` to `ready`; a sandbox of the other kind is rebuilt, saying so,
+  inside the existing guard against clearing a directory the script did
+  not make; `--no-tui` with `--empty` also prints beta's URL, workspace ID
+  and pin, and how to mint its token, for Add workspace…'s WSS route);
+  `scripts/tui-sandbox.ps1` (`-Empty`, the same); `tui/navigator.rs`
+  (a project with folders and no sessions draws `+ New agent here` and
+  `+ New shell here` where Agents and Shells would be, before Files; a
+  project with neither keeps empty state 3); `tests/platform.rs`
+  (`TuiSandbox::open`, `outside`, `log_in_from_outside`; the existing
+  sandbox test uses `open`).
+- **Tests added.** `tests/platform.rs`:
+  `the_tui_sandbox_script_starts_empty_with_no_profiles_projects_or_roots`
+  (no `profiles.json`; both daemons list no roots or projects to a client
+  directory of the test's own; the snapshot shows `No workspaces.`, Add
+  workspace… and Connect to this machine; both daemons stop; a run
+  without `--empty` rebuilds it with both profiles); `tests/navigator.rs`:
+  `from_nothing_to_a_running_shell_through_the_empty_states_alone` (Add
+  workspace… for this machine, `+ New project…`, `+ New shell here`, the
+  shell echoes, then the offers go); projects:
+  `a_project_without_sessions_offers_an_agent_and_a_shell_in_its_first_folder`
+  (the shell's `cwd` is the first folder; a project with a session
+  offers neither).
+- **Test count.** 904 before, 907 after.
+- **Checks.** All nine pass: fmt, clippy, test (907 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`. `shellcheck` passes on the `.sh`.
+- **Existing tests whose navigator text changed** (the two offer rows
+  under a project without sessions): navigator
+  `a_group_of_one_takes_its_labels_place_each_group_on_its_own` (its
+  no-sessions case),
+  `one_folder_shows_its_entries_at_the_top_and_several_show_a_row_each_with_its_branch`,
+  `status_letters_change_marks_and_hidden_and_ignored_entries_draw_in_their_roles`
+  (rows and cell rows two lower, drawn 19 rows high, not 17),
+  `show_hidden_files_off_leaves_hidden_entries_out`,
+  `a_folder_past_2000_entries_says_how_many_more_find_file_reaches`. No
+  end-to-end test or capture script needed a change; captures 04, 05,
+  06, 08, 09, 11, 12, 13, 14, 15, 18, 19, 20 and 21 now draw the offers
+  under atlas, notes or beacon (Phase 10's review).
+- **Deviations.** `--empty` keeps both daemons' launch profiles (Shell,
+  Fixture agent) and the fixture folders under `work/`, which a project
+  needs; only connection profiles, projects and roots are left out. The
+  `.ps1` is parsed and run only on CI's Windows runner (no `pwsh` here).
+  Questions 03, 5's first draft (an optional first folder) was tried and
+  reverted: a project with no folders has no `cwd` for
+  `terminal.create`. The offers show only when a project has no
+  sessions at all; one agent still draws no `+ New shell here` row (the
+  project's menu and the palette have it).
+- **Drafts used.** Questions 03, 5 (New project…'s folder stays
+  required; a project without sessions offers New agent here and New
+  shell here in its first folder).
+- **Developer observations.** None added.
 
 ## Phase 10 - Review captures
 
