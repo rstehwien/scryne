@@ -693,8 +693,11 @@ Implemented 2026-12-09 (implement-spec, Phase 06 subagent).
 
 Goal: the developer records the few observations no test can make, with the daily-use spec's hand testing.
 
+Deferred by the developer (2026-12-10) until the daily driver (017–022) is
+ready; integration tests stay current meanwhile.
+
 ### Tasks
-- [ ] Record the observations listed under Phases 01, 02 and 06.
+- [-] Record the observations listed under Phases 01, 02 and 06 (deferred).
 - [ ] Look over each dialog in the review captures (015) or a real terminal.
 - [ ] Chosen fixes go to the next daily-use spec not yet planned (017–022).
 
