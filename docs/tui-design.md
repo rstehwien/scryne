@@ -148,13 +148,13 @@ Drag targets and keyboard Move/Split commands must distinguish group-level split
 
 Use a shallow accordion navigator rather than a deeply indented workspace/project/resource tree. Collections are optional, client-local labels grouping multiple workspaces, such as Work, Personal, or Client A. They do not create another daemon or ownership boundary. Support at most one collection level; do not allow nested collections. No collection is required: users with one or two workspaces see workspace headers directly, with no compulsory collection wrapper. Collection headers, when used, can expand independently and retain aggregate attention/change indicators while collapsed.
 
-Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows groups for Agents, Shells, Files and Scratch, each hidden while empty; an Agents or Shells group holding one row draws no label, and that row takes the label's place, its icon saying whether it is an agent or a shell; the project's menu and commands always offer New agent, New shell, New file and New folder. Files is one tree of the project's folders with Git status on every entry, coloured by status in every mode, and a filter bar: All, Changed (changed files and the folders above them) and a name filter. There is no separate Changes group. Rows show names, never full paths; the status line shows the full path of the selected or hovered row.
+Each workspace header shows its label, connection state, and aggregated attention/change summary when collapsed. Expanding a workspace shows project headers; expanding a project shows groups for Agents, Shells, Scratch and Files, in that order, each hidden while empty; an Agents or Shells group holding one row draws no label, and that row takes the label's place, its icon saying whether it is an agent or a shell; the project's menu and commands always offer New agent, New shell, New file and New folder. Files is one tree of the project's folders with Git status on every entry, coloured by status in every mode, and a filter bar: All, Changed (changed files and the folders above them) and a name filter. There is no separate Changes group. Rows show names, never full paths; the status line shows the full path of the selected or hovered row.
 
 Decision: multiple workspaces may be expanded simultaneously, but only one project is expanded in Focus mode across the client window. Workspace disclosure is a browsing operation; expanding one workspace does not collapse another or switch the active project. Activating a project collapses the previously active project, including across workspaces. Browsing or selecting a row must not silently activate another project; Enter or an explicit open activates it when needed. Collapsing a workspace or collection hides navigator contents without changing the active project or its panels. Preserve disclosure state across restarts; background events never expand it. With Focus mode off, multiple projects may be expanded.
 
 Decision: Add workspace initially connects to existing daemons; daemon installation and startup are deferred to a later explicit setup workflow. Provide Add workspace in the panel header, empty state, workspace picker, and command palette. Choose a known connection or enter a route, supply a display name and authentication reference as needed, connect and verify workspace identity, then show existing projects with New project available. Recognize the same workspace reached through another route rather than duplicating it. Allow saving an unavailable connection marked disconnected. Offer discovered local workspaces without requiring manual connection details. When no daemon is available, show actionable setup/start instructions. Creating a project does not require a folder; starting a session can establish a session-only project.
 
-Workspace commands include Connect/Reconnect, Disconnect client, Rename connection, Move to collection, New project, and Forget connection. Disconnect and Forget do not stop the daemon or its sessions. Stop daemon is a separately named operation with affected work shown.
+Workspace commands include Connect/Reconnect, Disconnect client, Rename connection, Move to collection, New project, Edit workspace settings…, and Forget connection. Disconnect and Forget do not stop the daemon or its sessions. Stop daemon is a separately named operation with affected work shown.
 
 ## Adaptive summaries
 
@@ -377,7 +377,7 @@ Under multiplexers:
 
 Taken together, the dependable defaults are F1, the Ctrl+K prefix and plain Ctrl+letters, except under Zellij. A Ctrl+Shift chord is dependable only as an alias, and history scroll needs a non-Shift path.
 
-**Terminal history without Shift+PageUp.** After Fresh's scrollback mode (`docs/features/terminal.md` there): the Scroll history command (Ctrl+K a h, the palette and a session's context menu) puts the focused terminal view into a history view, marked in its status line, where PageUp/PageDown, the arrows and Ctrl+Home/End scroll. Typing returns to the live screen and the keys go to the program; Escape returns without sending anything. Wheel-up and Shift+PageUp enter the same view, and wheel-down past its end leaves it. It is per view, so another client or view of the session keeps following output.
+**Terminal history without Shift+PageUp.** After Fresh's scrollback mode (`docs/features/terminal.md` there): the Scroll history command (Ctrl+K a h, the palette and a session's context menu) puts the focused terminal view into a history view, marked in its status line, with a cursor that PageUp/PageDown, the arrows, Home/End and Ctrl+Home/End move, scrolling to keep it shown; with Shift they extend a selection. Typing returns to the live screen and the keys go to the program; Escape clears a selection, then returns without sending anything. Wheel-up and Shift+PageUp enter the same view, and wheel-down past its end leaves it. It is per view, so another client or view of the session keeps following output.
 
 These notes feed the 014 by-hand checks for key delivery in each terminal used. `python3 -I scripts/keyprobe.py` (add `--kitty` for the disambiguated encoding) enters the alternate screen with mouse reporting as Scry does and names every key, click and paste it receives; a key that prints nothing was kept by the terminal.
 
@@ -395,7 +395,7 @@ Backspace goes up one category; Escape cancels the sequence; slash enters search
 
 Decision: Ctrl+K is the configurable progressive-command prefix everywhere in the full TUI, including agent and terminal panels. Ctrl+K followed by Ctrl+K sends one literal Ctrl+K to the originally focused terminal, subject to normal session-control checks, and returns focus to it. This is an untimed sequence, not a timed double-tap. Ctrl+K followed by Escape cancels without forwarding input. Ctrl+K followed by / opens command search. Keep Ctrl+] as detach only in standalone attach mode. In the full TUI, Ctrl+] must not quit the client, close a panel, or detach a session; forward it to the focused terminal as ordinary input when no Scry overlay owns focus. Validate prefix and pass-through behavior with actual agent CLIs, shells, tmux, SSH, and terminal emulators.
 
-Ctrl+K is intercepted by Scry throughout the TUI. Ctrl+C in a terminal reaches the child as interrupt; copy is an explicit output-selection/context command. Escape, Tab, Ctrl+P, and function keys otherwise belong to the child unless an explicit configured Scry binding overrides them. Scry overlays capture input and do not forward it, except through deliberate pass-through commands. Reconnecting does not replay uncertain input. The terminal status line advertises Scry commands: Ctrl+K.
+Ctrl+K is intercepted by Scry throughout the TUI. Ctrl+C in a terminal copies and clears the view's selection when it has one, as Windows Terminal and VS Code do, and otherwise reaches the child as interrupt; Ctrl+V reaches the child, and text pastes with the terminal emulator's own paste. A selection is never copied on mouse release. Escape, Tab, Ctrl+P, and function keys otherwise belong to the child unless an explicit configured Scry binding overrides them. Scry overlays capture input and do not forward it, except through deliberate pass-through commands. Reconnecting does not replay uncertain input. The terminal status line advertises Scry commands: Ctrl+K.
 
 The terminal status shows connected/view-only/control state. Decision: one view of a terminal session per client instance, across its windows, groups and composites. Opening that session reveals its existing view; moving it relocates that view. A new split creates a distinct session or attaches a session not already displayed. Multiple clients may observe the same server-owned session.
 
@@ -405,7 +405,7 @@ The daemon owns one canonical terminal size. Other clients anchor that screen at
 
 Mouse support includes caret placement, drag selection, double-click word selection, wheel scrolling under the pointer, tab selection, split resizing, panel movement, and context menus. Scrolling does not change keyboard focus. Every drag has a keyboard equivalent with a destination chooser.
 
-A nested terminal may request mouse events. Its content forwards those events while Scryne chrome retains its own hit targets. Provide an explicit Select/copy output mode and a menu button in terminal chrome; do not rely on right-click always being available inside a child application. Terminal-emulator interception may also prevent right-click delivery.
+A nested terminal may request mouse events. Its content forwards those events while Scryne chrome retains its own hit targets. Selecting output needs no separate mode: while a child has the mouse, drags go to it, and the history view, which the child never sees, selects with the mouse and with Shift+movement. Provide a menu button in terminal chrome; do not rely on right-click always being available inside a child application. Terminal-emulator interception may also prevent right-click delivery.
 
 Separate internal clipboard, system clipboard availability, and terminal-emulator paste. Support bracketed paste and treat pasted text as text rather than shortcut sequences. Test multiline and large pastes.
 
@@ -475,7 +475,7 @@ source or break its source-offset mapping.
 
 New scratch opens immediately without a path, filename, or daemon request. It receives a stable client-local identity, optional project association, language mode, and recoverable content.
 
-Scratch documents support Source/Preview, search, rename, Keep open, Show across projects, Save as, and Export copy. The normal flow is New scratch → edits → optionally Save as a new file; scratches need never become files. Save as explicitly selects workspace and path. Creating a new file uses create-if-absent and needs no replacement prompt. Export copy writes a copy while retaining the scratch.
+Scratch documents support Source/Preview, search, rename, Keep open, Show across projects, Save as, and Export copy. The normal flow is New scratch → edits → optionally Save as a new file; scratches need never become files. Save as picks the location in Scry's own location browser, the one Move to… and Copy to… use: workspace, then project, then a folder in that project's Files tree, then the name. Creating a new file uses create-if-absent and needs no replacement prompt. Export copy writes a copy while retaining the scratch.
 
 Decision: Save as follows normal save-generation handling. Preserve scratch recovery and the pending operation until the server confirms the outcome. Continued typing is allowed. Confirmed success associates the document with the authoritative file while preserving view and undo continuity: enter Following file only if the submitted generation is still current; otherwise use submitted bytes as the saved base and retain newer edits in Editing draft. Failed saves retain the scratch; unknown outcomes retain the operation record and must be reconciled before retrying. Persist the identity/recovery transition atomically so a crash cannot lose content between scratch and file identities.
 
@@ -527,6 +527,17 @@ never report success or discard recovery when the outcome is uncertain. Recheck
 for external changes before replacement so a concurrent external edit is not
 silently overwritten. Reset only the selected preferences, keybindings or layout;
 preserve connections, credentials, drafts, scratches, Trash, projects and sessions.
+
+Decision: a workspace daemon's own settings are not client configuration. Edit
+workspace settings…, on the workspace band's context menu and in the palette,
+opens that daemon's `settings.toml` through `daemon.settingsFile` as a Source
+document of that workspace with the normal draft protection. Save sends `daemon.saveSettings`, which validates before
+writing; an invalid save keeps the draft and shows the error's line and column.
+The daemon reloads its file within five seconds of an outside change; a reload
+error shows on the workspace band, and settings that wait for the daemon's next
+start are named there. Open configuration, Reload configuration and Restore
+defaults never touch daemon settings, and neither component rewrites the
+other's settings.
 
 # About and help
 
@@ -664,7 +675,7 @@ Every empty panel says what goes there and offers its action as a button. The sa
 | First-start check | Beside the glyph samples, a small image with the detected protocol and "does this show?"; no turns images off, a setting undoes it |
 | Management | Add, rename and remove workspaces (connection profiles), projects and project folders from right-click and the palette; removal confirms and says what it affects (a project's removal affects every client, deletes no files). Removing a workspace hides it and keeps its profile and token, so adding the same route back needs no login; Forget and revoke… is the separate, explicit command that revokes the token and deletes both |
 | Agents and shells | A session is an agent when launched from a profile marked as an agent; a shell never becomes one. End terminates (confirmed while running), Remove clears an exited one, Rename sets the name shown in tabs, Move to project… moves one between projects, `No project` included |
-| New file | Opens an untitled scratch draft without a name; the first Save asks for the name, starting in the folder where New file ran; the file then shows in the tree |
+| New file | Asks for the name first, starting in the folder where New file ran, then opens the empty draft that its first Save creates; the file then shows in the tree. A document with no name is a scratch (Ctrl+N) |
 | Context menus | At most eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target; commands that do not apply are left out. Menus and the palette take clicks and the wheel |
 | Tab overflow | Arrows at the strip's ends scroll it; the active tab stays visible; Go to tab lists all |
 | Arrangement | A Layout button in the status line and the tab's right-click offer Switch layout, Split right, Split down, Join and Maximize; Join merges a group into its neighbour, and dragging out a group's last tab joins it away. Maximize fills everything but the navigator, as Fresh and the GPUI client do |

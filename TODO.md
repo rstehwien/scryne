@@ -38,7 +38,8 @@ it), then `generate-plan` and `implement-spec`.
    crate, `scry tui` end to end, review captures, the `App` split.
 3. [ ] [016 file operations](specs/016-file-operations-spec.md): approve the
    [plan](specs/016-file-operations-plan.md), then implement Phases 01–06.
-   Its draft recovery is the store 020's untitled New file uses. Its Phase
+   Its draft recovery is the store 020's scratches use (a record with no
+   location), and its location browser is 020's Save as browser. Its Phase
    01 also takes 015's debt T2 (`live_cwd` skips a report that repeats the
    last one) and T3 (the protocol reference says when `liveCwd` is null or
    kept), per [017 questions](specs/017-visual-design-questions-01.md) 3;
@@ -71,18 +72,18 @@ it), then `generate-plan` and `implement-spec`.
 7. [ ] [020 editing](specs/020-editing-spec.md)
    ([questions](specs/020-editing-questions-01.md)): selection and clipboard
    in Source, Preview, Diff and terminals; find and replace; go to line;
-   Find in files and Reveal in Files; indentation; untitled New file and
-   Save as. Questions 01 are folded; [questions
-   02](specs/020-editing-questions-02.md) are open (keyboard selection in
-   terminals, Preview and Diff; untitled drafts as scratches).
+   Find in files and Reveal in Files; indentation; New file, scratches
+   (Ctrl+N, the Scratch group, Discard) and Save as through the location
+   browser. Questions 01, [02](specs/020-editing-questions-02.md) and
+   [03](specs/020-editing-questions-03.md) are folded; nothing is open.
 8. [ ] [021 protocol 0.3](specs/021-protocol-next-spec.md)
    ([questions](specs/021-protocol-next-questions-01.md)): exact version,
-   detected launch profiles, the Git program, `host.open`, resize admission
-   and folder completion outside roots. Questions 01 and [questions
-   02](specs/021-protocol-next-questions-02.md) are folded; [questions
-   03](specs/021-protocol-next-questions-03.md) are open (editing a
-   workspace's daemon settings from the client, and when the daemon reloads
-   them). Its plan checks each catalog agent's command, Cursor CLI's
+   detected launch profiles, the Git program, `host.open`, resize admission,
+   folder completion outside roots, Edit workspace settings… and settings
+   reload on change. Questions 01, [questions
+   02](specs/021-protocol-next-questions-02.md) and [questions
+   03](specs/021-protocol-next-questions-03.md) are folded; nothing is
+   open. Its plan checks each catalog agent's command, Cursor CLI's
    `cursor-agent` and resume flags against that CLI's current `--help` and
    install script.
 9. [ ] [022 getting started](specs/022-getting-started-spec.md)
@@ -125,9 +126,11 @@ it), then `generate-plan` and `implement-spec`.
 - [ ] Split tabs (several views in one tab), removed from 014 in Phase 09;
   [tui-design](docs/tui-design.md#composite-tabs-and-responsive-layout) keeps
   the plan.
-- [ ] Scratch documents (New scratch, kept with no path, Save as, scratch
-  Trash) on 016's recovery store, as [tui-design](docs/tui-design.md) and
-  [client editing](docs/client-editing.md) describe.
+- [ ] Scratch documents beyond 020 (which builds New scratch, the Scratch
+  group, Discard and Save as): scratch Trash and Restore, Rename, Export copy,
+  unassigned scratches, Show across projects and storage use, as
+  [tui-design](docs/tui-design.md) and [client editing](docs/client-editing.md)
+  describe.
 - [ ] A Merge choice in Review that combines base, draft and server text like
   a standard three-way merge, as [client editing](docs/client-editing.md)
   designs it.

@@ -7,7 +7,8 @@
 hand-written settings, Git found on the login `PATH`, opening and revealing
 files on any workspace's host, deliberate resize admission, folder
 completion outside registered roots, an exact protocol-version check with
-an update message, and daemon settings in TOML like the client's. The contract is
+an update message, and daemon settings in TOML like the client's, edited
+from `scry tui` and reloaded when they change. The contract is
 [scryned-protocol-next](../docs/scryned-protocol-next.md); after this cycle
 [scryned-protocol](../docs/scryned-protocol.md) holds all of it and the
 next-contract document holds nothing implemented.
@@ -36,9 +37,31 @@ next-contract document holds nothing implemented.
 ## Settings file
 
 1. The daemon's settings file is `settings.toml` in its configuration
-   directory; keys, values and reload behavior are unchanged, and profiles
-   are `[profiles.ID]` tables. The daemon reads no other settings format.
+   directory, with the keys and values `docs/scryned-protocol.md` defines;
+   profiles are `[profiles.ID]` tables. The daemon reads no other settings
+   format.
 2. `docs/scryned-protocol.md` shows every settings example in TOML.
+3. The daemon watches its settings file and reloads it within five seconds
+   of a change. A valid file is applied and `event.settingsChanged`
+   follows. An invalid one leaves the running settings in place, and
+   `daemon.settings` reports its error with line and column, which
+   `scry tui` shows on the workspace's band.
+4. Listeners and allowed origins take effect at the next start;
+   `daemon.settings` names each such setting that is waiting for it.
+5. `daemon.settingsFile` returns the file's path, text and revision, and a
+   commented example when the file is missing. `daemon.saveSettings` is a
+   mutation taking text and an expected revision; it parses the text before
+   writing. Invalid text fails `invalid` with line and column, and a stale
+   revision fails `conflict`; neither changes the file or the running
+   settings. Valid text is written atomically and applied.
+6. Edit workspace settings…, in a workspace band's context menu and the
+   palette, opens that daemon's settings file as a Source document with
+   the draft protection of any file. Save sends `daemon.saveSettings`; a
+   failure keeps the draft and shows its reason, with line and column for
+   invalid text. Open configuration opens only the client's own files.
+7. Copy settings entry and the no-profile dialog of New agent and New
+   shell offer Edit workspace settings…; the dialog shows the path
+   `daemon.settingsFile` returns.
 
 ## Detected launch profiles
 
@@ -140,7 +163,12 @@ next-contract document holds nothing implemented.
 
 ## Acceptance
 
-1. Daemon tests cover reading and reloading `settings.toml`, a version
+1. Daemon tests cover reading `settings.toml`; a watched change to a valid
+   file applied with `event.settingsChanged`, and to an invalid one keeping
+   the running settings and reporting line and column; a changed listener
+   named as waiting for the next start; `daemon.settingsFile` on a missing
+   file; `daemon.saveSettings` refusing invalid text and a stale revision
+   with the file unchanged, and applying valid text; a version
    mismatch's error, detection by command and Cursor CLI's second command,
    a settings profile listed with its program missing, an override,
    exclusion and a re-detect, `terminal.create` refusing an `agent` field, Git resolution from each source and
@@ -150,7 +178,11 @@ next-contract document holds nothing implemented.
 2. End-to-end tests: a mismatched daemon shows both versions on its band
    while another workspace works; New agent lists a detected fixture agent
    with no settings; Show in file manager on a second temporary daemon
-   reaches its opener seam; a passive second `scry tui` never resizes.
+   reaches its opener seam; a passive second `scry tui` never resizes;
+   Edit workspace settings… on a second temporary daemon saves a new
+   settings profile that New agent then lists, an invalid save keeps the
+   draft and shows the line and column, and an invalid file written
+   outside `scry tui` shows its error on the band.
 3. The Node conformance clients and the WebAssembly host pass against 0.3.
 4. A test of the real opener, Show in file manager and Open of a `.txt`
    file, runs only when `SCRYNE_TEST_REAL_OPENER=1`,

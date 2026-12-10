@@ -94,7 +94,7 @@ prototype.
    | Install | `install.sh` and `install.ps1`; updating both programs together |
    | The daemon | Starting it on demand, or at login with `scryned service` |
    | First start | The first `scry` and its keyboard and image checks |
-   | Agents and shells | The detected built-in catalog; pinning a profile or adding one in the daemon's `settings.toml` |
+   | Agents and shells | The detected built-in catalog; pinning a profile or adding one in the daemon's `settings.toml` with Edit workspace settings… |
    | Watch rules | A `tunnel` profile whose `command` runs a tunnel script, with rules raising Needs auth on a password or passcode prompt and Needs input on a sign-in URL; `scry report` and OSC 7501 for a script that reports attention itself |
    | Projects | Adding local projects |
    | Remote workspaces | `scry login --ssh`, `--podman`, `--docker` and `--url`, and Add workspace… |

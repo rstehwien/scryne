@@ -140,7 +140,8 @@ Goal: every file and folder operation is available in `scry tui`.
 - [ ] New folder, Rename, Move to…, Copy to…, Duplicate and Move to Trash in the
       navigator context menu, palette and menus (`tui/commands.rs`, `tui/menus.rs`).
 - [ ] New file creates missing folders (`tui/newfile.rs`).
-- [ ] One dialog per command; folder picker across connected workspaces.
+- [ ] One dialog per command; a location browser stepping workspace, project,
+      then folder, as one component that 020's Save as reuses.
 - [ ] Trash confirmation; Delete permanently with a second confirmation.
 - [ ] Conflict dialog with Replace or another name.
 - [ ] Open documents follow renames; deleted ones show Deleted on host with Save
@@ -168,6 +169,8 @@ Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on l
 ### Tasks
 - [ ] Recovery store in the client state directory: per-document records,
       atomic commits, 1 GiB budget, single-instance lock.
+- [ ] A record may have no location, holding a name and project instead and no
+      base or revision, so 020's scratches need no format change.
 - [ ] Checkpoints at least every two seconds, at state transitions and on
       shutdown, driven by an injectable clock.
 - [ ] Restore on launch, connected or not; reconcile through Review.
@@ -175,7 +178,8 @@ Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on l
 - [ ] Recovery impaired with Save and export; read-only second instance.
 
 ### Acceptance criteria
-- Tests cover checkpoint timing, restore, release, budget, write failure and the lock.
+- Tests cover checkpoint timing, restore, release, budget, write failure and the lock,
+  and a record with no location surviving a restart.
 - A test kills `scry tui` mid-edit, restarts it and finds the draft restored.
 - A second `scry tui` against the same client directory opens documents
   read-only and says why.

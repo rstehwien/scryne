@@ -92,8 +92,9 @@ behave as before.
 
 1. Files and folders in the navigator, and the palette, offer New file, New
    folder, Rename, Move to…, Copy to…, Duplicate and Move to Trash. Each asks
-   for what it needs in one dialog. Move to… and Copy to… pick a folder in any
-   connected workspace.
+   for what it needs in one dialog. Move to… and Copy to… pick a folder in
+   Scry's own location browser, which steps through a connected workspace,
+   one of its projects, then a folder in that project's Files tree.
 2. New file accepts a name containing new folders and creates them.
 3. Move to Trash names what goes and asks for confirmation. Where the host has
    no Trash, it offers Delete permanently with a second confirmation naming the
@@ -108,7 +109,9 @@ behave as before.
 
 1. `scry tui` keeps a recovery record for each document in Editing draft: the
    workspace, location, encoding, base bytes and revision, the current draft and
-   its generation, and any pending save.
+   its generation, and any pending save. A record may have no location: it
+   then holds a name and project instead, has no base or revision, and is
+   restored without Review.
 2. Records are committed atomically at least every two seconds while changes
    continue, at every state transition, and on orderly shutdown.
 3. On launch, every record is restored as an open document in Editing draft,
@@ -135,6 +138,7 @@ behave as before.
    daemons.
 3. TUI tests cover each command's dialog, conflicts and Replace, document
    following on rename, Deleted on host, and the recovery store's checkpoint,
-   restore, release and lock with a controllable clock.
+   restore, release and lock with a controllable clock, and a record with no
+   location kept and restored.
 4. A test kills `scry tui` mid-edit, restarts it and finds the draft restored.
 5. The walkthrough gains a scenario per operation and a crash-recovery scenario.

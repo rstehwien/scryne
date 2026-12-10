@@ -31,7 +31,7 @@ from keys.
    | Folder | New file, New folder, New agent here, New shell here · Rename, Copy path · Move to Trash |
    | Project folder | New file, New folder, New agent here, New shell here · Copy path · Remove from project |
    | Project | New agent, New shell, New file · New project…, Add folder…, Rename, Activate · Remove |
-   | Workspace | Add workspace…, New project… · Reconnect, Rename · Remove, Forget and revoke… |
+   | Workspace | Add workspace…, New project… · Reconnect, Rename, Edit workspace settings… · Remove, Forget and revoke… |
    | Agent, shell, including under `No project` | Copy · Focus, Rename, Move to project…, Scroll history · End, Resume, Remove |
    | Tab | Close, Close others, Keep open · Split right, Split down, Move to group… · Copy path, Reveal in Files |
    | Source text | Cut, Copy, Paste · New file, New agent here, New shell here |

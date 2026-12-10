@@ -79,7 +79,7 @@ its `.txt` screens give exact characters.
 
 | Target | Commands |
 | --- | --- |
-| Workspace | Add workspace…, Rename, Remove, Forget and revoke…, Reconnect |
+| Workspace | Add workspace…, Rename, Remove, Forget and revoke…, Reconnect, Edit workspace settings… |
 | Project | New project…, Rename, Remove, Add folder…, Activate |
 | Project folder | Remove from project |
 | Agent, shell | Rename, Move to project…, End, Resume, Remove |

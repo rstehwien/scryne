@@ -1,22 +1,24 @@
-# Spec 020-editing: selection, clipboard, find and replace, Find in files and scratch New file
+# Spec 020-editing: selection, clipboard, find and replace, Find in files and scratches
 
 ## Goal
 
-Editing a file in `scry tui` covers what a developer does daily without
-another editor: select with keys and mouse, cut, copy and paste, find and
-replace in a document, go to a line, find text across a project, reveal a
-file in its project's tree, and start a new file without naming it first. Text in Preview, Diff and terminal views
-can be selected and copied.
+Editing in `scry tui` covers daily work without another editor: selection,
+clipboard, find and replace, go to line, Find in files, Reveal in Files,
+scratches that need no name, and Save as anywhere. Text in Preview, Diff and
+terminal views selects and copies as Source does.
 
 ## Values
 
 | Element | Draw | Roles |
 | --- | --- | --- |
 | Selection | Background over the selected cells | `selection` |
+| History view cursor | One cell, on the bottom line shown when the history view opens | `cursor` |
 | Find bar | One row at the top of the document: query, `Aa`, `.*`, match count, `‹` `›`; a second row for Replace | `input`, `button`, `search.match` |
 | Line numbers | Right-aligned gutter in Source | `gutter`, `line.current` |
 | Find in files results | A tab: one header row per file, then `line: text` rows with the match highlighted | `title`, `search.match` |
-| Untitled draft tab | `Untitled-N` in italic with the modified dot | `tab.modified` |
+| Scratch tab | `Scratch-N` in italic | `tab.*` |
+| Scratch group | Under its project after Shells and before Files, drawn only while it has a scratch; one row per scratch: its name, then its first line | `text`, `text.muted` |
+| Location browser | A dialog with one list per step (workspace, project, folder) and then a name field; the path chosen so far above the list | `surface.raised`, `input` |
 
 ## Selection
 
@@ -27,29 +29,43 @@ can be selected and copied.
    line, and Shift+click extends to the click.
 3. Typing or pasting replaces the selection; Backspace and Delete remove it.
    Moving without Shift clears it.
-4. Ctrl+Left and Right move by word in Source.
-5. In Preview and Diff, drag, double-click and triple-click select the text
-   shown and Ctrl+A selects all, for copying only.
-6. In a terminal view, a drag selects text on its screen or in its history
-   view and copies it on release, as terminal emulators do; the selection
-   stays until the next click or key. Programs that ask for the mouse still
-   do not get it.
+4. Ctrl+Left and Right move by word in Source, Preview and Diff.
+5. Preview and Diff select as Source does, by character with the keys in 1
+   and with the mouse, for copying only. Their cursor moves through the text
+   shown; in Preview, Space toggles the checkbox and Enter adds a comment at
+   the cursor's block.
+6. In a Preview table a selection runs cell by cell in reading order; an
+   image or diagram is selected whole.
+7. In a terminal view the mouse selects as in 2, on its screen or in its
+   history view, and the selection stays until the next click or a key sent
+   to the program. Releasing the mouse copies nothing. Programs that ask for
+   the mouse do not get it.
+8. On a terminal's live screen keys go to the program, except that Shift
+   with the arrows, Home and End extends a selection that already exists.
+9. A terminal's history view shows a cursor. The arrows, Home, End, PageUp,
+   PageDown, Ctrl+Home and Ctrl+End move it, scrolling to keep it shown, and
+   with Shift extend a selection. Escape clears a selection, then returns to the live
+   screen; keys Scry does not use return there and go to the program.
 
 ## Clipboard
 
 1. Cut (Ctrl+X), Copy (Ctrl+C) and Paste (Ctrl+V) act on the selection in
    documents and are in the document-text context menu; Preview and Diff
-   offer Copy only. In a terminal view,
-   Ctrl+C goes to the program; Ctrl+Shift+C copies only where the terminal
-   delivers it distinctly, and the context menu's Copy always does.
-2. Copying uses the existing host route: this machine's clipboard when
+   offer Copy only.
+2. In a terminal view, Ctrl+C with a selection copies it and clears it;
+   without one, Ctrl+C goes to the program, so a second press interrupts.
+   Ctrl+V goes to the program; text pastes with the terminal's own paste.
+   Ctrl+Shift+C copies where the terminal delivers it distinctly, and the
+   context menu's Copy always does.
+3. Copying uses the existing host route: this machine's clipboard when
    `scry tui` runs on the machine whose display it uses, otherwise OSC 52
    through the terminal.
-3. Paste reads this machine's clipboard when it has one; otherwise it says
+4. Paste reads this machine's clipboard when it has one; otherwise it says
    to use the terminal's own paste, which arrives as bracketed paste.
-4. Copying from Preview copies the rendered text, without Markdown markers;
-   Copy as Markdown, in its context menu, copies the source lines behind
-   the selection.
+5. Copying from Preview copies the rendered text without Markdown markers, a
+   table's cells separated by tabs and an image as its alt text; Copy as
+   Markdown, in its context menu, copies the source lines behind the
+   selection.
 
 ## Find and replace
 
@@ -104,35 +120,51 @@ can be selected and copied.
    and folders above it and scrolling it into view. A filter that would
    hide the file is set to All first.
 
-## New file
+## New file and scratches
 
-1. New file opens an untitled draft in the target folder's project, with no
-   name and nothing written to the host. Its record lives in the recovery
-   store, so it survives a crash or quit like any draft.
-2. The first Save asks for a name, starting in the folder where New file ran;
-   a name with new folders creates them. The save creates the file only if
-   absent; a conflict offers another name or Replace. The file then shows in
-   the tree and the tab takes its name.
-3. Closing an untitled draft with text asks to Save, Discard or Cancel.
-4. Save as… saves any document under a new name and keeps the original.
+1. New file asks for the name first, starting in the folder it ran from (a
+   document's own folder; the active project's first folder from the palette
+   or an empty area), then opens the empty draft; its first Save creates the
+   file only if absent, and a conflict offers another name or Replace.
+2. New scratch (Ctrl+N, Ctrl+K f n, the palette) opens `Scratch-N` in the
+   active project at once, with no path and nothing written to the host. Its
+   record in the recovery store has no location, so it survives a crash or
+   quit.
+3. Closing a scratch's tab hides it without asking, and it stays hidden
+   across restarts. Selecting a scratch in the Scratch group reopens it, and
+   Find file matches scratch names.
+4. Discard scratch…, in the Scratch row's and the tab's context menus and
+   the palette, asks once, naming the scratch and its line count, then
+   deletes it for good.
+5. Save as… opens Scry's own location browser, which Move to… and Copy to…
+   also use. It steps through workspace, project, a folder in that project's
+   Files tree, then the name, which may contain new folders, starting at the
+   document's folder or a scratch's project.
+6. Save as keeps the original file and follows New file's create and
+   conflict rules. A scratch saved this way becomes that file and leaves the
+   Scratch group.
 
 ## Acceptance
 
-1. Model tests cover each selection key and mouse gesture, replacement by
-   typing and paste, word motion, find with case and regex, Replace and
-   Replace all as one undo step, and go to line.
-   A test sets a file's language and opens files to fill the recent list,
-   restarts, and finds both kept.
+1. Model tests cover each selection key and mouse gesture in Source,
+   Preview, Diff and a terminal's history view, replacement by typing and
+   paste, word motion, Ctrl+C in a terminal view with and without a
+   selection, find with case and regex, Replace and Replace all as one undo
+   step, and go to line. A test sets a file's language and opens files to
+   fill the recent list, restarts, and finds both kept.
 2. End-to-end tests: copy in Source, Preview and a terminal view, with the
-   copied text read from the OSC 52 sequence; Find in files across two
-   folders, and with the workspace scope across another project's root,
-   opening a result at its line, cancelling, and the limit note;
-   Reveal in Files from a result and from a tab, for a file three folders
-   down in a collapsed, name-filtered tree, finds it selected and shown;
-   New file, typed, killed, restored and saved by name into a new folder,
-   then New agent here in that folder reads the file.
+   copied text read from the OSC 52 sequence, and a mouse release in a
+   terminal view sending none; Find in files across two folders, and with
+   the workspace scope across another project's root, opening a result at
+   its line, cancelling, and the limit note; Reveal in Files from a result
+   and from a tab, for a file three folders down in a collapsed,
+   name-filtered tree, finds it selected and shown; a scratch typed, closed,
+   killed and restored still hidden, reopened from the Scratch group, then
+   saved with Save as into a new folder of another project, where New agent
+   here reads the file; Discard scratch removes another for good.
 3. Tests never reach the developer's clipboard: `scry tui` under test has no
    display variables. A test of this machine's clipboard runs only when
    `SCRYNE_TEST_REAL_CLIPBOARD=1`, which CI sets.
-4. Review captures show a selection in each view, the find bar with
-   Replace, line numbers, Find in files results and an untitled tab.
+4. Review captures show a selection in each view, the history view's
+   cursor, the find bar with Replace, line numbers, Find in files results,
+   a scratch tab with the Scratch group, and the location browser.
