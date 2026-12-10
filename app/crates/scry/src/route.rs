@@ -20,6 +20,7 @@ use scryne_protocol::types::Id;
 use scryned::daemon;
 use scryned::paths::Paths;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 
 use crate::native::{self, Dial, Endpoint};
 use crate::profiles::{Engine, Route, Trust};
@@ -27,7 +28,7 @@ use crate::run::{Error, Result, failed, local, mint};
 
 /// What `scry remote login` prints: the descriptor and a token minted for
 /// this login.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
     pub descriptor: Descriptor,
@@ -54,12 +55,63 @@ fn quote(word: &str) -> String {
 
 /// `ssh` without a PTY, escape character, agent, X11 or port forwarding,
 /// running `command` on `destination`. Host verification is `ssh`'s own.
-fn ssh_args(destination: &str, command: &[&str]) -> Vec<OsString> {
+/// `batch` adds `BatchMode`: `ssh` asks nothing and fails instead.
+fn ssh_args(destination: &str, command: &[&str], batch: bool) -> Vec<OsString> {
     let command = command.iter().map(|word| quote(word)).collect::<Vec<_>>().join(" ");
-    ["-T", "-a", "-x", "-e", "none", "-o", "ClearAllForwardings=yes", destination, &command]
-        .into_iter()
+    let batch: &[&str] = if batch { &["-o", "BatchMode=yes"] } else { &[] };
+    ["-T", "-a", "-x", "-e", "none", "-o", "ClearAllForwardings=yes"]
+        .iter()
+        .chain(batch)
+        .chain(&[destination, command.as_str()])
         .map(OsString::from)
         .collect()
+}
+
+/// How the administration channel may ask the user anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking {
+    /// `scry login`: its prompts and standard error are the terminal's.
+    Terminal,
+    /// `scry tui`: `ssh` runs in `BatchMode` and its standard error is
+    /// captured; a failure only an answer would avoid says so
+    /// ([`Refused::asks`]).
+    Never,
+    /// `scry tui`, suspended: `ssh` asks in the terminal, which is its
+    /// standard input; its standard error passes through to the terminal
+    /// and is kept for a failure's message.
+    Suspended,
+}
+
+/// Why a bootstrap brought no token.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub message: String,
+    /// A `BatchMode` `ssh` failed for want of an answer: a host key not yet
+    /// known, a password or a key's passphrase.
+    pub asks: bool,
+}
+
+impl From<Refused> for Error {
+    fn from(refused: Refused) -> Self {
+        failed(refused.message)
+    }
+}
+
+/// Whether `ssh`, run in `BatchMode`, failed where it would have asked:
+/// for a host key it does not know yet, or for a password or a key's
+/// passphrase (`BatchMode` skips a protected key, so its refusal reads as
+/// any key's). Only `ssh`'s own failures count, which exit with 255; a
+/// changed or revoked host key, which no answer accepts under strict
+/// checking, and an unreachable host do not.
+pub fn asks(code: Option<i32>, said: &str) -> bool {
+    if code != Some(255) {
+        return false;
+    }
+    let host_key = said.contains("Host key verification failed")
+        && !said.contains("requested strict checking")
+        && !said.contains("HAS CHANGED")
+        && !said.contains("REVOKED");
+    host_key || said.contains("Permission denied")
 }
 
 /// `<engine> exec`, without a PTY, of `command` in `container`; `-i` gives it
@@ -108,7 +160,7 @@ pub fn endpoint(route: &Route, trust: Option<&Trust>, start: bool) -> Result<End
             if start {
                 command.push("--start");
             }
-            let dial = Dial::Helper { program: ssh_program(), args: ssh_args(destination, &command) };
+            let dial = Dial::Helper { program: ssh_program(), args: ssh_args(destination, &command, false) };
             Endpoint { url: BRIDGED.into(), dial, tls }
         }
         Route::Container { published: Some(address), .. } => {
@@ -123,17 +175,21 @@ pub fn endpoint(route: &Route, trust: Option<&Trust>, start: bool) -> Result<End
 }
 
 /// Runs `scry remote login` over the administration channel once: `ssh`
-/// for an SSH route, `exec` for a container. Its standard error, prompts
-/// and host-key questions included, is the user's; `quiet` captures it
-/// instead, into a failure's message, as `scry tui` needs.
-pub async fn bootstrap(route: &Route, label: &str, start: bool, quiet: bool) -> Result<Bootstrap> {
+/// for an SSH route, `exec` for a container. `asking` says whether its
+/// prompts and standard error are the terminal's ([`Asking`]).
+pub async fn bootstrap(
+    route: &Route,
+    label: &str,
+    start: bool,
+    asking: Asking,
+) -> std::result::Result<Bootstrap, Refused> {
     let (program, args) = match route {
         Route::Ssh { destination, scry } => {
             let mut command = vec![scry.as_str(), "remote", "login", "--label", label];
             if start {
                 command.push("--start");
             }
-            (ssh_program(), ssh_args(destination, &command))
+            (ssh_program(), ssh_args(destination, &command, asking == Asking::Never))
         }
         Route::Container { engine, container, user, scry, .. } => {
             let command = [scry.as_str(), "remote", "login", "--label", label];
@@ -142,25 +198,47 @@ pub async fn bootstrap(route: &Route, label: &str, start: bool, quiet: bool) -> 
         Route::Local | Route::Wss { .. } => unreachable!("only SSH and container routes bootstrap"),
     };
     let name = program.to_string_lossy().into_owned();
-    let output = tokio::process::Command::new(&program)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(if quiet { Stdio::piped() } else { Stdio::inherit() })
-        .output()
-        .await
-        .map_err(|error| failed(format!("cannot run {name}: {error}")))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
+    let refused = |message: String| Refused { message, asks: false };
+    let mut command = tokio::process::Command::new(&program);
+    command.args(&args).stdout(Stdio::piped());
+    match asking {
+        Asking::Terminal => command.stdin(Stdio::null()).stderr(Stdio::inherit()),
+        Asking::Never => command.stdin(Stdio::null()).stderr(Stdio::piped()),
+        Asking::Suspended => command.stdin(Stdio::inherit()).stderr(Stdio::piped()),
+    };
+    let mut child = command.spawn().map_err(|error| refused(format!("cannot run {name}: {error}")))?;
+    let (Some(mut stdout), stderr) = (child.stdout.take(), child.stderr.take()) else {
+        unreachable!("standard output is piped")
+    };
+    let echo = asking == Asking::Suspended;
+    let said = tokio::spawn(async move {
+        let Some(mut stderr) = stderr else { return Vec::new() };
+        let mut kept = Vec::new();
+        let mut buffer = [0; 1024];
+        while let Ok(n @ 1..) = stderr.read(&mut buffer).await {
+            if echo {
+                let mut terminal = std::io::stderr();
+                let _ = terminal.write_all(&buffer[..n]).and_then(|()| terminal.flush());
+            }
+            kept.extend_from_slice(&buffer[..n]);
+        }
+        kept
+    });
+    let mut printed = Vec::new();
+    let read = stdout.read_to_end(&mut printed).await;
+    let status = child.wait().await.map_err(|error| refused(format!("{name} did not finish: {error}")))?;
+    let said = said.await.unwrap_or_default();
+    read.map_err(|error| refused(format!("cannot read {name}'s output: {error}")))?;
+    if !status.success() {
+        let said = String::from_utf8_lossy(&said);
         let said = said.trim();
+        let asks = asking == Asking::Never && matches!(route, Route::Ssh { .. }) && asks(status.code(), said);
         let said = if said.is_empty() { String::new() } else { format!(": {said}") };
-        return Err(failed(format!(
-            "{name} could not read the daemon's descriptor ({}); no token was received{said}",
-            output.status
-        )));
+        let message = format!("{name} could not read the daemon's descriptor ({status}); no token was received{said}");
+        return Err(Refused { message, asks });
     }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|error| failed(format!("an unreadable answer from the daemon's host: {error}")))
+    serde_json::from_slice(&printed)
+        .map_err(|error| refused(format!("an unreadable answer from the daemon's host: {error}")))
 }
 
 /// The engine a `--podman` or `--docker` login names.
@@ -227,9 +305,50 @@ mod tests {
         assert_eq!(quote("scry box"), "'scry box'");
         assert_eq!(quote("it's"), r"'it'\''s'");
         assert_eq!(quote(""), "''");
-        let args = ssh_args("box", &["/x y/scry", "remote", "login", "--label", "scry box"]);
+        let args = ssh_args("box", &["/x y/scry", "remote", "login", "--label", "scry box"], false);
         assert_eq!(args.last().unwrap(), "'/x y/scry' remote login --label 'scry box'");
         assert!(args.contains(&OsString::from("-T")), "no PTY");
+        assert!(!args.contains(&OsString::from("BatchMode=yes")));
+        let batch = ssh_args("box", &["scry", "remote", "login"], true);
+        let at = batch.iter().position(|arg| arg == "BatchMode=yes").expect("BatchMode");
+        assert_eq!(batch[at - 1], "-o");
+        assert!(at < batch.iter().position(|arg| arg == "box").unwrap(), "an option, before the destination");
+    }
+
+    /// What OpenSSH prints when `BatchMode` stops it, and other failures.
+    #[test]
+    fn a_batch_mode_failure_that_an_answer_would_avoid_asks() {
+        let changed = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+            @    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n\
+            Host key for [127.0.0.1]:42517 has changed and you have requested strict checking.\n\
+            Host key verification failed.";
+        let strict = "No ED25519 host key is known for [127.0.0.1]:42517 and you have requested strict checking.\n\
+            Host key verification failed.";
+        let revoked = "@       WARNING: REVOKED HOST KEY DETECTED!               @\nHost key verification failed.";
+        let asking = [
+            "Host key verification failed.",
+            "dev@box: Permission denied (publickey).",
+            "dev@box: Permission denied (publickey,password).",
+            "dev@box: Permission denied (keyboard-interactive).",
+        ];
+        for said in asking {
+            assert!(asks(Some(255), said), "{said}");
+            assert!(!asks(Some(1), said), "the remote command's own failure: {said}");
+            assert!(!asks(None, said), "a signal: {said}");
+        }
+        let other = [
+            changed,
+            strict,
+            revoked,
+            "ssh: connect to host 127.0.0.1 port 1: Connection refused",
+            "ssh: Could not resolve hostname nonexistent.invalid: Name or service not known",
+            "kex_exchange_identification: read: Connection reset by peer",
+            "Received disconnect from 127.0.0.1 port 22:2: Too many authentication failures",
+            "",
+        ];
+        for said in other {
+            assert!(!asks(Some(255), said), "{said}");
+        }
     }
 
     #[test]

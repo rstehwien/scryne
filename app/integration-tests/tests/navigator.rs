@@ -195,3 +195,126 @@ fn add_workspace_for_a_podman_container() {
 fn add_workspace_for_a_docker_container() {
     add_container("docker");
 }
+
+/// The harness's `sshd` on beta's world, whose daemon a session there
+/// reaches, or why the test skips.
+#[cfg(unix)]
+fn ssh_server(test: &str) -> Option<(Sandbox, scryne_integration_tests::Sshd)> {
+    use scryne_integration_tests::require::skip;
+    use scryne_integration_tests::sshd::SSHD_PLACES;
+    use scryne_integration_tests::{Sshd, find};
+    let Some(sshd) = find("sshd", SSHD_PLACES) else {
+        skip(test, "sshd", "no sshd on this host");
+        return None;
+    };
+    for program in ["ssh", "ssh-keygen"] {
+        if find(program, &[]).is_none() {
+            skip(test, "sshd", &format!("no {program} on this host"));
+            return None;
+        }
+    }
+    let sandbox = Sandbox::empty();
+    let server = Sshd::start(&sandbox.beta, &sshd);
+    Some((sandbox, server))
+}
+
+/// `scry tui` from no profiles with `ssh` as `wrapper`, Add workspace… for
+/// the SSH host `route-test` with this build's `scry` on it, submitted.
+#[cfg(unix)]
+fn add_over_ssh(sandbox: &Sandbox, wrapper: &std::path::Path) -> Tty {
+    let tty = sandbox.started_empty(140, 32, &[("SCRY_SSH", wrapper.to_str().unwrap())]);
+    tty.click(tty.shot().locate("Add workspace…"));
+    tty.wait_for("asks nothing");
+    tty.key(Key::Right);
+    tty.wait_for("user@host");
+    tty.key(Key::Down);
+    tty.type_text("route-test");
+    tty.key(Key::Down);
+    tty.keys(&[Key::Backspace; 4]);
+    tty.paste(scryne_integration_tests::scry().to_str().unwrap());
+    tty.key(Key::Enter);
+    tty
+}
+
+/// The wrapper runs that minted a token (`scry remote login`), each true
+/// when it ran in `BatchMode`.
+#[cfg(unix)]
+fn logins(server: &scryne_integration_tests::Sshd) -> Vec<bool> {
+    let calls = server.calls();
+    calls.iter().filter(|call| call.contains("remote login")).map(|call| call.contains("BatchMode=yes")).collect()
+}
+
+/// Spec acceptance 3, SSH: with the host key known, the `BatchMode` run
+/// mints the token and the workspace connects; `scry tui` never suspends.
+#[cfg(unix)]
+#[test]
+fn add_workspace_over_ssh_asks_nothing_when_ssh_needs_no_answer() {
+    let Some((sandbox, server)) = ssh_server("add_workspace_over_ssh_asks_nothing_when_ssh_needs_no_answer") else {
+        return;
+    };
+    let tty = add_over_ssh(&sandbox, &server.trusting);
+    connected(&tty, "route-test", "ssh");
+    assert_eq!(logins(&server), [true], "one run, in BatchMode: {:?}", server.calls());
+    let profiles = sandbox.alpha.profiles();
+    assert!(profiles.contains("\"route-test\"") && profiles.contains("\"destination\": \"route-test\""), "{profiles}");
+}
+
+/// Spec acceptance 3, SSH: a host whose key is not the known one fails in
+/// `BatchMode` for a reason no answer changes, so the dialog says why at
+/// once, its values kept, and nothing is stored.
+#[cfg(unix)]
+#[test]
+fn add_workspace_over_ssh_to_a_mistrusted_host_says_why() {
+    let Some((sandbox, server)) = ssh_server("add_workspace_over_ssh_to_a_mistrusted_host_says_why") else {
+        return;
+    };
+    let tty = add_over_ssh(&sandbox, &server.mistrusting);
+    let shot = tty.wait_for("Not added:");
+    assert!(shot.contains("Host key") && shot.contains("route-test"), "{}", shot.text());
+    assert_eq!(logins(&server), [true], "no run in the terminal: {:?}", server.calls());
+    assert!(!sandbox.alpha.profiles().contains("route-test"), "{}", sandbox.alpha.profiles());
+}
+
+/// Spec acceptance 3, SSH: a host key `ssh` does not know fails in
+/// `BatchMode`, so `scry tui` hands `ssh` the terminal to ask. Answered
+/// `no`, the TUI returns to the dialog with `ssh`'s reason; tried again
+/// and answered `yes`, it returns and the workspace connects.
+#[cfg(unix)]
+#[test]
+fn add_workspace_over_ssh_suspends_while_ssh_asks() {
+    let Some((sandbox, server)) = ssh_server("add_workspace_over_ssh_suspends_while_ssh_asks") else {
+        return;
+    };
+    let tty = add_over_ssh(&sandbox, &server.asking);
+    let shot = tty.wait_for("continue connecting");
+    assert!(shot.contains("asks before workspace route-test is added"), "{}", shot.text());
+    tty.type_text("no");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Not added:");
+    assert!(shot.contains("Host key verification failed") && shot.contains("route-test"), "{}", shot.text());
+    assert_eq!(logins(&server), [true, false], "{:?}", server.calls());
+
+    tty.key(Key::Enter);
+    tty.wait_for("continue connecting");
+    tty.type_text("yes");
+    tty.key(Key::Enter);
+    connected(&tty, "route-test", "ssh");
+    assert_eq!(logins(&server), [true, false, true, false], "{:?}", server.calls());
+    assert!(sandbox.alpha.profiles().contains("\"route-test\""), "{}", sandbox.alpha.profiles());
+}
+
+/// Ctrl+C at `ssh`'s question ends `ssh`, not `scry tui`: the TUI comes
+/// back with the dialog saying why, its values kept.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_at_ssh_s_question_returns_to_the_dialog() {
+    let Some((sandbox, server)) = ssh_server("ctrl_c_at_ssh_s_question_returns_to_the_dialog") else {
+        return;
+    };
+    let tty = add_over_ssh(&sandbox, &server.asking);
+    tty.wait_for("continue connecting");
+    tty.key(Key::Ctrl('c'));
+    let shot = tty.wait_for("Not added:");
+    assert!(shot.contains("route-test"), "{}", shot.text());
+    assert!(!sandbox.alpha.profiles().contains("route-test"), "{}", sandbox.alpha.profiles());
+}

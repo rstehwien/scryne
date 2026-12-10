@@ -12,7 +12,8 @@ use crate::{World, free_port};
 pub const SSHD_PLACES: &[&str] = &["/usr/sbin/sshd", "/usr/local/sbin/sshd", "/opt/homebrew/sbin/sshd"];
 
 /// An unprivileged `sshd` with its own host key, an authorized user key, and
-/// `ssh` wrappers that verify the host against a known key or another one.
+/// `ssh` wrappers that verify the host against a known key or another one,
+/// or know no key and ask. Each wrapper notes its arguments ([`Sshd::calls`]).
 /// Sessions get the world's directories and HOME ([`session_env`]), as the
 /// daemon's host would have them, and run no `~/.ssh/rc`. Killed when
 /// dropped.
@@ -22,6 +23,12 @@ pub struct Sshd {
     pub trusting: PathBuf,
     /// An `ssh` that knows another key for the host.
     pub mistrusting: PathBuf,
+    /// An `ssh` that knows no key for the host, not in `BatchMode` of its
+    /// own: without `BatchMode` it asks whether to trust the key, on the
+    /// terminal, and once answered `yes` knows it.
+    pub asking: PathBuf,
+    /// Where the wrappers note their arguments, a line a run.
+    calls: PathBuf,
 }
 
 impl Sshd {
@@ -64,27 +71,37 @@ impl Sshd {
             std::fs::write(&path, format!("[127.0.0.1]:{port} {public}")).unwrap();
             path
         };
-        let wrapper = |name: &str, known_hosts: &Path| {
+        let calls = dir.join("calls");
+        let wrapper = |name: &str, known_hosts: &Path, checking: &str| {
             let client = dir.join(format!("{name}.config"));
             std::fs::write(
                 &client,
                 format!(
                     "Host route-test\n  HostName 127.0.0.1\n  Port {port}\n  IdentityFile {key}\n  IdentitiesOnly yes\n  \
-                     UserKnownHostsFile {known}\n  GlobalKnownHostsFile /dev/null\n  StrictHostKeyChecking yes\n  \
-                     BatchMode yes\n  LogLevel ERROR\n",
+                     UserKnownHostsFile {known}\n  GlobalKnownHostsFile /dev/null\n  {checking}\n  LogLevel ERROR\n",
                     key = dir.join("user").display(),
                     known = known_hosts.display(),
                 ),
             )
             .unwrap();
             let script = dir.join(name);
-            std::fs::write(&script, format!("#!/bin/sh\nexec ssh -F {} \"$@\"\n", client.display())).unwrap();
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nprintf '%s %s\\n' {name} \"$*\" >> '{calls}'\nexec ssh -F '{config}' \"$@\"\n",
+                    calls = calls.display(),
+                    config = client.display(),
+                ),
+            )
+            .unwrap();
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
             script
         };
-        let trusting = wrapper("ssh-trusting", &known("known_hosts", "host"));
-        let mistrusting = wrapper("ssh-mistrusting", &known("known_hosts_wrong", "stranger"));
-        let mut sshd = Self { child, trusting, mistrusting };
+        let strict = "StrictHostKeyChecking yes\n  BatchMode yes";
+        let trusting = wrapper("ssh-trusting", &known("known_hosts", "host"), strict);
+        let mistrusting = wrapper("ssh-mistrusting", &known("known_hosts_wrong", "stranger"), strict);
+        let asking = wrapper("ssh-asking", &dir.join("known_hosts_asked"), "StrictHostKeyChecking ask");
+        let mut sshd = Self { child, trusting, mistrusting, asking, calls };
         for _ in 0..200 {
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return sshd;
@@ -96,6 +113,13 @@ impl Sshd {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("sshd never listened on {port}");
+    }
+}
+
+impl Sshd {
+    /// Each wrapper run so far: the wrapper's name and its arguments.
+    pub fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.calls).unwrap_or_default().lines().map(str::to_string).collect()
     }
 }
 

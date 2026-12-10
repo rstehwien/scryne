@@ -204,8 +204,10 @@ fn values_are_checked_before_a_login() {
     let podman = Dialog { way: Way::Podman, name: "c".into(), ..base.clone() };
     assert!(refused(Dialog { container: "-v".into(), ..podman.clone() }).contains("not a container"));
     assert!(refused(Dialog { container: "c1".into(), scry: " ".into(), ..podman }).contains("scry"));
-    let ssh = Dialog { way: Way::Ssh, destination: "dev@box".into(), name: "box".into(), ..base };
-    assert!(refused(ssh).contains("scry login --ssh dev@box"), "SSH inside scry tui is Phase 03's");
+    let ssh = Dialog { way: Way::Ssh, name: "box".into(), ..base };
+    assert!(refused(ssh.clone()).contains("not a destination"));
+    assert!(refused(Dialog { destination: "-oProxyCommand=x".into(), ..ssh.clone() }).contains("not a destination"));
+    assert!(refused(Dialog { destination: "dev@box".into(), scry: String::new(), ..ssh }).contains("scry"));
 
     let mut app = empty();
     app.add_workspace(Workspace::new("local", Id::new("w1").unwrap(), false));
@@ -261,6 +263,34 @@ fn a_containers_name_follows_until_one_is_typed() {
     );
     assert_eq!(asked.attempt.secret, Secret::Mint);
     assert_eq!(asked.name, "dev-boX");
+}
+
+/// SSH names the host and the scry on it; the name follows the host. The
+/// login asks nothing at first: its `ssh` runs in `BatchMode`, and only a
+/// failure that an answer would avoid suspends `scry tui` to ask.
+#[test]
+fn an_ssh_login_names_the_host_and_asks_nothing_at_first() {
+    let mut app = empty();
+    app.run(Cmd::AddWorkspace, Target::none());
+    press(&mut app, KeyCode::Right);
+    assert_eq!(dialog(&app).way, Way::Ssh);
+    assert!(screen(&mut app).contains("only when ssh needs a host key"), "{}", screen(&mut app));
+    press(&mut app, KeyCode::Down);
+    type_text(&mut app, "dev@box.lan");
+    assert_eq!(dialog(&app).name, "dev-box.lan");
+    let asked = login(&press(&mut app, KeyCode::Enter));
+    assert_eq!(asked.attempt.route, Route::Ssh { destination: "dev@box.lan".into(), scry: "scry".into() });
+    assert_eq!(asked.attempt.secret, Secret::Mint);
+    assert!(asked.attempt.quiet && asked.fetched.is_none());
+    assert_eq!(dialog(&app).running, Some(asked.request));
+
+    // The run in the terminal failed: the dialog says why, values kept.
+    app.login_failed(asked.request, "ssh could not read the daemon's descriptor".into());
+    let kept = dialog(&app);
+    assert_eq!((kept.destination.as_str(), kept.running), ("dev@box.lan", None));
+    assert!(screen(&mut app).contains("Not added: ssh could not read"), "{}", screen(&mut app));
+    let handed = handing_over(&asked);
+    assert!(handed.contains("ssh to dev@box.lan asks") && handed.contains("returns when ssh ends"), "{handed}");
 }
 
 /// A click on a route chooses it, on a field focuses it.

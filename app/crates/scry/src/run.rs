@@ -527,8 +527,9 @@ pub struct Attempt {
     /// The label of a token minted for it.
     pub label: String,
     pub secret: Secret,
-    /// Inside `scry tui`: the administration channel's standard error goes
-    /// into a failure's message instead of the terminal.
+    /// Inside `scry tui`: the administration channel asks nothing (`ssh`
+    /// runs in `BatchMode`) and its standard error goes into a failure's
+    /// message instead of the terminal.
     pub quiet: bool,
 }
 
@@ -564,8 +565,14 @@ pub(crate) fn mint(label: &str) -> Result<(Id, String)> {
 /// The core of a login: reaches the daemon by the route, gets a token
 /// secret, and opens a session with it. It stores nothing and prints
 /// nothing; only [`Secret::Read`] asks for anything. The local route starts
-/// the daemon when none answers.
-pub async fn sign_in(daemon: &Paths, installation: &Id, attempt: Attempt) -> Result<Signed> {
+/// the daemon when none answers. `fetched` is an SSH or container route's
+/// bootstrap already run, as `scry tui` runs one that asks.
+pub async fn sign_in(
+    daemon: &Paths,
+    installation: &Id,
+    attempt: Attempt,
+    fetched: Option<route::Bootstrap>,
+) -> Result<Signed> {
     let Attempt { route, workspace, trust, label, secret, quiet } = attempt;
     let given = |secret: Secret| match secret {
         Secret::Given(secret) if !secret.trim().is_empty() => Ok(secret.trim().to_string()),
@@ -593,7 +600,12 @@ pub async fn sign_in(daemon: &Paths, installation: &Id, attempt: Attempt) -> Res
         }
         Route::Ssh { .. } | Route::Container { .. } => {
             let start = matches!(route, Route::Ssh { .. });
-            let bootstrap = route::bootstrap(&route, &label, start, quiet).await?;
+            let asking = if quiet { route::Asking::Never } else { route::Asking::Terminal };
+            let bootstrap = if let Some(bootstrap) = fetched {
+                bootstrap
+            } else {
+                route::bootstrap(&route, &label, start, asking).await?
+            };
             let trust = Some(Trust::Pin { spki_sha256: bootstrap.descriptor.spki_sha256 });
             let endpoint = route::endpoint(&route, trust.as_ref(), start)?;
             let profile = Profile { route, workspace_id: bootstrap.descriptor.workspace_id, trust };
@@ -672,7 +684,7 @@ pub async fn login(context: &Context, name: Option<&str>, login: &Login) -> Resu
         quiet: false,
     };
     let installation = installation(&context.client)?;
-    let signed = sign_in(&context.daemon, &installation, attempt).await?;
+    let signed = sign_in(&context.daemon, &installation, attempt, None).await?;
     keep(&context.client, &name, &signed, &installation, true)?;
     println!("{name}\t{}", signed.profile.workspace_id.as_str());
     Ok(())

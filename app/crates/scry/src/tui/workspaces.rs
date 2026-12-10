@@ -3,7 +3,10 @@
 //! WSS URL) and a name, then logs in from inside `scry tui`. This machine
 //! starts the local daemon when none answers and mints its token with
 //! `scryned token new`, asking nothing; a container's token is minted over
-//! `exec`; a WSS route takes its token secret in a masked field.
+//! `exec`; a WSS route takes its token secret in a masked field. An SSH
+//! host's is minted over `ssh` in `BatchMode`; only when that run fails for
+//! want of an answer (a host key, a password, a passphrase) does the event
+//! loop suspend `scry tui` and run it again in the terminal ([`ask`]).
 //!
 //! The login is an [`Effect::AddWorkspace`] the event loop runs as a job
 //! ([`log_in`], the only I/O here): the core of `scry login`
@@ -59,7 +62,10 @@ impl Way {
     fn about(self) -> &'static str {
         match self {
             Self::ThisMachine => "Starts this machine's daemon if none runs and mints a token for it; asks nothing.",
-            Self::Ssh => "Runs `scry remote login` on the host over ssh, which mints a token there.",
+            Self::Ssh => {
+                "Runs `scry remote login` on the host over ssh, which mints a token there; asks in this terminal only \
+                 when ssh needs a host key, password or passphrase answered."
+            }
             Self::Podman | Self::Docker => {
                 "Runs `scry remote login` in the container over exec, which mints a token there; asks nothing."
             }
@@ -278,11 +284,12 @@ impl Dialog {
         let (route, workspace, trust, secret) = match self.way {
             Way::ThisMachine => (Route::Local, None, None, Secret::Mint),
             Way::Ssh => {
-                return Err(format!(
-                    "SSH login inside scry tui is not here yet; run `scry login --ssh {}` in a shell, then start \
-                     scry tui again",
-                    self.destination.trim()
-                ));
+                let destination = self.destination.trim().to_string();
+                route::operand("destination", &destination).map_err(|error| error.to_string())?;
+                if scry.is_empty() {
+                    return Err("give the path of scry on the host".into());
+                }
+                (Route::Ssh { destination, scry }, None, None, Secret::Mint)
             }
             Way::Podman | Way::Docker => {
                 let container = self.container.trim().to_string();
@@ -324,19 +331,22 @@ impl Dialog {
             }
         };
         let label = format!("scry {name}");
-        Ok(Login { request, name, attempt: Attempt { route, workspace, trust, label, secret, quiet: true }, ca })
+        let attempt = Attempt { route, workspace, trust, label, secret, quiet: true };
+        Ok(Login { request, name, attempt, ca, fetched: None })
     }
 }
 
 /// A login for the event loop to run: its request number, the new
-/// workspace's name, the attempt, and the CA file a WSS route trusts, read
-/// when the login runs.
+/// workspace's name, the attempt, the CA file a WSS route trusts, read
+/// when the login runs, and an SSH route's bootstrap once a run in the
+/// terminal fetched it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Login {
     pub request: u64,
     pub name: String,
     pub attempt: Attempt,
     pub ca: Option<PathBuf>,
+    pub fetched: Option<route::Bootstrap>,
 }
 
 /// What a login job, or the local daemon's check, reports.
@@ -352,33 +362,86 @@ pub enum News {
         request: u64,
         message: String,
     },
+    /// `ssh` in `BatchMode` failed where it would have asked: the event
+    /// loop suspends `scry tui` and runs it in the terminal ([`ask`]).
+    Asks {
+        login: Box<Login>,
+        /// Why the `BatchMode` run failed.
+        message: String,
+    },
     /// Whether a daemon on this machine answers, for the empty state.
     Local(bool),
 }
 
+/// How a login job ended short of a stored workspace.
+enum Short {
+    Failed(String),
+    Asks(String),
+}
+
 /// Runs a login: a name no profile has, the core of `scry login`, then the
 /// profile and secret stored. The profile becomes the current one only
-/// when none is.
+/// when none is. An SSH route's bootstrap runs first in `BatchMode`; when
+/// it fails for want of an answer, the news says so and nothing is stored.
 pub async fn log_in(client: ClientDirs, daemon: Paths, login: Login) -> News {
-    let Login { request, name, mut attempt, ca } = login;
+    let Login { request, name, mut attempt, ca, fetched } = login.clone();
     let result = async {
-        let profiles = Profiles::load(&client.config).map_err(|error| format!("profiles: {error}"))?;
+        let profiles = Profiles::load(&client.config).map_err(|error| Short::Failed(format!("profiles: {error}")))?;
         if profiles.profiles.contains_key(&name) {
-            return Err(format!("a connection profile named {name} exists already; choose another name"));
+            return Err(Short::Failed(format!(
+                "a connection profile named {name} exists already; choose another name"
+            )));
         }
         if let Some(ca) = ca {
-            attempt.trust = Some(run::trust(None, Some(&ca)).map_err(|error| error.to_string())?);
+            attempt.trust = Some(run::trust(None, Some(&ca)).map_err(|error| Short::Failed(error.to_string()))?);
         }
-        let installation = run::installation(&client).map_err(|error| error.to_string())?;
-        let signed = run::sign_in(&daemon, &installation, attempt).await.map_err(|error| error.to_string())?;
-        run::keep(&client, &name, &signed, &installation, false).map_err(|error| error.to_string())?;
+        let fetched = match (fetched, &attempt.route) {
+            (None, Route::Ssh { .. }) => {
+                match route::bootstrap(&attempt.route, &attempt.label, true, route::Asking::Never).await {
+                    Ok(bootstrap) => Some(bootstrap),
+                    Err(refused) if refused.asks => return Err(Short::Asks(refused.message)),
+                    Err(refused) => return Err(Short::Failed(refused.message)),
+                }
+            }
+            (fetched, _) => fetched,
+        };
+        let failed = |error: run::Error| Short::Failed(error.to_string());
+        let installation = run::installation(&client).map_err(failed)?;
+        let signed = run::sign_in(&daemon, &installation, attempt, fetched).await.map_err(failed)?;
+        run::keep(&client, &name, &signed, &installation, false).map_err(failed)?;
         Ok(signed)
     }
     .await;
     match result {
         Ok(signed) => News::Added { request, name, profile: signed.profile, secret: signed.secret },
-        Err(message) => News::Failed { request, message },
+        Err(Short::Failed(message)) => News::Failed { request, message },
+        Err(Short::Asks(message)) => News::Asks { login: Box::new(login), message },
     }
+}
+
+/// What `scry tui` prints on the terminal it hands to `ssh`, before `ssh`
+/// asks.
+pub fn handing_over(login: &Login) -> String {
+    let destination = match &login.attempt.route {
+        Route::Ssh { destination, .. } => destination.as_str(),
+        _ => "the host",
+    };
+    format!(
+        "scry tui: ssh to {destination} asks before workspace {name} is added; answer it here.\n\
+         scry tui returns when ssh ends.\n",
+        name = login.name,
+    )
+}
+
+/// Runs an SSH route's bootstrap again with the terminal as `ssh`'s, for
+/// the event loop to call while `scry tui` is suspended: the login with
+/// its bootstrap fetched, for [`log_in`] to finish, or why it failed.
+pub async fn ask(login: Login) -> Result<Login, String> {
+    let attempt = &login.attempt;
+    let fetched = route::bootstrap(&attempt.route, &attempt.label, true, route::Asking::Suspended)
+        .await
+        .map_err(|refused| refused.message)?;
+    Ok(Login { fetched: Some(fetched), ..login })
 }
 
 impl App {

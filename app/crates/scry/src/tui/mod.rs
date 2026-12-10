@@ -44,7 +44,8 @@
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |
 //! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps | 017/09 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
-//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news | 018/02 |
+//! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news | 018/02, 018/03 |
+//! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -96,6 +97,7 @@ pub mod scripted;
 pub mod scrollbar;
 pub mod style;
 pub mod summary;
+pub mod suspend;
 pub mod tabstrip;
 pub mod terminal;
 pub mod theming;
@@ -392,11 +394,14 @@ impl KeyboardFlags {
         }
     }
 
-    /// Writes the pop if the push was written and not popped yet.
-    pub fn pop(&self, out: &mut impl Write) {
-        if self.pushed.swap(false, Ordering::SeqCst) {
+    /// Writes the pop if the push was written and not popped yet; true
+    /// when it did.
+    pub fn pop(&self, out: &mut impl Write) -> bool {
+        let pushed = self.pushed.swap(false, Ordering::SeqCst);
+        if pushed {
             let _ = write_ansi(out, &PopKeyboardEnhancementFlags);
         }
+        pushed
     }
 }
 
@@ -420,7 +425,7 @@ fn write_ansi(out: &mut impl Write, command: &impl crossterm::Command) -> std::i
 fn pop_keyboard_on_panic() {
     let restore = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        KEYBOARD.pop(&mut stdout());
+        let _ = KEYBOARD.pop(&mut stdout());
         restore(info);
     }));
 }
@@ -494,6 +499,9 @@ impl Loops<'_> {
                 app.workspace_added(request, workspace);
             }
             workspaces::News::Failed { request, message } => app.login_failed(request, message),
+            // The event loop runs it in the terminal ([`suspended`]); a
+            // run with no terminal says why it failed.
+            workspaces::News::Asks { login, message } => app.login_failed(login.request, message),
             workspaces::News::Local(answers) => app.set_local_daemon(answers),
         }
     }
@@ -646,20 +654,19 @@ async fn interactive(
     }
     let _ = crossterm::execute!(stdout(), EnableBracketedPaste, EnableMouseCapture);
     let (keys, input) = unbounded_channel();
-    // Reading blocks, so it has a thread of its own; it ends with the process.
-    let reader = std::thread::Builder::new().name("scry-tui-input".into()).spawn(move || {
-        while let Ok(event) = crossterm::event::read() {
-            if keys.send(event).is_err() {
-                break;
-            }
-        }
-    });
+    // Reading blocks, so it has a thread of its own; it ends with the
+    // process. Its gate closes while `ssh` has the terminal.
+    let gate = Arc::new(suspend::Gate::default());
+    let reading = gate.clone();
+    let reader = std::thread::Builder::new()
+        .name("scry-tui-input".into())
+        .spawn(move || suspend::read_input(&reading, &keys, suspend::terminal_event));
     let result = match reader {
-        Ok(_) => event_loop(app, terminal, Inputs { input, updates, rendered, news }, loops, paths).await,
+        Ok(_) => event_loop(app, terminal, Inputs { input, updates, rendered, news, gate }, loops, paths).await,
         Err(error) => Err(failed(error)),
     };
     let _ = crossterm::execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
-    KEYBOARD.pop(&mut stdout());
+    let _ = KEYBOARD.pop(&mut stdout());
     ratatui::restore();
     result
 }
@@ -730,6 +737,52 @@ struct Inputs {
     rendered: UnboundedReceiver<Done>,
     /// Logins' news, and whether a daemon on this machine answers.
     news: UnboundedReceiver<workspaces::News>,
+    /// The input thread's, closed while another program has the terminal.
+    gate: Arc<suspend::Gate>,
+}
+
+/// An SSH login's `ssh` that must ask, run in the terminal: input stops,
+/// the terminal leaves `scry tui`'s modes, `ssh` runs with it as standard
+/// input and error, and however `ssh` ends, Ctrl+C included, the modes
+/// come back and the whole screen is drawn again. The login goes on as a
+/// job with what `ssh` fetched, or its dialog says why it failed.
+async fn suspended(
+    app: &mut App,
+    terminal: &mut ratatui::DefaultTerminal,
+    gate: &suspend::Gate,
+    mouse: bool,
+    loops: &Loops<'_>,
+    login: workspaces::Login,
+) -> run::Result<()> {
+    let request = login.request;
+    let mut out = stdout();
+    let left = suspend::leave(gate, &KEYBOARD, mouse, &mut out);
+    let _ = out.write_all(workspaces::handing_over(&login).as_bytes()).and_then(|()| out.flush());
+    // Ctrl+C at a prompt interrupts `ssh`; `scry tui`, in the same
+    // process group, keeps running.
+    let interrupts = interrupts();
+    let asked = workspaces::ask(login).await;
+    drop(interrupts);
+    suspend::enter(gate, &KEYBOARD, &left, &mut out);
+    terminal.clear().map_err(failed)?;
+    match asked {
+        Ok(login) => loops.log_in(app, login),
+        Err(message) => app.login_failed(request, message),
+    }
+    Ok(())
+}
+
+/// Takes Ctrl+C's signal from its default, ending the process, while it
+/// lives. On Unix the handler stays installed after, which an interactive
+/// `scry tui`, reading Ctrl+C as a key in raw mode, does not notice.
+#[cfg(unix)]
+fn interrupts() -> Option<tokio::signal::unix::Signal> {
+    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok()
+}
+
+#[cfg(windows)]
+fn interrupts() -> Option<tokio::signal::windows::CtrlC> {
+    tokio::signal::windows::ctrl_c().ok()
 }
 
 async fn event_loop(
@@ -739,7 +792,7 @@ async fn event_loop(
     loops: &mut Loops<'_>,
     paths: &Paths,
 ) -> run::Result<()> {
-    let Inputs { mut input, mut updates, mut rendered, mut news } = inputs;
+    let Inputs { mut input, mut updates, mut rendered, mut news, gate } = inputs;
     if app.wants_local_daemon() {
         loops.probe();
     }
@@ -822,7 +875,12 @@ async fn event_loop(
             }
             Some(heard) = news.recv() => {
                 app.set_now(Instant::now());
-                loops.heard(&mut app, heard);
+                match heard {
+                    workspaces::News::Asks { login, .. } => {
+                        Box::pin(suspended(&mut app, &mut terminal, &gate, mouse, loops, *login)).await?;
+                    }
+                    heard => loops.heard(&mut app, heard),
+                }
             }
             _ = tick.tick() => {
                 // The empty state's Connect to this machine follows the daemon.

@@ -269,16 +269,16 @@ Goal: Add workspace… and Connect to this machine log in from inside `scry tui`
 Goal: Add workspace… over SSH runs `ssh` in BatchMode and, only when `ssh` needs an answer, suspends `scry tui` to rerun it in the same terminal.
 
 ### Tasks
-- [ ] `route.rs`: a BatchMode run first (`-o BatchMode=yes` in
+- [x] `route.rs`: a BatchMode run first (`-o BatchMode=yes` in
       `ssh_args`); tell a failure that needs a prompt (host key, password,
       passphrase) from any other.
-- [ ] `tui/mod.rs`: suspend: pause the input thread (line 537) so it reads
+- [x] `tui/mod.rs`: suspend: pause the input thread (line 537) so it reads
       nothing, leave the alternate screen, raw mode, mouse capture and
       keyboard flags; run `ssh` with the terminal as its standard input and
       error and its output captured for the bootstrap; restore and redraw
       however it ends, Ctrl+C included.
-- [ ] A failed login returns to the dialog with the message and values.
-- [ ] `integration-tests/src/sshd.rs`: an `ssh` wrapper that knows no host
+- [x] A failed login returns to the dialog with the message and values.
+- [x] `integration-tests/src/sshd.rs`: an `ssh` wrapper that knows no host
       key, so `ssh` asks, beside `trusting` and `mistrusting`.
 
 ### Acceptance criteria
@@ -298,6 +298,65 @@ Goal: Add workspace… over SSH runs `ssh` in BatchMode and, only when `ssh` nee
 ### Notes
 - The harness's `sshd` is Unix-only; the Windows runner covers this
   phase's unit tests.
+
+### Evidence
+
+- **Modules added or changed.** `route.rs` (`ssh_args` takes `batch`,
+  adding `-o BatchMode=yes` before the destination; `Asking`: `Terminal`
+  for `scry login`, `Never` for the TUI's first run, `Suspended` for its
+  run in the terminal; `bootstrap` returns `Refused { message, asks }`;
+  `asks` tells a failure an answer would avoid from any other;
+  `Bootstrap` is `Clone`); `run.rs` (`sign_in` takes an already fetched
+  bootstrap; `quiet` means `Asking::Never`); `tui/workspaces.rs` (the SSH
+  route builds a login; `Login.fetched`; `News::Asks`; `log_in` runs an
+  SSH bootstrap in `BatchMode` first; `ask`, `handing_over`); new
+  `tui/suspend.rs` (`Gate`, `read_input`, `terminal_event`, `leave`,
+  `enter`); `tui/mod.rs` (the input thread reads through the gate;
+  `suspended` hands `ssh` the terminal, ignores Ctrl+C's signal meanwhile,
+  takes the terminal back and clears the screen; `KeyboardFlags::pop`
+  says whether it popped; module map); `integration-tests/src/sshd.rs`
+  (`asking` wrapper, every wrapper notes its arguments, `Sshd::calls`).
+- **Tests added.** route:
+  `a_batch_mode_failure_that_an_answer_would_avoid_asks` (OpenSSH 10.2's
+  messages, taken from a scratch `sshd`); suspend:
+  `a_closed_gate_reads_nothing_until_it_opens`,
+  `a_failed_read_ends_the_input_thread`; workspaces:
+  `an_ssh_login_names_the_host_and_asks_nothing_at_first`;
+  `tests/navigator.rs` (Unix; skip through `require::skip` without
+  `sshd`, `ssh` or `ssh-keygen`):
+  `add_workspace_over_ssh_asks_nothing_when_ssh_needs_no_answer`,
+  `add_workspace_over_ssh_to_a_mistrusted_host_says_why`,
+  `add_workspace_over_ssh_suspends_while_ssh_asks` (`no`, back to the
+  dialog with `ssh`'s reason, then `yes` and `ssh ●`; the wrapper's
+  notes show BatchMode, terminal, BatchMode, terminal),
+  `ctrl_c_at_ssh_s_question_returns_to_the_dialog` (fails with the
+  signal handling removed). The route test's quoting case also checks
+  `BatchMode`.
+- **Test count.** 842 before, 850 after.
+- **Checks.** All nine pass: fmt, clippy, test (850 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests changed.** workspaces
+  `values_are_checked_before_a_login`: SSH now checks the destination and
+  the remote `scry` instead of refusing the route. No navigator text
+  changed.
+- **Deviations.** In the run in the terminal, `ssh`'s standard error is
+  piped through `scry tui` to the terminal and kept, so the dialog shows
+  why it failed (`ssh` asks on `/dev/tty`, or the console on Windows, not
+  on standard error). A `Permission denied` counts as asking: `BatchMode`
+  skips a passphrase-protected key, so a wrong key also reruns in the
+  terminal and then fails with the same message. Only the login's
+  bootstrap runs in `BatchMode`; the workspace's connection
+  (`scry remote bridge` over `ssh`, as `scry` commands use it) does not,
+  so a password-only host would ask over the TUI's screen on every
+  connect: not this phase's, left for the next daily-use spec. On Unix,
+  Ctrl+C's handler stays installed after the first suspend; raw mode
+  reads Ctrl+C as a key anyway. The screen before `ssh` asks says
+  "scry tui: ssh to <host> asks before workspace <name> is added; answer
+  it here."
+- **Drafts used.** None of questions 03.
+- **Developer observations.** None added; Phase 12's real-host SSH item
+  covers passphrases, passwords and Windows.
 
 ## Phase 04 - Workspace commands
 
