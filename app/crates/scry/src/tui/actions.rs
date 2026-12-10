@@ -18,7 +18,7 @@ use super::layout::{Request, Role};
 use super::link::{Command, Create};
 use super::menus::ContextMenu;
 use super::model::field;
-use super::navigator::{Key, Section};
+use super::navigator::{Group, Key};
 use super::palette::{Choice, Picker};
 use super::panels::{ProjectRef, Resource};
 use super::places::Place;
@@ -65,7 +65,7 @@ impl App {
         Target { item, tab, group }
     }
 
-    fn project_label(&self, workspace: &str, project: &Id) -> String {
+    pub(in crate::tui) fn project_label(&self, workspace: &str, project: &Id) -> String {
         self.workspace(workspace).map_or_else(|| project.as_str().to_string(), |space| space.project_name(project))
     }
 
@@ -340,12 +340,8 @@ impl App {
                 Some((workspace, project)) => {
                     self.activate(&workspace, &project);
                     if cmd == Cmd::ShowChanges {
-                        self.nav_mut().collapsed_sections.remove(&(
-                            workspace.clone(),
-                            project.clone(),
-                            Section::Changes,
-                        ));
-                        self.nav_mut().select(Key::Section(workspace, project, Section::Changes));
+                        // Files holds the changes; its Changed filter comes with 018 Phase 06.
+                        self.nav_mut().select(Key::Group(workspace, Some(project), Group::Files));
                         self.reveal(&Resource::Projects);
                     }
                 }

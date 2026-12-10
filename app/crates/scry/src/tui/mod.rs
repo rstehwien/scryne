@@ -122,7 +122,7 @@ use self::glyphs::GlyphSet;
 use self::host::Host;
 use self::layout::Layouts;
 use self::link::{Command, Dialer};
-use self::model::{Link, Message, Workspace};
+use self::model::{Link, Message, RouteKind, Workspace};
 use self::render::{Done, Runner};
 use crate::profiles::{Profiles, Route};
 use crate::run::{self, Context, failed};
@@ -233,7 +233,8 @@ pub fn dialers(context: &Context, profiles: &mut Profiles) -> run::Result<(Vec<W
             Ok(None) => Err(format!("no token stored for {name}; run `scry login {name}`")),
             Err(error) => Err(format!("the credential store: {error}")),
         };
-        workspaces.push(Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local));
+        let workspace = Workspace::new(&name, profile.workspace_id.clone(), profile.route == Route::Local);
+        workspaces.push(workspace.with_route(RouteKind::of(&profile.route)));
         let pending = Some(context.client.state.clone());
         dialers.push(Dialer { name, profile, config, daemon: context.daemon.clone(), pending });
     }

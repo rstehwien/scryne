@@ -4,6 +4,9 @@
 size 200 32
 click "atlas"
 key Right
+# Its folder under Files, the row after the label.
+click "FILES" +0,1
+key Right
 wait "· README.md"
 click "README.md"
 key Enter

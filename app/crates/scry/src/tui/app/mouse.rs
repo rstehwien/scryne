@@ -81,6 +81,15 @@ pub enum Hit {
         group: String,
         key: Key,
     },
+    /// A group label's `+`.
+    NavPlus {
+        group: String,
+        key: Key,
+    },
+    /// The Projects title row's Focus mode toggle.
+    FocusMode {
+        group: String,
+    },
     AttentionRow {
         group: String,
         index: usize,
@@ -129,6 +138,8 @@ impl Hit {
                 | Self::TabClose { .. }
                 | Self::Overflow { .. }
                 | Self::NavRow { .. }
+                | Self::NavPlus { .. }
+                | Self::FocusMode { .. }
                 | Self::AttentionRow { .. }
                 | Self::Divider(_)
                 | Self::Presentation { .. }
@@ -176,7 +187,11 @@ impl Hit {
             Self::NavRow { key, .. } => {
                 // A row cut to fit is named whole.
                 let entries = app.nav().entries(app.workspaces(), app.look(), app.nav_width());
-                let lines = entries.iter().find(|entry| entry.key == *key).map(|entry| &entry.lines);
+                let entry = entries.iter().find(|entry| entry.key == *key);
+                if let Some(whole) = entry.and_then(|entry| entry.whole.clone()) {
+                    return Some(whole);
+                }
+                let lines = entry.map(|entry| &entry.lines);
                 if let Some(line) = lines.and_then(|lines| lines.iter().find(|line| line.width() > app.nav_width())) {
                     return Some(crate::tui::summary::plain(line).trim().to_string());
                 }
@@ -184,11 +199,21 @@ impl Hit {
                 if matches!(item, Item::None) {
                     return None;
                 }
-                Some(
-                    app.place(&item)
-                        .map_or_else(|| app.breadcrumb(&Target { item, tab: None, group: None }), |place| place.path),
-                )
+                Some(app.item_path(&item).unwrap_or_else(|| app.breadcrumb(&Target { item, tab: None, group: None })))
             }
+            Self::NavPlus { key, .. } => {
+                let (workspace, project, group) = key.plus()?;
+                let cmd = group.command();
+                Some(format!("Click: {} in {}", cmd.meta().label, app.project_label(workspace, project)))
+            }
+            Self::FocusMode { .. } => Some(
+                (if app.nav().focus_mode {
+                    "Click: turn Focus mode off, so several projects stay expanded"
+                } else {
+                    "Click: turn Focus mode on, so only the active project is expanded"
+                })
+                .into(),
+            ),
             Self::AttentionRow { index, .. } => {
                 let item = attention::items(app.workspaces()).get(*index)?.clone();
                 let workspace = app.workspaces().get(item.workspace)?;
@@ -651,14 +676,24 @@ impl App {
                 self.focus_group(&group);
                 self.select_row(key);
                 if double {
-                    self.navigator_enter();
+                    let effects = self.navigator_enter();
                     // A double-click opens a file to keep.
                     if let Some(tab) =
                         self.point().tab.filter(|_| matches!(self.focused_resource(), Some(Resource::File { .. })))
                     {
                         self.keep(tab);
                     }
+                    return effects;
                 }
+            }
+            Some(Hit::NavPlus { group, key }) => {
+                self.focus_group(&group);
+                self.select_row(key.clone());
+                return self.nav_plus(&key);
+            }
+            Some(Hit::FocusMode { group }) => {
+                self.focus_group(&group);
+                return self.invoke(Cmd::ToggleFocusMode, Target { item: Item::None, tab: None, group: Some(group) });
             }
             Some(Hit::Presentation { group, tab, presentation }) => {
                 self.set_focus(Point { group, tab: Some(tab) });
@@ -685,7 +720,7 @@ impl App {
     /// clicked. Elsewhere, context actions for the tab or group.
     fn right_click(&mut self, hit: Option<Hit>, x: u16, y: u16) {
         let target = match hit {
-            Some(Hit::NavRow { group, key }) => {
+            Some(Hit::NavRow { group, key } | Hit::NavPlus { group, key }) => {
                 self.focus_group(&group);
                 self.select_row(key.clone());
                 let item = nav_item(&key);

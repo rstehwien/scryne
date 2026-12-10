@@ -1,5 +1,8 @@
-//! The Projects navigator: a shallow accordion of workspaces, their
-//! projects, and each expanded project's Agents and shells, Changes and Files.
+//! The Projects navigator: a band for each workspace, a sub-header for each
+//! of its projects and, under an expanded project, its labelled groups:
+//! Agents, Shells and Files. An Agents or Shells group of one row draws that
+//! row in its label's place, and a group with nothing in it is not drawn.
+//! Sessions outside every project sit under the workspace's `No project`.
 //! Files lists each root; a root or folder expanded shows its entries as
 //! they were last listed ([`super::browse`]), folders first.
 //!
@@ -8,49 +11,49 @@
 //! collapses it, across workspaces. Moving the selection never activates a
 //! project, and nothing a daemon sends expands, collapses or reselects
 //! anything. The selection and the scroll anchor are kept by identity, so a
-//! summary that wraps onto more rows keeps both.
+//! row that wraps onto more lines keeps both.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use scryne_protocol::types::{Id, Row};
 use serde_json::Value;
 
+use super::commands::Cmd;
 use super::glyphs::{Glyph, Glyphs};
 use super::icons;
 use super::model::{Link, Workspace, field};
 use super::scrollbar::Extent;
 use super::style::{Role, Styles};
-use super::summary::{self, Need, Token, need};
+use super::summary::{self, Need, need};
 
-/// A section of an expanded project.
+/// A labelled group under a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Section {
-    Sessions,
-    Changes,
+pub enum Group {
+    Agents,
+    Shells,
     Files,
 }
 
-impl Section {
-    pub const ALL: [Self; 3] = [Self::Sessions, Self::Changes, Self::Files];
-
-    /// The section a saved label names; "Sessions" is its earlier name.
-    pub fn parse(label: &str) -> Option<Self> {
-        if label == "Sessions" {
-            return Some(Self::Sessions);
-        }
-        Self::ALL.into_iter().find(|section| section.label() == label)
-    }
-
+impl Group {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sessions => "Agents and shells",
-            Self::Changes => "Changes",
-            Self::Files => "Files",
+            Self::Agents => "AGENTS",
+            Self::Shells => "SHELLS",
+            Self::Files => "FILES",
+        }
+    }
+
+    /// What the label's `+` runs in its project.
+    pub fn command(self) -> Cmd {
+        match self {
+            Self::Agents => Cmd::NewAgentHere,
+            Self::Shells => Cmd::NewShellHere,
+            Self::Files => Cmd::NewFileHere,
         }
     }
 }
@@ -61,13 +64,15 @@ pub enum Key {
     /// The empty state, with no workspaces.
     Empty,
     Workspace(String),
-    /// A note in place of a workspace's projects or a section's items.
+    /// A note in place of a workspace's projects or a project's groups.
     Note(String, Option<Id>, String),
     Project(String, Id),
-    Section(String, Id, Section),
-    Session(String, Id, Id),
-    Repository(String, Id, Id),
-    Change(String, Id, Id, String),
+    /// The workspace's sessions outside every project.
+    NoProject(String),
+    /// A group's label: workspace, project (none under `No project`) and group.
+    Group(String, Option<Id>, Group),
+    /// An agent or shell: workspace, project (none under `No project`) and session.
+    Session(String, Option<Id>, Id),
     Root(String, Id, Id),
     /// A folder under a root: workspace, project, root and the names below it.
     Folder(String, Id, Id, Vec<String>),
@@ -82,21 +87,17 @@ impl Key {
     pub fn parent(&self) -> Option<Key> {
         match self {
             Self::Empty | Self::Workspace(_) => None,
-            Self::Project(workspace, _) | Self::Note(workspace, None, _) => Some(Self::Workspace(workspace.clone())),
-            Self::Note(workspace, Some(project), _) | Self::Section(workspace, project, _) => {
-                Some(Self::Project(workspace.clone(), project.clone()))
+            Self::Project(workspace, _) | Self::Note(workspace, None, _) | Self::NoProject(workspace) => {
+                Some(Self::Workspace(workspace.clone()))
             }
-            Self::Session(workspace, project, _) => {
-                Some(Self::Section(workspace.clone(), project.clone(), Section::Sessions))
-            }
-            Self::Repository(workspace, project, _) => {
-                Some(Self::Section(workspace.clone(), project.clone(), Section::Changes))
-            }
-            Self::Change(workspace, project, repository, _) => {
-                Some(Self::Repository(workspace.clone(), project.clone(), repository.clone()))
+            Self::Note(workspace, Some(project), _)
+            | Self::Group(workspace, Some(project), _)
+            | Self::Session(workspace, Some(project), _) => Some(Self::Project(workspace.clone(), project.clone())),
+            Self::Group(workspace, None, _) | Self::Session(workspace, None, _) => {
+                Some(Self::NoProject(workspace.clone()))
             }
             Self::Root(workspace, project, _) => {
-                Some(Self::Section(workspace.clone(), project.clone(), Section::Files))
+                Some(Self::Group(workspace.clone(), Some(project.clone()), Group::Files))
             }
             Self::Folder(workspace, project, root, segments) | Self::File(workspace, project, root, segments) => {
                 Some(Self::holder(workspace, project, root, &segments[..segments.len().saturating_sub(1)]))
@@ -123,6 +124,15 @@ impl Key {
         }
     }
 
+    /// A project's group label whose `+` runs a command: workspace, project
+    /// and group. `No project`'s labels have none.
+    pub fn plus(&self) -> Option<(&str, &Id, Group)> {
+        match self {
+            Self::Group(workspace, Some(project), group) => Some((workspace, project, *group)),
+            _ => None,
+        }
+    }
+
     /// The workspace this row belongs to.
     pub fn workspace(&self) -> Option<&str> {
         match self {
@@ -130,10 +140,9 @@ impl Key {
             Self::Workspace(workspace)
             | Self::Note(workspace, ..)
             | Self::Project(workspace, _)
-            | Self::Section(workspace, ..)
+            | Self::NoProject(workspace)
+            | Self::Group(workspace, ..)
             | Self::Session(workspace, ..)
-            | Self::Repository(workspace, ..)
-            | Self::Change(workspace, ..)
             | Self::Root(workspace, ..)
             | Self::Folder(workspace, ..)
             | Self::File(workspace, ..)
@@ -156,6 +165,34 @@ struct Under<'a> {
 pub struct Entry {
     pub key: Key,
     pub lines: Vec<Line<'static>>,
+    /// The row's own ground under its first line, the caret's column
+    /// included: a workspace band's `surface.strip`, a project's
+    /// `surface.raised`.
+    pub ground: Option<Role>,
+    /// A blank line above the row, apart from it: between workspaces.
+    pub gap: bool,
+    /// The span of the first line holding the row's name, drawn in
+    /// `text.accent` while the row is selected.
+    pub name: Option<usize>,
+    /// The row's whole text, when it was cut to fit.
+    pub whole: Option<String>,
+}
+
+impl Entry {
+    fn new(key: Key, lines: Vec<Line<'static>>) -> Self {
+        Self { key, lines, ground: None, gap: false, name: None, whole: None }
+    }
+
+    /// A one-line row whose name is span `name`, cut to fit when `whole`
+    /// is its whole text.
+    fn row(key: Key, (line, whole): (Line<'static>, Option<String>), name: usize) -> Self {
+        Self { name: Some(name), whole, ..Self::new(key, vec![line]) }
+    }
+
+    /// The screen lines it takes, its gap included.
+    pub fn height(&self) -> usize {
+        self.lines.len() + usize::from(self.gap)
+    }
 }
 
 /// How the navigator draws: the glyphs, styles and the time.
@@ -175,7 +212,6 @@ pub struct Navigator {
     pub collapsed_workspaces: BTreeSet<String>,
     /// Projects expanded while Focus mode is off.
     pub expanded_projects: BTreeSet<(String, Id)>,
-    pub collapsed_sections: BTreeSet<(String, Id, Section)>,
     /// Roots (no names) and folders shown expanded: workspace, project,
     /// root and the names below it.
     pub expanded_folders: BTreeSet<(String, Id, Id, Vec<String>)>,
@@ -193,7 +229,6 @@ impl Default for Navigator {
             active: None,
             collapsed_workspaces: BTreeSet::new(),
             expanded_projects: BTreeSet::new(),
-            collapsed_sections: BTreeSet::new(),
             expanded_folders: BTreeSet::new(),
             selected: None,
             selected_index: 0,
@@ -233,8 +268,16 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     rows
 }
 
-fn indent(depth: usize) -> String {
-    "  ".repeat(depth)
+/// Cells between a right-aligned part and the row's end.
+const MARGIN: usize = 1;
+
+/// Where a label's `+` is in a row `width` cells wide.
+pub fn plus_column(width: usize) -> usize {
+    width.saturating_sub(MARGIN + 1)
+}
+
+fn spaces(cells: usize) -> String {
+    " ".repeat(cells)
 }
 
 fn marker(expanded: bool) -> &'static str {
@@ -253,13 +296,41 @@ fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
     }
 }
 
-/// A token with no count: the glyph alone, or a word.
-fn word(glyph: Glyph, wide: &str, short: &str) -> Token {
-    Token { glyph, wide: wide.to_string(), short: short.to_string(), count: String::new() }
+/// A mark with an optional word: the glyph and the word, or in `ascii`,
+/// whose glyphs are words already, the word alone.
+fn mark(glyphs: &Glyphs, glyph: Glyph, word: &str) -> String {
+    match (glyphs.is_ascii(), word.is_empty()) {
+        (true, false) => word.to_string(),
+        (_, true) => glyphs.get(glyph).to_string(),
+        (false, false) => format!("{} {word}", glyphs.get(glyph)),
+    }
+}
+
+/// A row in `width` cells: `left`, then `right` ending [`MARGIN`] cells
+/// short of the end. When both do not fit, `left` is cut to end in `…` and
+/// its whole text comes back too.
+fn aligned(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> (Line<'static>, Option<String>) {
+    let left = Line::from(left);
+    let right_width: usize = right.iter().map(Span::width).sum();
+    let end = width.saturating_sub(MARGIN);
+    let room = if right.is_empty() { width } else { end.saturating_sub(right_width + 1) };
+    let mut whole = None;
+    let mut line = if left.width() > room {
+        whole = Some(summary::plain(&left).trim().to_string());
+        super::chrome::fit_end(&left, room)
+    } else {
+        left
+    };
+    if !right.is_empty() {
+        let pad = end.saturating_sub(line.width() + right_width).max(1);
+        line.spans.push(Span::raw(spaces(pad)));
+        line.spans.extend(right);
+    }
+    (line, whole)
 }
 
 impl Navigator {
-    /// Whether a project shows its sections.
+    /// Whether a project shows its groups.
     pub fn is_expanded(&self, workspace: &str, project: &Id) -> bool {
         let key = (workspace.to_string(), project.clone());
         if self.focus_mode { self.active.as_ref() == Some(&key) } else { self.expanded_projects.contains(&key) }
@@ -275,11 +346,10 @@ impl Navigator {
     }
 
     /// Whether a root or folder's entries are on the navigator now: its
-    /// workspace, project, Files section and every folder above it expanded.
+    /// workspace, project and every folder above it expanded.
     pub fn folder_shown(&self, workspace: &str, project: &Id, root: &Id, segments: &[String]) -> bool {
         !self.collapsed_workspaces.contains(workspace)
             && self.is_expanded(workspace, project)
-            && !self.collapsed_sections.contains(&(workspace.to_string(), project.clone(), Section::Files))
             && (0..=segments.len()).all(|depth| self.folder_expanded(workspace, project, root, &segments[..depth]))
     }
 
@@ -328,74 +398,78 @@ impl Navigator {
             for row in wrap("Add one with `scry login`, then start `scry tui` again.", width) {
                 lines.push(Line::styled(row, look.styles.of(Role::TextMuted)));
             }
-            return vec![Entry { key: Key::Empty, lines }];
+            return vec![Entry::new(Key::Empty, lines)];
         }
         let mut entries = Vec::new();
-        for workspace in workspaces {
-            self.workspace_entries(workspace, look, width, &mut entries);
+        for (index, workspace) in workspaces.iter().enumerate() {
+            self.workspace_entries(workspace, index > 0, look, width, &mut entries);
         }
         entries
     }
 
-    fn workspace_entries(&self, workspace: &Workspace, look: Look<'_>, width: usize, entries: &mut Vec<Entry>) {
+    /// A workspace's band: route icon and name, and at the right its route
+    /// word and connection mark; a note under it says why it is not
+    /// connected. Then, expanded, its projects and `No project`.
+    fn workspace_entries(
+        &self,
+        workspace: &Workspace,
+        gap: bool,
+        look: Look<'_>,
+        width: usize,
+        entries: &mut Vec<Entry>,
+    ) {
         let name = &workspace.name;
         let expanded = !self.collapsed_workspaces.contains(name);
-        let glyphs = look.glyphs;
-        let mut title = Line::from(vec![
-            Span::raw(format!("{} ", marker(expanded))),
-            Span::styled(name.clone(), look.styles.of(Role::Title)),
-        ]);
-        let mut notes = Vec::new();
-        match &workspace.link {
-            Link::Connected => {}
-            Link::Connecting => title.spans.push(Span::styled("  Connecting…", look.styles.of(Role::TextMuted))),
-            Link::Refused(reason) => {
-                title.spans.push(Span::raw("  "));
-                title.spans.push(Span::styled(
-                    format!("{} Refused", glyphs.get(Glyph::Error)),
-                    look.styles.of(summary::role(Glyph::Error)),
-                ));
-                notes.push(reason.clone());
-            }
+        let styles = look.styles;
+        let left = vec![
+            Span::styled(look.glyphs.get(workspace.route.glyph()).to_string(), styles.of(Role::WorkspaceRoute)),
+            Span::raw(" "),
+            Span::styled(name.clone(), styles.of(Role::Title)),
+        ];
+        let mut entry = Entry::row(
+            Key::Workspace(name.clone()),
+            aligned(left, connection(workspace, look.glyphs, styles), width),
+            2,
+        );
+        entry.ground = Some(Role::SurfaceStrip);
+        entry.gap = gap;
+        let note = match &workspace.link {
+            Link::Connected | Link::Connecting => None,
+            Link::Refused(reason) => Some(format!("Refused: {reason}")),
             Link::Disconnected { reason, .. } => {
-                title.spans.push(Span::raw("  "));
-                let text = format!("{} Disconnected", glyphs.get(Glyph::Disconnected));
-                title.spans.push(Span::styled(text, look.styles.of(summary::role(Glyph::Disconnected))));
                 let retry = workspace.retry_at.map(|at| at.saturating_duration_since(look.now).as_secs());
-                notes.push(match retry {
+                Some(match retry {
                     Some(seconds) => format!("{reason} · retry in {} s", seconds.max(1)),
                     None => reason.clone(),
-                });
+                })
             }
-        }
-        let tokens = if !expanded || !workspace.live() {
-            summary::tokens(&summary::for_workspace(workspace))
-        } else {
-            Vec::new()
         };
-        let mut lines = summary::layout(title, &tokens, glyphs, width, look.styles);
-        for note in notes {
-            lines.extend(
-                wrap(&note, width.saturating_sub(2))
-                    .into_iter()
-                    .map(|row| Line::styled(format!("  {row}"), look.styles.of(Role::TextMuted))),
-            );
+        for row in note.iter().flat_map(|note| wrap(note, width.saturating_sub(2))) {
+            entry.lines.push(Line::styled(format!("  {row}"), styles.of(Role::TextMuted)));
         }
-        entries.push(Entry { key: Key::Workspace(name.clone()), lines });
+        entries.push(entry);
         if !expanded {
             return;
         }
         let projects = workspace.projects();
         if projects.is_empty() {
             let text = if workspace.known() { "No projects" } else { "Projects not yet known" };
-            let lines = vec![Line::styled(format!("{}{text}", indent(1)), look.styles.of(Role::TextMuted))];
-            entries.push(Entry { key: Key::Note(name.clone(), None, text.into()), lines });
+            entries.push(note_entry(Key::Note(name.clone(), None, text.into()), text, 2, look));
         }
         for project in projects {
             self.project_entries(workspace, project, look, width, entries);
         }
+        if !workspace.sessions_of(None).is_empty() {
+            let left = vec![Span::raw("  "), Span::styled("No project", styles.of(Role::TextMuted))];
+            let mut entry = Entry::row(Key::NoProject(name.clone()), aligned(left, Vec::new(), width), 1);
+            entry.ground = Some(Role::SurfaceRaised);
+            entries.push(entry);
+            session_groups(workspace, None, look, width, entries);
+        }
     }
 
+    /// A project's sub-header: marker, icon, name and at the right its
+    /// badges. Expanded, its Agents, Shells and Files.
     fn project_entries(
         &self,
         workspace: &Workspace,
@@ -407,115 +481,74 @@ impl Navigator {
         let name = &workspace.name;
         let id = &project.id;
         let expanded = self.is_expanded(name, id);
-        let mut style = look.styles.of(Role::Text);
-        if self.is_active(name, id) {
-            style = look.styles.of(Role::Title).add_modifier(Modifier::UNDERLINED);
-        }
-        let title = Line::from(vec![
-            Span::raw(format!("{}{} ", indent(1), marker(expanded))),
-            Span::styled(workspace.project_name(id), style),
-        ]);
-        let tokens = summary::tokens(&summary::for_project(workspace, id));
-        let lines = summary::layout(title, &tokens, look.glyphs, width, look.styles);
-        entries.push(Entry { key: Key::Project(name.clone(), id.clone()), lines });
-        if !expanded {
-            return;
-        }
-        for section in Section::ALL {
-            self.section_entries(workspace, id, section, look, width, entries);
-        }
-    }
-
-    fn section_entries(
-        &self,
-        workspace: &Workspace,
-        project: &Id,
-        section: Section,
-        look: Look<'_>,
-        width: usize,
-        entries: &mut Vec<Entry>,
-    ) {
-        let name = &workspace.name;
-        let glyphs = look.glyphs;
-        let expanded = !self.collapsed_sections.contains(&(name.clone(), project.clone(), section));
-        let title = Line::from(format!("{}{} {}", indent(2), marker(expanded), section.label()));
-        let summary = summary::for_project(workspace, project);
-        let tokens = match section {
-            Section::Sessions if summary.running > 0 => {
-                let n = summary.running;
-                vec![Token {
-                    glyph: Glyph::Running,
-                    wide: format!("{n} running"),
-                    short: format!("{n} run"),
-                    count: n.to_string(),
-                }]
-            }
-            Section::Changes => summary::tokens(&summary::Summary {
-                changed: summary.changed,
-                review: summary.review,
-                stale: summary.stale,
-                ..summary::Summary::default()
-            }),
-            _ => Vec::new(),
-        };
-        let lines = summary::layout(title, &tokens, glyphs, width, look.styles);
-        entries.push(Entry { key: Key::Section(name.clone(), project.clone(), section), lines });
+        let styles = look.styles;
+        let role = if self.is_active(name, id) { Role::TextAccent } else { Role::Text };
+        let left = vec![
+            Span::styled(format!("{} ", marker(expanded)), styles.of(Role::TextMuted)),
+            Span::styled(format!("{} ", look.glyphs.get(Glyph::Project)), styles.of(Role::TextAccent)),
+            Span::styled(workspace.project_name(id), styles.of(role)),
+        ];
+        let right = badges(workspace, id, look.glyphs, styles);
+        let mut entry = Entry::row(Key::Project(name.clone(), id.clone()), aligned(left, right, width), 2);
+        entry.ground = Some(Role::SurfaceRaised);
+        entries.push(entry);
         if !expanded {
             return;
         }
         let before = entries.len();
-        match section {
-            Section::Sessions => {
-                for session in workspace.sessions_of(Some(project)) {
-                    let lines = session_lines(workspace, session, look, width);
-                    entries.push(Entry { key: Key::Session(name.clone(), project.clone(), session.id.clone()), lines });
-                }
-            }
-            Section::Changes => {
-                for repository in workspace.repositories_of(project) {
-                    repository_entries(workspace, project, &repository, look, width, entries);
-                }
-            }
-            Section::Files => {
-                for root in workspace.roots_of(project) {
-                    let path = field(root, "displayPath").unwrap_or_default();
-                    let expanded = self.folder_expanded(name, project, &root.id, &[]);
-                    // A path too long keeps its end.
-                    let lead = format!("{}{}", indent(3), folder_mark(glyphs, expanded));
-                    let path = super::chrome::fit_path(path, width.saturating_sub(super::glyphs::width(&lead)));
-                    let title = Line::from(format!("{lead}{path}"));
-                    let tokens = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
-                        vec![word(Glyph::Stale, "missing", "missing")]
-                    } else {
-                        Vec::new()
-                    };
-                    let lines = summary::layout(title, &tokens, glyphs, width, look.styles);
-                    entries.push(Entry { key: Key::Root(name.clone(), project.clone(), root.id.clone()), lines });
-                    if expanded {
-                        let under = Under { workspace, project, root: &root.id };
-                        self.folder_entries(under, &[], 4, look, entries);
-                    }
-                }
-            }
+        session_groups(workspace, Some(id), look, width, entries);
+        let roots = workspace.roots_of(id);
+        if !roots.is_empty() {
+            entries.push(label(name, Some(id), Group::Files, look, width));
+        }
+        for root in roots {
+            self.root_entries(workspace, id, root, look, width, entries);
         }
         if entries.len() == before {
-            let text = match section {
-                Section::Sessions => "No agents or shells",
-                Section::Changes => "No repositories",
-                Section::Files => "No folders",
-            };
-            let lines = vec![Line::styled(format!("{}{text}", indent(3)), look.styles.of(Role::TextMuted))];
-            entries.push(Entry { key: Key::Note(name.clone(), Some(project.clone()), text.into()), lines });
+            let text = "No folders, agents or shells";
+            entries.push(note_entry(Key::Note(name.clone(), Some(id.clone()), text.into()), text, 2, look));
         }
     }
 
-    /// A listed root or folder's entries at `depth`, folders first, each
-    /// expanded folder's entries under it, then at most one note.
+    /// A root's row under Files, and its entries when expanded.
+    fn root_entries(
+        &self,
+        workspace: &Workspace,
+        project: &Id,
+        root: &Row,
+        look: Look<'_>,
+        width: usize,
+        entries: &mut Vec<Entry>,
+    ) {
+        const LEAD: usize = 3;
+        let name = &workspace.name;
+        let expanded = self.folder_expanded(name, project, &root.id, &[]);
+        let right = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
+            vec![Span::styled(mark(look.glyphs, Glyph::Stale, "missing"), look.styles.of(Role::AttentionStale))]
+        } else {
+            Vec::new()
+        };
+        let right_width: usize = right.iter().map(Span::width).sum();
+        let lead = format!("{}{}", spaces(LEAD), folder_mark(look.glyphs, expanded));
+        // A path too long keeps its end.
+        let room =
+            width.saturating_sub(super::glyphs::width(&lead) + if right.is_empty() { 0 } else { right_width + 2 });
+        let path = super::chrome::fit_path(field(root, "displayPath").unwrap_or_default(), room);
+        let row = aligned(vec![Span::raw(lead), Span::raw(path)], right, width);
+        entries.push(Entry::row(Key::Root(name.clone(), project.clone(), root.id.clone()), row, 1));
+        if expanded {
+            let under = Under { workspace, project, root: &root.id };
+            self.folder_entries(under, &[], LEAD + 2, look, entries);
+        }
+    }
+
+    /// A listed root or folder's entries at `lead` cells, folders first,
+    /// each expanded folder's entries under it, then at most one note.
     fn folder_entries(
         &self,
         under: Under<'_>,
         segments: &[String],
-        depth: usize,
+        lead: usize,
         look: Look<'_>,
         entries: &mut Vec<Entry>,
     ) {
@@ -530,20 +563,27 @@ impl Navigator {
             shown += 1;
             if entry.folder {
                 let expanded = self.folder_expanded(name, project, root, &child);
-                let title = format!("{}{}{}", indent(depth), folder_mark(glyphs, expanded), entry.name);
+                let line = Line::from(vec![
+                    Span::raw(format!("{}{}", spaces(lead), folder_mark(glyphs, expanded))),
+                    Span::raw(entry.name.clone()),
+                ]);
                 let key = Key::Folder(name.clone(), project.clone(), root.clone(), child.clone());
-                entries.push(Entry { key, lines: vec![Line::from(title)] });
+                entries.push(Entry::row(key, (line, None), 1));
                 if expanded {
-                    self.folder_entries(under, &child, depth + 1, look, entries);
+                    self.folder_entries(under, &child, lead + 2, look, entries);
                 }
             } else {
                 let link = if entry.link { " →" } else { "" };
-                let title = format!("{}  {} {}{link}", indent(depth), icons::file(glyphs, &entry.name), entry.name);
+                let line = Line::from(vec![
+                    Span::raw(format!("{}  {} ", spaces(lead), icons::file(glyphs, &entry.name))),
+                    Span::raw(entry.name.clone()),
+                    Span::raw(link),
+                ]);
                 let key = Key::File(name.clone(), project.clone(), root.clone(), child);
-                entries.push(Entry { key, lines: vec![Line::from(title)] });
+                entries.push(Entry::row(key, (line, None), 1));
             }
         }
-        let note = match listing {
+        let text = match listing {
             None if workspace.live() => Some("Listing…".to_string()),
             None => Some("Not listed: the workspace is not connected".into()),
             Some(listing) => {
@@ -563,12 +603,9 @@ impl Navigator {
                 (!parts.is_empty()).then(|| parts.join(" · "))
             }
         };
-        if let Some(text) = note {
+        if let Some(text) = text {
             let key = Key::Listing(name.clone(), project.clone(), root.clone(), segments.to_vec());
-            entries.push(Entry {
-                key,
-                lines: vec![Line::styled(format!("{}  {text}", indent(depth)), look.styles.of(Role::TextMuted))],
-            });
+            entries.push(note_entry(key, &text, lead + 2, look));
         }
     }
 
@@ -617,9 +654,6 @@ impl Navigator {
                 self.collapsed_workspaces.remove(&name);
             }
             Some(Key::Project(name, project)) => self.activate(&name, &project),
-            Some(Key::Section(name, project, section)) => {
-                self.collapsed_sections.remove(&(name, project, section));
-            }
             Some(Key::Root(..) | Key::Folder(..)) => {
                 self.toggle_folder(Some(true));
             }
@@ -627,16 +661,12 @@ impl Navigator {
         }
     }
 
-    /// Left: collapse an expanded workspace or section, else go to the parent.
+    /// Left: collapse an expanded workspace, project or folder, else go to
+    /// the parent.
     pub fn collapse(&mut self) {
         match self.selected.clone() {
             Some(Key::Workspace(name)) => {
                 self.collapsed_workspaces.insert(name);
-            }
-            Some(Key::Section(name, project, section))
-                if !self.collapsed_sections.contains(&(name.clone(), project.clone(), section)) =>
-            {
-                self.collapsed_sections.insert((name, project, section));
             }
             Some(Key::Project(name, project)) if !self.focus_mode && self.is_expanded(&name, &project) => {
                 self.expanded_projects.remove(&(name, project));
@@ -655,18 +685,13 @@ impl Navigator {
         }
     }
 
-    /// Enter: toggle a workspace or section, activate a project.
+    /// Enter: toggle a workspace or folder, activate a project. A group
+    /// label's Enter runs its `+`, which the app does.
     pub fn enter(&mut self) {
         match self.selected.clone() {
             Some(Key::Workspace(name)) => {
                 if !self.collapsed_workspaces.remove(&name) {
                     self.collapsed_workspaces.insert(name);
-                }
-            }
-            Some(Key::Section(name, project, section)) => {
-                let key = (name, project, section);
-                if !self.collapsed_sections.remove(&key) {
-                    self.collapsed_sections.insert(key);
                 }
             }
             Some(Key::Root(..) | Key::Folder(..)) => {
@@ -683,25 +708,25 @@ impl Navigator {
         }
     }
 
-    /// Reveals a session: activates its project, expands its workspace and
-    /// Sessions section, and selects it.
+    /// Reveals a session: activates its project and expands its workspace,
+    /// and selects it.
     pub fn reveal(&mut self, workspace: &Workspace, session: &Id) {
-        let Some(project) = workspace.project_of(session) else {
-            self.collapsed_workspaces.remove(&workspace.name);
-            self.selected = Some(Key::Workspace(workspace.name.clone()));
-            return;
-        };
-        self.activate(&workspace.name, &project);
-        self.collapsed_sections.remove(&(workspace.name.clone(), project.clone(), Section::Sessions));
+        let project = workspace.project_of(session);
+        match &project {
+            Some(project) => self.activate(&workspace.name, project),
+            None => {
+                self.collapsed_workspaces.remove(&workspace.name);
+            }
+        }
         self.selected = Some(Key::Session(workspace.name.clone(), project, session.clone()));
     }
 
     /// The lines all entries take, `height` of them shown, from the first
     /// line of the entry last drawn at the top.
     pub fn extent(&self, entries: &[Entry], height: usize) -> Extent {
-        let total = entries.iter().map(|entry| entry.lines.len()).sum();
+        let total = entries.iter().map(Entry::height).sum();
         let first = self.top.as_ref().and_then(|key| entries.iter().position(|entry| &entry.key == key)).unwrap_or(0);
-        let offset = entries.iter().take(first).map(|entry| entry.lines.len()).sum();
+        let offset = entries.iter().take(first).map(Entry::height).sum();
         Extent::new(total, height, offset)
     }
 
@@ -715,20 +740,20 @@ impl Navigator {
         let mut start = 0;
         let mut first = entries.len() - 1;
         for (index, entry) in entries.iter().enumerate() {
-            if line < start + entry.lines.len() {
+            if line < start + entry.height() {
                 first = index;
                 break;
             }
-            start += entry.lines.len();
+            start += entry.height();
         }
         // The last entry shown whole below it: at least the first.
         let mut last = first;
-        let mut used = entries[first].lines.len();
+        let mut used = entries[first].height();
         while let Some(next) = entries.get(last + 1) {
-            if used + next.lines.len() > height {
+            if used + next.height() > height {
                 break;
             }
-            used += next.lines.len();
+            used += next.height();
             last += 1;
         }
         let selected = self.resolve(entries);
@@ -739,11 +764,12 @@ impl Navigator {
     }
 
     /// Draws the rows into `area`, each cut to end in `…` when it does not
-    /// fit, the selected one marked by a caret and
-    /// on `surface.selected`, focused or not, keeping the scroll anchor;
-    /// the entry with a line on row `hover` on `surface.hover` unless it is
-    /// the selected one. Returns each drawn line's row and the entry it
-    /// belongs to.
+    /// fit, keeping the scroll anchor. A row with a ground has it across
+    /// the area, the caret's column included. The selected row is marked by
+    /// a caret and on `surface.selected`, focused or not, its name in
+    /// `text.accent`; the entry with a line on row `hover` is on
+    /// `surface.hover` unless it is the selected one. Returns each drawn
+    /// line's row and the entry it belongs to; a gap belongs to none.
     pub fn render(
         &mut self,
         entries: &[Entry],
@@ -762,7 +788,7 @@ impl Navigator {
             .iter()
             .scan(0, |line, entry| {
                 let start = *line;
-                *line += entry.lines.len();
+                *line += entry.height();
                 Some(start)
             })
             .collect();
@@ -771,7 +797,7 @@ impl Navigator {
         if selected < first {
             first = selected;
         }
-        let selected_end = starts[selected] + entries[selected].lines.len();
+        let selected_end = starts[selected] + entries[selected].height();
         while first < selected && selected_end - starts[first] > height {
             first += 1;
         }
@@ -781,19 +807,30 @@ impl Navigator {
         // Each drawn line's row and its entry's index.
         let mut drawn = Vec::new();
         'entries: for (index, entry) in entries.iter().enumerate().skip(first) {
+            // The first entry drawn shows no gap above it.
+            if entry.gap && index > first {
+                y += 1;
+            }
             for (n, line) in entry.lines.iter().enumerate() {
                 if y >= bottom {
                     break 'entries;
                 }
                 rows.push((y, entry.key.clone()));
                 drawn.push((y, index));
+                if let (0, Some(ground)) = (n, entry.ground) {
+                    buf.set_style(Rect { y, height: 1, ..area }, styles.ground(ground));
+                }
                 let caret = if index == selected && n == 0 { "›" } else { " " };
                 buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
                 // A row too long ends in `…`; hovering names it whole.
-                buf.set_line(row.x, row.y, &super::chrome::fit_end(line, usize::from(row.width)), row.width);
+                let fitted = super::chrome::fit_end(line, usize::from(row.width));
+                buf.set_line(row.x, row.y, &fitted, row.width);
                 if index == selected {
                     buf.set_style(row, styles.of(Role::SurfaceSelected));
+                    if let (0, Some(name)) = (n, entry.name) {
+                        accent_name(&fitted, name, row, buf, styles.of(Role::TextAccent));
+                    }
                 }
                 y += 1;
             }
@@ -809,102 +846,188 @@ impl Navigator {
     }
 }
 
-/// A session's row: its kind glyph and label, then its status.
-fn session_lines(workspace: &Workspace, session: &Row, look: Look<'_>, width: usize) -> Vec<Line<'static>> {
-    let glyphs = look.glyphs;
-    let kind = if workspace.is_agent(session) { Glyph::Agent } else { Glyph::Shell };
-    let icon = workspace.profile_icon(session).and_then(Glyph::by_name).unwrap_or(kind);
-    let title = Line::from(format!("{}{} {}", indent(3), glyphs.get(icon), workspace.session_label(session)));
-    let attention = workspace.attention(&session.id);
-    let mut tokens = Vec::new();
-    match attention.and_then(need) {
-        Some(Need::Input) => tokens.push(word(Glyph::Input, "needs input", "input")),
-        Some(Need::Error) => tokens.push(word(Glyph::Error, "error", "error")),
-        Some(Need::FinishedUnread) => tokens.push(word(Glyph::Finished, "finished, unread", "done*")),
-        Some(Need::FinishedRead) => tokens.push(word(Glyph::FinishedRead, "finished", "done")),
-        None => {}
+/// Paints span `name` of `line`, drawn at `row`, in `accent`.
+fn accent_name(line: &Line<'_>, name: usize, row: Rect, buf: &mut Buffer, accent: Style) {
+    let Some(span) = line.spans.get(name) else { return };
+    let before: usize = line.spans.iter().take(name).map(Span::width).sum();
+    let (Ok(x), Ok(width)) = (u16::try_from(before), u16::try_from(span.width())) else { return };
+    let x = row.x.saturating_add(x);
+    let width = width.min(row.right().saturating_sub(x));
+    buf.set_style(Rect { x, width, ..row }, accent);
+}
+
+/// A note row at `lead` cells, in `text.muted`.
+fn note_entry(key: Key, text: &str, lead: usize, look: Look<'_>) -> Entry {
+    Entry::new(key, vec![Line::styled(format!("{}{text}", spaces(lead)), look.styles.of(Role::TextMuted))])
+}
+
+/// A workspace band's right part: its route word and connection mark:
+/// `●` connected, `◌` connecting, and once it is lost, `◌ stale` while it
+/// keeps rows, then `⊘` unreachable, or `✗` when it refused.
+fn connection(workspace: &Workspace, glyphs: &Glyphs, styles: &Styles) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::styled(workspace.route.word(), styles.of(Role::TextMuted)), Span::raw(" ")];
+    let stale = |word: &str| Span::styled(mark(glyphs, Glyph::Stale, word), styles.of(Role::AttentionStale));
+    match workspace.link {
+        Link::Connected => {
+            let connected = if glyphs.is_ascii() { "on" } else { "●" };
+            spans.push(Span::styled(connected, styles.of(Role::WorkspaceConnected)));
+        }
+        Link::Connecting => spans.push(stale("")),
+        Link::Refused(_) | Link::Disconnected { .. } => {
+            if workspace.known() {
+                spans.push(stale("stale"));
+                spans.push(Span::raw(" "));
+            }
+            let (glyph, role) = match workspace.link {
+                Link::Refused(_) => (Glyph::Error, Role::AttentionError),
+                _ => (Glyph::Disconnected, Role::WorkspaceDisconnected),
+            };
+            spans.push(Span::styled(glyphs.get(glyph).to_string(), styles.of(role)));
+        }
     }
-    match field(session, "state") {
-        Some("running") if tokens.is_empty() => tokens.push(word(Glyph::Running, "running", "run")),
-        Some(state @ ("exited" | "lost")) if tokens.is_empty() => tokens.push(word(Glyph::FinishedRead, state, state)),
-        _ => {}
+    spans
+}
+
+/// A project's badges: how many of its sessions need the user, after the
+/// glyph of the most pressing, then `± N` changed files, and `◌` while any
+/// of it is stale. Read completions need nothing and count for none.
+fn badges(workspace: &Workspace, project: &Id, glyphs: &Glyphs, styles: &Styles) -> Vec<Span<'static>> {
+    let counts = summary::for_project(workspace, project);
+    let mut badges: Vec<(Glyph, String)> = Vec::new();
+    let attention = counts.input + counts.error + counts.finished_unread;
+    if attention > 0 {
+        let top = if counts.input > 0 {
+            Glyph::Input
+        } else if counts.error > 0 {
+            Glyph::Error
+        } else {
+            Glyph::Finished
+        };
+        badges.push((top, format!("{} {attention}", glyphs.get(top))));
+    }
+    if counts.changed > 0 {
+        badges.push((Glyph::Changed, format!("{} {}", glyphs.get(Glyph::Changed), counts.changed)));
+    }
+    if counts.stale {
+        badges.push((Glyph::Stale, glyphs.get(Glyph::Stale).to_string()));
+    }
+    let mut spans = Vec::new();
+    for (glyph, text) in badges {
+        if !spans.is_empty() {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(text, styles.of(summary::role(glyph))));
+    }
+    spans
+}
+
+/// A group's label at two cells, in `text.muted`, and at the right its `+`
+/// under a project.
+fn label(workspace: &str, project: Option<&Id>, group: Group, look: Look<'_>, width: usize) -> Entry {
+    let muted = look.styles.of(Role::TextMuted);
+    let left = vec![Span::raw("  "), Span::styled(group.label(), muted.add_modifier(Modifier::BOLD))];
+    let right = if project.is_some() { vec![Span::styled("+", muted)] } else { Vec::new() };
+    Entry::row(Key::Group(workspace.to_string(), project.cloned(), group), aligned(left, right, width), 1)
+}
+
+/// The Agents and Shells of a project, or of `No project`: each group
+/// labelled with its rows under it, its one row in the label's place, or
+/// nothing.
+fn session_groups(workspace: &Workspace, project: Option<&Id>, look: Look<'_>, width: usize, entries: &mut Vec<Entry>) {
+    let (agents, shells): (Vec<&Row>, Vec<&Row>) =
+        workspace.sessions_of(project).into_iter().partition(|session| workspace.is_agent(session));
+    for (group, sessions) in [(Group::Agents, agents), (Group::Shells, shells)] {
+        if let [session] = sessions.as_slice() {
+            entries.push(session_entry(workspace, project, session, (2, false), look, width));
+            continue;
+        }
+        if sessions.is_empty() {
+            continue;
+        }
+        entries.push(label(&workspace.name, project, group, look, width));
+        let mut names: BTreeMap<String, usize> = BTreeMap::new();
+        for session in &sessions {
+            *names.entry(workspace.session_label(session)).or_default() += 1;
+        }
+        for session in sessions {
+            let shared = names.get(&workspace.session_label(session)).is_some_and(|count| *count > 1);
+            entries.push(session_entry(workspace, project, session, (3, shared), look, width));
+        }
+    }
+}
+
+/// A session's state at the right of its row: what it needs (`? input`,
+/// `✗ error`, `● done`), else `↻` while it runs or how it ended, then `◌`
+/// while its workspace is not live.
+fn state(workspace: &Workspace, session: &Row, glyphs: &Glyphs, styles: &Styles) -> (Vec<Span<'static>>, Role) {
+    let shown = match workspace.attention(&session.id).and_then(need) {
+        Some(Need::Input) => Some((Glyph::Input, "input")),
+        Some(Need::Error) => Some((Glyph::Error, "error")),
+        Some(Need::FinishedUnread) => Some((Glyph::Finished, "done")),
+        Some(Need::FinishedRead) => Some((Glyph::FinishedRead, "done")),
+        None => match field(session, "state") {
+            Some("running") => Some((Glyph::Running, "")),
+            Some("exited") => Some((Glyph::FinishedRead, "exited")),
+            Some("lost") => Some((Glyph::FinishedRead, "lost")),
+            _ => None,
+        },
+    };
+    let mut spans = Vec::new();
+    let mut role = Role::Text;
+    if let Some((glyph, word)) = shown {
+        role = summary::role(glyph);
+        spans.push(Span::styled(mark(glyphs, glyph, word), styles.of(role)));
     }
     if !workspace.live() {
-        tokens.push(word(Glyph::Stale, "stale", "stale"));
+        if !spans.is_empty() {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(glyphs.get(Glyph::Stale).to_string(), styles.of(Role::AttentionStale)));
     }
-    summary::layout(title, &tokens, glyphs, width, look.styles)
+    (spans, role)
 }
 
-fn repository_entries(
+/// An agent's or shell's row at `lead` cells: its icon, name, last folder
+/// when it fits, and its state at the right. A row whose name another in
+/// its list shares (`shared`) always names its folder.
+fn session_entry(
     workspace: &Workspace,
-    project: &Id,
-    repository: &Id,
+    project: Option<&Id>,
+    session: &Row,
+    (lead, shared): (usize, bool),
     look: Look<'_>,
     width: usize,
-    entries: &mut Vec<Entry>,
-) {
+) -> Entry {
     let glyphs = look.glyphs;
-    let name = &workspace.name;
-    let row = workspace.row("repository", repository);
-    let number = |key: &str| row.and_then(|row| row.value.get(key)).and_then(Value::as_u64).unwrap_or(0);
-    let head = row.and_then(|row| field(row, "head")).unwrap_or("(no branch)");
-    let root = row
-        .and_then(|row| field(row, "rootId"))
-        .and_then(|root| Id::new(root).ok())
-        .and_then(|root| workspace.row("root", &root).and_then(|root| field(root, "displayPath")).map(str::to_string))
-        .unwrap_or_default();
-    let base = root.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
-    let title = Line::from(format!("{}{base} on {head}", indent(3)));
-    let mut tokens = Vec::new();
-    let (ahead, behind) = (number("ahead"), number("behind"));
-    if ahead > 0 {
-        tokens.push(Token {
-            glyph: Glyph::Ahead,
-            wide: format!("{ahead} ahead"),
-            short: format!("{ahead} ahead"),
-            count: ahead.to_string(),
-        });
-    }
-    if behind > 0 {
-        tokens.push(Token {
-            glyph: Glyph::Behind,
-            wide: format!("{behind} behind"),
-            short: format!("{behind} behind"),
-            count: behind.to_string(),
-        });
-    }
-    let changes = workspace.changes(repository);
-    if changes.is_none() || !workspace.live() {
-        tokens.push(word(Glyph::Stale, "stale", "stale"));
-    }
-    let lines = summary::layout(title, &tokens, glyphs, width, look.styles);
-    entries.push(Entry { key: Key::Repository(name.clone(), project.clone(), repository.clone()), lines });
-    for file in changes.map(|changes| changes.files).unwrap_or_default() {
-        let state = match (file.staged, file.unstaged) {
-            (true, true) => format!("{} · staged, unstaged", file.status),
-            (true, false) => format!("{} · staged", file.status),
-            (false, true) => format!("{} · unstaged", file.status),
-            (false, false) => file.status.clone(),
-        };
-        let title = Line::from(vec![
-            Span::raw(format!("{}{} {}", indent(4), icons::file(glyphs, &file.path), file.path)),
-            Span::styled(format!("  {state}"), look.styles.of(Role::TextMuted)),
-        ]);
-        let width_used = title.width();
-        let mut lines = vec![title];
-        if width_used > width {
-            // Without its state; a path still too long keeps its end.
-            let lead = format!("{}{} ", indent(4), icons::file(glyphs, &file.path));
-            let path = super::chrome::fit_path(&file.path, width.saturating_sub(super::glyphs::width(&lead)));
-            lines = vec![Line::from(format!("{lead}{path}"))];
+    let styles = look.styles;
+    let kind = if workspace.is_agent(session) { Glyph::Agent } else { Glyph::Shell };
+    let icon = workspace.profile_icon(session).and_then(Glyph::by_name).unwrap_or(kind);
+    let (right, role) = state(workspace, session, glyphs, styles);
+    let icon_role = if role == Role::Text { Role::Text } else { role };
+    let mut left = vec![
+        Span::raw(spaces(lead)),
+        Span::styled(format!("{} ", glyphs.get(icon)), styles.of(icon_role)),
+        Span::styled(workspace.session_label(session), styles.of(Role::Text)),
+    ];
+    if let Some(folder) = workspace.session_folder(session) {
+        let folder = Span::styled(format!("  {folder}"), styles.of(Role::TextMuted));
+        let used: usize = left.iter().map(Span::width).sum::<usize>() + folder.width();
+        let right_width: usize = right.iter().map(Span::width).sum();
+        let room = width.saturating_sub(MARGIN + if right.is_empty() { 0 } else { right_width + 1 });
+        if shared || used <= room {
+            left.push(folder);
         }
-        entries.push(Entry { key: Key::Change(name.clone(), project.clone(), repository.clone(), file.path), lines });
     }
+    let key = Key::Session(workspace.name.clone(), project.cloned(), session.id.clone());
+    Entry::row(key, aligned(left, right, width), 2)
 }
 
-/// The text of every line of `entries`, for tests.
+/// The text of every line of `entries`, a gap as an empty line, for tests.
 pub fn texts(entries: &[Entry]) -> Vec<String> {
-    entries.iter().flat_map(|entry| entry.lines.iter().map(summary::plain)).collect()
+    entries
+        .iter()
+        .flat_map(|entry| entry.gap.then(String::new).into_iter().chain(entry.lines.iter().map(summary::plain)))
+        .collect()
 }
 
 /// Cells a navigator line needs, caret included.
@@ -919,11 +1042,13 @@ mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use serde_json::json;
 
     use super::super::app::text;
     use super::super::glyphs::GlyphSet;
-    use super::super::model::Update;
     use super::super::model::fixtures::*;
+    use super::super::model::{ChangedFile, Changes, RouteKind, Update};
+    use super::super::style;
     use super::*;
 
     fn workspaces() -> Vec<Workspace> {
@@ -936,13 +1061,14 @@ mod tests {
                 root("r1", "/s/atlas", Some("g1")),
                 root("r2", "/s/notes", None),
                 repository("g1", "r1", [0; 4], 1),
-                session("s1", Some("p1"), "running", "fixture agent"),
+                profile("fa", "fixture agent", true),
+                launched(session("s1", Some("p1"), "running", "fixture agent"), "fa"),
                 attention("s1", "needsInput", true, true),
             ]),
             now,
         );
         alpha.apply(Update::Link(Link::Connected), now);
-        let mut beta = Workspace::new("beta", id("w2"), false);
+        let mut beta = Workspace::new("beta", id("w2"), false).with_route(RouteKind::Wss);
         beta.apply(Update::Snapshot(vec![project("p9", "beacon", &[])]), now);
         beta.apply(Update::Link(Link::Connected), now);
         vec![alpha, beta]
@@ -958,6 +1084,22 @@ mod tests {
         Look { glyphs, styles: &PLAIN, now: Instant::now() }
     }
 
+    /// The rows drawn in a navigator `width` columns wide, its last column
+    /// kept for the scrollbar as the screen keeps it.
+    fn drawn(nav: &mut Navigator, workspaces: &[Workspace], styles: &Styles, (width, height): (u16, u16)) -> Buffer {
+        let glyphs = glyphs();
+        let look = Look { glyphs: &glyphs, styles, now: Instant::now() };
+        let entries = nav.entries(workspaces, look, usize::from(width - 2));
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = Rect { width: width - 1, ..frame.area() };
+                nav.render(&entries, area, frame.buffer_mut(), styles, None);
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
     #[test]
     fn focus_mode_expands_only_the_active_project_across_workspaces() {
         let workspaces = workspaces();
@@ -965,35 +1107,299 @@ mod tests {
         let mut nav = Navigator::default();
         assert!(nav.focus_mode, "Focus mode starts enabled");
         assert_eq!(
-            texts(&nav.entries(&workspaces, look(&glyphs), 60)),
-            ["▾ alpha", "  ▸ atlas   1 needs input · 1 to review", "  ▸ notes", "▾ beta", "  ▸ beacon"]
+            texts(&nav.entries(&workspaces, look(&glyphs), 40)),
+            [
+                "▣ alpha                         local ●",
+                "▸ ◇ atlas                           ? 1",
+                "▸ ◇ notes",
+                "",
+                "▣ beta                            wss ●",
+                "▸ ◇ beacon",
+            ]
         );
         nav.activate("alpha", &id("p1"));
-        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 60));
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
         assert_eq!(
             shown,
             [
-                "▾ alpha",
-                "  ▾ atlas   1 needs input · 1 to review",
-                "    ▾ Agents and shells   1 running",
-                "      ◆ fixture agent   needs input",
-                "    ▾ Changes   1 to review",
-                "      atlas on main   1 ahead",
-                "    ▾ Files",
-                "      ▸ /s/atlas",
-                "  ▸ notes",
-                "▾ beta",
-                "  ▸ beacon",
+                "▣ alpha                         local ●",
+                "▾ ◇ atlas                           ? 1",
+                "  ◆ fixture agent               ? input",
+                "  FILES                               +",
+                "   ▸ /s/atlas",
+                "▸ ◇ notes",
+                "",
+                "▣ beta                            wss ●",
+                "▸ ◇ beacon",
             ]
         );
         nav.activate("beta", &id("p9"));
-        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 60));
-        assert!(shown.contains(&"  ▸ atlas   1 needs input · 1 to review".to_string()), "{shown:?}");
-        assert!(shown.contains(&"  ▾ beacon".to_string()));
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert!(shown.contains(&"▸ ◇ atlas                           ? 1".to_string()), "{shown:?}");
+        assert!(shown.contains(&"▾ ◇ beacon".to_string()));
+        assert!(shown.contains(&"  No folders, agents or shells".to_string()), "{shown:?}");
         nav.toggle_focus_mode();
         nav.activate("alpha", &id("p2"));
-        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 60));
-        assert!(shown.contains(&"  ▾ beacon".to_string()) && shown.contains(&"  ▾ notes".to_string()), "{shown:?}");
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert!(shown.contains(&"▾ ◇ beacon".to_string()) && shown.contains(&"▾ ◇ notes".to_string()), "{shown:?}");
+    }
+
+    /// The mockup's navigator, 34 columns wide: one workspace with a
+    /// project of two agents, two shells and a folder, and another of one.
+    fn mockup() -> Vec<Workspace> {
+        let now = Instant::now();
+        let mut archology = Workspace::new("archology", id("w1"), true);
+        archology.apply(
+            Update::Snapshot(vec![
+                project("p1", "tab-strip", &["r1"]),
+                project("p2", "theme-roles", &["r2"]),
+                root("r1", "/s/scryne", Some("g1")),
+                root("r2", "/s/protocol", None),
+                repository("g1", "r1", [1, 2, 0, 0], 1),
+                profile("cc", "Claude Code", true),
+                profile("fa", "Fixture agent", true),
+                launched(session("s1", Some("p1"), "running", "Claude Code"), "cc"),
+                launched(session("s22", Some("p1"), "running", "Fixture agent"), "fa"),
+                attention("s22", "needsInput", true, true),
+                session("s333", Some("p1"), "running", "zsh"),
+                session("s4444", Some("p1"), "running", "cargo watch"),
+                session("s55555", Some("p2"), "running", "reviewer"),
+                attention("s55555", "done", true, false),
+            ]),
+            now,
+        );
+        let file =
+            |path: &str| ChangedFile { path: path.into(), status: "modified".into(), staged: false, unstaged: true };
+        let changes = Changes { files: vec![file("a.rs"), file("b.rs"), file("c.md")], truncated: false };
+        archology.apply(Update::Repository { id: id("g1"), changes: Some(changes) }, now);
+        archology.apply(Update::Link(Link::Connected), now);
+        let mut host = Workspace::new("build-host", id("w2"), false);
+        host.apply(Update::Snapshot(vec![project("p9", "nightly-ci", &[])]), now);
+        host.apply(Update::Link(Link::Connected), now);
+        let mut devbox = Workspace::new("devbox", id("w3"), false).with_route(RouteKind::Docker);
+        devbox.apply(Update::Snapshot(vec![project("p8", "kernel", &[])]), now);
+        devbox.apply(Update::Link(Link::Disconnected { reason: "unreachable".into(), retry: None }), now);
+        vec![archology, host, devbox]
+    }
+
+    #[test]
+    fn rows_draw_as_the_mockup_does_at_34_columns() {
+        let workspaces = mockup();
+        let mut nav = Navigator::default();
+        nav.activate("archology", &id("p1"));
+        nav.collapsed_workspaces.insert("devbox".into());
+        nav.select(Key::Session("archology".into(), Some(id("p1")), id("s4444")));
+        let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 16));
+        assert_eq!(
+            text(&buffer),
+            [
+                " ▣ archology             local ●",
+                " ▾ ◇ tab-strip           ? 1 ± 3",
+                "   AGENTS                      +",
+                "    ◆ Claude Code              ↻",
+                "    ◆ Fixture agent      ? input",
+                "   SHELLS                      +",
+                "    ❯ zsh                      ↻",
+                "›   ❯ cargo watch              ↻",
+                "   FILES                       +",
+                "    ▸ /s/scryne",
+                " ▸ ◇ theme-roles             ● 1",
+                "",
+                " ▣ build-host              ssh ●",
+                " ▸ ◇ nightly-ci",
+                "",
+                " ▣ devbox       docker ◌ stale ⊘",
+            ]
+        );
+        let at = |x: u16, y: u16| buffer.cell((x, y)).unwrap().style();
+        let bg = |role: Role| tokyo.of(role).bg;
+        // Bands on surface.strip and sub-headers on surface.raised, the caret's column too.
+        assert_eq!(at(0, 0).bg, bg(Role::SurfaceStrip));
+        assert_eq!(at(20, 0).bg, bg(Role::SurfaceStrip));
+        assert_eq!(at(0, 1).bg, bg(Role::SurfaceRaised));
+        assert_eq!(at(1, 0).fg, tokyo.of(Role::WorkspaceRoute).fg, "the route icon");
+        assert_eq!(at(31, 0).fg, tokyo.of(Role::WorkspaceConnected).fg, "the connection mark");
+        assert_eq!(at(25, 0).fg, tokyo.of(Role::TextMuted).fg, "the route word");
+        assert_eq!(at(23, 15).fg, tokyo.of(Role::AttentionStale).fg, "stale");
+        assert_eq!(at(31, 15).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
+        // The active project's name in text.accent; its badges in their roles.
+        assert_eq!(at(5, 1).fg, tokyo.of(Role::TextAccent).fg);
+        assert_eq!(at(5, 10).fg, tokyo.of(Role::Text).fg, "another project's name");
+        assert_eq!(at(25, 1).fg, tokyo.of(Role::AttentionInput).fg);
+        assert_eq!(at(29, 1).fg, tokyo.of(Role::GitModified).fg);
+        // Labels and their `+` in text.muted.
+        assert_eq!(at(3, 2).fg, tokyo.of(Role::TextMuted).fg);
+        assert_eq!(at(31, 2).fg, tokyo.of(Role::TextMuted).fg);
+        // A session's state in its attention role.
+        assert_eq!(at(27, 4).fg, tokyo.of(Role::AttentionInput).fg);
+        assert_eq!(at(31, 3).fg, tokyo.of(Role::AttentionRunning).fg);
+        // The selected row on surface.selected, its name in text.accent.
+        assert_eq!(at(6, 7).bg, bg(Role::SurfaceSelected));
+        assert_eq!(at(6, 7).fg, tokyo.of(Role::TextAccent).fg);
+        assert_eq!(at(0, 7).fg, tokyo.of(Role::TextAccent).fg, "the caret");
+        assert_eq!(at(6, 6).fg, tokyo.of(Role::Text).fg, "a row not selected");
+        // The bar's column is left alone.
+        assert_eq!(at(33, 0).bg, Some(ratatui::style::Color::Reset));
+    }
+
+    #[test]
+    fn a_group_of_one_takes_its_labels_place_each_group_on_its_own() {
+        let now = Instant::now();
+        let mut workspaces = mockup();
+        let archology = &mut workspaces[0];
+        let remove = |kind: &str, id: &str| scryne_protocol::events::RowChange {
+            action: scryne_protocol::events::Action::Remove,
+            kind: kind.into(),
+            id: super::super::model::fixtures::id(id),
+            row: None,
+        };
+        // One agent: no AGENTS label; the shells keep theirs.
+        archology.apply(Update::Changes(vec![remove("session", "s1")]), now);
+        let mut nav = Navigator::default();
+        nav.activate("archology", &id("p1"));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        assert_eq!(
+            &shown[1..8],
+            [
+                "▾ ◇ tab-strip           ? 1 ± 3",
+                "  ◆ Fixture agent       ? input",
+                "  SHELLS                      +",
+                "   ❯ zsh                      ↻",
+                "   ❯ cargo watch              ↻",
+                "  FILES                       +",
+                "   ▸ /s/scryne",
+            ]
+        );
+        // One shell too: neither group has a label.
+        workspaces[0].apply(Update::Changes(vec![remove("session", "s333")]), now);
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        assert_eq!(&shown[2..4], ["  ◆ Fixture agent       ? input", "  ❯ cargo watch               ↻"]);
+        // No sessions: neither group is drawn.
+        workspaces[0].apply(Update::Changes(vec![remove("session", "s22"), remove("session", "s4444")]), now);
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        assert_eq!(
+            &shown[1..4],
+            ["▾ ◇ tab-strip               ± 3", "  FILES                       +", "   ▸ /s/scryne"]
+        );
+    }
+
+    #[test]
+    fn no_project_is_drawn_only_when_it_has_sessions() {
+        let now = Instant::now();
+        let mut workspaces = workspaces();
+        let glyphs = glyphs();
+        let nav = Navigator::default();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert!(!shown.iter().any(|row| row.contains("No project")), "{shown:?}");
+        let put = |row: Row| scryne_protocol::events::RowChange {
+            action: scryne_protocol::events::Action::Put,
+            kind: row.kind.clone(),
+            id: row.id.clone(),
+            row: Some(row),
+        };
+        workspaces[0].apply(
+            Update::Changes(vec![
+                put(session("s7", None, "running", "loose shell")),
+                put(launched(session("s8", None, "exited", "loose agent"), "fa")),
+                put(session("s99", None, "running", "other shell")),
+            ]),
+            now,
+        );
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(
+            &shown[..8],
+            [
+                "▣ alpha                         local ●",
+                "▸ ◇ atlas                           ? 1",
+                "▸ ◇ notes",
+                "  No project",
+                "  ◆ loose agent                ○ exited",
+                "  SHELLS",
+                "   ❯ loose shell                      ↻",
+                "   ❯ other shell                      ↻",
+            ],
+            "No project's labels have no `+`"
+        );
+        let entries = nav.entries(&workspaces, look(&glyphs), 40);
+        let keys: Vec<&Key> = entries.iter().map(|entry| &entry.key).collect();
+        assert!(keys.contains(&&Key::NoProject("alpha".into())));
+        assert!(keys.contains(&&Key::Session("alpha".into(), None, id("s7"))));
+        assert_eq!(Key::Session("alpha".into(), None, id("s7")).parent(), Some(Key::NoProject("alpha".into())));
+        assert_eq!(Key::Group("alpha".into(), None, Group::Shells).plus(), None);
+    }
+
+    #[test]
+    fn two_rows_of_one_name_add_their_folder_and_others_name_it_when_it_fits() {
+        let now = Instant::now();
+        let in_folder = |id: &str, label: &str, segments: &[&str]| {
+            let mut row = session(id, Some("p1"), "running", label);
+            let segments: Vec<_> = segments.iter().map(|name| json!({"encoding": "utf8", "value": name})).collect();
+            row.value.insert("cwd".into(), json!({"workspaceId": "w1", "rootId": "r1", "segments": segments}));
+            row
+        };
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &["r1"]),
+                root("r1", "/s/atlas", None),
+                in_folder("s1", "zsh", &["app"]),
+                in_folder("s22", "zsh", &["docs"]),
+                in_folder("s333", "a shell with a long name", &["crates"]),
+                in_folder("s4444", "cargo", &[]),
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let workspaces = vec![alpha];
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let glyphs = glyphs();
+        let entries = nav.entries(&workspaces, look(&glyphs), 32);
+        assert_eq!(
+            &texts(&entries)[2..7],
+            [
+                "  SHELLS                      +",
+                "   ❯ zsh  app                 ↻",
+                "   ❯ zsh  docs                ↻",
+                "   ❯ a shell with a long name ↻",
+                "   ❯ cargo  atlas             ↻",
+            ]
+        );
+        // Too narrow for the folder: a shared name keeps it and is cut.
+        let entries = nav.entries(&workspaces, look(&glyphs), 15);
+        let rows = texts(&entries);
+        assert_eq!(&rows[3..5], ["   ❯ zsh  a… ↻", "   ❯ zsh  d… ↻"]);
+        assert_eq!(rows[6], "   ❯ cargo   ↻", "a name of its own drops the folder");
+        assert_eq!(entries[3].whole.as_deref(), Some("❯ zsh  app"));
+        // The full path is where the status line finds it.
+        let row = workspaces[0].row("session", &id("s22")).unwrap();
+        assert_eq!(workspaces[0].session_path(row).as_deref(), Some("/s/atlas/docs"));
+    }
+
+    #[test]
+    fn a_shell_running_an_agent_cli_stays_a_shell() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &[]),
+                profile("sh", "bash", false),
+                launched(session("s1", Some("p1"), "running", "claude in bash"), "sh"),
+                // The daemon detected an agent in it; the row stays a shell.
+                attention("s1", "needsInput", true, true),
+            ]),
+            now,
+        );
+        let row = alpha.row("session", &id("s1")).unwrap();
+        assert!(!alpha.is_agent(row));
+        alpha.apply(Update::Link(Link::Connected), now);
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&[alpha], look(&glyphs), 40));
+        assert_eq!(shown[2], "  ❯ claude in bash              ? input");
     }
 
     #[test]
@@ -1040,7 +1446,7 @@ mod tests {
         let mut nav = Navigator::default();
         nav.reveal(&workspaces[0], &id("s1"));
         let entries = nav.entries(&workspaces, look(&glyphs), 60);
-        assert_eq!(nav.resolve(&entries), 3);
+        assert_eq!(nav.resolve(&entries), 2);
         workspaces[0].apply(
             Update::Changes(vec![scryne_protocol::events::RowChange {
                 action: scryne_protocol::events::Action::Remove,
@@ -1052,7 +1458,7 @@ mod tests {
         );
         let entries = nav.entries(&workspaces, look(&glyphs), 60);
         nav.resolve(&entries);
-        assert_eq!(nav.selected, Some(Key::Section("alpha".into(), id("p1"), Section::Sessions)));
+        assert_eq!(nav.selected, Some(Key::Project("alpha".into(), id("p1"))));
     }
 
     #[test]
@@ -1064,37 +1470,34 @@ mod tests {
         workspaces[1].apply(Update::Link(lost), now);
         let nav = Navigator::default();
         let shown =
-            texts(&nav.entries(&workspaces, Look { glyphs: &glyphs, styles: &Styles::terminal(false), now }, 60));
-        assert_eq!(&shown[..3], ["▾ alpha", "  ▸ atlas   1 needs input · 1 to review", "  ▸ notes"]);
+            texts(&nav.entries(&workspaces, Look { glyphs: &glyphs, styles: &Styles::terminal(false), now }, 40));
+        assert_eq!(
+            &shown[..3],
+            ["▣ alpha                         local ●", "▸ ◇ atlas                           ? 1", "▸ ◇ notes"]
+        );
         assert_eq!(
             &shown[3..],
-            ["▾ beta  ⊘ Disconnected   stale", "  the connection was lost · retry in 4 s", "  ▸ beacon   stale"]
+            [
+                "",
+                "▣ beta                    wss ◌ stale ⊘",
+                "  the connection was lost · retry in 4 s",
+                "▸ ◇ beacon                            ◌"
+            ]
         );
     }
 
     #[test]
     fn rendering_marks_the_selection_and_keeps_the_scroll_anchor() {
         let workspaces = workspaces();
-        let glyphs = glyphs();
         let mut nav = Navigator::default();
         nav.activate("alpha", &id("p1"));
         nav.select(Key::Project("beta".into(), id("p9")));
-        let mut terminal = Terminal::new(TestBackend::new(30, 4)).unwrap();
-        let entries = nav.entries(&workspaces, look(&glyphs), 29);
-        terminal
-            .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN, None);
-            })
-            .unwrap();
-        assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", " ▾ beta", "›  ▸ beacon"]);
+        let shown = text(&drawn(&mut nav, &workspaces, &PLAIN, (30, 4)));
+        assert_eq!(shown, [" ▸ ◇ notes", "", " ▣ beta                wss ●", "›▸ ◇ beacon"]);
         // Moving up within view keeps the top row.
         nav.select(Key::Workspace("beta".into()));
-        terminal
-            .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN, None);
-            })
-            .unwrap();
-        assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", "›▾ beta", "   ▸ beacon"]);
+        let shown = text(&drawn(&mut nav, &workspaces, &PLAIN, (30, 4)));
+        assert_eq!(shown, [" ▸ ◇ notes", "", "›▣ beta                wss ●", " ▸ ◇ beacon"]);
     }
 
     #[test]
@@ -1103,8 +1506,8 @@ mod tests {
         let glyphs = glyphs();
         let mut nav = Navigator::default();
         nav.activate("alpha", &id("p1"));
-        let entries = nav.entries(&workspaces, look(&glyphs), 29);
-        let total: usize = entries.iter().map(|entry| entry.lines.len()).sum();
+        let entries = nav.entries(&workspaces, look(&glyphs), 28);
+        let total: usize = entries.iter().map(Entry::height).sum();
         let draw = |nav: &mut Navigator| {
             let mut terminal = Terminal::new(TestBackend::new(30, 4)).unwrap();
             terminal
@@ -1122,8 +1525,7 @@ mod tests {
         let shown = draw(&mut nav);
         assert_eq!(nav.extent(&entries, 4).offset, total - 4, "the view starts where it was scrolled to");
         assert_eq!(shown.iter().filter(|row| row.starts_with('›')).count(), 1, "the selection is shown: {shown:?}");
-        assert!(shown[0].starts_with('›'), "moved to the first row shown: {shown:?}");
-        assert_eq!(shown.last().map(String::as_str), Some("   ▸ beacon"));
+        assert!(shown.last().is_some_and(|row| row.starts_with(" ▸ ◇ beacon")), "{shown:?}");
     }
 
     #[test]

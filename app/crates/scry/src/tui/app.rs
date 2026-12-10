@@ -604,20 +604,16 @@ impl App {
 pub fn nav_item(key: &Key) -> Item {
     match key {
         Key::Empty => Item::None,
-        Key::Workspace(workspace) | Key::Note(workspace, None, _) => Item::Workspace(workspace.clone()),
+        Key::Workspace(workspace)
+        | Key::Note(workspace, None, _)
+        | Key::NoProject(workspace)
+        | Key::Group(workspace, None, _) => Item::Workspace(workspace.clone()),
         Key::Project(workspace, project)
-        | Key::Section(workspace, project, _)
-        | Key::Note(workspace, Some(project), _)
-        | Key::Repository(workspace, project, _) => Item::Project(workspace.clone(), project.clone()),
+        | Key::Group(workspace, Some(project), _)
+        | Key::Note(workspace, Some(project), _) => Item::Project(workspace.clone(), project.clone()),
         Key::Session(workspace, project, session) => {
-            Item::Session { workspace: workspace.clone(), project: Some(project.clone()), session: session.clone() }
+            Item::Session { workspace: workspace.clone(), project: project.clone(), session: session.clone() }
         }
-        Key::Change(workspace, project, repository, path) => Item::Change {
-            workspace: workspace.clone(),
-            project: project.clone(),
-            repository: repository.clone(),
-            path: path.clone(),
-        },
         Key::Root(workspace, project, root) => {
             Item::Root { workspace: workspace.clone(), project: project.clone(), root: root.clone() }
         }

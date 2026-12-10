@@ -8,7 +8,7 @@ size 172 48
 themes tokyo-night catppuccin-latte terminal
 click "atlas"
 key Ctrl+K p a
-wait "▾ atlas"
+wait "▾ ◇ atlas"
 key Ctrl+P Backspace
 type "README.md"
 wait "› · README.md"

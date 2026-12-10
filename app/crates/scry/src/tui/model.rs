@@ -13,6 +13,9 @@ use scryne_protocol::screen::{RowData, Update as ScreenUpdate};
 use scryne_protocol::types::{Id, Location, Row, Size, Version};
 use serde_json::Value;
 
+use super::glyphs::Glyph;
+use crate::profiles::{Engine, Route};
+
 /// A workspace connection's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
@@ -166,6 +169,49 @@ pub struct Message {
     pub update: Update,
 }
 
+/// How a workspace is reached, from its connection profile's route: the
+/// word and icon its band draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteKind {
+    Local,
+    Ssh,
+    Podman,
+    Docker,
+    Wss,
+}
+
+impl RouteKind {
+    pub fn of(route: &Route) -> Self {
+        match route {
+            Route::Local => Self::Local,
+            Route::Ssh { .. } => Self::Ssh,
+            Route::Container { engine: Engine::Podman, .. } => Self::Podman,
+            Route::Container { engine: Engine::Docker, .. } => Self::Docker,
+            Route::Wss { .. } => Self::Wss,
+        }
+    }
+
+    /// The word at the band's right.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Ssh => "ssh",
+            Self::Podman => "podman",
+            Self::Docker => "docker",
+            Self::Wss => "wss",
+        }
+    }
+
+    /// The icon before the workspace's name.
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Self::Local => Glyph::WorkspaceLocal,
+            Self::Ssh | Self::Wss => Glyph::WorkspaceRemote,
+            Self::Podman | Self::Docker => Glyph::WorkspaceContainer,
+        }
+    }
+}
+
 /// One workspace: a connection profile and what it last showed.
 #[derive(Clone, Debug)]
 pub struct Workspace {
@@ -174,6 +220,8 @@ pub struct Workspace {
     pub workspace_id: Id,
     /// Reached through the local route, so it shares this machine's files.
     pub local: bool,
+    /// How it is reached.
+    pub route: RouteKind,
     pub link: Link,
     /// When the next automatic attempt is due.
     pub retry_at: Option<Instant>,
@@ -200,11 +248,14 @@ pub fn display(location: &Location) -> String {
 }
 
 impl Workspace {
+    /// A workspace reached locally or, until [`Self::with_route`] says
+    /// otherwise, over SSH.
     pub fn new(name: &str, workspace_id: Id, local: bool) -> Self {
         Self {
             name: name.to_string(),
             workspace_id,
             local,
+            route: if local { RouteKind::Local } else { RouteKind::Ssh },
             link: Link::Connecting,
             retry_at: None,
             daemon: None,
@@ -213,6 +264,13 @@ impl Workspace {
             changes: BTreeMap::new(),
             listings: BTreeMap::new(),
         }
+    }
+
+    /// The same workspace, reached by `route`.
+    #[must_use]
+    pub fn with_route(mut self, route: RouteKind) -> Self {
+        self.route = route;
+        self
     }
 
     /// Applies one update; `now` dates a retry.
@@ -407,15 +465,33 @@ impl Workspace {
         trimmed.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()).map(str::to_string)
     }
 
-    /// Whether a session is an agent's: its attention row or profile says so.
+    /// Whether a session is an agent: launched from a launch profile marked
+    /// as one. An agent CLI started in a shell leaves it a shell, so a row
+    /// never moves between Agents and Shells.
     pub fn is_agent(&self, session: &Row) -> bool {
-        let attention = self.attention(&session.id).and_then(|row| row.value.get("isAgent")).and_then(Value::as_bool);
-        let profile = id_of(session, "profileId").and_then(|id| self.row("profile", &id));
-        attention == Some(true)
-            || profile.is_some_and(|profile| {
-                profile.value.get("agent").and_then(Value::as_bool) == Some(true)
-                    || text(profile, "kind") == Some("agent")
-            })
+        id_of(session, "profileId")
+            .and_then(|id| self.row("profile", &id))
+            .is_some_and(|profile| profile.value.get("agent").and_then(Value::as_bool) == Some(true))
+    }
+
+    /// Where a session runs, as a path on its host: the folder its program
+    /// reported, else the one it started in.
+    pub fn session_path(&self, session: &Row) -> Option<String> {
+        let location = ["liveCwd", "cwd"]
+            .iter()
+            .find_map(|key| serde_json::from_value::<Location>(session.value.get(*key)?.clone()).ok())?;
+        let root = self.row("root", &location.root_id)?;
+        let shown = text(root, "displayPath")?;
+        if location.segments.is_empty() {
+            return Some(shown.to_string());
+        }
+        let separator = super::places::separator(root);
+        let mut path = shown.trim_end_matches(['/', '\\']).to_string();
+        for name in &location.segments {
+            path.push(separator);
+            path.push_str(&name.value);
+        }
+        Some(path)
     }
 
     /// The `icon` a session's profile names, if any.
@@ -478,6 +554,21 @@ pub(crate) mod fixtures {
             json!({"projectId": project, "profileId": null, "argv": ["/bin/sh"], "label": label, "title": null,
                    "state": state, "startedAt": format!("2026-12-01T00:00:0{}.000Z", id.len() % 10)}),
         )
+    }
+
+    /// A launch profile, an agent's when `agent`.
+    pub fn profile(id: &str, name: &str, agent: bool) -> Row {
+        row(
+            "profile",
+            id,
+            json!({"name": name, "kind": "command", "command": name, "program": null, "shell": null, "agent": agent}),
+        )
+    }
+
+    /// A session launched from a profile.
+    pub fn launched(mut session: Row, profile: &str) -> Row {
+        session.value.insert("profileId".into(), json!(profile));
+        session
     }
 
     pub fn attention(session: &str, status: &str, unread: bool, agent: bool) -> Row {

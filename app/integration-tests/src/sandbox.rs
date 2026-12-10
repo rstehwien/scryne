@@ -29,17 +29,23 @@ const SETTINGS: &str = r#"{"profiles": {"shell": {"name": "Shell", "kind": "shel
 
 impl Sandbox {
     pub fn new() -> Self {
-        Self::build(false)
+        Self::build(Profiles::Shell)
     }
 
     /// [`Sandbox::new`] whose alpha also offers the fixture agent's launch
     /// profile, Fixture agent, as `scripts/tui-sandbox.sh` does: it works,
     /// asks `Continue? [y/n]` and waits for the answer.
     pub fn with_agent() -> Self {
-        Self::build(true)
+        Self::build(Profiles::Agent)
     }
 
-    fn build(agent: bool) -> Self {
+    /// [`Sandbox::with_agent`] whose alpha also offers Fixture shell: the
+    /// fixture agent's program in a launch profile not marked as an agent.
+    pub fn with_agent_and_its_twin() -> Self {
+        Self::build(Profiles::Twin)
+    }
+
+    fn build(profiles: Profiles) -> Self {
         let (mut alpha, mut beta, mut host) = (World::new(), World::new(), World::new());
         for world in [&mut alpha, &mut beta, &mut host] {
             // The daemons' shell, whatever the developer's own is: one that
@@ -51,8 +57,8 @@ impl Sandbox {
         for world in [&alpha, &beta] {
             std::fs::write(&world.paths.settings, SETTINGS).unwrap();
         }
-        if agent {
-            std::fs::write(&alpha.paths.settings, with_agent(&alpha)).unwrap();
+        if profiles != Profiles::Shell {
+            std::fs::write(&alpha.paths.settings, with_agent(&alpha, profiles == Profiles::Twin)).unwrap();
         }
         let daemons = vec![ChildDaemon::serve(&alpha), ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
 
@@ -206,9 +212,21 @@ impl Default for Sandbox {
     }
 }
 
+/// Which launch profiles alpha's daemon offers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profiles {
+    /// Shell alone.
+    Shell,
+    /// Shell and Fixture agent.
+    Agent,
+    /// Shell, Fixture agent and Fixture shell, its program unmarked.
+    Twin,
+}
+
 /// Settings with the Shell profile and the fixture agent's, its script
-/// written into the world's root.
-fn with_agent(world: &World) -> String {
+/// written into the world's root; with `twin`, also Fixture shell, the
+/// same program in a profile not marked as an agent.
+fn with_agent(world: &World, twin: bool) -> String {
     let (script, program): (&str, &[&str]) = if cfg!(windows) {
         (
             include_str!("../fixtures/fixture-agent.ps1"),
@@ -223,7 +241,11 @@ fn with_agent(world: &World) -> String {
     program.push(plain(&path).to_string());
     let shell = serde_json::json!({"name": "Shell", "kind": "shell", "icon": "shell"});
     let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true, "icon": "agent"});
-    serde_json::json!({"profiles": {"shell": shell, "fixture-agent": agent}}).to_string()
+    let mut profiles = serde_json::json!({"shell": shell, "fixture-agent": agent});
+    if twin {
+        profiles["fixture-shell"] = serde_json::json!({"name": "Fixture shell", "kind": "program", "program": program});
+    }
+    serde_json::json!({"profiles": profiles}).to_string()
 }
 
 /// Registers `dir` as a root on the profile's daemon and makes a project of

@@ -17,7 +17,7 @@ use scry::tui::app::{App, text};
 use scry::tui::glyphs::GlyphSet;
 use scry::tui::jobs::Jobs;
 use scry::tui::link::{Command as LinkCommand, Dialer};
-use scry::tui::model::{Link, Message, Workspace};
+use scry::tui::model::{Link, Message, RouteKind, Workspace};
 use scry::tui::summary;
 use scryne_client::connection::Config;
 use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve};
@@ -26,6 +26,13 @@ use scryne_protocol::screen::{Color, Mouse, MouseEncoding, ScreenName, flags};
 use scryne_protocol::types::Id;
 use scryned::settings::Settings;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+/// The navigator's text on the row of `shown` holding `needle`: left of
+/// the column's divider, trimmed.
+fn nav_line(shown: &str, needle: &str) -> String {
+    let line = shown.lines().find(|line| line.contains(needle)).unwrap_or_default();
+    line.split(['│', '┃', '|']).next().unwrap_or_default().trim().to_string()
+}
 
 fn first_field(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).split('\t').next().unwrap().trim().to_string()
@@ -200,7 +207,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
     ];
     let workspaces = vec![
         Workspace::new("alpha", alpha_workspace, true),
-        Workspace::new("beta", descriptor.workspace_id.clone(), false),
+        Workspace::new("beta", descriptor.workspace_id.clone(), false).with_route(RouteKind::Wss),
     ];
     let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::default(), false, false);
 
@@ -215,8 +222,9 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
         let atlas = summary::for_workspace(&app.workspaces()[0]);
         assert_eq!(atlas.changed, 2, "README.md staged and unstaged counts once, new.md once: {atlas:?}");
         let shown = screen(&mut app);
-        assert!(shown.contains("▾ alpha") && shown.contains("▸ atlas   2 changed files"), "{shown}");
-        assert!(shown.contains("▾ beta") && shown.contains("▸ beacon"), "{shown}");
+        assert!(nav_line(&shown, "▣ alpha").ends_with("local ●"), "{shown}");
+        assert!(nav_line(&shown, "▸ ◇ atlas").ends_with("± 2"), "{shown}");
+        assert!(nav_line(&shown, "▣ beta").ends_with("wss ●") && shown.contains("▸ ◇ beacon"), "{shown}");
         assert_eq!(
             app.workspaces()[1].daemon.as_ref().map(|daemon| daemon.protocol),
             Some(scryne_protocol::types::VERSION)
@@ -230,15 +238,15 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
         assert!(app.workspaces()[0].live(), "alpha is undisturbed");
         assert!(summary::for_workspace(&app.workspaces()[1]).stale);
         let shown = screen(&mut app);
-        assert!(shown.contains("▾ beta  ⊘ Disconnected"), "{shown}");
-        assert!(shown.contains("▸ beacon   stale"), "{shown}");
-        assert!(shown.contains("▸ atlas   2 changed files"), "{shown}");
+        assert!(nav_line(&shown, "▣ beta").ends_with("wss ◌ stale ⊘"), "{shown}");
+        assert!(nav_line(&shown, "▸ ◇ beacon").ends_with('◌'), "{shown}");
+        assert!(nav_line(&shown, "▸ ◇ atlas").ends_with("± 2"), "{shown}");
 
         let _beta_again = serve(&beta, fixed);
         commands[1].send(LinkCommand::Reconnect).unwrap();
         until(&mut app, &mut updates, "beta reconnected", |app| app.workspaces()[1].live()).await;
         let shown = screen(&mut app);
-        assert!(!shown.contains("Disconnected") && shown.contains("▸ beacon"), "{shown}");
+        assert!(nav_line(&shown, "▣ beta").ends_with("wss ●") && shown.contains("▸ ◇ beacon"), "{shown}");
         drop(commands);
     });
 }
@@ -291,8 +299,10 @@ fn a_refused_token_and_a_missing_daemon_are_told_apart() {
     );
     assert!(matches!(&app.workspaces()[2].link, Link::Refused(reason) if reason.contains("scry login")));
     let shown = screen(&mut app);
-    assert!(shown.contains("nobody  offline Disconnected"), "{shown}");
-    assert!(shown.contains("no-token  error Refused"), "{shown}");
+    assert!(nav_line(&shown, "# nobody").contains("local offline"), "{shown}");
+    assert!(nav_line(&shown, "# no-token").contains("local error"), "{shown}");
+    assert!(nav_line(&shown, "# wrong-token").contains("local error"), "{shown}");
+    assert!(shown.contains("no local daemon") && shown.contains("Refused: no token stored"), "{shown}");
     drop(daemon);
 }
 
@@ -347,7 +357,7 @@ fn closing_a_live_session_view_or_switching_layouts_leaves_the_session_running()
         })
         .await;
         app.activate_project("alpha", &project_id);
-        app.select_row(Key::Session("alpha".into(), project_id.clone(), session_id.clone()));
+        app.select_row(Key::Session("alpha".into(), Some(project_id.clone()), session_id.clone()));
         screen(&mut app);
         let effects = app.key(plain(KeyCode::Enter));
         assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
@@ -537,7 +547,7 @@ mod terminals {
             })
             .await;
             watcher.activate_project("alpha", &project);
-            watcher.select_row(Key::Session("alpha".into(), project.clone(), session.clone()));
+            watcher.select_row(Key::Session("alpha".into(), Some(project.clone()), session.clone()));
             send(watcher.key(plain(KeyCode::Enter)), &watcher_commands);
             let mut watched =
                 drive(&mut watcher, &mut watcher_updates, &watcher_commands, (100, 30), "its screen", |app| {
@@ -1271,7 +1281,7 @@ fn file_commands_run_against_two_daemons_and_open_documents_follow() {
     ];
     let workspaces = vec![
         Workspace::new("alpha", alpha_workspace, true),
-        Workspace::new("beta", descriptor.workspace_id.clone(), false),
+        Workspace::new("beta", descriptor.workspace_id.clone(), false).with_route(RouteKind::Wss),
     ];
     let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::default(), false, false);
     let shown = |path: &Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
@@ -1430,20 +1440,23 @@ fn echoed(shot: &Shot) -> bool {
 fn the_first_screen_shows_both_workspaces_and_their_projects() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
-    let shot = tty.wait_until("both projects' change summaries", |shot| {
-        shot.contains("▸ atlas   3 files · 1 review") && shot.contains("▸ beacon   3 files · 1 review")
+    let shot = tty.wait_until("both projects' changed files", |shot| {
+        let row = |name: &str| shot.lines().into_iter().find(|line| line.contains(name)).unwrap_or_default();
+        row("▸ ◇ atlas").contains("± 3") && row("▸ ◇ beacon").contains("± 3")
     });
-    let (_, alpha) = shot.locate("▾ alpha");
-    assert!(shot.line(alpha).contains("›▾ alpha"), "alpha is selected:\n{}", shot.text());
+    let (_, alpha) = shot.locate("▣ alpha");
+    assert!(shot.line(alpha).contains("›▣ alpha") && shot.line(alpha).contains("local ●"), "{}", shot.text());
     let (col, row) = shot.locate("alpha");
     let selected = shot.run_at(col, row).and_then(|run| run.flags).unwrap_or_default();
     assert_ne!(selected & flags::INVERSE, 0, "the selected row is reversed: {selected}");
-    for shown in ["▸ notes", "▾ beta", " Projects ", "Focus mode", "Nothing needs you.", "Documents is empty."] {
+    for shown in
+        ["▸ ◇ notes", "▣ beta", "wss ●", " Projects ", "Focus mode ◉", "Nothing needs you.", "Documents is empty."]
+    {
         assert!(shot.contains(shown), "{shown:?} is shown:\n{}", shot.text());
     }
     // No boxes: Projects' focused edges are heavy, on the divider beside it.
     let (_, projects) = shot.locate(" Projects ");
-    assert!(shot.line(projects).contains("Focus mode ┃"), "{}", shot.text());
+    assert!(shot.line(projects).contains("Focus mode ◉ ┃"), "{}", shot.text());
     assert!(!shot.contains("▶") && !shot.contains("┏"), "{}", shot.text());
     assert!(shot.has_at(1, 31, "Input → Projects navigator"), "{}", shot.line(31));
     assert!(shot.has_at(104, 31, "Ctrl+P  Palette"), "{}", shot.line(31));
@@ -1519,18 +1532,16 @@ fn a_right_click_selects_the_row_and_opens_its_context_menu() {
     }
     assert!(shot.line(atlas.1).starts_with('›'), "the row clicked is selected:\n{}", shot.text());
     tty.click(shot.locate("Show changes"));
-    let shot = tty.wait_for("· README.md");
-    let (_, changes) = shot.locate("▾ Changes");
-    assert!(shot.line(changes).starts_with('›'), "Changes is selected:\n{}", shot.text());
-    assert!(shot.contains("· TODO.md  untracked") && shot.contains("atlas on main   1 ahead"), "{}", shot.text());
+    // Files holds the changes: Show changes selects it.
+    let shot = tty.wait_for("›  FILES");
+    assert!(shot.contains("▾ ◇ atlas"), "atlas is active:\n{}", shot.text());
 }
 
 #[test]
 fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
-    tty.click(tty.shot().locate("atlas"));
-    tty.key(Key::Right);
+    atlas_files(&tty);
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
     tty.wait_for("· README.md ×");
@@ -1599,7 +1610,7 @@ fn a_resize_redraws_at_each_size_collapsing_when_narrow() {
     assert!(shot.contains("Terminal too") && shot.contains("needs 20×6"), "{}", shot.text());
     tty.resize(120, 32);
     tty.wait_for_at((104, 31), "Ctrl+P  Palette");
-    tty.wait_for("▸ atlas   3 files · 1 review");
+    tty.wait_until("atlas's changed files", |shot| nav_row(shot, "▸ ◇ atlas").ends_with("± 3"));
     assert!(tty.screens() >= 5, "each resize attached again: {}", tty.screens());
 }
 
@@ -1768,9 +1779,25 @@ fn a_killed_tui_restores_its_draft_and_a_second_one_opens_documents_read_only() 
     again.wait_until("the record released", |_| sandbox.draft_records().is_empty());
 }
 
-fn open_readme(tty: &scryne_integration_tests::Tty) {
-    tty.click(tty.shot().locate("atlas"));
+/// Activates atlas and expands its folder under Files, the row after the
+/// label, until its files are listed.
+fn atlas_files(tty: &scryne_integration_tests::Tty) {
+    project_files(tty, "atlas");
+}
+
+/// Activates a project and expands its folder under Files, the row after
+/// the label, until its files are listed.
+fn project_files(tty: &scryne_integration_tests::Tty, project: &str) {
+    tty.click(tty.shot().locate(project));
     tty.key(Key::Right);
+    let (col, row) = tty.wait_for("FILES").locate("FILES");
+    tty.click((col, row + 1));
+    tty.key(Key::Right);
+    tty.wait_for("README.md");
+}
+
+fn open_readme(tty: &scryne_integration_tests::Tty) {
+    atlas_files(tty);
     tty.click(tty.wait_for("· README.md").locate("README.md"));
     tty.key(Key::Enter);
     tty.wait_for("Source │ Preview │ Diff   Following file");
@@ -1807,6 +1834,12 @@ fn tab_at(shot: &Shot, name: &str) -> (u16, u16) {
     (col, row)
 }
 
+/// The navigator's row holding `needle`, as the left column shows it:
+/// left of the divider, trimmed.
+fn nav_row(shot: &Shot, needle: &str) -> String {
+    nav_line(&shot.text(), needle)
+}
+
 /// Whether a row, inside a panel's border or not, shows exactly `text`.
 fn row_is(shot: &Shot, text: &str) -> bool {
     shot.lines().iter().any(|line| line.trim_matches(|c: char| c == '┃' || c == '│' || c.is_whitespace()) == text)
@@ -1818,17 +1851,17 @@ fn row_is(shot: &Shot, text: &str) -> bool {
 fn a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it() {
     let mut sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
-    tty.wait_for("▸ beacon   3 files · 1 review");
+    tty.wait_until("beacon's changed files", |shot| nav_row(shot, "▸ ◇ beacon").ends_with("± 3"));
     let url = sandbox.beta.descriptor().url;
     let address = url.trim_start_matches("wss://").trim_end_matches("/rpc").to_string();
     drop(sandbox.daemons.remove(1));
-    tty.wait_for("▾ beta  ⊘ Disconnected");
+    tty.wait_until("beta unreachable", |shot| nav_row(shot, "▣ beta").ends_with("wss ◌ stale ⊘"));
     // Its last counts stay, marked stale, never zero.
     // The reason, the OS's words, may wrap the countdown across rows.
     let shot = tty.wait_until("beacon's counts marked stale and a retry counting down", |shot| {
-        shot.contains("▸ beacon   ±3 ◇1 ◌ stale") && left_column(shot).contains("· retry in")
+        nav_row(shot, "▸ ◇ beacon").ends_with("± 3 ◌") && left_column(shot).contains("· retry in")
     });
-    assert!(shot.contains("▸ atlas   3 files · 1 review"), "alpha stays live:\n{}", shot.text());
+    assert!(nav_row(&shot, "▸ ◇ atlas").ends_with("± 3"), "alpha stays live:\n{}", shot.text());
 
     // Beta again, on the port its profile names.
     let settings = format!(
@@ -1836,10 +1869,10 @@ fn a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it() {
     );
     std::fs::write(&sandbox.beta.paths.settings, settings).unwrap();
     sandbox.daemons.push(scryne_integration_tests::ChildDaemon::serve(&sandbox.beta));
-    tty.click(tty.shot().locate("▾ beta"));
+    tty.click(tty.shot().locate("▣ beta"));
     tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('r')]);
-    let shot = tty.wait_for("▸ beacon   3 files · 1 review");
-    assert!(!shot.contains("Disconnected"), "{}", shot.text());
+    let shot = tty.wait_until("beta back", |shot| nav_row(shot, "▣ beta").ends_with("wss ●"));
+    assert!(nav_row(&shot, "▸ ◇ beacon").ends_with("± 3") && !shot.contains("⊘"), "{}", shot.text());
 }
 
 /// 014 Phase 01, Scenarios 2.1 and 2.2: the first start asks for a glyph
@@ -1857,17 +1890,15 @@ fn the_first_start_glyph_check_is_recorded_and_glyphs_overrides_it_for_one_run()
     first.wait_gone("Glyph check");
     let text = std::fs::read_to_string(&settings).expect("the choice is recorded");
     assert!(text.contains("glyphs = \"ascii\""), "{text}");
-    first.click(first.shot().locate("atlas"));
-    first.key(Key::Right);
+    atlas_files(&first);
     first.wait_for("- README.md");
     first.key(Key::Ctrl('q'));
     first.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
 
     // The next start asks nothing and draws ASCII.
     let again = sandbox.tui(120, 32, &[]);
-    again.wait_for("▸ beacon");
-    again.click(again.shot().locate("atlas"));
-    again.key(Key::Right);
+    again.wait_for("beacon");
+    atlas_files(&again);
     let shot = again.wait_for("- README.md");
     assert!(!shot.contains("Glyph check"), "{}", shot.text());
     again.key(Key::Ctrl('q'));
@@ -1875,8 +1906,7 @@ fn the_first_start_glyph_check_is_recorded_and_glyphs_overrides_it_for_one_run()
 
     // `--glyphs unicode` for one run; the file keeps ASCII.
     let once = sandbox.started(120, 32);
-    once.click(once.shot().locate("atlas"));
-    once.key(Key::Right);
+    atlas_files(&once);
     once.wait_for("· README.md");
     assert!(std::fs::read_to_string(&settings).unwrap().contains("glyphs = \"ascii\""));
 }
@@ -2050,11 +2080,10 @@ fn the_copy_dialog_lets_go_of_the_mouse_while_it_is_open() {
     let tty = sandbox.tui_with(120, 32, &["--glyphs", "unicode"], &[("STY", "1.scryne")]);
     // Both workspaces listed, so no row moves under the click.
     tty.wait_until("both workspaces' projects", |shot| {
-        ["▸ atlas", "▸ notes", "▸ beacon"].iter().all(|name| shot.contains(name))
+        ["▸ ◇ atlas", "▸ ◇ notes", "▸ ◇ beacon"].iter().all(|name| shot.contains(name))
     });
     // A file of beta, a workspace on another machine as far as Scry knows.
-    tty.click(tty.shot().locate("beacon"));
-    tty.key(Key::Right);
+    project_files(&tty, "beacon");
     tty.right_click(tty.wait_for("· README.md").locate("README.md"));
     tty.click(tty.wait_for("Copy path").locate("Copy path"));
     let shot = tty.wait_for("GNU screen does not pass OSC 52 copies on");
@@ -2145,7 +2174,8 @@ fn go_to_attention_focuses_the_panel_with_nothing_selected_until_down() {
     tty.wait_for("Input → Attention");
     tty.keys(&[Key::Down, Key::Enter]);
     tty.wait_for("asker");
-    tty.wait_for("Input → agent asker · atlas");
+    // A shell the daemon saw ask a question: still a shell.
+    tty.wait_for("Input → shell asker · atlas");
 }
 
 /// 014 Phase 09, Scenarios 3.2 and 6.1: a right-click on a task in
@@ -2168,7 +2198,7 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
         tty.wait_until("Preview to scroll", |now| now.text() != shot.text());
     }
     let at = tty.wait_gone("rendering…").locate(task);
-    tty.click(tty.shot().locate("▾ alpha"));
+    tty.click(tty.shot().locate("▣ alpha"));
     tty.wait_for("Input → Projects navigator");
     tty.right_click(at);
     let shot = tty.wait_for("Toggle checkbox");
@@ -2193,7 +2223,7 @@ fn backspace_past_the_palettes_prompt_finds_files_and_a_typed_prompt_returns_to_
     tty.click(tty.shot().locate("atlas"));
     // Find file searches the active project.
     tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('a')]);
-    tty.wait_for("▾ atlas");
+    tty.wait_for("▾ ◇ atlas");
     tty.key(Key::Ctrl('p'));
     tty.wait_for("Search: >");
     tty.key(Key::Backspace);
@@ -2237,9 +2267,9 @@ fn a_large_folder_lists_its_first_2000_entries_and_find_file_reaches_the_rest() 
         std::fs::write(many.join(format!("entry-{n:04}.md")), "").unwrap();
     }
     let tty = sandbox.started(120, 32);
-    tty.click(tty.shot().locate("▸ notes"));
+    tty.click(tty.shot().locate("▸ ◇ notes"));
     tty.key(Key::Right);
-    let (col, row) = tty.wait_for("▾ Files").locate("▾ Files");
+    let (col, row) = tty.wait_for("FILES").locate("FILES");
     tty.click((col + 4, row + 1));
     tty.key(Key::Right);
     tty.click(tty.wait_for("▸ many").locate("many"));
@@ -2315,9 +2345,9 @@ fn long_rows_end_in_an_ellipsis_long_paths_keep_their_end_and_hover_names_them_w
     // Wide enough for the status line to hold the whole path beside the
     // sandbox's long breadcrumb.
     let tty = sandbox.started(250, 40);
-    tty.click(tty.shot().locate("▸ notes"));
+    tty.click(tty.shot().locate("▸ ◇ notes"));
     tty.key(Key::Right);
-    let (col, row) = tty.wait_for("▾ Files").locate("▾ Files");
+    let (col, row) = tty.wait_for("FILES").locate("FILES");
     tty.click((col + 4, row + 1));
     tty.key(Key::Right);
     let shot = tty.wait_for("▸ a-folder-whose-name");

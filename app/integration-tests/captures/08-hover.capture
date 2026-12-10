@@ -3,7 +3,7 @@
 # a navigator row, a keycap, a divider, then the divider held mid-drag and
 # a document's Diff segment.
 themes tokyo-night catppuccin-latte terminal
-wait "▸ atlas"
+wait "▸ ◇ atlas"
 hover "atlas"
 wait "work/atlas"
 capture row-hover
@@ -18,6 +18,9 @@ wait "Resizing: release to keep the new sizes"
 capture divider-drag
 drop
 click "atlas"
+key Right
+# Its folder under Files, the row after the label.
+click "FILES" +0,1
 key Right
 wait "· README.md"
 click "README.md"

@@ -235,7 +235,7 @@ impl App {
             return Vec::new();
         }
         match self.focused_resource().cloned() {
-            Some(Resource::Projects) => self.navigator_key(key.code),
+            Some(Resource::Projects) => return self.navigator_key(key.code),
             Some(Resource::Attention) => self.attention_key(key.code),
             Some(Resource::File { workspace, path }) => return self.document_key(&(workspace, path), key),
             Some(Resource::Session { .. }) if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
@@ -581,8 +581,9 @@ impl App {
         self.pick(pick, target)
     }
 
-    fn navigator_key(&mut self, code: KeyCode) {
+    fn navigator_key(&mut self, code: KeyCode) -> Vec<Effect> {
         let entries = self.nav.entries(&self.workspaces, self.look(), self.width);
+        let mut effects = Vec::new();
         match code {
             KeyCode::Up => self.nav.step(&entries, -1),
             KeyCode::Down => self.nav.step(&entries, 1),
@@ -595,28 +596,39 @@ impl App {
                 self.folder_opened();
             }
             KeyCode::Left => self.nav.collapse(),
-            KeyCode::Enter => self.navigator_enter(),
-            _ => return,
+            KeyCode::Enter => effects = self.navigator_enter(),
+            _ => return effects,
         }
         if matches!(code, KeyCode::Right | KeyCode::Left | KeyCode::Enter) {
             self.dirty = true;
         }
+        effects
     }
 
-    /// Enter on a navigator row: open a session or changed file, otherwise
-    /// toggle or activate.
-    pub(super) fn navigator_enter(&mut self) {
+    /// Enter on a navigator row: open a session or file, run a group
+    /// label's `+`, otherwise toggle or activate.
+    pub(super) fn navigator_enter(&mut self) -> Vec<Effect> {
         let item = self.nav.selected.as_ref().map_or(Item::None, nav_item);
-        match (&self.nav.selected, &item) {
-            (Some(Key::Session(..) | Key::Change(..) | Key::File(..)), _) => {
+        match &self.nav.selected {
+            Some(Key::Session(..) | Key::File(..)) => {
                 self.open_item(&item);
             }
-            (Some(Key::Listing(..)), _) => {}
+            Some(key @ Key::Group(..)) => return self.nav_plus(&key.clone()),
+            Some(Key::Listing(..)) => {}
             _ => {
                 self.nav.enter();
                 self.folder_opened();
             }
         }
+        Vec::new()
+    }
+
+    /// A group label's `+`: New agent here, New shell here or New file
+    /// here in its project. `No project`'s labels have none.
+    pub(super) fn nav_plus(&mut self, key: &Key) -> Vec<Effect> {
+        let Some((workspace, project, group)) = key.plus() else { return Vec::new() };
+        let item = Item::Project(workspace.to_string(), project.clone());
+        self.invoke(group.command(), Target { item, tab: None, group: Some(self.focus.clone()) })
     }
 
     /// The selected root or folder was just expanded, or not: expanded, it

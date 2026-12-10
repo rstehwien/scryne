@@ -179,7 +179,9 @@ fn the_tui_sandbox_script_sets_up_both_workspaces_and_passes_scry_tui_options_on
     };
     let shown = sandbox.run(&snapshot);
     assert!(shown.status.success(), "{}{}", out(&shown), err(&shown));
-    for name in ["▾ alpha", "atlas", "notes", "▾ beta", "beacon", "Input → Projects navigator"] {
+    for name in
+        ["alpha", "atlas", "notes", "No project", "Fixture agent", "beta", "beacon", "Input → Projects navigator"]
+    {
         assert!(out(&shown).contains(name), "{name:?} in the snapshot:\n{}", out(&shown));
     }
     for daemon in ["alpha", "beta"] {

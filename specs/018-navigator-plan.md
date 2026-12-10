@@ -52,7 +52,7 @@ these rules.
 Goal: the navigator draws the mockup's title row, workspace bands, project sub-headers, Agents and Shells groups and `No project`, telling agents from shells by launch profile alone.
 
 ### Tasks
-- [ ] `tui/navigator.rs`: replace `Section` and its Sessions and Changes
+- [x] `tui/navigator.rs`: replace `Section` and its Sessions and Changes
       sections with group keys (Agents, Shells, Files), `No project` and
       the Values rows: title with a clickable `Focus mode ◉`; band with
       route icon, name, route word and connection mark; project sub-header
@@ -60,19 +60,19 @@ Goal: the navigator draws the mockup's title row, workspace bands, project sub-h
       folder when it fits and state at the right; `›` selection; the area
       on `surface.navigation`. Files keeps today's root rows under its
       label until Phase 05.
-- [ ] Structure 4: empty groups not drawn; a one-row Agents or Shells group
+- [x] Structure 4: empty groups not drawn; a one-row Agents or Shells group
       draws its row in the label's place, each group on its own;
       `No project` under the workspace only when it has sessions.
-- [ ] `tui/model.rs` `is_agent` (line 411): the profile's `agent` flag only;
+- [x] `tui/model.rs` `is_agent` (line 411): the profile's `agent` flag only;
       `attention.isAgent` never moves a row. `Workspace` carries its
       profile's route kind from `dialers` (`tui/mod.rs:224`).
-- [ ] Structure 5: two rows of one name in a list add their parent folder;
+- [x] Structure 5: two rows of one name in a list add their parent folder;
       the selected or hovered row's full path shows in the status line.
-- [ ] A label's `+` (click or Enter) runs New agent here or New shell here
+- [x] A label's `+` (click or Enter) runs New agent here or New shell here
       in that project; `FILES`'s `+` runs New file in its first folder
       (`newfile`). Both commands join the project's context menu.
-- [ ] `persist::Disclosure` still loads `collapsed_sections` and ignores it.
-- [ ] Finding (017 Phase 13): `attention::line` puts the state word
+- [x] `persist::Disclosure` still loads `collapsed_sections` and ignores it.
+- [x] Finding (017 Phase 13): `attention::line` puts the state word
       (`input`, `error`, `done`) at the right and ends cut text in `…`
       through `chrome::fit_end`.
 
@@ -95,6 +95,58 @@ Goal: the navigator draws the mockup's title row, workspace bands, project sub-h
 - Characters: columns 1–34 of the mockup's
   `scry-v3-documents-focused-unicode.txt` and `-nerd.txt`. Its joined
   folder chain (`crates/scry/src/tui`) is not in the spec; not built.
+
+### Evidence
+
+- **Modules changed.** `tui/navigator.rs` (rewritten: `Group`, keys
+  `NoProject`, `Group`, `Session` with an optional project; `Entry` with
+  gap, ground, accented name and whole text; band, sub-header, label,
+  session and `No project` rows; `plus_column`); `tui/model.rs`
+  (`RouteKind`, `Workspace::with_route`, `is_agent` by profile flag only,
+  `session_path`); `tui/mod.rs` (dialers pass the route kind);
+  `tui/screen.rs` (title row's `Focus mode ◉` with its hit, `+` hits,
+  rows area always beside the scrollbar column, Attention width);
+  `tui/attention.rs` (`line` takes a width: text cut with `fit_end`,
+  state word at the right); `tui/app.rs`, `app/keys.rs`, `app/mouse.rs`
+  (`nav_plus`, `Hit::NavPlus`, `Hit::FocusMode`, row names in the status
+  line); `tui/places.rs` (`item_path`); `tui/actions.rs` (Show changes
+  selects the project's FILES label until Phase 06); `app/focus.rs`,
+  `tui/persist.rs` (`collapsed_sections` read, ignored, never written);
+  `integration-tests/src/sandbox.rs` (`Sandbox::with_agent_and_its_twin`).
+- **Tests added.** navigator: `rows_draw_as_the_mockup_does_at_34_columns`,
+  `a_group_of_one_takes_its_labels_place_each_group_on_its_own`,
+  `no_project_is_drawn_only_when_it_has_sessions`,
+  `two_rows_of_one_name_add_their_folder_and_others_name_it_when_it_fits`,
+  `a_shell_running_an_agent_cli_stays_a_shell`; app:
+  `a_labels_plus_and_enter_run_its_command_in_the_project`,
+  `the_focus_mode_toggle_answers_a_click`,
+  `a_selected_or_hovered_session_row_names_where_it_runs`;
+  `tests/navigator.rs`: `agents_and_shells_are_told_apart_by_launch_profile_alone`.
+  attention's line test gained the 34-column case.
+- **Test count.** 818 before, 827 after.
+- **Checks.** All nine pass: fmt, clippy, test (827 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests whose navigator text changed.** `tests/tui.rs`: the
+  live-workspace, refused-token, first-screen, Show changes, resize,
+  hover, layouts, stale-and-reconnect, glyph check, copy dialog, go to
+  Attention (`Input → shell asker`: a shell stays a shell), checkbox,
+  Ctrl+K p a, many-entries and long-path tests; `tests/platform.rs`
+  sandbox snapshot; app tests for the default layout, one profile,
+  groups, hover and no visible label; attention's line test; persist's
+  round trip. Captures 01, 05, 06, 08, 09, 11, 12, 13, 14, 15, 17, 18, 20
+  and 21 reach files through the root under FILES.
+- **Deviations.** `+` is a literal `+` in every glyph set. Bands have no
+  `▸`/`▾`; a refused or unreachable band keeps its reason note under it
+  and its route word; Refused marks `✗`, unreachable `⊘`, connecting `◌`.
+  Project badges count needs (input, error, unread done) and changed
+  files; a stale project adds `◌`. `No project` neither collapses nor
+  offers `+`. A project with nothing shows `No folders, agents or
+  shells`; FILES is not drawn without roots. The status line's selection
+  path names where a session runs, for terminal tabs too. Root rows
+  still show their path (Phase 05).
+- **Drafts used.** None of questions 03.
+- **Developer observations.** None added.
 
 ## Phase 02 - Add workspace… for this machine, containers and WSS
 

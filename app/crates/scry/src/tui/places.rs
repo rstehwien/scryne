@@ -142,6 +142,16 @@ impl App {
         })
     }
 
+    /// The path an item stands for: a file's, folder's or project's place,
+    /// or where a session runs.
+    pub fn item_path(&self, item: &Item) -> Option<String> {
+        if let Item::Session { workspace, session, .. } = item {
+            let space = self.workspace(workspace)?;
+            return space.session_path(space.row("session", session)?);
+        }
+        self.place(item).map(|place| place.path)
+    }
+
     /// Paths relative to each root of the place's project that holds it,
     /// labelled by the root; any root of the workspace when no project root
     /// does. A root itself has no relative path.

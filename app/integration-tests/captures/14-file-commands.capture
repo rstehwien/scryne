@@ -3,6 +3,9 @@
 # Move to Trash's question, and New folder on a root.
 click "atlas"
 key Right
+# Its folder under Files, the row after the label.
+click "FILES" +0,1
+key Right
 wait "· README.md"
 right-click "README.md"
 wait "Move to Trash"
@@ -31,7 +34,7 @@ click "Move to Trash"
 wait "to Trash?"
 capture trash
 key Esc
-right-click "▾ Files" +2,1
+right-click "FILES" +2,1
 wait "New folder"
 click "New folder"
 wait "Make folder"

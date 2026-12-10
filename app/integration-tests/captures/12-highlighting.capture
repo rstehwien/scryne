@@ -3,7 +3,7 @@
 themes tokyo-night catppuccin-latte high-contrast terminal
 click "atlas"
 key Ctrl+K p a
-wait "▾ atlas"
+wait "▾ ◇ atlas"
 key Ctrl+P Backspace
 type "routes.rs"
 wait "src/routes.rs"

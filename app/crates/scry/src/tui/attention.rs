@@ -67,8 +67,20 @@ fn glyph(need: Need) -> Glyph {
     }
 }
 
-/// One item's line: glyph, workspace · project · session, message.
-pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Styles) -> Line<'static> {
+/// The state word at an item's right.
+fn word(need: Need) -> &'static str {
+    match need {
+        Need::Input => "input",
+        Need::Error => "error",
+        Need::FinishedUnread | Need::FinishedRead => "done",
+    }
+}
+
+/// One item's line in `width` cells: glyph, workspace · project · session,
+/// message, cut to end in `…` when it does not fit; at the right, one cell
+/// short of the end, its state word, after `◌` while the workspace is not
+/// live.
+pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Styles, width: usize) -> Line<'static> {
     let workspace = &workspaces[item.workspace];
     let mark = glyph(item.need);
     let session = workspace.row("session", &item.session);
@@ -83,13 +95,19 @@ pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Sty
     if !message.is_empty() {
         spans.push(Span::styled(format!("  {message}"), styles.of(Role::TextMuted)));
     }
+    let mut right = Vec::new();
     if !workspace.live() {
-        spans.push(Span::styled(
-            format!("  {} stale", glyphs.get(Glyph::Stale)),
-            styles.of(summary::role(Glyph::Stale)),
-        ));
+        right.push(Span::styled(format!("{} ", glyphs.get(Glyph::Stale)), styles.of(summary::role(Glyph::Stale))));
     }
-    Line::from(spans)
+    right.push(Span::styled(word(item.need), styles.of(summary::role(mark))));
+    let right_width: usize = right.iter().map(Span::width).sum();
+    let end = width.saturating_sub(1);
+    let left = super::chrome::fit_end(&Line::from(spans), end.saturating_sub(right_width + 2));
+    let mut line = left;
+    let pad = end.saturating_sub(line.width() + right_width).max(1);
+    line.spans.push(Span::raw(" ".repeat(pad)));
+    line.spans.extend(right);
+    line
 }
 
 impl Panel {
@@ -226,8 +244,17 @@ mod tests {
         let order: Vec<(usize, &str)> = items.iter().map(|item| (item.workspace, item.session.as_str())).collect();
         assert_eq!(order, [(1, "s9"), (0, "s1")]);
         let glyphs = Glyphs::new(GlyphSet::Unicode, &BTreeMap::new()).0;
-        let text = summary::plain(&line(&workspaces, &items[0], &glyphs, &Styles::terminal(false)));
-        assert_eq!(text, "? beta · beacon · agent  needsInput message  ◌ stale");
+        let styles = Styles::terminal(false);
+        let text = summary::plain(&line(&workspaces, &items[0], &glyphs, &styles, 60));
+        assert_eq!(text, "? beta · beacon · agent  needsInput message         ◌ input");
+        // A 34-column panel, less the caret's column: cut to end in `…`, `input` at the right.
+        let text = summary::plain(&line(&workspaces, &items[0], &glyphs, &styles, 33));
+        assert!(text.contains('…') && text.ends_with("◌ input"), "{text}");
+        assert_eq!(super::super::glyphs::width(&text), 32, "{text}");
+        // Narrow: the text is cut to end in `…`, and the state stays at the right.
+        let text = summary::plain(&line(&workspaces, &items[1], &glyphs, &styles, 33));
+        assert_eq!(text, "● alpha · atlas · build  …  done");
+        assert_eq!(super::super::glyphs::width(&text), 32, "one cell short of the end");
         let mut panel = Panel::default();
         panel.step(&items, 1);
         assert_eq!(panel.current(&items).map(|item| item.session.as_str()), Some("s9"));

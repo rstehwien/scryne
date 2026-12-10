@@ -5,8 +5,8 @@
 # marked stale.
 themes tokyo-night catppuccin-latte terminal
 size 140 32
-wait "▸ atlas   3 files · 1 review"
-wait "▸ beacon   3 files · 1 review"
+wait "▸ ◇ atlas                       ± 3"
+wait "▸ ◇ beacon                      ± 3"
 capture navigator-focused
 click "atlas"
 key Ctrl+K a t

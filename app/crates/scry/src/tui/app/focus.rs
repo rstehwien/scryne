@@ -14,7 +14,6 @@ use crate::tui::commands::{Cmd, Item};
 use crate::tui::layout::{Divider, Layouts, Live, Request, Role};
 use crate::tui::menus::Direction;
 use crate::tui::model::field;
-use crate::tui::navigator::Section;
 use crate::tui::panels::{Panels, ProjectRef, Resource, Tab};
 use crate::tui::persist::{Disclosure, State};
 
@@ -154,13 +153,6 @@ impl App {
             .iter()
             .filter_map(|(workspace, project)| Some((workspace.clone(), id(project)?)))
             .collect();
-        self.nav.collapsed_sections = disclosure
-            .collapsed_sections
-            .iter()
-            .filter_map(|(workspace, project, section)| {
-                Some((workspace.clone(), id(project)?, Section::parse(section)?))
-            })
-            .collect();
     }
 
     /// The client state to save.
@@ -186,13 +178,7 @@ impl App {
                     .iter()
                     .map(|(workspace, project)| (workspace.clone(), project.as_str().to_string()))
                     .collect(),
-                collapsed_sections: nav
-                    .collapsed_sections
-                    .iter()
-                    .map(|(workspace, project, section)| {
-                        (workspace.clone(), project.as_str().to_string(), section.label().to_string())
-                    })
-                    .collect(),
+                collapsed_sections: Vec::new(),
             },
             recent: self.recent.iter().map(|cmd| cmd.meta().id.to_string()).collect(),
         }

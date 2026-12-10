@@ -21,7 +21,9 @@ pub struct Disclosure {
     pub active: Option<(String, String)>,
     pub collapsed_workspaces: Vec<String>,
     pub expanded_projects: Vec<(String, String)>,
-    /// Workspace, project and section name.
+    /// Workspace, project and section name, from before 018's groups:
+    /// read so older state still loads, then ignored and never written.
+    #[serde(skip_serializing)]
     pub collapsed_sections: Vec<(String, String, String)>,
 }
 
@@ -107,7 +109,7 @@ mod tests {
                 active: Some(("alpha".into(), "p1".into())),
                 collapsed_workspaces: vec!["beta".into()],
                 expanded_projects: Vec::new(),
-                collapsed_sections: vec![("alpha".into(), "p1".into(), "Files".into())],
+                collapsed_sections: Vec::new(),
             },
             recent: vec!["view.split-right".into()],
         };
@@ -117,6 +119,12 @@ mod tests {
         assert_eq!(load(&file).unwrap(), None);
         save(&file, &state).unwrap();
         assert_eq!(load(&file).unwrap(), Some(state));
+        // Collapsed sections from before 018 still load, and are not written again.
+        let earlier = "version = 1\n[navigator]\ncollapsed_sections = [[\"alpha\", \"p1\", \"Files\"]]\n";
+        std::fs::write(&file, earlier).unwrap();
+        let loaded = load(&file).unwrap().unwrap();
+        assert_eq!(loaded.navigator.collapsed_sections.len(), 1);
+        assert!(!to_text(&loaded).unwrap().contains("collapsed_sections"));
         std::fs::write(&file, "version = 1\nsurprise = true\n").unwrap();
         assert!(load(&file).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

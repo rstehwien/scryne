@@ -31,6 +31,7 @@ use super::glyphs::{Glyph, GlyphSet, icon_sample, sample, width};
 use super::icons;
 use super::menus;
 use super::model::field;
+use super::navigator;
 use super::panels::{Resource, Tab};
 use super::scrollbar::{self, Bar, Extent};
 use super::style::{Role, Styles};
@@ -267,14 +268,24 @@ impl App {
         buf.set_style(inner, styles.of(if navigation { Role::SurfaceNavigation } else { Role::Surface }));
         match current {
             Some(tab) if navigation && tabs.len() == 1 => {
-                let (name, right) = if tab.view == Resource::Projects {
-                    ("Projects", (if self.nav().focus_mode { "Focus mode" } else { "Focus mode off" }).to_string())
+                let projects = tab.view == Resource::Projects;
+                let (name, right) = if projects {
+                    ("Projects", self.focus_toggle())
                 } else {
                     ("Attention", attention::items(self.workspaces()).len().to_string())
                 };
                 let title = Title { name, focused, stale: None };
                 let named = chrome::title_row(buf, strip, &title, &right, &styles);
                 self.record([(named, Hit::Tab { group: group.to_string(), tab: tab.id })]);
+                // The toggle, where the title row drew it.
+                let width = cells(&right);
+                if projects && named.right() + 2 + width <= strip.right() {
+                    let toggle = Rect { x: strip.right() - width - 1, width, ..strip };
+                    self.record([(toggle, Hit::FocusMode { group: group.to_string() })]);
+                    if self.hovering(toggle) {
+                        menus::mark_row(buf, toggle, false, true, &styles);
+                    }
+                }
             }
             _ => self.draw_strip(group, strip, &tabs, selected, focused, buf),
         }
@@ -282,21 +293,25 @@ impl App {
             None => self.draw_empty(group, inner, buf),
             Some(tab) => match tab.view {
                 Resource::Projects => {
-                    // Rows that overflow give their last column to the bar.
-                    self.set_nav_width(usize::from(inner.width.saturating_sub(1)));
-                    let mut entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
+                    // Rows keep the last column for the bar whether or not
+                    // it shows, so what they align right stays put; the
+                    // caret takes the first.
+                    let rows_area = scrollbar::beside(inner).0;
+                    self.set_nav_width(usize::from(rows_area.width.saturating_sub(1)));
+                    let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
                     let height = usize::from(inner.height);
-                    let mut rows_area = inner;
-                    if entries.iter().map(|entry| entry.lines.len()).sum::<usize>() > height {
-                        rows_area = scrollbar::beside(inner).0;
-                        self.set_nav_width(usize::from(rows_area.width.saturating_sub(1)));
-                        entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
-                    }
                     let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
                     let rows = self.nav_mut().render(&entries, rows_area, buf, &styles, hover);
+                    let plus = u16::try_from(navigator::plus_column(self.nav_width()))
+                        .map_or(rows_area.right(), |column| rows_area.x + 1 + column);
                     for (y, key) in rows {
                         let row = Rect { x: inner.x, y, width: rows_area.width, height: 1 };
-                        self.record([(row, Hit::NavRow { group: group.to_string(), key })]);
+                        let has_plus = key.plus().is_some();
+                        self.record([(row, Hit::NavRow { group: group.to_string(), key: key.clone() })]);
+                        if has_plus && plus < rows_area.right() {
+                            let cell = Rect { x: plus, y, width: 1, height: 1 };
+                            self.record([(cell, Hit::NavPlus { group: group.to_string(), key })]);
+                        }
                     }
                     if let Some(bar) = Bar::vertical(inner, self.nav().extent(&entries, height)) {
                         self.draw_bar(buf, bar, Scrolls::Navigator, (focused, Role::SurfaceNavigation));
@@ -304,13 +319,15 @@ impl App {
                 }
                 Resource::Attention => {
                     let items = attention::items(self.workspaces());
-                    let lines: Vec<Line<'static>> = items
-                        .iter()
-                        .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles))
-                        .collect();
                     let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
                     let height = usize::from(inner.height);
-                    let rows_area = if lines.len() > height { scrollbar::beside(inner).0 } else { inner };
+                    let rows_area = if items.len() > height { scrollbar::beside(inner).0 } else { inner };
+                    // The caret takes the first column.
+                    let width = usize::from(rows_area.width.saturating_sub(1));
+                    let lines: Vec<Line<'static>> = items
+                        .iter()
+                        .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles, width))
+                        .collect();
                     let rows = self.panel_mut().render(&lines, &items, rows_area, buf, &styles, hover);
                     for (y, index) in rows {
                         let row = Rect { x: inner.x, y, width: rows_area.width, height: 1 };
@@ -626,13 +643,25 @@ impl App {
         }
     }
 
-    /// The full path of what commands would act on: a document's, or the
-    /// navigator's selected file or folder.
+    /// The Projects title row's Focus mode toggle: `◉` on, `○` off.
+    fn focus_toggle(&self) -> String {
+        let on = self.nav().focus_mode;
+        let mark = match (self.glyphs().set(), on) {
+            (GlyphSet::Ascii, true) => "[x]",
+            (GlyphSet::Ascii, false) => "[ ]",
+            (_, true) => "◉",
+            (_, false) => "○",
+        };
+        format!("Focus mode {mark}")
+    }
+
+    /// The full path of what commands would act on: a document's, the
+    /// navigator's selected file or folder, or where a session runs.
     fn selection_path(&self) -> Option<String> {
         if self.overlay().is_some() || self.menu().is_some() {
             return None;
         }
-        self.place(&self.capture().item).map(|place| place.path)
+        self.item_path(&self.capture().item)
     }
 
     /// The status line's left part: modes, a hovered control's name and

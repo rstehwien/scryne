@@ -26,10 +26,11 @@ fn workspaces() -> Vec<Workspace> {
             project("p2", "notes", &[]),
             root("r1", "/s/atlas", Some("g1")),
             repository("g1", "r1", [1, 0, 0, 0], 0),
-            session("s1", Some("p1"), "running", "fixture agent"),
+            profile("fa", "fixture agent", true),
+            launched(session("s1", Some("p1"), "running", "fixture agent"), "fa"),
             attention("s1", "needsInput", true, true),
             session("s2", Some("p1"), "running", "build shell"),
-            session("s3", Some("p2"), "running", "notes agent"),
+            launched(session("s3", Some("p2"), "running", "notes agent"), "fa"),
             attention("s3", "idle", false, true),
         ]),
         now,
@@ -85,7 +86,7 @@ fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Vec<Effe
 
 fn select_session(app: &mut App, session: &str) {
     app.nav.activate("alpha", &id(if session == "s3" { "p2" } else { "p1" }));
-    app.nav.select(Key::Session("alpha".into(), id(if session == "s3" { "p2" } else { "p1" }), id(session)));
+    app.nav.select(Key::Session("alpha".into(), Some(id(if session == "s3" { "p2" } else { "p1" })), id(session)));
 }
 
 fn group_of(app: &App, resource: &Resource) -> Option<String> {
@@ -106,8 +107,9 @@ fn the_default_layout_shows_both_workspaces_attention_and_the_input_destination(
     let rows = screen(&mut app, 160, 40);
     let all = rows.join("\n");
     assert!(rows[0].starts_with(" Attention") && all.contains(" Projects ") && all.contains("Focus mode"), "{all}");
-    assert!(all.contains("▾ alpha") && all.contains("▸ atlas") && all.contains("▾ beta  Connecting…"), "{all}");
-    assert!(all.contains("? alpha · atlas · fixture agent"), "{all}");
+    assert!(all.contains("▣ alpha") && all.contains("▸ ◇ atlas") && all.contains("local ●"), "{all}");
+    assert!(all.contains("▣ beta") && all.contains("ssh ◌") && all.contains("Projects not yet known"), "{all}");
+    assert!(all.contains("? alpha · atlas · fixture ag…  input"), "the state at the right: {all}");
     assert!(all.contains("Documents") && all.contains("Terminals") && all.contains("Agents"), "{all}");
     assert!(rows[39].starts_with(" Input → Projects navigator"), "{}", rows[39]);
     assert!(rows[39].ends_with(" Ctrl+K  Commands   Ctrl+P  Palette"), "{}", rows[39]);
@@ -278,7 +280,7 @@ fn opening_an_attention_item_activates_its_project_and_opens_its_session() {
     assert_eq!(app.nav.active, None, "highlighting activates nothing");
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.nav.active, Some(("alpha".into(), id("p1"))));
-    assert_eq!(app.nav.selected, Some(Key::Session("alpha".into(), id("p1"), id("s1"))));
+    assert_eq!(app.nav.selected, Some(Key::Session("alpha".into(), Some(id("p1")), id("s1"))));
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
     assert!(shown(&mut app).contains("Input → agent fixture agent · atlas · alpha"));
 }
@@ -480,7 +482,7 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
         .clone();
     mouse(&mut app, MouseEventKind::Down(MouseButton::Right), rect.x + 2, rect.y);
     assert_eq!(app.focus, "projects", "as a click would, before the menu opens");
-    assert_eq!(app.nav.selected, Some(Key::Session("alpha".into(), id("p1"), id("s1"))));
+    assert_eq!(app.nav.selected, Some(Key::Session("alpha".into(), Some(id("p1")), id("s1"))));
     let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
     assert_eq!(app.breadcrumb(&menu.target), "alpha › atlas › fixture agent");
     assert_eq!(
@@ -1069,15 +1071,6 @@ fn a_remote_workspace_disables_open_and_show_with_the_reason() {
     );
 }
 
-fn profile(id: &str, name: &str, agent: bool) -> scryne_protocol::types::Row {
-    row(
-        "profile",
-        id,
-        serde_json::json!({"name": name, "kind": "command", "command": name, "program": null, "shell": null,
-                           "agent": agent}),
-    )
-}
-
 #[test]
 fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
     let now = Instant::now();
@@ -1121,8 +1114,11 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
 fn with_one_profile_of_the_kind_new_here_starts_it_without_asking() {
     let now = Instant::now();
     let mut app = app();
-    app.workspaces[0]
-        .apply(Update::Changes(vec![put(profile("pa", "claude", true)), put(profile("ps", "bash", false))]), now);
+    let fixture = RowChange { action: Action::Remove, kind: "profile".into(), id: id("fa"), row: None };
+    app.workspaces[0].apply(
+        Update::Changes(vec![fixture, put(profile("pa", "claude", true)), put(profile("ps", "bash", false))]),
+        now,
+    );
     for (cmd, profile) in [(Cmd::NewShellHere, "ps"), (Cmd::NewAgentHere, "pa")] {
         let effects = io(app.invoke(cmd, change_target()));
         assert!(app.overlay.is_none(), "no picker for {cmd:?}");
@@ -1313,7 +1309,7 @@ fn a_terminal_tab_is_named_by_its_profile_and_last_folder_never_its_path() {
 fn no_visible_label_says_session() {
     use crate::tui::commands::{Category, Needs};
     use crate::tui::glyphs::Glyph;
-    use crate::tui::navigator::Section;
+    use crate::tui::navigator::Group;
     let says = |text: &str| text.to_lowercase().contains("session");
     for cmd in Cmd::ALL {
         let meta = cmd.meta();
@@ -1325,10 +1321,9 @@ fn no_visible_label_says_session() {
     for category in Category::ALL {
         assert!(!says(category.label()), "{}", category.label());
     }
-    for section in Section::ALL {
-        assert!(!says(section.label()), "{}", section.label());
+    for group in [Group::Agents, Group::Shells, Group::Files] {
+        assert!(!says(group.label()), "{}", group.label());
     }
-    assert_eq!(Section::parse("Sessions"), Some(Section::Sessions), "saved state from before still reads");
     for glyph in Glyph::ALL {
         assert!(!says(glyph.meaning()), "{}", glyph.meaning());
     }
@@ -1340,7 +1335,6 @@ fn no_visible_label_says_session() {
     // On screen: the navigator, a context menu on an agent, the menus and the notices.
     let mut app = app();
     select_session(&mut app, "s1");
-    app.nav.collapsed_sections.clear();
     assert!(!says(&shown(&mut app)), "{}", shown(&mut app));
     let target = app.capture();
     app.open_context(target, None);
@@ -1448,7 +1442,7 @@ fn groups_are_one_divider_cell_apart_with_strips_and_no_boxes() {
     let left = |row: &str| row.split(['│', '┃']).next().unwrap_or_default().to_string();
     assert!(left(&rows[0]).starts_with(" Attention ") && left(&rows[0]).ends_with(" 1 "), "{}", rows[0]);
     let title = left(&rows[usize::from(projects.y)]);
-    assert!(title.starts_with(" Projects ") && title.ends_with(" Focus mode "), "{title}");
+    assert!(title.starts_with(" Projects ") && title.ends_with(" Focus mode ◉ "), "{title}");
     assert!(!rows.iter().any(|row| row.contains('▶')), "no ▶ marker:\n{}", rows.join("\n"));
     // Title rows on surface.strip, the navigator under it on surface.navigation.
     let styles = app.styles().clone();
@@ -1690,7 +1684,7 @@ fn hovered_rows_and_controls_highlight_and_name_themselves_in_the_status_line() 
     let workspace = nav_row(&app, &Key::Workspace("alpha".into()));
     let buf = hover(&mut app, workspace, 3);
     assert_eq!(buf[(workspace.x + 3, workspace.y)].bg, styles.of(Paint::SurfaceSelected).bg.unwrap());
-    assert_eq!(buf[(project.x + 3, project.y)].bg, styles.of(Paint::SurfaceNavigation).bg.unwrap());
+    assert_eq!(buf[(project.x + 3, project.y)].bg, styles.of(Paint::SurfaceRaised).bg.unwrap());
 
     // An Attention row names its session.
     let row = hit_rect(&app, |hit| matches!(hit, Hit::AttentionRow { index: 0, .. }));
@@ -2447,4 +2441,69 @@ fn reviews_columns_scroll_sideways_together_when_a_line_is_wider() {
     assert_eq!(*left, across[2].extent.most());
     let screen = screen(&mut app, 160, 40).join("\n");
     assert_eq!(screen.matches("zEND").count(), 2, "the draft and the base; the server's text is still read: {screen}");
+}
+
+#[test]
+fn a_labels_plus_and_enter_run_its_command_in_the_project() {
+    use crate::tui::navigator::Group;
+    let now = Instant::now();
+    let mut app = app();
+    let second = launched(session("s4", Some("p1"), "running", "second agent"), "fa");
+    app.workspaces[0].apply(Update::Changes(vec![put(second)]), now);
+    app.nav.activate("alpha", &id("p1"));
+    redraw(&mut app);
+    let agents = Key::Group("alpha".into(), Some(id("p1")), Group::Agents);
+    let plus = hit_rect(&app, |hit| matches!(hit, Hit::NavPlus { key, .. } if *key == agents));
+    let row = nav_row(&app, &agents);
+    assert_eq!((plus.y, plus.width), (row.y, 1));
+    assert_eq!(redraw(&mut app)[(plus.x, plus.y)].symbol(), "+");
+    mouse(&mut app, MouseEventKind::Moved, plus.x, plus.y);
+    let status = text(&redraw(&mut app))[39].clone();
+    assert!(status.contains("Click: New agent here in atlas"), "{status}");
+    // The one agent profile starts at once, in the label's project.
+    let effects = io(mouse(&mut app, MouseEventKind::Down(MouseButton::Left), plus.x, plus.y));
+    let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!((&create.profile, create.project.as_ref()), (&id("fa"), Some(&id("p1"))));
+    assert_eq!(app.nav.selected, Some(agents));
+    // Enter on FILES's label: New file here, named in the project's first folder.
+    app.focus_group("projects");
+    app.nav.select(Key::Group("alpha".into(), Some(id("p1")), Group::Files));
+    press(&mut app, KeyCode::Enter);
+    let Some(Overlay::Prompt(prompt)) = &app.overlay else { panic!("no name prompt: {:?}", app.notice) };
+    assert_eq!(prompt.folder_path, "/s/atlas");
+}
+
+#[test]
+fn the_focus_mode_toggle_answers_a_click() {
+    let mut app = app();
+    redraw(&mut app);
+    let toggle = hit_rect(&app, |hit| matches!(hit, Hit::FocusMode { .. }));
+    let shown = text(&redraw(&mut app));
+    assert!(shown[usize::from(toggle.y)].contains("Focus mode ◉"), "{}", shown[usize::from(toggle.y)]);
+    mouse(&mut app, MouseEventKind::Moved, toggle.x, toggle.y);
+    assert!(text(&redraw(&mut app))[39].contains("Click: turn Focus mode off"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), toggle.x, toggle.y);
+    assert!(!app.nav.focus_mode);
+    let shown = text(&redraw(&mut app));
+    assert!(shown[usize::from(toggle.y)].contains("Focus mode ○"), "{}", shown[usize::from(toggle.y)]);
+}
+
+#[test]
+fn a_selected_or_hovered_session_row_names_where_it_runs() {
+    let mut app = app();
+    let mut shell = session("s2", Some("p1"), "running", "build shell");
+    let cwd =
+        serde_json::json!({"workspaceId": "w1", "rootId": "r1", "segments": [{"encoding": "utf8", "value": "src"}]});
+    shell.value.insert("cwd".into(), cwd);
+    app.workspaces[0].apply(Update::Changes(vec![put(shell)]), Instant::now());
+    select_session(&mut app, "s2");
+    app.focus_group("projects");
+    let status = text(&redraw(&mut app))[39].clone();
+    assert!(status.contains("/s/atlas/src"), "{status}");
+    app.nav.select(Key::Project("alpha".into(), id("p1")));
+    redraw(&mut app);
+    let row = nav_row(&app, &Key::Session("alpha".into(), Some(id("p1")), id("s2")));
+    mouse(&mut app, MouseEventKind::Moved, row.x + 3, row.y);
+    let status = text(&redraw(&mut app))[39].clone();
+    assert!(status.contains("/s/atlas/src"), "{status}");
 }
