@@ -125,6 +125,32 @@ pub fn display(path: &Path) -> String {
     }
 }
 
+/// The daemon user's home: `HOME`, else `USERPROFILE`, else the
+/// system's answer, as launch profiles expand `~`.
+pub fn home() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+}
+
+/// A user-typed native path with a leading `~`, `~/` or, on Windows,
+/// `~\` turned into `home`; any other path, `~user` among them, as typed.
+/// With no home a `~` path stays as typed, which is not absolute.
+pub fn home_expanded(path: &str, home: Option<&Path>) -> PathBuf {
+    let Some(home) = home else { return PathBuf::from(path) };
+    if path == "~" {
+        return home.to_path_buf();
+    }
+    let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+    match path.strip_prefix('~') {
+        Some(rest) if rest.starts_with(separators) => home.join(rest.trim_start_matches(separators)),
+        _ => PathBuf::from(path),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +164,19 @@ mod tests {
         let joined = join(Path::new("/r"), &[Name::utf8("a"), Name::utf8("b.txt")]).unwrap();
         assert_eq!(joined, PathBuf::from("/r/a/b.txt"));
         assert_eq!(name(OsStr::new("plain")), Name::utf8("plain"));
+    }
+
+    #[test]
+    fn a_leading_tilde_is_the_home() {
+        let home = Path::new("/home/u");
+        assert_eq!(home_expanded("~", Some(home)), PathBuf::from("/home/u"));
+        assert_eq!(home_expanded("~/src/scryne", Some(home)), Path::new("/home/u").join("src/scryne"));
+        assert_eq!(home_expanded("~//src", Some(home)), Path::new("/home/u").join("src"));
+        for kept in ["/srv/~/x", "~user/src", "~src", "/abs"] {
+            assert_eq!(home_expanded(kept, Some(home)), PathBuf::from(kept), "{kept}");
+        }
+        assert_eq!(home_expanded("~/src", None), PathBuf::from("~/src"));
+        assert_eq!(home_expanded(r"~\src", Some(home)) == Path::new("/home/u").join("src"), cfg!(windows));
     }
 
     #[cfg(unix)]

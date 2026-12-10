@@ -113,6 +113,11 @@ pub enum Cmd {
     FindInDocument,
     ToggleFocusMode,
     ActivateProject,
+    NewProject,
+    AddFolder,
+    RenameProject,
+    RemoveProject,
+    RemoveFromProject,
     GoToWorkspace,
     AddWorkspace,
     ConnectThisMachine,
@@ -193,6 +198,9 @@ pub enum Needs {
     ResourceTab,
     /// A document open in this client.
     Document,
+    /// A folder of a project: its project folder row, or the one folder
+    /// of a project selected.
+    ProjectFolder,
     /// Not in this prototype phase, with the reason.
     Later(&'static str),
 }
@@ -244,7 +252,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 86] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -278,6 +286,11 @@ impl Cmd {
         Self::FindInDocument,
         Self::ToggleFocusMode,
         Self::ActivateProject,
+        Self::NewProject,
+        Self::AddFolder,
+        Self::RenameProject,
+        Self::RemoveProject,
+        Self::RemoveFromProject,
         Self::GoToWorkspace,
         Self::AddWorkspace,
         Self::ConnectThisMachine,
@@ -639,6 +652,61 @@ impl Cmd {
                     'a',
                     Needs::Project,
                     "Expand it and show its tabs",
+                )
+            },
+            Self::NewProject => Meta {
+                aliases: "create add project folder root",
+                ..m(
+                    "project.new",
+                    "New project…",
+                    Projects,
+                    'p',
+                    Needs::Nothing,
+                    "A name and a first folder on the workspace's host, ~ for its home; every client sees it",
+                )
+            },
+            Self::AddFolder => Meta {
+                aliases: "add folder root directory project",
+                ..m(
+                    "project.add-folder",
+                    "Add folder…",
+                    Projects,
+                    'd',
+                    Needs::Project,
+                    "Another folder on the workspace's host in the project's Files, ~ for its home",
+                )
+            },
+            Self::RenameProject => Meta {
+                aliases: "rename project name",
+                ..m(
+                    "project.rename",
+                    "Rename project…",
+                    Projects,
+                    'e',
+                    Needs::Project,
+                    "Its name, for every client of the workspace",
+                )
+            },
+            Self::RemoveProject => Meta {
+                aliases: "remove delete project",
+                ..m(
+                    "project.remove",
+                    "Remove project…",
+                    Projects,
+                    'o',
+                    Needs::Project,
+                    "For every client; deletes no files; its agents and shells keep running or end",
+                )
+            },
+            Self::RemoveFromProject => Meta {
+                aliases: "remove folder root project",
+                ..m(
+                    "project.remove-folder",
+                    "Remove from project",
+                    Projects,
+                    'u',
+                    Needs::ProjectFolder,
+                    "The folder leaves the project's Files; no file is deleted and it stays registered",
                 )
             },
             Self::GoToWorkspace => {
@@ -1100,10 +1168,11 @@ impl Target {
 /// The commands a context menu offers for a target, in the design's order.
 pub fn context(target: &Target) -> Vec<Cmd> {
     use Cmd::{
-        ActivateProject, AddWorkspace, CopyPath, CopyRelativePath, CopyTo, DismissAttention, Duplicate, EndSession,
-        FitTerminal, ForgetWorkspace, MoveTo, MoveToTrash, NewAgentHere, NewFileHere, NewFolder, NewShellHere, Open,
-        OpenDefaultApp, Reconnect, ReconnectAll, RemoveWorkspace, Rename, RenameWorkspace, ScrollHistory, ShowChanges,
-        ShowInFileManager, TakeControl, WorkspaceSettings,
+        ActivateProject, AddFolder, AddWorkspace, CopyPath, CopyRelativePath, CopyTo, DismissAttention, Duplicate,
+        EndSession, FitTerminal, ForgetWorkspace, MoveTo, MoveToTrash, NewAgentHere, NewFileHere, NewFolder,
+        NewProject, NewShellHere, Open, OpenDefaultApp, Reconnect, ReconnectAll, RemoveFromProject, RemoveProject,
+        RemoveWorkspace, Rename, RenameProject, RenameWorkspace, ScrollHistory, ShowChanges, ShowInFileManager,
+        TakeControl, WorkspaceSettings,
     };
     let mut commands = match &target.item {
         Item::None => Vec::new(),
@@ -1115,8 +1184,19 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             Reconnect,
             ReconnectAll,
             WorkspaceSettings,
+            NewProject,
         ],
-        Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewFolder, NewAgentHere, NewShellHere],
+        Item::Project(..) => vec![
+            ActivateProject,
+            ShowChanges,
+            NewFileHere,
+            NewFolder,
+            NewAgentHere,
+            NewShellHere,
+            AddFolder,
+            RenameProject,
+            RemoveProject,
+        ],
         Item::Files { .. } => vec![Cmd::ShowAllFiles, ShowChanges, Cmd::ShowHiddenFiles, NewFileHere, NewFolder],
         Item::Session { .. } => vec![Open, TakeControl, FitTerminal, ScrollHistory, DismissAttention, EndSession],
         Item::Change { .. } | Item::Entry { folder: false, .. } => vec![
@@ -1153,9 +1233,16 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             NewShellHere,
             NewAgentHere,
         ],
-        Item::Root { .. } => {
-            vec![NewFileHere, NewFolder, CopyPath, OpenDefaultApp, ShowInFileManager, NewShellHere, NewAgentHere]
-        }
+        Item::Root { .. } => vec![
+            NewFileHere,
+            NewFolder,
+            CopyPath,
+            OpenDefaultApp,
+            ShowInFileManager,
+            NewShellHere,
+            NewAgentHere,
+            RemoveFromProject,
+        ],
         Item::Entry { folder: true, .. } => vec![
             NewFileHere,
             NewFolder,

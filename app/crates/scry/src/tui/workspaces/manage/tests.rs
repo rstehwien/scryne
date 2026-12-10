@@ -124,7 +124,8 @@ fn routes_match_by_where_they_reach() {
 
 /// Spec Management: the band's context menu lists Add workspace…, Rename,
 /// Remove, Forget and revoke…, Reconnect and Edit workspace settings…,
-/// which waits for protocol 0.3 with its reason (questions 03, 4).
+/// which waits for protocol 0.3 with its reason (questions 03, 4), then
+/// New project… in the workspace.
 #[test]
 fn a_band_offers_the_workspace_commands_and_settings_waits_for_021() {
     let app = app();
@@ -137,7 +138,8 @@ fn a_band_offers_the_workspace_commands_and_settings_waits_for_021() {
             Cmd::ForgetWorkspace,
             Cmd::Reconnect,
             Cmd::ReconnectAll,
-            Cmd::WorkspaceSettings
+            Cmd::WorkspaceSettings,
+            Cmd::NewProject
         ]
     );
     for cmd in [Cmd::RenameWorkspace, Cmd::RemoveWorkspace, Cmd::ForgetWorkspace] {

@@ -332,9 +332,10 @@ impl Workspace {
     fn native_path(&self, params: &RootAdd) -> Result<PathBuf, RpcError> {
         match (&params.native_path, &params.location) {
             (Some(path), None) => {
-                let path = PathBuf::from(path);
+                // A leading `~` is this daemon's user's home.
+                let path = names::home_expanded(path, names::home().as_deref());
                 if !path.is_absolute() {
-                    return Err(RpcError::invalid_params("nativePath must be absolute"));
+                    return Err(RpcError::invalid_params("nativePath must be absolute, or start with ~ for the home"));
                 }
                 Ok(path)
             }

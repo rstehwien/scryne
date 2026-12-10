@@ -705,21 +705,21 @@ Goal: All, Changed and the name filter, Show hidden files, and Show changes and 
 Goal: New project…, Add folder…, Rename, Remove, Remove from project and Activate run from menus and the palette, with empty states 2 and 3.
 
 ### Tasks
-- [ ] A path field shared by both dialogs: a host path with `~`, completing
+- [x] A path field shared by both dialogs: a host path with `~`, completing
       registered roots by prefix and folders inside a root through
       `file.list` (`location.rs`'s listings); `scryned` `root.add`
       expands `~` (questions 03, 3).
-- [ ] New project…: name and first folder, then `root.add` and
+- [x] New project…: name and first folder, then `root.add` and
       `project.put`, as a job; errors stay in the dialog.
-- [ ] Add folder… (project menu, palette, `+ Add folder…` row): `root.add`
+- [x] Add folder… (project menu, palette, `+ Add folder…` row): `root.add`
       then `project.put` with the item appended.
-- [ ] Rename: `project.put` with the name and revision.
-- [ ] Remove: the spec's confirmation; with sessions, lists them with Keep
+- [x] Rename: `project.put` with the name and revision.
+- [x] Remove: the spec's confirmation; with sessions, lists them with Keep
       running (default, `orphan`) and End them (`end` with their IDs).
-- [ ] Remove from project on a project folder row: `project.put` without
+- [x] Remove from project on a project folder row: `project.put` without
       it; refused with the reason for the last folder; the root stays.
-- [ ] Activate in the project's menu.
-- [ ] Empty states 2 and 3.
+- [x] Activate in the project's menu.
+- [x] Empty states 2 and 3.
 
 ### Acceptance criteria
 - In `tests/navigator.rs`: New project… with a `~/` path; Add folder…
@@ -737,6 +737,82 @@ Goal: New project…, Add folder…, Rename, Remove, Remove from project and Act
 
 ### Notes
 - New project… then New shell here is Phase 09's from-empty path.
+
+### Evidence
+
+- **Modules added or changed.** `scryned` `names.rs` (`home`: `HOME`,
+  else `USERPROFILE`, else the system's; `home_expanded`), `workspace.rs`
+  (`root.add`'s `nativePath` expands a leading `~`, `~/` or, on Windows,
+  `~\`); `docs/scryned-protocol.md` (`root.add`: `~` is the daemon
+  user's home, no version change). New `tui/projects.rs` (the `Dialog` of
+  New project…, Add folder… and Rename project…; the path field's `Host`:
+  `complete`, `candidates`, `completed`; `folder_path`; the Remove
+  project… question; `Work`, `Call`, `Done`, `Sessions`; `carry`, the
+  worker's `root.add`, `project.put` and `project.remove`; `ended`) and its
+  `tests.rs`; `tui/commands.rs` (`NewProject` `Ctrl+K p p`, `AddFolder`
+  `p d`, `RenameProject` `p e`, `RemoveProject` `p o`,
+  `RemoveFromProject` `p u`; `Needs::ProjectFolder`; the project's menu
+  gains Add folder…, Rename project…, Remove project…, a project folder
+  row's Remove from project, the band's New project…); `tui/actions.rs`
+  (checks and dispatch); `tui/navigator.rs` (`Key::Action`, `offer_entry`,
+  `+ Add folder…` as Files' last row, empty states 2 and 3);
+  `tui/app.rs` (`home`, `set_home`; `nav_item` of an action row);
+  `tui/app/keys.rs`, `tui/app/mouse.rs`, `tui/screen.rs`
+  (`Overlay::Project`; Enter or a click on an action row runs it in its
+  workspace or project); `tui/editing.rs` (`Answer::RemoveProject`; Enter
+  answers a question's default choice); `tui/model.rs`
+  (`Update::Project`); `tui/attachments.rs` (`Command::Project`; a
+  `project.remove` still ending sessions ends on its `event.operation`);
+  `tui/app/connection.rs`; `tui/browse.rs` (the reconcile lists the
+  folder the path field is in); `tui/mod.rs` (`this_home`, module map).
+- **Tests added.** scryned names: `a_leading_tilde_is_the_home`;
+  projects: `the_path_field_completes_roots_then_folders_inside_a_root`,
+  `a_windows_hosts_paths_complete_ignoring_case_and_either_separator`,
+  `a_folder_is_absolute_or_starts_at_the_home`,
+  `new_project_from_the_empty_state_asks_a_name_and_a_folder`,
+  `new_project_needs_a_connected_workspace`,
+  `add_folder_lists_where_the_path_is_and_appends_the_folder`,
+  `rename_puts_the_project_with_its_new_name_at_the_revision_seen`,
+  `remove_project_lists_its_sessions_and_keeps_them_running_by_default`,
+  `remove_from_project_drops_a_folder_and_refuses_the_last_one`,
+  `an_empty_project_offers_a_folder_an_agent_and_a_shell`;
+  `tests/navigator.rs`:
+  `new_project_with_a_home_path_then_add_remove_and_rename_its_folders`
+  (`~/work/fresh` registered under the daemon's home; two project folder
+  rows; Remove from project; the last folder refused; Rename),
+  `remove_project_keeps_its_shells_running_or_ends_them`.
+- **Test count.** 879 before, 892 after.
+- **Checks.** All nine pass: fmt, clippy, test (892 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests whose navigator text changed** (`+ Add folder…` ends
+  every project's Files): navigator: Focus mode, mockup (19 rows high,
+  the rows below Files a line lower, Add folder…'s role checked), one
+  folder against several, Show hidden files, 2000 entries. Not navigator
+  text: manage's band menu ends with New project…; `tui/app/tests.rs`
+  help scrolls 41 rows, not 32, past the five new Projects commands.
+- **Deviations.** `~` completes only for a workspace on this machine,
+  whose home `scry tui` knows (`HOME`, else `USERPROFILE`, resolved); the
+  protocol gives no other host's home, so elsewhere completion takes
+  absolute paths from the roots and a typed `~` path is still expanded by
+  the daemon. `~user` is refused in the dialog and not expanded by the
+  daemon. The changes run on the workspace's connection worker, not a
+  job session of their own: the daemon refuses shared mutations from a
+  connection that has not synchronized; a lost connection tells the
+  dialog. New project… goes to the target's workspace, else the active
+  project's, else the only one shown; it is also on the band's menu.
+  Remove from project asks nothing (it deletes nothing) and also takes a
+  one-folder project's row, where the refusal shows; the refusal is the
+  command's check, so menus list it unavailable with the reason. Remove
+  project…: Keep running is the Enter button, End them `e`, Cancel `c`;
+  with no sessions, Remove `r` sends `refuse`. The empty states keep their
+  notes (`No projects`, `No folders, agents or shells`) with the offers
+  under them. A project name is checked for 1 to 256 bytes. Activate
+  project was already in the project's menu. Review captures of the
+  dialogs and empty states are left to Phase 10, as earlier phases' were.
+- **Drafts used.** Questions 03, 3 (`root.add` expands `~`; completion
+  from roots, then folders inside a root).
+- **Developer observations.** None added.
 
 ## Phase 08 - Agents and shells
 

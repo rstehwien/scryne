@@ -37,6 +37,7 @@ impl App {
             Update::Revoked(outcome) => self.revoked(message.workspace, outcome),
             Update::Terminal { session, event } => self.terminal_event(&name, session.as_str(), event),
             Update::Created { request, outcome } => self.created(request, outcome),
+            Update::Project { request, work, outcome } => self.project_done(message.workspace, request, &work, outcome),
             Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
             Update::Read { request, outcome } => self.read_done(request, outcome),
             Update::Diff { request, outcome } => self.diff_done(request, outcome),

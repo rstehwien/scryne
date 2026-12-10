@@ -96,6 +96,9 @@ pub enum Command {
     /// Revoke this connection's own token (`credential.revoke`); once it
     /// is revoked the worker stops instead of reconnecting.
     Revoke(Id),
+    /// A project change: New project…, Add folder…, Rename, Remove, Remove
+    /// from project.
+    Project(super::projects::Call),
 }
 
 /// Where a worker's reports go.
@@ -133,6 +136,8 @@ pub struct Terminals {
     attached: BTreeMap<Id, Attached>,
     /// Creations still running, by operation.
     creating: BTreeMap<Id, u64>,
+    /// Project removals still ending their sessions, by operation.
+    removing: BTreeMap<Id, super::projects::Call>,
     /// The session whose view has focus, reported again after a reattach.
     focused: Option<Id>,
 }
@@ -312,6 +317,23 @@ impl Terminals {
                     out.send(Update::Notice(format!("{method}: {why}")))?;
                 }
             }
+            Command::Project(call) => match super::projects::carry(session, &call.work).await {
+                Ok(super::projects::Carried::Ended(outcome)) => {
+                    out.send(Update::Project { request: call.request, work: Box::new(call.work), outcome })?;
+                }
+                Ok(super::projects::Carried::Running(operation)) => {
+                    self.removing.insert(operation, call);
+                }
+                Err(ended) => {
+                    // The dialog waiting on it hears why before the worker reconnects.
+                    if let Ended::Lost(why) = &ended {
+                        let outcome =
+                            Err(format!("the connection was lost ({why}); look in Projects before trying again"));
+                        out.send(Update::Project { request: call.request, work: Box::new(call.work), outcome })?;
+                    }
+                    return Err(ended);
+                }
+            },
         }
         Ok(())
     }
@@ -525,6 +547,14 @@ impl Terminals {
             DaemonEvent::Operation(event) => {
                 if let Some(request) = self.creating.remove(&event.operation.operation_id) {
                     out.send(Update::Created { request, outcome: created(&event.operation) })?;
+                }
+                if let Some(call) = self.removing.remove(&event.operation.operation_id) {
+                    let project = match &call.work {
+                        super::projects::Work::Remove { project, .. } => project.clone(),
+                        _ => event.operation.operation_id.clone(),
+                    };
+                    let outcome = super::projects::ended(&event.operation, project);
+                    out.send(Update::Project { request: call.request, work: Box::new(call.work), outcome })?;
                 }
             }
             _ => {}

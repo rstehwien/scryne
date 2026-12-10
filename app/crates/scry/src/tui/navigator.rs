@@ -73,6 +73,10 @@ pub enum Key {
     Empty,
     /// A row of an empty state that runs a command, such as Add workspace….
     Offer(Cmd),
+    /// A row that runs a command in a workspace or one of its projects:
+    /// an empty state's New project…, Add folder…, New agent here or New
+    /// shell here, and `+ Add folder…` at the end of Files.
+    Action(String, Option<Id>, Cmd),
     Workspace(String),
     /// A note in place of a workspace's projects or a project's groups.
     Note(String, Option<Id>, String),
@@ -100,6 +104,7 @@ impl Key {
         match self {
             Self::Empty | Self::Offer(_) => {}
             Self::Workspace(workspace)
+            | Self::Action(workspace, ..)
             | Self::Note(workspace, ..)
             | Self::Project(workspace, _)
             | Self::NoProject(workspace)
@@ -121,10 +126,12 @@ impl Key {
     pub fn parent(&self) -> Option<Key> {
         match self {
             Self::Empty | Self::Offer(_) | Self::Workspace(_) => None,
-            Self::Project(workspace, _) | Self::Note(workspace, None, _) | Self::NoProject(workspace) => {
-                Some(Self::Workspace(workspace.clone()))
-            }
+            Self::Project(workspace, _)
+            | Self::Note(workspace, None, _)
+            | Self::Action(workspace, None, _)
+            | Self::NoProject(workspace) => Some(Self::Workspace(workspace.clone())),
             Self::Note(workspace, Some(project), _)
+            | Self::Action(workspace, Some(project), _)
             | Self::Group(workspace, Some(project), _)
             | Self::Session(workspace, Some(project), _) => Some(Self::Project(workspace.clone(), project.clone())),
             Self::Group(workspace, None, _) | Self::Session(workspace, None, _) => {
@@ -172,6 +179,7 @@ impl Key {
         match self {
             Self::Empty | Self::Offer(_) => None,
             Self::Workspace(workspace)
+            | Self::Action(workspace, ..)
             | Self::Note(workspace, ..)
             | Self::Project(workspace, _)
             | Self::NoProject(workspace)
@@ -725,6 +733,9 @@ impl Navigator {
         if projects.is_empty() {
             let text = if workspace.known() { "No projects" } else { "Projects not yet known" };
             entries.push(note_entry(Key::Note(name.clone(), None, text.into()), text, 2, look));
+            if workspace.known() {
+                entries.push(offer_entry(Key::Action(name.clone(), None, Cmd::NewProject), 2, look));
+            }
         }
         for project in projects {
             self.project_entries(workspace, project, look, width, entries);
@@ -794,10 +805,19 @@ impl Navigator {
                     self.root_entries(workspace, id, root, (shared, filter.hidden), (look, width), entries);
                 }
             }
+            let key = Key::Action(name.clone(), Some(id.clone()), Cmd::AddFolder);
+            let line = Line::styled(
+                format!("{}+ {}", spaces(ROOT_LEAD), Cmd::AddFolder.meta().label),
+                styles.of(Role::TextMuted),
+            );
+            entries.push(Entry::new(key, vec![line]));
         }
         if entries.len() == before {
             let text = "No folders, agents or shells";
             entries.push(note_entry(Key::Note(name.clone(), Some(id.clone()), text.into()), text, 2, look));
+            for cmd in [Cmd::AddFolder, Cmd::NewAgentHere, Cmd::NewShellHere] {
+                entries.push(offer_entry(Key::Action(name.clone(), Some(id.clone()), cmd), 2, look));
+            }
         }
     }
 
@@ -1169,6 +1189,21 @@ fn accent_name(line: &Line<'_>, name: usize, row: Rect, buf: &mut Buffer, accent
 /// A note row at `lead` cells, in `text.muted`.
 fn note_entry(key: Key, text: &str, lead: usize, look: Look<'_>) -> Entry {
     Entry::new(key, vec![Line::styled(format!("{}{text}", spaces(lead)), look.styles.of(Role::TextMuted))])
+}
+
+/// An empty state's row that runs its key's command: `+` and the
+/// command's label at `lead` cells.
+fn offer_entry(key: Key, lead: usize, look: Look<'_>) -> Entry {
+    let label = match &key {
+        Key::Action(.., cmd) | Key::Offer(cmd) => cmd.meta().label,
+        _ => "",
+    };
+    let line = Line::from(vec![
+        Span::raw(spaces(lead)),
+        Span::styled("+ ", look.styles.of(Role::TextAccent)),
+        Span::styled(label, look.styles.of(Role::Text)),
+    ]);
+    Entry::new(key, vec![line])
 }
 
 /// The cells before a project folder's row under Files.
@@ -1706,6 +1741,7 @@ mod tests {
                 "  FILES                               +",
                 "    All │ Changed   ⌕ filter",
                 "     Listing…",
+                "   + Add folder…",
                 "▸ ◇ notes",
                 "",
                 "▣ beta                            wss ●",
@@ -1770,7 +1806,7 @@ mod tests {
         nav.collapsed_workspaces.insert("devbox".into());
         nav.select(Key::Session("archology".into(), Some(id("p1")), id("s4444")));
         let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
-        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 18));
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 19));
         assert_eq!(
             text(&buffer),
             [
@@ -1786,6 +1822,7 @@ mod tests {
                 "     All │ Changed   ⌕ filter",
                 "    ▸ scryne             main ↑1",
                 "    ▸ fresh",
+                "    + Add folder…",
                 " ▸ ◇ theme-roles             ● 1",
                 "",
                 " ▣ build-host              ssh ●",
@@ -1803,11 +1840,13 @@ mod tests {
         assert_eq!(at(1, 0).fg, tokyo.of(Role::WorkspaceRoute).fg, "the route icon");
         assert_eq!(at(31, 0).fg, tokyo.of(Role::WorkspaceConnected).fg, "the connection mark");
         assert_eq!(at(25, 0).fg, tokyo.of(Role::TextMuted).fg, "the route word");
-        assert_eq!(at(23, 17).fg, tokyo.of(Role::AttentionStale).fg, "stale");
-        assert_eq!(at(31, 17).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
+        assert_eq!(at(23, 18).fg, tokyo.of(Role::AttentionStale).fg, "stale");
+        assert_eq!(at(31, 18).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
         // The active project's name in text.accent; its badges in their roles.
         assert_eq!(at(5, 1).fg, tokyo.of(Role::TextAccent).fg);
-        assert_eq!(at(5, 12).fg, tokyo.of(Role::Text).fg, "another project's name");
+        assert_eq!(at(5, 13).fg, tokyo.of(Role::Text).fg, "another project's name");
+        // Add folder… ends Files in text.muted.
+        assert_eq!(at(6, 12).fg, tokyo.of(Role::TextMuted).fg, "Add folder…");
         // A project folder's branch in text.muted.
         assert_eq!(at(26, 10).fg, tokyo.of(Role::TextMuted).fg);
         assert_eq!(at(25, 1).fg, tokyo.of(Role::AttentionInput).fg);
@@ -2219,6 +2258,7 @@ mod tests {
                 "   ▸ notes  one                 main ↓2",
                 "   ▸ notes  two                 0123456",
                 "   ▸ plain",
+                "   + Add folder…",
             ]
         );
         assert!(nav.shown_folders(&workspaces).is_empty(), "nothing listed while collapsed");
@@ -2227,7 +2267,7 @@ mod tests {
         assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p2"), id("r4"), Vec::new())]);
         list(&mut workspaces[0], "r4", &[], &[("todo.md", false, false, false)]);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[7..], ["   ▾ plain", "       · todo.md"]);
+        assert_eq!(&shown[7..], ["   ▾ plain", "       · todo.md", "   + Add folder…"]);
 
         // Ahead and behind in ASCII are words.
         let ascii = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
@@ -2400,10 +2440,10 @@ mod tests {
         nav.activate("alpha", &id("p1"));
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[4..], ["   ▸ .github", "     · .env", "     · README.md"]);
+        assert_eq!(&shown[4..], ["   ▸ .github", "     · .env", "     · README.md", "   + Add folder…"]);
         nav.change_filter("alpha", &id("p1"), |filter| filter.hidden = false);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[4..], ["     · README.md"]);
+        assert_eq!(&shown[4..], ["     · README.md", "   + Add folder…"]);
     }
 
     /// A folder lists its first 2000 entries, then says how many more the
@@ -2439,8 +2479,9 @@ mod tests {
         nav.activate("alpha", &id("p1"));
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&[alpha], look(&glyphs), 60));
-        assert_eq!(shown.last().map(String::as_str), Some("     5 more entries; Find file reaches them"));
-        assert_eq!(shown.len(), 2 + 2 + 2000 + 1);
+        assert_eq!(shown[shown.len() - 2], "     5 more entries; Find file reaches them");
+        assert_eq!(shown.last().map(String::as_str), Some("   + Add folder…"));
+        assert_eq!(shown.len(), 2 + 2 + 2000 + 2);
     }
 
     #[test]

@@ -83,6 +83,13 @@ pub enum Answer {
         workspace: String,
         revoke: bool,
     },
+    /// Remove a project at the revision seen, its sessions kept or ended.
+    RemoveProject {
+        workspace: String,
+        project: scryne_protocol::types::Id,
+        revision: scryne_protocol::types::Revision,
+        sessions: super::projects::Sessions,
+    },
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -1085,6 +1092,8 @@ impl App {
     pub(super) fn ask_key(&mut self, ask: Ask, code: KeyCode) -> Vec<Effect> {
         let key = match code {
             KeyCode::Char(c) => c.to_ascii_lowercase(),
+            // The default choice, where a question has one.
+            KeyCode::Enter => '\n',
             KeyCode::Esc => 'c',
             _ => {
                 self.open_overlay(Overlay::Ask(Box::new(ask)));
@@ -1114,6 +1123,9 @@ impl App {
             Answer::SaveClose { key, tab } => self.save_document(&key, Some(tab)),
             Answer::RemoveWorkspace(workspace) => self.remove_workspace(&workspace),
             Answer::Forget { workspace, revoke } => self.forget(&workspace, revoke),
+            Answer::RemoveProject { workspace, project, revision, sessions } => {
+                self.remove_project(&workspace, &project, revision, sessions)
+            }
         }
     }
 

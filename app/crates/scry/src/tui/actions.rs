@@ -278,6 +278,7 @@ impl App {
                 }
                 self.check_editing(cmd, &(workspace.clone(), path.clone()))?;
             }
+            Needs::ProjectFolder => self.check_project(cmd, target)?,
             needs @ (Needs::Tab | Needs::ResourceTab) => {
                 let id = target.tab.ok_or("select a panel first")?;
                 let tab = self.panels().tab(id).ok_or("that panel was closed; choose again")?;
@@ -291,6 +292,9 @@ impl App {
             }
         }
         match cmd {
+            Cmd::NewProject | Cmd::AddFolder | Cmd::RenameProject | Cmd::RemoveProject => {
+                self.check_project(cmd, target)
+            }
             Cmd::DismissAttention if self.dismissal(&target.item).is_none() => {
                 Err("nothing to dismiss: it needs no attention".into())
             }
@@ -398,6 +402,9 @@ impl App {
                 }
             }
             Cmd::ConnectThisMachine => return self.connect_this_machine(),
+            Cmd::NewProject | Cmd::AddFolder | Cmd::RenameProject | Cmd::RemoveProject | Cmd::RemoveFromProject => {
+                return self.project_command(cmd, &target);
+            }
             Cmd::SwitchLayout => {
                 let choices = self
                     .layouts()

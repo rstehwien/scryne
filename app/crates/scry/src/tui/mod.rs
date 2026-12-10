@@ -5,7 +5,8 @@
 //! them does I/O except `link` and this one, the connection worker's
 //! `attachments`, `fetch` (reads, watches, diffs, listings, name searches)
 //! and `save`, `host`, `render`'s job runner, `recovery`'s store of
-//! drafts in the client state directory, and `workspaces`' login job.
+//! drafts in the client state directory, `workspaces`' login job, and
+//! `projects`' calls, which the worker makes.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -46,6 +47,7 @@
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
 //! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke… | 018/02, 018/03, 018/04 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
+//! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls | 018/07 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -89,6 +91,7 @@ pub mod panels;
 pub mod persist;
 pub mod pixels;
 pub mod places;
+pub mod projects;
 pub mod recovery;
 pub mod render;
 pub mod save;
@@ -332,6 +335,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, style::color_from_env());
     app.configure(layouts, state);
+    app.set_home(this_home());
     let truecolor = style::truecolor_from_env();
     let themes = style::Catalogue::load(&context.client.config.join("themes"), settings.theme_roles.clone());
     let (theme, notice) = themes.pick(settings.theme.as_deref(), truecolor);
@@ -583,6 +587,15 @@ impl Loops<'_> {
 /// The terminal's graphics: Kitty, Sixel or iTerm2 when it answers the
 /// query, else half blocks. Runs before the event loop reads input, since
 /// the answers arrive on standard input.
+/// This machine's home folder as a daemon here writes paths, its links
+/// resolved: `HOME`, else `USERPROFILE`, else the system's answer, as
+/// `scryned` expands `~`.
+fn this_home() -> Option<String> {
+    let home = scryned::names::home()?;
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    Some(scryned::names::display(&home))
+}
+
 fn detect_graphics() -> ratatui_image::picker::Picker {
     let options = ratatui_image::picker::cap_parser::QueryStdioOptions {
         timeout_ms: 1000,

@@ -113,6 +113,12 @@ pub enum Update {
         request: u64,
         outcome: Result<Id, String>,
     },
+    /// How a project change the TUI asked for by number ended.
+    Project {
+        request: u64,
+        work: Box<super::projects::Work>,
+        outcome: Result<super::projects::Done, String>,
+    },
     /// Something the user should read, such as a failed mutation.
     Notice(String),
     /// A file read the TUI asked for by number.
@@ -364,6 +370,7 @@ impl Workspace {
             // The app keeps terminals, creations, notices and documents.
             Update::Terminal { .. }
             | Update::Created { .. }
+            | Update::Project { .. }
             | Update::Notice(_)
             | Update::Read { .. }
             | Update::File { .. }

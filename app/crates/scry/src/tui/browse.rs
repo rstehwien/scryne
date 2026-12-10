@@ -422,6 +422,10 @@ impl App {
         if let Some((name, root, segments)) = browsing {
             self.list_folder(&name, root, segments, effects);
         }
+        // The folder a project dialog's path field completes in.
+        if let Some((name, root, segments)) = self.project_listing() {
+            self.list_folder(&name, root, segments, effects);
+        }
         if self.finder_picker().is_none() {
             // The finder closed: its searches are no longer wanted.
             self.close_finder();

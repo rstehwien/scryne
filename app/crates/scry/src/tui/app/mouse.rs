@@ -646,6 +646,7 @@ impl App {
                 }
                 (Overlay::Entry(dialog), Some(Hit::Picker(n))) => self.entry_click(*dialog, n),
                 (Overlay::Workspace(dialog), Some(Hit::Picker(n))) => self.workspace_click(*dialog, n),
+                (Overlay::Project(dialog), Some(Hit::Picker(n))) => self.project_click(*dialog, n),
                 (Overlay::Progress { .. }, Some(Hit::Picker(n))) => {
                     self.overlay = Some(Overlay::Progress { selected: n });
                     Vec::new()
@@ -691,9 +692,10 @@ impl App {
             Some(Hit::NavRow { group, key }) => {
                 self.focus_group(&group);
                 // An offer is a button: one click runs it.
-                if let Key::Offer(cmd) = key {
+                if let Key::Offer(cmd) | Key::Action(.., cmd) = key {
+                    let item = crate::tui::app::nav_item(&key);
                     self.select_row(key);
-                    return self.invoke(cmd, Target { item: Item::None, tab: None, group: Some(group) });
+                    return self.invoke(cmd, Target { item, tab: None, group: Some(group) });
                 }
                 self.select_row(key);
                 if double {

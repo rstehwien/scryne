@@ -82,6 +82,8 @@ pub enum Overlay {
     Workspace(Box<crate::tui::workspaces::Dialog>),
     /// Rename workspace…'s name prompt.
     RenameWorkspace(Box<crate::tui::workspaces::Renaming>),
+    /// New project…, Add folder… or Rename project….
+    Project(Box<crate::tui::projects::Dialog>),
 }
 
 impl Overlay {
@@ -105,6 +107,7 @@ impl Overlay {
             Self::Progress { .. } => "File operations",
             Self::Workspace(_) => "Add workspace",
             Self::RenameWorkspace(_) => "Rename workspace",
+            Self::Project(dialog) => dialog.title(),
         }
     }
 }
@@ -389,6 +392,10 @@ impl App {
             renaming.paste(text);
             return Vec::new();
         }
+        if let Some(Overlay::Project(dialog)) = &mut self.overlay {
+            dialog.paste(text);
+            return Vec::new();
+        }
         if self.paste_document(text) {
             return Vec::new();
         }
@@ -556,6 +563,7 @@ impl App {
             Overlay::Entry(dialog) => self.entry_key(*dialog, key),
             Overlay::Workspace(dialog) => self.workspace_key(*dialog, key),
             Overlay::RenameWorkspace(renaming) => self.rename_key(*renaming, key),
+            Overlay::Project(dialog) => self.project_key(*dialog, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
@@ -676,9 +684,9 @@ impl App {
                 self.open_item(&item);
             }
             Some(key @ Key::Group(..)) => return self.nav_plus(&key.clone()),
-            Some(Key::Offer(cmd)) => {
+            Some(Key::Offer(cmd) | Key::Action(.., cmd)) => {
                 let cmd = *cmd;
-                return self.invoke(cmd, Target { item: Item::None, tab: None, group: Some(self.focus.clone()) });
+                return self.invoke(cmd, Target { item, tab: None, group: Some(self.focus.clone()) });
             }
             Some(Key::Listing(..)) => {}
             _ => {

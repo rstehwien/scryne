@@ -644,7 +644,7 @@ replaced, when the client types a line break or a line matches that same rule's
 
 | Method | Params | Result / effect |
 | --- | --- | --- |
-| `root.add` | Mutation fields; exactly one of `nativePath: string` (≤ 32768 bytes, explicit user-selected host path) or `location: Location` | `{row: Row}`; canonicalizes on the daemon, idempotent for the same directory; starts repository discovery under it |
+| `root.add` | Mutation fields; exactly one of `nativePath: string` (≤ 32768 bytes, explicit user-selected host path) or `location: Location` | `{row: Row}`; a `nativePath` of `~`, or starting `~/` (also `~\` on Windows), is the daemon user's home (`HOME`, else `USERPROFILE`), added in 0.2 without a version change; any other must be absolute; canonicalizes on the daemon, idempotent for the same directory; starts repository discovery under it |
 | `root.remove` | Mutation fields; `rootId, expectedRevision` | `{removed: true}`; conflict while any project item references it; never touches disk |
 | `project.put` | Mutation fields; `projectId: Id, expectedRevision: Revision\|null, value: project value` | `{row: Row}`; null creates only if absent; items are validated against roots and must be inside a root; revision conflict preserves the other client's changes |
 | `project.remove` | Mutation fields (job when ending); `projectId, expectedRevision, sessions: "refuse"\|"orphan"\|"end", sessionIds?: [Id]` | `{removed: true}`; `refuse` conflicts while any session belongs to it; `orphan` moves them to `projectId: null`; `end` requires the confirmed session list and ends only those, as `daemon.stop` does |

@@ -657,3 +657,123 @@ fn a_new_file_is_found_by_find_file_at_once_with_the_same_query() {
     tty.wait_for(" drafts/idea-two.md");
     assert!(searched.elapsed() < std::time::Duration::from_secs(10), "found only once the index aged");
 }
+
+/// Opens the context menu of the first row holding `row` and chooses
+/// `command`.
+fn row_command(tty: &Tty, row: &str, command: &str) {
+    tty.right_click(tty.wait_for(row).locate(row));
+    tty.click(tty.wait_for(command).locate(command));
+}
+
+/// Alpha's projects as `scry project list` prints them.
+fn projects(sandbox: &Sandbox) -> String {
+    out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "project", "list"], ""))
+}
+
+/// Spec Management 4 and 6 and acceptance 2: New project… with a `~/`
+/// path, which alpha's daemon expands to its home; Add folder… from the
+/// `+ Add folder…` row gives two project folder rows; Remove from project
+/// takes one away again, leaving it registered; the last folder's removal
+/// is refused with its reason; Rename project… renames it for the daemon.
+#[test]
+fn new_project_with_a_home_path_then_add_remove_and_rename_its_folders() {
+    let sandbox = Sandbox::new();
+    for folder in ["fresh", "extra"] {
+        std::fs::create_dir_all(sandbox.alpha.work.join(folder)).unwrap();
+    }
+    std::fs::write(sandbox.alpha.work.join("fresh").join("plan.md"), "# Plan\n").unwrap();
+    let tty = sandbox.started(160, 40);
+    tty.click(tty.shot().locate("▣ alpha"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('p')]);
+    tty.wait_for("In workspace alpha, for every client");
+    tty.type_text("fresh");
+    tty.key(Key::Tab);
+    tty.type_text("~/work/");
+    // Completion from the registered roots, `~` for the home, in the
+    // host's separators.
+    let under_home = |name: &str| if cfg!(windows) { format!(r"~\work\{name}") } else { format!("~/work/{name}") };
+    let shot = tty.wait_for(&under_home("atlas"));
+    assert!(shot.contains(&under_home("notes")), "{}", shot.text());
+    tty.type_text("fresh");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Created project fresh in alpha");
+    assert!(shot.contains("▾ ◇ fresh") && shot.contains("· plan.md"), "{}", shot.text());
+    let listed = projects(&sandbox);
+    assert!(listed.lines().any(|line| line.contains("\tfresh\troot:")), "{listed}");
+    let roots = out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "root", "list"], ""));
+    assert!(roots.lines().any(|line| line.contains("work") && line.ends_with("fresh\tpresent")), "{roots}");
+
+    tty.click(tty.shot().locate("+ Add folder…"));
+    tty.wait_for("Project fresh in workspace alpha");
+    tty.type_text("~/work/extra");
+    tty.key(Key::Enter);
+    let shot = tty.wait_until("two project folder rows", |shot| {
+        !rows_with(shot, "   ▸ fresh").is_empty() && !rows_with(shot, "   ▸ extra").is_empty()
+    });
+    assert!(shot.contains("Added "), "{}", shot.text());
+
+    row_command(&tty, "   ▸ extra", "Remove from project");
+    let shot = tty.wait_gone("▸ extra");
+    assert!(shot.contains("the folder stays registered") && shot.contains("· plan.md"), "{}", shot.text());
+    let roots = out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "root", "list"], ""));
+    assert!(roots.lines().any(|line| line.ends_with("extra\tpresent")), "still registered: {roots}");
+
+    tty.click(tty.shot().locate("◇ fresh"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('u')]);
+    let shot = tty.wait_for("is fresh's last folder");
+    assert!(shot.contains("Remove from project:"), "{}", shot.text());
+    assert!(projects(&sandbox).lines().any(|line| line.contains("\tfresh\troot:")), "nothing changed");
+
+    row_command(&tty, "◇ fresh", "Rename project…");
+    tty.wait_for("Project fresh in workspace alpha");
+    tty.keys(&[Key::Backspace; 5]);
+    tty.type_text("seedling");
+    tty.key(Key::Enter);
+    tty.wait_for("▾ ◇ seedling");
+    let listed = projects(&sandbox);
+    assert!(listed.contains("\tseedling\t") && !listed.contains("\tfresh\t"), "{listed}");
+}
+
+/// Starts a session of `project` in `folder` of alpha's work from the
+/// Shell launch profile; its ID.
+fn shell_in(sandbox: &Sandbox, project: &str, folder: &str) -> String {
+    let before = session_ids(sandbox);
+    let cwd = sandbox.alpha.work.join(folder);
+    let cwd = cwd.to_str().unwrap().trim_start_matches(r"\\?\");
+    let args = ["--connection", "alpha", "new", "--project", project, "--cwd", cwd, "--profile", "shell"];
+    sandbox.alpha.scry_ok(&args, "");
+    session_ids(sandbox).into_iter().find(|id| !before.contains(id)).expect("a new session")
+}
+
+/// Spec Management 5 and acceptance 2: Remove project… lists the
+/// project's shells; Keep running, the default, leaves atlas's running
+/// under `No project`; End them ends notes's before the project goes.
+#[test]
+fn remove_project_keeps_its_shells_running_or_ends_them() {
+    let sandbox = Sandbox::new();
+    let atlas = atlas(&sandbox);
+    let notes_line = projects(&sandbox);
+    let notes = notes_line.lines().find(|line| line.contains("\tnotes\t")).unwrap().split('\t').next().unwrap();
+    let kept = shell_in(&sandbox, &atlas, "atlas");
+    let ended = shell_in(&sandbox, notes, "notes");
+    let tty = sandbox.started(140, 40);
+
+    row_command(&tty, "◇ atlas", "Remove project…");
+    let shot = tty.wait_for("Remove project atlas?");
+    assert!(shot.contains("No file is deleted") && shot.contains("(running)"), "{}", shot.text());
+    assert!(shot.contains("Keep running") && shot.contains("End them"), "{}", shot.text());
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("run on under No project");
+    assert!(!shot.contains("◇ atlas") && shot.contains("No project"), "{}", shot.text());
+    assert!(!projects(&sandbox).contains("\tatlas\t"));
+    assert_eq!(sandbox.alpha.state_of(&kept), "running", "it keeps running");
+
+    row_command(&tty, "◇ notes", "Remove project…");
+    tty.wait_for("Remove project notes?");
+    tty.key(Key::Char('e'));
+    let shot = tty.wait_for("were ended");
+    assert!(!shot.contains("◇ notes"), "{}", shot.text());
+    assert!(!projects(&sandbox).contains("\tnotes\t"));
+    assert_ne!(sandbox.alpha.state_of(&ended), "running", "it was ended");
+    assert_eq!(sandbox.alpha.state_of(&kept), "running");
+}
