@@ -145,6 +145,16 @@ fn the_screen_draws_through_roles_the_same_with_and_without_colour() {
         let role = app.styles().of(Paint::TitleFocused);
         assert_eq!(role.fg.unwrap_or_default(), cell.fg);
         assert!(cell.modifier.contains(role.add_modifier), "{cell:?} holds {role:?}");
+        // An unfocused panel's title row names it in text.muted.
+        let (rect, _) = app
+            .hits()
+            .iter()
+            .find(|(_, hit)| matches!(hit, Hit::Tab { group, .. } if group == "attention"))
+            .cloned()
+            .expect("Attention's title");
+        let cell = &buf[(rect.x, rect.y)];
+        let muted = app.styles().of(Paint::TextMuted);
+        assert_eq!((muted.fg.unwrap_or_default(), muted.add_modifier), (cell.fg, cell.modifier), "{cell:?}");
     }
 }
 
@@ -1515,6 +1525,14 @@ fn the_status_line_names_where_input_goes_the_selections_path_and_has_keycaps() 
     assert_eq!(app.hit_at(x("Ctrl+P"), 39), Some(Hit::Palette));
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x("Palette"), 39);
     assert!(matches!(app.overlay, Some(Overlay::Picker(..))), "the Palette keycap opens the palette");
+
+    // A document names its project, as the mockup's status line does.
+    app.close_overlay();
+    let change =
+        Item::Change { workspace: "alpha".into(), project: id("p1"), repository: id("g1"), path: "README.md".into() };
+    app.invoke(Cmd::Open, Target { item: change, tab: None, group: None });
+    let row = screen(&mut app, 160, 40)[39].clone();
+    assert!(row.contains(" Input → document README.md · atlas · alpha ("), "{row}");
 }
 
 #[test]

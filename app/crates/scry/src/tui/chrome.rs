@@ -76,15 +76,16 @@ impl Title<'_> {
     }
 }
 
-/// A title row on `surface.strip`: the title at the left, in `title`, or
-/// `title.focused` in the focused group; `right` (counts and toggles)
+/// A title row on `surface.strip`: the title at the left, in `text.muted`
+/// (the Values table's title row, as the mockup draws an unfocused
+/// panel's name), or `title.focused` in the focused group; `right` (counts and toggles)
 /// right-aligned in `text.muted`. Returns the title's cells.
 pub fn title_row(buf: &mut Buffer, row: Rect, title: &Title<'_>, right: &str, styles: &Styles) -> Rect {
     buf.set_style(row, styles.of(Role::SurfaceStrip));
     if row.width < 2 {
         return Rect { width: 0, ..row };
     }
-    let role = if title.focused { Role::TitleFocused } else { Role::Title };
+    let role = if title.focused { Role::TitleFocused } else { Role::TextMuted };
     let x = row.x + 1;
     let shown = title.draw(x, row.y, row.width - 1, role, buf, styles);
     let right_width = cells(right) + 1;

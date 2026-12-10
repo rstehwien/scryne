@@ -44,6 +44,7 @@ hyphens.
 | `themes NAME ...` | Leading: runs the script once per theme, each as `theme` would; captures are named `<capture>.<theme>`. Not with `theme` |
 | `env NAME VALUE` | Leading: sets the variable for `scry tui`; a value with spaces, or an empty one, goes in double quotes |
 | `glyphs SET` | Leading: starts `scry tui --glyphs SET`, `nerd`, `unicode` or `ascii` |
+| `agent` | Leading: alpha's daemon also offers the fixture agent's launch profile, Fixture agent (`../fixtures/fixture-agent.sh`, `.ps1` on Windows), so New agent here starts it |
 | `key KEY ...` | Keys pressed one after another |
 | `type "TEXT"` | Text typed in one write |
 | `click TARGET` | A left click |

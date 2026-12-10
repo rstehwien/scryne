@@ -611,10 +611,15 @@ impl App {
                 } else {
                     "↑↓ PgUp PgDn scroll"
                 };
+                let item = super::commands::Item::File { workspace: workspace.clone(), path: path.clone() };
+                let project = self
+                    .place(&item)
+                    .and_then(|place| place.project)
+                    .and_then(|project| Some(self.workspace(workspace)?.project_name(&project)))
+                    .unwrap_or_else(|| "no project".into());
                 format!(
-                    "document {} · {} · {workspace} ({keys})",
-                    path.rsplit(['/', '\\']).next().unwrap_or(path),
-                    presentation.label()
+                    "document {} · {project} · {workspace} ({keys})",
+                    path.rsplit(['/', '\\']).next().unwrap_or(path)
                 )
             }
             None => format!("{} (empty)", self.live().label(self.focus())),

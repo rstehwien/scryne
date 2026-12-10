@@ -46,11 +46,13 @@ pub struct Setup {
     pub env: BTreeMap<String, String>,
     /// The glyph set `scry tui` starts with; [`GLYPHS`] when none is named.
     pub glyphs: Option<String>,
+    /// Whether alpha's daemon offers the fixture agent's launch profile.
+    pub agent: bool,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { size: SIZE, theme: None, themes: Vec::new(), env: BTreeMap::new(), glyphs: None }
+        Self { size: SIZE, theme: None, themes: Vec::new(), env: BTreeMap::new(), glyphs: None, agent: false }
     }
 }
 
@@ -155,7 +157,7 @@ fn named(name: &str) -> bool {
 }
 
 /// The steps that may only lead a script, before `scry tui` starts.
-const LEADING: [&str; 4] = ["theme", "themes", "env", "glyphs"];
+const LEADING: [&str; 5] = ["theme", "themes", "env", "glyphs", "agent"];
 
 /// Parses the script `name`; an error names the line.
 pub fn parse(name: &str, source: &str) -> Result<Script, String> {
@@ -215,6 +217,9 @@ fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
         "glyphs" if setup.glyphs.is_some() => return Err("a second glyphs".into()),
         "glyphs" if ["nerd", "unicode", "ascii"].contains(&rest) => setup.glyphs = Some(rest.to_string()),
         "glyphs" => return Err(format!("glyphs is nerd, unicode or ascii, not {rest:?}")),
+        "agent" if setup.agent => return Err("a second agent".into()),
+        "agent" if !rest.is_empty() => return Err(format!("nothing may follow agent: {rest}")),
+        "agent" => setup.agent = true,
         "env" => {
             let (name, value) = variable(rest)?;
             if setup.env.contains_key(&name) {
@@ -443,7 +448,7 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// run has its own sandbox, since a script may change files, drafts and
 /// sessions a second run would start from.
 pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
-    let mut sandbox = Sandbox::new();
+    let mut sandbox = if script.setup.agent { Sandbox::with_agent() } else { Sandbox::new() };
     if let Some(theme) = &variant.theme {
         sandbox.write_theme(theme);
     }
@@ -689,6 +694,7 @@ env COLORTERM truecolor
 env LABEL "two words"
 env EMPTY ""
 glyphs ascii
+agent
 size 172 48
 size 100 30
 key Enter
@@ -705,6 +711,7 @@ capture start
                 themes: Vec::new(),
                 env: env.map(|(name, value)| (name.to_string(), value.to_string())).into(),
                 glyphs: Some("ascii".into()),
+                agent: true,
             }
         );
         assert_eq!(script.glyphs(), "ascii");
@@ -763,6 +770,9 @@ capture start
             ("themes a B", "bad line 1: a theme's name is lowercase letters, digits and hyphens: B"),
             ("glyphs emoji", "bad line 1: glyphs is nerd, unicode or ascii, not \"emoji\""),
             ("glyphs ascii\nglyphs nerd", "bad line 2: a second glyphs"),
+            ("agent\nagent", "bad line 2: a second agent"),
+            ("agent fixture", "bad line 1: nothing may follow agent: fixture"),
+            ("key Enter\nagent", "bad line 2: agent comes before every other step"),
             ("env NO_COLOR", "bad line 1: env NAME VALUE"),
             ("env 1X y", "bad line 1: a variable's name is letters, digits and underscores: 1X"),
             ("env A-B y", "bad line 1: a variable's name is letters, digits and underscores: A-B"),

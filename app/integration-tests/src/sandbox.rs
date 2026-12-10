@@ -2,7 +2,8 @@
 //! `scripts/tui-sandbox.sh`: workspaces `alpha` (the local route; projects
 //! `atlas`, a Git repository, and `notes`, a folder) and `beta` (a pinned WSS
 //! route; project `beacon`), each a `scryned serve` with a Shell launch
-//! profile, and the client profiles for both in alpha's client directory.
+//! profile (alpha also the fixture agent's when asked), and the client
+//! profiles for both in alpha's client directory.
 //! A third daemon, the host, runs `scry tui` in a terminal session.
 
 use std::path::Path;
@@ -28,6 +29,17 @@ const SETTINGS: &str = r#"{"profiles": {"shell": {"name": "Shell", "kind": "shel
 
 impl Sandbox {
     pub fn new() -> Self {
+        Self::build(false)
+    }
+
+    /// [`Sandbox::new`] whose alpha also offers the fixture agent's launch
+    /// profile, Fixture agent, as `scripts/tui-sandbox.sh` does: it works,
+    /// asks `Continue? [y/n]` and waits for the answer.
+    pub fn with_agent() -> Self {
+        Self::build(true)
+    }
+
+    fn build(agent: bool) -> Self {
         let (mut alpha, mut beta, mut host) = (World::new(), World::new(), World::new());
         for world in [&mut alpha, &mut beta, &mut host] {
             // The daemons' shell, whatever the developer's own is: one that
@@ -38,6 +50,9 @@ impl Sandbox {
         }
         for world in [&alpha, &beta] {
             std::fs::write(&world.paths.settings, SETTINGS).unwrap();
+        }
+        if agent {
+            std::fs::write(&alpha.paths.settings, with_agent(&alpha)).unwrap();
         }
         let daemons = vec![ChildDaemon::serve(&alpha), ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
 
@@ -189,6 +204,26 @@ impl Default for Sandbox {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Settings with the Shell profile and the fixture agent's, its script
+/// written into the world's root.
+fn with_agent(world: &World) -> String {
+    let (script, program): (&str, &[&str]) = if cfg!(windows) {
+        (
+            include_str!("../fixtures/fixture-agent.ps1"),
+            &["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
+        )
+    } else {
+        (include_str!("../fixtures/fixture-agent.sh"), &["/bin/sh"])
+    };
+    let path = world.root.join(if cfg!(windows) { "fixture-agent.ps1" } else { "fixture-agent.sh" });
+    std::fs::write(&path, script).unwrap();
+    let mut program: Vec<String> = program.iter().map(|word| (*word).to_string()).collect();
+    program.push(plain(&path).to_string());
+    let shell = serde_json::json!({"name": "Shell", "kind": "shell", "icon": "shell"});
+    let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true, "icon": "agent"});
+    serde_json::json!({"profiles": {"shell": shell, "fixture-agent": agent}}).to_string()
 }
 
 /// Registers `dir` as a root on the profile's daemon and makes a project of

@@ -2174,7 +2174,7 @@ fn a_right_click_on_a_preview_task_focuses_documents_and_toggles_that_task() {
     let shot = tty.wait_for("Toggle checkbox");
     assert!(shot.contains("Add comment"), "{}", shot.text());
     tty.click(shot.locate("Toggle checkbox"));
-    let shot = tty.wait_for("Input → document README.md · Preview");
+    let shot = tty.wait_for("Input → document README.md · atlas");
     let (_, row) = shot.locate(task);
     assert!(shot.line(row).contains("• [x] Toggle"), "{}", shot.text());
     tty.key(Key::Ctrl('s'));

@@ -1,0 +1,51 @@
+# The Documents-focused screen (017 Phase 13), arranged as the v3.1
+# mockup's scry-v3-documents-focused screens at 172 × 48 in the nerd glyph
+# set: Attention over Projects at the left, Documents focused with three
+# tabs (the Rust one shown in Source with the cursor's line current, one
+# modified), a shell in Terminals under it, and the fixture agent asking
+# its question in Agents at the right. One capture per built-in theme;
+# high-contrast has no mockup screen to compare with. The mockup's
+# navigator (018) and Layout button (019) are not 017's.
+size 172 48
+themes tokyo-night catppuccin-latte high-contrast terminal
+glyphs nerd
+agent
+click "atlas"
+key Ctrl+K a n
+wait "Continue? [y/n]"
+click "atlas   "
+key Ctrl+K a t
+wait "Shell · atlas"
+click "atlas   "
+key Ctrl+K p a
+key Ctrl+P Backspace
+type "routes.rs"
+wait "src/routes.rs"
+key Enter
+wait "Rust"
+key Ctrl+K f k
+key Ctrl+P Backspace
+type "README.md"
+wait "›  README.md"
+key Enter
+wait "Following file"
+key Ctrl+K f k
+key Ctrl+P Backspace
+type "tasks.py"
+wait "tools/tasks.py"
+key Enter
+wait "Python"
+key Ctrl+K f k
+type "#"
+wait "Editing draft"
+click "routes.rs"
+key Down Down Down Down Down Down Down Down Down Down Down Down
+wait "Rust   13:1"
+# Kept open's notice in the status line; then Escape clears it and the
+# pointer rests on the text, which names nothing.
+wait "Kept open"
+capture notice
+key Esc
+hover "pub struct Routes" +8,0
+wait "Input → document routes.rs · atlas · alpha"
+capture screen

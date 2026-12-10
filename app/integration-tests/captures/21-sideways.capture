@@ -1,10 +1,10 @@
 # Sideways scrolling (017 Phase 12): text that does not wrap scrolls
 # sideways, with a bar on the bottom row of what scrolls, in background
-# colours only. README's long lines in Source, then scrolled by the
-# thumb; the Routes table in docs/design.md's Preview, its bar right under
-# it while the prose around it wraps; a shell's screen fitted to
-# Documents, then moved into half of Terminals, clipped both ways with a
-# bar over the view's last column and last row.
+# colours only. README's long lines in Source, the thumb held mid-drag,
+# then scrolled by it; the Routes table in docs/design.md's Preview, its
+# bar right under it while the prose around it wraps; a shell's screen
+# fitted to Documents, then moved into half of Terminals, clipped both
+# ways with a bar over the view's last column and last row.
 size 160 40
 themes tokyo-night catppuccin-latte terminal
 click "atlas"
@@ -19,6 +19,8 @@ capture source
 # Documents' text starts right of the three-cell gutter at column 42; its
 # last row, 22, holds the bar.
 drag 42,22 to 54,22
+wait "Scrolling: drag along the bar, release to stop"
+capture thumb-drag
 drop
 wait " 3 pository for the Scry TUI"
 capture source-scrolled

@@ -1360,12 +1360,12 @@ Goal: text that does not wrap scrolls sideways with a horizontal scrollbar, and 
 Goal: every widget state has captures in three themes, and each built-in theme has a 172 × 48 capture of the Documents-focused screen.
 
 ### Tasks
-- [ ] `captures/16-documents-focused.capture`: 172 × 48, the mockup's
+- [x] `captures/16-documents-focused.capture`: 172 × 48, the mockup's
       arrangement (navigator, Attention, Documents with three tabs, Agents
       with the fixture agent), run for each built-in theme.
-- [ ] A test in `tests/captures.rs` maps each Values-table widget to its
+- [x] A test in `tests/captures.rs` maps each Values-table widget to its
       capture names and fails when one is missing in any of the three themes.
-- [ ] Fix differences from the mockup in 017's elements found on review.
+- [x] Fix differences from the mockup in 017's elements found on review.
 
 ### Acceptance criteria
 - Spec acceptance 5 passes as the test above.
@@ -1378,6 +1378,83 @@ Goal: every widget state has captures in three themes, and each built-in theme h
 
 ### Notes
 - Second Gap applies.
+
+### Evidence
+
+- **Modules changed.** `integration-tests/src/sandbox.rs`:
+  `Sandbox::with_agent` (alpha's daemon also offers the fixture agent's
+  launch profile, as `scripts/tui-sandbox.sh` does; `.sh` through
+  `/bin/sh`, `.ps1` through PowerShell on Windows). `src/capture.rs`: a
+  leading `agent` step (`Setup::agent`) that runs the script on that
+  sandbox; `captures/README.md` documents it. `crates/scry/src/tui/screen.rs`:
+  a document's input destination names its project (`Input → document
+  routes.rs · atlas · alpha (…)`) where it named the presentation, as the
+  Values table's `target · project · workspace` and the mockup read.
+  `crates/scry/src/tui/chrome.rs`: an unfocused title row names its panel
+  in `text.muted` (the Values table's title row role; the mockup draws
+  Attention and Projects so in every theme) instead of `title`, which
+  stays the bold heading role elsewhere. Captures:
+  `16-documents-focused.capture` (new, 172 × 48, `glyphs nerd`, `agent`,
+  `themes tokyo-night catppuccin-latte high-contrast terminal`): the
+  fixture agent asking in Agents, a shell in Terminals, Documents focused
+  with `routes.rs` (Source, line 13 current), `README.md` and a modified
+  `tasks.py`; captures `notice` (Kept open in the status line) and
+  `screen`. `21-sideways.capture` gains `thumb-drag` (the thumb held
+  mid-drag), the one widget state no capture showed.
+- **Tests added:** `captures::{documents_focused,
+  every_widget_state_has_review_captures_in_three_themes,
+  each_built_in_theme_has_the_documents_focused_screen}`. The coverage
+  test reads the Values table's widget names from the spec, maps each
+  state to a script and capture, and fails when a widget is unmapped or a
+  capture is missing or not run under `tokyo-night`, `catppuccin-latte`
+  and `terminal` (spec acceptance 5). Changed:
+  `app::tests::the_status_line_names_where_input_goes_the_selections_path_and_has_keycaps`
+  (a document names its project),
+  `app::tests::the_screen_draws_through_roles_the_same_with_and_without_colour`
+  (an unfocused title row in `text.muted`), the capture parser tests (the
+  `agent` step and its refusals), `tests/tui.rs` waits for `Input →
+  document README.md · atlas`.
+- **Test count:** 813 before, 816 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Compared with the mockup** (017's elements only, per the second
+  Gap): title rows, tab strips with icons and close or modified marks,
+  group names right-aligned, the presentation row and chip, the gutter
+  and current line, heavy focused edges with `┨ ┡ ┩`, scrollbars in
+  background colours, footers and the status line's keycaps match in
+  characters and roles. Not changed, as not 017's or not in the spec:
+  the navigator (018); the Layout button (019); the navigation column's
+  width (38 cells in `layouts.toml`, 34 in the mockup); the mockup's
+  `UTF-8 · LF`, which Values shows only when not the default; the change
+  bars (`▎`) in the gutter (020).
+- **Findings (open, not 017's Values):**
+  - Attention's rows are cut at the panel's edge without `…`
+    (`alpha · atlas · Fixture agent  Cont`), and the mockup draws the
+    state right-aligned (`input`) where Scry draws the message. Chrome 7
+    names the navigator, menus, palette and pickers, not Attention; route
+    to 018 or 019.
+  - Two Values states have no review capture, listed in the coverage
+    test's `NOT_DRAWN`: Button disabled (no dialog draws a button that
+    cannot be chosen; `chrome::tests` covers the style) and Session footer
+    held elsewhere (a capture script drives one client;
+    `app::tests::a_session_footer_sits_under_its_screen_in_each_control_state_and_fit_leaves_it_room`
+    covers it).
+- **Deviations.**
+  - Source's gutter puts one cell between the number and the text; the
+    mockup has two (and a change-bar column). Left as is: Values does not
+    give the gutter's spacing, and moving the text shifts columns other
+    tests and scripts click at. For the developer's comparison in Phase 15.
+  - The Agents tab reads `Fixture agent · atlas` (shortest unique names
+    stay as they were, Phase 09 Notes); the status line keeps its kind
+    (`document`, `agent`) and key hints, as TUI design's example does.
+  - The fixture agent needed a launch profile the capture sandbox did not
+    have, so the `agent` step was added rather than giving every sandbox
+    the profile.
+- **Developer observations added to Phase 15:** none (its captures task
+  already covers the 172 × 48 comparison per theme).
 
 ## Phase 14 - Walkthrough and docs
 
