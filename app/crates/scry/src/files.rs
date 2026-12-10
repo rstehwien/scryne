@@ -1,5 +1,5 @@
 //! `scry locate`, `stat`, `ls-files`, `cat`, `get`, `put`, `watch` and
-//! `edit`. Paths are native paths on the daemon's host, named under the
+//! `edit`, and the reads and saves `transfer` shares. Paths are native paths on the daemon's host, named under the
 //! closest registered root; only `locate` may register a new one. Reads are
 //! ranges bound to one revision and checked whole; a save is the light
 //! whole-file save, conditional on the revision the user observed.
@@ -13,16 +13,19 @@ use scryne_client::files::{Download, LightSave, Outcome, side_by_side};
 use scryne_protocol::events::DaemonEvent;
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{Accepted, EntryKind, FileEntry, Located, ReadResult, Stat, UploadOpened, Watching};
-use scryne_protocol::types::{Digest, FileVersion, Id, Location, Name, NameEncoding, Page, Row, U64};
+use scryne_protocol::types::{Digest, FileVersion, Id, Location, Name, NameEncoding, Page, Revision, Row, U64};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::native::describe;
-use crate::run::{Connected, Context, Error, Result, connect_to, wall_ms};
+use scryne_client::pending::PendingStore;
+
+use crate::native::{Session, describe};
+use crate::run::{Connected, Context, Error, Result, ask, connect_to, wall_ms};
 
 const DEADLINE_MS: u32 = 60_000;
 
-fn display(location: &Location) -> String {
+pub(crate) fn display(location: &Location) -> String {
     let names: Vec<String> = location
         .segments
         .iter()
@@ -80,161 +83,197 @@ impl Connected {
             .ok_or_else(|| Error::Failed(format!("no root contains {}; add one with `scry root add`", path.display())))
     }
 
-    async fn stat_of(&mut self, file: &Location) -> Result<FileVersion> {
-        let stat: Stat = self.query("file.stat", json!({"file": file})).await?;
-        Ok(stat.version)
+    pub(crate) async fn stat_of(&mut self, file: &Location) -> Result<FileVersion> {
+        stat_of(&mut self.session, file).await
     }
 
     /// Waits for a frame or an event.
     pub(crate) async fn pump(&mut self) -> Result<()> {
-        let (_keep, mut never) = mpsc::unbounded_channel::<()>();
-        self.session.wait(&mut never, Duration::from_secs(30)).await.map_err(|lost| Error::Failed(describe(&lost)))?;
-        Ok(())
-    }
-
-    /// Reads one range: its result and bytes, checked and finished.
-    async fn range(&mut self, file: &Location, version: &FileVersion, offset: u64, length: u32) -> Result<Vec<u8>> {
-        let limits = &self.session.initialized().limits;
-        let (window, max) = (u64::from(limits.stream_window_bytes), limits.binary_payload_bytes);
-        let max = usize::try_from(max).unwrap_or(usize::MAX);
-        let params = json!({"file": file, "expectedRevision": version.revision, "offset": U64(offset),
-            "length": length, "credit": U64(window)});
-        let read: ReadResult = match self.session.call("file.read", params).await {
-            Ok(Ok(value)) => serde_json::from_value(value).map_err(|error| Error::Failed(error.to_string()))?,
-            Ok(Err(error)) => {
-                let current =
-                    error.data.as_ref().and_then(|data| data.details.as_ref()).and_then(|d| d.get("revision"));
-                let note = current.map(|revision| format!("; it is now at {}", revision.as_str().unwrap_or("?")));
-                return Err(Error::Failed(format!("{}{}", error.message, note.unwrap_or_default())));
-            }
-            Err(lost) => return Err(Error::Failed(describe(&lost))),
-        };
-        if read.version.revision != version.revision {
-            return Err(Error::Failed("the file changed while it was read".into()));
-        }
-        let stream = read.stream.stream;
-        let (mut bytes, mut credited, mut done) = (Vec::new(), window, false);
-        while !done {
-            while let Some(raw) = self.session.frames.pop_front() {
-                let frame =
-                    Frame::decode(&raw, max).map_err(|error| Error::Failed(format!("a bad frame: {error:?}")))?;
-                if frame.stream != stream {
-                    continue;
-                }
-                bytes.extend_from_slice(frame.payload);
-                done = frame.last;
-            }
-            if done {
-                break;
-            }
-            let have = u64::try_from(bytes.len()).expect("usize fits u64");
-            if have + window / 2 > credited {
-                credited = have + window;
-                self.query::<Value>("stream.credit", json!({"stream": stream, "through": U64(credited)})).await?;
-                continue;
-            }
-            self.pump().await?;
-        }
-        let digest = Digest::of(&bytes);
-        if Some(digest) != read.stream.sha256 {
-            return Err(Error::Failed("a range did not match its digest".into()));
-        }
-        self.query::<Value>("stream.finish", json!({"stream": stream, "sha256": digest})).await?;
-        Ok(bytes)
+        pump(&mut self.session).await
     }
 
     /// The whole file at `version`, checked against its digest.
-    async fn download(&mut self, file: &Location, version: FileVersion) -> Result<Vec<u8>> {
-        let chunk = self.session.initialized().limits.file_chunk_bytes;
-        let mut download = Download::new(version);
-        while let Some((offset, length)) = download.next(chunk) {
-            let version = download.version.clone();
-            let bytes = self.range(file, &version, offset, length).await?;
-            download
-                .push(&version, offset, &bytes)
-                .map_err(|why| Error::Failed(format!("download discarded: {why:?}")))?;
-        }
-        download.finish().map_err(|_| Error::Failed("the file changed while it was read; nothing was kept".into()))
-    }
-
-    /// Uploads a save's bytes; the ready upload's ID.
-    async fn upload(&mut self, save: &LightSave) -> Result<Id> {
-        let max = usize::try_from(self.session.initialized().limits.binary_payload_bytes).unwrap_or(usize::MAX);
-        let opened: UploadOpened = self.query("upload.open", json!(save.upload_open())).await?;
-        let stream = opened.stream.stream;
-        let (mut sent, mut through, mut finished) = (0, opened.through.0, false);
-        let total = u64::try_from(save.bytes.len()).expect("usize fits u64");
-        loop {
-            if !finished && (sent < through.min(total) || total == 0) {
-                for frame in save.frames(stream, sent, through, max) {
-                    self.session.send_frame(frame).await.map_err(|lost| Error::Failed(describe(&lost)))?;
-                }
-                sent = through.min(total);
-                finished = sent == total;
-            }
-            while let Some(event) = self.session.events.pop_front() {
-                match event {
-                    DaemonEvent::StreamCredit(credit) if credit.stream == stream => through = credit.through.0,
-                    DaemonEvent::StreamComplete(complete) if complete.stream == stream => return Ok(opened.upload_id),
-                    DaemonEvent::StreamFailed(failed) if failed.stream == stream => {
-                        return Err(Error::Failed(format!("the upload failed: {}", failed.error.message)));
-                    }
-                    _ => {}
-                }
-            }
-            // Credit that came with the events is spent before waiting for more.
-            if !finished && sent < through.min(total) {
-                continue;
-            }
-            self.pump().await?;
-        }
+    pub(crate) async fn download(&mut self, file: &Location, version: FileVersion) -> Result<Vec<u8>> {
+        download(&mut self.session, file, version).await
     }
 
     /// A light save: recorded, uploaded, saved and judged. A lost reply is
     /// an unknown outcome; the record makes the next connection look it up.
     async fn light_save(&mut self, save: &LightSave) -> Result<Outcome> {
-        if let Some(notice) = save.prepare(&mut self.pending, &self.workspace_id, wall_ms()) {
-            eprintln!("scry: {notice}");
-        }
-        let forget = |connected: &mut Self| {
-            let _ = scryne_client::pending::PendingStore::remove(
-                &mut connected.pending,
-                &connected.workspace_id,
-                &save.operation_id,
-            );
-        };
-        let upload = match self.upload(save).await {
-            Ok(upload) => upload,
-            Err(error) => {
-                forget(self);
-                return Err(error);
-            }
-        };
-        let params = serde_json::to_value(save.save_params(upload, DEADLINE_MS)).expect("params serialize");
-        let operation = match self.session.call("file.save", params).await {
-            Err(lost) => {
-                return Err(Error::Unknown { operation_id: save.operation_id.clone(), message: describe(&lost) });
-            }
-            Ok(Err(error)) if scryne_client::pending::may_have_run(&error) => {
-                return Err(Error::Unknown { operation_id: save.operation_id.clone(), message: error.message });
-            }
-            Ok(Err(error)) => {
-                forget(self);
-                return Err(Error::Failed(error.message));
-            }
-            Ok(Ok(value)) => {
-                serde_json::from_value::<Accepted>(value).map_err(|e| Error::Failed(e.to_string()))?.operation
-            }
-        };
-        let outcome = save.settle(&mut self.pending, &self.workspace_id, &operation);
-        if outcome == Outcome::Running {
-            return Err(Error::Unknown {
-                operation_id: save.operation_id.clone(),
-                message: "the save is still running".into(),
-            });
-        }
-        Ok(outcome)
+        let mut notice = |notice: String| eprintln!("scry: {notice}");
+        light_save(&mut self.session, &mut self.pending, &self.workspace_id, save, Record::Bytes, &mut notice).await
     }
+}
+
+/// A file's fresh observation.
+pub(crate) async fn stat_of(session: &mut Session, file: &Location) -> Result<FileVersion> {
+    let stat: Stat = ask(session, "file.stat", json!({"file": file})).await?;
+    Ok(stat.version)
+}
+
+/// Waits for a frame or an event.
+pub(crate) async fn pump(session: &mut Session) -> Result<()> {
+    let (_keep, mut never) = mpsc::unbounded_channel::<()>();
+    session.wait(&mut never, Duration::from_secs(30)).await.map_err(|lost| Error::Failed(describe(&lost)))?;
+    Ok(())
+}
+
+/// Reads one range: its result and bytes, checked and finished.
+async fn range(
+    session: &mut Session,
+    file: &Location,
+    version: &FileVersion,
+    offset: u64,
+    length: u32,
+) -> Result<Vec<u8>> {
+    let limits = &session.initialized().limits;
+    let (window, max) = (u64::from(limits.stream_window_bytes), limits.binary_payload_bytes);
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let params = json!({"file": file, "expectedRevision": version.revision, "offset": U64(offset),
+        "length": length, "credit": U64(window)});
+    let read: ReadResult = match session.call("file.read", params).await {
+        Ok(Ok(value)) => serde_json::from_value(value).map_err(|error| Error::Failed(error.to_string()))?,
+        Ok(Err(error)) => {
+            let current = error.data.as_ref().and_then(|data| data.details.as_ref()).and_then(|d| d.get("revision"));
+            let note = current.map(|revision| format!("; it is now at {}", revision.as_str().unwrap_or("?")));
+            return Err(Error::Failed(format!("{}{}", error.message, note.unwrap_or_default())));
+        }
+        Err(lost) => return Err(Error::Failed(describe(&lost))),
+    };
+    if read.version.revision != version.revision {
+        return Err(Error::Failed("the file changed while it was read".into()));
+    }
+    let stream = read.stream.stream;
+    let (mut bytes, mut credited, mut done) = (Vec::new(), window, false);
+    while !done {
+        while let Some(raw) = session.frames.pop_front() {
+            let frame = Frame::decode(&raw, max).map_err(|error| Error::Failed(format!("a bad frame: {error:?}")))?;
+            if frame.stream != stream {
+                continue;
+            }
+            bytes.extend_from_slice(frame.payload);
+            done = frame.last;
+        }
+        if done {
+            break;
+        }
+        let have = u64::try_from(bytes.len()).expect("usize fits u64");
+        if have + window / 2 > credited {
+            credited = have + window;
+            ask::<Value>(session, "stream.credit", json!({"stream": stream, "through": U64(credited)})).await?;
+            continue;
+        }
+        pump(session).await?;
+    }
+    let digest = Digest::of(&bytes);
+    if Some(digest) != read.stream.sha256 {
+        return Err(Error::Failed("a range did not match its digest".into()));
+    }
+    ask::<Value>(session, "stream.finish", json!({"stream": stream, "sha256": digest})).await?;
+    Ok(bytes)
+}
+
+/// The whole file at `version`, checked against its digest.
+pub(crate) async fn download(session: &mut Session, file: &Location, version: FileVersion) -> Result<Vec<u8>> {
+    let chunk = session.initialized().limits.file_chunk_bytes;
+    let mut download = Download::new(version);
+    while let Some((offset, length)) = download.next(chunk) {
+        let version = download.version.clone();
+        let bytes = range(session, file, &version, offset, length).await?;
+        download.push(&version, offset, &bytes).map_err(|why| Error::Failed(format!("download discarded: {why:?}")))?;
+    }
+    download.finish().map_err(|_| Error::Failed("the file changed while it was read; nothing was kept".into()))
+}
+
+/// Uploads a save's bytes; the ready upload's ID.
+async fn upload(session: &mut Session, save: &LightSave) -> Result<Id> {
+    let max = usize::try_from(session.initialized().limits.binary_payload_bytes).unwrap_or(usize::MAX);
+    let opened: UploadOpened = ask(session, "upload.open", json!(save.upload_open())).await?;
+    let stream = opened.stream.stream;
+    let (mut sent, mut through, mut finished) = (0, opened.through.0, false);
+    let total = u64::try_from(save.bytes.len()).expect("usize fits u64");
+    loop {
+        if !finished && (sent < through.min(total) || total == 0) {
+            for frame in save.frames(stream, sent, through, max) {
+                session.send_frame(frame).await.map_err(|lost| Error::Failed(describe(&lost)))?;
+            }
+            sent = through.min(total);
+            finished = sent == total;
+        }
+        while let Some(event) = session.events.pop_front() {
+            match event {
+                DaemonEvent::StreamCredit(credit) if credit.stream == stream => through = credit.through.0,
+                DaemonEvent::StreamComplete(complete) if complete.stream == stream => return Ok(opened.upload_id),
+                DaemonEvent::StreamFailed(failed) if failed.stream == stream => {
+                    return Err(Error::Failed(format!("the upload failed: {}", failed.error.message)));
+                }
+                _ => {}
+            }
+        }
+        // Credit that came with the events is spent before waiting for more.
+        if !finished && sent < through.min(total) {
+            continue;
+        }
+        pump(session).await?;
+    }
+}
+
+/// What a light save's pending record keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Record {
+    /// The submitted bytes, kept for the user if the outcome stays open.
+    Bytes,
+    /// No bytes: they can be read again where they came from.
+    Unkept,
+}
+
+/// A light save: recorded, uploaded, saved and judged. A lost reply is an
+/// unknown outcome; the record makes the next connection look it up.
+/// `notice` hears when the record could not be stored.
+pub(crate) async fn light_save<S: PendingStore>(
+    session: &mut Session,
+    pending: &mut S,
+    workspace_id: &Id,
+    save: &LightSave,
+    record: Record,
+    notice: &mut (dyn FnMut(String) + Send),
+) -> Result<Outcome> {
+    let refused = match record {
+        Record::Bytes => save.prepare(pending, workspace_id, wall_ms()),
+        Record::Unkept => save.prepare_unkept(pending, workspace_id, wall_ms()),
+    };
+    if let Some(refused) = refused {
+        notice(refused);
+    }
+    let upload = match upload(session, save).await {
+        Ok(upload) => upload,
+        Err(error) => {
+            let _ = pending.remove(workspace_id, &save.operation_id);
+            return Err(error);
+        }
+    };
+    let params = serde_json::to_value(save.save_params(upload, DEADLINE_MS)).expect("params serialize");
+    let operation = match session.call("file.save", params).await {
+        Err(lost) => {
+            return Err(Error::Unknown { operation_id: save.operation_id.clone(), message: describe(&lost) });
+        }
+        Ok(Err(error)) if scryne_client::pending::may_have_run(&error) => {
+            return Err(Error::Unknown { operation_id: save.operation_id.clone(), message: error.message });
+        }
+        Ok(Err(error)) => {
+            let _ = pending.remove(workspace_id, &save.operation_id);
+            return Err(Error::Failed(error.message));
+        }
+        Ok(Ok(value)) => serde_json::from_value::<Accepted>(value).map_err(|e| Error::Failed(e.to_string()))?.operation,
+    };
+    let outcome = save.settle(pending, workspace_id, &operation);
+    if outcome == Outcome::Running {
+        return Err(Error::Unknown {
+            operation_id: save.operation_id.clone(),
+            message: "the save is still running".into(),
+        });
+    }
+    Ok(outcome)
 }
 
 fn version_line(version: &FileVersion) -> String {
@@ -290,7 +329,7 @@ pub async fn stat(context: &Context, path: &str, known: Option<&str>) -> Result<
     Ok(())
 }
 
-fn kind_name(kind: EntryKind) -> &'static str {
+pub(crate) fn kind_name(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::File => "file",
         EntryKind::Directory => "directory",
@@ -515,28 +554,115 @@ fn split_quoted(text: &str) -> Vec<String> {
     words
 }
 
-/// A private directory for the edited copy, named after the file so the
-/// editor sees its extension.
-fn copy_path(context: &Context, file: &Location) -> Result<PathBuf> {
-    let dir = context.client.state.join("edits").join(scryned::server::new_id().as_str());
-    scryned::platform::private_dir(&dir).map_err(|error| Error::Failed(error.to_string()))?;
-    let name = file.segments.last().map_or_else(|| "file".to_string(), |name| name.value.replace(['/', '\\'], "_"));
-    Ok(dir.join(name))
+/// A copy `scry edit` keeps until it is saved, in its own private folder
+/// under the client state's `edits`, named after the file so the editor
+/// sees its extension. Beside the folder, `<ID>.json` records what a later
+/// `scry edit --resume` needs. Kept copies are not the TUI's drafts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Kept {
+    workspace_id: Id,
+    location: Location,
+    /// The file as the user named it, on the daemon's host.
+    path: String,
+    /// The revision the copy was downloaded at.
+    revision: Revision,
+    /// When it was downloaded, in milliseconds since the Unix epoch.
+    downloaded_ms: u64,
+    /// The copy's name in its folder.
+    name: String,
 }
 
-/// `scry edit <path>`: downloads the file, runs the editor on a copy with
-/// no connection open, and saves the copy over a new connection at the
-/// downloaded revision. On conflict or any failure
-/// the copy is kept and both revisions are printed.
+fn edits(context: &Context) -> PathBuf {
+    context.client.state.join("edits")
+}
+
+impl Kept {
+    fn copy(&self, context: &Context, id: &Id) -> PathBuf {
+        edits(context).join(id.as_str()).join(&self.name)
+    }
+
+    fn record(context: &Context, id: &Id) -> PathBuf {
+        edits(context).join(format!("{}.json", id.as_str()))
+    }
+
+    /// Keeps `bytes` as a new copy and records it; its ID.
+    fn keep(&self, context: &Context, bytes: &[u8]) -> Result<Id> {
+        let id = scryned::server::new_id();
+        let fail = |error: std::io::Error| Error::Failed(format!("cannot keep the copy: {error}"));
+        scryned::platform::private_dir(&edits(context).join(id.as_str())).map_err(fail)?;
+        std::fs::write(self.copy(context, &id), bytes).map_err(fail)?;
+        let record = serde_json::to_vec(self).expect("a kept copy serializes");
+        scryned::platform::write_private(&Self::record(context, &id), &record).map_err(fail)?;
+        Ok(id)
+    }
+
+    fn load(context: &Context, id: &Id) -> Option<Self> {
+        let bytes = scryned::platform::read_private(&Self::record(context, id)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Forgets a copy once it is saved.
+    fn release(context: &Context, id: &Id) {
+        let _ = std::fs::remove_dir_all(edits(context).join(id.as_str()));
+        let _ = std::fs::remove_file(Self::record(context, id));
+    }
+}
+
+/// How long ago, roughly: seconds, minutes, hours or days.
+fn age(ms: u64) -> String {
+    let seconds = ms / 1000;
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
+    }
+}
+
+/// `scry edit` with no path: each kept copy's ID, file and age, oldest
+/// first.
+pub fn kept(context: &Context) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(edits(context)) else { return Ok(()) };
+    let mut kept: Vec<(Id, Kept)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let id = Id::new(name.to_str()?.strip_suffix(".json")?).ok()?;
+            Some((id.clone(), Kept::load(context, &id)?))
+        })
+        .collect();
+    kept.sort_by(|a, b| (a.1.downloaded_ms, a.0.as_str()).cmp(&(b.1.downloaded_ms, b.0.as_str())));
+    let now = wall_ms();
+    for (id, copy) in kept {
+        println!("{}\t{}\t{}", id.as_str(), copy.path, age(now.saturating_sub(copy.downloaded_ms)));
+    }
+    Ok(())
+}
+
+/// `scry edit <path>`: downloads the file, keeps a copy, runs the editor on
+/// it with no connection open, and saves the copy over a new connection at
+/// the downloaded revision. On conflict or any failure the copy is kept and
+/// both revisions are printed.
 pub async fn edit(context: &Context, path: &str) -> Result<()> {
     let command = editor()?;
     let mut connected = connect_to(context).await?;
     let file = connected.location(path).await?;
+    let shown = connected.native_path(path)?.display().to_string();
     let version = connected.stat_of(&file).await?;
     let revision = version.revision.clone();
     let bytes = connected.download(&file, version).await?;
-    let copy = copy_path(context, &file)?;
-    std::fs::write(&copy, &bytes).map_err(|error| Error::Failed(error.to_string()))?;
+    let name = file.segments.last().map_or_else(|| "file".to_string(), |name| name.value.replace(['/', '\\'], "_"));
+    let kept = Kept {
+        workspace_id: connected.workspace_id.clone(),
+        location: file,
+        path: shown,
+        revision,
+        downloaded_ms: wall_ms(),
+        name,
+    };
+    let id = kept.keep(context, &bytes)?;
+    let copy = kept.copy(context, &id);
     // Nothing answers the daemon's pings while the editor runs, and it
     // closes a connection without them after 30 seconds; a route's helper
     // would also share the editor's console. So the connection closes now
@@ -544,56 +670,94 @@ pub async fn edit(context: &Context, path: &str) -> Result<()> {
     // a change made in between is never overwritten.
     connected.session.close().await;
     let status = command.command(&copy).status();
-    let keep = |why: String| Error::Failed(format!("{why}; your copy is kept at {}", copy.display()));
+    let keep = |why: String| {
+        Error::Failed(format!(
+            "{why}; `scry edit --resume {}` saves it; your copy is kept at {}",
+            id.as_str(),
+            copy.display()
+        ))
+    };
     match status {
         Ok(status) if status.success() => {}
         Ok(status) => return Err(keep(format!("the editor exited with {status}; nothing was saved"))),
         Err(error) => return Err(keep(format!("cannot run {command}: {error}"))),
     }
+    Box::pin(save_kept(context, &id, &kept)).await
+}
+
+/// `scry edit --resume <ID>`: saves a kept copy at its recorded revision.
+pub async fn resume(context: &Context, id: &str) -> Result<()> {
+    let id = Id::new(id).map_err(|_| Error::Usage(format!("{id} is not a kept copy's ID")))?;
+    let kept = Kept::load(context, &id)
+        .ok_or_else(|| Error::Failed(format!("no kept copy {}; `scry edit` lists them", id.as_str())))?;
+    Box::pin(save_kept(context, &id, &kept)).await
+}
+
+/// Saves a kept copy at its recorded revision over a new connection, and
+/// forgets it once saved. On conflict or any failure it stays.
+async fn save_kept(context: &Context, id: &Id, kept: &Kept) -> Result<()> {
+    let copy = kept.copy(context, id);
+    let keep = |why: String| {
+        Error::Failed(format!(
+            "{why}; `scry edit --resume {}` saves it; your copy is kept at {}",
+            id.as_str(),
+            copy.display()
+        ))
+    };
+    let kept_unknown = |operation_id: Id, message: String| Error::Unknown {
+        operation_id,
+        message: format!("{message}; your copy is kept at {}", copy.display()),
+    };
     let edited = std::fs::read(&copy).map_err(|error| keep(error.to_string()))?;
     let mut connected = match connect_to(context).await {
         Ok(connected) => connected,
         Err(Error::Failed(why) | Error::Usage(why)) => return Err(keep(why)),
         Err(Error::Unknown { message, .. }) => return Err(keep(message)),
     };
+    if connected.workspace_id != kept.workspace_id {
+        let here = connected.workspace_id.as_str().to_string();
+        connected.session.close().await;
+        return Err(keep(format!(
+            "the copy is of workspace {}, not {here}; name a profile of it with --connection",
+            kept.workspace_id.as_str()
+        )));
+    }
+    let (file, revision) = (&kept.location, &kept.revision);
     let save = LightSave::new(scryned::server::new_id(), file.clone(), Some(revision.clone()), edited);
     // A lost connection is an unknown outcome; the copy stays.
     let outcome = match connected.light_save(&save).await {
         Ok(outcome) => outcome,
-        Err(Error::Unknown { operation_id, message }) => {
-            return Err(Error::Unknown {
-                operation_id,
-                message: format!("{message}; your copy is kept at {}", copy.display()),
-            });
-        }
+        Err(Error::Unknown { operation_id, message }) => return Err(kept_unknown(operation_id, message)),
         Err(Error::Failed(why) | Error::Usage(why)) => return Err(keep(why)),
     };
     match outcome {
         Outcome::Conflict { current } => {
             let now = current.map_or_else(|| "unknown".to_string(), |revision| revision.as_str().to_string());
             eprintln!("scry: conflict: you edited {}, the file is now at {now}", revision.as_str());
-            if let Some(current) = current_text(&mut connected, &file).await
+            if let Some(current) = current_text(&mut connected, file).await
                 && let Ok(mine) = std::str::from_utf8(&save.bytes)
             {
                 eprint!("{}", side_by_side(mine, &current, 38));
             }
             connected.session.close().await;
             println!("{}\t{now}", revision.as_str());
-            Err(keep(format!("keep yours with `scry put {path} --rev {now} --from {}`", copy.display())))
+            Err(Error::Failed(format!(
+                "keep yours with `scry put {} --rev {now} --from {}`; your copy is kept at {}",
+                kept.path,
+                copy.display(),
+                copy.display()
+            )))
         }
         Outcome::Saved { .. } => {
             connected.session.close().await;
-            let _ = std::fs::remove_dir_all(copy.parent().expect("the copy has a directory"));
+            Kept::release(context, id);
             report(outcome).map(|_| ())
         }
         other => {
             connected.session.close().await;
             match report(other) {
                 Err(Error::Failed(why)) => Err(keep(why)),
-                Err(Error::Unknown { operation_id, message }) => Err(Error::Unknown {
-                    operation_id,
-                    message: format!("{message}; your copy is kept at {}", copy.display()),
-                }),
+                Err(Error::Unknown { operation_id, message }) => Err(kept_unknown(operation_id, message)),
                 result => result.map(|_| ()),
             }
         }

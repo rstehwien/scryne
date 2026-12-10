@@ -2,6 +2,7 @@
 
 pub mod attention;
 pub mod dirs;
+pub mod entries;
 pub mod files;
 pub mod git;
 pub mod native;
@@ -10,6 +11,7 @@ pub mod route;
 pub mod run;
 pub mod secrets;
 pub mod terminal;
+pub mod transfer;
 pub mod tty;
 pub mod tui;
 pub mod workspace;

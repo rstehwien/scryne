@@ -300,11 +300,7 @@ impl Connected {
 
     /// A query; any failure means nothing changed.
     pub async fn query<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
-        match self.session.call(method, params).await {
-            Ok(Ok(value)) => decode(value),
-            Ok(Err(error)) => Err(Error::Failed(error.message)),
-            Err(lost) => Err(Error::Failed(describe(&lost))),
-        }
+        ask(&mut self.session, method, params).await
     }
 
     /// A mutation, recorded as pending until its outcome is known.
@@ -354,6 +350,15 @@ impl Connected {
             }
             _ => Err(Error::Failed(summary(&operation))),
         }
+    }
+}
+
+/// A query on a session; any failure means nothing changed.
+pub(crate) async fn ask<T: DeserializeOwned>(session: &mut Session, method: &str, params: Value) -> Result<T> {
+    match session.call(method, params).await {
+        Ok(Ok(value)) => decode(value),
+        Ok(Err(error)) => Err(Error::Failed(error.message)),
+        Err(lost) => Err(Error::Failed(describe(&lost))),
     }
 }
 

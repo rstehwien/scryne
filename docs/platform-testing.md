@@ -61,11 +61,12 @@ The binaries are in `app/target/release`.
 Its tests start the built `scry`, `scry tui` and `scryned` in temporary
 worlds (their own daemon, settings and client directories), so a daemon,
 profile or credential already on the machine is never touched, nor the
-Trash, the clipboard or the opener.
+Trash, the clipboard or the opener. A world's daemons, in the test process
+or not, get `SCRYNED_TEST_TRASH_DIR`, a folder in the world, as their Trash.
 
 | File | Covers |
 | --- | --- |
-| `tests/cli.rs` | `scry` against a daemon: login and tokens, roots and projects, sessions through `scry attach` over pipes (typing, colour, Unicode both ways, Up arrow, Ctrl+C, detach and reattach), attention, files (conditional saves, links and junctions, case aliases, permissions), Git and search, the descriptor's protection |
+| `tests/cli.rs` | `scry` against a daemon: login and tokens, roots and projects, sessions through `scry attach` over pipes (typing, colour, Unicode both ways, Up arrow, Ctrl+C, detach and reattach), attention, files (conditional saves, links and junctions, case aliases, permissions; `mkdir`, `mv`, `cp` and `rm`, kept `scry edit` copies, and copies and moves between two daemons), Git and search, the descriptor's protection |
 | `tests/routes.rs` | Each route end to end: local, private WSS, SSH (an unprivileged `sshd` on a free port), Podman and Docker, with a cut route and a new attach after it |
 | `tests/lifecycle.rs` | `scryned start` and a second start, a killed client or attach, a crash and the next command, `daemon stop` and `retire`, SIGTERM, pipes a launcher passes |
 | `tests/tui.rs` | `scry tui` end to end in a terminal session of a temporary daemon: the first screen, the palette, menus, mouse, editing and saving, a shell panel, resizing, quitting; and what spec 014's developer observations could check: the glyph check, a stopped workspace, restoring the layout, named keys, keys in a focused terminal, the copy dialog, terminal history, undo and redo, attention, Preview's context menu, Find file, a large folder |

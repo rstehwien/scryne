@@ -137,6 +137,15 @@ impl LightSave {
         store.put(&self.record(workspace_id, sent_ms)).err().map(|error| format!("{NOT_DURABLE} ({error})"))
     }
 
+    /// Stores the pending-save record of bytes that can be read again
+    /// where they came from, as a transfer's: it holds no submitted bytes.
+    /// On a refusal, the notice to show; the save still goes ahead.
+    pub fn prepare_unkept<S: PendingStore>(&self, store: &mut S, workspace_id: &Id, sent_ms: u64) -> Option<String> {
+        let mut record = self.record(workspace_id, sent_ms);
+        record.params.remove(SUBMITTED);
+        store.put(&record).err().map(|error| format!("{NOT_DURABLE} ({error})"))
+    }
+
     pub fn upload_open(&self) -> UploadOpen {
         UploadOpen { purpose: UploadPurpose::File, length: self.length(), sha256: self.sha256 }
     }
@@ -366,6 +375,17 @@ mod tests {
         let outcome = save.settle(&mut store, &id("w1"), &done);
         assert!(matches!(outcome, Outcome::Saved { effect: SaveEffect::Written, .. }), "{outcome:?}");
         assert_eq!(store.list(&id("w1")).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn a_transfer_save_records_no_bytes() {
+        let save = LightSave::new(id("opT"), target(), None, b"from the source".to_vec());
+        let mut store = MemoryStore::default();
+        assert_eq!(save.prepare_unkept(&mut store, &id("w1"), 7), None);
+        let records = store.list(&id("w1")).unwrap();
+        assert_eq!((records[0].method.as_str(), &records[0].params["mode"]), ("file.save", &json!("create")));
+        assert_eq!(records[0].params["sha256"], json!(Digest::of(b"from the source")));
+        assert_eq!(submitted(&records[0]), None);
     }
 
     fn hex_frame(text: &str) -> Vec<u8> {

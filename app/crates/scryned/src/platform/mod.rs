@@ -376,6 +376,41 @@ pub struct NativeDisk;
 
 impl Disk for NativeDisk {}
 
+/// The operating system's filesystem with a plain folder for the Trash:
+/// what a daemon a test starts uses (`SCRYNED_TEST_TRASH_DIR`), so tests
+/// never reach the user's Trash. An entry goes into `dir` under its own
+/// name, or with `.2`, `.3` and so on after it when that is taken; a folder
+/// on another filesystem cannot take it.
+#[derive(Clone, Debug)]
+pub struct FolderTrash {
+    pub dir: PathBuf,
+}
+
+impl Disk for FolderTrash {
+    fn trash(&self, path: &Path) -> io::Result<()> {
+        std::fs::symlink_metadata(path)?;
+        std::fs::create_dir_all(&self.dir)?;
+        let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no name"))?;
+        for n in 1..=1000 {
+            let mut taken = name.to_os_string();
+            if n > 1 {
+                taken.push(format!(".{n}"));
+            }
+            match rename_new(path, &self.dir.join(taken)) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        format!("The test Trash {} is on another filesystem", self.dir.display()),
+                    ));
+                }
+                other => return other,
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::Unsupported, "The test Trash holds too many of that name"))
+    }
+}
+
 /// Starts `exe` with `args` detached from this process: no terminal, its
 /// own session or process group, outside this process's job on Windows.
 pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<Detached> {
@@ -411,4 +446,29 @@ pub fn host_name() -> String {
 /// Points this process's stderr at `file`.
 pub fn redirect_stderr(file: &File) -> io::Result<()> {
     native::launch::redirect_stderr(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_trash_takes_entries_under_their_names_and_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("scryned-folder-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work").join("sub")).unwrap();
+        let trash = FolderTrash { dir: dir.join("trash") };
+        for text in ["one", "two"] {
+            std::fs::write(dir.join("work").join("a.txt"), text).unwrap();
+            trash.trash(&dir.join("work").join("a.txt")).unwrap();
+        }
+        trash.trash(&dir.join("work").join("sub")).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("trash").join("a.txt")).unwrap(), "one");
+        assert_eq!(std::fs::read_to_string(dir.join("trash").join("a.txt.2")).unwrap(), "two");
+        assert!(dir.join("trash").join("sub").is_dir());
+        assert_eq!(std::fs::read_dir(dir.join("work")).unwrap().count(), 0);
+        let missing = trash.trash(&dir.join("work").join("gone")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

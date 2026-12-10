@@ -158,6 +158,7 @@ Implemented 2026-12-09 (implement-spec, Phase 01 subagent).
 - For Phase 03: CLI tests that run the real `scryned` will reach the platform
   Trash through it; they need a daemon-side test seam (on Linux
   `XDG_DATA_HOME` alone is not enough when the temp dir is another mount).
+  Done in Phase 03: `SCRYNED_TEST_TRASH_DIR`.
 - Developer observations added to Phase 07: none beyond the one listed above.
 
 ## Phase 02 - Daemon copy and cross-filesystem move
@@ -266,15 +267,17 @@ Implemented 2026-12-09 (implement-spec, Phase 02 subagent).
 Goal: `scry mkdir`, `mv`, `cp` and `rm` work within and between workspaces, and `scry edit` keeps resumable copies.
 
 ### Tasks
-- [ ] Client calls for the four methods with pending-operation records
+- [x] Client calls for the four methods with pending-operation records
       (`scryne-client/src/pending.rs`).
-- [ ] A transfer module in `scry` shared by CLI and TUI: read, `file.mkdir`,
+- [x] A transfer module in `scry` shared by CLI and TUI: read, `file.mkdir`,
       create-if-absent saves, SHA-256 check, permanent source delete for a move,
       skipped non-file entries, temporary storage, conflict and replace.
-- [ ] Subcommands with into-folder TO, trailing-`/` refusal, `cp -r` accepted,
+- [x] Subcommands with into-folder TO, trailing-`/` refusal, `cp -r` accepted,
       `--replace`, `--to-connection`, `--rev`, `--permanent`, exit codes 0–3.
-- [ ] `scry edit`: record workspace, path and revision beside each copy; no path
+- [x] `scry edit`: record workspace, path and revision beside each copy; no path
       lists kept copies; `--resume ID` saves one.
+- [x] (From Phase 01's evidence) A daemon a test starts uses a Trash folder
+      in the test's world, never the user's Trash.
 
 ### Acceptance criteria
 - CLI tests run each subcommand against a temporary daemon, including into-folder,
@@ -284,6 +287,90 @@ Goal: `scry mkdir`, `mv`, `cp` and `rm` work within and between workspaces, and 
 
 ### Out of scope
 - TUI.
+
+### Evidence
+
+Implemented 2026-12-09 (implement-spec, Phase 03 subagent).
+
+- Modules added or changed:
+  - `scryne-client/src/pending.rs`: `EntryCall` (`file.mkdir`, `file.rename`,
+    `file.copy`, `file.delete`): its pending record (method and whole
+    parameters), `prepare`, `settle` and `judge` into `EntryOutcome` (done
+    with the typed result, conflict with the `location`/`kind`/`revision`
+    details, failed with `partial`, unknown, running).
+    `scryne-client/src/files.rs`: `LightSave::prepare_unkept`, a save record
+    without submitted bytes, for transfers (the source still holds them).
+  - `scry/src/transfer.rs` (new, for the CLI and Phase 04's TUI): `End` (a
+    `Session`, workspace and pending store, so the TUI's sessions fit),
+    `Watch` (progress with stop, notices), `kind_of`, `is_folder`, `entry`
+    (record, send, judge any entry call), `outcome_error`, and `transfer`:
+    walk the source (links and other entries skipped and listed), conflict
+    or `replace` through `file.delete` first, `file.mkdir` per folder, each
+    file stat-read-downloaded, kept in `<client state>/transfers/<ID>/`,
+    re-hashed, created with a create-if-absent save and its arrived SHA-256
+    compared; a move re-walks the source, checks every revision, then
+    `file.delete` with `permanent: true`. `Stop::Exists` or
+    `Stop::Interrupted { arrived }`.
+  - `scry/src/entries.rs` (new): `scry mkdir`, `mv`, `cp`, `rm`. Into-folder
+    TO, trailing separator refused, case-only rename kept a rename, `--rev`
+    a file's only (usage otherwise), `--replace` with the destination's
+    observed `replaceRevision`, `--to-connection` (the same workspace runs
+    within it), jobs at the daemon's `jobDeadlineMaxMs`.
+  - `scry/src/files.rs`: reads, uploads and the light save as functions of a
+    `Session` and any pending store; `scry edit` keeps each copy in
+    `edits/<ID>/` with `edits/<ID>.json` (workspace, location, path,
+    revision, time) and forgets it once saved; `scry edit` lists them,
+    `--resume ID` saves one. `scry/src/run.rs`: `ask`. `scry/src/main.rs`:
+    the four subcommands, `Edit { path?, --resume }`.
+  - Trash seam: `scryned/src/paths.rs` `Paths::test_trash` from
+    `SCRYNED_TEST_TRASH_DIR`; `scryned/src/platform/mod.rs` `FolderTrash`;
+    `scryned/src/daemon.rs` starts with it when set. `integration-tests`
+    `World` sets it for every daemon (in process, child, detached, sandbox)
+    and `World::trash()`; `sshd::session_env` passes it. Documented in
+    `docs/scryned-protocol.md` beside the other `SCRYNED_*` overrides and in
+    `docs/platform-testing.md`.
+- Tests added: `scryne-client`: `pending::an_entry_call_is_recorded_whole_and_settled_by_its_outcome`,
+  `pending::entry_outcomes_tell_conflicts_failures_and_unknowns_apart`,
+  `files::a_transfer_save_records_no_bytes`. `scryned`:
+  `platform::a_test_trash_takes_entries_under_their_names_and_never_replaces`;
+  `paths` test extended. `scry`: `transfer::a_location_below_another_keeps_its_root_and_workspace`,
+  `entries::a_trailing_separator_names_a_folder`,
+  `entries::only_another_spelling_in_the_same_folder_is_a_case_rename`,
+  `entries::a_root_keeps_its_folder_name`. `integration-tests/tests/cli.rs`:
+  `mkdir_mv_cp_and_rm_within_a_workspace` (into-folder, refusal, rename,
+  stale `--rev`, `cp` with and without `-r`, existing destination exit 1
+  naming it, `--replace` into the world's Trash, `rm` to Trash and
+  `--permanent`), `an_entry_change_whose_reply_is_lost_is_an_unknown_outcome`
+  (the fake daemon now serves a root; exit 3, operation ID, pending
+  record), `kept_edit_copies_are_listed_and_resumed` (list, resume,
+  conflict keeps it, unknown ID, usage),
+  `folders_copy_and_move_between_two_workspaces` (two in-process daemons:
+  folder copy into a folder, exists, `--replace` into the other host's
+  Trash, folder and file moves, stale `--rev`, an interrupted move leaving
+  the source and listing what arrived, a skipped link keeping the source on
+  Unix).
+- Test count (`cargo test --workspace`, Linux): 657 before, 669 after, all
+  passing.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace --all-targets`
+  pass; `cargo test --workspace` pass (669); both wasm32 builds pass; Windows
+  cross clippy pass after one repair (`large_futures` on `scry edit`, fixed
+  with `Box::pin`) and build pass; `cargo audit` pass (the 11 existing
+  allowed warnings, none new); `cargo deny check licenses` pass. No new
+  dependency.
+- Deviations: an interrupted transfer exits 1 although files arrived; it
+  prints `arrived` lines and says the source is untouched. A move between
+  workspaces that skipped entries copies, keeps its source and exits 1.
+  Between workspaces a source that is itself a link is refused, and links
+  inside are skipped (spec rule 4); within one workspace the daemon copies
+  links as links. With `--replace` the destination goes to Trash before
+  anything is sent, as the spec says, so an interrupted replacing transfer
+  leaves the old entry in Trash. `file.mkdir` creates a folder
+  destination's missing parents; a file needs its folder. `--resume` needs
+  a profile of the copy's workspace (current or `--connection`).
+- Risk: a transfer polls one connection at a time; a single file taking
+  over 30 seconds to read or write could let the other daemon close its
+  idle connection, which stops the transfer (source untouched).
+- Developer observations added to Phase 07: none.
 
 ## Phase 04 - TUI file commands
 

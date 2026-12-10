@@ -2,11 +2,11 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use scry::attention::{self, Report, Target};
-use scry::files;
 use scry::git::{self as repos, Scope, Text};
 use scry::run::{self, Context, Error};
 use scry::terminal::{self, New};
 use scry::workspace::{self, ProjectChange, Sessions};
+use scry::{entries, files};
 
 /// The scryned command-line client.
 ///
@@ -109,9 +109,52 @@ enum Command {
     /// Find files by name, or lines by text.
     #[command(subcommand)]
     Search(Search),
+    /// Create a folder and any missing parents: its location and
+    /// `created` or `unchanged`.
+    Mkdir { path: String },
+    /// Move or rename a file or folder: its new location and `renamed`. TO
+    /// an existing folder moves it inside; a TO ending in `/` must be one.
+    /// With --to-connection, between workspaces: each file is read, created
+    /// and checked there, then the source is deleted permanently; an
+    /// interrupted move prints each `arrived` file and keeps the source.
+    Mv {
+        from: String,
+        to: String,
+        #[command(flatten)]
+        options: Change,
+    },
+    /// Copy a file or a folder and what it holds: its location and
+    /// `copied`, then each `skipped` entry that is neither a file, a
+    /// folder nor (within one workspace) a link. TO as for `mv`.
+    Cp {
+        from: String,
+        to: String,
+        /// Accepted for habit's sake: folders are always copied whole.
+        #[arg(short = 'r', short_alias = 'R', long = "recursive")]
+        recursive: bool,
+        #[command(flatten)]
+        options: Change,
+    },
+    /// Move a file or folder to Trash, or delete it permanently: its
+    /// location and `trashed` or `deleted`.
+    Rm {
+        path: String,
+        /// The file's revision you observed; observed now otherwise.
+        #[arg(long, allow_hyphen_values = true)]
+        rev: Option<String>,
+        /// Delete permanently instead of to Trash.
+        #[arg(long)]
+        permanent: bool,
+    },
     /// Edit a file with $VISUAL or $EDITOR and save it at the revision it
-    /// was read at; on conflict the edited copy is kept.
-    Edit { path: String },
+    /// was read at; on conflict or failure the edited copy is kept. With no
+    /// path, the kept copies: ID, file, age.
+    Edit {
+        path: Option<String>,
+        /// Save the kept copy with this ID at the revision it was read at.
+        #[arg(long, value_name = "ID", conflicts_with = "path", allow_hyphen_values = true)]
+        resume: Option<String>,
+    },
     /// Terminal sessions: ID, revision, state, control, name, project.
     Ls,
     /// Start a terminal session in a registered root and print its ID.
@@ -314,6 +357,32 @@ enum Remote {
         #[arg(long)]
         start: bool,
     },
+}
+
+/// What `mv` and `cp` share.
+#[derive(clap::Args)]
+struct Change {
+    /// The connection profile whose workspace TO is in.
+    #[arg(long, value_name = "PROFILE")]
+    to_connection: Option<String>,
+    /// The source file's revision you observed; observed now otherwise.
+    #[arg(long, allow_hyphen_values = true)]
+    rev: Option<String>,
+    /// Send an existing destination to Trash first.
+    #[arg(long)]
+    replace: bool,
+}
+
+impl Change {
+    fn of<'a>(&'a self, from: &'a str, to: &'a str) -> scry::entries::Change<'a> {
+        scry::entries::Change {
+            from,
+            to,
+            to_connection: self.to_connection.as_deref(),
+            rev: self.rev.as_deref(),
+            replace: self.replace,
+        }
+    }
 }
 
 /// One session at the revision observed, or every one at the sequence
@@ -623,7 +692,13 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
             files::put(&context, &path, rev.as_deref(), from.as_deref()).await
         }
         Command::Watch { paths, count } => files::watch(&context, &paths, count).await,
-        Command::Edit { path } => files::edit(&context, &path).await,
+        Command::Mkdir { path } => entries::mkdir(&context, &path).await,
+        Command::Mv { from, to, options } => entries::mv(&context, &options.of(&from, &to)).await,
+        Command::Cp { from, to, recursive: _, options } => entries::cp(&context, &options.of(&from, &to)).await,
+        Command::Rm { path, rev, permanent } => entries::rm(&context, &path, rev.as_deref(), permanent).await,
+        Command::Edit { path: Some(path), resume: _ } => files::edit(&context, &path).await,
+        Command::Edit { path: None, resume: Some(id) } => files::resume(&context, &id).await,
+        Command::Edit { path: None, resume: None } => files::kept(&context),
         Command::Git(Git::Repos) => repos::repos(&context).await,
         Command::Git(Git::Discover { root_id }) => repos::discover(&context, &root_id).await,
         Command::Git(Git::Refresh { repository_id }) => repos::refresh(&context, repository_id.as_deref()).await,

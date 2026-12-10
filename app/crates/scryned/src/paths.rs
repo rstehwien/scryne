@@ -12,6 +12,10 @@ pub struct Paths {
     pub settings: PathBuf,
     pub state: PathBuf,
     pub runtime: PathBuf,
+    /// For tests only: a plain folder the daemon uses as its Trash instead
+    /// of the platform's, from `SCRYNED_TEST_TRASH_DIR`. A daemon a test
+    /// starts never reaches the user's Trash.
+    pub test_trash: Option<PathBuf>,
 }
 
 impl Paths {
@@ -31,7 +35,8 @@ impl Paths {
             None => default_settings(env)?,
         };
         let runtime = overridden(env, "SCRYNED_RUNTIME_DIR")?.unwrap_or_else(|| state.join("run"));
-        Ok(Self { settings, state, runtime })
+        let test_trash = overridden(env, "SCRYNED_TEST_TRASH_DIR")?;
+        Ok(Self { settings, state, runtime, test_trash })
     }
 
     pub fn descriptor(&self) -> PathBuf {
@@ -125,6 +130,10 @@ mod tests {
         assert_eq!(p.descriptor(), PathBuf::from("/s/run/endpoint.json"));
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_RUNTIME_DIR", "run")]).is_err());
         assert_eq!(paths(&[("HOME", "/h"), ("SCRYNED_RUNTIME_DIR", "/r")]).unwrap().runtime, PathBuf::from("/r"));
+        assert_eq!(p.test_trash, None, "the platform Trash unless a test names one");
+        let trash = paths(&[("HOME", "/h"), ("SCRYNED_TEST_TRASH_DIR", "/t")]).unwrap().test_trash;
+        assert_eq!(trash, Some(PathBuf::from("/t")));
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_TRASH_DIR", "t")]).is_err());
     }
 
     #[cfg(target_os = "linux")]

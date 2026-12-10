@@ -1,7 +1,8 @@
 //! A temporary world: a daemon's directories, a client's directories and a
 //! work directory under the temporary directory, and the environment every
 //! program a test starts gets. Nothing in a world touches the user's own
-//! daemon, client directories or credential store.
+//! daemon, client directories, credential store or Trash: its daemons,
+//! in this process or not, use a folder in the world as their Trash.
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -45,8 +46,19 @@ impl World {
         std::fs::create_dir_all(root.join("work")).unwrap();
         let work = std::fs::canonicalize(root.join("work")).unwrap();
         let state = root.join("daemon");
-        let paths = Paths { settings: root.join("settings.jsonc"), runtime: state.join("run"), state };
+        let paths = Paths {
+            settings: root.join("settings.jsonc"),
+            runtime: state.join("run"),
+            state,
+            test_trash: Some(root.join("trash")),
+        };
         Self { client: root.join("client"), root, paths, work, env: Vec::new() }
+    }
+
+    /// The folder this world's daemons use as their Trash: never the
+    /// user's.
+    pub fn trash(&self) -> &std::path::Path {
+        self.paths.test_trash.as_deref().expect("a world's daemons have a test Trash")
     }
 
     /// A token secret issued straight into the daemon's credential store.
@@ -74,13 +86,14 @@ impl World {
     }
 
     /// The variables this world sets for a program, before its own `env`:
-    /// its directories, the file credential store, and a `SCRYNED_BIN`
-    /// that names no program.
+    /// its directories, its Trash, the file credential store, and a
+    /// `SCRYNED_BIN` that names no program.
     pub fn variables(&self) -> Vec<(&'static str, OsString)> {
         vec![
             ("HOME", self.root.clone().into()),
             ("SCRYNED_STATE_DIR", self.paths.state.clone().into()),
             ("SCRYNED_CONFIG", self.paths.settings.clone().into()),
+            ("SCRYNED_TEST_TRASH_DIR", self.trash().into()),
             ("SCRYNE_CLIENT_DIR", self.client.clone().into()),
             ("SCRYNE_CREDENTIAL_STORE", "file".into()),
             ("SCRYNED_BIN", self.root.join("no-such-scryned").into()),

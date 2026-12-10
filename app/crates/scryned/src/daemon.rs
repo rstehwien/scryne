@@ -145,13 +145,22 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         records: usize::try_from(limits.operation_records).unwrap_or(usize::MAX),
     };
     let journal = Journal::open(&paths.state.join("operations"), bounds, now_ms)?;
-    let shared = Shared::new(
+    // A test's daemon takes a folder of the test's for its Trash.
+    let disk: Arc<dyn platform::Disk> = match &paths.test_trash {
+        Some(dir) => {
+            crate::log!("the Trash is the test folder {} (SCRYNED_TEST_TRASH_DIR)", dir.display());
+            Arc::new(platform::FolderTrash { dir: dir.clone() })
+        }
+        None => Arc::new(platform::NativeDisk),
+    };
+    let shared = Shared::with_adapters(
         workspace_id.clone(),
         limits,
         settings.allowed_origins.clone(),
         credentials,
         Operations::new(journal, clock),
         crate::workspace::Workspace::open(workspace_id.clone(), &paths.state, &settings)?,
+        server::Adapters { spawner: Arc::new(platform::NativeTerminals), disk },
     );
     {
         // Once per start, off the async threads: a login shell may be slow.

@@ -778,7 +778,12 @@ async fn retire_drains_existing_work_refuses_new_work_and_exits_when_drained() {
 async fn an_idle_daemon_never_exits() {
     let dir = fresh_dir();
     let state = dir.join("state");
-    let paths = scryned::paths::Paths { settings: dir.join("settings.jsonc"), runtime: state.join("run"), state };
+    let paths = scryned::paths::Paths {
+        settings: dir.join("settings.jsonc"),
+        runtime: state.join("run"),
+        state,
+        test_trash: None,
+    };
     scryned::platform::private_dir(&paths.state).unwrap();
     let mut store = Store::open(&paths.state, 64).unwrap();
     let secret = store.issue(new_id(), "test", CredentialSource::Cli, Time::from_unix_millis(T0), server::random32());

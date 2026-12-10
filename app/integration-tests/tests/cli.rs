@@ -169,9 +169,11 @@ impl Callback for Subprotocol {
     }
 }
 
-/// A daemon that answers initialize and lookups, and drops the connection
-/// on any other request.
-fn fake(world: &World) -> std::thread::JoinHandle<()> {
+/// A daemon that answers initialize and lookups, and with `root` a
+/// snapshot holding that one root, and drops the connection on any other
+/// request.
+fn fake(world: &World, root: Option<&Path>) -> std::thread::JoinHandle<()> {
+    let root = root.map(|root| root.to_str().unwrap().trim_start_matches(r"\\?\").to_string());
     platform::private_dir(&world.paths.state).unwrap();
     platform::private_dir(&world.paths.runtime).unwrap();
     let now = Time::from_unix_millis(ops::system_clock()());
@@ -205,6 +207,11 @@ fn fake(world: &World) -> std::thread::JoinHandle<()> {
                             "daemonVersion":"0","platform":"linux","state":"running",
                             "limits":scryne_protocol::Limits::default()}),
                         "operation.get" => json!({"operation": null}),
+                        "state.subscribe" if root.is_some() => json!({"subscriptionId":"s1","mode":"snapshot",
+                            "sequence":"1","snapshotId":"snap1"}),
+                        "state.page" if root.is_some() => json!({"rows":[{"kind":"root","id":"rFake",
+                            "revision":"v1","value":{"displayPath":root}}],"nextCursor":null,"sequence":"1"}),
+                        "state.ready" if root.is_some() => json!({"ready": true}),
                         _ => break,
                     };
                     let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
@@ -225,7 +232,7 @@ fn pending(world: &World) -> Vec<Value> {
 #[test]
 fn a_lost_reply_is_an_unknown_outcome_looked_up_and_never_replayed() {
     let world = World::new();
-    let _fake = fake(&world);
+    let _fake = fake(&world, None);
     assert_eq!(code(&world.scry(&["login"], "any\n")), 0);
     let issued = world.scry(&["token", "issue", "--label", "x"], "");
     assert_eq!(code(&issued), 3, "{}", err(&issued));
@@ -1349,5 +1356,317 @@ fn saves_through_links_case_aliases_and_places_this_user_cannot_write() {
         drop(holder);
         assert_eq!(code(&refused), 1, "a file held open without sharing is not replaced");
         assert_eq!(std::fs::read_to_string(&held).unwrap(), "held");
+    }
+}
+
+// ----- folders, moves, copies and deletes -------------------------------------
+
+/// `world` logged in to its daemon, with its work folder a root; that
+/// folder as roots show it.
+fn rooted(world: &World) -> PathBuf {
+    world.login();
+    let shown = PathBuf::from(world.work.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let added = world.scry(&["root", "add", shown.to_str().unwrap()], "");
+    assert_eq!(code(&added), 0, "{}", err(&added));
+    shown
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+/// Every entry under `dir`, by its path below it with `/` between names:
+/// a folder's as `None`, a file's bytes.
+fn tree(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    let mut entries = Vec::new();
+    let mut folders = vec![(dir.to_path_buf(), String::new())];
+    while let Some((folder, below)) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+            let name = format!("{below}{}", entry.file_name().to_string_lossy());
+            if entry.file_type().unwrap().is_dir() {
+                folders.push((entry.path(), format!("{name}/")));
+                entries.push((name, None));
+            } else {
+                entries.push((name, Some(std::fs::read(entry.path()).unwrap())));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+#[test]
+fn mkdir_mv_cp_and_rm_within_a_workspace() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    let work = rooted(&world);
+    let at = |name: &str| work.join(name);
+
+    // mkdir: missing parents too; an existing folder is unchanged.
+    let made = world.scry(&["mkdir", text(&at("a").join("b"))], "");
+    assert_eq!((code(&made), fields(&made)[1].as_str()), (0, "created"), "{}", err(&made));
+    assert!(at("a").join("b").is_dir());
+    let again = world.scry(&["mkdir", text(&at("a"))], "");
+    assert_eq!((code(&again), fields(&again)[1].as_str()), (0, "unchanged"), "{}", err(&again));
+    std::fs::write(at("notes.md"), "notes\n").unwrap();
+    let blocked = world.scry(&["mkdir", text(&at("notes.md"))], "");
+    assert_eq!(code(&blocked), 1, "{}", err(&blocked));
+    assert!(err(&blocked).contains("a file is in the way"), "{}", err(&blocked));
+
+    // mv: into an existing folder under its own name; a TO ending in a
+    // separator that is not a folder is refused; then a rename.
+    let into = world.scry(&["mv", text(&at("notes.md")), text(&at("a"))], "");
+    assert_eq!((code(&into), fields(&into)[1].as_str()), (0, "renamed"), "{}", err(&into));
+    assert!(fields(&into)[0].ends_with(":/a/notes.md"), "{}", out(&into));
+    assert_eq!(std::fs::read_to_string(at("a").join("notes.md")).unwrap(), "notes\n");
+    let missing = format!("{}{}", text(&at("missing")), std::path::MAIN_SEPARATOR);
+    let refused = world.scry(&["mv", text(&at("a").join("notes.md")), &missing], "");
+    assert_eq!(code(&refused), 1, "{}", err(&refused));
+    assert!(err(&refused).contains("is not an existing folder"), "{}", err(&refused));
+    assert!(at("a").join("notes.md").exists() && !at("missing").exists());
+    let renamed = world.scry(&["mv", text(&at("a").join("notes.md")), text(&at("a").join("kept.md"))], "");
+    assert_eq!(code(&renamed), 0, "{}", err(&renamed));
+    assert!(at("a").join("kept.md").exists() && !at("a").join("notes.md").exists());
+    // A stale --rev changes nothing.
+    let stale = world.scry(&["mv", text(&at("a").join("kept.md")), text(&at("x.md")), "--rev", "rStale"], "");
+    assert_eq!(code(&stale), 1, "{}", err(&stale));
+    assert!(err(&stale).contains("conflict"), "{}", err(&stale));
+    assert!(at("a").join("kept.md").exists() && !at("x.md").exists());
+
+    // cp: a file, and a folder with or without -r.
+    let copied = world.scry(&["cp", text(&at("a").join("kept.md")), text(&at("copy.md"))], "");
+    assert_eq!((code(&copied), fields(&copied)[1].as_str()), (0, "copied"), "{}", err(&copied));
+    assert_eq!(std::fs::read_to_string(at("copy.md")).unwrap(), "notes\n");
+    for (args, name) in [(&["cp", "-r"][..], "a2"), (&["cp"][..], "a3")] {
+        let (from, to) = (at("a"), at(name));
+        let mut args = args.to_vec();
+        args.extend([text(&from), text(&to)]);
+        let folder = world.scry(&args, "");
+        assert_eq!(code(&folder), 0, "{args:?}: {}", err(&folder));
+        assert_eq!(tree(&at(name)), tree(&at("a")), "{args:?}");
+    }
+
+    // An existing destination fails and names it; --replace sends it to
+    // the Trash, here the world's own.
+    std::fs::write(at("copy.md"), "older\n").unwrap();
+    let exists = world.scry(&["cp", text(&at("a").join("kept.md")), text(&at("copy.md"))], "");
+    assert_eq!(code(&exists), 1, "{}", err(&exists));
+    assert!(err(&exists).contains(&format!("{} exists (file)", text(&at("copy.md")))), "{}", err(&exists));
+    assert_eq!(std::fs::read_to_string(at("copy.md")).unwrap(), "older\n");
+    let replaced = world.scry(&["cp", text(&at("a").join("kept.md")), text(&at("copy.md")), "--replace"], "");
+    assert_eq!(code(&replaced), 0, "{}", err(&replaced));
+    assert_eq!(fields(&replaced)[1..], ["copied", "replaced"]);
+    assert_eq!(std::fs::read_to_string(at("copy.md")).unwrap(), "notes\n");
+    assert_eq!(std::fs::read_to_string(world.trash().join("copy.md")).unwrap(), "older\n");
+    let moved = world.scry(&["mv", text(&at("copy.md")), text(&at("a3")), "--replace"], "");
+    assert_eq!(code(&moved), 0, "into a folder, nothing in the way: {}", err(&moved));
+    let onto = world.scry(&["mv", text(&at("a3").join("copy.md")), text(&at("a3").join("kept.md"))], "");
+    assert_eq!(code(&onto), 1, "{}", err(&onto));
+    assert!(err(&onto).contains("kept.md exists (file); --replace"), "{}", err(&onto));
+
+    // rm: to Trash, or permanently; --rev is a file's.
+    let usage = world.scry(&["rm", text(&at("a2")), "--rev", "r1"], "");
+    assert_eq!(code(&usage), 2, "{}", err(&usage));
+    let trashed = world.scry(&["rm", text(&at("a2"))], "");
+    assert_eq!((code(&trashed), fields(&trashed)[1].as_str()), (0, "trashed"), "{}", err(&trashed));
+    assert!(!at("a2").exists());
+    assert_eq!(tree(&world.trash().join("a2")), tree(&at("a")));
+    let deleted = world.scry(&["rm", "--permanent", text(&at("a3"))], "");
+    assert_eq!((code(&deleted), fields(&deleted)[1].as_str()), (0, "deleted"), "{}", err(&deleted));
+    assert!(!at("a3").exists() && !world.trash().join("a3").exists());
+    let file = world.scry(&["rm", text(&at("a").join("kept.md"))], "");
+    assert_eq!(code(&file), 0, "a file's revision is observed: {}", err(&file));
+    let gone = world.scry(&["rm", text(&at("a").join("kept.md"))], "");
+    assert_eq!(code(&gone), 1, "{}", err(&gone));
+    assert!(err(&gone).contains("no such file or folder"), "{}", err(&gone));
+    assert_eq!(pending(&world), Vec::<Value>::new(), "settled changes leave no record");
+}
+
+#[test]
+fn an_entry_change_whose_reply_is_lost_is_an_unknown_outcome() {
+    let world = World::new();
+    let _fake = fake(&world, Some(&world.work));
+    assert_eq!(code(&world.scry(&["login"], "any\n")), 0);
+    let shown = PathBuf::from(world.work.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let made = world.scry(&["mkdir", text(&shown.join("new"))], "");
+    assert_eq!(code(&made), 3, "{}", err(&made));
+    let operation_id = out(&made).trim().to_string();
+    assert!(err(&made).contains(&format!("scry op get {operation_id}")), "{}", err(&made));
+    let records = pending(&world);
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        (records[0]["operationId"].as_str(), records[0]["method"].as_str()),
+        (Some(&*operation_id), Some("file.mkdir"))
+    );
+    assert_eq!(records[0]["params"]["location"]["segments"][0]["value"], "new");
+}
+
+/// An editor that appends a line to the copy and then fails, so the copy
+/// is kept.
+fn failing_editor(world: &World) -> PathBuf {
+    editor(world, "fails", r#"printf 'kept\n' >> "$1"; exit 1"#, "echo kept>> %1\r\nexit /b 1")
+}
+
+#[test]
+fn kept_edit_copies_are_listed_and_resumed() {
+    let world = World::new();
+    let _daemon = serve(&world, Settings::default());
+    let work = rooted(&world);
+    let notes = work.join("notes.md");
+    std::fs::write(&notes, "one\n").unwrap();
+    let fails = failing_editor(&world);
+    let env = [("VISUAL", fails.as_os_str())];
+
+    assert_eq!(out(&world.scry(&["edit"], "")), "", "nothing kept yet");
+    let failed = world.scry_with(&["edit", text(&notes)], "", &env);
+    assert_eq!(code(&failed), 1, "{}", err(&failed));
+    assert!(err(&failed).contains("nothing was saved"), "{}", err(&failed));
+    let listed = world.scry(&["edit"], "");
+    assert_eq!(code(&listed), 0, "{}", err(&listed));
+    let kept = fields(&listed);
+    assert_eq!(&kept[1], text(&notes));
+    assert!(kept[2].ends_with('s'), "seconds old: {}", kept[2]);
+    assert!(err(&failed).contains(&format!("scry edit --resume {}", kept[0])), "{}", err(&failed));
+
+    // Resumed: saved at the revision it was read at, and forgotten.
+    let resumed = world.scry(&["edit", "--resume", &kept[0]], "");
+    assert_eq!(code(&resumed), 0, "{}", err(&resumed));
+    assert_eq!(fields(&resumed)[1], "written");
+    let expected = if cfg!(windows) { "one\nkept\r\n" } else { "one\nkept\n" };
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), expected);
+    assert_eq!(out(&world.scry(&["edit"], "")), "");
+
+    // A copy whose file changed since stays kept: resuming conflicts.
+    let failed = world.scry_with(&["edit", text(&notes)], "", &env);
+    assert_eq!(code(&failed), 1, "{}", err(&failed));
+    std::fs::write(&notes, "an agent's\n").unwrap();
+    let id = fields(&world.scry(&["edit"], ""))[0].clone();
+    let conflict = world.scry(&["edit", "--resume", &id], "");
+    assert_eq!(code(&conflict), 1, "{}", err(&conflict));
+    assert!(err(&conflict).contains("conflict"), "{}", err(&conflict));
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "an agent's\n");
+    assert_eq!(fields(&world.scry(&["edit"], ""))[0], id, "still kept");
+
+    let unknown = world.scry(&["edit", "--resume", "nosuch"], "");
+    assert_eq!(code(&unknown), 1, "{}", err(&unknown));
+    let usage = world.scry(&["edit", "--resume", "not an id"], "");
+    assert_eq!(code(&usage), 2, "{}", err(&usage));
+    let both = world.scry(&["edit", text(&notes), "--resume", &id], "");
+    assert_eq!(code(&both), 2, "{}", err(&both));
+}
+
+/// Logs `client` in to `server`'s daemon as profile `name`, over its
+/// private WSS listener, pinned; the current profile stays.
+fn login_to(client: &World, name: &str, server: &World) {
+    let descriptor = server.descriptor();
+    let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
+    let workspace = serde_json::to_value(&descriptor.workspace_id).unwrap();
+    let pin = format!("sha256:{}", pin.as_str().unwrap());
+    let args = ["login", name, "--url", &descriptor.url, "--workspace", workspace.as_str().unwrap(), "--pin", &pin];
+    let login = client.scry(&args, &format!("{}\n", server.mint()));
+    assert_eq!(code(&login), 0, "{}", err(&login));
+    assert_eq!(code(&client.scry(&["use", "local"], "")), 0);
+}
+
+#[test]
+fn folders_copy_and_move_between_two_workspaces() {
+    let (here, there) = (World::new(), World::new());
+    // Files over 64 KiB cannot be read from this daemon: a transfer that
+    // meets one stops there.
+    let mut settings = Settings::default();
+    settings.limits.file_observation_bytes = 65_536;
+    let _here_daemon = serve(&here, settings);
+    let _there_daemon = serve(&there, Settings::default());
+    let source = rooted(&here);
+    login_to(&here, "there", &there);
+    let dest = PathBuf::from(there.work.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let added = here.scry(&["--connection", "there", "root", "add", text(&dest)], "");
+    assert_eq!(code(&added), 0, "{}", err(&added));
+
+    let tree_dir = source.join("tree");
+    std::fs::create_dir_all(tree_dir.join("sub").join("deep")).unwrap();
+    std::fs::create_dir_all(tree_dir.join("empty")).unwrap();
+    std::fs::write(tree_dir.join("a.txt"), "a\n").unwrap();
+    std::fs::write(tree_dir.join("sub").join("b.md"), "# b\n").unwrap();
+    std::fs::write(tree_dir.join("sub").join("deep").join("c.bin"), [0u8, 159, 146, 150, 255]).unwrap();
+    let whole = tree(&tree_dir);
+
+    // A copy into an existing folder keeps the name; the source stays.
+    let copied = here.scry(&["cp", text(&tree_dir), text(&dest), "--to-connection", "there"], "");
+    assert_eq!(code(&copied), 0, "{}", err(&copied));
+    assert_eq!(fields(&copied)[1], "copied");
+    assert_eq!(tree(&dest.join("tree")), whole);
+    assert_eq!(tree(&tree_dir), whole);
+    // Again: the destination exists; --replace sends it to that host's Trash.
+    std::fs::write(dest.join("tree").join("a.txt"), "theirs\n").unwrap();
+    let exists = here.scry(&["cp", "-r", text(&tree_dir), text(&dest), "--to-connection", "there"], "");
+    assert_eq!(code(&exists), 1, "{}", err(&exists));
+    assert!(err(&exists).contains("exists (directory)"), "{}", err(&exists));
+    let replaced = here.scry(&["cp", text(&tree_dir), text(&dest), "--to-connection", "there", "--replace"], "");
+    assert_eq!(code(&replaced), 0, "{}", err(&replaced));
+    assert_eq!(fields(&replaced)[1..], ["copied", "replaced"]);
+    assert_eq!(tree(&dest.join("tree")), whole);
+    assert_eq!(std::fs::read_to_string(there.trash().join("tree").join("a.txt")).unwrap(), "theirs\n");
+
+    // A move: everything arrives and is checked, then the source goes.
+    let moved = here.scry(&["mv", text(&tree_dir), text(&dest.join("moved")), "--to-connection", "there"], "");
+    assert_eq!(code(&moved), 0, "{}", err(&moved));
+    assert_eq!(fields(&moved)[1], "moved");
+    assert_eq!(tree(&dest.join("moved")), whole);
+    assert!(!tree_dir.exists(), "the source is deleted");
+    assert!(!here.trash().exists(), "permanently, not to Trash");
+
+    // A single file, at a revision that is not its own: nothing moves.
+    std::fs::write(source.join("one.txt"), "one\n").unwrap();
+    let stale =
+        here.scry(&["mv", text(&source.join("one.txt")), text(&dest), "--to-connection", "there", "--rev", "rOld"], "");
+    assert_eq!(code(&stale), 1, "{}", err(&stale));
+    assert!(!dest.join("one.txt").exists() && source.join("one.txt").exists());
+    let one = here.scry(&["mv", text(&source.join("one.txt")), text(&dest), "--to-connection", "there"], "");
+    assert_eq!(code(&one), 0, "{}", err(&one));
+    assert_eq!(std::fs::read_to_string(dest.join("one.txt")).unwrap(), "one\n");
+    assert!(!source.join("one.txt").exists());
+
+    // Interrupted: the third file cannot be read. What arrived is reported
+    // and stays; the source is untouched.
+    let big = source.join("big");
+    std::fs::create_dir_all(&big).unwrap();
+    std::fs::write(big.join("a.txt"), "a\n").unwrap();
+    std::fs::write(big.join("b.txt"), "b\n").unwrap();
+    std::fs::write(big.join("z.bin"), vec![7u8; 100_000]).unwrap();
+    let before = tree(&big);
+    let stopped = here.scry(&["mv", text(&big), text(&dest), "--to-connection", "there"], "");
+    assert_eq!(code(&stopped), 1, "{}", err(&stopped));
+    assert!(err(&stopped).contains("the source is untouched, and 2 of its files arrived"), "{}", err(&stopped));
+    let printed = out(&stopped);
+    let arrived: Vec<&str> = printed.lines().map(|line| line.split('\t').next().unwrap()).collect();
+    assert_eq!(arrived, ["arrived", "arrived"], "{}", out(&stopped));
+    assert_eq!(tree(&big), before);
+    let landed: Vec<String> = tree(&dest.join("big")).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(landed, ["a.txt", "b.txt"]);
+    assert_eq!(pending(&here), Vec::<Value>::new(), "settled changes leave no record");
+    assert!(
+        !here.client.join("transfers").read_dir().is_ok_and(|mut dir| dir.next().is_some()),
+        "temporary storage is emptied"
+    );
+
+    // Links are neither files nor folders: listed as skipped; a move that
+    // skipped any keeps its source.
+    #[cfg(unix)]
+    {
+        let linked = source.join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join("f.txt"), "f\n").unwrap();
+        std::os::unix::fs::symlink("f.txt", linked.join("link")).unwrap();
+        let kept = here.scry(&["mv", text(&linked), text(&dest), "--to-connection", "there"], "");
+        assert_eq!(code(&kept), 1, "{}", err(&kept));
+        assert!(
+            out(&kept).lines().any(|line| line.starts_with("skipped\t") && line.ends_with("/linked/link")),
+            "{}",
+            out(&kept)
+        );
+        assert!(err(&kept).contains("the source was kept"), "{}", err(&kept));
+        assert!(linked.join("link").exists() && linked.join("f.txt").exists());
+        assert_eq!(std::fs::read_to_string(dest.join("linked").join("f.txt")).unwrap(), "f\n");
     }
 }

@@ -166,6 +166,11 @@ a login session; it is not placed under `$XDG_RUNTIME_DIR`. Stale descriptors
 still require lock/liveness checks and never authorize killing a process.
 `SCRYNED_CONFIG` overrides the daemon settings file; `SCRYNED_STATE_DIR` overrides
 its state directory; `SCRYNED_RUNTIME_DIR` overrides the descriptor's directory.
+`SCRYNED_TEST_TRASH_DIR`, for tests only, makes a plain folder the daemon's
+Trash instead of the platform's: an entry goes there under its own name, or
+with `.2`, `.3` and so on after it, and a folder on another filesystem
+cannot take one. The integration tests' worlds set it, so a daemon a test
+starts never reaches the user's Trash.
 Overrides must be absolute, nonempty paths and satisfy the same protection rules.
 Unset/empty overrides use defaults; relative overrides are rejected. Ignore
 relative XDG base-directory values and use the stated fallback. Clients and
