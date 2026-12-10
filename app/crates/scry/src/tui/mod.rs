@@ -6,7 +6,7 @@
 //! `attachments`, `fetch` (reads, watches, diffs, listings, name searches)
 //! and `save`, `host`, `render`'s job runner, `recovery`'s store of
 //! drafts in the client state directory, `workspaces`' login job, and
-//! `projects`' calls, which the worker makes.
+//! `projects`' and `sessions`' calls, which the worker makes.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -48,6 +48,7 @@
 //! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke… | 018/02, 018/03, 018/04 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls | 018/07 |
+//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls | 018/08 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -98,6 +99,7 @@ pub mod save;
 pub mod screen;
 pub mod scripted;
 pub mod scrollbar;
+pub mod sessions;
 pub mod style;
 pub mod summary;
 pub mod suspend;

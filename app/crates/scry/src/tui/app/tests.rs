@@ -486,16 +486,26 @@ fn right_click_selects_the_row_under_the_pointer_then_opens_its_context_actions(
     let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
     assert_eq!(app.breadcrumb(&menu.target), "alpha › atlas › fixture agent");
     assert_eq!(
-        menu.commands[..6],
-        [Cmd::Open, Cmd::TakeControl, Cmd::FitTerminal, Cmd::ScrollHistory, Cmd::DismissAttention, Cmd::EndSession]
+        menu.commands[..8],
+        [
+            Cmd::Open,
+            Cmd::TakeControl,
+            Cmd::FitTerminal,
+            Cmd::ScrollHistory,
+            Cmd::DismissAttention,
+            Cmd::RenameSession,
+            Cmd::MoveSession,
+            Cmd::EndSession
+        ]
     );
     let all = shown(&mut app);
-    assert!(all.contains("End agent or shell  the prototype never ends agents or shells"), "{all}");
+    assert!(all.contains("Resume agent or shell  it is still running"), "{all}");
     // A refused entry keeps the menu open, its reason beside it and in the status line.
-    let (end, _) = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::EndSession)).unwrap().clone();
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), end.x + 1, end.y);
+    let (resume, _) = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::ResumeSession)).unwrap().clone();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), resume.x + 1, resume.y);
     assert!(matches!(app.overlay, Some(Overlay::Context(_))), "the menu stays");
-    assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("End agent or shell: ")), "{:?}", app.notice);
+    let notice = app.notice.as_deref();
+    assert!(notice.is_some_and(|notice| notice.starts_with("Resume agent or shell: ")), "{notice:?}");
     press(&mut app, KeyCode::Enter);
     assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
 }
@@ -715,7 +725,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..41 {
+    for _ in 0..45 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -1111,7 +1121,7 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
 }
 
 #[test]
-fn with_one_profile_of_the_kind_new_here_starts_it_without_asking() {
+fn one_shell_profile_starts_without_asking_and_new_agent_lists_its_one_profile() {
     let now = Instant::now();
     let mut app = app();
     let fixture = RowChange { action: Action::Remove, kind: "profile".into(), id: id("fa"), row: None };
@@ -1119,13 +1129,17 @@ fn with_one_profile_of_the_kind_new_here_starts_it_without_asking() {
         Update::Changes(vec![fixture, put(profile("pa", "claude", true)), put(profile("ps", "bash", false))]),
         now,
     );
-    for (cmd, profile) in [(Cmd::NewShellHere, "ps"), (Cmd::NewAgentHere, "pa")] {
-        let effects = io(app.invoke(cmd, change_target()));
-        assert!(app.overlay.is_none(), "no picker for {cmd:?}");
-        let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
-        assert_eq!(create.profile, id(profile));
-        assert_eq!(create.project, Some(id("p1")));
-    }
+    let effects = io(app.invoke(Cmd::NewShellHere, change_target()));
+    assert!(app.overlay.is_none(), "no picker for one shell profile");
+    let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!((&create.profile, create.project.as_ref()), (&id("ps"), Some(&id("p1"))));
+    // New agent here lists its one profile, then how to add another.
+    assert_eq!(io(app.invoke(Cmd::NewAgentHere, change_target())), []);
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("New agent here lists its profiles") };
+    assert_eq!(picker.labels(), ["claude", "Add an agent"]);
+    let effects = io(press(&mut app, KeyCode::Enter));
+    let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!((&create.profile, create.project.as_ref()), (&id("pa"), Some(&id("p1"))));
     assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("Starting claude in")), "{:?}", app.notice);
 }
 
@@ -2462,8 +2476,10 @@ fn a_labels_plus_and_enter_run_its_command_in_the_project() {
     mouse(&mut app, MouseEventKind::Moved, plus.x, plus.y);
     let status = text(&redraw(&mut app))[39].clone();
     assert!(status.contains("Click: New agent here in atlas"), "{status}");
-    // The one agent profile starts at once, in the label's project.
-    let effects = io(mouse(&mut app, MouseEventKind::Down(MouseButton::Left), plus.x, plus.y));
+    // New agent here lists the one agent profile first; Enter starts it in
+    // the label's project.
+    assert_eq!(io(mouse(&mut app, MouseEventKind::Down(MouseButton::Left), plus.x, plus.y)), []);
+    let effects = io(press(&mut app, KeyCode::Enter));
     let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
     assert_eq!((&create.profile, create.project.as_ref()), (&id("fa"), Some(&id("p1"))));
     assert_eq!(app.nav.selected, Some(agents));

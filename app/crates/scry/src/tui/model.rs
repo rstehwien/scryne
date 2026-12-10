@@ -119,6 +119,13 @@ pub enum Update {
         work: Box<super::projects::Work>,
         outcome: Result<super::projects::Done, String>,
     },
+    /// How a change to an agent or shell the TUI asked for by number
+    /// ended: the session a resume started.
+    Session {
+        request: u64,
+        work: Box<super::sessions::Work>,
+        outcome: Result<Option<Id>, String>,
+    },
     /// Something the user should read, such as a failed mutation.
     Notice(String),
     /// A file read the TUI asked for by number.
@@ -371,6 +378,7 @@ impl Workspace {
             Update::Terminal { .. }
             | Update::Created { .. }
             | Update::Project { .. }
+            | Update::Session { .. }
             | Update::Notice(_)
             | Update::Read { .. }
             | Update::File { .. }

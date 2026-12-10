@@ -919,6 +919,7 @@ impl App {
             Overlay::Workspace(dialog) => self.draw_workspace(dialog, area, buf),
             Overlay::RenameWorkspace(renaming) => self.draw_rename(renaming, area, buf),
             Overlay::Project(dialog) => self.draw_project(dialog, area, buf),
+            Overlay::RenameSession(renaming) => self.draw_rename_session(renaming, area, buf),
             Overlay::Progress { selected } => self.draw_progress(*selected, area, buf),
             Overlay::Resize { .. } => {}
         }

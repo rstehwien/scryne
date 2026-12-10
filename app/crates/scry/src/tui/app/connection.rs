@@ -38,6 +38,7 @@ impl App {
             Update::Terminal { session, event } => self.terminal_event(&name, session.as_str(), event),
             Update::Created { request, outcome } => self.created(request, outcome),
             Update::Project { request, work, outcome } => self.project_done(message.workspace, request, &work, outcome),
+            Update::Session { request, work, outcome } => self.session_done(message.workspace, request, &work, outcome),
             Update::Notice(text) => self.notice = Some(format!("{name}: {text}")),
             Update::Read { request, outcome } => self.read_done(request, outcome),
             Update::Diff { request, outcome } => self.diff_done(request, outcome),
@@ -186,7 +187,7 @@ impl App {
     }
 
     /// A session asked for started, or did not.
-    fn created(&mut self, request: u64, outcome: Result<scryne_protocol::types::Id, String>) {
+    pub(in crate::tui) fn created(&mut self, request: u64, outcome: Result<scryne_protocol::types::Id, String>) {
         let Some((workspace, role, home)) = self.creating.remove(&request) else { return };
         match outcome {
             Ok(session) => {

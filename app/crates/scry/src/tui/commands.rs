@@ -132,7 +132,11 @@ pub enum Cmd {
     TakeControl,
     FitTerminal,
     ScrollHistory,
+    RenameSession,
+    MoveSession,
     EndSession,
+    ResumeSession,
+    RemoveSession,
     ShowChanges,
     ShowDiff,
     ChooseDiffTarget,
@@ -252,7 +256,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 86] = [
+    pub const ALL: [Self; 90] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -305,7 +309,11 @@ impl Cmd {
         Self::TakeControl,
         Self::FitTerminal,
         Self::ScrollHistory,
+        Self::RenameSession,
+        Self::MoveSession,
         Self::EndSession,
+        Self::ResumeSession,
+        Self::RemoveSession,
         Self::ShowChanges,
         Self::ShowDiff,
         Self::ChooseDiffTarget,
@@ -852,14 +860,61 @@ impl Cmd {
                     "PgUp/PgDn, arrows, Ctrl+Home/End scroll its output; Esc or typing goes live",
                 )
             },
-            Self::EndSession => m(
-                "session.end",
-                "End agent or shell",
-                Agents,
-                'e',
-                Needs::Later("the prototype never ends agents or shells; closing a view leaves them running"),
-                "Terminate its process",
-            ),
+            Self::RenameSession => Meta {
+                aliases: "rename name label title agent shell terminal session",
+                ..m(
+                    "session.rename",
+                    "Rename agent or shell…",
+                    Agents,
+                    'r',
+                    Needs::Session,
+                    "The name its rows and tabs show, for every client; empty restores the automatic name",
+                )
+            },
+            Self::MoveSession => Meta {
+                aliases: "move project agent shell terminal session no project",
+                ..m(
+                    "session.move",
+                    "Move to project…",
+                    Agents,
+                    'm',
+                    Needs::Session,
+                    "Another project of its workspace, for every client; it keeps running",
+                )
+            },
+            Self::EndSession => Meta {
+                aliases: "end kill stop terminate quit agent shell terminal session",
+                ..m(
+                    "session.end",
+                    "End agent or shell…",
+                    Agents,
+                    'e',
+                    Needs::Session,
+                    "Asks, then ends its process; its last screen stays until removed",
+                )
+            },
+            Self::ResumeSession => Meta {
+                aliases: "resume restart continue relaunch conversation agent shell terminal session",
+                ..m(
+                    "session.resume",
+                    "Resume agent or shell",
+                    Agents,
+                    'u',
+                    Needs::Session,
+                    "Starts an exited or lost one again by its profile's resume rule, continuing an agent's conversation",
+                )
+            },
+            Self::RemoveSession => Meta {
+                aliases: "remove clear delete forget agent shell terminal session exited",
+                ..m(
+                    "session.remove",
+                    "Remove agent or shell",
+                    Agents,
+                    'x',
+                    Needs::Session,
+                    "Clears an exited or lost one and its kept screen",
+                )
+            },
             Self::ShowChanges => Meta {
                 aliases: "git status diff review",
                 ..m("git.changes", "Show changes", Git, 'c', Needs::Project, "The project's changed files in Projects")
@@ -1198,7 +1253,18 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             RemoveProject,
         ],
         Item::Files { .. } => vec![Cmd::ShowAllFiles, ShowChanges, Cmd::ShowHiddenFiles, NewFileHere, NewFolder],
-        Item::Session { .. } => vec![Open, TakeControl, FitTerminal, ScrollHistory, DismissAttention, EndSession],
+        Item::Session { .. } => vec![
+            Open,
+            TakeControl,
+            FitTerminal,
+            ScrollHistory,
+            DismissAttention,
+            Cmd::RenameSession,
+            Cmd::MoveSession,
+            EndSession,
+            Cmd::ResumeSession,
+            Cmd::RemoveSession,
+        ],
         Item::Change { .. } | Item::Entry { folder: false, .. } => vec![
             Open,
             Rename,

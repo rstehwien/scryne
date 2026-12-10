@@ -84,6 +84,8 @@ pub enum Overlay {
     RenameWorkspace(Box<crate::tui::workspaces::Renaming>),
     /// New project…, Add folder… or Rename project….
     Project(Box<crate::tui::projects::Dialog>),
+    /// Rename agent or shell…'s name prompt.
+    RenameSession(Box<crate::tui::sessions::Renaming>),
 }
 
 impl Overlay {
@@ -108,6 +110,7 @@ impl Overlay {
             Self::Workspace(_) => "Add workspace",
             Self::RenameWorkspace(_) => "Rename workspace",
             Self::Project(dialog) => dialog.title(),
+            Self::RenameSession(_) => "Rename agent or shell",
         }
     }
 }
@@ -154,6 +157,12 @@ pub enum Pick {
         workspace: String,
         path: String,
         target: crate::tui::document::DiffTarget,
+    },
+    /// Move an agent or shell to another project of its workspace.
+    MoveSession {
+        workspace: String,
+        session: Id,
+        project: Id,
     },
 }
 
@@ -396,6 +405,10 @@ impl App {
             dialog.paste(text);
             return Vec::new();
         }
+        if let Some(Overlay::RenameSession(renaming)) = &mut self.overlay {
+            renaming.paste(text);
+            return Vec::new();
+        }
         if self.paste_document(text) {
             return Vec::new();
         }
@@ -564,6 +577,7 @@ impl App {
             Overlay::Workspace(dialog) => self.workspace_key(*dialog, key),
             Overlay::RenameWorkspace(renaming) => self.rename_key(*renaming, key),
             Overlay::Project(dialog) => self.project_key(*dialog, key),
+            Overlay::RenameSession(renaming) => self.rename_session_key(*renaming, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],

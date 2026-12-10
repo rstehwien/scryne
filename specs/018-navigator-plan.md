@@ -819,17 +819,17 @@ Goal: New project…, Add folder…, Rename, Remove, Remove from project and Act
 Goal: Rename, Move to project…, End, Resume and Remove run on agent and shell rows, `No project` included, and New agent lists every agent profile with how to add one.
 
 ### Tasks
-- [ ] `commands.rs` with `Needs::Session`: Rename (`terminal.rename`; empty
+- [x] `commands.rs` with `Needs::Session`: Rename (`terminal.rename`; empty
       restores the automatic name), Move to project… (a picker of the
       workspace's other projects, `session.move`), End (confirms while
       running, `terminal.end`; `EndSession` is `Later` at line 688),
       Resume (`terminal.resume`, `auto`; exited or lost), Remove
       (`terminal.remove`; exited or lost).
-- [ ] Each in the row's context menu and the palette; the palette also
+- [x] Each in the row's context menu and the palette; the palette also
       targets a focused terminal.
-- [ ] New agent's last row says to add a profile with `agent: true` to
+- [x] New agent's last row says to add a profile with `agent: true` to
       `scryned`'s settings file on the workspace's host.
-- [ ] A renamed session's name shows in its row and tab.
+- [x] A renamed session's name shows in its row and tab.
 
 ### Acceptance criteria
 - In `tests/navigator.rs`: Rename in row and tab; Move to project… from
@@ -847,6 +847,83 @@ Goal: Rename, Move to project…, End, Resume and Remove run on agent and shell 
 
 ### Notes
 - Moving between workspaces is not offered.
+
+### Evidence
+
+- **Modules added or changed.** New `tui/sessions.rs` (`Renaming`, the
+  prompt; `Work`, `Call`, `carry`, the worker's `terminal.rename`,
+  `session.move`, `terminal.end`, `terminal.resume` with `auto` and
+  `terminal.remove`; `check_session`, what each state offers;
+  `session_command`, the Move to project… picker, End's question,
+  `resume`, `session_done`; `settings_file`, `add_agent_choice`) and its
+  `tests.rs`; `tui/commands.rs` (`RenameSession` `Ctrl+K a r`,
+  `MoveSession` `a m`, `EndSession` `a e` now `Needs::Session`,
+  `ResumeSession` `a u`, `RemoveSession` `a x`; all five in a session's
+  context menu); `tui/actions.rs` (checks, dispatch, `Pick::MoveSession`;
+  New agent here always lists its profiles, the how-to row last, and is
+  no longer refused without an agent profile); `tui/attachments.rs`
+  (`Command::Session`); `tui/model.rs` (`Update::Session`);
+  `tui/app/connection.rs` (`created` shared, `Update::Session`);
+  `tui/app/keys.rs` (`Overlay::RenameSession`, `Pick::MoveSession`, keys,
+  paste); `tui/editing.rs` (`Answer::EndSession`); `tui/screen.rs`;
+  `tui/mod.rs` (module map). Fixture agent profile in
+  `integration-tests/src/sandbox.rs`, `scripts/tui-sandbox.sh` and
+  `.ps1`: `restore: "resume"`, `resumeFallback: "resumed"` (the
+  restarted script takes it as its answer); both fixture scripts' header
+  comments say so.
+- **Tests added.** sessions: `each_session_state_offers_its_commands`,
+  `move_to_project_needs_another_project_of_the_workspace`,
+  `rename_sends_the_name_typed_and_empty_restores_the_automatic_one`,
+  `a_renamed_session_shows_its_name_in_its_row_and_tab`,
+  `move_to_project_lists_the_other_projects_and_moves_one_from_no_project`,
+  `end_asks_while_it_runs_then_ends_it_at_the_revision_seen`,
+  `resume_opens_the_new_session_where_its_kind_opens_and_remove_closes_its_views`,
+  `the_rows_context_menu_and_a_focused_terminal_offer_the_session_commands`,
+  `new_agent_lists_every_agent_profile_and_last_how_to_add_one`,
+  `a_selected_session_row_runs_the_commands_from_its_row`;
+  `tests/navigator.rs`:
+  `rename_a_shell_in_its_row_and_tab_then_move_it_from_no_project` (a
+  `scry new` with no project; the daemon's label and project checked),
+  `end_resume_and_remove_the_fixture_agent` (End after its question;
+  Resume types `resumed` in a new session of atlas; Remove clears the
+  exited row and the daemon's session).
+- **Test count.** 892 before, 904 after.
+- **Checks.** All nine pass: fmt, clippy, test (904 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests changed** (no navigator text changed):
+  `tui/app/tests.rs` right-click test (the session menu's first eight
+  entries; its refused example is now Resume on a running agent), help
+  scrolls 45 rows, not 41, past the four new Agents commands,
+  `with_one_profile_of_the_kind_new_here_starts_it_without_asking`
+  renamed `one_shell_profile_starts_without_asking_and_new_agent_lists_its_one_profile`,
+  `a_labels_plus_and_enter_run_its_command_in_the_project` (AGENTS's `+`
+  opens the picker; Enter starts); `tests/tui.rs`
+  `an_agent_started_here_…` (Enter in the picker); capture
+  `16-documents-focused` waits for `Add an agent`, then Enter.
+- **Deviations.** Labels "Rename agent or shell…", "End agent or
+  shell…" (was without `…`), "Resume agent or shell", "Remove agent or
+  shell" beside the file commands' Rename and Remove. New agent here
+  always opens its picker, even for one agent profile, so its last row
+  shows; with none it opens with only that row. The row names the default
+  settings file by the daemon's platform (`~/.config/scryned/settings.jsonc`,
+  `%APPDATA%\scryned\settings.jsonc`); a daemon given another path is
+  not known to the client. End asks (End `e`, Cancel `c`) and ends
+  gracefully (`force: false`, 10 s deadline); an ending session refuses
+  End. Remove asks nothing, as the spec confirms only End, and closes the
+  session's views here once the daemon removed it. Rename's prompt starts
+  with the shown name; unchanged sends nothing, empty sends `null`, more
+  than 256 bytes is refused in the prompt. Move to project… lists the
+  workspace's projects but the session's own; `No project` is not a
+  destination. A resumed session's view opens where a new one of its kind
+  routes. The changes run on the workspace's connection worker, as
+  Phase 07's do; outcomes go to the status line. `docs/tui-walkthrough.md`
+  4.1 step 2 still says one agent profile starts without a picker: Phase
+  11's. Review captures of the Rename prompt and End's question are left
+  to Phase 10, as earlier phases' dialogs were.
+- **Drafts used.** Questions 03, 4 (New agent's last row names the
+  settings file and the `agent: true` key).
+- **Developer observations.** None added.
 
 ## Phase 09 - Empty sandbox and first run from nothing
 

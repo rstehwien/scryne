@@ -99,6 +99,9 @@ pub enum Command {
     /// A project change: New project…, Add folder…, Rename, Remove, Remove
     /// from project.
     Project(super::projects::Call),
+    /// An agent's or shell's change: Rename, Move to project…, End, Resume,
+    /// Remove.
+    Session(super::sessions::Call),
 }
 
 /// Where a worker's reports go.
@@ -317,6 +320,20 @@ impl Terminals {
                     out.send(Update::Notice(format!("{method}: {why}")))?;
                 }
             }
+            Command::Session(call) => match super::sessions::carry(session, &call.work).await {
+                Ok(outcome) => {
+                    out.send(Update::Session { request: call.request, work: Box::new(call.work), outcome })?;
+                }
+                Err(ended) => {
+                    // The command waiting on it hears why before the worker reconnects.
+                    if let Ended::Lost(why) = &ended {
+                        let outcome =
+                            Err(format!("the connection was lost ({why}); look in Projects before trying again"));
+                        out.send(Update::Session { request: call.request, work: Box::new(call.work), outcome })?;
+                    }
+                    return Err(ended);
+                }
+            },
             Command::Project(call) => match super::projects::carry(session, &call.work).await {
                 Ok(super::projects::Carried::Ended(outcome)) => {
                     out.send(Update::Project { request: call.request, work: Box::new(call.work), outcome })?;

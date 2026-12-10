@@ -1,6 +1,8 @@
 # The TUI sandbox's fixture agent on Windows: it works, asks a question and
 # waits for an answer, then finishes. It reports each state with OSC 7501,
 # as a real agent's hooks do, so attention arises without a real agent.
+# Its launch profile's resume rule types `resumed` when it is resumed,
+# which it takes as the answer.
 
 $esc = [char]27
 function Report([string]$Fields) { [Console]::Write("$esc]7501;$Fields$esc\") }

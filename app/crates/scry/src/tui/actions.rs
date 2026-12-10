@@ -208,10 +208,9 @@ impl App {
                 if !self.workspace(&place.workspace).is_some_and(super::model::Workspace::live) {
                     return Err(format!("{} is not connected", place.workspace));
                 }
-                let agent = cmd == Cmd::NewAgentHere;
-                if self.profiles(&place.workspace, agent).is_empty() {
-                    let kind = if agent { "agent" } else { "shell" };
-                    return Err(format!("{} has no {kind} profiles in its daemon settings", place.workspace));
+                // New agent here lists how to add an agent profile when there is none.
+                if cmd == Cmd::NewShellHere && self.profiles(&place.workspace, false).is_empty() {
+                    return Err(format!("{} has no shell profiles in its daemon settings", place.workspace));
                 }
             }
             Needs::Folder => {
@@ -294,6 +293,9 @@ impl App {
         match cmd {
             Cmd::NewProject | Cmd::AddFolder | Cmd::RenameProject | Cmd::RemoveProject => {
                 self.check_project(cmd, target)
+            }
+            Cmd::RenameSession | Cmd::MoveSession | Cmd::EndSession | Cmd::ResumeSession | Cmd::RemoveSession => {
+                self.check_session(cmd, target)
             }
             Cmd::DismissAttention if self.dismissal(&target.item).is_none() => {
                 Err("nothing to dismiss: it needs no attention".into())
@@ -402,6 +404,9 @@ impl App {
                 }
             }
             Cmd::ConnectThisMachine => return self.connect_this_machine(),
+            Cmd::RenameSession | Cmd::MoveSession | Cmd::EndSession | Cmd::ResumeSession | Cmd::RemoveSession => {
+                return self.session_command(cmd, target);
+            }
             Cmd::NewProject | Cmd::AddFolder | Cmd::RenameProject | Cmd::RemoveProject | Cmd::RemoveFromProject => {
                 return self.project_command(cmd, &target);
             }
@@ -653,7 +658,7 @@ impl App {
                     .collect();
                 self.picker("Scripted scenarios", "Labeled walk-throughs; nothing is written", choices, target);
             }
-            Cmd::NewScratch | Cmd::FindInDocument | Cmd::EndSession | Cmd::WorkspaceSettings => {}
+            Cmd::NewScratch | Cmd::FindInDocument | Cmd::WorkspaceSettings => {}
         }
         Vec::new()
     }
@@ -685,7 +690,8 @@ impl App {
     }
 
     /// The workspace's profiles of a kind, to start one in the target's
-    /// folder; with only one, it starts without asking.
+    /// folder. A shell profile alone starts without asking; New agent here
+    /// always lists its profiles, its last row saying how to add one.
     fn profile_picker(&mut self, agent: bool, target: Target) -> Vec<Effect> {
         let Some(place) = self.place_of(&target) else { return Vec::new() };
         let Some(space) = self.workspace(&place.workspace) else { return Vec::new() };
@@ -710,7 +716,10 @@ impl App {
                 choice
             })
             .collect();
-        if choices.len() == 1
+        if agent {
+            let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
+            choices.push(super::sessions::add_agent_choice(&place.workspace, platform));
+        } else if choices.len() == 1
             && let Some(Choice { value: Pick::Create(creation), .. }) = choices.pop()
         {
             self.mark_dirty();
@@ -822,6 +831,9 @@ impl App {
                 return self.create(*creation);
             }
             Pick::Project(workspace, project) => self.activate(&workspace, &project),
+            Pick::MoveSession { workspace, session, project } => {
+                return self.move_session(&workspace, &session, &project);
+            }
             Pick::Workspace(workspace) => {
                 self.nav_mut().select(Key::Workspace(workspace));
                 self.reveal(&Resource::Projects);

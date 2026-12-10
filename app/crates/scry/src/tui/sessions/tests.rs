@@ -1,0 +1,380 @@
+//! An agent's or shell's own commands in the model: what each session
+//! state offers, Rename and its automatic name, Move to project… from
+//! `No project`, End's question, Resume opening the new session, Remove
+//! closing its views, the commands on a focused terminal, and New agent's
+//! last row.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use scryne_protocol::events::{Action, RowChange};
+use scryne_protocol::types::{Row, Version};
+
+use super::*;
+use crate::tui::app::{plain, text};
+use crate::tui::commands::context;
+use crate::tui::glyphs::GlyphSet;
+use crate::tui::model::fixtures::*;
+use crate::tui::model::{DaemonInfo, Link, Message, Update, Workspace};
+use crate::tui::navigator::Key;
+use crate::tui::panels::Resource;
+
+/// Alpha, connected: atlas and notes, a running fixture agent and a shell
+/// in atlas, an exited shell, a lost agent and an ending shell in atlas,
+/// and a shell in `No project`; beta, not connected, with a shell of its
+/// own.
+fn workspaces() -> Vec<Workspace> {
+    let now = Instant::now();
+    let mut alpha = Workspace::new("alpha", id("w1"), true);
+    alpha.apply(
+        Update::Snapshot(vec![
+            project("p1", "atlas", &["r1"]),
+            project("p2", "notes", &["r2"]),
+            root("r1", "/s/atlas", None),
+            root("r2", "/s/notes", None),
+            profile("fa", "Fixture agent", true),
+            profile("sh", "Shell", false),
+            launched(session("s1", Some("p1"), "running", "fixture agent"), "fa"),
+            session("s2", Some("p1"), "running", "build shell"),
+            session("s3", Some("p1"), "exited", "old shell"),
+            launched(session("s4", Some("p1"), "lost", "lost agent"), "fa"),
+            session("s5", Some("p1"), "ending", "closing shell"),
+            session("s6", None, "running", "stray shell"),
+        ]),
+        now,
+    );
+    let info = DaemonInfo {
+        version: "0.0.1".into(),
+        protocol: Version { major: 0, minor: 2 },
+        platform: "linux".into(),
+        workspace_id: id("w1"),
+        connection_id: id("c1"),
+        credential_id: id("k1"),
+    };
+    alpha.apply(Update::Daemon(info), now);
+    alpha.apply(Update::Link(Link::Connected), now);
+    let mut beta = Workspace::new("beta", id("w2"), false);
+    beta.apply(
+        Update::Snapshot(vec![project("p9", "beacon", &[]), session("s9", Some("p9"), "running", "beta shell")]),
+        now,
+    );
+    vec![alpha, beta]
+}
+
+/// A row's removal, as the daemon sends it.
+fn removed(row: &Row) -> RowChange {
+    RowChange { action: Action::Remove, kind: row.kind.clone(), id: row.id.clone(), row: None }
+}
+
+fn app() -> App {
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, false);
+    screen(&mut app);
+    app
+}
+
+fn screen(app: &mut App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(140, 44)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    text(terminal.backend().buffer()).join("\n")
+}
+
+fn target(workspace: &str, session: &str) -> Target {
+    let project = project_of(workspace, session);
+    Target {
+        item: Item::Session { workspace: workspace.into(), project, session: id(session) },
+        tab: None,
+        group: None,
+    }
+}
+
+/// The project the fixtures put a session in.
+fn project_of(workspace: &str, session: &str) -> Option<Id> {
+    workspaces().into_iter().find(|space| space.name == workspace).and_then(|space| space.project_of(&id(session)))
+}
+
+/// The session change the effects ask of alpha.
+fn work(effects: &[Effect]) -> Work {
+    let mut calls = effects.iter().filter_map(|effect| match effect {
+        Effect::Link(0, Command::Session(call)) => Some(call.work.clone()),
+        _ => None,
+    });
+    match (calls.next(), calls.next()) {
+        (Some(work), None) => work,
+        _ => panic!("not one session change: {effects:?}"),
+    }
+}
+
+/// Nothing asked of a worker.
+fn no_change(effects: &[Effect]) -> bool {
+    !effects.iter().any(|effect| matches!(effect, Effect::Link(..)))
+}
+
+fn request(effects: &[Effect]) -> u64 {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Link(_, Command::Session(call)) => Some(call.request),
+            _ => None,
+        })
+        .expect("a session change")
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+}
+
+const SESSION: [Cmd; 5] =
+    [Cmd::RenameSession, Cmd::MoveSession, Cmd::EndSession, Cmd::ResumeSession, Cmd::RemoveSession];
+
+/// The session commands `session` offers, by whether each checks out.
+fn offered(app: &App, workspace: &str, session: &str) -> Vec<Cmd> {
+    SESSION.into_iter().filter(|cmd| app.check(*cmd, &target(workspace, session)).is_ok()).collect()
+}
+
+#[test]
+fn each_session_state_offers_its_commands() {
+    let app = app();
+    let (rename, moving, end, resume, remove) =
+        (Cmd::RenameSession, Cmd::MoveSession, Cmd::EndSession, Cmd::ResumeSession, Cmd::RemoveSession);
+    assert_eq!(offered(&app, "alpha", "s1"), [rename, moving, end], "a running agent");
+    assert_eq!(offered(&app, "alpha", "s2"), [rename, moving, end], "a running shell");
+    assert_eq!(offered(&app, "alpha", "s3"), [rename, moving, resume, remove], "an exited shell");
+    assert_eq!(offered(&app, "alpha", "s4"), [rename, moving, resume, remove], "a lost agent");
+    assert_eq!(offered(&app, "alpha", "s5"), [rename, moving], "an ending shell");
+    assert_eq!(offered(&app, "alpha", "s6"), [rename, moving, end], "a shell under No project");
+    assert_eq!(offered(&app, "beta", "s9"), [], "a workspace not connected");
+
+    let why = |cmd, session| app.check(cmd, &target("alpha", session)).unwrap_err();
+    assert_eq!(why(end, "s3"), "it is not running: it exited");
+    assert_eq!(why(end, "s5"), "it is ending already");
+    assert_eq!(why(resume, "s1"), "it is still running; End agent or shell… first");
+    assert_eq!(why(remove, "s2"), "it is still running; End agent or shell… first");
+    assert_eq!(app.check(rename, &target("beta", "s9")).unwrap_err(), "beta is not connected");
+    let gone = target("alpha", "s404");
+    assert!(app.check(end, &gone).unwrap_err().contains("is gone"), "a session that went");
+    let project = Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None };
+    assert_eq!(app.check(end, &project).unwrap_err(), "select an agent or shell first");
+}
+
+#[test]
+fn move_to_project_needs_another_project_of_the_workspace() {
+    let mut spaces = workspaces();
+    spaces[0].apply(Update::Changes(vec![removed(&project("p2", "notes", &["r2"]))]), Instant::now());
+    let app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    assert_eq!(
+        app.check(Cmd::MoveSession, &target("alpha", "s1")).unwrap_err(),
+        "alpha has no other project to move it to"
+    );
+    assert!(app.check(Cmd::MoveSession, &target("alpha", "s6")).is_ok(), "No project's moves to atlas");
+}
+
+#[test]
+fn rename_sends_the_name_typed_and_empty_restores_the_automatic_one() {
+    let mut app = app();
+    app.invoke(Cmd::RenameSession, target("alpha", "s2"));
+    let shown = screen(&mut app);
+    assert!(shown.contains("Rename agent or shell") && shown.contains("Name: build shell▏"), "{shown}");
+    assert!(shown.contains("Empty restores the automatic name"), "{shown}");
+    // Unchanged: nothing to send.
+    assert!(no_change(&app.key(plain(KeyCode::Enter))));
+    assert!(app.overlay().is_none());
+
+    app.invoke(Cmd::RenameSession, target("alpha", "s2"));
+    for _ in 0.."build shell".len() {
+        app.key(plain(KeyCode::Backspace));
+    }
+    type_text(&mut app, "tests");
+    let Work::Rename { session, name, label, revision } = work(&app.key(plain(KeyCode::Enter))) else {
+        panic!("not a rename")
+    };
+    assert_eq!((session, name, label, revision), (id("s2"), "build shell".into(), Some("tests".into()), id("r1")));
+
+    app.invoke(Cmd::RenameSession, target("alpha", "s2"));
+    for _ in 0.."build shell".len() {
+        app.key(plain(KeyCode::Backspace));
+    }
+    let Work::Rename { label, .. } = work(&app.key(plain(KeyCode::Enter))) else { panic!("not a rename") };
+    assert_eq!(label, None, "empty restores the automatic name");
+
+    app.invoke(Cmd::RenameSession, target("alpha", "s2"));
+    app.paste(&"x".repeat(scryne_protocol::rows::NAME_BYTES));
+    assert!(no_change(&app.key(plain(KeyCode::Enter))));
+    assert!(screen(&mut app).contains("Not renamed: a name is at most"), "the prompt stays with its reason");
+}
+
+#[test]
+fn a_renamed_session_shows_its_name_in_its_row_and_tab() {
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    assert!(app.open_item(&target("alpha", "s2").item));
+    let mut renamed = session("s2", Some("p1"), "running", "release tests");
+    renamed.revision = id("r2");
+    let change = Update::Changes(vec![RowChange {
+        action: Action::Put,
+        kind: renamed.kind.clone(),
+        id: renamed.id.clone(),
+        row: Some(renamed),
+    }]);
+    app.apply(Message { workspace: 0, update: change });
+    let shown = screen(&mut app);
+    assert!(!shown.contains("build shell"), "{shown}");
+    let tab = app.panels().find(&Resource::Session { workspace: "alpha".into(), session: "s2".into() }).unwrap();
+    assert_eq!(app.tab_label(app.panels().tab(tab).unwrap()), "release tests");
+    assert!(shown.lines().any(|line| line.contains("❯ release tests")), "its row:\n{shown}");
+}
+
+#[test]
+fn move_to_project_lists_the_other_projects_and_moves_one_from_no_project() {
+    let mut app = app();
+    app.invoke(Cmd::MoveSession, target("alpha", "s1"));
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["notes"], "atlas is where it is");
+
+    app.invoke(Cmd::MoveSession, target("alpha", "s6"));
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["atlas", "notes"]);
+    assert!(picker.scope.contains("stray shell is in No project"), "{}", picker.scope);
+    app.key(plain(KeyCode::Down));
+    let Work::Move { session, project, to, revision, .. } = work(&app.key(plain(KeyCode::Enter))) else {
+        panic!("not a move")
+    };
+    assert_eq!((session, project, to, revision), (id("s6"), id("p2"), "notes".into(), id("r1")));
+    let call = Work::Move {
+        session: id("s6"),
+        name: "stray shell".into(),
+        revision: id("r1"),
+        project: id("p2"),
+        to: "notes".into(),
+    };
+    assert_eq!(call.call(), ("session.move", json!({"sessionId": "s6", "expectedRevision": "r1", "projectId": "p2"})));
+}
+
+#[test]
+fn end_asks_while_it_runs_then_ends_it_at_the_revision_seen() {
+    let mut app = app();
+    assert!(no_change(&app.invoke(Cmd::EndSession, target("alpha", "s2"))), "nothing ends before the answer");
+    let shown = screen(&mut app);
+    assert!(shown.contains("End build shell?") && shown.contains("Its last screen stays"), "{shown}");
+    assert!(no_change(&app.key(plain(KeyCode::Esc))), "Esc cancels");
+    assert!(app.overlay().is_none());
+
+    app.invoke(Cmd::EndSession, target("alpha", "s2"));
+    let effects = app.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+    let ending = work(&effects);
+    assert_eq!(ending, Work::End { session: id("s2"), name: "build shell".into(), revision: id("r1") });
+    assert_eq!(ending.call(), ("terminal.end", json!({"sessionId": "s2", "expectedRevision": "r1", "force": false})));
+    app.apply(Message {
+        workspace: 0,
+        update: Update::Session { request: request(&effects), work: Box::new(ending), outcome: Ok(None) },
+    });
+    assert!(screen(&mut app).contains("Ended build shell"));
+}
+
+#[test]
+fn resume_opens_the_new_session_where_its_kind_opens_and_remove_closes_its_views() {
+    let mut app = app();
+    let effects = app.invoke(Cmd::ResumeSession, target("alpha", "s4"));
+    let resuming = work(&effects);
+    assert_eq!(resuming.call(), ("terminal.resume", json!({"sessionId": "s4", "mode": "auto"})));
+    let update = Update::Session { request: request(&effects), work: Box::new(resuming), outcome: Ok(Some(id("s7"))) };
+    app.apply(Message { workspace: 0, update });
+    let resumed = Resource::Session { workspace: "alpha".into(), session: "s7".into() };
+    let tab = app.panels().find(&resumed).expect("the new session's view opens");
+    assert_eq!(app.panels().tab(tab).unwrap().group, "agents", "where a new agent opens");
+    assert!(screen(&mut app).contains("Resumed lost agent"));
+
+    let failed = app.invoke(Cmd::ResumeSession, target("alpha", "s3"));
+    let update = Update::Session {
+        request: request(&failed),
+        work: Box::new(work(&failed)),
+        outcome: Err("The session's profile has no resume command".into()),
+    };
+    app.apply(Message { workspace: 0, update });
+    assert!(screen(&mut app).contains("Resume agent or shell: The session's profile has no resume command"));
+
+    let exited = Resource::Session { workspace: "alpha".into(), session: "s3".into() };
+    assert!(app.open_item(&target("alpha", "s3").item));
+    assert!(app.panels().find(&exited).is_some());
+    let effects = app.invoke(Cmd::RemoveSession, target("alpha", "s3"));
+    let removing = work(&effects);
+    assert_eq!(removing.call(), ("terminal.remove", json!({"sessionId": "s3", "expectedRevision": "r1"})));
+    assert!(app.panels().find(&exited).is_some(), "its view stays until the daemon removes it");
+    let update = Update::Session { request: request(&effects), work: Box::new(removing), outcome: Ok(None) };
+    app.apply(Message { workspace: 0, update });
+    assert!(app.panels().find(&exited).is_none(), "its view closed");
+    assert!(screen(&mut app).contains("Removed old shell and its kept screen"));
+}
+
+#[test]
+fn the_rows_context_menu_and_a_focused_terminal_offer_the_session_commands() {
+    let mut app = app();
+    let commands = context(&target("alpha", "s6"));
+    for cmd in SESSION {
+        assert!(commands.contains(&cmd), "{cmd:?} in {commands:?}");
+    }
+    // A focused terminal is the palette's target.
+    app.activate_project("alpha", &id("p1"));
+    assert!(app.open_item(&target("alpha", "s3").item));
+    let captured = app.capture();
+    assert!(
+        matches!(&captured.item, Item::Session { workspace, session, .. } if workspace == "alpha" && session.as_str() == "s3"),
+        "{captured:?}"
+    );
+    app.open_palette(captured, None);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no palette") };
+    let choice = |label: &str| picker.choices.iter().find(|choice| choice.label == label).unwrap().disabled.clone();
+    assert_eq!(choice("Resume agent or shell"), None);
+    assert_eq!(choice("Remove agent or shell"), None);
+    assert_eq!(choice("End agent or shell…").as_deref(), Some("it is not running: it exited"));
+}
+
+#[test]
+fn new_agent_lists_every_agent_profile_and_last_how_to_add_one() {
+    let mut app = app();
+    let project = Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None };
+    assert!(no_change(&app.invoke(Cmd::NewAgentHere, project.clone())), "one agent profile still lists");
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["Fixture agent", "Add an agent"]);
+    let how = picker.choices[1].disabled.clone().unwrap();
+    assert_eq!(
+        how,
+        "add a launch profile with \"agent\": true to scryned's settings file on alpha's host \
+         (~/.config/scryned/settings.jsonc)"
+    );
+    app.key(plain(KeyCode::Down));
+    assert!(no_change(&app.key(plain(KeyCode::Enter))), "the last row starts nothing");
+    assert!(matches!(app.overlay(), Some(Overlay::Picker(..))), "the picker stays");
+    assert!(screen(&mut app).contains("Add an agent: add a launch profile"));
+
+    // A shell profile alone still starts without asking.
+    app.close_overlay();
+    let effects = app.invoke(Cmd::NewShellHere, project.clone());
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(0, Command::Create(_)))), "{effects:?}");
+
+    // With no agent profile, New agent here says how to add one.
+    let mut spaces = workspaces();
+    spaces[0].apply(Update::Changes(vec![removed(&profile("fa", "Fixture agent", true))]), Instant::now());
+    let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, false);
+    assert!(app.check(Cmd::NewAgentHere, &project).is_ok());
+    app.invoke(Cmd::NewAgentHere, project);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no picker") };
+    assert_eq!(picker.labels(), ["Add an agent"]);
+    assert_eq!(settings_file("windows"), r"%APPDATA%\scryned\settings.jsonc");
+    let unknown = add_agent_choice("beta", None).disabled.unwrap();
+    assert!(unknown.ends_with("on beta's host (its settings.jsonc)"), "{unknown}");
+}
+
+#[test]
+fn a_selected_session_row_runs_the_commands_from_its_row() {
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    app.select_row(Key::Session("alpha".into(), None, id("s6")));
+    app.focus_group("projects");
+    let captured = app.capture();
+    assert_eq!(captured.item, target("alpha", "s6").item, "No project's row targets its session");
+}

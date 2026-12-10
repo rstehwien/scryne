@@ -130,6 +130,8 @@ write_settings() {
       "kind": "program",
       "program": ["/bin/sh", "$dir/fixtures/fixture-agent.sh"],
       "agent": true,
+      "restore": "resume",
+      "resumeFallback": "resumed",
       "icon": "agent"
     }
   }

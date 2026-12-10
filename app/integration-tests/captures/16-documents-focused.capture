@@ -12,6 +12,8 @@ glyphs nerd
 agent
 click "atlas"
 key Ctrl+K a n
+wait "Add an agent"
+key Enter
 wait "Continue? [y/n]"
 click "atlas  main"
 key Ctrl+K a t

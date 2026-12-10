@@ -140,6 +140,8 @@ function Write-Settings([string]$Name, [string]$Address) {
       "kind": "program",
       "program": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $agent],
       "agent": true,
+      "restore": "resume",
+      "resumeFallback": "resumed",
       "icon": "agent"
     }
   }

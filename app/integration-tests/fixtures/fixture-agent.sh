@@ -1,7 +1,9 @@
 #!/bin/sh
 # The TUI sandbox's fixture agent: it works, asks a question and waits for
 # an answer, then finishes. It reports each state with OSC 7501, as a real
-# agent's hooks do, so attention arises without a real agent.
+# agent's hooks do, so attention arises without a real agent. Its launch
+# profile's resume rule types `resumed` when it is resumed, which it takes
+# as the answer.
 
 report() { printf '\033]7501;%s\033\134' "$1"; }
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }

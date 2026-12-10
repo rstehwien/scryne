@@ -90,6 +90,12 @@ pub enum Answer {
         revision: scryne_protocol::types::Revision,
         sessions: super::projects::Sessions,
     },
+    /// End an agent or shell at the revision seen.
+    EndSession {
+        workspace: String,
+        session: scryne_protocol::types::Id,
+        revision: scryne_protocol::types::Revision,
+    },
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -1126,6 +1132,7 @@ impl App {
             Answer::RemoveProject { workspace, project, revision, sessions } => {
                 self.remove_project(&workspace, &project, revision, sessions)
             }
+            Answer::EndSession { workspace, session, revision } => self.end_session(&workspace, &session, revision),
         }
     }
 

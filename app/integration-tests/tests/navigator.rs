@@ -777,3 +777,121 @@ fn remove_project_keeps_its_shells_running_or_ends_them() {
     assert_ne!(sandbox.alpha.state_of(&ended), "running", "it was ended");
     assert_eq!(sandbox.alpha.state_of(&kept), "running");
 }
+
+/// The navigator's rows holding `text`, by screen line, with the first
+/// cell of each to click.
+fn nav_rows(shot: &Shot, text: &str) -> Vec<(u16, u16)> {
+    shot.lines()
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| row(line).contains(text))
+        .map(|(at, _)| (3, u16::try_from(at).unwrap()))
+        .collect()
+}
+
+/// Whether a line right of the navigator, the status line apart, holds
+/// `text`: a tab or a view names the session.
+fn shown_right(shot: &Shot, text: &str) -> bool {
+    let lines = shot.lines();
+    lines[..lines.len() - 1].iter().any(|line| {
+        let right: String = line.chars().skip_while(|c| !('│'..='\u{257f}').contains(c)).collect();
+        right.contains(text)
+    })
+}
+
+/// The `scry ls` line of `session` on alpha: ID, revision, state,
+/// control, name, project.
+fn listed(sandbox: &Sandbox, session: &str) -> Option<Vec<String>> {
+    let listed = out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "ls"], ""));
+    listed.lines().find(|line| line.starts_with(session)).map(|line| line.split('\t').map(str::to_string).collect())
+}
+
+/// Spec Management 7 and 8 and acceptance 2: a shell started with no
+/// project sits under `No project`; Rename agent or shell… names it in its
+/// row and its tab, for the daemon too; Move to project… moves it to
+/// notes, and `No project` goes.
+#[test]
+fn rename_a_shell_in_its_row_and_tab_then_move_it_from_no_project() {
+    let sandbox = Sandbox::new();
+    let before = session_ids(&sandbox);
+    let cwd = sandbox.alpha.work.join("notes");
+    let cwd = cwd.to_str().unwrap().trim_start_matches(r"\\?\");
+    sandbox.alpha.scry_ok(&["--connection", "alpha", "new", "--cwd", cwd, "--profile", "shell"], "");
+    let shell = session_ids(&sandbox).into_iter().find(|id| !before.contains(id)).expect("a new session");
+    let notes = projects(&sandbox);
+    let notes = notes.lines().find(|line| line.contains("\tnotes\t")).unwrap().split('\t').next().unwrap().to_string();
+    let tty = sandbox.started(140, 40);
+    let shot = tty.wait_for("No project");
+    let at = nav_rows(&shot, "❯ Shell")[0];
+    tty.click(at);
+    tty.key(Key::Enter);
+    tty.wait_until("its tab", |shot| shown_right(shot, "Shell"));
+
+    tty.right_click(at);
+    tty.click(tty.wait_for("Rename agent or shell…").locate("Rename agent or shell…"));
+    tty.wait_for("Empty restores the automatic name");
+    tty.keys(&[Key::Backspace; 5]);
+    tty.type_text("scratch");
+    tty.key(Key::Enter);
+    let shot = tty.wait_until("the new name in its row and tab", |shot| {
+        !nav_rows(shot, "❯ scratch").is_empty() && shown_right(shot, "scratch") && !shown_right(shot, "Shell ")
+    });
+    assert!(shot.contains("Renamed Shell to scratch"), "{}", shot.text());
+    assert_eq!(listed(&sandbox, &shell).unwrap()[4], "scratch", "the daemon's label");
+
+    tty.right_click(nav_rows(&shot, "❯ scratch")[0]);
+    tty.click(tty.wait_for("Move to project…").locate("Move to project…"));
+    tty.wait_for("scratch is in No project");
+    tty.type_text("notes");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Moved scratch to notes");
+    assert!(!shot.contains("No project"), "{}", shot.text());
+    assert_eq!(listed(&sandbox, &shell).unwrap()[5], notes, "in notes for the daemon");
+    assert_eq!(sandbox.alpha.state_of(&shell), "running", "it kept running");
+}
+
+/// Spec Management 8 and acceptance 2: End agent or shell… asks, then ends
+/// the fixture agent; Resume agent or shell starts a new session by its
+/// profile's resume rule, which types `resumed` as its answer, and opens
+/// it; Remove agent or shell clears the exited one's row.
+#[test]
+fn end_resume_and_remove_the_fixture_agent() {
+    let sandbox = Sandbox::with_agent();
+    let project = atlas(&sandbox);
+    launch(&sandbox, &project, "fixture-agent");
+    let first = session_ids(&sandbox)[0].clone();
+    let tty = sandbox.started(140, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    let shot = tty.wait_for("◆ Fixture agent");
+
+    tty.right_click(nav_rows(&shot, "◆ Fixture agent")[0]);
+    tty.click(tty.wait_for("End agent or shell…").locate("End agent or shell…"));
+    let shot = tty.wait_for("End Fixture agent?");
+    assert!(shot.contains("Its last screen stays"), "{}", shot.text());
+    assert_eq!(sandbox.alpha.state_of(&first), "running", "nothing ends before the answer");
+    tty.key(Key::Char('e'));
+    tty.wait_for("Ended Fixture agent");
+    assert!(sandbox.alpha.state_of(&first).starts_with("exited"), "{}", sandbox.alpha.state_of(&first));
+
+    tty.right_click(nav_rows(&tty.shot(), "◆ Fixture agent")[0]);
+    tty.click(tty.wait_for("Resume agent or shell").locate("Resume agent or shell"));
+    tty.wait_for("Resumed Fixture agent");
+    let shot = tty.wait_until("the resumed agent's answer in its view", |shot| {
+        // Typed by the rule, then the answer it gave; a narrow view wraps it.
+        shown_right(shot, "resumed")
+            && shown_right(shot, "you answered")
+            && nav_rows(shot, "◆ Fixture agent").len() == 2
+    });
+    assert!(shot.contains("AGENTS"), "two agents, labelled:\n{}", shot.text());
+    let ids = session_ids(&sandbox);
+    let second = ids.iter().find(|id| **id != first).expect("a new session").clone();
+    assert_eq!(listed(&sandbox, &second).unwrap()[5], project, "in its project");
+
+    // The exited one is listed first, as it started first.
+    tty.right_click(nav_rows(&shot, "◆ Fixture agent")[0]);
+    tty.click(tty.wait_for("Remove agent or shell").locate("Remove agent or shell"));
+    let shot = tty.wait_until("one agent row", |shot| nav_rows(shot, "◆ Fixture agent").len() == 1);
+    assert!(shot.contains("Removed Fixture agent"), "{}", shot.text());
+    assert_eq!(session_ids(&sandbox), [second], "the daemon cleared it");
+}

@@ -520,9 +520,12 @@ mod terminals {
                 app.check(Cmd::NewShellHere, &target).unwrap_err(),
                 "alpha has no shell profiles in its daemon settings"
             );
-            // The one agent profile starts without a picker.
-            let effects = app.invoke(Cmd::NewAgentHere, target);
-            assert!(app.overlay().is_none(), "no picker for one profile");
+            // New agent here lists the one agent profile, then how to add
+            // another; Enter starts it.
+            let _ = app.invoke(Cmd::NewAgentHere, target);
+            assert!(app.overlay().is_some(), "New agent here lists its profiles");
+            let effects = app.key(plain(KeyCode::Enter));
+            assert!(app.overlay().is_none(), "the picker closes");
             assert!(
                 effects.iter().any(|effect| matches!(effect, Effect::Link(0, LinkCommand::Create(_)))),
                 "{effects:?}"

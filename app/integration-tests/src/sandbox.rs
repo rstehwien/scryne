@@ -35,7 +35,8 @@ impl Sandbox {
 
     /// [`Sandbox::new`] whose alpha also offers the fixture agent's launch
     /// profile, Fixture agent, as `scripts/tui-sandbox.sh` does: it works,
-    /// asks `Continue? [y/n]` and waits for the answer.
+    /// asks `Continue? [y/n]` and waits for the answer. Resumed, it runs
+    /// again and its resume rule answers `resumed`.
     pub fn with_agent() -> Self {
         Self::build(Profiles::Agent)
     }
@@ -272,7 +273,10 @@ fn with_agent(world: &World, twin: bool) -> String {
     let mut program: Vec<String> = program.iter().map(|word| (*word).to_string()).collect();
     program.push(plain(&path).to_string());
     let shell = serde_json::json!({"name": "Shell", "kind": "shell", "icon": "shell"});
-    let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true, "icon": "agent"});
+    // Its resume rule types `resumed`, which the restarted script takes as
+    // the answer to its question and echoes.
+    let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true,
+        "restore": "resume", "resumeFallback": "resumed", "icon": "agent"});
     let mut profiles = serde_json::json!({"shell": shell, "fixture-agent": agent});
     if twin {
         profiles["fixture-shell"] = serde_json::json!({"name": "Fixture shell", "kind": "program", "program": program});
