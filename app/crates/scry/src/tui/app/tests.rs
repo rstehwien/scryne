@@ -690,6 +690,33 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     assert!(all.contains("Ctrl+K w c · Ctrl+W") && all.contains("Close view"), "{all}");
 }
 
+/// Glyph check shows each set's chrome icons under its status marks, the
+/// bars in line, and every `nerd` file-type icon.
+#[test]
+fn glyph_check_shows_the_chrome_and_file_type_icons() {
+    use crate::tui::glyphs::{Glyph, icon_sample, sample};
+    let mut app = App::new(Vec::new(), GlyphSet::Unicode, BTreeMap::new(), false, false);
+    keys(&mut app, "ctrl+k,?,g");
+    let rows = screen(&mut app, 120, 40);
+    let all = rows.join("\n");
+    for set in GlyphSet::ALL {
+        let marks = rows.iter().position(|row| row.contains(&sample(set))).unwrap_or_else(|| panic!("{all}"));
+        let icons = &rows[marks + 1];
+        assert!(icons.contains(&icon_sample(set)), "{} icons under its marks: {all}", set.name());
+        if set != GlyphSet::Ascii {
+            let column = |row: &str, text: &str| crate::tui::glyphs::width(&row[..row.find(text).unwrap()]);
+            assert_eq!(column(&rows[marks], &sample(set)), column(icons, &icon_sample(set)), "{all}");
+        }
+    }
+    for glyph in Glyph::ICONS {
+        assert!(all.contains(glyph.text(GlyphSet::Nerd)), "{}: {all}", glyph.name());
+    }
+    assert!(all.contains("File types in nerd"), "{all}");
+    for icon in crate::tui::icons::distinct() {
+        assert!(all.contains(icon), "{icon:?}: {all}");
+    }
+}
+
 #[test]
 fn reconnect_targets_the_selected_workspace() {
     let mut app = app();

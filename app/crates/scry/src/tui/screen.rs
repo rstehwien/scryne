@@ -24,7 +24,8 @@ use super::about;
 use super::app::{App, Drag, Drop, Hit, Overlay};
 use super::attention;
 use super::commands::{Category, Cmd, Needs};
-use super::glyphs::{Glyph, GlyphSet, sample, width};
+use super::glyphs::{Glyph, GlyphSet, icon_sample, sample, width};
+use super::icons;
 use super::menus;
 use super::model::field;
 use super::panels::{Resource, Tab};
@@ -128,6 +129,15 @@ impl App {
         label
     }
 
+    /// The icon drawn before a tab's label: a file's type icon (the
+    /// generic file icon outside `nerd`); none for other views yet.
+    pub fn tab_icon(&self, tab: &Tab) -> Option<&str> {
+        match &tab.view {
+            Resource::File { path, .. } => Some(icons::file(self.glyphs(), path)),
+            _ => None,
+        }
+    }
+
     fn draw_group(&mut self, group: &str, rect: Rect, buf: &mut Buffer) {
         let focused = group == self.focus();
         let filter = self.filter();
@@ -158,7 +168,10 @@ impl App {
             if x >= end {
                 break;
             }
-            let text = format!(" {} ", self.tab_label(tab));
+            let text = match self.tab_icon(tab) {
+                Some(icon) => format!(" {icon} {} ", self.tab_label(tab)),
+                None => format!(" {} ", self.tab_label(tab)),
+            };
             let shown = cells(&text).min(end - x);
             let mut style = styles.of(match (Some(tab.id) == selected, focused) {
                 (true, true) => Role::TabActive,
@@ -320,7 +333,7 @@ impl App {
                 lines.push(Line::styled("Closing this view leaves it running.", dim));
             }
             Resource::File { workspace, path } => {
-                lines.push(Line::styled(format!("{} {path}", self.glyphs().get(Glyph::File)), bold));
+                lines.push(Line::styled(format!("{} {path}", icons::file(self.glyphs(), path)), bold));
                 lines.push(Line::from(workspace.clone()));
                 lines.push(Line::from(""));
                 lines.push(Line::styled("Opening…", dim));
@@ -592,7 +605,11 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
     lines
 }
 
-/// The glyph check: a sample row in each set, the highlighted one marked.
+/// File-type icons in each of the glyph check's rows.
+const FILE_ICONS_PER_ROW: usize = 22;
+
+/// The glyph check: each set's status marks and chrome icons, the
+/// highlighted set marked, then every `nerd` file-type icon.
 fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>> {
     let mut lines =
         vec![Line::from("Pick the row whose marks each fill one cell, with the bars in line."), Line::from("")];
@@ -601,6 +618,12 @@ fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>
         let text = format!("{caret} {} {:<8} {}", index + 1, set.name(), sample(*set));
         let style = styles.of(if index == choice { Role::SurfaceSelected } else { Role::Text });
         lines.push(Line::styled(text, style));
+        lines.push(Line::styled(format!("{:13}{}", "", icon_sample(*set)), style));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::styled("File types in nerd (unicode and ascii draw the file mark):", styles.of(Role::TextMuted)));
+    for row in icons::sample_rows(FILE_ICONS_PER_ROW) {
+        lines.push(Line::from(format!("{:13}{row}", "")));
     }
     lines.push(Line::from(""));
     lines.push(Line::styled(

@@ -39,6 +39,7 @@
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
 //! | [`style`] | Style roles, themes, `NO_COLOR`; the only module that names a colour | 017/02 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
+//! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -66,6 +67,7 @@ pub mod fetch;
 pub mod glyphs;
 pub mod highlight;
 pub mod host;
+pub mod icons;
 pub mod jobs;
 pub mod layout;
 pub mod link;

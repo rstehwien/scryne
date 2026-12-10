@@ -251,7 +251,9 @@ impl App {
                 let choices: Vec<Choice<Pick>> = choices
                     .into_iter()
                     .map(|(label, root, item)| {
+                        let icon = super::icons::file(self.glyphs(), &label).to_string();
                         let mut choice = Choice::new(label, Pick::Open(item));
+                        choice.icon = icon;
                         choice.detail = if several {
                             let base = field(root, "displayPath").unwrap_or_default();
                             format!("file in {}", base.rsplit(['/', '\\']).next().unwrap_or(base))

@@ -96,3 +96,47 @@ does not parse.
    **Draft in use (Phase 05):** both forms are read (`config.rs`,
    `style::setting_name`); a problem in `[theme.roles]` drops only the
    overrides, with a notice naming `tui.toml`'s line.
+
+## Icons outside `nerd`
+
+Checked: `specs/017-visual-design-spec.md` Icons 1–2, `docs/tui-design.md`
+Icons, the v3.1 mockup's `-unicode` screens and its review §11, §12. Raised
+in Phase 06. The spec gives `unicode` and `ascii` forms only for workspaces
+(`▣`, `#`); the mockup draws some `unicode` forms but no `ascii` ones, and
+its `{}` for Source is two cells, where every glyph is one.
+
+5. What are the `unicode` and `ascii` forms of the new chrome icons?
+
+   **Recommendation:** the mockup's `unicode` forms where it has one-cell
+   ones, and short marks in `ascii`, since each icon sits beside a word.
+   If wrong: only the table in `glyphs.rs` changes.
+
+   **Draft in use (Phase 06),** `app/crates/scry/src/tui/glyphs.rs`:
+
+   | Name | `unicode` | `ascii` | Note |
+   | --- | --- | --- | --- |
+   | `workspace-local`, `-remote`, `-container` | `▣` | `#` | the spec's |
+   | `project` | `◇` | `*` | mockup; `◇` is also `review`'s |
+   | `branch` | `⎇` | `@` | |
+   | `folder-open` | `▾` | `v` | drawn as the disclosure marker alone, as `folder`'s `▸` is |
+   | `source` | `≡` | `{}` | the mockup's `{}` is two cells |
+   | `preview` | `◉` | `o` | mockup |
+   | `diff` | `±` | `+-` | mockup; `±` is also `changed`'s |
+   | `close` | `×` | `x` | mockup |
+   | `modified` | `●` | `+` | mockup; `+` as Vim marks a modified buffer |
+   | `filter` | `▽` | `=` | the mockup draws `⌕` for both filter and search |
+   | `search` | `⌕` | `/` | mockup |
+   | `history` | `↺` | `<<` | `↻` is `running`'s |
+
+6. Do file tabs and Find file rows carry the generic file mark in
+   `unicode` and `ascii`?
+
+   **Recommendation:** yes, as Icons 2 reads ("the `unicode` and `ascii`
+   sets use the generic icon only"): a file's tab and Find file row start
+   with `·` (`-` in `ascii`), as its navigator row already does. If wrong:
+   the mockup's `unicode` tabs have no icon (review: "the `unicode` set has
+   no type icons, so the chip carries it there"); tabs and Find file then
+   draw an icon only in `nerd`.
+
+   **Draft in use (Phase 06):** the mark is drawn in every set
+   (`App::tab_icon`, `icons::file`).

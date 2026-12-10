@@ -21,6 +21,7 @@ use scryne_protocol::types::{Id, Row};
 use serde_json::Value;
 
 use super::glyphs::{Glyph, Glyphs};
+use super::icons;
 use super::model::{Link, Workspace, field};
 use super::style::{Role, Styles};
 use super::summary::{self, Need, Token, need};
@@ -239,11 +240,12 @@ fn marker(expanded: bool) -> &'static str {
     if expanded { "▾" } else { "▸" }
 }
 
-/// A root or folder's disclosure marker, then its glyph unless the glyph
-/// is itself a triangle or `>`, as in the Unicode and ASCII sets.
+/// A root or folder's disclosure marker, then its glyph (`folder-open`
+/// when expanded) unless the glyph is itself a triangle, `>` or `v`, as in
+/// the Unicode and ASCII sets.
 fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
-    let glyph = glyphs.get(Glyph::Folder);
-    if matches!(glyph, "▸" | ">") {
+    let glyph = glyphs.get(if expanded { Glyph::FolderOpen } else { Glyph::Folder });
+    if matches!(glyph, "▸" | "▾" | ">" | "v") {
         format!("{} ", marker(expanded))
     } else {
         format!("{} {glyph} ", marker(expanded))
@@ -532,7 +534,7 @@ impl Navigator {
                 }
             } else {
                 let link = if entry.link { " →" } else { "" };
-                let title = format!("{}  {} {}{link}", indent(depth), glyphs.get(Glyph::File), entry.name);
+                let title = format!("{}  {} {}{link}", indent(depth), icons::file(glyphs, &entry.name), entry.name);
                 let key = Key::File(name.clone(), project.clone(), root.clone(), child);
                 entries.push(Entry { key, lines: vec![Line::from(title)] });
             }
@@ -825,13 +827,13 @@ fn repository_entries(
             (false, false) => file.status.clone(),
         };
         let title = Line::from(vec![
-            Span::raw(format!("{}{} {}", indent(4), glyphs.get(Glyph::File), file.path)),
+            Span::raw(format!("{}{} {}", indent(4), icons::file(glyphs, &file.path), file.path)),
             Span::styled(format!("  {state}"), look.styles.of(Role::TextMuted)),
         ]);
         let width_used = title.width();
         let mut lines = vec![title];
         if width_used > width {
-            lines = vec![Line::from(format!("{}{} {}", indent(4), glyphs.get(Glyph::File), file.path))];
+            lines = vec![Line::from(format!("{}{} {}", indent(4), icons::file(glyphs, &file.path), file.path))];
         }
         entries.push(Entry { key: Key::Change(name.clone(), project.clone(), repository.clone(), file.path), lines });
     }

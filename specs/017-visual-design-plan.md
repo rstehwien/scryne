@@ -569,16 +569,16 @@ Goal: user theme files and role overrides load or are refused with their line, a
 Goal: chrome icons and file-type icons exist in all three glyph sets and show in Glyph check.
 
 ### Tasks
-- [ ] `glyphs.rs`: workspace by route, project, branch, folder-open,
+- [x] `glyphs.rs`: workspace by route, project, branch, folder-open,
       source/preview/diff, close, modified, filter, search, history, with
       the mockup README's Nerd names; `unicode` and `ascii` forms; one
       workspace glyph (`▣`, `#`) outside `nerd`.
-- [ ] `tui/icons.rs` (new): about 60 extensions and names adapted from
+- [x] `tui/icons.rs` (new): about 60 extensions and names adapted from
       Fresh's `view/file_icons.rs` (commit `c3b9259846fd`), with its notice;
       generic file icon otherwise and in `unicode` and `ascii`.
-- [ ] Use file icons in the navigator, tabs (label) and Find file.
-- [ ] Glyph check (`screen.rs` `glyph_check`) shows the new icons.
-- [ ] Tests: every icon is one cell and has three forms; lookups by name and
+- [x] Use file icons in the navigator, tabs (label) and Find file.
+- [x] Glyph check (`screen.rs` `glyph_check`) shows the new icons.
+- [x] Tests: every icon is one cell and has three forms; lookups by name and
       extension; Glyph check lists them.
 
 ### Acceptance criteria
@@ -593,6 +593,66 @@ Goal: chrome icons and file-type icons exist in all three glyph sets and show in
 
 ### Notes
 - The width test in `glyphs.rs` covers the new entries.
+
+### Evidence
+
+- **Modules added.** `tui/icons.rs`: `BY_NAME` (15 names) and
+  `BY_EXTENSION` (86 extensions), 63 distinct icons, adapted from Fresh's
+  `view/file_icons.rs` (sinelaw/fresh `c3b9259846fd`, GPL-3.0-or-later,
+  "Copyright (c) Noam Lewis" kept in the module doc with the repository,
+  path and commit); `nerd` (name wins over extension, case and path
+  ignored, `.env*`), `file` (the type's icon in `nerd`, else the glyph
+  table's `file`, overrides included), `distinct`, `sample_rows`. Every
+  code point was checked against JetBrainsMono Nerd Font Mono's glyph
+  names, as were the 14 chrome icons.
+- **Modules changed.** `glyphs.rs`: 14 entries (`workspace-local`,
+  `workspace-remote`, `workspace-container`, `project`, `branch`,
+  `folder-open`, `source`, `preview`, `diff`, `close`, `modified`,
+  `filter`, `search`, `history`) with the mockup README's Nerd classes;
+  `Glyph::ICONS`; `icon_sample`. `navigator.rs`: file rows in Files and
+  Changes draw `icons::file`; an expanded folder or root draws
+  `folder-open`. `screen.rs`: `App::tab_icon` and file tabs drawn
+  ` icon name `; the opening file view's heading; Glyph check shows each
+  set's chrome icons under its status marks and three rows of `nerd`
+  file-type icons. `palette.rs`: `Choice::icon`, drawn before the label
+  and never matched. `actions.rs`, `browse.rs`: Find file's changed files,
+  roots (`folder`) and name matches carry icons. `mod.rs`: module table.
+  `captures/05-about.capture`: `glyph-check`, then nerd chosen there,
+  `find-file-icons` and `file-icons` (Changes rows and a tab).
+- **Tests added:** `glyphs::tests::chrome_icons_are_the_mockups_nerd_font_classes_with_one_workspace_mark_elsewhere`;
+  `icons::tests::{every_file_icon_is_one_cell_without_emoji_or_selectors,
+  the_table_covers_about_sixty_kinds_of_file,
+  names_win_over_extensions_case_and_path_ignored,
+  only_nerd_draws_file_types_and_others_draw_the_generic_file_glyph,
+  sample_rows_keep_their_bars_aligned}`;
+  `browse::tests::files_tabs_and_find_file_carry_file_type_icons`;
+  `app::tests::glyph_check_shows_the_chrome_and_file_type_icons`.
+  `glyphs::tests::samples_keep_their_bars_aligned` also checks
+  `icon_sample`; the existing one-cell test covers the new entries.
+- **Test count:** 735 before, 743 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - The spec gives `unicode` and `ascii` forms only for workspaces; the
+    other forms are drafts raised as `017-visual-design-questions-03.md`
+    question 5 (Source is `≡`, since the mockup's `{}` is two cells).
+  - File tabs and Find file rows carry the generic mark (`·`, `-`) in
+    `unicode` and `ascii`, as Icons 2 reads, where the mockup's `unicode`
+    tabs have none; raised as question 6.
+  - From Fresh's table: colours dropped (cells are styled through roles);
+    Markdown uses `nf-dev-markdown` as the mockup does, so `README.md`
+    takes it rather than Fresh's book; Fresh's default and folder icons
+    give way to the glyph table's `file`, `folder` and `folder-open`.
+    Fresh's table is kept whole: "about 60" is its 63 distinct icons.
+  - Only `folder-open` is drawn by existing chrome; the other chrome icons
+    are in the table and Glyph check for Phases 07–12 and 018 to draw.
+  - Glyph check's review capture joins `05-about` rather than a new script,
+    so Phase 13's `16-documents-focused` keeps its number.
+- **Developer observations added to Phase 15:** none (Phase 15's first task
+  already covers Nerd icons in the four terminals).
 
 ## Phase 07 - Panels, dividers and status line
 

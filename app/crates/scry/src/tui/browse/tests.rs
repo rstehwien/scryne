@@ -266,6 +266,83 @@ fn find_file_matches_names_from_the_daemon_beside_changes() {
     assert!(names(&settle(&mut app)).is_empty(), "a closed finder searches nothing");
 }
 
+/// File-type icons: with `nerd`, a file's row in Files, its tab and its
+/// Find file row carry its type's icon, an unknown type the generic file
+/// icon, and an expanded folder the open-folder icon; with `unicode` each
+/// file draws the generic file mark.
+#[test]
+fn files_tabs_and_find_file_carry_file_type_icons() {
+    use crate::tui::glyphs::{Glyph, GlyphSet};
+    let nerd = |glyph: Glyph| glyph.text(GlyphSet::Nerd);
+    let (rust, markdown) = ("\u{e7a8}", "\u{e73e}");
+    let mut app = app();
+    app.set_glyphs(GlyphSet::Nerd);
+    app.activate_project("alpha", &id("p2"));
+    app.focus_group("projects");
+    app.select_row(Key::Root("alpha".into(), id("p2"), id("r2")));
+    press(&mut app, KeyCode::Right);
+    settle(&mut app);
+    listed(&mut app, folder("r2", &[]), true, vec![file("main.rs"), file("ideas.xyz"), dir("drafts")], None);
+    let shown = draw(&mut app);
+    for row in [
+        format!("▾ {} /s/notes", nerd(Glyph::FolderOpen)),
+        format!("▸ {} drafts", nerd(Glyph::Folder)),
+        format!("{rust} main.rs"),
+        format!("{} ideas.xyz", nerd(Glyph::File)),
+    ] {
+        assert!(shown.contains(&row), "{row:?} in {shown}");
+    }
+
+    // The tab carries the icon before its name.
+    app.select_row(Key::File("alpha".into(), id("p2"), id("r2"), vec!["main.rs".into()]));
+    press(&mut app, KeyCode::Enter);
+    let tab = tab_of(&app, "/s/notes/main.rs").unwrap();
+    assert_eq!(app.tab_icon(app.panels().tab(tab).unwrap()), Some(rust));
+    let shown = draw(&mut app);
+    assert!(shown.contains(&format!(" {rust} ~main.rs ")), "{shown}");
+
+    // Find file: changed files and name matches by type, roots as folders.
+    app.activate_project("alpha", &id("p1"));
+    let changed = ChangedFile { path: "src/lib.rs".into(), status: "M".into(), staged: false, unstaged: true };
+    update(
+        &mut app,
+        Update::Repository { id: id("g1"), changes: Some(Changes { files: vec![changed], truncated: false }) },
+    );
+    app.invoke(Cmd::FindFile, Target::none());
+    let shown = draw(&mut app);
+    assert!(shown.contains(&format!("› {rust} src/lib.rs")), "{shown}");
+    assert!(shown.contains(&format!("  {} /s/atlas", nerd(Glyph::Folder))), "{shown}");
+    typed(&mut app, "ide");
+    let request = settle(&mut app)
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Names { request, .. })) => Some(*request),
+            _ => None,
+        })
+        .expect("a name search");
+    let hits =
+        NameHits { items: vec![NameHit { file: folder("r1", &["notes", "ideas.md"]), score: 100 }], truncated: false };
+    update(&mut app, Update::Names { request, outcome: Ok(hits) });
+    let shown = draw(&mut app);
+    assert!(shown.contains(&format!("{markdown} notes/ideas.md")), "{shown}");
+    let labels = match app.overlay() {
+        Some(Overlay::Picker(picker, _)) => picker.labels().iter().map(|label| (*label).to_string()).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(labels, ["notes/ideas.md"], "the icon is drawn, not matched");
+
+    // Outside `nerd` every file draws the generic file mark.
+    press(&mut app, KeyCode::Esc);
+    app.set_glyphs(GlyphSet::Unicode);
+    app.invoke(Cmd::FindFile, Target::none());
+    let shown = draw(&mut app);
+    assert!(shown.contains("› · src/lib.rs") && !shown.contains(rust), "{shown}");
+    press(&mut app, KeyCode::Esc);
+    app.activate_project("alpha", &id("p2"));
+    let shown = draw(&mut app);
+    assert!(shown.contains(" · ~main.rs ") && shown.contains("· main.rs") && !shown.contains(rust), "{shown}");
+}
+
 /// Opens New file here on atlas's root and enters `name`; returns the
 /// folder check asked for.
 fn new_file(app: &mut App, name: &str) -> (u64, Location, Location) {

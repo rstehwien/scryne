@@ -12,7 +12,7 @@ use super::app::{App, Creation, Effect, Overlay, Pick, Point, nav_item};
 use super::attention;
 use super::commands::{Category, Cmd, Item, Needs, Target, context};
 use super::document::{DiffTarget, Presentation};
-use super::glyphs::GlyphSet;
+use super::glyphs::{Glyph, GlyphSet};
 use super::host::{self, Action};
 use super::layout::{Request, Role};
 use super::link::{Command, Create};
@@ -998,8 +998,13 @@ impl App {
             .files_of_active()
             .into_iter()
             .map(|(label, detail, item)| {
-                let pick = if matches!(item, Item::Root { .. }) { Pick::Context(item) } else { Pick::Open(item) };
+                let (icon, pick) = if matches!(item, Item::Root { .. }) {
+                    (self.glyphs().get(Glyph::Folder), Pick::Context(item))
+                } else {
+                    (super::icons::file(self.glyphs(), &label), Pick::Open(item))
+                };
                 let mut choice = Choice::new(label, pick);
+                choice.icon = icon.to_string();
                 choice.detail = detail;
                 choice
             })

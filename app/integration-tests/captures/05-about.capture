@@ -1,4 +1,22 @@
-# About, from the Ctrl+K menu's Help category.
+# About and Glyph check, from the Ctrl+K menu's Help category. Choosing
+# nerd in Glyph check then shows file-type icons in the navigator's Files,
+# in Find file and on a tab.
 key Ctrl+K ? a
 wait "Graphics:"
 capture about
+key Esc
+key Ctrl+K ? g
+wait "File types in nerd"
+capture glyph-check
+key 1 Enter
+click "atlas"
+key Right
+wait "README.md"
+key Ctrl+K p a
+key Ctrl+P Backspace
+type "routes.rs"
+wait "src/routes.rs"
+capture find-file-icons
+key Enter
+wait "Following file"
+capture file-icons

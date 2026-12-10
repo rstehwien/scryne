@@ -16,6 +16,8 @@ use super::style::{Role, Styles};
 /// One choice: what it shows, what it matches, and what choosing it does.
 #[derive(Clone, Debug)]
 pub struct Choice<T> {
+    /// Drawn before the label and not matched, such as a file's icon.
+    pub icon: String,
     pub label: String,
     /// Dim text after the label, such as a category or a location.
     pub detail: String,
@@ -33,6 +35,7 @@ pub struct Choice<T> {
 impl<T> Choice<T> {
     pub fn new(label: impl Into<String>, value: T) -> Self {
         Self {
+            icon: String::new(),
             label: label.into(),
             detail: String::new(),
             hint: String::new(),
@@ -232,10 +235,13 @@ impl<T> Picker<T> {
                 None if choice.detail.is_empty() => String::new(),
                 None => format!("  {}", choice.detail),
             };
-            let line = Line::from(vec![
-                Span::styled(format!("{} {}", if n == self.selected { "›" } else { " " }, choice.label), style),
-                Span::styled(detail, dim),
-            ]);
+            let caret = if n == self.selected { "›" } else { " " };
+            let text = if choice.icon.is_empty() {
+                format!("{caret} {}", choice.label)
+            } else {
+                format!("{caret} {} {}", choice.icon, choice.label)
+            };
+            let line = Line::from(vec![Span::styled(text, style), Span::styled(detail, dim)]);
             buf.set_line(row.x, row.y, &line, row.width);
             if !choice.hint.is_empty() {
                 let hint_width = u16::try_from(glyphs::width(&choice.hint)).unwrap_or(u16::MAX);
