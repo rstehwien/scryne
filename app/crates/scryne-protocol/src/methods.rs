@@ -1458,6 +1458,49 @@ pub struct Renamed {
     pub replaced: bool,
 }
 
+/// `file.copy`: a file, folder or link copied to `to` in the same
+/// workspace, as a job. `expectedRevision` is the source's when it is a
+/// file; `replaceRevision` is the destination's when `replace` sends an
+/// existing file there to Trash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileCopy {
+    pub operation_id: Id,
+    pub deadline_ms: Count,
+    pub location: Location,
+    pub to: Location,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub expected_revision: Option<Revision>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub replace: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub replace_revision: Option<Revision>,
+}
+
+impl Params for FileCopy {
+    fn mutation(&self) -> Option<Mutation> {
+        Some(Mutation { operation_id: self.operation_id.clone(), deadline_ms: self.deadline_ms })
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.replace_revision.is_some() && self.replace != Some(true) {
+            return Err("replaceRevision needs replace: true".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    /// Where the copy is.
+    pub location: Location,
+    /// Whether an existing destination went to Trash first.
+    pub replaced: bool,
+    /// Entries inside a copied folder that are neither files, folders nor
+    /// links, which were not copied.
+    pub skipped: Vec<Location>,
+}
+
 /// `file.delete`: an entry to Trash, or with `permanent: true` deleted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1784,7 +1827,8 @@ methods! {
     "file.unwatch" => FileUnwatch(SubscriptionRef) -> Closed, Query;
     "file.save" => FileSave(FileSave) -> Saved, Mutation;
     "file.mkdir" => FileMkdir(FileMkdir) -> MadeDirectory, Mutation;
-    "file.rename" => FileRename(FileRename) -> Renamed, Mutation;
+    "file.rename" => FileRename(FileRename) -> Renamed, Job;
+    "file.copy" => FileCopy(FileCopy) -> Copied, Job;
     "file.delete" => FileDelete(FileDelete) -> Deleted, Mutation;
     "scope.open" => ScopeOpen(ScopeOpen) -> ScopeOpened, Query;
     "scope.resolve" => ScopeResolve(ScopeResolve) -> Resolved, Query;
@@ -1890,9 +1934,17 @@ mod tests {
         let rename = json!({"operationId":"o","deadlineMs":5,"location":at,"to":at,"expectedRevision":"r1",
             "replace":true,"replaceRevision":"r2"});
         let call = Call::decode("file.rename", object(rename.clone())).unwrap();
-        assert_eq!((call.class(), Value::Object(call.params())), (Class::Mutation, rename));
+        assert_eq!((call.class(), Value::Object(call.params())), (Class::Job, rename.clone()));
         let stray = json!({"operationId":"o","deadlineMs":5,"location":at,"to":at,"replaceRevision":"r2"});
-        assert_eq!(Call::decode("file.rename", object(stray)).unwrap_err().code, -32602);
+        assert_eq!(Call::decode("file.rename", object(stray.clone())).unwrap_err().code, -32602);
+        let copy = Call::decode("file.copy", object(rename.clone())).unwrap();
+        assert_eq!((copy.class(), Value::Object(copy.params())), (Class::Job, rename));
+        assert_eq!(Call::decode("file.copy", object(stray)).unwrap_err().code, -32602);
+        let copied = json!({"operation":{"operationId":"o","method":"file.copy","state":"succeeded",
+            "disposition":"committed","acceptedAt":"2026-12-09T00:00:00.000Z","retainUntil":null,
+            "progress":{"done":3,"total":3,"message":"Copied 2 of 2 entries"},
+            "value":{"location":at,"replaced":false,"skipped":[at]}}});
+        assert!(round_trip_result("file.copy", copied).is_ok());
         let delete = json!({"operationId":"o","deadlineMs":5,"location":at,"permanent":true});
         assert_eq!(Call::decode("file.delete", object(delete)).unwrap().class(), Class::Mutation);
         let null = json!({"operationId":"o","deadlineMs":5,"location":at,"permanent":null});
@@ -1907,7 +1959,7 @@ mod tests {
 
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 71);
+        assert_eq!(METHODS.len(), 72);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

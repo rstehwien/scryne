@@ -208,6 +208,51 @@ pub fn remove(path: &Path) -> io::Result<()> {
     if meta.is_dir() { std::fs::remove_dir_all(path) } else { native::fs::remove_entry(path, &meta) }
 }
 
+/// Creates a link at `to` with the target text of the link at `link`,
+/// which is not followed: a link to a folder stays one on Windows.
+pub fn copy_link(link: &Path, to: &Path) -> io::Result<()> {
+    native::fs::copy_link(link, to)
+}
+
+/// Writes what `source` reads to a new file at `to`, which must not exist,
+/// with the permissions of `like` and, when given, its modification time,
+/// and makes it durable.
+pub fn write_new(
+    to: &Path,
+    source: &mut dyn Read,
+    like: &std::fs::Metadata,
+    modified: Option<std::time::SystemTime>,
+) -> io::Result<()> {
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        let read = match source.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        file.write_all(&buffer[..read])?;
+    }
+    if let Some(modified) = modified {
+        // The data first, so no write after it moves the time again.
+        file.sync_data()?;
+        file.set_modified(modified)?;
+    }
+    file.set_permissions(like.permissions())?;
+    file.sync_all()
+}
+
+/// Gives a copied folder the permissions of the folder `like` on Unix.
+/// On Windows a folder's read-only attribute only marks it customized, and
+/// the copy keeps the access control it inherits.
+pub fn folder_permissions(dir: &Path, like: &std::fs::Metadata) -> io::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    std::fs::set_permissions(dir, like.permissions())
+}
+
 /// Whether names in `dir` are compared case-sensitively.
 pub fn case_sensitive(dir: &Path) -> io::Result<bool> {
     native::fs::case_sensitive(dir)
@@ -298,6 +343,22 @@ pub trait Disk: Send + Sync {
 
     fn remove(&self, path: &Path) -> io::Result<()> {
         remove(path)
+    }
+
+    /// A file a copy writes.
+    fn write_new(
+        &self,
+        to: &Path,
+        source: &mut dyn Read,
+        like: &std::fs::Metadata,
+        modified: Option<std::time::SystemTime>,
+    ) -> io::Result<()> {
+        write_new(to, source, like, modified)
+    }
+
+    /// A link a copy makes.
+    fn copy_link(&self, link: &Path, to: &Path) -> io::Result<()> {
+        copy_link(link, to)
     }
 
     /// Keeps recovery bytes in the daemon's protected storage.

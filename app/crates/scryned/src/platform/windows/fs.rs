@@ -88,6 +88,19 @@ pub fn remove_entry(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
     }
 }
 
+/// A link with the same target text, to a folder when the link is one.
+/// Creating it needs the privilege or developer mode Windows asks for.
+pub fn copy_link(link: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let target = std::fs::read_link(link)?;
+    // FILE_ATTRIBUTE_DIRECTORY
+    if std::fs::symlink_metadata(link)?.file_attributes() & 0x10 != 0 {
+        std::os::windows::fs::symlink_dir(target, to)
+    } else {
+        std::os::windows::fs::symlink_file(target, to)
+    }
+}
+
 pub fn handle_path(file: &File) -> io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let mut buffer = vec![0u16; 32_768];

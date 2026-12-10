@@ -1,11 +1,12 @@
 //! Files (protocol "Files and conditional saves" and "Confined read
 //! scopes"): locations to native paths, fresh observations and the
 //! revisions minted from them, ranged reads, watches, uploads, conditional
-//! saves with retained recovery, folders created, entries renamed and
-//! deleted, and read scopes. Every filesystem call
+//! saves with retained recovery, folders created, entries renamed, copied
+//! and deleted, and read scopes. Every filesystem call
 //! goes through the [`Disk`] adapter.
 
 pub mod calls;
+mod copy;
 mod entries;
 mod observe;
 pub mod recovery;

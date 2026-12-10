@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use scryne_protocol::methods::{
-    Call, Closed, EntryKind, FileDelete, FileEntry, FileList, FileLocate, FileMkdir, FileRead, FileRename, FileSave,
-    FileStat, FileWatch, Located, OperationRecovery, ReadResult, RootAdd, SaveMode, ScopeOpen, ScopeRef, ScopeResolve,
-    Stat, StreamResult, SubscriptionRef, UploadOpen, UploadOpened, Watching,
+    Call, Closed, EntryKind, FileCopy, FileDelete, FileEntry, FileList, FileLocate, FileMkdir, FileRead, FileRename,
+    FileSave, FileStat, FileWatch, Located, OperationRecovery, ReadResult, RootAdd, SaveMode, ScopeOpen, ScopeRef,
+    ScopeResolve, Stat, StreamResult, SubscriptionRef, UploadOpen, UploadOpened, Watching,
 };
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Direction, Hasher, Id, Location, Operation, StreamDescriptor, StreamKind, U64};
@@ -453,6 +453,12 @@ pub async fn mkdir(shared: &Arc<Shared>, operation: Operation, params: FileMkdir
 /// `file.rename`, admitted as `operation`.
 pub async fn rename(shared: &Arc<Shared>, operation: Operation, params: FileRename) -> Operation {
     entry_change(shared, operation, move |shared, control| shared.files.rename(shared, control, &params)).await
+}
+
+/// `file.copy`, admitted as `operation`: a job whose progress
+/// `operation.get` reports while it runs.
+pub async fn copy(shared: &Arc<Shared>, operation: Operation, params: FileCopy) -> Operation {
+    entry_change(shared, operation, move |shared, control| shared.files.copy(shared, control, &params)).await
 }
 
 /// `file.delete`, admitted as `operation`.

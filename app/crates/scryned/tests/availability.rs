@@ -742,6 +742,7 @@ async fn retire_drains_existing_work_refuses_new_work_and_exits_when_drained() {
         ("credential.issue", json!({"label": "late"})),
         ("file.mkdir", json!({"location": at(&cwd, &["new"])})),
         ("file.rename", json!({"location": at(&cwd, &["a"]), "to": at(&cwd, &["b"])})),
+        ("file.copy", json!({"location": at(&cwd, &["a"]), "to": at(&cwd, &["b"])})),
         ("file.delete", json!({"location": at(&cwd, &["a"]), "permanent": true})),
     ];
     for (method, params) in refusals {

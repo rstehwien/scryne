@@ -165,11 +165,11 @@ Implemented 2026-12-09 (implement-spec, Phase 01 subagent).
 Goal: `file.copy` copies files and folders as a cancellable job, and `file.rename` moves across filesystems.
 
 ### Tasks
-- [ ] `file.copy` protocol type and schema row.
-- [ ] One recursive copy engine: progress, cancellation, links copied as links,
+- [x] `file.copy` protocol type and schema row.
+- [x] One recursive copy engine: progress, cancellation, links copied as links,
       partial destination removed on cancel or failure.
-- [ ] `file.copy` with conflict and `replace` rules.
-- [ ] Cross-device `file.rename`: copy, verify, then delete the source
+- [x] `file.copy` with conflict and `replace` rules.
+- [x] Cross-device `file.rename`: copy, verify, then delete the source
       permanently; a failure removes the partial destination and keeps the source.
 
 ### Acceptance criteria
@@ -183,6 +183,83 @@ Goal: `file.copy` copies files and folders as a cancellable job, and `file.renam
 ### Risks / blockers
 - A source changing during a folder copy; the job reports what it copied and
   checks each file's revision as it reads it.
+
+### Developer observations (Phase 07)
+- Move a folder between two volumes on Windows (such as a USB drive) and on
+  macOS (an external disk); it arrives whole and the source is gone. Not
+  automated: the CI runners have one volume, and only Linux tests a real
+  second filesystem (tmpfs).
+
+### Evidence
+
+Implemented 2026-12-09 (implement-spec, Phase 02 subagent).
+
+- Modules added or changed:
+  - `scryne-protocol/src/methods.rs`: `FileCopy` (the rename fields) and
+    `Copied {location, replaced, skipped}`; `file.copy` and `file.rename`
+    are jobs (deadline up to `jobDeadlineMaxMs`); 72 methods.
+  - `scryned/src/ops.rs`: `Control::progress`; `operation.get` reports a
+    running job's latest progress and the terminal record keeps the last.
+  - `scryned/src/files/copy.rs` (new): the one copy engine. Walks the source
+    without following links, copies into a hidden staged entry beside the
+    destination (folders, files written as read and hashed, links as links,
+    other entries skipped and listed), stamps each file before and after
+    reading it, reports progress in KiB, checks for a stop at every entry
+    and every read, removes the staged entry on stop or failure. A move
+    also keeps modification times, re-reads each copy to compare SHA-256,
+    and re-walks the source to check it is exactly what was copied.
+  - `scryned/src/files/entries.rs`: `file.copy` (conflict, `replace` through
+    Trash just before publication, revision checks before and after the
+    copy); `file.rename` across filesystems through the engine, the copy
+    published before an existing destination goes to Trash when the
+    filesystem reports the crossing first, the source deleted permanently
+    last; the Phase 01 `unsupported`/`partial` case is gone. `Moves` records
+    copies so watches follow them by name.
+  - `scryned/src/files/{watch.rs,calls.rs,mod.rs}`, `server/dispatch.rs`:
+    following copied moves, the `file.copy` call, refused while draining.
+  - `scryned/src/platform/{mod.rs,unix/fs.rs,windows/fs.rs}`: `write_new`,
+    `copy_link` (Windows: file or folder link) and `folder_permissions`;
+    `write_new` and `copy_link` on the `Disk` seam.
+  - `docs/scryned-protocol.md`: the `file.copy` row, both methods as jobs,
+    the copy and cross-filesystem rules, progress units, watches after a
+    copied move.
+- Tests added: `scryned/tests/files.rs`:
+  `copy_copies_a_file_and_a_folder_with_what_it_holds`,
+  `copy_with_replace_sends_the_checked_destination_to_trash_first`,
+  `a_copy_reports_progress_and_a_cancel_removes_what_it_copied`,
+  `a_failed_copy_removes_what_it_copied` (write failure, a file changing
+  while read, unknown publication),
+  `entries_that_are_not_files_folders_or_links_are_skipped_and_never_moved_across`
+  (Unix),
+  `a_rename_across_filesystems_copies_then_deletes_the_source` (forced
+  through the seam; times, permissions, links, watch follows),
+  `a_move_across_filesystems_replaces_through_trash` (both orders the
+  platform may report; replaces Phase 01's
+  `a_rename_across_filesystems_is_unsupported_for_now`),
+  `a_failed_move_across_filesystems_keeps_the_source` (write failure,
+  source changed before publication, source deletion failing: `partial`),
+  `a_rename_to_a_tmpfs_root_moves_across_filesystems` (Linux, `/dev/shm`
+  when it is another device; returns early otherwise; ran here).
+  `scryned/tests/availability.rs`: draining also refuses `file.copy`.
+  Unit: `ops::a_running_job_reports_progress_and_its_record_keeps_the_last`;
+  `methods::file_entry_mutations_take_replace_and_permanent` extended to
+  `file.copy`.
+- Test count (`cargo test --workspace`, Linux): 648 before, 657 after, all
+  passing; `files` run five times in a row without a failure.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace --all-targets`
+  pass; `cargo test --workspace` pass (657); both wasm32 builds pass; Windows
+  cross clippy and build pass; `cargo audit` pass (the 11 existing allowed
+  warnings, none new); `cargo deny check licenses` pass. No new dependency.
+- Deviations: `file.rename` became a job like `file.copy`, so a long move
+  across filesystems can take a job deadline and shows progress (TUI 6).
+  Progress counts kibibytes, rounded up, as `Progress` counts are `u32`.
+  A move across filesystems whose source holds an entry that is not a
+  file, folder or link fails `unsupported` and keeps the source (the
+  between-workspaces rule 4 in the daemon). Source deletion that fails
+  after publication is `failed` with disposition `partial`. A copy does
+  not keep modification times (as `cp`); a move does (as `mv`). Windows
+  folders do not take the source's read-only attribute.
+- Developer observations added to Phase 07: the cross-volume move above.
 
 ## Phase 03 - Client core and CLI
 
@@ -280,7 +357,7 @@ Goal: `docs/tui-walkthrough.md` covers each operation and crash recovery.
 Goal: the developer records the few observations no test can make, with the daily-use spec's hand testing.
 
 ### Tasks
-- [ ] Record the observation listed under Phase 01.
+- [ ] Record the observations listed under Phases 01 and 02.
 - [ ] Look over each dialog in the review captures (015) or a real terminal.
 - [ ] Chosen fixes go to the next daily-use spec not yet planned (017–022).
 

@@ -249,7 +249,7 @@ bytes and the daemon bounds inflation before allocation.
 | Initialized | Authenticate and negotiate; initialize response precedes events; synchronize required resources |
 | Ready | Synced resource operations; heartbeat active; terminal input additionally requires a completed attachment |
 | Stale | Missing event/output history, wake or transport loss disables dependent mutations/input until reconciled |
-| Draining | Existing reads, attach, input, reconciliation and termination allowed; reject new processes, jobs, saves, folder, rename and delete changes, and token issuance |
+| Draining | Existing reads, attach, input, reconciliation and termination allowed; reject new processes, jobs, saves, folder, rename, copy and delete changes, and token issuance |
 | Disconnected | Retain drafts and unknown outcomes; discard connection handles, reacquire no terminal ownership implicitly |
 
 `connection.initialize` params:
@@ -404,8 +404,9 @@ internal errors or a lost connection after a mutation require operation lookup.
 
 Mutation methods carry `Mutation fields`: `operationId: Id, deadlineMs: Count`.
 Deadline is relative to receipt. Ordinary mutations accept 1..`deadlineMaxMs`
-(120 s); methods marked as jobs (`git.*` commands, `search.text`, `project.remove`
-with `sessions: "end"`) accept 1..`jobDeadlineMaxMs` (1 h). Queries default to
+(120 s); methods marked as jobs (`git.*` commands, `search.text`, `file.copy`,
+`file.rename`, `project.remove` with `sessions: "end"`) accept
+1..`jobDeadlineMaxMs` (1 h). Queries default to
 10000 ms and accept optional `deadlineMs` up to `deadlineMaxMs`. A deadline
 bounds starting/continuing work, not an uninterruptible OS call or rollback.
 Clients durably record a mutation's ID, arguments and submitted bytes before
@@ -436,7 +437,7 @@ reporting `accepted` or `running` is not completion.
 | `state` | `accepted`, `running`, `succeeded`, `failed`, `cancelled`, `unknown` |
 | `disposition` | `none`, `committed`, `partial`, `unknown`; describes externally visible effects |
 | `acceptedAt`, `retainUntil` | Time; retainUntil is at least 24 hours after terminal outcome, or null while active |
-| `progress?` | `{done: Count, total: Count\|null, message: string}` on jobs |
+| `progress?` | `{done: Count, total: Count\|null, message: string}` on jobs; `operation.get` reports a running job's latest, and the terminal record keeps the last |
 | `output?` | Stream descriptor for a job's streamed text output, announced in the accepted response |
 | `value?` | Method result on success, optional partial evidence otherwise |
 | `error?` | Error object on failed/cancelled/unknown |
@@ -963,10 +964,11 @@ attachments/sizes rather than silently corrupt reconstruction.
 | `file.watch` (V) | `locations: [Location]` (1..200), files or directories | `{subscriptionId: Id, sequence: "0"}`; revalidate after registration to close initial read/watch race |
 | `file.unwatch` (V) | `subscriptionId: Id` | `{closed: boolean}` |
 | `file.mkdir` | Mutation fields; `location: Location` | `{location: Location, effect: "created"\|"unchanged"}`; creates the folder and any missing parents; an existing folder is `unchanged`; an existing entry of another kind there or on the way conflicts |
-| `file.rename` | Mutation fields; `location: Location, to: Location, expectedRevision?: Revision, replace?: boolean, replaceRevision?: Revision` | `{location: Location, effect: "renamed"\|"unchanged", replaced: boolean}`; renames or moves a file, folder or link within the workspace, atomically and never replacing; `replaceRevision` only with `replace: true` |
+| `file.rename` | Mutation fields (job); `location: Location, to: Location, expectedRevision?: Revision, replace?: boolean, replaceRevision?: Revision` | `{location: Location, effect: "renamed"\|"unchanged", replaced: boolean}`; renames or moves a file, folder or link within the workspace, atomically within one filesystem and never replacing; across filesystems it copies, then deletes the source; `replaceRevision` only with `replace: true` |
+| `file.copy` | Mutation fields (job); `location: Location, to: Location, expectedRevision?: Revision, replace?: boolean, replaceRevision?: Revision` | `{location: Location, replaced: boolean, skipped: [Location]}`; copies a file, a link, or a folder and everything in it, never replacing; cancellable, with progress; `replaceRevision` only with `replace: true` |
 | `file.delete` | Mutation fields; `location: Location, expectedRevision?: Revision, permanent?: boolean` | `{location: Location, effect: "trashed"\|"deleted"}`; moves the entry to the platform Trash, or with `permanent: true` deletes it and everything in it |
 
-Folder, rename and delete changes record operations like any mutation: they
+Folder, rename, copy and delete changes record operations like any mutation: they
 deduplicate by operation ID, a lost reply needs `operation.get`, and an OS
 effect without proof of what it did, such as a rename or Trash call that
 fails after the entry left, is `unknown`. Each location's parent is resolved
@@ -979,16 +981,47 @@ in `details` and changes nothing; a folder carries none, and a link may carry
 the revision of the file it reaches. Writers of a name take the same writer
 lock saves take.
 
-`file.rename` never replaces: a destination that exists, including a
-dangling link, conflicts with `details: {location, kind}` naming it and both
-entries stay as they were. With `replace: true` the existing destination,
-checked against `replaceRevision` when it is a regular file, goes to Trash
-first, so a later failure leaves disposition `partial`; a destination that
-holds the source cannot be replaced (`-32602`), and neither can a folder move
-into itself. A destination that is the same entry under the volume's case
-rules only changes the spelling and is not a conflict; the same spelling is
-`unchanged`. A rename the filesystem refuses as crossing filesystems fails
-`unsupported` for now. The Trash is the freedesktop Trash on Linux (the home
+`file.rename` and `file.copy` never replace: a destination that exists,
+including a dangling link, conflicts with `details: {location, kind}` naming
+it and both entries stay as they were. With `replace: true` the existing
+destination, checked against `replaceRevision` when it is a regular file,
+goes to Trash before the operation publishes, so a later failure leaves
+disposition `partial`; a destination that holds the source cannot be
+replaced (`-32602`), and a folder cannot move or be copied into itself
+(`-32602`). A rename whose destination is the same entry under the volume's
+case rules only changes the spelling and is not a conflict; the same
+spelling is `unchanged`.
+
+`file.copy` is a job. It walks the source first, never following a link,
+then copies each entry into a hidden staged entry beside the destination:
+folders are created, files are written with their permissions as they are
+read and hashed, and links are made as links with the same target text (on
+Windows that needs the privilege or developer mode links need). An entry
+that is neither a file, a folder nor a link is skipped and listed in
+`skipped`; a source that is one is `unsupported`. Each file's stamp is taken
+before and after it is read: a file that changes while it is copied
+conflicts, with its location in `details`. The staged copy is published at
+the destination without replacing anything; an entry that appeared there
+conflicts. Cancellation, the deadline or a failure before publication
+removes the staged copy, so the disposition is `none` unless `replace`
+already sent the destination to Trash; a copy that could not be removed
+leaves `partial` and the error says so. `progress.done` and `progress.total`
+count kibibytes, rounded up, and `progress.message` gives the entries and
+bytes copied.
+
+A rename the filesystem refuses as crossing filesystems moves through the
+same engine: the entry is copied beside its destination, keeping each
+file's modification time, and each copied file is read again and its
+SHA-256 compared with what was read from the source. Before publication the
+source is walked again and must be exactly what was copied, each file at
+the stamp it was read at, and a file source still at `expectedRevision`;
+otherwise it conflicts. A source holding an entry that is not a file,
+folder or link is `unsupported`, naming it. Any failure or stop before
+publication removes the copy and keeps the source. Once the copy is
+published, an existing destination having gone to Trash first, the source
+is deleted permanently and the move completes rather than stopping; a
+deletion that fails leaves the operation `failed` with disposition
+`partial`, the copy complete and some or all of the source still there. The Trash is the freedesktop Trash on Linux (the home
 Trash, or `$topdir/.Trash-$uid` for another mount; no desktop session
 needed), the macOS Trash through `NSFileManager`, and the Windows Recycle Bin.
 Where it cannot take the entry, a delete or replace fails `unsupported` and
@@ -1004,7 +1037,9 @@ location, which clients treat exactly like `changed` for reload and merge
 purposes. `renamed` carries `to` when the watcher observed the rename pair or
 the native ID reappeared elsewhere; the client follows it. A location whose
 entry, or a folder holding it, the daemon renamed reports `renamed` with `to`
-and the entry's `nativeId` once that identity is found at the new path. `deleted` requires
+and the entry's `nativeId` once that identity is found at the new path; after
+a move across filesystems, whose copy has a new identity, once an entry is
+found there, with the `nativeId` the location held. `deleted` requires
 confirmed absence at the location; permission errors are `unknown`, never
 deleted. Directory watches report child kinds with the child's location.
 Watcher overflow sends

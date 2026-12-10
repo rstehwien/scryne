@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use scryne_protocol::rpc::{ErrorKind, RpcError};
-use scryne_protocol::types::{Disposition, Id, Object, Operation, OperationState};
+use scryne_protocol::types::{Disposition, Id, Object, Operation, OperationState, Progress};
 use serde_json::Value;
 use tokio::time::Instant;
 
@@ -58,6 +58,9 @@ pub struct Control {
     /// What a job had done when it stopped, for an outcome that is not a
     /// success.
     evidence: Mutex<Option<Value>>,
+    /// How far a job has come: `operation.get` reports it while the job
+    /// runs, and its record keeps the last one.
+    progress: Mutex<Option<Progress>>,
 }
 
 impl Control {
@@ -86,6 +89,11 @@ impl Control {
     /// success carries it as its value.
     pub fn evidence(&self, value: Value) {
         *self.evidence.lock().expect("evidence lock") = Some(value);
+    }
+
+    /// Reports how far the job has come.
+    pub fn progress(&self, progress: Progress) {
+        *self.progress.lock().expect("progress lock") = Some(progress);
     }
 
     fn disposition(&self) -> Disposition {
@@ -180,6 +188,7 @@ impl Operations {
                     effects: Mutex::new(Disposition::None),
                     partial: AtomicBool::new(false),
                     evidence: Mutex::new(None),
+                    progress: Mutex::new(None),
                 });
                 self.running.lock().expect("running lock").insert(operation_id.clone(), control);
                 Ok(Begun::Run(operation))
@@ -261,6 +270,9 @@ impl Operations {
 
     fn finish(&self, mut operation: Operation, control: &Control, result: Result<Value, Failure>) -> Operation {
         let id = operation.operation_id.clone();
+        if let Some(progress) = control.progress.lock().expect("progress lock").clone() {
+            operation.progress = Some(progress);
+        }
         match result {
             Ok(value) => {
                 operation.state = OperationState::Succeeded;
@@ -292,8 +304,14 @@ impl Operations {
         recorded
     }
 
+    /// The operation's record, with a running job's latest progress.
     pub fn get(&self, id: &Id) -> Option<Operation> {
-        self.journal().get(id).cloned()
+        let mut operation = self.journal().get(id).cloned()?;
+        let control = self.running.lock().expect("running lock").get(id).cloned();
+        if let Some(progress) = control.and_then(|control| control.progress.lock().expect("progress lock").clone()) {
+            operation.progress = Some(progress);
+        }
+        Some(operation)
     }
 
     /// Requests a cooperative stop; returns whether one was requested and
@@ -434,6 +452,22 @@ mod tests {
         });
         assert_eq!((done.state, done.disposition), (OperationState::Cancelled, Disposition::Partial));
         assert_eq!(done.value, Some(serde_json::json!({"results": 3})));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_job_reports_progress_and_its_record_keeps_the_last() {
+        let (ops, dir) = operations("progress");
+        let operation = begin(&ops, "copying", 60_000);
+        let half = Progress { done: 1, total: Some(2), message: "half".into() };
+        let done = ops.run_now(operation, |control| {
+            assert_eq!(ops.get(&id("copying")).unwrap().progress, None);
+            control.progress(half.clone());
+            assert_eq!(ops.get(&id("copying")).unwrap().progress.as_ref(), Some(&half), "while it runs");
+            Err(Failure::Stopped(Stop::Cancelled))
+        });
+        assert_eq!((done.state, done.progress.as_ref()), (OperationState::Cancelled, Some(&half)));
+        assert_eq!(ops.get(&id("copying")).unwrap().progress, Some(half), "after it ended");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

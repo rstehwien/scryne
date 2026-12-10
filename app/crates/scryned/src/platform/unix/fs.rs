@@ -88,6 +88,11 @@ pub fn remove_entry(path: &Path, _: &std::fs::Metadata) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
+/// A link with the same target text.
+pub fn copy_link(link: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(std::fs::read_link(link)?, to)
+}
+
 #[cfg(target_os = "linux")]
 pub fn handle_path(file: &File) -> io::Result<std::path::PathBuf> {
     use std::os::fd::AsRawFd;

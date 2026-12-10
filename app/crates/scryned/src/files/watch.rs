@@ -115,10 +115,12 @@ fn follow(shared: &Shared, location: &Location, id: &str) -> Option<Location> {
         return None;
     }
     let entry = shared.files.place(shared, location).ok()?.entry;
-    moves.iter().rev().find_map(|(from, to)| {
-        let rest = entry.strip_prefix(from).ok()?;
-        let moved = if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) };
-        if crate::platform::entry_id(&moved).ok()? != id {
+    moves.iter().rev().find_map(|record| {
+        let rest = entry.strip_prefix(&record.from).ok()?;
+        let moved = if rest.as_os_str().is_empty() { record.to.clone() } else { record.to.join(rest) };
+        // A copy across filesystems has a new identity; it is found by name.
+        let found = crate::platform::entry_id(&moved).ok()?;
+        if !record.copied && found != id {
             return None;
         }
         let root = shared.workspace.root_path(&location.root_id);
