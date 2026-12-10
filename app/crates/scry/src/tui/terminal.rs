@@ -12,11 +12,12 @@ use std::collections::BTreeMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color as Tint, Modifier, Style};
 use scryne_client::terminal::Replica;
-use scryne_protocol::screen::{Color, Modes, RowData, Run, ScreenName, flags};
+use scryne_protocol::screen::{Modes, RowData, ScreenName};
 use scryne_protocol::types::{Id, Row, Size};
 use serde_json::Value;
+
+use super::style::{Role, Styles};
 
 /// Where an attachment stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -185,40 +186,10 @@ impl Term {
 
 // ----- drawing ----------------------------------------------------------------
 
-fn tint(color: Option<Color>, colored: bool) -> Tint {
-    match color {
-        Some(Color::Index(index)) if colored => Tint::Indexed(index),
-        Some(Color::Rgb(r, g, b)) if colored => Tint::Rgb(r, g, b),
-        _ => Tint::Reset,
-    }
-}
-
-/// A run's attributes as a style; without colour only the attributes.
-pub fn style(run: &Run, colored: bool) -> Style {
-    let bits = run.flags.unwrap_or(0);
-    let mut modifier = Modifier::empty();
-    for (bit, add) in [
-        (flags::BOLD, Modifier::BOLD),
-        (flags::DIM, Modifier::DIM),
-        (flags::ITALIC, Modifier::ITALIC),
-        (flags::UNDERLINE, Modifier::UNDERLINED),
-        (flags::DOUBLE_UNDERLINE, Modifier::UNDERLINED),
-        (flags::BLINK, Modifier::SLOW_BLINK),
-        (flags::INVERSE, Modifier::REVERSED),
-        (flags::HIDDEN, Modifier::HIDDEN),
-        (flags::STRIKE, Modifier::CROSSED_OUT),
-    ] {
-        if bits & bit != 0 {
-            modifier |= add;
-        }
-    }
-    Style::new().fg(tint(run.fg, colored)).bg(tint(run.bg, colored)).add_modifier(modifier)
-}
-
 /// Draws one row at `(x, y)`, `width` cells, starting `left` columns in.
 /// Cells keep the daemon's geometry: a wide cell takes two columns whatever
 /// this machine's width tables say.
-fn draw_row(row: &RowData, x: u16, y: u16, width: u16, left: u32, buf: &mut Buffer, colored: bool) {
+fn draw_row(row: &RowData, x: u16, y: u16, width: u16, left: u32, buf: &mut Buffer, styles: &Styles) {
     let right = u64::from(left) + u64::from(width);
     let mut column: u64 = 0;
     for run in &row.runs {
@@ -231,7 +202,7 @@ fn draw_row(row: &RowData, x: u16, y: u16, width: u16, left: u32, buf: &mut Buff
         if column >= right {
             break;
         }
-        let style = style(run, colored);
+        let style = styles.session(run);
         let mut chars = run.text.as_deref().map(str::chars);
         for cell in 0..run.n {
             let at = column + u64::from(cell) * wide;
@@ -259,15 +230,15 @@ fn draw_row(row: &RowData, x: u16, y: u16, width: u16, left: u32, buf: &mut Buff
 }
 
 /// Draws the terminal into `area`; returns where its cursor is, if shown.
-pub fn draw(term: &Term, area: Rect, buf: &mut Buffer, colored: bool) -> Option<(u16, u16)> {
+pub fn draw(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles) -> Option<(u16, u16)> {
     let replica = term.replica.as_ref()?;
     let top = term.view_top(area.height);
     for y in 0..area.height {
         let index = top + u64::from(y);
         match term.row(index) {
-            Some(row) => draw_row(row, area.x, area.y + y, area.width, term.left, buf, colored),
+            Some(row) => draw_row(row, area.x, area.y + y, area.width, term.left, buf, styles),
             None if index < term.screen_start() => {
-                buf.set_string(area.x, area.y + y, "…", Style::new().add_modifier(Modifier::DIM));
+                buf.set_string(area.x, area.y + y, "…", styles.of(Role::TextMuted));
             }
             None => {}
         }
@@ -483,7 +454,10 @@ pub const CTRL_K: u8 = 0x0b;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use scryne_protocol::screen::{Cursor, CursorShape, Format, Mouse, MouseEncoding, Rgb, Screen, Scrollback};
+    use ratatui::style::Modifier;
+    use scryne_protocol::screen::{
+        Color, Cursor, CursorShape, Format, Mouse, MouseEncoding, Rgb, Run, Screen, Scrollback, flags,
+    };
     use scryne_protocol::types::U64;
 
     use super::*;
@@ -534,7 +508,7 @@ pub(crate) mod tests {
     fn drawn(term: &Term, width: u16, height: u16) -> (Vec<String>, Option<(u16, u16)>) {
         let area = Rect::new(0, 0, width, height);
         let mut buf = Buffer::empty(area);
-        let cursor = draw(term, area, &mut buf, true);
+        let cursor = draw(term, area, &mut buf, &Styles::terminal(true));
         (super::super::screen::text(&buf), cursor)
     }
 
@@ -672,17 +646,29 @@ pub(crate) mod tests {
         let row = RowData { wrapped: false, runs: vec![wide, bold] };
         let area = Rect::new(0, 0, 4, 1);
         let mut buf = Buffer::empty(area);
-        draw_row(&row, 0, 0, 4, 0, &mut buf, true);
+        let colored = Styles::terminal(true);
+        draw_row(&row, 0, 0, 4, 0, &mut buf, &colored);
         assert_eq!(buf[(0, 0)].symbol(), "界");
         assert_eq!(buf[(2, 0)].symbol(), "o");
-        assert_eq!(buf[(2, 0)].fg, Tint::Indexed(1));
+        let expected = colored.session(&row.runs[1]);
+        assert_eq!(
+            (Some(buf[(2, 0)].fg), Some(buf[(2, 0)].bg)),
+            (expected.fg, expected.bg),
+            "as the style module maps it"
+        );
         assert!(buf[(3, 0)].modifier.contains(Modifier::BOLD));
+        let mono = Styles::terminal(false);
         let mut plain = Buffer::empty(area);
-        draw_row(&row, 0, 0, 4, 0, &mut plain, false);
-        assert_eq!(plain[(2, 0)].fg, Tint::Reset, "no colour without colour");
+        draw_row(&row, 0, 0, 4, 0, &mut plain, &mono);
+        let expected = mono.session(&row.runs[1]);
+        assert_eq!(
+            (Some(plain[(2, 0)].fg), Some(plain[(2, 0)].bg)),
+            (expected.fg, expected.bg),
+            "no colour without colour"
+        );
         // A wide cell cut by the view's edge is a blank.
         let mut cut = Buffer::empty(Rect::new(0, 0, 1, 1));
-        draw_row(&row, 0, 0, 1, 0, &mut cut, true);
+        draw_row(&row, 0, 0, 1, 0, &mut cut, &colored);
         assert_eq!(cut[(0, 0)].symbol(), " ");
     }
 }

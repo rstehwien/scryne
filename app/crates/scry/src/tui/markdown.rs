@@ -13,10 +13,11 @@
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 
 use super::glyphs::width as cells;
 use super::highlight;
+use super::style::{Role, Styles};
 
 /// Text with a style and the document bytes it shows, when it shows any.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,7 +182,8 @@ struct Table {
 struct Layout<'a> {
     text: &'a str,
     width: usize,
-    color: bool,
+    /// The roles spans are drawn in.
+    roles: &'a Styles,
     out: Rendered,
     containers: Vec<Container>,
     /// Inline spans of the block being filled.
@@ -199,10 +201,6 @@ struct Layout<'a> {
     link: Vec<String>,
 }
 
-fn style(color: bool, fg: Color) -> Style {
-    if color { Style::new().fg(fg) } else { Style::new() }
-}
-
 fn heading(level: HeadingLevel) -> u8 {
     match level {
         HeadingLevel::H1 => 1,
@@ -215,16 +213,16 @@ fn heading(level: HeadingLevel) -> u8 {
 }
 
 impl<'a> Layout<'a> {
-    fn new(text: &'a str, width: u16, color: bool) -> Self {
+    fn new(text: &'a str, width: u16, roles: &'a Styles) -> Self {
         Self {
             text,
             width: usize::from(width.max(8)),
-            color,
+            roles,
             out: Rendered::default(),
             containers: Vec::new(),
             inline: Vec::new(),
             block: None,
-            styles: vec![Style::new()],
+            styles: vec![roles.of(Role::Text)],
             gap: false,
             image: None,
             code: None,
@@ -298,7 +296,7 @@ impl<'a> Layout<'a> {
         let prefix = self.prefix();
         let mut line = Vec::new();
         if !prefix.is_empty() {
-            line.push(Span::plain(prefix, style(self.color, Color::DarkGray)));
+            line.push(Span::plain(prefix, self.roles.of(Role::TextMuted)));
         }
         line.extend(spans);
         self.out.pieces.push(Piece::Line(Line { spans: line, block }));
@@ -368,12 +366,9 @@ impl<'a> Layout<'a> {
                 self.flush();
                 let level = heading(level);
                 self.block = Some(self.open(Kind::Heading(level), range));
-                let mut add = Style::new().add_modifier(Modifier::BOLD);
+                let mut add = self.roles.of(Role::TitleFocused).add_modifier(Modifier::BOLD);
                 if level == 1 {
                     add = add.add_modifier(Modifier::UNDERLINED);
-                }
-                if self.color {
-                    add = add.fg(if level <= 2 { Color::Cyan } else { Color::Blue });
                 }
                 self.push_style(add);
             }
@@ -441,11 +436,7 @@ impl<'a> Layout<'a> {
             Tag::Strong => self.push_style(Style::new().add_modifier(Modifier::BOLD)),
             Tag::Strikethrough => self.push_style(Style::new().add_modifier(Modifier::CROSSED_OUT)),
             Tag::Link { dest_url, .. } => {
-                let mut add = Style::new().add_modifier(Modifier::UNDERLINED);
-                if self.color {
-                    add = add.fg(Color::Blue);
-                }
-                self.push_style(add);
+                self.push_style(self.roles.of(Role::TextAccent).add_modifier(Modifier::UNDERLINED));
                 self.link.push(dest_url.to_string());
             }
             Tag::Image { dest_url, .. } => {
@@ -509,7 +500,7 @@ impl<'a> Layout<'a> {
                     && !dest.starts_with('#')
                     && self.image.is_none()
                 {
-                    let style = style(self.color, Color::DarkGray);
+                    let style = self.roles.of(Role::TextMuted);
                     self.inline.push(Span::plain(format!(" ({dest})"), style));
                 }
             }
@@ -530,7 +521,7 @@ impl<'a> Layout<'a> {
         let fallback = vec![Line {
             spans: vec![Span {
                 text: format!("[image: {label}]"),
-                style: style(self.color, Color::Magenta).add_modifier(Modifier::ITALIC),
+                style: self.roles.of(Role::TextMuted).add_modifier(Modifier::ITALIC),
                 source: Some(source),
             }],
             block: Some(block),
@@ -542,7 +533,7 @@ impl<'a> Layout<'a> {
     /// fallback. Each line maps to its bytes in the block.
     fn code_block(&mut self, language: &str, code: &str, block: usize, range: &Range<usize>) {
         let diagram = self.out.blocks[block].kind == Kind::Diagram;
-        let highlighted = if diagram || !self.color {
+        let highlighted = if diagram || !self.roles.color() {
             Vec::new()
         } else {
             highlight::lines(code, language, &highlight::Stop::never())
@@ -561,7 +552,7 @@ impl<'a> Layout<'a> {
                     .iter()
                     .map(|span| Span { text: span.content.to_string(), style: span.style, source: None })
                     .collect(),
-                None => vec![Span::plain(text, style(self.color, Color::Yellow))],
+                None => vec![Span::plain(text, self.roles.of(Role::TextSoft))],
             };
             let mut spans = spans;
             if let Some(first) = spans.first_mut() {
@@ -599,7 +590,7 @@ impl<'a> Layout<'a> {
                 widths[index] = widths[index].max(width);
             }
         }
-        let dim = style(self.color, Color::DarkGray);
+        let dim = self.roles.of(Role::TextMuted);
         for (number, row) in table.rows.into_iter().enumerate() {
             let mut spans = Vec::new();
             for (index, cell) in row.into_iter().enumerate() {
@@ -629,22 +620,18 @@ impl<'a> Layout<'a> {
             Event::End(tag) => self.end(tag, &range),
             Event::Text(text) => self.text(&text, range),
             Event::Code(code) => {
-                let mut add = Style::new().add_modifier(Modifier::REVERSED);
-                if self.color {
-                    add = Style::new().fg(Color::Yellow);
-                }
-                let style = self.style().patch(add);
+                let style = self.style().patch(self.roles.of(Role::TextSoft));
                 self.inline.push(Span { text: code.to_string(), style, source: Some(range) });
             }
             Event::Html(html) => {
                 let block = self.block;
                 for line in html.lines() {
-                    let style = style(self.color, Color::DarkGray);
+                    let style = self.roles.of(Role::TextMuted);
                     self.emit(vec![Span { text: line.to_string(), style, source: Some(range.clone()) }], block);
                 }
             }
             Event::InlineHtml(html) | Event::InlineMath(html) | Event::DisplayMath(html) => {
-                let style = style(self.color, Color::DarkGray);
+                let style = self.roles.of(Role::TextMuted);
                 self.inline.push(Span { text: html.to_string(), style, source: Some(range) });
             }
             Event::FootnoteReference(name) => {
@@ -656,7 +643,7 @@ impl<'a> Layout<'a> {
                 self.flush();
                 let block = self.open(Kind::Rule, range);
                 let rule = "─".repeat(self.width.min(60));
-                self.emit(vec![Span::plain(rule, style(self.color, Color::DarkGray))], Some(block));
+                self.emit(vec![Span::plain(rule, self.roles.of(Role::TextMuted))], Some(block));
                 self.gap = true;
             }
             Event::TaskListMarker(checked) => {
@@ -801,14 +788,14 @@ fn merge(line: &mut Vec<Span>) {
     *line = merged;
 }
 
-/// Lays `text` out at `width` cells; `color` false keeps only modifiers.
-pub fn render(text: &str, width: u16, color: bool) -> Rendered {
+/// Lays `text` out at `width` cells, its spans in `styles`' roles.
+pub fn render(text: &str, width: u16, styles: &Styles) -> Rendered {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_GFM;
-    let mut layout = Layout::new(text, width, color);
+    let mut layout = Layout::new(text, width, styles);
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         layout.event(event, range);
     }
@@ -835,7 +822,7 @@ mod tests {
 
     #[test]
     fn the_fixture_lays_out_with_visuals_tasks_quotes_and_code() {
-        let rendered = render(README, 60, false);
+        let rendered = render(README, 60, &Styles::terminal(false));
         let shown = lines(&rendered);
         assert_eq!(shown[0], "Atlas");
         assert!(shown.iter().any(|line| line.contains("Image { dest: \"images/checker.png\"")), "{shown:#?}");
@@ -851,7 +838,7 @@ mod tests {
 
     #[test]
     fn every_span_maps_to_the_bytes_it_shows() {
-        let rendered = render(README, 40, false);
+        let rendered = render(README, 40, &Styles::terminal(false));
         for piece in &rendered.pieces {
             let Piece::Line(line) = piece else { continue };
             for span in &line.spans {
@@ -863,7 +850,7 @@ mod tests {
             }
         }
         // A wrapped paragraph: each line's source follows the last.
-        let paragraph = render("one two three four five six seven", 12, false);
+        let paragraph = render("one two three four five six seven", 12, &Styles::terminal(false));
         let sources: Vec<Range<usize>> = paragraph
             .pieces
             .iter()
@@ -874,7 +861,7 @@ mod tests {
             .collect();
         assert_eq!(sources, [0..7, 8..18, 19..27, 28..33]);
         // A word made of several spans breaks only at spaces.
-        let glued = render("aaaa bbbb (`code`).", 12, false);
+        let glued = render("aaaa bbbb (`code`).", 12, &Styles::terminal(false));
         let shown: Vec<String> = glued
             .pieces
             .iter()
@@ -889,7 +876,7 @@ mod tests {
     #[test]
     fn task_markers_and_blocks_carry_their_source() {
         let text = "# Title\n\n- [ ] one\n- [x] two\n\n> quote\n";
-        let rendered = render(text, 40, false);
+        let rendered = render(text, 40, &Styles::terminal(false));
         let tasks: Vec<(bool, &str)> = rendered
             .blocks
             .iter()
@@ -920,7 +907,7 @@ mod tests {
     fn fences_are_recognized_by_the_parser_not_by_splitting_text() {
         // A Mermaid fence inside a longer fence is code, not a diagram.
         let text = "````md\n```mermaid\nflowchart LR\n```\n````\n\n~~~mermaid\nflowchart TD\n  A-->B\n~~~\n";
-        let rendered = render(text, 40, false);
+        let rendered = render(text, 40, &Styles::terminal(false));
         let visuals: Vec<&Embed> = rendered
             .pieces
             .iter()
@@ -937,5 +924,31 @@ mod tests {
         };
         let first = visual.fallback[0].source().unwrap();
         assert_eq!(&text[first], "flowchart TD");
+    }
+
+    #[test]
+    fn markdown_draws_in_roles() {
+        let styles = Styles::terminal(true);
+        let rendered = render("# Title\n\nSee [docs](https://x.test) and `code`.\n\n> quoted\n\n---\n", 40, &styles);
+        let span = |text: &str| {
+            rendered
+                .pieces
+                .iter()
+                .find_map(|piece| match piece {
+                    Piece::Line(line) => line.spans.iter().find(|span| span.text.contains(text)).map(|span| span.style),
+                    Piece::Visual(_) => None,
+                })
+                .unwrap_or_else(|| panic!("{text} is shown"))
+        };
+        let heading = styles.of(Role::TitleFocused).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        assert_eq!(span("Title"), styles.of(Role::Text).patch(heading));
+        assert_eq!(
+            span("docs"),
+            styles.of(Role::Text).patch(styles.of(Role::TextAccent).add_modifier(Modifier::UNDERLINED))
+        );
+        assert_eq!(span("(https://x.test)"), styles.of(Role::TextMuted));
+        assert_eq!(span("code"), styles.of(Role::Text).patch(styles.of(Role::TextSoft)));
+        assert_eq!(span("│"), styles.of(Role::TextMuted), "a quote's bar");
+        assert_eq!(span("───"), styles.of(Role::TextMuted), "a rule");
     }
 }

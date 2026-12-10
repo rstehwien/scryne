@@ -38,6 +38,7 @@ use super::newfile::Probes;
 use super::panels::{Filter, Panels, ProjectRef};
 use super::recovery::Recovery;
 use super::render::Job;
+use super::style::Styles;
 use super::summary::Need;
 use super::terminal::Term;
 
@@ -92,7 +93,8 @@ pub struct App {
     overlay: Option<Overlay>,
     menu: Option<Menu>,
     stats: Stats,
-    color: bool,
+    /// The active theme and `NO_COLOR`.
+    styles: Styles,
     now: Instant,
     /// A message for the status line, such as a settings problem.
     notice: Option<String>,
@@ -163,7 +165,7 @@ impl App {
             overlay: glyph_check.then_some(Overlay::GlyphCheck { choice: index, first: true }),
             menu: None,
             stats: Stats::default(),
-            color,
+            styles: Styles::terminal(color),
             now: Instant::now(),
             notice: (!warnings.is_empty()).then(|| warnings.join("; ")),
             width: 40,
@@ -264,7 +266,7 @@ impl App {
     }
 
     pub(super) fn look(&self) -> Look<'_> {
-        Look { glyphs: &self.glyphs, color: self.color, now: self.now }
+        Look { glyphs: &self.glyphs, styles: &self.styles, now: self.now }
     }
 
     pub fn workspace(&self, name: &str) -> Option<&Workspace> {
@@ -338,9 +340,9 @@ impl App {
         &self.stats
     }
 
-    /// False when `NO_COLOR` is set.
-    pub(in crate::tui) fn color(&self) -> bool {
-        self.color
+    /// The styles every cell is drawn with.
+    pub fn styles(&self) -> &Styles {
+        &self.styles
     }
 
     /// The time the model reads, as the event loop last set it.

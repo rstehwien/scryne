@@ -5,12 +5,12 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use scryne_protocol::types::Id;
 
 use super::glyphs::{Glyph, Glyphs};
 use super::model::{Workspace, field};
+use super::style::{Role, Styles};
 use super::summary::{self, Need, need};
 
 /// One item: which workspace and session, and what it needs.
@@ -68,7 +68,7 @@ fn glyph(need: Need) -> Glyph {
 }
 
 /// One item's line: glyph, workspace · project · session, message.
-pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, color: bool) -> Line<'static> {
+pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, styles: &Styles) -> Line<'static> {
     let workspace = &workspaces[item.workspace];
     let mark = glyph(item.need);
     let session = workspace.row("session", &item.session);
@@ -76,15 +76,18 @@ pub fn line(workspaces: &[Workspace], item: &Item, glyphs: &Glyphs, color: bool)
     let project =
         workspace.project_of(&item.session).map_or_else(|| "no project".to_string(), |id| workspace.project_name(&id));
     let mut spans = vec![
-        Span::styled(glyphs.get(mark).to_string(), summary::style(mark, color)),
+        Span::styled(glyphs.get(mark).to_string(), styles.of(summary::role(mark))),
         Span::raw(format!(" {} · {project} · {label}", workspace.name)),
     ];
     let message = workspace.attention(&item.session).and_then(|row| field(row, "message")).unwrap_or_default();
     if !message.is_empty() {
-        spans.push(Span::styled(format!("  {message}"), Style::new().add_modifier(Modifier::DIM)));
+        spans.push(Span::styled(format!("  {message}"), styles.of(Role::TextMuted)));
     }
     if !workspace.live() {
-        spans.push(Span::styled(format!("  {} stale", glyphs.get(Glyph::Stale)), summary::style(Glyph::Stale, color)));
+        spans.push(Span::styled(
+            format!("  {} stale", glyphs.get(Glyph::Stale)),
+            styles.of(summary::role(Glyph::Stale)),
+        ));
     }
     Line::from(spans)
 }
@@ -120,13 +123,14 @@ impl Panel {
         area: Rect,
         buf: &mut Buffer,
         focused: bool,
+        styles: &Styles,
     ) -> Vec<(u16, usize)> {
         let mut rows = Vec::new();
         if area.height == 0 {
             return rows;
         }
         if lines.is_empty() {
-            buf.set_string(area.x + 1, area.y, "Nothing needs you.", Style::new().add_modifier(Modifier::DIM));
+            buf.set_string(area.x + 1, area.y, "Nothing needs you.", styles.of(Role::TextMuted));
             return rows;
         }
         let height = usize::from(area.height);
@@ -143,12 +147,12 @@ impl Panel {
             let y = area.y + u16::try_from(row).expect("a row of the area fits u16");
             rows.push((y, index));
             let chosen = selected == Some(index);
-            buf.set_string(area.x, y, if chosen { "›" } else { " " }, Style::new().bold());
+            buf.set_string(area.x, y, if chosen { "›" } else { " " }, styles.of(Role::TextAccent));
             buf.set_line(area.x + 1, y, line, area.width.saturating_sub(1));
             if chosen && focused {
                 buf.set_style(
                     Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 },
-                    Style::new().add_modifier(Modifier::REVERSED),
+                    styles.of(Role::SurfaceSelected),
                 );
             }
         }
@@ -202,7 +206,7 @@ mod tests {
         let order: Vec<(usize, &str)> = items.iter().map(|item| (item.workspace, item.session.as_str())).collect();
         assert_eq!(order, [(1, "s9"), (0, "s1")]);
         let glyphs = Glyphs::new(GlyphSet::Unicode, &BTreeMap::new()).0;
-        let text = summary::plain(&line(&workspaces, &items[0], &glyphs, false));
+        let text = summary::plain(&line(&workspaces, &items[0], &glyphs, &Styles::terminal(false)));
         assert_eq!(text, "? beta · beacon · agent  needsInput message  ◌ stale");
         let mut panel = Panel::default();
         panel.step(&items, 1);

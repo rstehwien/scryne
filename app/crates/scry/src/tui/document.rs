@@ -865,7 +865,7 @@ mod tests {
         let text = "# Notes\n\n- [ ] first\n- [x] second\n\n![pic](p.png)\n\nlast line\n";
         let mut doc = Document::new('/');
         doc.publish(Content::new(version(text.as_bytes()), text.as_bytes().to_vec()), None);
-        let rendered = markdown::render(text, 40, false);
+        let rendered = markdown::render(text, 40, &crate::tui::style::Styles::terminal(false));
         let rows = doc.rows(&rendered);
         // The image has no picture yet: a note, then its alt text.
         assert!(rows.iter().any(|row| matches!(row, Row::Note { text, .. } if text == "rendering…")));

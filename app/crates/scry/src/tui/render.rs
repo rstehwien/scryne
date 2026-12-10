@@ -30,6 +30,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use super::highlight::{self, Stop};
 use super::markdown::{self, Rendered};
 use super::pixels;
+use super::style::{self, Styles};
 
 /// Render budgets, from the client-editing defaults.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +107,7 @@ pub enum Work {
     Markdown {
         text: Arc<str>,
         width: u16,
-        color: bool,
+        styles: Styles,
     },
     Highlight {
         text: Arc<str>,
@@ -115,7 +116,7 @@ pub enum Work {
     Diff {
         patch: Arc<str>,
         hint: String,
-        color: bool,
+        styles: Styles,
     },
     /// An image's bytes, fitted into `cols`×`rows` cells.
     Image {
@@ -241,11 +242,11 @@ impl Runner {
 /// Does one job's work, here and now.
 pub fn run(work: Work, cancel: &Cancel, limits: &Limits) -> Result<Output, String> {
     match work {
-        Work::Markdown { text, width, color } => {
+        Work::Markdown { text, width, styles } => {
             if text.len() > limits.text_bytes {
                 return Err(too_large("the document", limits.text_bytes));
             }
-            Ok(Output::Preview(markdown::render(&text, width, color)))
+            Ok(Output::Preview(markdown::render(&text, width, &styles)))
         }
         Work::Highlight { text, hint } => {
             if text.len() > limits.text_bytes {
@@ -253,11 +254,11 @@ pub fn run(work: Work, cancel: &Cancel, limits: &Limits) -> Result<Output, Strin
             }
             Ok(Output::Lines(highlight::lines(&text, &hint, &cancel.stop())))
         }
-        Work::Diff { patch, hint, color } => {
+        Work::Diff { patch, hint, styles } => {
             if patch.len() > limits.text_bytes {
                 return Err(too_large("the diff", limits.text_bytes));
             }
-            Ok(Output::Lines(highlight::diff(&patch, &hint, color, &cancel.stop())))
+            Ok(Output::Lines(highlight::diff(&patch, &hint, &styles, &cancel.stop())))
         }
         Work::Image { bytes, svg, cols, rows, picker } => {
             if bytes.len() > limits.image_bytes {
@@ -362,9 +363,9 @@ fn rasterize(svg: &[u8], cols: u16, rows: u16, picker: &Picker, enlarge: f32) ->
     let (scale, width, height) = pixels::fit_svg(size.width(), size.height(), max_width, max_height, enlarge)
         .ok_or("the SVG has no size to draw at")?;
     let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("the SVG has no size to draw at")?;
-    pixmap.fill(tiny_skia::Color::WHITE);
+    pixmap.fill(style::diagram_background());
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    // Opaque after the white fill, so premultiplied and straight alpha agree.
+    // Opaque after the opaque background fill, so premultiplied and straight alpha agree.
     let rgba = image::RgbaImage::from_raw(width, height, pixmap.take()).ok_or("the SVG raster has no pixels")?;
     Ok(DynamicImage::ImageRgba8(rgba))
 }
@@ -521,7 +522,8 @@ mod tests {
         let flow =
             Work::Mermaid { source: "flowchart LR\n  A --> B\n".into(), cols: 9, rows: 9, picker: Box::new(picker()) };
         assert_eq!(run(flow, &cancel, &limits).unwrap_err(), "cancelled");
-        let text = Work::Markdown { text: "x".repeat(17 * 1024 * 1024).into(), width: 40, color: false };
+        let text =
+            Work::Markdown { text: "x".repeat(17 * 1024 * 1024).into(), width: 40, styles: Styles::terminal(false) };
         assert!(reason(text).contains("render limit"));
     }
 
@@ -548,7 +550,7 @@ mod tests {
             };
             let cancelled = Cancel::default();
             cancelled.cancel();
-            let text = Work::Markdown { text: "# hi".into(), width: 20, color: false };
+            let text = Work::Markdown { text: "# hi".into(), width: 20, styles: Styles::terminal(false) };
             runner.submit(job("skipped", text.clone(), cancelled));
             runner.submit(job("text", text, Cancel::default()));
             // A big diagram cannot finish in a millisecond. It stays inside the

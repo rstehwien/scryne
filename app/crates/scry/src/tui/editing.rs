@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
@@ -32,6 +32,7 @@ use super::link::Command;
 use super::markdown::{Kind, Rendered};
 use super::panels::Resource;
 use super::save::{SaveOutcome, SaveRequest};
+use super::style::{Role, Styles};
 use crate::run::wall_ms;
 
 /// How long the daemon may take over a save before it stops.
@@ -152,6 +153,7 @@ pub fn choice_dialog(
     title: &str,
     mut lines: Vec<Line<'static>>,
     choices: &[(char, String)],
+    styles: &Styles,
 ) -> (Rect, Vec<(Rect, char)>) {
     lines.push(Line::from(""));
     let wide = area.width.saturating_sub(4).min(100);
@@ -182,7 +184,7 @@ pub fn choice_dialog(
         if x + cells > inner.right() {
             break;
         }
-        buf.set_string(x, y, &shown, Style::new().add_modifier(Modifier::REVERSED));
+        buf.set_string(x, y, &shown, styles.of(Role::Button));
         buttons.push((Rect { x, y, width: cells, height: 1 }, *key));
         x += cells + 1;
     }
@@ -928,7 +930,7 @@ impl App {
         } else {
             "Reading the server's text…"
         };
-        buf.set_stringn(inner.x, inner.y, explain, usize::from(inner.width), Style::new());
+        buf.set_stringn(inner.x, inner.y, explain, usize::from(inner.width), self.styles().of(Role::Text));
         let column = inner.width / 3;
         let base_header = if doc.new_file {
             "Base · none: a new file".to_string()
@@ -940,7 +942,7 @@ impl App {
             format!("Your draft · generation {}", doc.generation),
             format!("Server · {}", revision(doc.server.as_ref())),
         ];
-        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let bold = self.styles().of(Role::Title);
         for (index, header) in headers.iter().enumerate() {
             let x = inner.x + column * u16::try_from(index).unwrap_or(0);
             buf.set_stringn(x, inner.y + 1, header, usize::from(column.saturating_sub(1)), bold);
@@ -952,7 +954,8 @@ impl App {
         let total = base.len().max(draft.len()).max(server.len());
         let body = inner.height.saturating_sub(3);
         *top = (*top).min(total.saturating_sub(usize::from(body)));
-        let differs = Style::new().add_modifier(Modifier::REVERSED);
+        let (differs, plain, button) =
+            (self.styles().of(Role::GitModified), self.styles().of(Role::Text), self.styles().of(Role::Button));
         for row in 0..usize::from(body) {
             let index = *top + row;
             if index >= total {
@@ -965,7 +968,7 @@ impl App {
                 let x = inner.x + column * u16::try_from(column_index).unwrap_or(0);
                 let mark = if column_index > 0 && line != base_line { "▌" } else { " " };
                 buf.set_stringn(x, y, mark, 1, differs);
-                buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), Style::new());
+                buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), plain);
             }
         }
         let choices = [('k', "Keep my draft"), ('t', "Take server text"), ('c', "Copy draft"), ('\u{1b}', "Close")];
@@ -977,7 +980,7 @@ impl App {
             if x + cells > inner.right() {
                 break;
             }
-            buf.set_string(x, y, &shown, differs);
+            buf.set_string(x, y, &shown, button);
             self.record([(Rect { x, y, width: cells, height: 1 }, Hit::Choice(key))]);
             x += cells + 1;
         }
@@ -1014,11 +1017,11 @@ impl App {
         lines.push(Line::from(vec![
             Span::raw("› "),
             Span::raw(typed.unwrap_or_default()),
-            Span::styled("▏", Style::new().add_modifier(Modifier::SLOW_BLINK)),
+            Span::styled("▏", self.styles().of(Role::Text).add_modifier(Modifier::SLOW_BLINK)),
         ]));
         lines.push(Line::styled(
             "It goes into the document as you type · Enter new line · Esc closes, keeping it · Ctrl+Z undoes",
-            Style::new().add_modifier(Modifier::DIM),
+            self.styles().of(Role::TextMuted),
         ));
         Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
     }
@@ -1059,7 +1062,7 @@ impl App {
     pub(super) fn draw_ask(&mut self, ask: &Ask, area: Rect, buf: &mut Buffer) {
         let lines = ask.lines.iter().map(|line| Line::from(line.clone())).collect();
         let choices: Vec<(char, String)> = ask.choices.iter().map(|(key, label, _)| (*key, label.clone())).collect();
-        let (rect, buttons) = choice_dialog(area, buf, &ask.title, lines, &choices);
+        let (rect, buttons) = choice_dialog(area, buf, &ask.title, lines, &choices, self.styles());
         self.record([(rect, Hit::Overlay)]);
         self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }

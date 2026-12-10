@@ -7,11 +7,11 @@
 use frizbee::{Config, Matcher};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Widget};
 
 use super::glyphs;
+use super::style::{Role, Styles};
 
 /// One choice: what it shows, what it matches, and what choosing it does.
 #[derive(Clone, Debug)]
@@ -172,7 +172,13 @@ impl<T> Picker<T> {
     /// Draws the picker centred in `area` and returns each shown row's rect
     /// with its position in the shown list. `target` names what the choice
     /// acts on.
-    pub fn render(&mut self, area: Rect, buf: &mut Buffer, target: Option<&str>) -> (Rect, Vec<(Rect, usize)>) {
+    pub fn render(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        target: Option<&str>,
+        styles: &Styles,
+    ) -> (Rect, Vec<(Rect, usize)>) {
         let width = area.width.saturating_sub(4).clamp(20, 90).min(area.width);
         let rows = u16::try_from(self.shown.len().clamp(1, 14)).unwrap_or(14);
         let header = if target.is_some() { 3 } else { 2 };
@@ -189,7 +195,7 @@ impl<T> Picker<T> {
             .title(Line::from(format!(" {} ", self.scope)).right_aligned());
         let inner = block.inner(rect);
         block.render(rect, buf);
-        let dim = Style::new().add_modifier(Modifier::DIM);
+        let dim = styles.of(Role::TextMuted);
         let mut y = inner.y;
         if let Some(target) = target {
             buf.set_line(
@@ -203,7 +209,7 @@ impl<T> Picker<T> {
         // The filter is labeled, so it never looks like the selected row's ›.
         let prompt = Line::from(vec![
             Span::styled("Search: ", dim),
-            Span::styled(format!("{}▏", self.query), Style::new().bold()),
+            Span::styled(format!("{}▏", self.query), styles.of(Role::Input)),
         ]);
         buf.set_line(inner.x, y, &prompt, inner.width);
         y += 1;
@@ -220,10 +226,7 @@ impl<T> Picker<T> {
         for (n, index) in self.shown.iter().enumerate().skip(self.top).take(list_height) {
             let choice = &self.choices[*index];
             let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
-            let mut style = Style::new();
-            if choice.disabled.is_some() {
-                style = style.add_modifier(Modifier::DIM);
-            }
+            let style = styles.of(if choice.disabled.is_some() { Role::TextDisabled } else { Role::Text });
             let detail = match &choice.disabled {
                 Some(reason) => format!("  {reason}"),
                 None if choice.detail.is_empty() => String::new(),
@@ -241,7 +244,7 @@ impl<T> Picker<T> {
                 }
             }
             if n == self.selected {
-                buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+                buf.set_style(row, styles.of(Role::SurfaceSelected));
             }
             hits.push((row, n));
             y += 1;
@@ -304,7 +307,7 @@ mod tests {
         picker.set_query("split");
         let area = Rect::new(0, 0, 60, 12);
         let mut buf = Buffer::empty(area);
-        picker.render(area, &mut buf, None);
+        picker.render(area, &mut buf, None, &Styles::terminal(false));
         let rows: Vec<String> = (0..area.height)
             .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
             .collect();

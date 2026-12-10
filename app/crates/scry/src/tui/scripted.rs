@@ -10,10 +10,11 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::Line;
 
 use super::app::{App, Effect, Hit};
+use super::style::{Role, Styles};
 
 /// A scripted scenario.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -212,19 +213,19 @@ impl Script {
         true
     }
 
-    fn lines(&self) -> (String, Vec<Line<'static>>) {
+    fn lines(&self, styles: &Styles) -> (String, Vec<Line<'static>>) {
         let label = format!("Scripted scenario · {}", self.scenario.label());
         let banner = Line::styled(
             "Scripted: this protocol and prototype do not do this yet. Nothing here writes a file.",
-            Style::new().add_modifier(Modifier::ITALIC | Modifier::DIM),
+            styles.of(Role::TextMuted).add_modifier(Modifier::ITALIC),
         );
         let mut lines = vec![banner, Line::from("")];
         if let Some(outcome) = self.ended {
-            lines.push(Line::styled(outcome, Style::new().bold()));
+            lines.push(Line::styled(outcome, styles.of(Role::Title)));
             lines.push(Line::from(NOTHING));
         } else {
             let step = &self.scenario.steps()[self.step];
-            lines.push(Line::styled(step.title, Style::new().bold()));
+            lines.push(Line::styled(step.title, styles.of(Role::Title)));
             lines.extend(step.lines.iter().map(|line| Line::from(*line)));
         }
         (label, lines)
@@ -249,8 +250,8 @@ impl App {
     }
 
     pub(super) fn draw_scripted(&mut self, script: &Script, area: Rect, buf: &mut Buffer) {
-        let (title, lines) = script.lines();
-        let (rect, buttons) = super::editing::choice_dialog(area, buf, &title, lines, &script.choices());
+        let (title, lines) = script.lines(self.styles());
+        let (rect, buttons) = super::editing::choice_dialog(area, buf, &title, lines, &script.choices(), self.styles());
         self.record([(rect, Hit::Overlay)]);
         self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
@@ -297,7 +298,7 @@ mod tests {
                     assert!(script.choose(*key));
                 }
                 assert!(script.ended.is_some(), "{scenario:?} {path:?} ends");
-                let (title, lines) = script.lines();
+                let (title, lines) = script.lines(&Styles::terminal(false));
                 assert!(title.starts_with("Scripted scenario"));
                 let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
                 assert!(text.iter().any(|line| line == NOTHING), "{text:?}");

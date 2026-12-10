@@ -383,23 +383,27 @@ fn mouse(app: &mut App, kind: crossterm::event::MouseEventKind, (column, row): (
 #[test]
 fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     use crossterm::event::{MouseButton, MouseEventKind};
-    use ratatui::style::Modifier;
+    use style::Role as Paint;
     let mut app = app();
     opened(&mut app, "/s/atlas/README.md", "# Notes\n\nText.\n");
     let shown = draw(&mut app);
     assert!(shown.contains("[ Source │ Preview │ Diff ]"), "a bracketed button group: {shown}");
     let cell = |app: &mut App, choice: Presentation| {
         let rect = segment(app, choice);
-        buffer(app)[(rect.x + 1, rect.y)].modifier
+        buffer(app)[(rect.x + 1, rect.y)].style()
     };
-    assert!(cell(&mut app, Presentation::Preview).contains(Modifier::REVERSED), "active");
+    // A role's style as a drawn cell holds it.
+    let role = |app: &App, role: Paint| {
+        let mut cell = ratatui::buffer::Cell::default();
+        cell.set_style(app.styles().of(role));
+        cell.style()
+    };
+    assert_eq!(cell(&mut app, Presentation::Preview), role(&app, Paint::TabActive), "active");
     let source = segment(&app, Presentation::Source);
-    assert!(
-        !cell(&mut app, Presentation::Source).intersects(Modifier::REVERSED | Modifier::UNDERLINED | Modifier::DIM)
-    );
-    // Hover underlines a segment and names it in the status line.
+    assert_eq!(cell(&mut app, Presentation::Source), role(&app, Paint::Text));
+    // Hover marks a segment and names it in the status line.
     mouse(&mut app, MouseEventKind::Moved, (source.x + 2, source.y));
-    assert!(cell(&mut app, Presentation::Source).contains(Modifier::UNDERLINED), "hover");
+    assert_eq!(cell(&mut app, Presentation::Source), role(&app, Paint::TabHover), "hover");
     assert!(draw(&mut app).contains("Click: show Source"));
     // The wheel over the document's rows and its header still scrolls it.
     let key = ("alpha".to_string(), "/s/atlas/README.md".to_string());
@@ -412,7 +416,7 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (source.x + 2, source.y));
     assert_eq!(app.presentation_of(&file("/s/atlas/README.md")), Presentation::Source);
     settle(&mut app);
-    assert!(cell(&mut app, Presentation::Source).contains(Modifier::REVERSED));
+    assert_eq!(cell(&mut app, Presentation::Source), role(&app, Paint::TabActive));
 
     // A plain file outside Git: Preview and Diff are unavailable, and a click says why.
     open(&mut app, "/s/notes/todo.txt", "p2");
@@ -420,8 +424,8 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     let [(request, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
     bytes(&mut app, *request, "plain text\n", "rev1");
     settle(&mut app);
-    assert!(cell(&mut app, Presentation::Diff).contains(Modifier::DIM));
-    assert!(cell(&mut app, Presentation::Preview).contains(Modifier::DIM));
+    assert_eq!(cell(&mut app, Presentation::Diff), role(&app, Paint::TextDisabled));
+    assert_eq!(cell(&mut app, Presentation::Preview), role(&app, Paint::TextDisabled));
     let diff = segment(&app, Presentation::Diff);
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (diff.x + 1, diff.y));
     assert_eq!(app.presentation_of(&file("/s/notes/todo.txt")), Presentation::Source);

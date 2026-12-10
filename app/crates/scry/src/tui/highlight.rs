@@ -1,19 +1,21 @@
 //! Highlighting through `syntect`'s grammars, with `two-face`'s extra
 //! syntaxes and its ANSI theme, which uses the terminal's own palette so
-//! light and dark terminals both read well. Scry's span adapter turns
-//! syntect's styles into Ratatui spans for code blocks, Source and Diff.
+//! light and dark terminals both read well. Spans for code blocks, Source
+//! and Diff take syntect's styles through [`style::syntax`].
 //! Work is bounded: very long lines and very large texts are shown plain,
 //! and a stop flag ends a highlight early when its job is cancelled.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{FontStyle, Theme};
+use syntect::highlighting::Theme;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
+
+use super::style::{self, Role, Styles};
 
 /// Lines longer than this are shown plain: regex grammars can be slow on them.
 pub const MAX_LINE: usize = 2000;
@@ -56,33 +58,6 @@ pub fn syntax_for(hint: &str) -> Option<&'static SyntaxReference> {
     set.find_syntax_by_token(hint).or_else(|| set.find_syntax_by_extension(&hint.to_ascii_lowercase()))
 }
 
-/// A syntect color in the ANSI theme: alpha 0 carries a palette index in
-/// red, alpha 1 the terminal's default.
-fn color(color: syntect::highlighting::Color) -> Option<Color> {
-    match color.a {
-        0 => Some(Color::Indexed(color.r)),
-        1 => None,
-        _ => Some(Color::Rgb(color.r, color.g, color.b)),
-    }
-}
-
-fn style(syntect: syntect::highlighting::Style) -> Style {
-    let mut style = Style::new();
-    if let Some(fg) = color(syntect.foreground) {
-        style = style.fg(fg);
-    }
-    if syntect.font_style.contains(FontStyle::BOLD) {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    if syntect.font_style.contains(FontStyle::ITALIC) {
-        style = style.add_modifier(Modifier::ITALIC);
-    }
-    if syntect.font_style.contains(FontStyle::UNDERLINE) {
-        style = style.add_modifier(Modifier::UNDERLINED);
-    }
-    style
-}
-
 fn plain(line: &str) -> Line<'static> {
     Line::from(line.trim_end_matches(['\n', '\r']).to_string())
 }
@@ -96,7 +71,7 @@ fn one(highlighter: Option<&mut HighlightLines<'_>>, line: &str) -> Line<'static
                 ranges
                     .into_iter()
                     .map(|(syntect, text)| {
-                        Span::styled(text.trim_end_matches(['\n', '\r']).to_string(), style(syntect))
+                        Span::styled(text.trim_end_matches(['\n', '\r']).to_string(), style::syntax(syntect))
                     })
                     .filter(|span| !span.content.is_empty())
                     .collect::<Vec<_>>(),
@@ -124,15 +99,15 @@ pub fn lines(text: &str, hint: &str, stop: &Stop<'_>) -> Vec<Line<'static>> {
     out
 }
 
-/// A unified patch: added lines green, removed red, hunk headers cyan, and
-/// their text highlighted for `hint`. Each side keeps its own highlighter,
-/// fed context lines too, so a grammar's state follows that side's text.
-pub fn diff(patch: &str, hint: &str, color: bool, stop: &Stop<'_>) -> Vec<Line<'static>> {
+/// A unified patch: added lines in `diff.added`, removed in `diff.removed`,
+/// hunk headers in `text.accent`, and their text highlighted for `hint`.
+/// Each side keeps its own highlighter, fed context lines too, so a
+/// grammar's state follows that side's text.
+pub fn diff(patch: &str, hint: &str, styles: &Styles, stop: &Stop<'_>) -> Vec<Line<'static>> {
     let (_, theme) = assets();
-    let syntax = if patch.len() > MAX_BYTES || !color { None } else { syntax_for(hint) };
+    let syntax = if patch.len() > MAX_BYTES || !styles.color() { None } else { syntax_for(hint) };
     let mut new_side = syntax.map(|syntax| HighlightLines::new(syntax, theme));
     let mut old_side = syntax.map(|syntax| HighlightLines::new(syntax, theme));
-    let tint = |fg: Color| if color { Style::new().fg(fg) } else { Style::new() };
     let mut out = Vec::new();
     let mut header = true;
     for line in LinesWithEndings::from(patch) {
@@ -142,23 +117,23 @@ pub fn diff(patch: &str, hint: &str, color: bool, stop: &Stop<'_>) -> Vec<Line<'
         let bare = line.trim_end_matches(['\n', '\r']);
         if bare.starts_with("@@") {
             header = false;
-            out.push(Line::from(Span::styled(bare.to_string(), tint(Color::Cyan))));
+            out.push(Line::from(Span::styled(bare.to_string(), styles.of(Role::TextAccent))));
             continue;
         }
         if header {
-            out.push(Line::from(Span::styled(bare.to_string(), Style::new().add_modifier(Modifier::BOLD))));
+            out.push(Line::from(Span::styled(bare.to_string(), styles.of(Role::Title))));
             continue;
         }
         let (mark, rest) = bare.split_at(bare.chars().next().map_or(0, char::len_utf8));
         let body = &line[mark.len()..];
         let (mark_style, highlighted) = match mark {
-            "+" => (tint(Color::Green), one(new_side.as_mut(), body)),
-            "-" => (tint(Color::Red), one(old_side.as_mut(), body)),
+            "+" => (styles.of(Role::DiffAdded), one(new_side.as_mut(), body)),
+            "-" => (styles.of(Role::DiffRemoved), one(old_side.as_mut(), body)),
             " " => {
                 let _ = one(old_side.as_mut(), body);
-                (Style::new(), one(new_side.as_mut(), body))
+                (styles.of(Role::Text), one(new_side.as_mut(), body))
             }
-            _ => (Style::new().add_modifier(Modifier::DIM), Line::from(rest.to_string())),
+            _ => (styles.of(Role::TextMuted), Line::from(rest.to_string())),
         };
         let mut spans = vec![Span::styled(mark.to_string(), mark_style.add_modifier(Modifier::BOLD))];
         if syntax.is_some() {
@@ -214,14 +189,15 @@ mod tests {
     #[test]
     fn a_patch_colors_each_side() {
         let patch = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n same\n";
-        let lines = diff(patch, "rs", true, &Stop::never());
+        let styles = Styles::terminal(true);
+        let lines = diff(patch, "rs", &styles, &Stop::never());
         assert_eq!(lines.len(), 7);
-        assert_eq!(lines[3].spans[0].style.fg, Some(Color::Cyan));
+        assert_eq!(lines[3].spans[0].style, styles.of(Role::TextAccent));
         assert_eq!(lines[4].spans[0].content, "-");
-        assert_eq!(lines[4].spans[0].style.fg, Some(Color::Red));
-        assert_eq!(lines[5].spans[0].style.fg, Some(Color::Green));
+        assert_eq!(lines[4].spans[0].style, styles.of(Role::DiffRemoved).add_modifier(Modifier::BOLD));
+        assert_eq!(lines[5].spans[0].style, styles.of(Role::DiffAdded).add_modifier(Modifier::BOLD));
         assert_eq!(lines[5].to_string(), "+let a = 2;");
-        let bare = diff(patch, "rs", false, &Stop::never());
+        let bare = diff(patch, "rs", &Styles::terminal(false), &Stop::never());
         assert!(bare.iter().flat_map(|line| &line.spans).all(|span| span.style.fg.is_none()));
     }
 }

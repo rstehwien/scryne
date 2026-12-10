@@ -114,6 +114,40 @@ fn the_default_layout_shows_both_workspaces_attention_and_the_input_destination(
 }
 
 #[test]
+fn the_screen_draws_through_roles_the_same_with_and_without_colour() {
+    use crate::tui::style::Role as Paint;
+    let draw = |color: bool| {
+        let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, color);
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        (app, terminal.backend().buffer().clone())
+    };
+    let (colored, shown) = draw(true);
+    let (mono, plain) = draw(false);
+    assert_eq!(text(&shown), text(&plain), "colour changes no text or layout");
+    let blank = ratatui::buffer::Cell::default();
+    let coloured: Vec<&ratatui::buffer::Cell> =
+        plain.content().iter().filter(|cell| cell.fg != blank.fg || cell.bg != blank.bg).collect();
+    assert!(coloured.is_empty(), "under NO_COLOR every cell keeps the terminal's colours: {:?}", coloured.first());
+    assert!(shown.content().iter().any(|cell| cell.fg != blank.fg), "with colour, some roles colour their cells");
+    // The focused group's selected tab is drawn in tab.active, whatever the colour.
+    for (app, buf) in [(&colored, &shown), (&mono, &plain)] {
+        let focus = app.focus().to_string();
+        let selected = app.selected_tab(&focus).map(|tab| tab.id);
+        let (rect, _) = app
+            .hits()
+            .iter()
+            .find(|(_, hit)| matches!(hit, Hit::Tab { group, tab } if *group == focus && Some(*tab) == selected))
+            .cloned()
+            .expect("the focused group's selected tab");
+        let cell = &buf[(rect.x + 1, rect.y)];
+        let role = app.styles().of(Paint::TabActive);
+        assert_eq!(role.fg.unwrap_or_default(), cell.fg);
+        assert!(cell.modifier.contains(role.add_modifier), "{cell:?} holds {role:?}");
+    }
+}
+
+#[test]
 fn opening_routes_by_type_regardless_of_focus_and_reveals_existing_panels() {
     let mut app = app();
     select_session(&mut app, "s1");
@@ -1154,7 +1188,10 @@ fn no_visible_label_says_session() {
     for glyph in Glyph::ALL {
         assert!(!says(glyph.meaning()), "{}", glyph.meaning());
     }
-    let help: Vec<String> = crate::tui::screen::help_lines().iter().map(ToString::to_string).collect();
+    let help: Vec<String> = crate::tui::screen::help_lines(&crate::tui::style::Styles::terminal(false))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert!(help.iter().all(|line| !says(line)), "{help:#?}");
     // On screen: the navigator, a context menu on an agent, the menus and the notices.
     let mut app = app();

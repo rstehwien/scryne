@@ -12,13 +12,13 @@
 
 use std::collections::BTreeSet;
 
-use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use scryne_protocol::types::{Id, Row};
 use serde_json::Value;
 
 use super::glyphs::{Glyph, Glyphs, width};
 use super::model::{Workspace, field};
+use super::style::{Role, Styles};
 
 /// Counts for one project or workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -179,24 +179,20 @@ enum Form {
     Glyph,
 }
 
-/// The colour reinforcing a glyph's shape; none under `NO_COLOR`.
-pub fn style(glyph: Glyph, color: bool) -> Style {
-    if !color {
-        return match glyph {
-            Glyph::Input | Glyph::Error => Style::new().add_modifier(Modifier::BOLD),
-            _ => Style::new(),
-        };
+/// The role reinforcing a glyph's shape.
+pub fn role(glyph: Glyph) -> Role {
+    match glyph {
+        Glyph::Input => Role::AttentionInput,
+        Glyph::Error => Role::AttentionError,
+        Glyph::Finished => Role::AttentionFinished,
+        Glyph::Running => Role::AttentionRunning,
+        Glyph::Changed => Role::GitModified,
+        Glyph::Review => Role::AttentionReview,
+        Glyph::Stale => Role::AttentionStale,
+        Glyph::Disconnected => Role::WorkspaceDisconnected,
+        Glyph::FinishedRead => Role::TextMuted,
+        _ => Role::Text,
     }
-    let color = match glyph {
-        Glyph::Input => Color::Yellow,
-        Glyph::Error => Color::Red,
-        Glyph::Finished => Color::Green,
-        Glyph::Changed => Color::Blue,
-        Glyph::Review => Color::Magenta,
-        Glyph::Stale | Glyph::Disconnected | Glyph::FinishedRead => Color::DarkGray,
-        _ => Color::Reset,
-    };
-    Style::new().fg(color)
 }
 
 fn text(token: &Token, form: Form, glyphs: &Glyphs) -> String {
@@ -211,13 +207,13 @@ fn separator(form: Form) -> &'static str {
     if form == Form::Glyph { " " } else { " · " }
 }
 
-fn spans(tokens: &[Token], form: Form, glyphs: &Glyphs, color: bool) -> Vec<Span<'static>> {
+fn spans(tokens: &[Token], form: Form, glyphs: &Glyphs, styles: &Styles) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         if i > 0 {
             spans.push(Span::raw(separator(form)));
         }
-        spans.push(Span::styled(text(token, form, glyphs), style(token.glyph, color)));
+        spans.push(Span::styled(text(token, form, glyphs), styles.of(role(token.glyph))));
     }
     spans
 }
@@ -240,7 +236,7 @@ pub fn layout(
     tokens: &[Token],
     glyphs: &Glyphs,
     width: usize,
-    color: bool,
+    styles: &Styles,
 ) -> Vec<Line<'static>> {
     if tokens.is_empty() {
         return vec![title];
@@ -252,7 +248,7 @@ pub fn layout(
         if joined_width(tokens, form, glyphs) <= room {
             let mut line = title;
             line.spans.push(Span::raw(GAP));
-            line.spans.extend(spans(tokens, form, glyphs, color));
+            line.spans.extend(spans(tokens, form, glyphs, styles));
             return vec![line];
         }
     }
@@ -267,19 +263,19 @@ pub fn layout(
         let mut next = row.clone();
         next.push(token.clone());
         if !row.is_empty() && joined_width(&next, form, glyphs) > room {
-            lines.push(wrapped(&indent, &row, form, glyphs, color));
+            lines.push(wrapped(&indent, &row, form, glyphs, styles));
             row = vec![token.clone()];
         } else {
             row = next;
         }
     }
-    lines.push(wrapped(&indent, &row, form, glyphs, color));
+    lines.push(wrapped(&indent, &row, form, glyphs, styles));
     lines
 }
 
-fn wrapped(indent: &str, row: &[Token], form: Form, glyphs: &Glyphs, color: bool) -> Line<'static> {
+fn wrapped(indent: &str, row: &[Token], form: Form, glyphs: &Glyphs, styles: &Styles) -> Line<'static> {
     let mut spans = vec![Span::raw(indent.to_string())];
-    spans.extend(self::spans(row, form, glyphs, color));
+    spans.extend(self::spans(row, form, glyphs, styles));
     Line::from(spans)
 }
 
@@ -408,8 +404,23 @@ mod tests {
     }
 
     fn texts(title: &str, summary: &Summary, set: GlyphSet, width: usize) -> Vec<String> {
-        let lines = layout(Line::from(title.to_string()), &tokens(summary), &glyphs(set), width, false);
+        let lines =
+            layout(Line::from(title.to_string()), &tokens(summary), &glyphs(set), width, &Styles::terminal(false));
         lines.iter().map(plain).collect()
+    }
+
+    #[test]
+    fn each_token_is_drawn_in_its_glyphs_role() {
+        let summary = Summary { input: 1, error: 1, changed: 4, ..Summary::default() };
+        let styles = Styles::terminal(true);
+        let lines = layout(Line::from("p"), &tokens(&summary), &glyphs(GlyphSet::Unicode), 80, &styles);
+        let style_of =
+            |text: &str| lines[0].spans.iter().find(|span| span.content.contains(text)).map(|span| span.style);
+        assert_eq!(style_of("needs input"), Some(styles.of(Role::AttentionInput)));
+        assert_eq!(style_of("error"), Some(styles.of(Role::AttentionError)));
+        assert_eq!(style_of("changed files"), Some(styles.of(Role::GitModified)));
+        assert_eq!(role(Glyph::Disconnected), Role::WorkspaceDisconnected);
+        assert_eq!(role(Glyph::Stale), Role::AttentionStale);
     }
 
     #[test]

@@ -15,13 +15,14 @@ use std::time::Instant;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use scryne_protocol::types::{Id, Row};
 use serde_json::Value;
 
 use super::glyphs::{Glyph, Glyphs};
 use super::model::{Link, Workspace, field};
+use super::style::{Role, Styles};
 use super::summary::{self, Need, Token, need};
 
 /// A section of an expanded project.
@@ -155,11 +156,11 @@ pub struct Entry {
     pub lines: Vec<Line<'static>>,
 }
 
-/// How the navigator draws: the glyphs, colour and the time.
+/// How the navigator draws: the glyphs, styles and the time.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
     pub glyphs: &'a Glyphs,
-    pub color: bool,
+    pub styles: &'a Styles,
     pub now: Instant,
 }
 
@@ -249,10 +250,6 @@ fn folder_mark(glyphs: &Glyphs, expanded: bool) -> String {
     }
 }
 
-fn dim() -> Style {
-    Style::new().add_modifier(Modifier::DIM)
-}
-
 /// A token with no count: the glyph alone, or a word.
 fn word(glyph: Glyph, wide: &str, short: &str) -> Token {
     Token { glyph, wide: wide.to_string(), short: short.to_string(), count: String::new() }
@@ -326,7 +323,7 @@ impl Navigator {
         if workspaces.is_empty() {
             let mut lines = vec![Line::from("No workspaces.")];
             for row in wrap("Add one with `scry login`, then start `scry tui` again.", width) {
-                lines.push(Line::styled(row, dim()));
+                lines.push(Line::styled(row, look.styles.of(Role::TextMuted)));
             }
             return vec![Entry { key: Key::Empty, lines }];
         }
@@ -343,24 +340,24 @@ impl Navigator {
         let glyphs = look.glyphs;
         let mut title = Line::from(vec![
             Span::raw(format!("{} ", marker(expanded))),
-            Span::styled(name.clone(), Style::new().bold()),
+            Span::styled(name.clone(), look.styles.of(Role::Title)),
         ]);
         let mut notes = Vec::new();
         match &workspace.link {
             Link::Connected => {}
-            Link::Connecting => title.spans.push(Span::styled("  Connecting…", dim())),
+            Link::Connecting => title.spans.push(Span::styled("  Connecting…", look.styles.of(Role::TextMuted))),
             Link::Refused(reason) => {
                 title.spans.push(Span::raw("  "));
                 title.spans.push(Span::styled(
                     format!("{} Refused", glyphs.get(Glyph::Error)),
-                    summary::style(Glyph::Error, look.color),
+                    look.styles.of(summary::role(Glyph::Error)),
                 ));
                 notes.push(reason.clone());
             }
             Link::Disconnected { reason, .. } => {
                 title.spans.push(Span::raw("  "));
                 let text = format!("{} Disconnected", glyphs.get(Glyph::Disconnected));
-                title.spans.push(Span::styled(text, summary::style(Glyph::Disconnected, look.color)));
+                title.spans.push(Span::styled(text, look.styles.of(summary::role(Glyph::Disconnected))));
                 let retry = workspace.retry_at.map(|at| at.saturating_duration_since(look.now).as_secs());
                 notes.push(match retry {
                     Some(seconds) => format!("{reason} · retry in {} s", seconds.max(1)),
@@ -373,10 +370,12 @@ impl Navigator {
         } else {
             Vec::new()
         };
-        let mut lines = summary::layout(title, &tokens, glyphs, width, look.color);
+        let mut lines = summary::layout(title, &tokens, glyphs, width, look.styles);
         for note in notes {
             lines.extend(
-                wrap(&note, width.saturating_sub(2)).into_iter().map(|row| Line::styled(format!("  {row}"), dim())),
+                wrap(&note, width.saturating_sub(2))
+                    .into_iter()
+                    .map(|row| Line::styled(format!("  {row}"), look.styles.of(Role::TextMuted))),
             );
         }
         entries.push(Entry { key: Key::Workspace(name.clone()), lines });
@@ -386,7 +385,7 @@ impl Navigator {
         let projects = workspace.projects();
         if projects.is_empty() {
             let text = if workspace.known() { "No projects" } else { "Projects not yet known" };
-            let lines = vec![Line::styled(format!("{}{text}", indent(1)), dim())];
+            let lines = vec![Line::styled(format!("{}{text}", indent(1)), look.styles.of(Role::TextMuted))];
             entries.push(Entry { key: Key::Note(name.clone(), None, text.into()), lines });
         }
         for project in projects {
@@ -405,16 +404,16 @@ impl Navigator {
         let name = &workspace.name;
         let id = &project.id;
         let expanded = self.is_expanded(name, id);
-        let mut style = Style::new();
+        let mut style = look.styles.of(Role::Text);
         if self.is_active(name, id) {
-            style = style.bold().underlined();
+            style = look.styles.of(Role::Title).add_modifier(Modifier::UNDERLINED);
         }
         let title = Line::from(vec![
             Span::raw(format!("{}{} ", indent(1), marker(expanded))),
             Span::styled(workspace.project_name(id), style),
         ]);
         let tokens = summary::tokens(&summary::for_project(workspace, id));
-        let lines = summary::layout(title, &tokens, look.glyphs, width, look.color);
+        let lines = summary::layout(title, &tokens, look.glyphs, width, look.styles);
         entries.push(Entry { key: Key::Project(name.clone(), id.clone()), lines });
         if !expanded {
             return;
@@ -456,7 +455,7 @@ impl Navigator {
             }),
             _ => Vec::new(),
         };
-        let lines = summary::layout(title, &tokens, glyphs, width, look.color);
+        let lines = summary::layout(title, &tokens, glyphs, width, look.styles);
         entries.push(Entry { key: Key::Section(name.clone(), project.clone(), section), lines });
         if !expanded {
             return;
@@ -484,7 +483,7 @@ impl Navigator {
                     } else {
                         Vec::new()
                     };
-                    let lines = summary::layout(title, &tokens, glyphs, width, look.color);
+                    let lines = summary::layout(title, &tokens, glyphs, width, look.styles);
                     entries.push(Entry { key: Key::Root(name.clone(), project.clone(), root.id.clone()), lines });
                     if expanded {
                         let under = Under { workspace, project, root: &root.id };
@@ -499,7 +498,7 @@ impl Navigator {
                 Section::Changes => "No repositories",
                 Section::Files => "No folders",
             };
-            let lines = vec![Line::styled(format!("{}{text}", indent(3)), dim())];
+            let lines = vec![Line::styled(format!("{}{text}", indent(3)), look.styles.of(Role::TextMuted))];
             entries.push(Entry { key: Key::Note(name.clone(), Some(project.clone()), text.into()), lines });
         }
     }
@@ -560,7 +559,10 @@ impl Navigator {
         };
         if let Some(text) = note {
             let key = Key::Listing(name.clone(), project.clone(), root.clone(), segments.to_vec());
-            entries.push(Entry { key, lines: vec![Line::styled(format!("{}  {text}", indent(depth)), dim())] });
+            entries.push(Entry {
+                key,
+                lines: vec![Line::styled(format!("{}  {text}", indent(depth)), look.styles.of(Role::TextMuted))],
+            });
         }
     }
 
@@ -691,7 +693,14 @@ impl Navigator {
     /// Draws the rows into `area`, the selected one marked by a caret (and
     /// reversed while the navigator has focus), keeping the scroll anchor.
     /// Returns each drawn line's row and the entry it belongs to.
-    pub fn render(&mut self, entries: &[Entry], area: Rect, buf: &mut Buffer, focused: bool) -> Vec<(u16, Key)> {
+    pub fn render(
+        &mut self,
+        entries: &[Entry],
+        area: Rect,
+        buf: &mut Buffer,
+        focused: bool,
+        styles: &Styles,
+    ) -> Vec<(u16, Key)> {
         let mut rows = Vec::new();
         if area.height == 0 || area.width == 0 || entries.is_empty() {
             return rows;
@@ -725,11 +734,11 @@ impl Navigator {
                 }
                 rows.push((y, entry.key.clone()));
                 let caret = if index == selected && n == 0 { "›" } else { " " };
-                buf.set_string(area.x, y, caret, Style::new().bold());
+                buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
                 buf.set_line(row.x, row.y, line, row.width);
                 if index == selected && focused {
-                    buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+                    buf.set_style(row, styles.of(Role::SurfaceSelected));
                 }
                 y += 1;
             }
@@ -761,7 +770,7 @@ fn session_lines(workspace: &Workspace, session: &Row, look: Look<'_>, width: us
     if !workspace.live() {
         tokens.push(word(Glyph::Stale, "stale", "stale"));
     }
-    summary::layout(title, &tokens, glyphs, width, look.color)
+    summary::layout(title, &tokens, glyphs, width, look.styles)
 }
 
 fn repository_entries(
@@ -806,7 +815,7 @@ fn repository_entries(
     if changes.is_none() || !workspace.live() {
         tokens.push(word(Glyph::Stale, "stale", "stale"));
     }
-    let lines = summary::layout(title, &tokens, glyphs, width, look.color);
+    let lines = summary::layout(title, &tokens, glyphs, width, look.styles);
     entries.push(Entry { key: Key::Repository(name.clone(), project.clone(), repository.clone()), lines });
     for file in changes.map(|changes| changes.files).unwrap_or_default() {
         let state = match (file.staged, file.unstaged) {
@@ -817,7 +826,7 @@ fn repository_entries(
         };
         let title = Line::from(vec![
             Span::raw(format!("{}{} {}", indent(4), glyphs.get(Glyph::File), file.path)),
-            Span::styled(format!("  {state}"), dim()),
+            Span::styled(format!("  {state}"), look.styles.of(Role::TextMuted)),
         ]);
         let width_used = title.width();
         let mut lines = vec![title];
@@ -878,8 +887,10 @@ mod tests {
         Glyphs::new(GlyphSet::Unicode, &BTreeMap::new()).0
     }
 
+    static PLAIN: std::sync::LazyLock<Styles> = std::sync::LazyLock::new(|| Styles::terminal(false));
+
     fn look(glyphs: &Glyphs) -> Look<'_> {
-        Look { glyphs, color: false, now: Instant::now() }
+        Look { glyphs, styles: &PLAIN, now: Instant::now() }
     }
 
     #[test]
@@ -987,7 +998,8 @@ mod tests {
         let lost = Link::Disconnected { reason: "the connection was lost".into(), retry: Some(Duration::from_secs(4)) };
         workspaces[1].apply(Update::Link(lost), now);
         let nav = Navigator::default();
-        let shown = texts(&nav.entries(&workspaces, Look { glyphs: &glyphs, color: false, now }, 60));
+        let shown =
+            texts(&nav.entries(&workspaces, Look { glyphs: &glyphs, styles: &Styles::terminal(false), now }, 60));
         assert_eq!(&shown[..3], ["▾ alpha", "  ▸ atlas   1 needs input · 1 to review", "  ▸ notes"]);
         assert_eq!(
             &shown[3..],
@@ -1006,7 +1018,7 @@ mod tests {
         let entries = nav.entries(&workspaces, look(&glyphs), 29);
         terminal
             .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), true);
+                nav.render(&entries, frame.area(), frame.buffer_mut(), true, &PLAIN);
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", " ▾ beta", "›  ▸ beacon"]);
@@ -1014,7 +1026,7 @@ mod tests {
         nav.select(Key::Workspace("beta".into()));
         terminal
             .draw(|frame| {
-                nav.render(&entries, frame.area(), frame.buffer_mut(), true);
+                nav.render(&entries, frame.area(), frame.buffer_mut(), true, &PLAIN);
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", "›▾ beta", "   ▸ beacon"]);

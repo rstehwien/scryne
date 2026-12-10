@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use scryne_protocol::types::{Id, Location, Name};
 
@@ -28,6 +27,7 @@ use super::layout::Role;
 use super::link::Command;
 use super::model::field;
 use super::panels::{ProjectRef, Resource};
+use super::style;
 
 /// The name prompt: where the file goes and what has been typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,10 +268,10 @@ impl App {
             .and_then(|project| Some(self.workspace(&prompt.workspace)?.project_name(project)))
             .map(|name| format!(" › {name}"))
             .unwrap_or_default();
-        let dim = Style::new().add_modifier(Modifier::DIM);
+        let dim = self.styles().of(style::Role::TextMuted);
         let mut lines = vec![
             Line::from(format!("In {} · {}{project}", prompt.folder_path, prompt.workspace)),
-            Line::styled(format!("Name: {}▏", prompt.name), Style::new().add_modifier(Modifier::BOLD)),
+            Line::styled(format!("Name: {}▏", prompt.name), self.styles().of(style::Role::Input)),
         ];
         if let Some(reason) = &prompt.reason {
             lines.push(Line::from(format!("Not created: {reason}")));
@@ -281,7 +281,7 @@ impl App {
             dim,
         ));
         let choices = [('\n', "Create draft".to_string()), ('\u{1b}', "Cancel".to_string())];
-        let (rect, buttons) = choice_dialog(area, buf, "New file here", lines, &choices);
+        let (rect, buttons) = choice_dialog(area, buf, "New file here", lines, &choices, self.styles());
         self.record([(rect, Hit::Overlay)]);
         self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }

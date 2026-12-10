@@ -37,6 +37,7 @@
 //! | [`browse`] | Folder listings for the navigator's Files; Find file's name matches | 07 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
+//! | [`style`] | Style roles, themes, `NO_COLOR`; the only module that names a colour | 017/02 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -83,6 +84,7 @@ pub mod render;
 pub mod save;
 pub mod screen;
 pub mod scripted;
+pub mod style;
 pub mod summary;
 pub mod terminal;
 
@@ -268,8 +270,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let (workspaces, dialers) = dialers(context, &mut profiles)?;
     let set = options.glyphs.unwrap_or_else(|| settings.glyph_set());
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
-    let color = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
-    let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, color);
+    let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, style::color_from_env());
     app.configure(layouts, state);
     let documents = &settings.documents;
     app.set_documents(DocSettings {

@@ -5,12 +5,13 @@
 
 use std::time::Duration;
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::Line;
 use scryne_protocol::types::VERSION;
 
 use super::glyphs::Glyphs;
 use super::model::{Link, Workspace};
+use super::style::{Role, Styles};
 
 /// The event loop's measurements: how long drawing and applying updates take.
 #[derive(Clone, Debug, Default)]
@@ -44,11 +45,11 @@ fn micros(duration: Duration) -> u128 {
 }
 
 /// The About text.
-pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats) -> Vec<Line<'static>> {
-    let dim = Style::new().add_modifier(Modifier::DIM);
+pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats, styles: &Styles) -> Vec<Line<'static>> {
+    let dim = styles.of(Role::TextMuted);
     let build = option_env!("SCRYNE_BUILD").unwrap_or("dev");
     let mut lines = vec![
-        Line::from(format!("Scry {} (build {build})", env!("CARGO_PKG_VERSION"))).style(Style::new().bold()),
+        Line::from(format!("Scry {} (build {build})", env!("CARGO_PKG_VERSION"))).style(styles.of(Role::Title)),
         Line::from(format!(
             "{}/{} · protocol {}.{} · build date unavailable",
             std::env::consts::OS,
@@ -56,9 +57,9 @@ pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats) -> Vec<Li
             VERSION.major,
             VERSION.minor
         )),
-        Line::styled(SITE, Style::new().underlined()),
+        Line::styled(SITE, styles.of(Role::TextAccent).add_modifier(Modifier::UNDERLINED)),
         Line::from(""),
-        Line::from("Workspaces").style(Style::new().bold()),
+        Line::from("Workspaces").style(styles.of(Role::Title)),
     ];
     if workspaces.is_empty() {
         lines.push(Line::styled("  none: add one with `scry login`", dim));
@@ -133,7 +134,10 @@ mod tests {
         beta.apply(Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }), now);
         let gamma = Workspace::new("gamma", id("w3"), false);
         let glyphs = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
-        let text: Vec<String> = lines(&[alpha, beta, gamma], &glyphs, &Stats::default()).iter().map(plain).collect();
+        let text: Vec<String> = lines(&[alpha, beta, gamma], &glyphs, &Stats::default(), &Styles::terminal(false))
+            .iter()
+            .map(plain)
+            .collect();
         assert!(text[0].starts_with("Scry "), "{text:?}");
         assert!(text.contains(&SITE.to_string()));
         assert!(text.contains(&"  alpha  scryned 0.0.1 · protocol 0.2 · linux".to_string()), "{text:?}");

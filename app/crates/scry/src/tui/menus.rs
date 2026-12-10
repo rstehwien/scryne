@@ -14,12 +14,12 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Widget};
 
 use super::commands::{Category, Cmd, Target};
 use super::glyphs::width;
+use super::style::{Role, Styles};
 
 /// How long after Ctrl+K the hints appear.
 pub const HINT_DELAY: Duration = Duration::from_millis(300);
@@ -210,8 +210,9 @@ pub fn render(
     buf: &mut Buffer,
     target: &str,
     available: &dyn Fn(Cmd) -> Result<(), String>,
+    styles: &Styles,
 ) -> (Rect, Vec<(Rect, Row)>) {
-    let dim = Style::new().add_modifier(Modifier::DIM);
+    let dim = styles.of(Role::TextMuted);
     let (title, mut lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
         match *menu {
             Menu::Pending { .. } | Menu::Root { .. } => {
@@ -240,7 +241,7 @@ pub fn render(
                         let meta = cmd.meta();
                         let mut spans = vec![Span::raw(format!(" {}  {}", meta.key, meta.label))];
                         if let Err(reason) = available(*cmd) {
-                            spans[0].style = dim;
+                            spans[0].style = styles.of(Role::TextDisabled);
                             spans.push(Span::styled(format!("  {reason}"), dim));
                         }
                         Line::from(spans)
@@ -281,7 +282,7 @@ pub fn render(
         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
         if let Some(choice) = n.checked_sub(1).and_then(|index| rows.get(index)) {
             if selected == n.checked_sub(1) {
-                buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+                buf.set_style(row, styles.of(Role::SurfaceSelected));
             }
             hits.push((row, *choice));
         }
@@ -312,16 +313,17 @@ impl ContextMenu {
         buf: &mut Buffer,
         breadcrumb: &str,
         available: &dyn Fn(Cmd) -> Result<(), String>,
+        styles: &Styles,
     ) -> (Rect, Vec<(Rect, Cmd)>) {
-        let dim = Style::new().add_modifier(Modifier::DIM);
-        let mut lines = vec![Line::styled(breadcrumb.to_string(), Style::new().bold())];
+        let dim = styles.of(Role::TextMuted);
+        let mut lines = vec![Line::styled(breadcrumb.to_string(), styles.of(Role::Title))];
         for cmd in &self.commands {
             let meta = cmd.meta();
             match available(*cmd) {
                 Ok(()) => lines.push(Line::from(format!(" {}", meta.label))),
                 Err(reason) => {
                     lines.push(Line::from(vec![
-                        Span::styled(format!(" {}", meta.label), dim),
+                        Span::styled(format!(" {}", meta.label), styles.of(Role::TextDisabled)),
                         Span::styled(format!("  {reason}"), dim),
                     ]));
                 }
@@ -348,7 +350,7 @@ impl ContextMenu {
             if let Some(index) = n.checked_sub(1) {
                 let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
                 if index == self.selected {
-                    buf.set_style(row, Style::new().add_modifier(Modifier::REVERSED));
+                    buf.set_style(row, styles.of(Role::SurfaceSelected));
                 }
                 hits.push((row, self.commands[index]));
             }
@@ -422,7 +424,8 @@ mod tests {
         assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Search(None));
         let area = Rect::new(0, 0, 80, 20);
         let mut buf = Buffer::empty(area);
-        let (_, rows) = render(&Menu::Root { selected: 0 }, area, &mut buf, "nothing", &|_| Ok(()));
+        let (_, rows) =
+            render(&Menu::Root { selected: 0 }, area, &mut buf, "nothing", &|_| Ok(()), &Styles::terminal(false));
         assert_eq!(rows[0].1, Row::Palette);
         let line: String = (0..area.width).map(|x| buf[(x, rows[0].0.y)].symbol()).collect();
         assert!(line.contains("/  Command palette"), "{line}");

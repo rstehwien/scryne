@@ -11,11 +11,11 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use scryne_protocol::types::Id;
 
 use super::browse::host_path;
 use super::model::{Workspace, field};
+use super::style::{Role, Styles};
 
 /// Where the browser stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -274,7 +274,7 @@ impl Browser {
 
     /// Draws the rows in `area`, the selected one reversed and kept in
     /// view; returns each drawn row's rect and index.
-    pub fn render(&self, rows: &[Row], area: Rect, buf: &mut Buffer) -> Vec<(Rect, usize)> {
+    pub fn render(&self, rows: &[Row], area: Rect, buf: &mut Buffer, styles: &Styles) -> Vec<(Rect, usize)> {
         let height = usize::from(area.height);
         if height == 0 {
             return Vec::new();
@@ -284,16 +284,16 @@ impl Browser {
         for (offset, (index, row)) in rows.iter().enumerate().skip(top).take(height).enumerate() {
             let Ok(offset) = u16::try_from(offset) else { break };
             let rect = Rect { y: area.y + offset, height: 1, ..area };
-            let dim = Style::new().add_modifier(Modifier::DIM);
-            let (text, style) = match row {
-                Row::Up(text) => (text.clone(), dim),
-                Row::Here(text) => (format!("✓ {text}"), Style::new().add_modifier(Modifier::BOLD)),
-                Row::Workspace { name, live: true } | Row::Project { name, .. } => (format!("▸ {name}"), Style::new()),
-                Row::Workspace { name, live: false } => (format!("▸ {name}  not connected"), dim),
-                Row::Root { path, .. } | Row::Folder(path) => (format!("▸ {path}"), Style::new()),
-                Row::Note(text) => (format!("  {text}"), dim),
+            let (text, role) = match row {
+                Row::Up(text) => (text.clone(), Role::TextMuted),
+                Row::Here(text) => (format!("✓ {text}"), Role::Title),
+                Row::Workspace { name, live: true } | Row::Project { name, .. } => (format!("▸ {name}"), Role::Text),
+                Row::Workspace { name, live: false } => (format!("▸ {name}  not connected"), Role::TextMuted),
+                Row::Root { path, .. } | Row::Folder(path) => (format!("▸ {path}"), Role::Text),
+                Row::Note(text) => (format!("  {text}"), Role::TextMuted),
             };
-            let style = if index == self.selected { style.add_modifier(Modifier::REVERSED) } else { style };
+            let style = styles.of(role);
+            let style = if index == self.selected { style.patch(styles.of(Role::SurfaceSelected)) } else { style };
             buf.set_stringn(rect.x, rect.y, format!(" {text}"), usize::from(rect.width), style);
             hits.push((rect, index));
         }

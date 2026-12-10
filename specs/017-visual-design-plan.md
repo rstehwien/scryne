@@ -135,21 +135,21 @@ Goal: each TUI module's state is private to it and written only through its owne
 Goal: every cell is drawn through a named role resolved by one style module, with `terminal` and `NO_COLOR` working.
 
 ### Tasks
-- [ ] `tui/style.rs` (new): `Role` with every role in the spec's table,
+- [x] `tui/style.rs` (new): `Role` with every role in the spec's table,
       `Theme` (fg, bg, modifiers per role; a missing role takes its group's
       first), `Styles` (the active theme plus `NO_COLOR`), and the built-in
       `terminal` theme from the theme colours table.
-- [ ] Replace every `Color::`, `Style::new()…` and `dim()` in `screen`,
+- [x] Replace every `Color::`, `Style::new()…` and `dim()` in `screen`,
       `docview`, `markdown`, `highlight`, `summary`, `terminal`, `navigator`,
       `menus`, `palette`, `location`, `entries`, `editing`, `attention`,
       `about`, `newfile`, `scripted` with `Styles::of(Role)`.
-- [ ] Move into the style module: syntect colour conversion
+- [x] Move into the style module: syntect colour conversion
       (`highlight.rs:61`), session colour mapping (`terminal.rs:188`), the
       diagram background (`render.rs:365`), and `App::color`.
-- [ ] `NO_COLOR` keeps modifiers and drops every colour in every theme.
-- [ ] Unit tests: every role resolves in `terminal`; group fallback;
+- [x] `NO_COLOR` keeps modifiers and drops every colour in every theme.
+- [x] Unit tests: every role resolves in `terminal`; group fallback;
       `NO_COLOR` yields no colour.
-- [ ] Source test: any file under `src/tui/` but the style module that
+- [x] Source test: any file under `src/tui/` but the style module that
       names `Color::` or a colour constructor fails it.
 
 ### Acceptance criteria
@@ -170,6 +170,79 @@ Goal: every cell is drawn through a named role resolved by one style module, wit
   `attention.input` italic. Diff lines `diff.added` / `diff.removed`, hunk
   headers `text.accent`. Summary glyphs use their `attention.*` and `git.*`
   roles.
+
+### Evidence
+
+- **Modules added.** `tui/style.rs`: `Role` (the spec's 59 roles in ten
+  groups, with `name`, `parse`, `first` and `mono`), `Theme` (a style per
+  named role; `lookup` falls back to the group's first role;
+  `Theme::terminal()` from the theme colours table, roles the table does
+  not list following Fresh's `themes/terminal.json` values), `Styles` (the
+  active theme plus `NO_COLOR`: `of`, `content`, `session`, `stamp`),
+  `color_from_env`, `syntax` (syntect conversion, from `highlight.rs`),
+  `diagram_background` (from `render.rs`); tests in `tui/style/tests.rs`.
+- **Modules changed.** `App` holds `Styles` instead of `color`
+  (`App::styles()` replaces `App::color()`; `App::new` still takes the
+  `NO_COLOR` flag, so `tests/tui.rs` is untouched); `mod.rs` reads
+  `NO_COLOR` through `style::color_from_env` and lists `style`.
+  `screen`, `docview`, `markdown`, `highlight`, `summary`
+  (`summary::role(Glyph)` replaces `summary::style`), `terminal` (session
+  runs through `Styles::session`), `navigator` (`Look` carries `&Styles`),
+  `menus`, `palette`, `location`, `entries`, `editing` (`choice_dialog`
+  takes `&Styles`), `attention`, `about`, `newfile`, `scripted` and
+  `render` (`Work::Markdown` and `Work::Diff` carry `Styles`; Preview's
+  stamp includes `Styles::stamp`) draw through `Styles::of(Role)`. Markdown
+  and Diff map as Notes says; the presentation switch uses `tab.active`,
+  `tab.hover`, `text.disabled`; selected rows `surface.selected`; dialog
+  buttons and the status line's buttons `button`; Review's change mark
+  `git.modified`; Copy's text `selection`; Resize's edge `divider.hover`.
+- **Tests added:** `style::tests::{every_role_has_a_unique_name_and_one_group,
+  every_role_resolves_in_terminal, terminal_uses_only_the_terminals_sixteen_colours,
+  a_role_a_theme_leaves_out_takes_its_groups_first,
+  no_color_keeps_modifiers_and_drops_every_colour,
+  session_runs_pass_their_colours_through_terminal,
+  syntect_styles_convert_by_alpha, only_the_style_module_names_a_colour,
+  the_colour_check_finds_each_way_of_naming_one}`,
+  `summary::tests::each_token_is_drawn_in_its_glyphs_role`,
+  `app::tests::the_screen_draws_through_roles_the_same_with_and_without_colour`
+  (same text with and without colour; no coloured cell under `NO_COLOR`;
+  the focused tab in `tab.active`), `markdown::tests::markdown_draws_in_roles`.
+  Changed to compare with `Styles::of(Role)` instead of colours or
+  modifiers: `highlight::tests::a_patch_colors_each_side`,
+  `terminal::tests::rows_keep_the_daemons_cell_geometry_and_attributes`,
+  `docview::tests::the_presentation_switch_is_a_control_that_hovers_and_switches_on_click`.
+  The source check failed against the old `terminal.rs` (`Color as`,
+  `Color::`, `Indexed(`, `Rgb(`, `.fg(`).
+- **Test count:** 696 before, 708 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - `Role::mono` (not in the spec): under `NO_COLOR` a role adds the
+    modifier its colour stood for (dim for `text.muted`, `border`, `gutter`
+    and the like; bold for `text.accent`, `border.focused`,
+    `attention.input`, `attention.error`; reversed for `selection`,
+    `divider.hover`; underlined for `tab.hover`), so `NO_COLOR` reads as
+    it did. With colour, `terminal`'s values are the table's.
+  - The source check reads production code: test modules and `tests.rs`
+    files are skipped, since session fixtures build protocol colours as
+    input. It refuses `Color::`, `Color as`, importing `Color` from a
+    `style` path, `Rgb(`, `Indexed(`, `.fg(`, `.bg(`, `set_fg(`,
+    `set_bg(`, `tiny_skia::Color`, `from_rgba` and Ratatui's colour
+    shorthands.
+  - Markdown's emphasis, strong and strikethrough, and blank padding,
+    keep plain modifier styles: they are the document's formatting, not
+    chrome. Dialog and menu borders keep the default style until Phase 10.
+  - Visible under `terminal` with colour, as the table gives: muted text,
+    inactive tabs and gutters are bright black, not dim; an unfocused
+    group's selected tab is bold, not reversed; the status line sits on
+    `surface.strip` (the default background) with reversed buttons rather
+    than being reversed whole; Changed counts are `git.modified` (yellow);
+    headings are `title.focused` (blue) at every level. Under `NO_COLOR`
+    inline code is no longer reversed (`text.soft` has no modifier).
+- **Developer observations added to Phase 15:** none.
 
 ## Phase 03 - Captures across themes
 

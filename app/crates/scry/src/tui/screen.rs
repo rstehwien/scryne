@@ -4,16 +4,18 @@
 //! with the input destination, overlays and menus. Every clickable cell is
 //! recorded as a [`Hit`] for the mouse.
 //!
-//! The focused group has a heavy border and a ▶ marker; the selected tab is
-//! reversed; the active project is underlined in Projects; overlays name
-//! their target separately, so focus and command target never look alike.
+//! The focused group has a heavy border and a ▶ marker; its selected tab is
+//! in `tab.active`, other groups' in `tab.active.unfocused`; the active
+//! project is underlined in Projects; overlays name their target
+//! separately, so focus and command target never look alike. Every cell
+//! takes its style from a [`Role`].
 
 use std::fmt::Write;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
@@ -26,6 +28,7 @@ use super::glyphs::{Glyph, GlyphSet, sample, width};
 use super::menus;
 use super::model::field;
 use super::panels::{Resource, Tab};
+use super::style::{Role, Styles};
 use super::terminal::{self, Attach};
 
 /// Below this the TUI shows only that the terminal is too small.
@@ -33,10 +36,6 @@ pub const MIN_WIDTH: u16 = 20;
 pub const MIN_HEIGHT: u16 = 6;
 
 const BUTTONS: [(&str, Hit); 2] = [(" Ctrl+K Commands ", Hit::Commands), (" F1 Palette ", Hit::Palette)];
-
-fn dim() -> Style {
-    Style::new().add_modifier(Modifier::DIM)
-}
 
 fn cells(text: &str) -> u16 {
     u16::try_from(width(text)).unwrap_or(u16::MAX)
@@ -76,7 +75,7 @@ impl App {
         if let Some(Overlay::Resize { .. }) = self.overlay() {
             for row in [true, false] {
                 if let Some(divider) = self.edge(row) {
-                    buf.set_style(divider.rect, Style::new().add_modifier(Modifier::REVERSED));
+                    buf.set_style(divider.rect, self.styles().of(Role::DividerHover));
                 }
             }
         }
@@ -87,7 +86,7 @@ impl App {
         {
             let target = self.capture();
             let crumb = self.breadcrumb(&target);
-            let (rect, rows) = menus::render(menu, main, buf, &crumb, &|cmd| self.check(cmd, &target));
+            let (rect, rows) = menus::render(menu, main, buf, &crumb, &|cmd| self.check(cmd, &target), self.styles());
             self.record([(rect, Hit::Overlay)]);
             self.record(rows.into_iter().map(|(row, choice)| (row, Hit::Menu(choice))));
         }
@@ -132,10 +131,12 @@ impl App {
         let filter = self.filter();
         let tabs: Vec<Tab> = self.panels().shown(group, &filter).cloned().collect();
         let selected = self.panels().selected(group, &filter);
+        let styles = self.styles().clone();
+        let dim = styles.of(Role::TextMuted);
         let block = if focused {
-            Block::bordered().border_type(BorderType::Thick).border_style(Style::new().bold())
+            Block::bordered().border_type(BorderType::Thick).border_style(styles.of(Role::BorderFocused))
         } else {
-            Block::bordered().border_style(dim())
+            Block::bordered().border_style(styles.of(Role::Border))
         };
         let inner = block.inner(rect);
         block.render(rect, buf);
@@ -145,11 +146,11 @@ impl App {
         let end = rect.right().saturating_sub(1);
         let mut x = rect.x + 1;
         if focused && x < end {
-            buf.set_string(x, rect.y, "▶", Style::new().bold());
+            buf.set_string(x, rect.y, "▶", styles.of(Role::TitleFocused));
             x += 1;
         }
         if tabs.is_empty() {
-            buf.set_stringn(x, rect.y, format!(" {label} "), usize::from(end.saturating_sub(x)), dim());
+            buf.set_stringn(x, rect.y, format!(" {label} "), usize::from(end.saturating_sub(x)), dim);
         }
         for tab in &tabs {
             if x >= end {
@@ -157,11 +158,11 @@ impl App {
             }
             let text = format!(" {} ", self.tab_label(tab));
             let shown = cells(&text).min(end - x);
-            let mut style = match (Some(tab.id) == selected, focused) {
-                (true, true) => Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD),
-                (true, false) => Style::new().add_modifier(Modifier::REVERSED),
-                _ => Style::new(),
-            };
+            let mut style = styles.of(match (Some(tab.id) == selected, focused) {
+                (true, true) => Role::TabActive,
+                (true, false) => Role::TabActiveUnfocused,
+                _ => Role::TabInactive,
+            });
             if tab.temporary {
                 style = style.add_modifier(Modifier::ITALIC);
             }
@@ -183,7 +184,7 @@ impl App {
         };
         let right_width = cells(&right) + 2;
         if !right.is_empty() && x + right_width < end {
-            buf.set_string(end - right_width, rect.y, format!(" {right} "), dim());
+            buf.set_string(end - right_width, rect.y, format!(" {right} "), dim);
         }
 
         match current {
@@ -192,7 +193,7 @@ impl App {
                 Resource::Projects => {
                     self.set_nav_width(usize::from(inner.width.saturating_sub(1)));
                     let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
-                    let rows = self.nav_mut().render(&entries, inner, buf, focused);
+                    let rows = self.nav_mut().render(&entries, inner, buf, focused, &styles);
                     for (y, key) in rows {
                         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
                         self.record([(row, Hit::NavRow { group: group.to_string(), key })]);
@@ -202,9 +203,9 @@ impl App {
                     let items = attention::items(self.workspaces());
                     let lines: Vec<Line<'static>> = items
                         .iter()
-                        .map(|item| attention::line(self.workspaces(), item, self.glyphs(), self.color()))
+                        .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles))
                         .collect();
-                    let rows = self.panel_mut().render(&lines, &items, inner, buf, focused);
+                    let rows = self.panel_mut().render(&lines, &items, inner, buf, focused, &styles);
                     for (y, index) in rows {
                         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
                         self.record([(row, Hit::AttentionRow { group: group.to_string(), index })]);
@@ -220,12 +221,13 @@ impl App {
 
     fn draw_empty(&self, group: &str, inner: Rect, buf: &mut Buffer) {
         let label = self.live().label(group);
+        let dim = self.styles().of(Role::TextMuted);
         let roles: Vec<&str> = self.live().roles_of(group).iter().map(|role| role.plural()).collect();
-        let mut lines = vec![Line::styled(format!("{label} is empty."), dim())];
+        let mut lines = vec![Line::styled(format!("{label} is empty."), dim)];
         if !roles.is_empty() {
-            lines.push(Line::styled(format!("New {} open here.", roles.join(", ")), dim()));
+            lines.push(Line::styled(format!("New {} open here.", roles.join(", ")), dim));
         }
-        lines.push(Line::styled("Drag a tab here, or Ctrl+K w m moves the focused one.", dim()));
+        lines.push(Line::styled("Drag a tab here, or Ctrl+K w m moves the focused one.", dim));
         Paragraph::new(lines).wrap(Wrap { trim: true }).render(inner, buf);
     }
 
@@ -239,7 +241,13 @@ impl App {
             && inner.width > 4
         {
             // The status sits on the group's bottom border.
-            buf.set_stringn(inner.x + 1, inner.bottom(), format!(" {status} "), usize::from(inner.width - 2), dim());
+            buf.set_stringn(
+                inner.x + 1,
+                inner.bottom(),
+                format!(" {status} "),
+                usize::from(inner.width - 2),
+                self.styles().of(Role::TextMuted),
+            );
         }
         let term = match view {
             Resource::Session { workspace, session } => {
@@ -248,7 +256,7 @@ impl App {
             _ => None,
         };
         if let Some(term) = term {
-            let cursor = terminal::draw(term, inner, buf, self.color());
+            let cursor = terminal::draw(term, inner, buf, self.styles());
             if keys_here {
                 self.set_cursor(cursor);
             }
@@ -274,6 +282,7 @@ impl App {
     /// A placeholder view: what it shows and where, while a terminal has no
     /// screen yet and until documents arrive.
     fn view_lines(&self, view: &Resource, tab: &Tab) -> Vec<Line<'static>> {
+        let (dim, bold) = (self.styles().of(Role::TextMuted), self.styles().of(Role::Title));
         let mut lines = Vec::new();
         match view {
             Resource::Session { workspace, session } => {
@@ -282,7 +291,7 @@ impl App {
                 if let (Some(space), Some(row)) = (space, row) {
                     let glyph = if space.is_agent(row) { Glyph::Agent } else { Glyph::Shell };
                     let title = format!("{} {}", self.glyphs().get(glyph), self.view_label(view));
-                    lines.push(Line::styled(title, Style::new().bold()));
+                    lines.push(Line::styled(title, bold));
                     let project =
                         space.project_of(&row.id).map_or_else(|| "no project".into(), |id| space.project_name(&id));
                     let mut state = format!("{workspace} › {project} · {}", field(row, "state").unwrap_or("unknown"));
@@ -298,21 +307,21 @@ impl App {
                         Some(Attach::Failed(reason)) => format!("The daemon would not attach: {reason}"),
                         _ => "Attaching…".to_string(),
                     };
-                    lines.push(Line::styled(note, dim()));
+                    lines.push(Line::styled(note, dim));
                 } else {
-                    lines.push(Line::styled(session.clone(), Style::new().bold()));
+                    lines.push(Line::styled(session.clone(), bold));
                     lines.push(Line::styled(
                         format!("Not among {workspace}'s agents and shells now: it ended or was removed, or the workspace has not synchronized yet. Nothing is relaunched."),
-                        dim(),
+                        dim,
                     ));
                 }
-                lines.push(Line::styled("Closing this view leaves it running.", dim()));
+                lines.push(Line::styled("Closing this view leaves it running.", dim));
             }
             Resource::File { workspace, path } => {
-                lines.push(Line::styled(format!("{} {path}", self.glyphs().get(Glyph::File)), Style::new().bold()));
+                lines.push(Line::styled(format!("{} {path}", self.glyphs().get(Glyph::File)), bold));
                 lines.push(Line::from(workspace.clone()));
                 lines.push(Line::from(""));
-                lines.push(Line::styled("Opening…", dim()));
+                lines.push(Line::styled("Opening…", dim));
             }
             Resource::Projects | Resource::Attention => {}
         }
@@ -320,7 +329,7 @@ impl App {
         if tab.across {
             routing.push_str(" · shown across projects");
         }
-        lines.push(Line::styled(routing, dim()));
+        lines.push(Line::styled(routing, dim));
         lines
     }
 
@@ -439,8 +448,8 @@ impl App {
     }
 
     fn draw_status(&mut self, status: Rect, buf: &mut Buffer) {
-        let reversed = Style::new().add_modifier(Modifier::REVERSED);
-        buf.set_style(status, reversed);
+        let styles = self.styles().clone();
+        buf.set_style(status, styles.of(Role::SurfaceStrip));
         let (left, right) = self.status_text();
         let mut end = status.right();
         // The buttons go first when space is short; the indicators stay.
@@ -450,24 +459,25 @@ impl App {
             let mut x = end - buttons;
             end = x;
             for (label, hit) in BUTTONS {
-                buf.set_string(x, status.y, "│", reversed);
-                buf.set_string(x + 1, status.y, label, reversed.add_modifier(Modifier::BOLD));
+                buf.set_string(x, status.y, "│", styles.of(Role::Divider));
+                buf.set_string(x + 1, status.y, label, styles.of(Role::Button));
                 self.record([(Rect { x: x + 1, y: status.y, width: cells(label), height: 1 }, hit)]);
                 x += cells(label) + 1;
             }
         }
         if indicators > 0 && end >= status.x + indicators + 10 {
             end -= indicators;
-            buf.set_string(end, status.y, format!("│{right} "), reversed.add_modifier(Modifier::BOLD));
+            buf.set_string(end, status.y, "│", styles.of(Role::Divider));
+            buf.set_string(end + 1, status.y, format!("{right} "), styles.of(Role::Title));
         }
-        buf.set_stringn(status.x, status.y, left, usize::from(end - status.x), reversed);
+        buf.set_stringn(status.x, status.y, left, usize::from(end - status.x), styles.of(Role::Text));
     }
 
     fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
         let Some(mut overlay) = self.take_overlay() else { return };
         match &mut overlay {
             Overlay::About => {
-                let mut lines = about::lines(self.workspaces(), self.glyphs(), self.stats());
+                let mut lines = about::lines(self.workspaces(), self.glyphs(), self.stats(), self.styles());
                 let protocol = match self.graphics().protocol_type() {
                     ratatui_image::picker::ProtocolType::Halfblocks => "half blocks",
                     ratatui_image::picker::ProtocolType::Sixel => "Sixel",
@@ -484,11 +494,11 @@ impl App {
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::GlyphCheck { choice, first } => {
-                let rect = dialog(area, buf, "Glyph check", glyph_check(*choice, *first));
+                let rect = dialog(area, buf, "Glyph check", glyph_check(*choice, *first, self.styles()));
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Help { top } => {
-                let lines = help_lines();
+                let lines = help_lines(self.styles());
                 let room = usize::from(area.height.saturating_sub(4));
                 *top = (*top).min(lines.len().saturating_sub(room));
                 let shown: Vec<Line<'static>> = lines.into_iter().skip(*top).collect();
@@ -497,14 +507,14 @@ impl App {
             }
             Overlay::Picker(picker, target) => {
                 let crumb = self.breadcrumb(target);
-                let (rect, rows) = picker.render(area, buf, Some(&crumb));
+                let (rect, rows) = picker.render(area, buf, Some(&crumb), self.styles());
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, n)| (row, Hit::Picker(n))));
             }
             Overlay::Context(menu) => {
                 let crumb = self.breadcrumb(&menu.target);
                 let target = menu.target.clone();
-                let (rect, rows) = menu.render(area, buf, &crumb, &|cmd| self.check(cmd, &target));
+                let (rect, rows) = menu.render(area, buf, &crumb, &|cmd| self.check(cmd, &target), self.styles());
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
             }
@@ -513,9 +523,9 @@ impl App {
                     Line::from(format!("No clipboard took the copy: {reason}.")),
                     Line::from("Select the text below to copy it; most terminals select with Shift+drag."),
                     Line::from(""),
-                    Line::styled(text.clone(), Style::new().add_modifier(Modifier::REVERSED)),
+                    Line::styled(text.clone(), self.styles().of(Role::Selection)),
                     Line::from(""),
-                    Line::styled("Esc or Enter closes", dim()),
+                    Line::styled("Esc or Enter closes", self.styles().of(Role::TextMuted)),
                 ];
                 let rect = dialog(area, buf, "Copy", lines);
                 self.record([(rect, Hit::Overlay)]);
@@ -541,9 +551,10 @@ impl App {
 }
 
 /// Shortcut help, generated from the registry.
-pub fn help_lines() -> Vec<Line<'static>> {
+pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
+    let (dim, bold) = (styles.of(Role::TextMuted), styles.of(Role::Title));
     let mut lines = vec![
-        Line::styled("Ctrl+K opens commands everywhere, terminals included.", Style::new().bold()),
+        Line::styled("Ctrl+K opens commands everywhere, terminals included.", bold),
         Line::from(
             "Ctrl+P (or F1, Ctrl+Shift+P) opens the command palette with > typed; Backspace past the > finds files by name, and > goes back.",
         ),
@@ -563,14 +574,14 @@ pub fn help_lines() -> Vec<Line<'static>> {
     ];
     for category in Category::ALL {
         lines.push(Line::from(""));
-        lines.push(Line::styled(format!("{}  {}", category.key(), category.label()), Style::new().bold()));
+        lines.push(Line::styled(format!("{}  {}", category.key(), category.label()), bold));
         for cmd in Cmd::in_category(category) {
             let meta = cmd.meta();
             let mut spans = vec![Span::raw(format!("  {:<28} {}", cmd.keys(), meta.label))];
             if let Needs::Later(reason) = meta.needs {
-                spans.push(Span::styled(format!("  {reason}"), dim()));
+                spans.push(Span::styled(format!("  {reason}"), dim));
             } else {
-                spans.push(Span::styled(format!("  {}", meta.about), dim()));
+                spans.push(Span::styled(format!("  {}", meta.about), dim));
             }
             lines.push(Line::from(spans));
         }
@@ -579,19 +590,19 @@ pub fn help_lines() -> Vec<Line<'static>> {
 }
 
 /// The glyph check: a sample row in each set, the highlighted one marked.
-fn glyph_check(choice: usize, first: bool) -> Vec<Line<'static>> {
+fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>> {
     let mut lines =
         vec![Line::from("Pick the row whose marks each fill one cell, with the bars in line."), Line::from("")];
     for (index, set) in GlyphSet::ALL.iter().enumerate() {
         let caret = if index == choice { "›" } else { " " };
         let text = format!("{caret} {} {:<8} {}", index + 1, set.name(), sample(*set));
-        let style = if index == choice { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
+        let style = styles.of(if index == choice { Role::SurfaceSelected } else { Role::Text });
         lines.push(Line::styled(text, style));
     }
     lines.push(Line::from(""));
     lines.push(Line::styled(
         "nerd needs a Nerd Font Mono font. Use ascii if your terminal draws ambiguous-width characters double-wide.",
-        dim(),
+        styles.of(Role::TextMuted),
     ));
     let escape = if first { "Esc keeps nerd" } else { "Esc cancels" };
     lines.push(Line::from(format!("↑↓ or 1–3 choose · Enter use · {escape} · Help › Glyph check reopens this")));

@@ -17,7 +17,6 @@ use std::fmt::Write as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use scryne_protocol::methods::EntryKind;
 use scryne_protocol::types::{Id, Location, Name};
@@ -34,6 +33,7 @@ use super::location::{Browser, Row, Step};
 use super::newfile::parts;
 use super::panels::Resource;
 use super::render::Cancel;
+use super::style::Role;
 
 /// Which command a dialog is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -733,8 +733,8 @@ impl App {
     }
 
     pub(super) fn draw_entry(&mut self, dialog: &Dialog, area: Rect, buf: &mut Buffer) {
-        let dim = Style::new().add_modifier(Modifier::DIM);
-        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let (dim, bold, input) =
+            (self.styles().of(Role::TextMuted), self.styles().of(Role::Title), self.styles().of(Role::Input));
         let subject = &dialog.subject;
         let project = subject
             .project
@@ -755,14 +755,14 @@ impl App {
                 }
                 Op::NewFolder => {
                     lines.push(Line::from(format!("In {} · {place}", subject.path)));
-                    lines.push(Line::styled(format!("Name: {}▏", dialog.name), bold));
+                    lines.push(Line::styled(format!("Name: {}▏", dialog.name), input));
                     lines.push(Line::styled("Use / for folders inside it; any that are missing are made.", dim));
                     vec![('\n', "Make folder".into()), ('\u{1b}', "Cancel".into())]
                 }
                 Op::Rename | Op::Duplicate => {
                     let verb = if dialog.op == Op::Rename { "Rename" } else { "Duplicate" };
                     lines.push(Line::from(format!("{verb} {} · {place}", subject.path)));
-                    lines.push(Line::styled(format!("Name: {}▏", dialog.name), bold));
+                    lines.push(Line::styled(format!("Name: {}▏", dialog.name), input));
                     let what =
                         if dialog.op == Op::Rename { "Open documents follow it." } else { "The copy goes beside it." };
                     lines.push(Line::styled(what, dim));
@@ -775,7 +775,7 @@ impl App {
                         lines.push(Line::styled(format!("To: {}", browser.crumb(self.workspaces())), bold));
                     }
                     rows = self.browser_rows(dialog);
-                    lines.push(Line::styled(format!("Name: {}▏", dialog.name), bold));
+                    lines.push(Line::styled(format!("Name: {}▏", dialog.name), input));
                     lines.push(Line::styled("↑↓ select · → or Enter opens · ← up · Enter on ✓ chooses", dim));
                     vec![('\n', "Open or choose".into()), ('\u{1b}', "Cancel".into())]
                 }
@@ -816,7 +816,7 @@ impl App {
         let mut all: Vec<Line<'static>> = lines[..header].to_vec();
         all.extend(std::iter::repeat_n(Line::from(""), shown));
         all.extend(lines[header..].iter().cloned());
-        let (rect, buttons) = choice_dialog(area, buf, dialog.title(), all, &choices);
+        let (rect, buttons) = choice_dialog(area, buf, dialog.title(), all, &choices, self.styles());
         self.record([(rect, Hit::Overlay)]);
         if let Some(browser) = &dialog.browser
             && !rows.is_empty()
@@ -832,7 +832,7 @@ impl App {
             let top = inner.y + u16::try_from(above).unwrap_or(u16::MAX);
             let height = u16::try_from(shown).unwrap_or(u16::MAX).min(inner.bottom().saturating_sub(top));
             let list = Rect { x: inner.x, y: top, width: inner.width, height };
-            for (rect, index) in browser.render(&rows, list, buf) {
+            for (rect, index) in browser.render(&rows, list, buf, self.styles()) {
                 self.record([(rect, Hit::Picker(index))]);
             }
         }
@@ -842,16 +842,16 @@ impl App {
     pub(super) fn draw_progress(&mut self, selected: usize, area: Rect, buf: &mut Buffer) {
         let mut lines = Vec::new();
         for (index, running) in self.operations().running.values().enumerate() {
-            let style = if index == selected { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
+            let style = self.styles().of(if index == selected { Role::SurfaceSelected } else { Role::Text });
             lines.push(Line::styled(running.label.clone(), style));
             let progress = running.progress.clone().unwrap_or_else(|| "starting…".into());
-            lines.push(Line::styled(format!("  {progress}"), Style::new().add_modifier(Modifier::DIM)));
+            lines.push(Line::styled(format!("  {progress}"), self.styles().of(Role::TextMuted)));
         }
         if lines.is_empty() {
             lines.push(Line::from("Nothing is running."));
         }
         let choices = [('c', "Cancel".to_string()), ('\u{1b}', "Hide".to_string())];
-        let (rect, buttons) = choice_dialog(area, buf, "File operations", lines, &choices);
+        let (rect, buttons) = choice_dialog(area, buf, "File operations", lines, &choices, self.styles());
         self.record([(rect, Hit::Overlay)]);
         self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }

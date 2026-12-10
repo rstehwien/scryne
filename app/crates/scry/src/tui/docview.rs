@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use ratatui_image::sliced::{SignedPosition, SlicedImage};
@@ -36,6 +36,7 @@ use super::model::field;
 use super::panels::{ProjectRef, Resource, Tab};
 use super::places;
 use super::render::{Done, For, Job, Work};
+use super::style::{self, Styles};
 
 /// The largest document read whole.
 pub const TEXT_LIMIT: u64 = 16 * 1024 * 1024;
@@ -164,13 +165,9 @@ fn key_of(resource: &Resource) -> Option<DocKey> {
     }
 }
 
-fn dim() -> Style {
-    Style::new().add_modifier(Modifier::DIM)
-}
-
-/// A style without colors, for `NO_COLOR`.
-fn tint(style: Style, color: bool) -> Style {
-    if color { style } else { Style::new().add_modifier(style.add_modifier) }
+/// Quiet text: notes, placeholders, reasons.
+fn muted(styles: &Styles) -> Style {
+    styles.of(style::Role::TextMuted)
 }
 
 fn draw_line(line: Line<'_>, x: u16, y: u16, width: u16, buf: &mut Buffer) {
@@ -480,7 +477,7 @@ impl App {
     /// The renderings a view on screen needs, and the images its Preview
     /// embeds.
     fn render_jobs(&mut self, view: &Shown, effects: &mut Vec<Effect>) {
-        let (color, graphics) = (self.color(), self.documents().settings().graphics);
+        let (styles, graphics) = (self.styles().clone(), self.documents().settings().graphics);
         let picker = Box::new(self.graphics().clone());
         let protocol = format!("{:?} {:?}", self.graphics().protocol_type(), self.graphics().font_size());
         let format = document::format_of(&view.key.1);
@@ -523,12 +520,12 @@ impl App {
         let mut reads: Vec<(String, Location)> = Vec::new();
         match (view.presentation, format) {
             (Presentation::Preview, Format::Markdown) => {
-                let stamp = format!("{generation} {width} {color}");
+                let stamp = format!("{generation} {width} {}", styles.stamp());
                 let made = doc.preview.as_ref().map(|made| made.stamp.clone());
                 jobs.extend(doc.job(key, For::Preview, &stamp, made.as_deref(), || Work::Markdown {
                     text,
                     width,
-                    color,
+                    styles: styles.clone(),
                 }));
                 let stamp = format!("{cols}x{rows} {protocol}");
                 for (embed, place) in embeds.into_iter().zip(places) {
@@ -597,12 +594,12 @@ impl App {
                     jobs.extend(doc.job(key, For::Diff, &stamp, made.as_deref(), || Work::Diff {
                         patch: text,
                         hint,
-                        color,
+                        styles: styles.clone(),
                     }));
                 }
             }
             _ => {
-                if color && !binary {
+                if styles.color() && !binary {
                     let stamp = generation.to_string();
                     let made = doc.source.as_ref().map(|made| made.stamp.clone());
                     jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight { text, hint }));
@@ -882,29 +879,31 @@ impl App {
             *x += width;
             Some(rect)
         };
-        put(&mut x, "[", dim(), buf);
+        let styles = self.styles().clone();
+        put(&mut x, "[", muted(&styles), buf);
         for (index, choice) in Presentation::ALL.into_iter().enumerate() {
             if index > 0 {
-                put(&mut x, separator, dim(), buf);
+                put(&mut x, separator, muted(&styles), buf);
             }
             let label = format!(" {} ", choice.label());
             let width = u16::try_from(label.len()).unwrap_or(u16::MAX);
             let rect = Rect { x, y: body.y, width, height: 1 };
             let hovered = self.pointer().is_some_and(|(px, py)| rect.contains((px, py).into()));
-            let style = if choice == presentation {
-                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+            let role = if choice == presentation {
+                style::Role::TabActive
             } else if self.switch_unavailable(tab, choice).is_some() {
-                dim()
+                style::Role::TextDisabled
             } else if hovered {
-                Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                style::Role::TabHover
             } else {
-                Style::new()
+                style::Role::Text
             };
+            let style = styles.of(role);
             let Some(rect) = put(&mut x, &label, style, buf) else { break };
             let hit = Hit::Presentation { group: group.clone(), tab, presentation: choice };
             self.record([(rect, hit)]);
         }
-        put(&mut x, "]", dim(), buf);
+        put(&mut x, "]", muted(&styles), buf);
         x
     }
 
@@ -980,13 +979,13 @@ impl App {
         let end = body.right();
         if x + 1 < end {
             let status = self.document_status(key, presentation);
-            buf.set_stringn(x + 1, body.y, status, usize::from(end - x - 1), dim());
+            buf.set_stringn(x + 1, body.y, status, usize::from(end - x - 1), muted(self.styles()));
         }
         let area = Rect { y: body.y + 1, height: body.height.saturating_sub(1), ..body };
         if area.height == 0 {
             return;
         }
-        let color = self.color();
+        let styles = self.styles().clone();
         let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
         let format = document::format_of(&key.1);
         let point = self.point();
@@ -995,7 +994,7 @@ impl App {
             && point.tab == Some(tab)
             && self.panels().tab(tab).is_some_and(|found| found.group == self.focus());
         let Some(doc) = self.documents_mut().get_mut(key) else {
-            Paragraph::new(Line::styled("Opening…", dim())).render(area, buf);
+            Paragraph::new(Line::styled("Opening…", muted(&styles))).render(area, buf);
             return;
         };
         settle(doc);
@@ -1005,14 +1004,14 @@ impl App {
                 None if live => "Reading…".into(),
                 None => format!("{} is not connected; the text appears once it is.", key.0),
             };
-            Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
+            Paragraph::new(Line::styled(text, muted(&styles))).wrap(Wrap { trim: false }).render(area, buf);
             return;
         }
         let mut hits = Vec::new();
         match (presentation, format) {
-            (Presentation::Diff, _) => draw_diff(doc, area, buf, color),
+            (Presentation::Diff, _) => draw_diff(doc, area, buf, &styles),
             (Presentation::Preview, Format::Markdown) => {
-                draw_preview(doc, area, buf, color, focused);
+                draw_preview(doc, area, buf, &styles, focused);
                 hits = (0..area.height)
                     .map(|y| {
                         let row = doc.scroll(Presentation::Preview) + usize::from(y);
@@ -1020,9 +1019,9 @@ impl App {
                     })
                     .collect();
             }
-            (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf),
+            (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf, &styles),
             _ => {
-                let (cursor, gutter) = draw_source(doc, area, buf, color);
+                let (cursor, gutter) = draw_source(doc, area, buf, &styles);
                 if focused {
                     self.set_cursor(cursor);
                 }
@@ -1129,9 +1128,12 @@ fn clamp(doc: &mut Document, presentation: Presentation, total: usize, height: u
     top
 }
 
-fn styled(line: &Line<'static>, color: bool) -> Line<'static> {
+fn styled(line: &Line<'static>, styles: &Styles) -> Line<'static> {
     Line::from(
-        line.spans.iter().map(|span| Span::styled(span.content.clone(), tint(span.style, color))).collect::<Vec<_>>(),
+        line.spans
+            .iter()
+            .map(|span| Span::styled(span.content.clone(), styles.content(span.style)))
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -1162,14 +1164,14 @@ fn shift(line: &Line<'static>, scrolled: usize) -> Line<'static> {
 /// Draws Source: the buffer's lines, or the bytes as read when they are
 /// not editable text. Returns the cursor's screen position and the
 /// gutter's width.
-fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) -> (Option<(u16, u16)>, u16) {
+fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) -> (Option<(u16, u16)>, u16) {
     let Some(text) = doc.text().cloned() else { return (None, 0) };
     if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
         let text = format!(
             "A binary file of {} bytes; Source shows text. Open in default app shows it.",
             content.version.length.0
         );
-        Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
+        Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
         return (None, 0);
     }
     let total = doc.buffer.as_ref().map_or_else(|| text.lines().count(), super::buffer::Buffer::lines).max(1);
@@ -1207,12 +1209,12 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) ->
         };
         let y = area.y + u16::try_from(row).unwrap_or(0);
         let label = format!("{:>width$} ", number + 1, width = usize::from(gutter.saturating_sub(1)));
-        buf.set_stringn(area.x, y, label, usize::from(gutter), dim());
+        buf.set_stringn(area.x, y, label, usize::from(gutter), styles.of(style::Role::Gutter));
         // Highlighting from an earlier generation still fits a line whose text is unchanged.
         let line = highlighted
             .and_then(|lines| lines.get(number))
             .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == line_text)
-            .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, color));
+            .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, styles));
         draw_line(shift(&line, scrolled), area.x + gutter, y, area.width.saturating_sub(gutter), buf);
     }
     let shown = cursor.and_then(|(line, column)| {
@@ -1223,7 +1225,7 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) ->
     (shown, gutter)
 }
 
-fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
+fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) {
     let target = doc.diff_target.label();
     let patch = match &doc.patch {
         None => {
@@ -1232,12 +1234,12 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
             } else {
                 "Not in a Git repository the daemon found, so there is no diff.".to_string()
             };
-            Paragraph::new(Line::styled(text, dim())).render(area, buf);
+            Paragraph::new(Line::styled(text, muted(styles))).render(area, buf);
             return;
         }
         Some(Made { value: Err(reason), .. }) => {
             let text = format!("The diff could not be read: {reason}");
-            Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
+            Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
             return;
         }
         Some(Made { value: Ok(patch), stamp }) => (patch.clone(), stamp.clone()),
@@ -1253,11 +1255,11 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
     if patch.text.is_empty() {
         notes.push("no changes".into());
     }
-    let header = Line::styled(notes.join(" · "), dim().add_modifier(Modifier::ITALIC));
+    let header = Line::styled(notes.join(" · "), muted(styles).add_modifier(Modifier::ITALIC));
     draw_line(header, area.x, area.y, area.width, buf);
     let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     let lines: Vec<Line<'static>> = match doc.diff.as_ref().filter(|made| made.stamp == stamp) {
-        Some(Made { value: Ok(lines), .. }) => lines.iter().map(|line| styled(line, color)).collect(),
+        Some(Made { value: Ok(lines), .. }) => lines.iter().map(|line| styled(line, styles)).collect(),
         _ => patch.text.lines().map(|line| Line::from(line.to_string())).collect(),
     };
     let top = clamp(doc, Presentation::Diff, lines.len(), body.height);
@@ -1267,16 +1269,16 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool) {
     }
 }
 
-fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool, focused: bool) {
+fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles, focused: bool) {
     let rows = match doc.preview.as_ref().map(|made| &made.value) {
         Some(Ok(rendered)) => doc.rows(rendered),
         Some(Err(reason)) => {
             let text = format!("Preview could not lay it out ({reason}); Ctrl+K e s shows Source.");
-            Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
+            Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
             return;
         }
         None => {
-            Paragraph::new(Line::styled("Laying out…", dim())).render(area, buf);
+            Paragraph::new(Line::styled("Laying out…", muted(styles))).render(area, buf);
             return;
         }
     };
@@ -1294,7 +1296,7 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool, f
     let top = clamp(doc, Presentation::Preview, rows.len(), area.height);
     let selected = doc.selected;
     let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return };
-    let note = tint(Style::new().fg(Color::Yellow).add_modifier(Modifier::ITALIC), color);
+    let note = styles.of(style::Role::AttentionInput).add_modifier(Modifier::ITALIC);
     let mut pictured = BTreeSet::new();
     for (row, shown) in rows.iter().enumerate().skip(top).take(usize::from(area.height)) {
         let y = area.y + u16::try_from(row - top).unwrap_or(0);
@@ -1302,7 +1304,7 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool, f
         match (shown, piece) {
             (Row::Line(_), Some(Piece::Line(line))) => {
                 let spans: Vec<Span<'static>> =
-                    line.spans.iter().map(|span| Span::styled(span.text.clone(), tint(span.style, color))).collect();
+                    line.spans.iter().map(|span| Span::styled(span.text.clone(), styles.content(span.style))).collect();
                 draw_line(Line::from(spans), area.x, y, area.width, buf);
             }
             (Row::Picture { piece, row: offset }, Some(Piece::Visual(visual))) => {
@@ -1324,7 +1326,7 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool, f
                     let spans: Vec<Span<'static>> = fallback
                         .spans
                         .iter()
-                        .map(|span| Span::styled(span.text.clone(), tint(span.style, color)))
+                        .map(|span| Span::styled(span.text.clone(), styles.content(span.style)))
                         .collect();
                     draw_line(Line::from(spans), area.x, y, area.width, buf);
                 }
@@ -1332,13 +1334,13 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, color: bool, f
             _ => {}
         }
         if focused && row == selected && !matches!(shown, Row::Picture { .. }) {
-            buf.set_style(Rect { y, height: 1, ..area }, Style::new().add_modifier(Modifier::REVERSED));
+            buf.set_style(Rect { y, height: 1, ..area }, styles.of(style::Role::SurfaceSelected));
         }
     }
 }
 
 /// An image file's Preview: its picture, or why not.
-fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer) {
+fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) {
     match doc.pictures.get("document").map(|(_, slot)| slot) {
         Some(Slot::Ready(picture)) => {
             let rows = usize::from(picture.rows);
@@ -1350,9 +1352,9 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer) {
         }
         Some(Slot::Failed(reason)) => {
             let text = format!("The image is not shown: {reason}");
-            Paragraph::new(Line::styled(text, dim())).wrap(Wrap { trim: false }).render(area, buf);
+            Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
         }
-        Some(Slot::Rendering) | None => Paragraph::new(Line::styled("Rendering…", dim())).render(area, buf),
+        Some(Slot::Rendering) | None => Paragraph::new(Line::styled("Rendering…", muted(styles))).render(area, buf),
     }
 }
 
