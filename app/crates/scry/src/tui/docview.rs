@@ -1144,7 +1144,9 @@ impl App {
             return;
         };
         settle(doc);
-        if doc.text().is_none() {
+        // Diff needs no text of the file: a deleted file shows its last
+        // committed text there.
+        if doc.text().is_none() && presentation != Presentation::Diff {
             let text = match &doc.problem {
                 Some(problem) => problem.clone(),
                 None if live => "Reading…".into(),

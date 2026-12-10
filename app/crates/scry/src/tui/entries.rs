@@ -591,6 +591,10 @@ impl App {
     /// and the folders it touched are listed again.
     fn done(&mut self, dialog: &Dialog, work: &Work, destination: Option<&Destination>, done: &Done) {
         let subject = &dialog.subject;
+        self.files_changed(&subject.workspace);
+        if let Some(destination) = destination {
+            self.files_changed(&destination.workspace);
+        }
         let parent = subject.segments[..subject.segments.len().saturating_sub(1)].to_vec();
         let mut extra = String::new();
         if done.replaced {

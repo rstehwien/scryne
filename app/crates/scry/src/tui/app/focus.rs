@@ -14,8 +14,9 @@ use crate::tui::commands::{Cmd, Item};
 use crate::tui::layout::{Divider, Layouts, Live, Request, Role};
 use crate::tui::menus::Direction;
 use crate::tui::model::field;
+use crate::tui::navigator::FilesFilter;
 use crate::tui::panels::{Panels, ProjectRef, Resource, Tab};
-use crate::tui::persist::{Disclosure, State};
+use crate::tui::persist::{Disclosure, SavedFilter, State};
 
 /// What only focus and layout use.
 #[derive(Default)]
@@ -163,6 +164,14 @@ impl App {
                 Some((workspace.clone(), id(project)?, id(root)?, segments.clone()))
             })
             .collect();
+        self.nav.filters = disclosure
+            .files_filters
+            .iter()
+            .filter_map(|saved| {
+                let filter = FilesFilter { changed: saved.changed, text: saved.text.clone(), hidden: saved.hidden };
+                Some(((saved.workspace.clone(), id(&saved.project)?), filter))
+            })
+            .collect();
     }
 
     /// The client state to save.
@@ -193,6 +202,17 @@ impl App {
                     .iter()
                     .map(|(workspace, project, root, segments)| {
                         (workspace.clone(), project.as_str().to_string(), root.as_str().to_string(), segments.clone())
+                    })
+                    .collect(),
+                files_filters: nav
+                    .filters
+                    .iter()
+                    .map(|((workspace, project), filter)| SavedFilter {
+                        workspace: workspace.clone(),
+                        project: project.as_str().to_string(),
+                        changed: filter.changed,
+                        text: filter.text.clone(),
+                        hidden: filter.hidden,
                     })
                     .collect(),
                 collapsed_sections: Vec::new(),

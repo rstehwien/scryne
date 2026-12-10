@@ -37,6 +37,19 @@ pub struct Search {
     index: Mutex<HashMap<Id, Index>>,
 }
 
+impl Search {
+    /// The daemon changed `path` itself (a save that created a file, a new
+    /// folder, a rename, copy or delete): the name index of every root
+    /// holding it, or held by it, is dropped, so the next search walks it
+    /// again instead of waiting out [`INDEX_AGE`].
+    pub fn touched(&self, workspace: &crate::workspace::Workspace, path: &Path) {
+        let mut index = self.index.lock().expect("index lock");
+        index.retain(|root, _| {
+            workspace.root_path(root).is_some_and(|base| !path.starts_with(&base) && !base.starts_with(path))
+        });
+    }
+}
+
 /// A walker over `root` with the ignore rules every search uses.
 fn walker(root: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);

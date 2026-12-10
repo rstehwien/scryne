@@ -134,6 +134,14 @@ fn take(counter: &AtomicUsize, limit: u32) -> bool {
 }
 
 impl Shared {
+    /// The daemon changed the entry at `path` itself: repositories holding
+    /// it are observed again soon, and the name indexes of roots holding it
+    /// are dropped.
+    pub fn touched(&self, path: &std::path::Path) {
+        self.git.touched(path);
+        self.search.touched(&self.workspace, path);
+    }
+
     pub fn new(
         workspace_id: Id,
         limits: Limits,

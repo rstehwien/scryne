@@ -81,6 +81,8 @@ impl Category {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cmd {
     FindFile,
+    ShowAllFiles,
+    ShowHiddenFiles,
     NewFileHere,
     NewFolder,
     Rename,
@@ -242,8 +244,10 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 81] = [
         Self::FindFile,
+        Self::ShowAllFiles,
+        Self::ShowHiddenFiles,
         Self::NewFileHere,
         Self::NewFolder,
         Self::Rename,
@@ -346,6 +350,28 @@ impl Cmd {
                     'o',
                     Needs::Nothing,
                     "Every file under the active project's roots, by name, and its changes; also Ctrl+P, Backspace",
+                )
+            },
+            Self::ShowAllFiles => Meta {
+                aliases: "filter all clear unfiltered every file tree",
+                ..m(
+                    "file.show-all",
+                    "Show all files",
+                    Files,
+                    'u',
+                    Needs::Project,
+                    "The project's Files filter: All, clearing Changed and the name filter",
+                )
+            },
+            Self::ShowHiddenFiles => Meta {
+                aliases: "dot files hidden filter toggle invisible",
+                ..m(
+                    "file.show-hidden",
+                    "Show hidden files",
+                    Files,
+                    'i',
+                    Needs::Project,
+                    "Turns the project's hidden entries on or off in Files; on by default",
                 )
             },
             Self::NewFileHere => Meta {
@@ -1017,6 +1043,11 @@ pub enum Item {
         workspace: String,
         path: String,
     },
+    /// A project's Files filter bar.
+    Files {
+        workspace: String,
+        project: Id,
+    },
 }
 
 impl Item {
@@ -1029,7 +1060,8 @@ impl Item {
             | Self::Change { workspace, .. }
             | Self::Root { workspace, .. }
             | Self::Entry { workspace, .. }
-            | Self::File { workspace, .. } => Some(workspace),
+            | Self::File { workspace, .. }
+            | Self::Files { workspace, .. } => Some(workspace),
         }
     }
 
@@ -1040,6 +1072,7 @@ impl Item {
             | Self::Change { workspace, project, .. }
             | Self::Root { workspace, project, .. }
             | Self::Entry { workspace, project, .. }
+            | Self::Files { workspace, project }
             | Self::Session { workspace, project: Some(project), .. } => Some((workspace, project)),
             _ => None,
         }
@@ -1084,6 +1117,7 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             WorkspaceSettings,
         ],
         Item::Project(..) => vec![ActivateProject, ShowChanges, NewFileHere, NewFolder, NewAgentHere, NewShellHere],
+        Item::Files { .. } => vec![Cmd::ShowAllFiles, ShowChanges, Cmd::ShowHiddenFiles, NewFileHere, NewFolder],
         Item::Session { .. } => vec![Open, TakeControl, FitTerminal, ScrollHistory, DismissAttention, EndSession],
         Item::Change { .. } | Item::Entry { folder: false, .. } => vec![
             Open,

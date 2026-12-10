@@ -534,6 +534,7 @@ fn a_create_conflict_keeps_the_draft_and_review_shows_the_existing_file() {
         group: None,
     };
     app.invoke(Cmd::ReviewChanges, target);
+    assert!(app.nav().files_filter("alpha", &id("p1")).changed, "Review changes sets its project's Changed");
     let shown = draw(&mut app);
     assert!(shown.contains("already exists") && shown.contains("Base · none: a new file"), "{shown}");
     assert!(shown.contains("Theirs.") && shown.contains("Mine."), "{shown}");
@@ -618,4 +619,239 @@ fn new_file_here_replaces_an_open_tab_whose_file_is_gone() {
     let doc = &app.docs()[&spec()];
     assert!(doc.new_file && doc.problem.is_none() && doc.editable().is_ok());
     assert_eq!((tab_of(&app, SPEC), app.panels().tabs.len()), (tab, tabs), "the same tab");
+}
+
+/// The name searches asked for: request, project and query.
+fn name_searches(effects: &[Effect]) -> Vec<(u64, String, String)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Names { request, project, query, .. })) => {
+                Some((*request, project.as_str().to_string(), query.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The navigator's row holding `text`, as `draw` shows it: its 37 cells
+/// left of the divider, their right blanks trimmed.
+fn row_with(shown: &str, text: &str) -> String {
+    let line = shown.lines().find(|line| line.contains(text)).unwrap_or_default();
+    line.chars().take(37).collect::<String>().trim_end().to_string()
+}
+
+/// The navigator's column of the screen `draw` shows.
+fn navigator_of(shown: &str) -> String {
+    shown.lines().map(|line| line.chars().take(37).collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
+/// Changes in atlas for the filter tests: a modified README, a deleted
+/// file in docs, and a modified file in a hidden folder.
+fn atlas_changes(app: &mut App) {
+    let file = |path: &str, status: &str| ChangedFile {
+        path: path.into(),
+        status: status.into(),
+        staged: false,
+        unstaged: true,
+    };
+    let files =
+        vec![file(".github/ci.yml", "modified"), file("README.md", "modified"), file("docs/gone.md", "deleted")];
+    update(app, Update::Repository { id: id("g1"), changes: Some(Changes { files, truncated: false }) });
+}
+
+/// Spec Files tree 5 and 7: Changed shows only changed files and the
+/// folders above them, expanded, with no folder listed, a deleted file
+/// lettered `D` and opening in Diff; Enter on the filter bar switches
+/// between Changed and All, and Show hidden files off leaves hidden
+/// entries out.
+#[test]
+fn changed_shows_changed_files_and_the_folders_above_them_and_a_deleted_file_opens_in_diff() {
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    app.focus_group("projects");
+    atlas_changes(&mut app);
+    settle(&mut app);
+    listed(&mut app, folder("r1", &[]), true, vec![dir(".github"), dir("docs"), file("README.md")], None);
+    let shown = draw(&mut app);
+    assert!(
+        row_with(&shown, "▸ docs").ends_with('±') && row_with(&shown, "All │ Changed").contains("⌕ filter"),
+        "{shown}"
+    );
+    let bar = Key::Filter("alpha".into(), id("p1"));
+    app.select_row(bar.clone());
+    press(&mut app, KeyCode::Enter);
+    assert!(app.nav().files_filter("alpha", &id("p1")).changed);
+    let shown = draw(&mut app);
+    let at = |text: &str| shown.find(text).unwrap_or_else(|| panic!("{text} in {shown}"));
+    assert!(
+        at("▾ .github") < at("· ci.yml") && at("· ci.yml") < at("▾ docs") && at("▾ docs") < at("· gone.md"),
+        "{shown}"
+    );
+    assert!(at("· gone.md") < at("· README.md"), "{shown}");
+    assert!(row_with(&shown, "· gone.md").ends_with('D') && row_with(&shown, "· README.md").ends_with('M'), "{shown}");
+    assert!(lists(&settle(&mut app)).is_empty(), "a filtered tree lists no folder");
+    // Its folders stay expanded; Left goes to the row above.
+    let docs = Key::Folder("alpha".into(), id("p1"), id("r1"), vec!["docs".into()]);
+    app.select_row(docs.clone());
+    press(&mut app, KeyCode::Left);
+    assert!(draw(&mut app).contains("▾ docs") && app.nav().selected != Some(docs));
+    assert!(!app.nav().folder_expanded("alpha", &id("p1"), &id("r1"), &["docs".into()]), "All's expansion untouched");
+
+    // Show hidden files off: the hidden folder's change goes too.
+    let files = Target { item: crate::tui::app::nav_item(&bar), tab: None, group: None };
+    assert!(crate::tui::commands::context(&files).contains(&Cmd::ShowHiddenFiles));
+    app.invoke(Cmd::ShowHiddenFiles, files.clone());
+    let shown = draw(&mut app);
+    assert!(!shown.contains(".github") && shown.contains("· gone.md"), "{shown}");
+
+    // A deleted file opens as its last committed text, in Diff.
+    app.select_row(Key::File("alpha".into(), id("p1"), id("r1"), vec!["docs".into(), "gone.md".into()]));
+    press(&mut app, KeyCode::Enter);
+    let gone = Resource::File { workspace: "alpha".into(), path: "/s/atlas/docs/gone.md".into() };
+    assert_eq!(app.presentation_of(&gone), Presentation::Diff);
+
+    // Enter on the bar again: All, every entry listed, hidden ones still left out.
+    app.focus_group("projects");
+    app.select_row(bar);
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.nav().files_filter("alpha", &id("p1")).changed);
+    let shown = navigator_of(&draw(&mut app));
+    assert!(shown.contains("▸ docs") && !shown.contains(".github") && !shown.contains("gone.md"), "{shown}");
+    app.invoke(Cmd::ShowHiddenFiles, files);
+    assert!(draw(&mut app).contains("▸ .github"));
+}
+
+/// Spec Files tree 5: the name filter asks the daemon's name index for the
+/// project and keeps the hits whose file name holds the text, the folders
+/// above them expanded; it says while it searches, when the hits were cut
+/// and when none is kept, asks again when the project's files change, and
+/// All clears it.
+#[test]
+fn the_name_filter_keeps_name_index_hits_whose_name_holds_the_text() {
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    app.focus_group("projects");
+    atlas_changes(&mut app);
+    settle(&mut app);
+    let bar = Key::Filter("alpha".into(), id("p1"));
+    app.select_row(bar.clone());
+    typed(&mut app, "rout");
+    assert!(draw(&mut app).contains("Searching names…"));
+    let [(first, project, query)] = &name_searches(&settle(&mut app))[..] else { panic!("one search") };
+    assert_eq!((project.as_str(), query.as_str()), ("p1", "rout"));
+    typed(&mut app, "e");
+    assert!(name_searches(&settle(&mut app)).is_empty(), "one search in flight");
+    let hit = |path: &[&str]| NameHit { file: folder("r1", path), score: 100 };
+    // `tools/run_out.py` matches the characters in order, not the text.
+    let items = vec![hit(&["src", "routes.rs"]), hit(&["images", "Routes.svg"]), hit(&["tools", "run_out.py"])];
+    update(&mut app, Update::Names { request: *first, outcome: Ok(NameHits { items, truncated: true }) });
+    let [(second, _, query)] = &name_searches(&settle(&mut app))[..] else { panic!("the waiting text") };
+    assert_eq!(query, "route");
+    let items = vec![hit(&["src", "routes.rs"]), hit(&["images", "Routes.svg"]), hit(&["README.md"])];
+    update(&mut app, Update::Names { request: *second, outcome: Ok(NameHits { items, truncated: true }) });
+    let shown = draw(&mut app);
+    let at = |text: &str| shown.find(text).unwrap_or_else(|| panic!("{text} in {shown}"));
+    assert!(at("▾ images") < at("· Routes.svg") && at("· Routes.svg") < at("▾ src") && at("▾ src") < at("· routes.rs"));
+    assert!(
+        !shown.contains("run_out") && !shown.contains("README") && shown.contains("type more to narrow"),
+        "{shown}"
+    );
+    assert!(row_with(&shown, "All │ Changed").contains("⌕ route"), "{shown}");
+    assert!(name_searches(&settle(&mut app)).is_empty(), "answered");
+
+    // The project's files changed: the same text is asked again.
+    atlas_changes(&mut app);
+    let [(third, _, query)] = &name_searches(&settle(&mut app))[..] else { panic!("asked again") };
+    assert_eq!(query, "route");
+    update(&mut app, Update::Names { request: *third, outcome: Ok(NameHits { items: Vec::new(), truncated: false }) });
+    assert!(draw(&mut app).contains("No file's name contains “route”"));
+
+    // With Changed the name narrows the changes, and searches nothing.
+    app.select_row(bar.clone());
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    typed(&mut app, "ad");
+    let shown_filter = app.nav().files_filter("alpha", &id("p1"));
+    assert_eq!(shown_filter.text, "rouad");
+    app.nav_mut().choose_filter("alpha", &id("p1"), crate::tui::navigator::FilterPart::Changed);
+    app.nav_mut().change_filter("alpha", &id("p1"), |filter| filter.text = "read".into());
+    assert!(name_searches(&settle(&mut app)).is_empty(), "nothing to search");
+    let shown = draw(&mut app);
+    assert!(shown.contains("· README.md") && !shown.contains("gone.md"), "{shown}");
+    // Esc clears the text; Enter is All, clearing Changed too.
+    press(&mut app, KeyCode::Esc);
+    assert!(app.nav().files_filter("alpha", &id("p1")).name().is_none());
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.nav().files_filter("alpha", &id("p1")), crate::tui::navigator::FilesFilter::default());
+    assert!(app.nav().filters.is_empty(), "the default is not kept");
+}
+
+/// The filter bar answers clicks: All, Changed, and the name field, which
+/// selects the bar so typing goes there; Show changes sets Changed and Show
+/// all files clears it, each kept in the client state.
+#[test]
+fn the_filter_bars_segments_answer_clicks_and_show_changes_sets_changed() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    let click = |app: &mut App, text: &str| {
+        let shown = draw(app);
+        let (y, line) = shown.lines().enumerate().find(|(_, line)| line.contains("All │ Changed")).unwrap();
+        let x = line.chars().take_while(|_| true).collect::<String>().find(text).map(|at| line[..at].chars().count());
+        let event = |kind| MouseEvent {
+            kind,
+            column: u16::try_from(x.unwrap()).unwrap(),
+            row: u16::try_from(y).unwrap(),
+            modifiers: KeyModifiers::NONE,
+        };
+        app.mouse(event(MouseEventKind::Down(MouseButton::Left)));
+        app.mouse(event(MouseEventKind::Up(MouseButton::Left)))
+    };
+    click(&mut app, "Changed");
+    assert!(app.nav().files_filter("alpha", &id("p1")).changed);
+    assert_eq!(app.nav().selected, Some(Key::Filter("alpha".into(), id("p1"))));
+    let saved = app.state();
+    assert!(saved.navigator.files_filters.iter().any(|filter| filter.changed && filter.project == "p1"));
+    click(&mut app, "All");
+    assert!(!app.nav().files_filter("alpha", &id("p1")).changed);
+    click(&mut app, "filter");
+    typed(&mut app, "ide");
+    assert_eq!(app.nav().files_filter("alpha", &id("p1")).text, "ide");
+    click(&mut app, "All");
+    assert!(app.nav().files_filter("alpha", &id("p1")).name().is_none(), "All clears the name filter");
+
+    let project = Target { item: Item::Project("alpha".into(), id("p1")), tab: None, group: None };
+    app.invoke(Cmd::ShowChanges, project.clone());
+    assert!(app.nav().files_filter("alpha", &id("p1")).changed);
+    assert_eq!(app.nav().selected, Some(Key::Filter("alpha".into(), id("p1"))));
+    app.invoke(Cmd::ShowAllFiles, project);
+    assert!(!app.nav().files_filter("alpha", &id("p1")).changed);
+}
+
+/// 017 Phase 14's finding: Find file asks again for the same query once the
+/// project's files changed, and when opened again.
+#[test]
+fn find_file_asks_again_for_the_same_query_after_files_change_and_when_reopened() {
+    let mut app = app();
+    app.activate_project("alpha", &id("p1"));
+    app.invoke(Cmd::FindFile, Target::none());
+    typed(&mut app, "spec");
+    let [(first, _, query)] = &name_searches(&settle(&mut app))[..] else { panic!("a search") };
+    assert_eq!(query, "spec");
+    update(&mut app, Update::Names { request: *first, outcome: Ok(NameHits { items: Vec::new(), truncated: false }) });
+    assert!(name_searches(&settle(&mut app)).is_empty(), "answered");
+    // This client made a file in the project: the same query again.
+    app.files_changed("alpha");
+    let [(second, _, query)] = &name_searches(&settle(&mut app))[..] else { panic!("asked again") };
+    assert_eq!(query, "spec");
+    let hit = NameHit { file: folder("r1", &["spec.md"]), score: 100 };
+    update(&mut app, Update::Names { request: *second, outcome: Ok(NameHits { items: vec![hit], truncated: false }) });
+    assert!(draw(&mut app).contains("spec.md"));
+    // Closed and opened again, the same query is searched again.
+    press(&mut app, KeyCode::Esc);
+    settle(&mut app);
+    app.invoke(Cmd::FindFile, Target::none());
+    typed(&mut app, "spec");
+    assert_eq!(name_searches(&settle(&mut app)).len(), 1);
 }

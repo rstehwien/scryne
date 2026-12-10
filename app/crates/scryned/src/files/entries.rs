@@ -277,7 +277,7 @@ impl Files {
         }
         let effect = if created { MkdirEffect::Created } else { MkdirEffect::Unchanged };
         if created {
-            shared.git.touched(&dir);
+            shared.touched(&dir);
         }
         Ok(to_value(&MadeDirectory { location: place.location, effect }))
     }
@@ -518,7 +518,7 @@ impl Files {
         }
         let trash = in_the_way.then_some(existing.as_path());
         let replaced = self.publish_copy(control, &staged, (&to, &to_location), trash, Disposition::None)?;
-        shared.git.touched(&to);
+        shared.touched(&to);
         let skipped = staged.skipped.iter().map(|relative| location_in(&source.location, relative)).collect();
         Ok(to_value(&Copied { location: to_location, replaced, skipped }))
     }
@@ -537,8 +537,8 @@ impl Files {
         if !copied {
             self.watches.moves.record(from, to, false);
         }
-        shared.git.touched(from);
-        shared.git.touched(to);
+        shared.touched(from);
+        shared.touched(to);
         to_value(&Renamed { location, effect: RenameEffect::Renamed, replaced })
     }
 
@@ -583,7 +583,7 @@ impl Files {
             DeleteEffect::Trashed
         };
         control.effects(Disposition::Committed);
-        shared.git.touched(&entry);
+        shared.touched(&entry);
         Ok(to_value(&Deleted { location: place.location, effect }))
     }
 }

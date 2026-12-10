@@ -775,6 +775,13 @@ its deadline is killed and reported. Gitignored files never enter counts.
 Results bind the revisions observed during the run and may be stale by the
 time they render; opening a hit uses the ordinary stat/read path.
 
+A root's name index is walked again when it is ten seconds old. A change the
+daemon makes itself (`file.save` creating a file, `file.mkdir`, `file.rename`,
+`file.copy`, `file.delete`) drops the index of every root holding the changed
+entry or held by it, so the next `search.names` sees the change at once.
+Files written outside the daemon, by an agent or an editor, appear once the
+index is walked again.
+
 ### Daemon settings and environment
 
 | Method | Params | Result / effect |

@@ -311,6 +311,22 @@ impl App {
                         if has_plus && plus < rows_area.right() {
                             let cell = Rect { x: plus, y, width: 1, height: 1 };
                             self.record([(cell, Hit::NavPlus { group: group.to_string(), key })]);
+                        } else if matches!(key, navigator::Key::Filter(..)) {
+                            // The filter bar's segments and name field, past the caret's column.
+                            for (part, start, end) in navigator::filter_parts() {
+                                let x = usize::from(rows_area.x) + 1 + start;
+                                let end = (usize::from(rows_area.x) + 1)
+                                    .saturating_add(end)
+                                    .min(usize::from(rows_area.right()));
+                                let (Ok(x), Ok(width)) = (u16::try_from(x), u16::try_from(end.saturating_sub(x)))
+                                else {
+                                    continue;
+                                };
+                                if width > 0 {
+                                    let hit = Hit::NavFilter { group: group.to_string(), key: key.clone(), part };
+                                    self.record([(Rect { x, y, width, height: 1 }, hit)]);
+                                }
+                            }
                         }
                     }
                     if let Some(bar) = Bar::vertical(inner, self.nav().extent(&entries, height)) {

@@ -20,7 +20,7 @@ use crate::tui::layout::{Definition, Role};
 use crate::tui::link::Command;
 use crate::tui::menus::{ContextMenu, Menu, Outcome};
 use crate::tui::model::field;
-use crate::tui::navigator::Key;
+use crate::tui::navigator::{FilterPart, Key};
 use crate::tui::palette::Picker;
 use crate::tui::panels::Resource;
 use crate::tui::scripted::Script;
@@ -235,6 +235,12 @@ impl App {
             // Ctrl+] detaches only standalone `scry attach`; here it is a
             // running terminal's input, and nothing else's.
             return Vec::new();
+        }
+        if self.focused_resource() == Some(&Resource::Projects)
+            && let Some(Key::Filter(workspace, project)) = self.nav.selected.clone()
+            && let Some(effects) = self.filter_key(&workspace, &project, key)
+        {
+            return effects;
         }
         if key.code == KeyCode::Esc {
             self.notice = None;
@@ -621,12 +627,52 @@ impl App {
         effects
     }
 
+    /// A key while a project's filter bar is selected: typing goes into
+    /// its name field, Backspace takes a character back, Esc clears the
+    /// field, and Enter switches between All and Changed (All clearing the
+    /// field). None for any other key, which moves as on any row.
+    fn filter_key(&mut self, workspace: &str, project: &Id, key: KeyEvent) -> Option<Vec<Effect>> {
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let filter = self.nav.files_filter(workspace, project);
+        match key.code {
+            KeyCode::Char(c) if plain => self.nav.change_filter(workspace, project, |filter| filter.text.push(c)),
+            KeyCode::Backspace => self.nav.change_filter(workspace, project, |filter| {
+                filter.text.pop();
+            }),
+            KeyCode::Esc if !filter.text.is_empty() => {
+                self.nav.change_filter(workspace, project, |filter| filter.text.clear());
+            }
+            KeyCode::Enter => {
+                let part = if filter.narrowed() { FilterPart::All } else { FilterPart::Changed };
+                self.nav.choose_filter(workspace, project, part);
+            }
+            _ => return None,
+        }
+        self.dirty = true;
+        Some(Vec::new())
+    }
+
     /// Enter on a navigator row: open a session or file, run a group
     /// label's `+`, otherwise toggle or activate.
     pub(super) fn navigator_enter(&mut self) -> Vec<Effect> {
         let item = self.nav.selected.as_ref().map_or(Item::None, nav_item);
         match &self.nav.selected {
-            Some(Key::Session(..) | Key::File(..)) => {
+            Some(key @ Key::File(workspace, _, root, segments)) => {
+                // A deleted file opens as its last committed text, in Diff.
+                let deleted = self
+                    .workspace(workspace)
+                    .and_then(|space| Some(space.changes_under(space.row("root", root)?)))
+                    .is_some_and(|changes| changes.get(segments).is_some_and(|status| status == "deleted"));
+                let key = key.clone();
+                self.open_item(&item);
+                if deleted
+                    && let Some((resource, ..)) = self.openable(&nav_item(&key))
+                    && let Some(tab) = self.panels.find(&resource)
+                {
+                    self.present(tab, crate::tui::document::Presentation::Diff);
+                }
+            }
+            Some(Key::Session(..)) => {
                 self.open_item(&item);
             }
             Some(key @ Key::Group(..)) => return self.nav_plus(&key.clone()),

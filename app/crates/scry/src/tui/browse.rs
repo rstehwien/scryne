@@ -1,6 +1,8 @@
 //! Browsing and finding files: each project's Files tree listed as the
-//! navigator shows it, and Find file's matches from the
-//! daemon's name index beside the active project's changes.
+//! navigator shows it, its name filter's hits and Find file's matches from
+//! the daemon's name index, Find file's beside the active project's
+//! changes. A search answered before the workspace's files changed is
+//! asked again.
 //!
 //! Nothing here does I/O. Listings and name searches are worker commands
 //! ([`FileCommand::List`], [`FileCommand::Names`]) that
@@ -183,6 +185,21 @@ pub fn host_path(root: &scryne_protocol::types::Row, segments: &[String]) -> Opt
     Some(if base.ends_with(separator) { format!("{base}{joined}") } else { format!("{base}{separator}{joined}") })
 }
 
+/// A project's name filter search: the search in flight, the query and
+/// file count it last answered, and its hits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameSearch {
+    /// Request, query and the workspace's [`Workspace::files_seen`] when asked.
+    pub asked: Option<(u64, String, u64)>,
+    /// The query answered and the count it was asked at.
+    pub answered: Option<(String, u64)>,
+    /// Each hit's root and the names below it.
+    pub hits: Vec<(Id, Vec<String>)>,
+    /// More files matched than were returned.
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
 /// The file finder's state while it is open: the project it searches and
 /// the name search in flight or waiting.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,12 +210,14 @@ pub struct Finder {
     fixed: usize,
     /// The scope label without the search's state.
     scope: String,
-    /// The search in flight: request and query.
-    asked: Option<(u64, String)>,
+    /// The search in flight: request, query and the workspace's
+    /// [`Workspace::files_seen`] when asked.
+    asked: Option<(u64, String, u64)>,
     /// The query to search next.
     wanted: Option<String>,
-    /// The query the matches shown answer.
-    answered: Option<String>,
+    /// The query the matches shown answer, and the count it was asked at:
+    /// once the workspace's files change, the same query is asked again.
+    answered: Option<(String, u64)>,
 }
 
 impl Finder {
@@ -233,8 +252,8 @@ impl App {
             }
             return;
         }
-        if finder.answered.as_deref() != Some(&query) && finder.asked.as_ref().is_none_or(|(_, asked)| *asked != query)
-        {
+        let answered = finder.answered.as_ref().is_some_and(|(answered, _)| *answered == query);
+        if !answered && finder.asked.as_ref().is_none_or(|(_, asked, _)| *asked != query) {
             finder.wanted = Some(query);
         }
     }
@@ -242,15 +261,18 @@ impl App {
     /// Name matches arrived: they join the finder's changed files, a file
     /// already listed there not twice.
     pub(super) fn names_done(&mut self, request: u64, outcome: Result<NameHits, String>) {
+        if self.name_filter_done(request, &outcome) {
+            return;
+        }
         let Some(finder) = self.finder_mut() else { return };
-        let Some((asked, query)) = finder.asked.take() else { return };
+        let Some((asked, query, seen)) = finder.asked.take() else { return };
         if asked != request {
-            finder.asked = Some((asked, query));
+            finder.asked = Some((asked, query, seen));
             return;
         }
         let (name, project, fixed, scope) =
             (finder.workspace.clone(), finder.project.clone(), finder.fixed, finder.scope.clone());
-        finder.answered = Some(query.clone());
+        finder.answered = Some((query.clone(), seen));
         let Some(space) = self.workspace(&name) else { return };
         let several = space.roots_of(&project).len() > 1;
         let (choices, note) = match outcome {
@@ -307,12 +329,87 @@ impl App {
         }
     }
 
-    /// Folder listings for expanded folders shown in the navigator, and
-    /// the file finder's next name search, as worker commands.
+    /// A name filter's search answered: its hits replace the project's.
+    /// False when the request was not a name filter's.
+    fn name_filter_done(&mut self, request: u64, outcome: &Result<NameHits, String>) -> bool {
+        let found = self.workspaces().iter().find_map(|space| {
+            space.names.iter().find_map(|(project, search)| {
+                search
+                    .asked
+                    .as_ref()
+                    .filter(|(asked, ..)| *asked == request)
+                    .map(|_| (space.name.clone(), project.clone()))
+            })
+        });
+        let Some((name, project)) = found else { return false };
+        let Some(search) = self.workspace_mut(&name).and_then(|space| space.names.get_mut(&project)) else {
+            return true;
+        };
+        let Some((_, query, seen)) = search.asked.take() else { return true };
+        search.answered = Some((query, seen));
+        match outcome {
+            Ok(hits) => {
+                search.hits = hits
+                    .items
+                    .iter()
+                    .filter(|hit| hit.file.segments.iter().all(|name| name.encoding == NameEncoding::Utf8))
+                    .map(|hit| {
+                        let segments = hit.file.segments.iter().map(|name| name.value.clone()).collect();
+                        (hit.file.root_id.clone(), segments)
+                    })
+                    .collect();
+                search.truncated = hits.truncated;
+                search.error = None;
+            }
+            Err(reason) => {
+                search.hits.clear();
+                search.truncated = false;
+                search.error = Some(reason.clone());
+            }
+        }
+        true
+    }
+
+    /// Each shown name filter's next search, one in flight per project:
+    /// asked when its text or the workspace's files changed since it was
+    /// last answered.
+    fn reconcile_name_filters(&mut self, effects: &mut Vec<Effect>) {
+        for (name, project, text) in self.nav().name_searches(self.workspaces()) {
+            let Some(index) = self.workspaces().iter().position(|space| space.name == name) else { continue };
+            let space = &self.workspaces()[index];
+            if !space.live() {
+                continue;
+            }
+            let seen = space.files_seen;
+            let search = space.names.get(&project);
+            let answered = search.and_then(|search| search.answered.as_ref()) == Some(&(text.clone(), seen));
+            if answered || search.is_some_and(|search| search.asked.is_some()) {
+                continue;
+            }
+            let request = self.new_request();
+            let Some(space) = self.workspace_mut(&name) else { continue };
+            space.names.entry(project.clone()).or_default().asked = Some((request, text.clone(), seen));
+            let names = FileCommand::Names { request, project, query: text, limit: NAME_HITS };
+            effects.push(Effect::Link(index, Command::Files(names)));
+        }
+    }
+
+    /// This client changed files of a workspace: name searches answered
+    /// before are asked again.
+    pub(super) fn files_changed(&mut self, workspace: &str) {
+        if let Some(space) = self.workspace_mut(workspace) {
+            space.files_seen += 1;
+        }
+    }
+
+    /// Folder listings for expanded folders shown in the navigator, the
+    /// name filters' searches, and the file finder's next name search, as
+    /// worker commands.
     pub(super) fn reconcile_files(&mut self, effects: &mut Vec<Effect>) {
         for (name, _, root, segments) in self.nav().shown_folders(self.workspaces()) {
             self.list_folder(&name, root, segments, effects);
         }
+        self.reconcile_name_filters(effects);
         // The location browser's folder, listed as the navigator's are.
         let browsing = match self.overlay() {
             Some(Overlay::Entry(dialog)) => dialog
@@ -331,17 +428,29 @@ impl App {
             return;
         }
         let Some(finder) = self.finder() else { return };
+        let Some(index) = self.workspaces().iter().position(|space| space.name == finder.workspace) else { return };
+        let seen = self.workspaces()[index].files_seen;
+        // The project's files changed since the shown matches were found:
+        // the same query is asked again.
+        let query = self.finder_picker().map(|picker| picker.query.trim().to_string()).unwrap_or_default();
+        if let Some(finder) = self.finder_mut()
+            && finder.asked.is_none()
+            && finder.wanted.is_none()
+            && finder.answered.as_ref().is_some_and(|(answered, at)| *answered == query && *at != seen)
+        {
+            finder.wanted = Some(query);
+        }
+        let Some(finder) = self.finder() else { return };
         if finder.asked.is_some() || finder.wanted.is_none() {
             return;
         }
-        let Some(index) = self.workspaces().iter().position(|space| space.name == finder.workspace) else { return };
         if !self.workspaces()[index].live() {
             return;
         }
         let request = self.new_request();
         let Some(finder) = self.finder_mut() else { return };
         let Some(query) = finder.wanted.take() else { return };
-        finder.asked = Some((request, query.clone()));
+        finder.asked = Some((request, query.clone(), seen));
         let project = finder.project.clone();
         let names = FileCommand::Names { request, project, query, limit: NAME_HITS };
         effects.push(Effect::Link(index, Command::Files(names)));
@@ -378,6 +487,7 @@ impl App {
     pub fn waiting_on_files(&self) -> bool {
         self.workspaces().iter().any(|space| space.listings.values().any(|listing| listing.loading))
             || self.finder().is_some_and(|finder| finder.asked.is_some())
+            || self.workspaces().iter().any(|space| space.names.values().any(|search| search.asked.is_some()))
             || !self.probes().is_empty()
     }
 }

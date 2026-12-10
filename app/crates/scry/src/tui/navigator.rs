@@ -8,7 +8,11 @@
 //! a row for each folder, with its branch. A folder expanded shows its
 //! entries as they were last listed ([`super::browse`]), folders first,
 //! each changed file with its Git status letter and each folder holding a
-//! change with a mark.
+//! change with a mark. A filter bar under `FILES` picks All or Changed and
+//! takes a name filter; Changed and the name filter draw only the files
+//! they keep and the folders above them, expanded, from the changes and
+//! the daemon's name index rather than listings. Each project's filter and
+//! Show hidden files are its own.
 //!
 //! Several workspaces may be expanded at once. In Focus mode, on by
 //! default, only the active project is expanded; activating another
@@ -79,6 +83,8 @@ pub enum Key {
     Group(String, Option<Id>, Group),
     /// An agent or shell: workspace, project (none under `No project`) and session.
     Session(String, Option<Id>, Id),
+    /// A project's filter bar under its `FILES` label: workspace and project.
+    Filter(String, Id),
     Root(String, Id, Id),
     /// A folder under a root: workspace, project, root and the names below it.
     Folder(String, Id, Id, Vec<String>),
@@ -99,6 +105,7 @@ impl Key {
             | Self::NoProject(workspace)
             | Self::Group(workspace, ..)
             | Self::Session(workspace, ..)
+            | Self::Filter(workspace, _)
             | Self::Root(workspace, ..)
             | Self::Folder(workspace, ..)
             | Self::File(workspace, ..)
@@ -123,7 +130,7 @@ impl Key {
             Self::Group(workspace, None, _) | Self::Session(workspace, None, _) => {
                 Some(Self::NoProject(workspace.clone()))
             }
-            Self::Root(workspace, project, _) => {
+            Self::Root(workspace, project, _) | Self::Filter(workspace, project) => {
                 Some(Self::Group(workspace.clone(), Some(project.clone()), Group::Files))
             }
             Self::Folder(workspace, project, root, segments) | Self::File(workspace, project, root, segments) => {
@@ -170,6 +177,7 @@ impl Key {
             | Self::NoProject(workspace)
             | Self::Group(workspace, ..)
             | Self::Session(workspace, ..)
+            | Self::Filter(workspace, _)
             | Self::Root(workspace, ..)
             | Self::Folder(workspace, ..)
             | Self::File(workspace, ..)
@@ -186,6 +194,8 @@ struct Under<'a> {
     project: &'a Id,
     root: &'a Id,
     changes: &'a BTreeMap<Vec<String>, String>,
+    /// Hidden entries are drawn: the project's Show hidden files.
+    hidden: bool,
 }
 
 /// One selectable row, which may take several screen lines.
@@ -223,12 +233,74 @@ impl Entry {
     }
 }
 
-/// How the navigator draws: the glyphs, styles and the time.
+/// How the navigator draws: the glyphs, styles and the time, and whether
+/// its group has the focus.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
     pub glyphs: &'a Glyphs,
     pub styles: &'a Styles,
     pub now: Instant,
+    pub focused: bool,
+}
+
+/// A project's Files filter: All or Changed, the name filter's text, and
+/// Show hidden files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilesFilter {
+    /// Changed: only changed files and the folders above them.
+    pub changed: bool,
+    /// The name filter's text, as typed.
+    pub text: String,
+    /// Show hidden files: on by default.
+    pub hidden: bool,
+}
+
+impl Default for FilesFilter {
+    fn default() -> Self {
+        Self { changed: false, text: String::new(), hidden: true }
+    }
+}
+
+impl FilesFilter {
+    /// The name filter's text, trimmed; none while it is empty.
+    pub fn name(&self) -> Option<&str> {
+        let text = self.text.trim();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Files shows only what the filter keeps, all expanded: Changed, or a
+    /// name typed.
+    pub fn narrowed(&self) -> bool {
+        self.changed || self.name().is_some()
+    }
+
+    /// Whether a file named `name` passes the name filter.
+    fn keeps(&self, name: &str) -> bool {
+        self.name().is_none_or(|text| name.to_lowercase().contains(&text.to_lowercase()))
+    }
+}
+
+/// A part of the filter bar a click picks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterPart {
+    /// All: every file; clears Changed and the name filter.
+    All,
+    Changed,
+    /// The name field, which takes what is typed while the bar is selected.
+    Name,
+}
+
+/// The filter bar's cells before `All`.
+const FILTER_LEAD: usize = 4;
+
+/// The filter bar's parts and the columns each takes, from its row's first
+/// cell: `All │ Changed   ⌕ filter`, the name field from its icon to the
+/// row's end.
+pub fn filter_parts() -> [(FilterPart, usize, usize); 3] {
+    let all = FILTER_LEAD;
+    let changed = all + "All".len() + 3;
+    let name = changed + "Changed".len() + 3;
+    [(FilterPart::All, all, all + 3), (FilterPart::Changed, changed, changed + 7), (FilterPart::Name, name, usize::MAX)]
 }
 
 /// Disclosure, Focus mode, the active project and the selection.
@@ -243,6 +315,9 @@ pub struct Navigator {
     /// Roots (no names) and folders shown expanded: workspace, project,
     /// root and the names below it.
     pub expanded_folders: BTreeSet<(String, Id, Id, Vec<String>)>,
+    /// Each project's Files filter, by workspace and project; a project not
+    /// here has the default.
+    pub filters: BTreeMap<(String, Id), FilesFilter>,
     pub selected: Option<Key>,
     /// Where the selection was, for when its row goes away.
     selected_index: usize,
@@ -261,6 +336,7 @@ impl Default for Navigator {
             collapsed_workspaces: BTreeSet::new(),
             expanded_projects: BTreeSet::new(),
             expanded_folders: BTreeSet::new(),
+            filters: BTreeMap::new(),
             selected: None,
             selected_index: 0,
             top: None,
@@ -377,6 +453,58 @@ impl Navigator {
         self.expanded_folders.contains(&(workspace.to_string(), project.clone(), root.clone(), segments.to_vec()))
     }
 
+    /// A project's Files filter.
+    pub fn files_filter(&self, workspace: &str, project: &Id) -> FilesFilter {
+        self.filters.get(&(workspace.to_string(), project.clone())).cloned().unwrap_or_default()
+    }
+
+    /// Changes a project's Files filter; the default is not kept.
+    pub fn change_filter(&mut self, workspace: &str, project: &Id, change: impl FnOnce(&mut FilesFilter)) {
+        let key = (workspace.to_string(), project.clone());
+        let mut filter = self.filters.remove(&key).unwrap_or_default();
+        change(&mut filter);
+        if filter != FilesFilter::default() {
+            self.filters.insert(key, filter);
+        }
+    }
+
+    /// A filter bar part chosen: All clears Changed and the name filter,
+    /// Changed sets Changed; the name field changes nothing until typed in.
+    pub fn choose_filter(&mut self, workspace: &str, project: &Id, part: FilterPart) {
+        self.change_filter(workspace, project, |filter| match part {
+            FilterPart::All => {
+                filter.changed = false;
+                filter.text.clear();
+            }
+            FilterPart::Changed => filter.changed = true,
+            FilterPart::Name => {}
+        });
+    }
+
+    /// Whether a project's Files shows only what its filter keeps.
+    fn narrowed(&self, workspace: &str, project: &Id) -> bool {
+        self.filters.get(&(workspace.to_string(), project.clone())).is_some_and(FilesFilter::narrowed)
+    }
+
+    /// The projects on the navigator now whose name filter has text and
+    /// is not Changed, which asks the daemon's name index: workspace,
+    /// project and the text.
+    pub fn name_searches(&self, workspaces: &[Workspace]) -> Vec<(String, Id, String)> {
+        let mut searches = Vec::new();
+        for ((workspace, project), filter) in &self.filters {
+            let shown = workspaces.iter().any(|space| &space.name == workspace && !space.hidden);
+            if !shown || filter.changed || self.collapsed_workspaces.contains(workspace) {
+                continue;
+            }
+            if let Some(text) = filter.name()
+                && self.is_expanded(workspace, project)
+            {
+                searches.push((workspace.clone(), project.clone(), text.to_string()));
+            }
+        }
+        searches
+    }
+
     /// The roots and folders whose entries are on the navigator now, as
     /// workspace, project, root and the names below it: under an expanded
     /// project of a shown workspace, a project's one root always, another
@@ -390,7 +518,8 @@ impl Navigator {
                 continue;
             }
             for project in workspace.projects() {
-                if !self.is_expanded(name, &project.id) {
+                // A filtered tree is drawn from changes and name hits, not listings.
+                if !self.is_expanded(name, &project.id) || self.narrowed(name, &project.id) {
                     continue;
                 }
                 let roots = workspace.roots_of(&project.id);
@@ -414,11 +543,15 @@ impl Navigator {
     }
 
     /// Expands, collapses (`Some`) or toggles the selected root or folder;
-    /// true when it is now expanded.
+    /// true when it is now expanded. A filtered tree's folders stay
+    /// expanded, and what All shows is left as it was.
     pub fn toggle_folder(&mut self, expand: Option<bool>) -> bool {
         let Some((workspace, project, root, segments)) = self.selected.as_ref().and_then(Key::folder) else {
             return false;
         };
+        if self.narrowed(workspace, project) {
+            return true;
+        }
         let key = (workspace.to_string(), project.clone(), root.clone(), segments.to_vec());
         let now = expand.unwrap_or(!self.expanded_folders.contains(&key));
         if now {
@@ -494,6 +627,13 @@ impl Navigator {
                 (workspace, project, root, segments)
             })
             .collect();
+        self.filters = std::mem::take(&mut self.filters)
+            .into_iter()
+            .map(|((mut workspace, project), filter)| {
+                rename(&mut workspace);
+                ((workspace, project), filter)
+            })
+            .collect();
         for key in [&mut self.selected, &mut self.top].into_iter().flatten() {
             key.rename_workspace(from, to);
         }
@@ -506,6 +646,7 @@ impl Navigator {
             self.active = None;
         }
         self.expanded_folders.retain(|(workspace, ..)| workspace != name);
+        self.filters.retain(|(workspace, _), _| workspace != name);
         for key in [&mut self.selected, &mut self.top] {
             if key.as_ref().and_then(Key::workspace).is_some_and(|workspace| workspace == name) {
                 *key = None;
@@ -638,16 +779,20 @@ impl Navigator {
         session_groups(workspace, Some(id), look, width, entries);
         if !roots.is_empty() {
             entries.push(label(name, Some(id), Group::Files, look, width));
-        }
-        if let [root] = roots.as_slice() {
-            let changes = workspace.changes_under(root);
-            let under = Under { workspace, project: id, root: &root.id, changes: &changes };
-            self.folder_entries(under, &[], 3, (look, width), entries);
-        } else {
-            let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
-            for (root, own) in roots.iter().zip(&names) {
-                let shared = names.iter().filter(|name| *name == own).count() > 1;
-                self.root_entries(workspace, id, root, shared, (look, width), entries);
+            let filter = self.files_filter(name, id);
+            entries.push(filter_bar(name, id, &filter, look));
+            if filter.narrowed() {
+                filtered_entries(workspace, id, &roots, &filter, (look, width), entries);
+            } else if let [root] = roots.as_slice() {
+                let changes = workspace.changes_under(root);
+                let under = Under { workspace, project: id, root: &root.id, changes: &changes, hidden: filter.hidden };
+                self.folder_entries(under, &[], 3, (look, width), entries);
+            } else {
+                let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
+                for (root, own) in roots.iter().zip(&names) {
+                    let shared = names.iter().filter(|name| *name == own).count() > 1;
+                    self.root_entries(workspace, id, root, (shared, filter.hidden), (look, width), entries);
+                }
             }
         }
         if entries.len() == before {
@@ -656,46 +801,24 @@ impl Navigator {
         }
     }
 
-    /// A project folder's row under Files: marker, icon and the folder's
-    /// name, its parent's too when another folder of the project shares the
-    /// name (`shared`), and at the right its branch, or that it is missing.
-    /// Expanded, its entries.
+    /// A project folder's row under Files and, expanded, its entries.
+    /// `shared`: another folder of the project has its name; `hidden`:
+    /// hidden entries are drawn.
     fn root_entries(
         &self,
         workspace: &Workspace,
         project: &Id,
         root: &Row,
-        shared: bool,
+        (shared, hidden): (bool, bool),
         (look, width): (Look<'_>, usize),
         entries: &mut Vec<Entry>,
     ) {
-        const LEAD: usize = 3;
-        let name = &workspace.name;
-        let styles = look.styles;
-        let expanded = self.folder_expanded(name, project, &root.id, &[]);
-        let right = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
-            vec![Span::styled(mark(look.glyphs, Glyph::Stale, "missing"), styles.of(Role::AttentionStale))]
-        } else if let Some(branch) = workspace.branch(root) {
-            vec![Span::styled(branch_text(look.glyphs, &branch), styles.of(Role::TextMuted))]
-        } else {
-            Vec::new()
-        };
-        let mut left = vec![
-            Span::raw(format!("{}{}", spaces(LEAD), folder_mark(look.glyphs, expanded))),
-            Span::styled(folder_name(root), styles.of(Role::Text)),
-        ];
-        if shared && let Some(parent) = parent_name(root) {
-            left.push(Span::styled(format!("  {parent}"), styles.of(Role::TextMuted)));
-        }
-        entries.push(Entry::row(
-            Key::Root(name.clone(), project.clone(), root.id.clone()),
-            aligned(left, right, width),
-            1,
-        ));
+        let expanded = self.folder_expanded(&workspace.name, project, &root.id, &[]);
+        entries.push(root_row(workspace, project, root, (shared, expanded), (look, width)));
         if expanded {
             let changes = workspace.changes_under(root);
-            let under = Under { workspace, project, root: &root.id, changes: &changes };
-            self.folder_entries(under, &[], LEAD + 2, (look, width), entries);
+            let under = Under { workspace, project, root: &root.id, changes: &changes, hidden };
+            self.folder_entries(under, &[], ROOT_LEAD + 2, (look, width), entries);
         }
     }
 
@@ -712,13 +835,16 @@ impl Navigator {
         (look, width): (Look<'_>, usize),
         entries: &mut Vec<Entry>,
     ) {
-        let Under { workspace, project, root, changes } = under;
+        let Under { workspace, project, root, changes, hidden } = under;
         let name = &workspace.name;
         let glyphs = look.glyphs;
         let styles = look.styles;
         let listing = workspace.listings.get(&(root.clone(), segments.to_vec())).filter(|listing| listing.listed);
         let mut shown = 0;
         for entry in listing.map(|listing| listing.entries.as_slice()).unwrap_or_default() {
+            if entry.hidden && !hidden {
+                continue;
+            }
             let mut child = segments.to_vec();
             child.push(entry.name.clone());
             shown += 1;
@@ -854,7 +980,9 @@ impl Navigator {
                 self.expanded_projects.remove(&(name, project));
             }
             Some(key @ (Key::Root(..) | Key::Folder(..)))
-                if key.folder().is_some_and(|(w, p, r, s)| self.folder_expanded(w, p, r, s)) =>
+                if key
+                    .folder()
+                    .is_some_and(|(w, p, r, s)| !self.narrowed(w, p) && self.folder_expanded(w, p, r, s)) =>
             {
                 self.toggle_folder(Some(false));
             }
@@ -1041,6 +1169,217 @@ fn accent_name(line: &Line<'_>, name: usize, row: Rect, buf: &mut Buffer, accent
 /// A note row at `lead` cells, in `text.muted`.
 fn note_entry(key: Key, text: &str, lead: usize, look: Look<'_>) -> Entry {
     Entry::new(key, vec![Line::styled(format!("{}{text}", spaces(lead)), look.styles.of(Role::TextMuted))])
+}
+
+/// The cells before a project folder's row under Files.
+const ROOT_LEAD: usize = 3;
+
+/// A project folder's row: marker, icon and the folder's name, its
+/// parent's too when another folder of the project has the name
+/// (`shared`), and at the right its branch, or that it is missing.
+fn root_row(
+    workspace: &Workspace,
+    project: &Id,
+    root: &Row,
+    (shared, expanded): (bool, bool),
+    (look, width): (Look<'_>, usize),
+) -> Entry {
+    let styles = look.styles;
+    let right = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
+        vec![Span::styled(mark(look.glyphs, Glyph::Stale, "missing"), styles.of(Role::AttentionStale))]
+    } else if let Some(branch) = workspace.branch(root) {
+        vec![Span::styled(branch_text(look.glyphs, &branch), styles.of(Role::TextMuted))]
+    } else {
+        Vec::new()
+    };
+    let mut left = vec![
+        Span::raw(format!("{}{}", spaces(ROOT_LEAD), folder_mark(look.glyphs, expanded))),
+        Span::styled(folder_name(root), styles.of(Role::Text)),
+    ];
+    if shared && let Some(parent) = parent_name(root) {
+        left.push(Span::styled(format!("  {parent}"), styles.of(Role::TextMuted)));
+    }
+    Entry::row(Key::Root(workspace.name.clone(), project.clone(), root.id.clone()), aligned(left, right, width), 1)
+}
+
+/// A project's filter bar: `All │ Changed` as a segmented control on
+/// `surface.selected`, its chosen segment filled with `border.focused`
+/// while the navigator has the focus and `text.soft` otherwise, then the
+/// name field: what was typed, or `filter` in `text.muted`.
+fn filter_bar(workspace: &str, project: &Id, filter: &FilesFilter, look: Look<'_>) -> Entry {
+    let styles = look.styles;
+    let ground = styles.ground(Role::SurfaceSelected);
+    let chosen = if look.focused { styles.filled(Role::BorderFocused) } else { styles.filled(Role::TextSoft) }
+        .add_modifier(Modifier::BOLD);
+    let other = ground.patch(styles.of(Role::Text));
+    let separator = if look.glyphs.is_ascii() { " | " } else { " │ " };
+    let field = match filter.name() {
+        Some(_) => Span::styled(filter.text.clone(), styles.of(Role::Text)),
+        None => Span::styled("filter", styles.of(Role::TextMuted)),
+    };
+    let line = Line::from(vec![
+        Span::raw(spaces(FILTER_LEAD)),
+        Span::styled("All", if filter.changed { other } else { chosen }),
+        Span::styled(separator, ground.patch(styles.of(Role::TextMuted))),
+        Span::styled("Changed", if filter.changed { chosen } else { other }),
+        Span::raw("   "),
+        Span::styled(format!("{} ", look.glyphs.get(Glyph::Search)), styles.of(Role::TextMuted)),
+        field,
+    ]);
+    Entry::new(Key::Filter(workspace.to_string(), project.clone()), vec![line])
+}
+
+/// The files a filtered tree shows under each of a project's roots, with
+/// their status: Changed's changed files, else the name index's hits, kept
+/// when their name holds the name filter's text, and without hidden ones
+/// when Show hidden files is off.
+fn filtered_files(
+    workspace: &Workspace,
+    project: &Id,
+    root: &Row,
+    filter: &FilesFilter,
+) -> BTreeMap<Vec<String>, Option<String>> {
+    let changes = workspace.changes_under(root);
+    let candidates: Vec<Vec<String>> = if filter.changed {
+        changes.keys().cloned().collect()
+    } else {
+        let hits = workspace.names.get(project).map(|search| search.hits.as_slice()).unwrap_or_default();
+        hits.iter().filter(|(at, _)| *at == root.id).map(|(_, segments)| segments.clone()).collect()
+    };
+    candidates
+        .into_iter()
+        .filter(|segments| segments.last().is_some_and(|name| filter.keeps(name)))
+        .filter(|segments| filter.hidden || !segments.iter().any(|name| name.starts_with('.')))
+        .map(|segments| {
+            let status = changes.get(&segments).cloned();
+            (segments, status)
+        })
+        .collect()
+}
+
+/// A filtered Files tree: the files the filter keeps and the folders above
+/// them, all expanded, under each project folder holding any when the
+/// project has several, then a note: none kept, the name search under way,
+/// failed or cut.
+fn filtered_entries(
+    workspace: &Workspace,
+    project: &Id,
+    roots: &[&Row],
+    filter: &FilesFilter,
+    (look, width): (Look<'_>, usize),
+    entries: &mut Vec<Entry>,
+) {
+    let name = &workspace.name;
+    let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
+    let mut kept = 0;
+    for (root, own) in roots.iter().zip(&names) {
+        let files = filtered_files(workspace, project, root, filter);
+        if files.is_empty() {
+            continue;
+        }
+        kept += files.len();
+        let lead = if roots.len() > 1 {
+            let shared = names.iter().filter(|other| *other == own).count() > 1;
+            entries.push(root_row(workspace, project, root, (shared, true), (look, width)));
+            ROOT_LEAD + 2
+        } else {
+            ROOT_LEAD
+        };
+        let under = (name.as_str(), project, &root.id);
+        tree_entries(under, &files, &[], lead, (look, width), entries);
+    }
+    let search = workspace.names.get(project);
+    let mut notes = Vec::new();
+    if !filter.changed {
+        match search {
+            Some(search) if search.asked.is_some() => notes.push("Searching names…".to_string()),
+            Some(search) if search.error.is_some() => {
+                notes.push(format!("Names not searched: {}", search.error.clone().unwrap_or_default()));
+            }
+            Some(search) if search.truncated => {
+                notes.push(format!("Only the first {} matches came; type more to narrow", super::browse::NAME_HITS));
+            }
+            None if !workspace.live() => notes.push("Not searched: the workspace is not connected".into()),
+            None => notes.push("Searching names…".into()),
+            Some(_) => {}
+        }
+    }
+    let quiet = notes.iter().any(|note| note.starts_with("Searching") || note.starts_with("Not searched"));
+    if kept == 0 && !quiet {
+        notes.push(match (filter.changed, filter.name()) {
+            (true, None) => "No changed files".to_string(),
+            (true, Some(text)) => format!("No changed file's name contains “{text}”"),
+            (false, text) => format!("No file's name contains “{}”", text.unwrap_or_default()),
+        });
+    }
+    let muted = look.styles.of(Role::TextMuted);
+    for note in notes {
+        let lines = wrap(&note, width.saturating_sub(ROOT_LEAD))
+            .into_iter()
+            .map(|row| Line::styled(format!("{}{row}", spaces(ROOT_LEAD)), muted))
+            .collect();
+        entries.push(Entry::new(Key::Note(name.clone(), Some(project.clone()), note), lines));
+    }
+}
+
+/// A filtered tree's rows below folder `segments` at `lead` cells: its
+/// folders, expanded, then its files, each by name ignoring case. A file
+/// shows its status letter, a folder holding a change the change mark.
+fn tree_entries(
+    (workspace, project, root): (&str, &Id, &Id),
+    files: &BTreeMap<Vec<String>, Option<String>>,
+    segments: &[String],
+    lead: usize,
+    (look, width): (Look<'_>, usize),
+    entries: &mut Vec<Entry>,
+) {
+    let glyphs = look.glyphs;
+    let styles = look.styles;
+    let mut folders: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut here: Vec<(String, Option<&str>)> = Vec::new();
+    for (path, status) in files {
+        let Some(rest) = path.strip_prefix(segments) else { continue };
+        match rest {
+            [name] => here.push((name.clone(), status.as_deref())),
+            [name, ..] => {
+                folders.insert((name.to_lowercase(), name.clone()));
+            }
+            [] => {}
+        }
+    }
+    let role = |name: &str| if name.starts_with('.') { Role::TextMuted } else { Role::Text };
+    for (_, folder) in folders {
+        let mut child = segments.to_vec();
+        child.push(folder.clone());
+        let changed = files.iter().any(|(path, status)| status.is_some() && path.starts_with(&child));
+        let left = vec![
+            Span::raw(format!("{}{}", spaces(lead), folder_mark(glyphs, true))),
+            Span::styled(folder.clone(), styles.of(role(&folder))),
+        ];
+        let right = if changed {
+            vec![Span::styled(glyphs.get(Glyph::Changed).to_string(), styles.of(summary::role(Glyph::Changed)))]
+        } else {
+            Vec::new()
+        };
+        let key = Key::Folder(workspace.to_string(), project.clone(), root.clone(), child.clone());
+        entries.push(Entry::row(key, aligned(left, right, width), 1));
+        tree_entries((workspace, project, root), files, &child, lead + 2, (look, width), entries);
+    }
+    here.sort_by_cached_key(|(name, _)| name.to_lowercase());
+    for (name, status) in here {
+        let mut child = segments.to_vec();
+        child.push(name.clone());
+        let left = vec![
+            Span::raw(format!("{}  {} ", spaces(lead), icons::file(glyphs, &name))),
+            Span::styled(name.clone(), styles.of(role(&name))),
+        ];
+        let right = match status.and_then(status_letter) {
+            Some((letter, role)) => vec![Span::styled(letter, styles.of(role))],
+            None => Vec::new(),
+        };
+        let key = Key::File(workspace.to_string(), project.clone(), root.clone(), child);
+        entries.push(Entry::row(key, aligned(left, right, width), 1));
+    }
 }
 
 /// Whether `extra` fits on a row after `left`, with `right` at its end.
@@ -1320,14 +1659,14 @@ mod tests {
     static PLAIN: std::sync::LazyLock<Styles> = std::sync::LazyLock::new(|| Styles::terminal(false));
 
     fn look(glyphs: &Glyphs) -> Look<'_> {
-        Look { glyphs, styles: &PLAIN, now: Instant::now() }
+        Look { glyphs, styles: &PLAIN, now: Instant::now(), focused: false }
     }
 
     /// The rows drawn in a navigator `width` columns wide, its last column
     /// kept for the scrollbar as the screen keeps it.
     fn drawn(nav: &mut Navigator, workspaces: &[Workspace], styles: &Styles, (width, height): (u16, u16)) -> Buffer {
         let glyphs = glyphs();
-        let look = Look { glyphs: &glyphs, styles, now: Instant::now() };
+        let look = Look { glyphs: &glyphs, styles, now: Instant::now(), focused: false };
         let entries = nav.entries(workspaces, look, usize::from(width - 2));
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
@@ -1365,6 +1704,7 @@ mod tests {
                 "▾ ◇ atlas  main ↑1                  ? 1",
                 "  ◆ fixture agent               ? input",
                 "  FILES                               +",
+                "    All │ Changed   ⌕ filter",
                 "     Listing…",
                 "▸ ◇ notes",
                 "",
@@ -1430,7 +1770,7 @@ mod tests {
         nav.collapsed_workspaces.insert("devbox".into());
         nav.select(Key::Session("archology".into(), Some(id("p1")), id("s4444")));
         let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
-        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 17));
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 18));
         assert_eq!(
             text(&buffer),
             [
@@ -1443,6 +1783,7 @@ mod tests {
                 "    ❯ zsh                      ↻",
                 "›   ❯ cargo watch              ↻",
                 "   FILES                       +",
+                "     All │ Changed   ⌕ filter",
                 "    ▸ scryne             main ↑1",
                 "    ▸ fresh",
                 " ▸ ◇ theme-roles             ● 1",
@@ -1462,13 +1803,13 @@ mod tests {
         assert_eq!(at(1, 0).fg, tokyo.of(Role::WorkspaceRoute).fg, "the route icon");
         assert_eq!(at(31, 0).fg, tokyo.of(Role::WorkspaceConnected).fg, "the connection mark");
         assert_eq!(at(25, 0).fg, tokyo.of(Role::TextMuted).fg, "the route word");
-        assert_eq!(at(23, 16).fg, tokyo.of(Role::AttentionStale).fg, "stale");
-        assert_eq!(at(31, 16).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
+        assert_eq!(at(23, 17).fg, tokyo.of(Role::AttentionStale).fg, "stale");
+        assert_eq!(at(31, 17).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
         // The active project's name in text.accent; its badges in their roles.
         assert_eq!(at(5, 1).fg, tokyo.of(Role::TextAccent).fg);
-        assert_eq!(at(5, 11).fg, tokyo.of(Role::Text).fg, "another project's name");
+        assert_eq!(at(5, 12).fg, tokyo.of(Role::Text).fg, "another project's name");
         // A project folder's branch in text.muted.
-        assert_eq!(at(26, 9).fg, tokyo.of(Role::TextMuted).fg);
+        assert_eq!(at(26, 10).fg, tokyo.of(Role::TextMuted).fg);
         assert_eq!(at(25, 1).fg, tokyo.of(Role::AttentionInput).fg);
         assert_eq!(at(29, 1).fg, tokyo.of(Role::GitModified).fg);
         // Labels and their `+` in text.muted.
@@ -1482,6 +1823,14 @@ mod tests {
         assert_eq!(at(6, 7).fg, tokyo.of(Role::TextAccent).fg);
         assert_eq!(at(0, 7).fg, tokyo.of(Role::TextAccent).fg, "the caret");
         assert_eq!(at(6, 6).fg, tokyo.of(Role::Text).fg, "a row not selected");
+        // The filter bar: All chosen, filled with text.soft while Projects
+        // is not focused; Changed on surface.selected; the field's word muted.
+        let soft = tokyo.filled(Role::TextSoft);
+        assert_eq!((at(5, 9).fg, at(5, 9).bg), (soft.fg, soft.bg), "All");
+        assert!(at(5, 9).add_modifier.contains(Modifier::BOLD));
+        assert_eq!(at(11, 9).bg, bg(Role::SurfaceSelected), "Changed");
+        assert_eq!(at(11, 9).fg, tokyo.of(Role::Text).fg);
+        assert_eq!(at(25, 9).fg, tokyo.of(Role::TextMuted).fg, "filter");
         // The bar's column is left alone.
         assert_eq!(at(33, 0).bg, Some(ratatui::style::Color::Reset));
     }
@@ -1504,7 +1853,7 @@ mod tests {
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
         assert_eq!(
-            &shown[1..8],
+            &shown[1..9],
             [
                 "▾ ◇ tab-strip           ? 1 ± 3",
                 "  ◆ Fixture agent       ? input",
@@ -1512,6 +1861,7 @@ mod tests {
                 "   ❯ zsh                      ↻",
                 "   ❯ cargo watch              ↻",
                 "  FILES                       +",
+                "    All │ Changed   ⌕ filter",
                 "   ▸ scryne             main ↑1",
             ]
         );
@@ -1523,8 +1873,13 @@ mod tests {
         workspaces[0].apply(Update::Changes(vec![remove("session", "s22"), remove("session", "s4444")]), now);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
         assert_eq!(
-            &shown[1..4],
-            ["▾ ◇ tab-strip               ± 3", "  FILES                       +", "   ▸ scryne             main ↑1"]
+            &shown[1..5],
+            [
+                "▾ ◇ tab-strip               ± 3",
+                "  FILES                       +",
+                "    All │ Changed   ⌕ filter",
+                "   ▸ scryne             main ↑1"
+            ]
         );
     }
 
@@ -1712,8 +2067,11 @@ mod tests {
         let lost = Link::Disconnected { reason: "the connection was lost".into(), retry: Some(Duration::from_secs(4)) };
         workspaces[1].apply(Update::Link(lost), now);
         let nav = Navigator::default();
-        let shown =
-            texts(&nav.entries(&workspaces, Look { glyphs: &glyphs, styles: &Styles::terminal(false), now }, 40));
+        let shown = texts(&nav.entries(
+            &workspaces,
+            Look { glyphs: &glyphs, styles: &Styles::terminal(false), now, focused: false },
+            40,
+        ));
         assert_eq!(
             &shown[..3],
             ["▣ alpha                         local ●", "▸ ◇ atlas  main ↑1                  ? 1", "▸ ◇ notes"]
@@ -1837,8 +2195,14 @@ mod tests {
         nav.activate("alpha", &id("p1"));
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
         assert_eq!(
-            &shown[1..5],
-            ["▾ ◇ atlas  main ↑1", "  FILES                               +", "   ▸ docs", "     · README.md"]
+            &shown[1..6],
+            [
+                "▾ ◇ atlas  main ↑1",
+                "  FILES                               +",
+                "    All │ Changed   ⌕ filter",
+                "   ▸ docs",
+                "     · README.md"
+            ]
         );
         assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p1"), id("r1"), Vec::new())]);
         // Too narrow for the branch: the name keeps its room.
@@ -1851,6 +2215,7 @@ mod tests {
             [
                 "▾ ◇ notes",
                 "  FILES                               +",
+                "    All │ Changed   ⌕ filter",
                 "   ▸ notes  one                 main ↓2",
                 "   ▸ notes  two                 0123456",
                 "   ▸ plain",
@@ -1862,7 +2227,7 @@ mod tests {
         assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p2"), id("r4"), Vec::new())]);
         list(&mut workspaces[0], "r4", &[], &[("todo.md", false, false, false)]);
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert_eq!(&shown[6..], ["   ▾ plain", "       · todo.md"]);
+        assert_eq!(&shown[7..], ["   ▾ plain", "       · todo.md"]);
 
         // Ahead and behind in ASCII are words.
         let ascii = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
@@ -1918,11 +2283,12 @@ mod tests {
         let mut nav = Navigator::default();
         nav.activate("alpha", &id("p1"));
         let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
-        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 16));
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 17));
         assert_eq!(
-            &text(&buffer)[2..13],
+            &text(&buffer)[2..14],
             [
                 "   FILES                       +",
+                "     All │ Changed   ⌕ filter",
                 "    ▸ .github",
                 "    ▸ src                      ±",
                 "    ▸ target",
@@ -1936,17 +2302,17 @@ mod tests {
             ]
         );
         let at = |x: u16, y: u16| buffer.cell((x, y)).unwrap().style().fg;
-        assert_eq!(at(31, 4), tokyo.of(Role::GitModified).fg, "a folder holding a change");
-        assert_eq!(at(31, 7), tokyo.of(Role::GitAdded).fg);
-        assert_eq!(at(31, 8), tokyo.of(Role::GitConflict).fg);
-        assert_eq!(at(31, 9), tokyo.of(Role::GitIgnored).fg);
-        assert_eq!(at(31, 10), tokyo.of(Role::GitModified).fg);
-        assert_eq!(at(31, 11), tokyo.of(Role::GitRenamed).fg);
-        assert_eq!(at(8, 9), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
-        assert_eq!(at(6, 5), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
-        assert_eq!(at(6, 3), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
-        assert_eq!(at(8, 6), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
-        assert_eq!(at(8, 12), tokyo.of(Role::Text).fg, "an unchanged file's name");
+        assert_eq!(at(31, 5), tokyo.of(Role::GitModified).fg, "a folder holding a change");
+        assert_eq!(at(31, 8), tokyo.of(Role::GitAdded).fg);
+        assert_eq!(at(31, 9), tokyo.of(Role::GitConflict).fg);
+        assert_eq!(at(31, 10), tokyo.of(Role::GitIgnored).fg);
+        assert_eq!(at(31, 11), tokyo.of(Role::GitModified).fg);
+        assert_eq!(at(31, 12), tokyo.of(Role::GitRenamed).fg);
+        assert_eq!(at(8, 10), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
+        assert_eq!(at(6, 6), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
+        assert_eq!(at(6, 4), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
+        assert_eq!(at(8, 7), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
+        assert_eq!(at(8, 13), tokyo.of(Role::Text).fg, "an unchanged file's name");
         // Untracked deep below: each folder above it marked, the file `?`.
         let mut workspaces = workspaces;
         list(&mut workspaces[0], "r1", &["src"], &[("deep", true, false, false)]);
@@ -1959,6 +2325,85 @@ mod tests {
         let at = |name: &str| shown.iter().find(|row| row.contains(name)).unwrap().clone();
         assert_eq!(at("deep"), "     ▾ deep                   ±");
         assert_eq!(at("new.rs"), "         · new.rs             ?");
+    }
+
+    /// The filter bar's chosen segment is filled with `border.focused`
+    /// while the navigator has the focus; Changed under a project of several
+    /// folders shows only those holding a change, expanded, and asks no
+    /// listing; a name filter is searched only while its project shows and
+    /// is not Changed.
+    #[test]
+    fn the_filter_bar_marks_its_segment_by_focus_and_changed_shows_folders_holding_changes() {
+        let workspaces = mockup();
+        let mut nav = Navigator::default();
+        nav.activate("archology", &id("p1"));
+        nav.choose_filter("archology", &id("p1"), FilterPart::Changed);
+        let glyphs = glyphs();
+        let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
+        let look = Look { glyphs: &glyphs, styles: &tokyo, now: Instant::now(), focused: true };
+        let entries = nav.entries(&workspaces, look, 32);
+        let shown = texts(&entries);
+        let files = shown.iter().position(|row| row.starts_with("  FILES")).unwrap();
+        assert_eq!(
+            &shown[files + 1..files + 6],
+            [
+                "    All │ Changed   ⌕ filter",
+                "   ▾ scryne             main ↑1",
+                "       · a.rs                 M",
+                "       · b.rs                 M",
+                "       · c.md                 M",
+            ]
+        );
+        assert!(!shown.iter().any(|row| row.contains("fresh")), "{shown:?}");
+        let bar = &entries[files + 1].lines[0];
+        let changed = bar.spans.iter().find(|span| span.content == "Changed").unwrap();
+        let focused = tokyo.filled(Role::BorderFocused);
+        assert_eq!((changed.style.fg, changed.style.bg), (focused.fg, focused.bg));
+        let all = bar.spans.iter().find(|span| span.content == "All").unwrap();
+        assert_eq!(all.style.bg, tokyo.of(Role::SurfaceSelected).bg);
+        assert!(nav.shown_folders(&workspaces).is_empty(), "a filtered tree is not listed");
+        // Its folders stay expanded and All's expansion is left alone.
+        nav.select(Key::Root("archology".into(), id("p1"), id("r1")));
+        assert!(nav.toggle_folder(None));
+        assert!(nav.expanded_folders.is_empty());
+
+        // Names are searched for a shown project that is not Changed.
+        nav.change_filter("archology", &id("p1"), |filter| filter.text = " tab ".into());
+        assert!(nav.name_searches(&workspaces).is_empty(), "Changed narrows changes by name");
+        nav.change_filter("archology", &id("p1"), |filter| filter.changed = false);
+        assert_eq!(nav.name_searches(&workspaces), [("archology".into(), id("p1"), "tab".into())]);
+        nav.activate("archology", &id("p2"));
+        assert!(nav.name_searches(&workspaces).is_empty(), "collapsed");
+        assert_eq!(nav.files_filter("archology", &id("p1")).text, " tab ", "kept while collapsed");
+        nav.rename_workspace("archology", "home");
+        assert_eq!(nav.files_filter("home", &id("p1")).name(), Some("tab"));
+        nav.forget_workspace("home");
+        assert!(nav.filters.is_empty());
+    }
+
+    /// Show hidden files off leaves a project's hidden entries out of All,
+    /// and on, the default, draws them.
+    #[test]
+    fn show_hidden_files_off_leaves_hidden_entries_out() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(Update::Snapshot(vec![project("p1", "atlas", &["r1"]), root("r1", "/s/atlas", None)]), now);
+        alpha.apply(Update::Link(Link::Connected), now);
+        list(
+            &mut alpha,
+            "r1",
+            &[],
+            &[(".github", true, true, false), (".env", false, true, false), ("README.md", false, false, false)],
+        );
+        let workspaces = vec![alpha];
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(&shown[4..], ["   ▸ .github", "     · .env", "     · README.md"]);
+        nav.change_filter("alpha", &id("p1"), |filter| filter.hidden = false);
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(&shown[4..], ["     · README.md"]);
     }
 
     /// A folder lists its first 2000 entries, then says how many more the
@@ -1995,7 +2440,7 @@ mod tests {
         let glyphs = glyphs();
         let shown = texts(&nav.entries(&[alpha], look(&glyphs), 60));
         assert_eq!(shown.last().map(String::as_str), Some("     5 more entries; Find file reaches them"));
-        assert_eq!(shown.len(), 2 + 1 + 2000 + 1);
+        assert_eq!(shown.len(), 2 + 2 + 2000 + 1);
     }
 
     #[test]

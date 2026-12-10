@@ -489,7 +489,7 @@ fn the_files_tree_opens_changed_and_unchanged_files_and_keeps_expansion_after_a_
         ends(shot, "· TODO.md", '?') && ends(shot, "· README.md", 'M') && ends(shot, "▸ docs", '±')
     });
     let (files, _) = rows_with(&shot, "FILES")[0].clone();
-    let tree: Vec<String> = shot.lines()[files + 1..files + 8].iter().map(|line| row(line)).collect();
+    let tree: Vec<String> = shot.lines()[files + 2..files + 9].iter().map(|line| row(line)).collect();
     let starts = [
         "   ▸ docs",
         "   ▸ images",
@@ -543,4 +543,117 @@ fn a_folder_of_2005_files_lists_2000_and_says_how_many_more_find_file_reaches() 
     tty.key(Key::End);
     let shot = tty.wait_for("5 more entries; Find");
     assert!(shot.contains("entry-1999.md") && !shot.contains("entry-2000.md"), "{}", shot.text());
+}
+
+/// Whether the first navigator row holding `text` ends in `end`.
+fn ends(shot: &Shot, text: &str, end: char) -> bool {
+    rows_with(shot, text).first().is_some_and(|(_, row)| row.ends_with(end))
+}
+
+/// Spec acceptance 1, filter part: Changed shows the changes and the
+/// folders above them, a deleted file lettered `D` that opens as its last
+/// committed text in Diff; All shows every entry again; Show hidden files
+/// off, from the filter bar's menu, leaves hidden entries out; the name
+/// filter finds a file in a folder never expanded; Changed, the text and
+/// Show hidden files are as they were after a restart.
+#[test]
+fn the_filter_bar_shows_changes_and_names_and_keeps_them_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.alpha.work.join("atlas");
+    scryne_integration_tests::git(&repo, &["rm", "-q", "src/routes.rs"]);
+    std::fs::write(repo.join(".draft.md"), "A hidden draft.\n").unwrap();
+    let tty = sandbox.started(120, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    let shot = tty.wait_until("atlas's files", |shot| ends(shot, "· .draft.md", '?') && shot.contains("All │ Changed"));
+    assert!(shot.contains("⌕ filter"), "{}", shot.text());
+
+    // Changed: only the changes, under their folders, expanded.
+    let bar = shot.locate("All │ Changed");
+    tty.click((bar.0 + 6, bar.1));
+    let shot = tty.wait_until("Changed", |shot| ends(shot, "· routes.rs", 'D') && ends(shot, "· design.md", 'M'));
+    for row in ["▾ src", "▾ docs", "· README.md", "· TODO.md"] {
+        assert!(shot.contains(row), "{row}:\n{}", shot.text());
+    }
+    assert!(!shot.contains("images") && !shot.contains("CHANGELOG"), "{}", shot.text());
+    tty.click(shot.locate("· routes.rs"));
+    tty.key(Key::Enter);
+    tty.wait_for("Where a new panel opens");
+
+    // All again; then Show hidden files off from the bar's menu.
+    tty.click(tty.shot().locate("All │ Changed"));
+    let shot = tty.wait_until("All", |shot| shot.contains("▸ images") && shot.contains("· .draft.md"));
+    tty.right_click(shot.locate("All │ Changed"));
+    let shot = tty.wait_for("Show hidden files");
+    tty.click(shot.locate("Show hidden files"));
+    let shot = tty.wait_gone("· .draft.md");
+    assert!(shot.contains("▸ images"), "{}", shot.text());
+
+    // The name filter finds design.md in docs, never expanded.
+    let field = shot.locate("⌕ filter");
+    tty.click((field.0 + 2, field.1));
+    tty.type_text("design");
+    let shot = tty.wait_until("the name filter", |shot| ends(shot, "· design.md", 'M') && shot.contains("▾ docs"));
+    assert!(
+        shot.contains("⌕ design") && !shot.contains("▸ images") && !shot.contains("· README.md"),
+        "{}",
+        shot.text()
+    );
+    let bar = shot.locate("All │ Changed");
+    tty.click((bar.0 + 6, bar.1));
+    tty.wait_until("Changed and the name", |shot| ends(shot, "· design.md", 'M') && !shot.contains("· TODO.md"));
+    tty.key(Key::Ctrl('q'));
+    tty.wait_until("the shell's own screen", |shot| shot.screen.active == scryne_protocol::screen::ScreenName::Primary);
+
+    let again = sandbox.started(120, 40);
+    let shot =
+        again.wait_until("the filter as it was", |shot| shot.contains("⌕ design") && ends(shot, "· design.md", 'M'));
+    assert!(!shot.contains("· TODO.md") && !shot.contains("· README.md"), "{}", shot.text());
+    let state = std::fs::read_to_string(sandbox.alpha.client.join("tui-state.toml")).unwrap();
+    for text in ["files_filters", "changed = true", "text = \"design\"", "hidden = false"] {
+        assert!(state.contains(text), "{text}: {state}");
+    }
+    // Esc on the bar clears the text; Changed stays, hidden files still off.
+    again.click(shot.locate("⌕ design"));
+    again.key(Key::Esc);
+    again.wait_until("Changed alone", |shot| ends(shot, "· TODO.md", '?') && !shot.contains("· .draft.md"));
+}
+
+/// 017 Phase 14's finding, end to end: a file New file here creates is
+/// found by Find file at once, well inside the daemon's ten seconds of
+/// name index, by the same query asked again. Notes is no repository, so
+/// no change lists the file first.
+#[test]
+fn a_new_file_is_found_by_find_file_at_once_with_the_same_query() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("▸ ◇ notes"));
+    tty.key(Key::Right);
+    tty.wait_for("▾ ◇ notes");
+    let find = |tty: &Tty| {
+        tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('o')]);
+        tty.wait_for("type to search names");
+        tty.type_text("idea");
+    };
+    // The first search builds the root's name index.
+    find(&tty);
+    let shot = tty.wait_for("ideas.md");
+    let searched = std::time::Instant::now();
+    assert!(!shot.contains(" drafts/idea-two.md"), "{}", shot.text());
+    tty.key(Key::Esc);
+    tty.wait_gone("type to search names");
+
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('h')]);
+    tty.wait_for("Save makes any that are missing");
+    tty.type_text("drafts/idea-two.md");
+    tty.key(Key::Enter);
+    tty.wait_until("the new file's tab", |shot| shot.line(0).contains("idea-two.md"));
+    tty.type_text("# Another idea");
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("Created idea-two.md");
+
+    find(&tty);
+    // The picker's row, not the status line's full path.
+    tty.wait_for(" drafts/idea-two.md");
+    assert!(searched.elapsed() < std::time::Duration::from_secs(10), "found only once the index aged");
 }

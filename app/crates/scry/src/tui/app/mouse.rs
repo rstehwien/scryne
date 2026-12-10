@@ -19,7 +19,7 @@ use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::document::Presentation;
 use crate::tui::layout::Divider;
 use crate::tui::menus::{Menu, Row};
-use crate::tui::navigator::Key;
+use crate::tui::navigator::{FilterPart, Key};
 use crate::tui::panels::Resource;
 use crate::tui::scrollbar::{Axis, Bar};
 
@@ -90,6 +90,12 @@ pub enum Hit {
     FocusMode {
         group: String,
     },
+    /// A part of a project's filter bar.
+    NavFilter {
+        group: String,
+        key: Key,
+        part: FilterPart,
+    },
     AttentionRow {
         group: String,
         index: usize,
@@ -139,6 +145,7 @@ impl Hit {
                 | Self::Overflow { .. }
                 | Self::NavRow { .. }
                 | Self::NavPlus { .. }
+                | Self::NavFilter { .. }
                 | Self::FocusMode { .. }
                 | Self::AttentionRow { .. }
                 | Self::Divider(_)
@@ -206,6 +213,14 @@ impl Hit {
                 let cmd = group.command();
                 Some(format!("Click: {} in {}", cmd.meta().label, app.project_label(workspace, project)))
             }
+            Self::NavFilter { part, .. } => Some(
+                match part {
+                    FilterPart::All => "Click: All, every file; clears Changed and the name filter",
+                    FilterPart::Changed => "Click: Changed, only changed files and the folders above them",
+                    FilterPart::Name => "Click, then type: only files whose name contains the text",
+                }
+                .into(),
+            ),
             Self::FocusMode { .. } => Some(
                 (if app.nav().focus_mode {
                     "Click: turn Focus mode off, so several projects stay expanded"
@@ -701,6 +716,17 @@ impl App {
                 self.focus_group(&group);
                 return self.invoke(Cmd::ToggleFocusMode, Target { item: Item::None, tab: None, group: Some(group) });
             }
+            Some(Hit::NavFilter { group, key, part }) => {
+                self.focus_group(&group);
+                self.select_row(key.clone());
+                if let Key::Filter(workspace, project) = &key {
+                    self.nav.choose_filter(workspace, project, part);
+                    if part == FilterPart::Name {
+                        self.notice = Some("Type to show only files whose name contains it; Esc clears it".into());
+                    }
+                    self.dirty = true;
+                }
+            }
             Some(Hit::Presentation { group, tab, presentation }) => {
                 self.set_focus(Point { group, tab: Some(tab) });
                 match self.switch_unavailable(tab, presentation) {
@@ -726,7 +752,7 @@ impl App {
     /// clicked. Elsewhere, context actions for the tab or group.
     fn right_click(&mut self, hit: Option<Hit>, x: u16, y: u16) {
         let target = match hit {
-            Some(Hit::NavRow { group, key } | Hit::NavPlus { group, key }) => {
+            Some(Hit::NavRow { group, key } | Hit::NavPlus { group, key } | Hit::NavFilter { group, key, .. }) => {
                 self.focus_group(&group);
                 self.select_row(key.clone());
                 let item = nav_item(&key);

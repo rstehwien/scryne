@@ -18,7 +18,7 @@ use super::layout::{Request, Role};
 use super::link::{Command, Create};
 use super::menus::ContextMenu;
 use super::model::field;
-use super::navigator::{Group, Key};
+use super::navigator::{FilterPart, Key};
 use super::palette::{Choice, Picker};
 use super::panels::{ProjectRef, Resource};
 use super::places::Place;
@@ -85,6 +85,9 @@ impl App {
             },
             Item::Workspace(workspace) => vec![workspace.clone()],
             Item::Project(workspace, project) => vec![workspace.clone(), self.project_label(workspace, project)],
+            Item::Files { workspace, project } => {
+                vec![workspace.clone(), self.project_label(workspace, project), "Files filter".into()]
+            }
             Item::Session { workspace, project, session } => {
                 let label = self
                     .workspace(workspace)
@@ -337,14 +340,34 @@ impl App {
                 self.nav_mut().toggle_focus_mode();
                 self.notify(if self.nav().focus_mode { "Focus mode on" } else { "Focus mode off" });
             }
-            Cmd::ActivateProject | Cmd::ShowChanges => match self.resolve_project(&target) {
+            Cmd::ActivateProject | Cmd::ShowChanges | Cmd::ShowAllFiles => match self.resolve_project(&target) {
                 Some((workspace, project)) => {
                     self.activate(&workspace, &project);
-                    if cmd == Cmd::ShowChanges {
-                        // Files holds the changes; its Changed filter comes with 018 Phase 06.
-                        self.nav_mut().select(Key::Group(workspace, Some(project), Group::Files));
+                    if cmd != Cmd::ActivateProject {
+                        // Files holds the changes: its filter bar shows Changed, or All.
+                        let part = if cmd == Cmd::ShowChanges { FilterPart::Changed } else { FilterPart::All };
+                        self.nav_mut().choose_filter(&workspace, &project, part);
+                        self.nav_mut().select(Key::Filter(workspace, project));
                         self.reveal(&Resource::Projects);
+                        self.mark_dirty();
                     }
+                }
+                None => self.project_picker(target),
+            },
+            Cmd::ShowHiddenFiles => match self.resolve_project(&target) {
+                Some((workspace, project)) => {
+                    let mut shown = true;
+                    self.nav_mut().change_filter(&workspace, &project, |filter| {
+                        filter.hidden = !filter.hidden;
+                        shown = filter.hidden;
+                    });
+                    let label = self.project_label(&workspace, &project);
+                    self.notify(if shown {
+                        format!("Hidden files shown in {label}'s Files")
+                    } else {
+                        format!("Hidden files not shown in {label}'s Files")
+                    });
+                    self.mark_dirty();
                 }
                 None => self.project_picker(target),
             },
@@ -601,13 +624,20 @@ impl App {
                 self.notify(if on { "Inline graphics on" } else { "Inline graphics off: their text shows" });
             }
             Cmd::Theme => self.theme_picker(target),
+            Cmd::ReviewChanges => {
+                // Its project's Files shows Changed beside the review.
+                if let Some((workspace, project)) = self.resolve_project(&target) {
+                    self.nav_mut().choose_filter(&workspace, &project, FilterPart::Changed);
+                    self.mark_dirty();
+                }
+                return self.run_editing(cmd, &target);
+            }
             Cmd::Save
             | Cmd::Undo
             | Cmd::Redo
             | Cmd::ToggleCheckbox
             | Cmd::AddComment
             | Cmd::Reply
-            | Cmd::ReviewChanges
             | Cmd::ExportDraft => return self.run_editing(cmd, &target),
             Cmd::Scripted => {
                 let choices = super::scripted::Scenario::ALL

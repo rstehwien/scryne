@@ -245,6 +245,12 @@ pub struct Workspace {
     changes: BTreeMap<Id, Option<Changes>>,
     /// Folders listed for the navigator, by root and the names under it.
     pub listings: BTreeMap<super::browse::Folder, super::browse::Listing>,
+    /// Each project's name filter search, by project.
+    pub names: BTreeMap<Id, super::browse::NameSearch>,
+    /// Counts changes to the workspace's files this client knows of: its
+    /// own file changes and new Git status. A name search answered before
+    /// the count moved is asked again.
+    pub files_seen: u64,
 }
 
 fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
@@ -278,6 +284,8 @@ impl Workspace {
             synced: false,
             changes: BTreeMap::new(),
             listings: BTreeMap::new(),
+            names: BTreeMap::new(),
+            files_seen: 0,
         }
     }
 
@@ -317,6 +325,9 @@ impl Workspace {
                     for listing in self.listings.values_mut() {
                         listing.lost();
                     }
+                    for search in self.names.values_mut() {
+                        search.asked = None;
+                    }
                 }
                 self.retry_at = match &link {
                     Link::Disconnected { retry: Some(retry), .. } => Some(now + *retry),
@@ -347,6 +358,7 @@ impl Workspace {
             Update::Stale => self.synced = false,
             Update::Repository { id, changes } => {
                 self.changes.insert(id, changes);
+                self.files_seen += 1;
             }
             Update::Listed { folder, first, outcome } => self.listed(&folder, first, outcome),
             // The app keeps terminals, creations, notices and documents.

@@ -583,18 +583,18 @@ Goal: each project shows one Files tree, folders first by name ignoring case, wi
 Goal: All, Changed and the name filter, Show hidden files, and Show changes and Review changes setting Changed, each remembered per project.
 
 ### Tasks
-- [ ] The filter bar row under `FILES`: `All │ Changed` and the name field,
+- [x] The filter bar row under `FILES`: `All │ Changed` and the name field,
       by mouse and keys, roles per Values.
-- [ ] Changed: changed files and the folders above them, expanded,
+- [x] Changed: changed files and the folders above them, expanded,
       deleted ones with `D` opening their last committed text in Diff.
-- [ ] Name filter: `search.names` for the project, keeping files whose
+- [x] Name filter: `search.names` for the project, keeping files whose
       name contains the text, folders above them expanded; a row when hits
       were cut (Gaps 4). All clears both.
-- [ ] Show hidden files in the filter bar's menu, on by default.
-- [ ] `actions.rs`: Show changes and Review changes set Changed.
-- [ ] `persist::Disclosure`: each project's mode, text and Show hidden
+- [x] Show hidden files in the filter bar's menu, on by default.
+- [x] `actions.rs`: Show changes and Review changes set Changed.
+- [x] `persist::Disclosure`: each project's mode, text and Show hidden
       files.
-- [ ] Finding (017 Phase 14): `scryned` drops a root's name index when its
+- [x] Finding (017 Phase 14): `scryned` drops a root's name index when its
       own file mutations change that root (`search/mod.rs:25`); Find file
       and the name filter ask again for the same query when reopened or
       after the project's files changed (`browse.rs` `find_typed`).
@@ -617,6 +617,88 @@ Goal: All, Changed and the name filter, Show hidden files, and Show changes and 
 ### Notes
 - The name index skips what `.gitignore` excludes, so the name filter
   never shows ignored files.
+
+### Evidence
+
+- **Modules changed.** `scryned` `search/mod.rs` (`Search::touched`: drops
+  the name index of every root holding the changed entry or held by it),
+  `server/mod.rs` (`Shared::touched`: Git and the name index together),
+  `files/entries.rs` (mkdir, rename, copy and delete through it),
+  `files/calls.rs` (a creating `file.save` through it);
+  `docs/scryned-protocol.md` (Search: when an index is walked again and
+  which of the daemon's own changes drop it; no version change).
+  `tui/navigator.rs` (`FilesFilter`, `FilterPart`, `filter_parts`,
+  `Key::Filter`, `Navigator.filters`, `files_filter`, `change_filter`,
+  `choose_filter`, `name_searches`; `Look.focused`; the filter bar row;
+  `filtered_entries`, `filtered_files` and `tree_entries` draw Changed and
+  the name filter from changes and name hits, folders expanded; hidden
+  entries left out of All when Show hidden files is off; `root_row`;
+  filtered folders do not toggle and leave All's expansion alone);
+  `tui/browse.rs` (`NameSearch`; name filter searches asked and answered;
+  `files_changed`; the finder's answer carries the workspace's
+  `files_seen` and is asked again once it moves); `tui/model.rs`
+  (`Workspace.names`, `files_seen`, bumped by new Git status);
+  `tui/commands.rs` (`ShowAllFiles` `Ctrl+K f u`, `ShowHiddenFiles`
+  `Ctrl+K f i`, `Item::Files` and its menu); `tui/actions.rs` (Show
+  changes sets Changed and selects the bar, Show all files, Show hidden
+  files, Review changes sets its project's Changed); `tui/app/keys.rs`
+  (`filter_key`; a deleted file opens in Diff); `tui/app/mouse.rs`,
+  `tui/screen.rs` (`Hit::NavFilter` for All, Changed and the field);
+  `tui/docview.rs` (Diff draws without the file's text); `tui/persist.rs`,
+  `tui/app/focus.rs` (`files_filters`, `SavedFilter`); `tui/app.rs`,
+  `tui/places.rs`, `tui/entries.rs`, `tui/editing.rs`.
+- **Tests added.** scryned `tests/git.rs`:
+  `name_search_sees_the_daemons_own_file_changes_at_once` (fails with
+  `Search::touched` taken out); navigator:
+  `the_filter_bar_marks_its_segment_by_focus_and_changed_shows_folders_holding_changes`,
+  `show_hidden_files_off_leaves_hidden_entries_out`; browse:
+  `changed_shows_changed_files_and_the_folders_above_them_and_a_deleted_file_opens_in_diff`,
+  `the_name_filter_keeps_name_index_hits_whose_name_holds_the_text`,
+  `the_filter_bars_segments_answer_clicks_and_show_changes_sets_changed`,
+  `find_file_asks_again_for_the_same_query_after_files_change_and_when_reopened`;
+  `tests/navigator.rs`:
+  `the_filter_bar_shows_changes_and_names_and_keeps_them_after_a_restart`,
+  `a_new_file_is_found_by_find_file_at_once_with_the_same_query` (fails
+  with `Search::touched` taken out). persist's round trip gained
+  `files_filters`; browse's create-conflict test checks Review changes
+  sets Changed.
+- **Test count.** 870 before, 879 after.
+- **Checks.** All nine pass: fmt, clippy, test (879 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests whose navigator text changed** (the filter bar row is
+  new under `FILES`): navigator: Focus mode, mockup (18 rows high, the
+  bar's roles checked), group-of-one, one folder against several, status
+  letters (rows a line lower), 2000 entries (one row more);
+  `tests/navigator.rs`
+  `the_files_tree_opens_changed_and_unchanged_files_and_keeps_expansion_after_a_restart`
+  (the tree starts a row lower); `tests/tui.rs`
+  `a_right_click_selects_the_row_and_opens_its_context_menu` (Show changes
+  selects the bar on Changed, not `FILES`). `tui/app/tests.rs` help
+  scrolls 32 rows, not 30, past the two new Files commands.
+- **Deviations.** The name field's icon is the `search` glyph (`⌕`, as the
+  Unicode mockup draws it; Nerd draws magnify, not the Nerd mockup's
+  filter). Keys while the bar is selected: typing goes into the name
+  field, Backspace takes one back, Esc clears it, Enter switches Changed
+  and All (All clearing the text); new commands Show all files and Show
+  hidden files; the bar's menu holds Show all files, Show changes, Show
+  hidden files, New file here and New folder. Changed with text narrows
+  the changes by name and asks the name index nothing. In a filtered tree
+  a hidden entry is one with a dot name on its path; folders stay
+  expanded, → and Enter change nothing and ← goes up; a project of several
+  folders shows only the folders with a file kept. Notes: "Searching
+  names…", "Names not searched: …", "Only the first 200 matches came; type
+  more to narrow", "No changed files", "No file's name contains “x”". Show
+  changes selects the filter bar. Review changes is the document's draft
+  review; it sets the Changed filter of its document's project. Diff draws
+  when the file cannot be read, so a deleted file shows its last committed
+  text. The daemon drops a name index on a creating `file.save`, not on
+  one that replaces a file. The client asks a shown search again when its
+  workspace's Git status changes or this client changes files there. Review
+  captures of the filter modes are left to Phase 10's `23-files-filter`.
+- **Drafts used.** None of questions 03.
+- **Developer observations.** None added; Phase 12 already lists clicking
+  the filter segments in the owner's terminals.
 
 ## Phase 07 - Projects and folders
 

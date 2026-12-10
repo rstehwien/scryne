@@ -731,6 +731,32 @@ async fn name_search_ranks_follows_ignore_rules_and_refuses_an_unindexed_root() 
     assert_eq!(alone["items"].as_array().unwrap().len(), 2);
 }
 
+/// 018 Phase 06 (017 Phase 14's finding): a file the daemon itself makes,
+/// renames, copies or deletes under a root is found, or no longer found, by
+/// the next name search, though the root's index is younger than
+/// `INDEX_AGE`.
+#[tokio::test]
+async fn name_search_sees_the_daemons_own_file_changes_at_once() {
+    let daemon = daemon("{}");
+    let work = daemon.work.clone();
+    repository(&work, &[("src/main.rs", ""), ("src/lib.rs", "")]);
+    let mut client = connect(&daemon).await;
+    let root = client.root(&work).await;
+    let found = |hits: &Value| -> Vec<String> {
+        hits["items"].as_array().unwrap().iter().map(|hit| names(&hit["file"])).collect()
+    };
+    let main = json!({"query": "main.rs"});
+    assert_eq!(found(&client.result("search.names", main.clone()).await), ["src/main.rs"]);
+    client.mutate("file.rename", json!({"location": under(&root, "src"), "to": under(&root, "lib")})).await;
+    assert_eq!(found(&client.result("search.names", main.clone()).await), ["lib/main.rs"]);
+    client.mutate("file.copy", json!({"location": under(&root, "lib"), "to": under(&root, "app")})).await;
+    let mut both = found(&client.result("search.names", main.clone()).await);
+    both.sort();
+    assert_eq!(both, ["app/main.rs", "lib/main.rs"]);
+    client.mutate("file.delete", json!({"location": under(&root, "lib"), "permanent": true})).await;
+    assert_eq!(found(&client.result("search.names", main).await), ["app/main.rs"]);
+}
+
 /// `file.list` (018, questions 03 1–2): each entry says whether the rules
 /// the name index walks with leave it out, an entry inside an ignored
 /// folder included and `.git` never, and every page says how many entries

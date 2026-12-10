@@ -379,6 +379,7 @@ pub async fn save(
     let args = save_args(&params);
     let operation_id = params.operation_id.clone();
     let target = params.target.clone();
+    let creates = params.mode == SaveMode::Create;
     if let Some(existing) = shared.ops.retained(&operation_id, "file.save", &args)? {
         return Ok(existing);
     }
@@ -438,7 +439,12 @@ pub async fn save(
     if done.state == scryne_protocol::types::OperationState::Succeeded
         && let Ok(place) = shared.files.place(shared, &target)
     {
-        shared.git.touched(&place.entry);
+        // A save that made a file changes the names a search finds.
+        if creates {
+            shared.touched(&place.entry);
+        } else {
+            shared.git.touched(&place.entry);
+        }
     }
     Ok(done)
 }

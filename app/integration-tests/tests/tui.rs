@@ -1532,8 +1532,8 @@ fn a_right_click_selects_the_row_and_opens_its_context_menu() {
     }
     assert!(shot.line(atlas.1).starts_with('›'), "the row clicked is selected:\n{}", shot.text());
     tty.click(shot.locate("Show changes"));
-    // Files holds the changes: Show changes selects it.
-    let shot = tty.wait_for("›  FILES");
+    // Files holds the changes: Show changes selects its filter bar, on Changed.
+    let shot = tty.wait_for("›    All │ Changed");
     assert!(shot.contains("▾ ◇ atlas"), "atlas is active:\n{}", shot.text());
 }
 

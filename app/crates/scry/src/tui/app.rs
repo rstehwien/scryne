@@ -300,7 +300,8 @@ impl App {
     }
 
     pub(super) fn look(&self) -> Look<'_> {
-        Look { glyphs: &self.glyphs, styles: &self.styles, now: self.now }
+        let focused = self.focused_resource() == Some(&super::panels::Resource::Projects);
+        Look { glyphs: &self.glyphs, styles: &self.styles, now: self.now, focused }
     }
 
     pub fn workspace(&self, name: &str) -> Option<&Workspace> {
@@ -650,6 +651,7 @@ pub fn nav_item(key: &Key) -> Item {
         Key::Session(workspace, project, session) => {
             Item::Session { workspace: workspace.clone(), project: project.clone(), session: session.clone() }
         }
+        Key::Filter(workspace, project) => Item::Files { workspace: workspace.clone(), project: project.clone() },
         Key::Root(workspace, project, root) => {
             Item::Root { workspace: workspace.clone(), project: project.clone(), root: root.clone() }
         }

@@ -795,6 +795,7 @@ impl App {
         };
         self.notify(text);
         if let Some((root, segments)) = listed {
+            self.files_changed(workspace);
             for depth in 0..=segments.len() {
                 self.relist(workspace, &root, &segments[..depth]);
             }

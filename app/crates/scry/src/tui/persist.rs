@@ -25,10 +25,32 @@ pub struct Disclosure {
     /// the root (none for a project folder's own row).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub expanded_folders: Vec<(String, String, String, Vec<String>)>,
+    /// Each project's Files filter that is not the default.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files_filters: Vec<SavedFilter>,
     /// Workspace, project and section name, from before 018's groups:
     /// read so older state still loads, then ignored and never written.
     #[serde(skip_serializing)]
     pub collapsed_sections: Vec<(String, String, String)>,
+}
+
+/// A project's Files filter: Changed or All, the name filter's text and
+/// Show hidden files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedFilter {
+    pub workspace: String,
+    pub project: String,
+    #[serde(default)]
+    pub changed: bool,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default = "shown")]
+    pub hidden: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +142,22 @@ mod tests {
                 expanded_folders: vec![
                     ("alpha".into(), "p1".into(), "r1".into(), Vec::new()),
                     ("alpha".into(), "p1".into(), "r1".into(), vec!["docs".into(), "notes".into()]),
+                ],
+                files_filters: vec![
+                    SavedFilter {
+                        workspace: "alpha".into(),
+                        project: "p1".into(),
+                        changed: true,
+                        text: "design".into(),
+                        hidden: false,
+                    },
+                    SavedFilter {
+                        workspace: "beta".into(),
+                        project: "p9".into(),
+                        changed: false,
+                        text: String::new(),
+                        hidden: true,
+                    },
                 ],
                 collapsed_sections: Vec::new(),
             },
