@@ -1,0 +1,481 @@
+# Plan 018-navigator
+
+Spec: [018-navigator-spec.md](018-navigator-spec.md).
+Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Open drafts: [018-navigator-questions-03.md](018-navigator-questions-03.md).
+
+Findings from 016 and 017 taken in: Phases 01, 02 and 06 (each marked "Finding").
+Not this spec (to 019–022): a tab's context menu Rename, Ctrl+K pending after an unknown key, New folder's stale "Making folder …", the restored-draft notice after a save, and a moved document's tab staying with its old project.
+
+## Run rules
+
+Phases 01–11 run one at a time, each in a fresh subagent, with a commit at
+each phase's end; Phase 12 is the developer's. Every agent phase follows
+these rules.
+
+- Pass all nine checks in `AGENTS.md`, the Windows cross-build and
+  `cargo audit` included, before marking a phase complete.
+- No new crate. File locks use `std::fs::File::lock`, as `recovery` does.
+  Daemon changes are the additive ones questions 03 drafts and the name
+  index fix in Phase 06, each documented in `docs/scryned-protocol.md`;
+  the protocol version does not change. Stop and report if a crate or a
+  breaking protocol change seems needed.
+- Tests never touch the user's daemon, client directories, secrets,
+  `~/.ssh` or Trash: they use temporary worlds, the sandbox,
+  `SCRYNE_CREDENTIAL_STORE=file`, and SSH only through the harness's
+  `sshd` with `SCRY_SSH`. A daemon a test starts through Add workspace… is
+  stopped by that test.
+- A check a test can make is a test, run by `cargo test --workspace` on
+  Linux, macOS and Windows. Model tests sit beside their module
+  (`tui/navigator.rs`, `tui/app/tests.rs`, …); 018's end-to-end tests go in
+  a new `app/integration-tests/tests/navigator.rs` with `Sandbox` and
+  `Tty`; a test that needs `sshd`, `podman` or `docker` skips through
+  `require::skip`. Each new widget state gets review captures in the three
+  themes of `tests/captures.rs`.
+- Changing an existing test's expected navigator text is allowed only
+  where the row itself changed; Evidence lists each such test.
+- Each phase ends with an Evidence block under its heading: modules added
+  or changed, tests added, test count, check results, deviations, drafts
+  used, and any developer observations added to Phase 12.
+- A developer observation is never marked passed by an agent and never
+  stops the run.
+
+## Gaps
+
+- `docs/scryned-protocol.md:651`: `file.list` entries say nothing of ignore rules and its pages give no count; Phase 05 adds `ignored` and `total` (questions 03, 1–2).
+- `docs/scryned-protocol.md:645`: `root.add` takes `nativePath` as typed, and no client knows a remote host's `~`; Phase 07 drafts daemon-side expansion (questions 03, 3).
+- `specs/018-navigator-spec.md:82`: Edit workspace settings… needs `daemon.settingsFile`, which 021 adds; Phase 04 lists it unavailable (questions 03, 4).
+- `docs/scryned-protocol.md:763`: `search.names` matches characters in order and returns at most 200 hits; Phase 06 keeps the hits whose file name contains the text and says when hits were cut.
+
+## Phase 01 - Rows and groups
+
+Goal: the navigator draws the mockup's title row, workspace bands, project sub-headers, Agents and Shells groups and `No project`, telling agents from shells by launch profile alone.
+
+### Tasks
+- [ ] `tui/navigator.rs`: replace `Section` and its Sessions and Changes
+      sections with group keys (Agents, Shells, Files), `No project` and
+      the Values rows: title with a clickable `Focus mode ◉`; band with
+      route icon, name, route word and connection mark; project sub-header
+      with badges; labels with `+`; session rows with icon, name, last
+      folder when it fits and state at the right; `›` selection; the area
+      on `surface.navigation`. Files keeps today's root rows under its
+      label until Phase 05.
+- [ ] Structure 4: empty groups not drawn; a one-row Agents or Shells group
+      draws its row in the label's place, each group on its own;
+      `No project` under the workspace only when it has sessions.
+- [ ] `tui/model.rs` `is_agent` (line 411): the profile's `agent` flag only;
+      `attention.isAgent` never moves a row. `Workspace` carries its
+      profile's route kind from `dialers` (`tui/mod.rs:224`).
+- [ ] Structure 5: two rows of one name in a list add their parent folder;
+      the selected or hovered row's full path shows in the status line.
+- [ ] A label's `+` (click or Enter) runs New agent here or New shell here
+      in that project; `FILES`'s `+` runs New file in its first folder
+      (`newfile`). Both commands join the project's context menu.
+- [ ] `persist::Disclosure` still loads `collapsed_sections` and ignores it.
+- [ ] Finding (017 Phase 13): `attention::line` puts the state word
+      (`input`, `error`, `done`) at the right and ends cut text in `…`
+      through `chrome::fit_end`.
+
+### Acceptance criteria
+- Model tests: each row's text and roles at 34 columns; the one-row rule
+  per group; `No project` only when it has rows; duplicate names.
+- Spec acceptance 4 in `tests/navigator.rs`: the fixture agent and a shell
+  profile running the same program each sit in their group's place with
+  no label; after a second of each, under `AGENTS` and `SHELLS`.
+- An Attention row at 34 columns ends in `…` with `input` at the right.
+
+### Out of scope
+- Files tree content and filters (05, 06); management commands.
+
+### Risks / blockers
+- Many `tests/tui.rs` waits and capture scripts name today's rows
+  (`▸ atlas   3 files · 1 review`); update them in this phase.
+
+### Notes
+- Characters: columns 1–34 of the mockup's
+  `scry-v3-documents-focused-unicode.txt` and `-nerd.txt`. Its joined
+  folder chain (`crates/scry/src/tui`) is not in the spec; not built.
+
+## Phase 02 - Add workspace… for this machine, containers and WSS
+
+Goal: Add workspace… and Connect to this machine log in from inside `scry tui`, and the new workspace connects without a restart.
+
+### Tasks
+- [ ] `run.rs` `login`: split a core that returns the profile, secret and
+      minted credential, printing and prompting nothing; `scry login`
+      keeps its output. `route::bootstrap` gains a mode that captures
+      standard error for the dialog.
+- [ ] This machine: start the local daemon when none answers
+      (`run::local`), mint with `scryned token new` as
+      `route::remote_login` does, store profile and secret; nothing asked.
+- [ ] `tui/mod.rs`, `tui/link.rs`, `tui/app.rs`: add a workspace and spawn
+      its worker while running (`dialers` and `start` build them once now).
+- [ ] New `tui/workspaces.rs`: the Add workspace… dialog (route: this
+      machine, SSH host, Podman, Docker, WSS URL; name from
+      `route::default_name`; WSS: URL, workspace ID, pin or CA, masked
+      secret) run as a job off the event loop. A failure shows its message
+      and keeps the values.
+- [ ] Empty state 1: with no profiles, the explanation and Add workspace…,
+      plus Connect to this machine when a local daemon answers.
+- [ ] Finding (016): `profiles.rs` `Profiles` and `PendingFile`, and
+      `secrets.rs` `FileSecrets`, read-modify-write under an exclusive lock
+      on a sibling lock file.
+- [ ] `integration-tests/src/sandbox.rs`: `Sandbox::empty()`: no profiles,
+      projects or roots, and alpha's daemon not started.
+
+### Acceptance criteria
+- From `Sandbox::empty()`, Add workspace… for this machine asks nothing
+  and the band shows `local ●`; Connect to this machine does the same once
+  a daemon answers (spec acceptance 3, first part).
+- WSS with beta's URL, ID, pin and a minted secret connects; a wrong
+  secret returns to the dialog with the message and values kept.
+- Podman and Docker add when present (`containers.rs`).
+- Threads putting distinct pending records, profiles and secrets
+  concurrently lose none.
+
+### Out of scope
+- SSH (Phase 03); removing and renaming (Phase 04).
+
+### Risks / blockers
+- Workers are addressed by index (`Message.workspace`); adding is safe,
+  removing in Phase 04 must not renumber live workers.
+
+### Notes
+- `route::bootstrap` inherits standard error today; in `scry tui` that
+  would draw over the screen.
+
+## Phase 03 - SSH login inside the TUI
+
+Goal: Add workspace… over SSH runs `ssh` in BatchMode and, only when `ssh` needs an answer, suspends `scry tui` to rerun it in the same terminal.
+
+### Tasks
+- [ ] `route.rs`: a BatchMode run first (`-o BatchMode=yes` in
+      `ssh_args`); tell a failure that needs a prompt (host key, password,
+      passphrase) from any other.
+- [ ] `tui/mod.rs`: suspend: pause the input thread (line 537) so it reads
+      nothing, leave the alternate screen, raw mode, mouse capture and
+      keyboard flags; run `ssh` with the terminal as its standard input and
+      error and its output captured for the bootstrap; restore and redraw
+      however it ends, Ctrl+C included.
+- [ ] A failed login returns to the dialog with the message and values.
+- [ ] `integration-tests/src/sshd.rs`: an `ssh` wrapper that knows no host
+      key, so `ssh` asks, beside `trusting` and `mistrusting`.
+
+### Acceptance criteria
+- Spec acceptance 3, SSH part, in `tests/navigator.rs` (skips without
+  `sshd`): `trusting` connects with no suspend; the asking wrapper
+  suspends, the test answers `yes`, the TUI returns and the band shows
+  `ssh ●`; `mistrusting` returns to the dialog with the message.
+- Unit tests classify `ssh`'s messages.
+
+### Out of scope
+- Real keys, passwords and Windows SSH (Phase 12).
+
+### Risks / blockers
+- If the input thread cannot stop reading reliably on every platform,
+  stop and report before working around it.
+
+### Notes
+- The harness's `sshd` is Unix-only; the Windows runner covers this
+  phase's unit tests.
+
+## Phase 04 - Workspace commands
+
+Goal: Rename, Remove, re-adding by route, Forget and revoke…, Reconnect and Edit workspace settings… run from the band's context menu and the palette.
+
+### Tasks
+- [ ] `commands.rs`: Add workspace…, Rename, Remove, Forget and revoke…,
+      Edit workspace settings… with `Needs::Workspace`, beside Reconnect;
+      in the band's context menu and the palette.
+- [ ] Rename: the profile's name in `profiles.json`, its secret's key, and
+      `tui-state.toml`'s keys for that workspace change together.
+- [ ] Remove: the confirmation says the daemon, projects, sessions,
+      profile and token stay; `persist::State` gains hidden workspaces; the
+      worker stops.
+- [ ] Add workspace… naming a hidden profile's route (local, SSH
+      destination, engine and container, URL) shows it again with its
+      stored token, no login.
+- [ ] Forget and revoke…: `model::DaemonInfo` keeps initialize's
+      `credentialId`; connected, `credential.revoke` of it then local
+      deletion; not connected, local deletion with the spec's warning.
+- [ ] Edit workspace settings…: unavailable with the reason
+      (questions 03, 4).
+
+### Acceptance criteria
+- Remove a workspace with a running shell; the daemon still lists the
+  session; Add workspace… with the same route shows it, no login.
+- Forget and revoke… connected: a client with a copy of the secret is
+  refused. Not connected: profile and secret gone, the daemon still
+  accepts the token.
+- Rename survives a restart with its expansion.
+- Unit tests match routes.
+
+### Out of scope
+- Starting the daemon at startup (022).
+
+### Risks / blockers
+- Revoking its own credential closes the connection 1008: stop the
+  worker's reconnecting first.
+
+### Notes
+- Hidden workspaces live in client state; `scry` CLI commands still see
+  the profile.
+
+## Phase 05 - One Files tree with Git status
+
+Goal: each project shows one Files tree, folders first by name ignoring case, with status letters, change marks, hidden and ignored entries, the 2000-entry row and project folder rows with branches.
+
+### Tasks
+- [ ] `tui/navigator.rs`: a one-folder project's contents at the top of
+      Files, its branch on the project row; with several, a project folder
+      row each (last folder name, parent on a clash, `main ↑1 ↓2` from the
+      repository row's `head`, `ahead`, `behind`).
+- [ ] `tui/browse.rs`: folders then files, each by name ignoring case.
+- [ ] Status letters A, M, D, R, ?, ! in their `git.*` roles from
+      `Workspace::changes`, matched by root and segments; a change mark on
+      folders holding one; hidden entries in `text.muted`.
+- [ ] Questions 03, 1–2: `scryned` `files/calls.rs` `list` reports
+      `ignored` per entry and `total`; `scryne-protocol` `FileEntry` and
+      the page gain the optional fields; the row reads "N more entries;
+      Find file reaches them".
+- [ ] Selecting a file opens it, changed or not.
+- [ ] `persist::Disclosure` keeps each folder's expansion by workspace,
+      project, root and segments.
+
+### Acceptance criteria
+- Model tests: case-insensitive order; each letter's role; change marks;
+  hidden and ignored roles; one folder against several; branch text.
+- Spec acceptance 1, tree part: open a changed and an unchanged file;
+  folders first with `▸`/`▾`; the row in a 2005-file folder; expansion
+  restored after a restart.
+- A conformance test: `file.list` reports `ignored` and `total`.
+
+### Out of scope
+- Filters (Phase 06); Add folder… (Phase 07).
+
+### Risks / blockers
+- A project folder inside a repository, or holding one: map `git.status`
+  locations through roots and test both.
+
+### Notes
+- Deleted files are not listed in All; they show in Changed (Phase 06).
+
+## Phase 06 - Filter bar and name search
+
+Goal: All, Changed and the name filter, Show hidden files, and Show changes and Review changes setting Changed, each remembered per project.
+
+### Tasks
+- [ ] The filter bar row under `FILES`: `All │ Changed` and the name field,
+      by mouse and keys, roles per Values.
+- [ ] Changed: changed files and the folders above them, expanded,
+      deleted ones with `D` opening their last committed text in Diff.
+- [ ] Name filter: `search.names` for the project, keeping files whose
+      name contains the text, folders above them expanded; a row when hits
+      were cut (Gaps 4). All clears both.
+- [ ] Show hidden files in the filter bar's menu, on by default.
+- [ ] `actions.rs`: Show changes and Review changes set Changed.
+- [ ] `persist::Disclosure`: each project's mode, text and Show hidden
+      files.
+- [ ] Finding (017 Phase 14): `scryned` drops a root's name index when its
+      own file mutations change that root (`search/mod.rs:25`); Find file
+      and the name filter ask again for the same query when reopened or
+      after the project's files changed (`browse.rs` `find_typed`).
+
+### Acceptance criteria
+- Spec acceptance 1, filter part: Changed and back; the name filter finds
+  a file in a collapsed folder; a deleted file shows `D` and opens in
+  Diff; mode, text and Show hidden files restored after a restart.
+- New file, then Find file at once finds it; the same query again
+  searches again.
+- Model tests for each filter.
+
+### Out of scope
+- Find file's own layout; Find in files (020).
+
+### Risks / blockers
+- An agent's files written outside the daemon still wait out
+  `INDEX_AGE`; that stays as specified.
+
+### Notes
+- The name index skips what `.gitignore` excludes, so the name filter
+  never shows ignored files.
+
+## Phase 07 - Projects and folders
+
+Goal: New project…, Add folder…, Rename, Remove, Remove from project and Activate run from menus and the palette, with empty states 2 and 3.
+
+### Tasks
+- [ ] A path field shared by both dialogs: a host path with `~`, completing
+      registered roots by prefix and folders inside a root through
+      `file.list` (`location.rs`'s listings); `scryned` `root.add`
+      expands `~` (questions 03, 3).
+- [ ] New project…: name and first folder, then `root.add` and
+      `project.put`, as a job; errors stay in the dialog.
+- [ ] Add folder… (project menu, palette, `+ Add folder…` row): `root.add`
+      then `project.put` with the item appended.
+- [ ] Rename: `project.put` with the name and revision.
+- [ ] Remove: the spec's confirmation; with sessions, lists them with Keep
+      running (default, `orphan`) and End them (`end` with their IDs).
+- [ ] Remove from project on a project folder row: `project.put` without
+      it; refused with the reason for the last folder; the root stays.
+- [ ] Activate in the project's menu.
+- [ ] Empty states 2 and 3.
+
+### Acceptance criteria
+- In `tests/navigator.rs`: New project… with a `~/` path; Add folder…
+  gives two folder rows; Rename; Remove with Keep running leaves its
+  sessions running under `No project`; End them ends them; the last
+  folder's removal is refused with its reason.
+- Unit tests for completion candidates and `~` expansion.
+
+### Out of scope
+- Completion outside roots (021); root management.
+
+### Risks / blockers
+- Windows paths typed for a Unix host and the reverse: follow
+  `run::native_path`.
+
+### Notes
+- New project… then New shell here is Phase 09's from-empty path.
+
+## Phase 08 - Agents and shells
+
+Goal: Rename, Move to project…, End, Resume and Remove run on agent and shell rows, `No project` included, and New agent lists every agent profile with how to add one.
+
+### Tasks
+- [ ] `commands.rs` with `Needs::Session`: Rename (`terminal.rename`; empty
+      restores the automatic name), Move to project… (a picker of the
+      workspace's other projects, `session.move`), End (confirms while
+      running, `terminal.end`; `EndSession` is `Later` at line 688),
+      Resume (`terminal.resume`, `auto`; exited or lost), Remove
+      (`terminal.remove`; exited or lost).
+- [ ] Each in the row's context menu and the palette; the palette also
+      targets a focused terminal.
+- [ ] New agent's last row says to add a profile with `agent: true` to
+      `scryned`'s settings file on the workspace's host.
+- [ ] A renamed session's name shows in its row and tab.
+
+### Acceptance criteria
+- In `tests/navigator.rs`: Rename in row and tab; Move to project… from
+  `No project` (a `scry new` with no project); End after its
+  confirmation; Resume of the exited fixture agent starts a new session
+  with its resume rule; Remove clears the row.
+- Unit tests: which commands each session state offers.
+
+### Out of scope
+- Past conversations (Agent conversations spec); short menus (019).
+
+### Risks / blockers
+- The fixture agent needs a resume rule; add it to
+  `fixtures/fixture-agent.*` if missing.
+
+### Notes
+- Moving between workspaces is not offered.
+
+## Phase 09 - Empty sandbox and first run from nothing
+
+Goal: `--empty` sandboxes start with no profiles, projects or roots, and a test reaches a running shell through the empty states alone.
+
+### Tasks
+- [ ] `scripts/tui-sandbox.sh --empty` and `scripts/tui-sandbox.ps1 -Empty`.
+- [ ] `tests/platform.rs`: `--empty` leaves no profiles, projects or roots.
+- [ ] Spec acceptance 5: from `Sandbox::empty()`, Add workspace… for this
+      machine, New project…, New shell here, and the shell runs a command,
+      using only the empty states' rows.
+
+### Acceptance criteria
+- Both tests pass on the three runners.
+
+### Out of scope
+- Daemon start at login (022).
+
+### Risks / blockers
+- The `.ps1` path has only CI's Windows runner.
+
+### Notes
+- Follow the scripts' existing guard against clearing a directory they
+  did not make.
+
+## Phase 10 - Review captures
+
+Goal: captures show the navigator with several workspaces, the filter modes, each empty state and the new dialogs in three themes, and the coverage test lists 018's rows.
+
+### Tasks
+- [ ] Scripts `22-navigator` (alpha, beta and a stale workspace; one-row
+      groups, labelled groups, `No project`), `23-files-filter` (All,
+      Changed, name filter, hidden off, the 2000 row), `24-empty-states`,
+      `25-workspace-dialogs` (Add workspace…, Remove, Remove project with
+      sessions); each in `tests/captures.rs`.
+- [ ] `WIDGETS` gains the Values rows with their states in `THEMES`.
+- [ ] `16-documents-focused` draws the new navigator; fix differences
+      from the mockup in 018's rows.
+
+### Acceptance criteria
+- Spec acceptance 6 as the coverage test.
+
+### Out of scope
+- The Layout button (019).
+
+### Risks / blockers
+- The comparison is a visual judgment (Phase 12).
+
+### Notes
+- `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 11 - Walkthrough and docs
+
+Goal: `docs/tui-walkthrough.md` covers 018 with scenarios that run against a scratch sandbox, and the docs match what shipped.
+
+### Tasks
+- [ ] Scenarios: rows and groups; Files and its filters; Add workspace…
+      for each route; workspace, project, folder and session commands;
+      the `--empty` start. Rewrite 3.1 and 6.4.
+- [ ] Update `docs/tui-design.md`'s navigator, `docs/scryned-protocol.md`
+      (`ignored`, `total`, `~`), `tui/mod.rs`'s module table.
+- [ ] Run every scenario against a scratch sandbox through the terminal
+      driver, never the developer's own.
+
+### Acceptance criteria
+- Every scenario runs as written.
+
+### Out of scope
+- Getting-started guide (022).
+
+### Risks / blockers
+- None known.
+
+### Notes
+- Follow 017 Phase 14's way of running scenarios.
+
+## Phase 12 - Developer testing
+
+Deferred by the developer (2026-12-10) until the daily driver (017–022) is
+ready; integration tests stay current meanwhile.
+
+Goal: the developer records the observations no test can make.
+
+### Tasks
+- [ ] Add workspace… over SSH to a real host with a passphrase key, a
+      password and a new host key, in Ghostty and Windows Terminal. Not
+      automated: the harness's `sshd` uses an unprotected key and is
+      Unix-only.
+- [ ] Clicking `+`, Focus mode and the filter segments in the owner's
+      terminals. Not automated: the emulator's mouse reporting is outside
+      the test PTY.
+- [ ] Route, project and group icons with the Nerd font. Not automated:
+      glyph rendering depends on the emulator and font.
+- [ ] The 018 captures against the mockup per theme. Not automated:
+      visual judgment.
+- [ ] Chosen fixes go to the next daily-use spec not yet planned.
+
+### Acceptance criteria
+- Every observation is marked passed, failed or deferred by the developer.
+
+### Out of scope
+- Fixes (routed to later specs).
+
+### Risks / blockers
+- None.
+
+### Notes
+- Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
