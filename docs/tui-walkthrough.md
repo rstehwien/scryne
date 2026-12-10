@@ -4,7 +4,10 @@ A hands-on guide to the `scry tui` prototype of spec 014
 ([spec](../specs/014-tui-prototype-spec.md), [plan](../specs/014-tui-prototype-plan.md)).
 Each scenario below covers one spec area against two throwaway sandbox
 workspaces. Phase 08 of the plan lists the observations to record and points
-back to these scenario numbers. Terms follow [the TUI design](tui-design.md).
+back to these scenario numbers. Scenarios 9 and 10 cover spec 016's file and
+folder operations and draft recovery
+([spec](../specs/016-file-operations-spec.md), [plan](../specs/016-file-operations-plan.md)).
+Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
 that continues from an earlier one, or restarts without `--reset`, says so and
@@ -42,7 +45,8 @@ and F1. With a terminal focused, use Ctrl+K or the mouse.
 The sandbox builds `scry` and `scryned` (debug), and sets everything up under
 `app/target/tui-sandbox`. It starts two daemons there, runs `scry tui`, and
 stops the daemons when the TUI exits. It never reads or changes your own
-daemon, settings, workspaces, connection profiles or credentials.
+daemon, settings, workspaces, connection profiles, credentials or Trash: each
+sandbox daemon's Trash is a plain folder, `alpha/trash` or `beta/trash`.
 
 **Linux and macOS** (needs the Rust toolchain and `git`), from the repository root:
 
@@ -639,6 +643,319 @@ discovery 2.
   route · disconnected`.
 - Step 4: beta reconnects on its own or on Reconnect. Its rows and the
   document recheck after the resync, and focus does not move.
+
+## 9. File and folder operations
+
+Spec area: 016 TUI 1–6, Between workspaces, CLI.
+
+The commands are in Files: New folder (Ctrl+K f w), Rename (f e), Move to…
+(f x), Copy to… (f y), Duplicate (f d), Move to Trash (f t) and File
+operations in progress (f j). A file's or folder's context menu, in Changes or
+Files, offers the same; a root offers New file here and New folder. New file
+here with new folders in its name is Scenario 6.4, steps 4 and 5.
+
+Dialogs and notices show whole host paths. Below, `…/atlas` stands for
+`app/target/tui-sandbox/work/alpha/atlas` and `…/beacon` for
+`app/target/tui-sandbox/work/beta/beacon`, under the repository root. A
+notice too long for the status line is cut at its end, and a dialog wraps a
+long path.
+
+### 9.1 New folder
+
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`.
+2. Right-click the `atlas` root under Files › New folder (or select it and
+   press Ctrl+K f w). Type `drafts/june` and press Enter.
+3. Select the root and press → to expand it, then expand `drafts`.
+4. New folder on the root again with `drafts/june`. Then once more with
+   `README.md`, and press Esc.
+
+**Expected:**
+- Step 2: the dialog reads `In …/atlas · alpha › atlas` and `Name:
+  drafts/june`, and says that missing folders are made. The status line says
+  `Made folder …/atlas/drafts/june`.
+- Step 3: `drafts` is listed under the root, with `june` inside it.
+- Step 4: `…/atlas/drafts/june is a folder already`. With `README.md` the
+  dialog stays open with `Not done: a file is in the way at
+  …/atlas/README.md; type another name`, and nothing is made.
+
+### 9.2 Rename, with an open document following it
+
+1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`
+   (select it and press Enter).
+2. Right-click `README.md` in Changes › Rename (Ctrl+K f e). Erase the name
+   with Backspace, type `docs` and press Enter.
+3. Press `n` (Another name). Erase `docs`, type `GUIDE.md` and press Enter.
+4. Rename the document again (focus its tab, then Ctrl+K f e) to
+   `docs/GUIDE.md`. Press Esc.
+
+**Expected:**
+- Step 2: the dialog reads `Rename …/atlas/README.md · alpha › atlas`,
+  `Name: README.md` and `Open documents follow it.` `docs` is a folder, so
+  **Name in use** says `A folder is already at …/atlas/docs.` and offers
+  `r Replace`, `n Another name` and `Esc Cancel`. Nothing has changed yet.
+- Step 3: the name dialog returns with `Not done: …/atlas/docs is taken; type
+  another name`. Then `Renamed README.md to GUIDE.md`. The tab is now
+  `~GUIDE.md`, still `Following file` with the same text, and Changes lists
+  `GUIDE.md  untracked`.
+- Step 4: refused with `Not done: a name only, no folders; Move to… moves it to
+  another folder`.
+
+### 9.3 Copy to…, Move to… and Replace
+
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then its root under Files
+   (select it and press →).
+2. Right-click `CHANGELOG.md` under the root › Copy to… (Ctrl+K f y). The
+   location browser opens at the file's folder with `✓ Copy here: …/atlas`
+   selected. Press ↓ to `▸ docs` and → (or Enter) to open it. `✓ Copy here:
+   …/atlas/docs` is selected: press Enter.
+3. Open the root's `CHANGELOG.md` (select it and press Enter). Right-click it
+   under the root › Move to… (Ctrl+K f x), and choose `docs` as in step 2.
+4. Press `r` (Replace). Then, in another terminal, run
+   `printf 'Moved line.\n' >> app/target/tui-sandbox/work/alpha/atlas/docs/CHANGELOG.md`.
+5. Right-click `README.md` › Move to…, press ← three times, then Esc.
+
+**Expected:**
+- Step 2: the dialog reads `Copy …/atlas/CHANGELOG.md · alpha › atlas`, then
+  `To: alpha › atlas › …/atlas/docs` above the folder rows, `Name:
+  CHANGELOG.md`, and `↑↓ select · → or Enter opens · ← up · Enter on ✓
+  chooses`. Then `Copied CHANGELOG.md to …/atlas/docs/CHANGELOG.md`, and
+  Changes lists `docs/CHANGELOG.md`.
+- Step 3: **Name in use** says `A file is already at
+  …/atlas/docs/CHANGELOG.md.` and `Replace sends that file to Trash first,
+  then moves this here; or type another name.`
+- Step 4: `Moved CHANGELOG.md to …/atlas/docs/CHANGELOG.md; what was there went
+  to Trash`. The copy from step 2 is now
+  `app/target/tui-sandbox/alpha/trash/CHANGELOG.md`, and `CHANGELOG.md` is gone
+  from the root. The open `CHANGELOG.md` tab followed the move: the line
+  appended to `docs/CHANGELOG.md` appears in it within a few seconds.
+- Step 5: ← steps up to `To: alpha › atlas › choose a folder` (the project's
+  roots), then `To: alpha › choose a project`, then `To: choose a workspace`,
+  which lists `alpha` and `beta`. Esc moves nothing.
+
+### 9.4 Duplicate
+
+1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then its root under Files.
+2. Right-click `docs` under the root › Duplicate (Ctrl+K f d), and press Enter.
+3. Right-click `README.md` under the root › Duplicate, and press Enter. Do it
+   once more, then press Esc.
+
+**Expected:**
+- Step 2: the dialog reads `Duplicate …/atlas/docs · alpha › atlas`, `Name:
+  docs copy` and `The copy goes beside it.` Then `Duplicated docs as
+  …/atlas/docs copy`: `docs copy`, holding `design.md`, is listed under the
+  root and as untracked in Changes.
+- Step 3: the name offered is `README copy.md`. The second time, **Name in
+  use** names `…/atlas/README copy.md`.
+
+### 9.5 Move to Trash, Deleted on host and restore
+
+1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `TODO.md`.
+2. Right-click `TODO.md` in Changes › Move to Trash. Read the question, then
+   press Esc.
+3. Run Move to Trash again (Ctrl+K f t, with `TODO.md` still selected) and
+   press Enter.
+4. Click the TODO.md document's text and Save (Ctrl+S).
+
+**Expected:**
+- Step 2: the dialog asks `Move file TODO.md to Trash?`, names
+  `…/atlas/TODO.md · alpha › atlas`, says `The host's Trash keeps it; Scry
+  does not restore from Trash.` and offers `Enter Move to Trash` and `Esc
+  Cancel`. Esc leaves the file.
+- Step 3: `Moved file TODO.md to Trash`. The file is in
+  `app/target/tui-sandbox/alpha/trash`. The tab keeps its text, and its
+  header says `Deleted on host · Save (Ctrl+S) restores it`.
+- Step 4: `Restored TODO.md`: the file is back in `atlas` with its text.
+- The sandbox's Trash always takes what it is given, so the dialogs for a host
+  with no Trash (**No Trash**, then **Delete permanently** asked again naming
+  the item) cannot be reached here; the TUI's model tests draw and check them.
+
+### 9.6 Progress and cancel
+
+1. `scripts/tui-sandbox.sh --reset`. In another terminal, make a large folder
+   in atlas:
+   ```
+   cd app/target/tui-sandbox/work/alpha/atlas
+   mkdir bulk && for i in $(seq 1 500); do head -c 1000000 /dev/urandom > bulk/f$i.bin; done
+   ```
+   (PowerShell: `mkdir bulk; 1..500 | % { [IO.File]::WriteAllBytes("$PWD\bulk\f$_.bin", [byte[]]::new(1000000)) }`.)
+2. Expand `atlas`, then its root under Files. Right-click `bulk` › Copy to….
+   Press ← three times to `To: choose a workspace`, ↓ to `beta`, then Enter
+   three times (beta, `beacon`, its root), and Enter on `✓ Copy here:
+   …/beacon`.
+3. While it runs, press Esc. Then Files › File operations in progress
+   (Ctrl+K f j), and press `c` (Cancel).
+4. Run File operations in progress again.
+
+**Expected:**
+- Step 2: the **File operations** dialog shows `Copying bulk to …/beacon/bulk
+  in another workspace` with `N of 501 · fN.bin` counting up, and offers `c
+  Cancel` and `Esc Hide`.
+- Step 3: Esc hides the dialog and the copy goes on; Ctrl+K f j shows it
+  again. Cancel stops it before the next file: `Copying bulk to …/beacon/bulk
+  in another workspace: stopped; the source is untouched, and N of its files
+  arrived and stay at the destination`. atlas's `bulk` still holds all 500
+  files.
+- Step 4: `No file operations are running`.
+- A copy or move within one workspace runs in its daemon and shows progress
+  in KiB, but the fixtures copy too quickly to catch; tests cover its cancel.
+
+### 9.7 Moving a folder to another workspace
+
+1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes ›
+   `docs/design.md`, then expand atlas's root under Files.
+2. Right-click `docs` under the root › Move to…. Press ← three times, ↓ to
+   `beta` and Enter, Enter on `beacon`, Enter on its root, then Enter on
+   `✓ Move here: …/beacon`.
+3. Press `n` (Another name). Erase `docs`, type `atlas-docs` and press Enter.
+4. In another terminal, run
+   `printf 'Moved line.\n' >> app/target/tui-sandbox/work/beta/beacon/atlas-docs/design.md`.
+   Click the `design.md` tab's text and scroll to its end (PageDown).
+5. Select `beta` › `beacon` and press → to expand it.
+
+**Expected:**
+- Step 2: the browser reads `To: choose a workspace`, then `To: beta ›
+  choose a project`, `To: beta › beacon › choose a folder`, and the root's
+  folders. beacon has a `docs` folder, so **Name in use** says `A folder is
+  already at …/beacon/docs.` Nothing has changed.
+- Step 3: `Moved docs to …/beacon/atlas-docs`. Scry read each file from alpha,
+  created it in beta and checked its SHA-256, and only then deleted atlas's
+  `docs` permanently: it is not in `app/target/tui-sandbox/alpha/trash`.
+  `docs` is gone from atlas's Files.
+- Step 4: the `design.md` tab followed the file to beta: the appended line
+  is at its end, after `A staged task`.
+- Step 5: beacon's Changes lists `atlas-docs  untracked`. In Focus mode the
+  `design.md` tab stays with atlas, the project it was opened from, so it is
+  hidden while beacon is active (finding 3 in Phase 06 of the 016 plan).
+- Replace instead of Another name would first send beacon's `docs` to
+  `app/target/tui-sandbox/beta/trash`.
+
+### 9.8 The same from the command line
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. In the same terminal, from the
+   repository root:
+   ```
+   export SCRYNE_CLIENT_DIR="$PWD/app/target/tui-sandbox/client" SCRYNE_CREDENTIAL_STORE=file \
+     SCRYNED_STATE_DIR="$PWD/app/target/tui-sandbox/alpha/state" \
+     SCRYNED_CONFIG="$PWD/app/target/tui-sandbox/alpha/settings.jsonc" \
+     SCRYNED_TEST_TRASH_DIR="$PWD/app/target/tui-sandbox/alpha/trash" \
+     PATH="$PWD/app/target/debug:$PATH"
+   beacon="$PWD/app/target/tui-sandbox/work/beta/beacon"
+   cd app/target/tui-sandbox/work/alpha/atlas
+   ```
+2. Within alpha:
+   ```
+   scry mkdir drafts/june
+   scry mkdir drafts/june
+   scry mv TODO.md drafts/
+   scry mv drafts/TODO.md drafts/todo.md
+   scry mv README.md nowhere/
+   scry cp docs drafts
+   scry cp -r docs drafts
+   scry cp --replace docs drafts
+   scry rm drafts/todo.md
+   scry rm --permanent drafts/june
+   ```
+3. Between alpha and beta (beta's paths are absolute):
+   ```
+   scry cp docs "$beacon" --to-connection beta
+   scry cp docs "$beacon" --to-connection beta --replace
+   scry mv drafts "$beacon/" --to-connection beta
+   scry mv images atlas-images --to-connection beta
+   ```
+4. A kept `scry edit` copy. The editor here appends a line and fails, as
+   quitting vi with `:cq` after `:w` does:
+   ```
+   VISUAL='f() { printf "Kept edit.\n" >> "$1"; exit 1; }; f' scry edit CHANGELOG.md
+   scry edit
+   scry edit --resume ID
+   scry edit
+   ```
+   with `ID` from the listing.
+5. `cd` back to the repository root and run `scripts/tui-sandbox.sh --stop`.
+
+**Expected:** each change prints the location, as `ROOT:/path` with the root's
+ID, then its effect, separated by tabs, and exits 0 unless said otherwise.
+- Step 2:
+  - `mkdir`: `…:/drafts/june  created`, then `unchanged`.
+  - `mv`: `…:/drafts/TODO.md  renamed` (into the existing folder, keeping its
+    name), then `…:/drafts/todo.md  renamed`.
+  - `nowhere/` is refused: `scry: nowhere/ is not an existing folder`, exit 1.
+  - `cp`: `…:/drafts/docs  copied`. Again, with or without `-r`: `scry:
+    drafts/docs exists (directory); --replace sends it to Trash first`, exit
+    1. With `--replace`: `…:/drafts/docs  copied  replaced`, the old copy in
+    `app/target/tui-sandbox/alpha/trash`.
+  - `rm`: `…:/drafts/todo.md  trashed`, into alpha's Trash folder; with
+    `--permanent`, `…:/drafts/june  deleted`, in no Trash.
+- Step 3: the first `cp` names `…/beacon/docs` as existing and exits 1. With
+  `--replace`: `…:/docs  copied  replaced`, beacon's old `docs` in
+  `app/target/tui-sandbox/beta/trash`. `mv` prints `…:/drafts  moved`:
+  beacon has `drafts/docs`, and atlas's `drafts` is gone and not in alpha's
+  Trash. The last is refused before anything is sent: `scry: atlas-images is
+  relative; give a remote daemon absolute paths`, exit 2.
+- Step 4: `scry edit` says the editor exited with status 1, that nothing was
+  saved, that `scry edit --resume ID` saves it and where the copy is kept, and
+  exits 1. `scry edit` lists `ID`, the file's path and its age, such as `0s`.
+  `--resume` prints the new revision and `written`; `CHANGELOG.md` ends with
+  `Kept edit.` and the list is empty.
+- An outcome the daemon cannot prove exits 3 and prints the operation ID; the
+  CLI tests cover it, since the sandbox cannot make one on demand.
+
+## 10. Draft recovery
+
+Spec area: 016 Draft recovery 1–6; Acceptance 4.
+
+### 10.1 A crash mid-edit, and a second instance
+
+1. `scripts/tui-sandbox.sh --reset`. Open `atlas` › Changes › `README.md`,
+   switch to Source (Ctrl+K e s) and type `Kept across a crash. `. Wait two
+   seconds.
+2. In another terminal, run `scripts/tui-sandbox.sh --no-tui` and the
+   `scry tui` command it prints. Look at README.md there, then quit that TUI.
+3. Kill the first `scry tui` as a crash would. In the other terminal:
+   `pkill -KILL -f 'target/debug/scry tui'` (Windows:
+   `Stop-Process -Name scry -Force`). This ends every `scry tui` built here.
+4. In the first terminal, run `reset` (the killed TUI left the terminal as it
+   had set it). Run `head -1 app/target/tui-sandbox/work/alpha/atlas/README.md`,
+   then `scripts/tui-sandbox.sh` (no reset).
+5. Save (Ctrl+S). Then list `app/target/tui-sandbox/client/recovery/records`.
+
+**Expected:**
+- Step 1: a record holding the draft appears in
+  `client/recovery/records` within about a second of typing.
+- Step 2: the second TUI's status line says `Read only here: another scry tui
+  on this machine holds the drafts`, and its README.md header says
+  `Following file · read only: another scry tui on this machine holds the
+  drafts`, without your line.
+- Step 3: the script reports `scry tui` killed and stops both daemons.
+- Step 4: `head` shows `# Atlas`: nothing was saved by itself. The TUI opens
+  with `Restored a draft from the last run: README.md · checked against the
+  file once connected`, and the README.md tab shows your line in `Editing
+  draft · restored from the last run`.
+- Step 5: `Saved README.md`. The file has your line, and the records folder is
+  empty.
+
+### 10.2 A file changed while the TUI was down, and Discard
+
+1. Do 10.1 steps 1, 3 and the `reset` of 4.
+2. Change the file, then run `scripts/tui-sandbox.sh` (no reset):
+   ```
+   printf '\nServer line.\n' >> app/target/tui-sandbox/work/alpha/atlas/README.md
+   ```
+3. Save (Ctrl+S). Then Files › Review changes (Ctrl+K f v), press `k` (Keep my
+   draft), and Save again.
+4. Type another line and wait two seconds. Close view (Ctrl+W) and press `d`
+   (Discard and close). Quit (Ctrl+Q) and run `scripts/tui-sandbox.sh` again.
+
+**Expected:**
+- Step 2: the draft is restored, and the header adds `File changed on server ·
+  Review changes`.
+- Step 3: the first Save writes nothing: `README.md changed on the server, so
+  nothing was written; your draft is kept · Review changes`. Review shows the
+  base, your draft and the server text side by side, and merges nothing. After
+  Keep my draft, Save says `Saved README.md`: the file has your line and not
+  `Server line.`
+- Step 4: Discard releases the record (`client/recovery/records` is empty),
+  and the next launch restores nothing.
 
 ## Checking without an interactive terminal
 

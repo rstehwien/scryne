@@ -21,7 +21,8 @@
 #   -Bin DIR  take scry.exe and scryned.exe from DIR instead of building them
 #
 # Nothing here reads or changes your own daemon, settings, workspaces,
-# connection profiles or credentials.
+# connection profiles, credentials or Recycle Bin: each daemon's Trash is a
+# folder in the sandbox, alpha\trash and beta\trash.
 
 param(
     [switch]$Reset,
@@ -97,6 +98,7 @@ $env:SCRYNED_BIN = $scryned
 function Use-Daemon([string]$Name) {
     $env:SCRYNED_STATE_DIR = Join-Path $Dir "$Name\state"
     $env:SCRYNED_CONFIG = Join-Path $Dir "$Name\settings.jsonc"
+    $env:SCRYNED_TEST_TRASH_DIR = Join-Path $Dir "$Name\trash"
 }
 function Get-Descriptor([string]$Name) {
     Get-Content -LiteralPath (Join-Path $Dir "$Name\state\run\endpoint.json") -Raw | ConvertFrom-Json
@@ -253,6 +255,7 @@ if ($NoTui) {
     Write-Host ''
     Write-Host "  `$env:SCRYNE_CLIENT_DIR = '$env:SCRYNE_CLIENT_DIR'; `$env:SCRYNE_CREDENTIAL_STORE = 'file'"
     Write-Host "  `$env:SCRYNED_STATE_DIR = '$env:SCRYNED_STATE_DIR'; `$env:SCRYNED_CONFIG = '$env:SCRYNED_CONFIG'"
+    Write-Host "  `$env:SCRYNED_TEST_TRASH_DIR = '$env:SCRYNED_TEST_TRASH_DIR'"
     Write-Host "  `$env:SCRYNED_BIN = '$scryned'; & '$scry' tui"
     Write-Host ''
     Write-Host "Stop one daemon with ``$PSCommandPath -Stop -Only beta``, both with ``-Stop``."

@@ -22,7 +22,8 @@
 #   --bin DIR   take scry and scryned from DIR instead of building them
 #
 # Nothing here reads or changes your own daemon, settings, workspaces,
-# connection profiles or credentials.
+# connection profiles, credentials or Trash: each daemon's Trash is a folder
+# in the sandbox, alpha/trash and beta/trash.
 
 set -euo pipefail
 
@@ -91,7 +92,8 @@ bin=$(cd "$bin" && pwd -P)
 unset SCRYNED_RUNTIME_DIR SCRYNE_SESSION_ID
 export SCRYNE_CLIENT_DIR="$dir/client" SCRYNE_CREDENTIAL_STORE=file SCRYNED_BIN="$bin/scryned"
 daemon_env() {
-    export SCRYNED_STATE_DIR="$dir/$1/state" SCRYNED_CONFIG="$dir/$1/settings.jsonc"
+    export SCRYNED_STATE_DIR="$dir/$1/state" SCRYNED_CONFIG="$dir/$1/settings.jsonc" \
+        SCRYNED_TEST_TRASH_DIR="$dir/$1/trash"
 }
 
 # A field of a daemon's endpoint descriptor.
@@ -233,7 +235,7 @@ tui-sandbox: ready. Run the TUI against it with:
 
   SCRYNE_CLIENT_DIR='$dir/client' SCRYNE_CREDENTIAL_STORE=file \\
   SCRYNED_STATE_DIR='$dir/alpha/state' SCRYNED_CONFIG='$dir/alpha/settings.jsonc' \\
-  SCRYNED_BIN='$bin/scryned' '$bin/scry' tui
+  SCRYNED_TEST_TRASH_DIR='$dir/alpha/trash' SCRYNED_BIN='$bin/scryned' '$bin/scry' tui
 
 Stop one daemon with \`$0 --stop beta\`, both with \`$0 --stop\`.
 EOF

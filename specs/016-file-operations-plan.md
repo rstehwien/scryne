@@ -1,7 +1,7 @@
 # Plan 016-file-operations
 
 Spec: [016-file-operations-spec.md](016-file-operations-spec.md).
-Status: approved; implementing (implement-spec, 2026-12-09). Runs after [015 groundwork](015-groundwork-spec.md); the
+Status: Phases 01–06 complete (implement-spec, 2026-12-09); Phase 07 is the developer's. Runs after [015 groundwork](015-groundwork-spec.md); the
 TUI module paths below follow 015's split of `App`. Renumbered from 015 on
 2026-12-06.
 
@@ -600,18 +600,101 @@ Implemented 2026-12-09 (implement-spec, Phase 05 subagent).
 Goal: `docs/tui-walkthrough.md` covers each operation and crash recovery.
 
 ### Tasks
-- [ ] A scenario per operation, one for a move between workspaces, one for crash
+- [x] A scenario per operation, one for a move between workspaces, one for crash
       recovery, and CLI equivalents.
+- [x] (Found while running them) The sandbox scripts give each daemon a Trash
+      folder inside the sandbox, so the walkthrough never reaches the
+      developer's own Trash.
 
 ### Acceptance criteria
 - Every scenario runs against the sandbox as written.
+
+### Developer observations (Phase 07)
+- Run Scenarios 9.5, 9.8 and 10.1 on Windows with `scripts\tui-sandbox.ps1`:
+  Move to Trash and `scry rm` land in the sandbox's `alpha\trash`, never the
+  Recycle Bin, and `Stop-Process -Name scry -Force` then a relaunch restores
+  the draft. Not automated: CI does not run the sandbox scripts, and this
+  phase had no Windows host or PowerShell to run the `.ps1` change.
+
+### Evidence
+
+Implemented 2026-12-09 (implement-spec, Phase 06 subagent).
+
+- Files changed: `docs/tui-walkthrough.md` (intro names 016; the launch
+  section says each daemon's Trash is a sandbox folder; new Scenario 9, File
+  and folder operations, 9.1–9.8, and Scenario 10, Draft recovery,
+  10.1–10.2), `scripts/tui-sandbox.sh` and `scripts/tui-sandbox.ps1`
+  (`SCRYNED_TEST_TRASH_DIR` = `<sandbox>/<alpha|beta>/trash` for each daemon
+  and in the printed `scry tui` command). No Rust code or test changed.
+- Scenarios added: 9.1 New folder (nested name, existing folder, a file in
+  the way); 9.2 Rename (conflict, Another name, the open document
+  following, a name with folders refused); 9.3 Copy to… and Move to… (the
+  location browser's levels, conflict and Replace into the sandbox Trash,
+  the open document following); 9.4 Duplicate (folder and file, conflict);
+  9.5 Move to Trash (confirmation, Deleted on host, Save restores); 9.6
+  progress, Hide, File operations in progress and Cancel on a 500-file
+  transfer; 9.7 a folder moved between workspaces (conflict, Another name,
+  the document following into beta, source deleted permanently); 9.8 CLI:
+  `mkdir`, `mv`, `cp` (`-r`), `rm`, `--replace`, `--permanent`,
+  `--to-connection`, the trailing-`/` and relative-path refusals, `scry
+  edit` list and `--resume`; 10.1 kill mid-edit, second instance read only,
+  relaunch restores, Save releases; 10.2 the file changed while down, Save
+  conflicts, Review › Keep my draft, Discard releases. New file with new
+  folders cross-references 6.4 steps 4–5 (Phase 04) rather than repeating
+  it.
+- How each was run: the CLI scenario (9.8) as a shell script of its exact
+  commands against `scripts/tui-sandbox.sh --reset --no-tui --dir <scratch>`
+  (the default directory held the developer's own running sandbox, left
+  alone): every output and exit code as written. The TUI scenarios through
+  the terminal driver: a throwaway integration test (deleted afterwards)
+  ran the real `scripts/tui-sandbox.sh --dir <scratch> --bin
+  app/target/debug -- --glyphs unicode` in a session of a temporary host
+  daemon and replayed each scenario's steps (clicks, keys, typed text),
+  waiting for each Expected text on screen; "another terminal" steps ran as
+  shell commands against the sandbox, checking files, the sandbox Trash and
+  the recovery records. A crash was a `SIGKILL` to that sandbox's `scry tui`
+  (found by its `SCRYNE_CLIENT_DIR`); `pgrep -f 'target/debug/scry tui'`
+  was checked to match it, but the walkthrough's `pkill` itself was not run,
+  so as not to end the developer's own TUIs. The second instance in 10.1 was
+  a second interactive `scry tui` with the printed environment. All of 9.1–9.7
+  and 10.1–10.2 passed as written. Text fixed after the runs: the browser
+  opens with its ✓ row selected (one ↓ reaches the first folder); a notice
+  is cut at the status line's end; the follow checks in 9.3 and 9.7 became
+  observable (a line appended to the moved file appears in its tab); 9.6
+  uses 500 files so a person can reach Hide and Cancel. Not run here: the
+  Windows (`.ps1`, PowerShell commands) variants.
+- Checks (run although no Rust changed): `cargo fmt --check` pass; `cargo
+  clippy --workspace --all-targets` pass; `cargo test --workspace` pass (694,
+  as after Phase 05); both wasm32 builds pass; Windows cross clippy and build
+  pass; `cargo audit` pass (the 11 existing allowed warnings, none new);
+  `cargo deny check licenses` pass. `bash -n scripts/tui-sandbox.sh` pass.
+- Findings:
+  1. The sandbox scripts did not set a test Trash, so a walkthrough Move to
+     Trash, `scry rm` or Replace reached the developer's real Trash (Phase
+     03 set `SCRYNED_TEST_TRASH_DIR` only for test worlds). Fixed in the two
+     scripts in this phase (they are the walkthrough's harness, not product
+     code); the `.ps1` change is untested (observation above).
+  2. New folder with a name in the way reopens the dialog with the reason
+     but leaves the status line saying `Making folder ……`, as if still
+     running (`entries.rs` `ended`, the `Exists` arm for `Mkdir` sets no
+     notice). Minor; not fixed.
+  3. A document moved to another workspace or project keeps its tab's
+     `home` (`App::follow` moves the view, presentation and placement, not
+     `tab.home`), so in Focus mode it stays with the source project and
+     hides while the destination is active. The spec does not say which
+     project it belongs to; for the developer to decide. 9.7 states the
+     current behavior and names this finding.
+  4. After a restored draft is saved, further typing shows `Editing draft ·
+     restored from the last run` again: `restored` is not cleared by the
+     confirmed save. Minor; not fixed, not in the walkthrough.
+- Developer observations added to Phase 07: the Windows sandbox run above.
 
 ## Phase 07 - Developer testing
 
 Goal: the developer records the few observations no test can make, with the daily-use spec's hand testing.
 
 ### Tasks
-- [ ] Record the observations listed under Phases 01 and 02.
+- [ ] Record the observations listed under Phases 01, 02 and 06.
 - [ ] Look over each dialog in the review captures (015) or a real terminal.
 - [ ] Chosen fixes go to the next daily-use spec not yet planned (017–022).
 
