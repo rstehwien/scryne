@@ -45,6 +45,28 @@ impl App {
         self.rearrange();
     }
 
+    /// Shows every hidden area again.
+    pub(in crate::tui) fn show_areas(&mut self) {
+        self.live.hidden.clear();
+        self.rearrange();
+    }
+
+    /// Hides an area; focus leaves it for a group still shown.
+    pub(in crate::tui) fn hide_area(&mut self, id: &str) {
+        self.live.hidden.insert(id.to_string());
+        if self.live.contains(id, &self.focus)
+            && let Some(group) = self.live.groups().into_iter().find(|group| !self.live.contains(id, group))
+        {
+            self.focus = group;
+        }
+        self.rearrange();
+    }
+
+    /// New views of a role open in a group from now on.
+    pub(in crate::tui) fn use_group_for(&mut self, role: Role, group: &str) {
+        self.live.def.destinations.insert(role.name().to_string(), group.to_string());
+    }
+
     /// The layout's default arrangement: Projects and Attention open, Focus
     /// mode as configured, Projects focused.
     pub(super) fn fresh(&mut self) {
@@ -212,6 +234,12 @@ impl App {
         self.focus = point.group;
         self.dirty = true;
         self.rearrange();
+    }
+
+    /// Puts focus back on a group after opening views moved it, changing
+    /// nothing else.
+    pub(in crate::tui) fn return_focus(&mut self, group: String) {
+        self.focus = group;
     }
 
     /// Focuses a group at its selected tab.

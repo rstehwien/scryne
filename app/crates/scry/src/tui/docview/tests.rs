@@ -37,7 +37,7 @@ pub(crate) fn app() -> App {
     alpha.apply(Update::Snapshot(rows()), now);
     alpha.apply(Update::Link(Link::Connected), now);
     let mut app = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false, false);
-    app.now = now;
+    app.set_now(now);
     draw(&mut app);
     app
 }
@@ -57,11 +57,11 @@ pub(crate) fn open(app: &mut App, path: &str, project: &str) {
 }
 
 pub(crate) fn tab_of(app: &App, path: &str) -> Option<u64> {
-    app.panels.find(&file(path))
+    app.panels().find(&file(path))
 }
 
 pub(crate) fn temporary(app: &App, path: &str) -> bool {
-    tab_of(app, path).and_then(|tab| app.panels.tab(tab)).is_some_and(|tab| tab.temporary)
+    tab_of(app, path).and_then(|tab| app.panels().tab(tab)).is_some_and(|tab| tab.temporary)
 }
 
 pub(crate) fn target(app: &App, path: &str) -> Target {
@@ -160,7 +160,7 @@ fn browsing_replaces_a_projects_temporary_tab_and_keeping_or_moving_stops_that()
     let effects = app.invoke(Cmd::KeepOpen, target(&app, "/s/atlas/docs/guide.md"));
     assert!(effects.iter().all(|effect| *effect == Effect::Persist), "{effects:?}");
     assert!(!temporary(&app, "/s/atlas/docs/guide.md"));
-    assert!(app.invoke(Cmd::KeepOpen, target(&app, "/s/atlas/docs/guide.md")).is_empty() || app.notice.is_some());
+    assert!(app.invoke(Cmd::KeepOpen, target(&app, "/s/atlas/docs/guide.md")).is_empty() || app.notice().is_some());
     open(&mut app, "/s/atlas/README.md", "p1");
     assert_ne!(tab_of(&app, "/s/atlas/README.md"), Some(tab));
     assert!(temporary(&app, "/s/atlas/README.md"));
@@ -173,7 +173,7 @@ fn browsing_replaces_a_projects_temporary_tab_and_keeping_or_moving_stops_that()
     open(&mut app, "/s/atlas/a.md", "p2");
     assert!(!temporary(&app, "/s/atlas/a.md"));
     // With Temporary tabs off, files open Kept.
-    app.documents.temporary_tabs = false;
+    app.set_documents(DocSettings { temporary_tabs: false, ..app.documents().settings().clone() });
     open(&mut app, "/s/atlas/b.md", "p1");
     assert!(!temporary(&app, "/s/atlas/b.md"));
 }
@@ -188,7 +188,7 @@ fn following_file_refreshes_by_the_timings_without_taking_focus() {
     assert!(shown.contains("Following file") && shown.contains(" Preview "), "{shown}");
 
     app.focus_group("projects");
-    let start = app.now;
+    let start = app.now();
     let at = |ms: u64| start + Duration::from_millis(ms);
     let changed = |app: &mut App| {
         let update = Update::File { file: location.clone(), news: FileNews::Changed };
@@ -196,27 +196,27 @@ fn following_file_refreshes_by_the_timings_without_taking_focus() {
     };
     changed(&mut app);
     assert_eq!(app.wake_at(), Some(at(2000)), "the 2 s quiet period");
-    app.now = at(1500);
+    app.set_now(at(1500));
     assert_eq!(reads(&settle(&mut app)).len(), 0);
     assert!(draw(&mut app).contains("Newer version available"));
     // Another change moves the quiet period.
     changed(&mut app);
     assert_eq!(app.wake_at(), Some(at(3500)));
-    app.now = at(3500);
+    app.set_now(at(3500));
     let [(request, _, Some(_))] = reads(&settle(&mut app))[..] else { panic!("a read with the known digest") };
     bytes(&mut app, request, "# Title\n\nSecond version.\n", "rev2");
     settle(&mut app);
     let shown = draw(&mut app);
     assert!(shown.contains("Second version.") && !shown.contains("First version."), "{shown}");
-    assert_eq!(app.focus, "projects", "a refresh never takes focus");
+    assert_eq!(app.focus(), "projects", "a refresh never takes focus");
 
     // A change right after a refresh waits out the 15 s minimum interval.
-    app.now = at(4000);
+    app.set_now(at(4000));
     changed(&mut app);
     assert_eq!(app.wake_at(), Some(at(18_500)));
-    app.now = at(18_000);
+    app.set_now(at(18_000));
     assert_eq!(reads(&settle(&mut app)).len(), 0);
-    app.now = at(18_500);
+    app.set_now(at(18_500));
     let [(request, _, Some(_))] = reads(&settle(&mut app))[..] else { panic!("one read") };
     let unchanged = "# Title\n\nSecond version.\n";
     answer(&mut app, request, Ok(Fetched::Same(version(unchanged, "rev3"))));
@@ -225,7 +225,7 @@ fn following_file_refreshes_by_the_timings_without_taking_focus() {
     // Changes every second never go quiet: 30 s from the first decides.
     let first = at(40_000);
     for second in 0..31 {
-        app.now = first + Duration::from_secs(second);
+        app.set_now(first + Duration::from_secs(second));
         changed(&mut app);
         let due = reads(&settle(&mut app));
         assert_eq!(due.is_empty(), second < 30, "second {second}");
@@ -233,7 +233,7 @@ fn following_file_refreshes_by_the_timings_without_taking_focus() {
             answer(&mut app, request, Ok(Fetched::Same(version(unchanged, "rev3"))));
         }
     }
-    assert_eq!(app.focus, "projects");
+    assert_eq!(app.focus(), "projects");
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn preview_pictures_images_and_diagrams_and_shows_fallbacks_with_reasons() {
     // A diagram Mermaid cannot draw shows its source and why.
     app.invoke(Cmd::ToggleGraphics, target(&app, "/s/atlas/README.md"));
     let broken = "# Broken\n\n```mermaid\nflowchart LR\n  A -->\n```\n";
-    app.docs.get_mut(&("alpha".into(), "/s/atlas/README.md".into())).unwrap().recheck = true;
+    app.documents_mut().get_mut(&("alpha".into(), "/s/atlas/README.md".into())).unwrap().recheck = true;
     let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("a read") };
     bytes(&mut app, request, broken, "rev2");
     settle(&mut app);
@@ -328,7 +328,7 @@ fn source_preview_and_diff_present_one_document() {
     let shown = draw(&mut app);
     assert!(shown.contains("+# Notes") && shown.contains("-# Old"), "{shown}");
     assert!(shown.contains("Diff · Saved working tree vs HEAD · read only"), "{shown}");
-    app.docs.get_mut(&key).unwrap().diff_target = DiffTarget::Index;
+    app.documents_mut().get_mut(&key).unwrap().diff_target = DiffTarget::Index;
     let effects = settle(&mut app);
     assert!(
         effects
@@ -368,7 +368,7 @@ fn buffer(app: &mut App) -> ratatui::buffer::Buffer {
 }
 
 fn segment(app: &App, choice: Presentation) -> ratatui::layout::Rect {
-    app.hits
+    app.hits()
         .iter()
         .find(|(_, hit)| matches!(hit, Hit::Presentation { presentation, .. } if *presentation == choice))
         .unwrap()
@@ -403,11 +403,11 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     assert!(draw(&mut app).contains("Click: show Source"));
     // The wheel over the document's rows and its header still scrolls it.
     let key = ("alpha".to_string(), "/s/atlas/README.md".to_string());
-    let before = app.docs[&key].scroll(Presentation::Preview);
+    let before = app.docs()[&key].scroll(Presentation::Preview);
     mouse(&mut app, MouseEventKind::ScrollDown, (source.x + 2, source.y + 2));
-    assert_eq!(app.docs[&key].scroll(Presentation::Preview), before + 3);
+    assert_eq!(app.docs()[&key].scroll(Presentation::Preview), before + 3);
     mouse(&mut app, MouseEventKind::ScrollUp, (source.x + 2, source.y));
-    assert_eq!(app.docs[&key].scroll(Presentation::Preview), before);
+    assert_eq!(app.docs()[&key].scroll(Presentation::Preview), before);
     // A click switches.
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (source.x + 2, source.y));
     assert_eq!(app.presentation_of(&file("/s/atlas/README.md")), Presentation::Source);
@@ -425,5 +425,5 @@ fn the_presentation_switch_is_a_control_that_hovers_and_switches_on_click() {
     let diff = segment(&app, Presentation::Diff);
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (diff.x + 1, diff.y));
     assert_eq!(app.presentation_of(&file("/s/notes/todo.txt")), Presentation::Source);
-    assert!(app.notice.as_deref().is_some_and(|notice| notice.starts_with("Diff: ")), "{:?}", app.notice);
+    assert!(app.notice().is_some_and(|notice| notice.starts_with("Diff: ")), "{:?}", app.notice());
 }

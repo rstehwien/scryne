@@ -162,25 +162,33 @@ pub fn host_path(root: &scryne_protocol::types::Row, segments: &[String]) -> Opt
 /// the name search in flight or waiting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finder {
-    pub workspace: String,
-    pub project: Id,
+    workspace: String,
+    project: Id,
     /// Choices before the name matches: changed files and roots.
-    pub fixed: usize,
+    fixed: usize,
     /// The scope label without the search's state.
-    pub scope: String,
+    scope: String,
     /// The search in flight: request and query.
-    pub asked: Option<(u64, String)>,
+    asked: Option<(u64, String)>,
     /// The query to search next.
-    pub wanted: Option<String>,
+    wanted: Option<String>,
     /// The query the matches shown answer.
-    pub answered: Option<String>,
+    answered: Option<String>,
+}
+
+impl Finder {
+    /// A finder over a project's files, after `fixed` choices of its own.
+    pub fn new(workspace: String, project: Id, fixed: usize, scope: String) -> Self {
+        Self { workspace, project, fixed, scope, asked: None, wanted: None, answered: None }
+    }
 }
 
 impl App {
     /// The open file finder's picker.
     fn finder_picker(&mut self) -> Option<&mut super::palette::Picker<Pick>> {
-        match &mut self.overlay {
-            Some(Overlay::Picker(picker, _)) if picker.title == FIND_FILE && self.finder.is_some() => Some(picker),
+        let open = self.finder().is_some();
+        match self.overlay_mut() {
+            Some(Overlay::Picker(picker, _)) if picker.title == FIND_FILE && open => Some(picker),
             _ => None,
         }
     }
@@ -188,7 +196,7 @@ impl App {
     /// The finder's query changed: matches for it are searched next.
     pub(super) fn find_typed(&mut self) {
         let Some(query) = self.finder_picker().map(|picker| picker.query.trim().to_string()) else { return };
-        let Some(finder) = self.finder.as_mut() else { return };
+        let Some(finder) = self.finder_mut() else { return };
         if query.is_empty() {
             finder.wanted = None;
             finder.answered = None;
@@ -209,7 +217,7 @@ impl App {
     /// Name matches arrived: they join the finder's changed files, a file
     /// already listed there not twice.
     pub(super) fn names_done(&mut self, request: u64, outcome: Result<NameHits, String>) {
-        let Some(finder) = self.finder.as_mut() else { return };
+        let Some(finder) = self.finder_mut() else { return };
         let Some((asked, query)) = finder.asked.take() else { return };
         if asked != request {
             finder.asked = Some((asked, query));
@@ -274,15 +282,15 @@ impl App {
     /// Folder listings for expanded folders shown in the navigator, and
     /// the file finder's next name search, as worker commands.
     pub(super) fn reconcile_files(&mut self, effects: &mut Vec<Effect>) {
-        let expanded: Vec<(String, Id, Id, Vec<String>)> = self.nav.expanded_folders.iter().cloned().collect();
+        let expanded: Vec<(String, Id, Id, Vec<String>)> = self.nav().expanded_folders.iter().cloned().collect();
         for (name, project, root, segments) in expanded {
-            if !self.nav.folder_shown(&name, &project, &root, &segments) {
+            if !self.nav().folder_shown(&name, &project, &root, &segments) {
                 continue;
             }
             self.list_folder(&name, root, segments, effects);
         }
         // The location browser's folder, listed as the navigator's are.
-        let browsing = match &self.overlay {
+        let browsing = match self.overlay() {
             Some(Overlay::Entry(dialog)) => dialog
                 .browser
                 .as_ref()
@@ -295,20 +303,19 @@ impl App {
         }
         if self.finder_picker().is_none() {
             // The finder closed: its searches are no longer wanted.
-            self.finder = None;
+            self.close_finder();
             return;
         }
-        let Some(finder) = self.finder.as_ref() else { return };
+        let Some(finder) = self.finder() else { return };
         if finder.asked.is_some() || finder.wanted.is_none() {
             return;
         }
-        let Some(index) = self.workspaces.iter().position(|space| space.name == finder.workspace) else { return };
-        if !self.workspaces[index].live() {
+        let Some(index) = self.workspaces().iter().position(|space| space.name == finder.workspace) else { return };
+        if !self.workspaces()[index].live() {
             return;
         }
-        self.next_request += 1;
-        let request = self.next_request;
-        let Some(finder) = self.finder.as_mut() else { return };
+        let request = self.new_request();
+        let Some(finder) = self.finder_mut() else { return };
         let Some(query) = finder.wanted.take() else { return };
         finder.asked = Some((request, query.clone()));
         let project = finder.project.clone();
@@ -322,8 +329,8 @@ impl App {
 
     /// Asks for a folder's next page, if it wants one.
     fn list_folder(&mut self, name: &str, root: Id, segments: Vec<String>, effects: &mut Vec<Effect>) {
-        let Some(index) = self.workspaces.iter().position(|space| space.name == name) else { return };
-        let space = &mut self.workspaces[index];
+        let Some(index) = self.workspaces().iter().position(|space| space.name == name) else { return };
+        let Some(space) = self.workspace_mut(name) else { return };
         if !space.live() || space.row("root", &root).is_none() {
             return;
         }
@@ -337,7 +344,7 @@ impl App {
 
     /// Lists a folder again when it is next shown.
     pub fn relist(&mut self, workspace: &str, root: &Id, segments: &[String]) {
-        let Some(space) = self.workspaces.iter_mut().find(|space| space.name == workspace) else { return };
+        let Some(space) = self.workspace_mut(workspace) else { return };
         if let Some(listing) = space.listings.get_mut(&(root.clone(), segments.to_vec())) {
             listing.stale = true;
         }
@@ -345,9 +352,9 @@ impl App {
 
     /// Listings or a name search are under way: a snapshot waits for them.
     pub fn waiting_on_files(&self) -> bool {
-        self.workspaces.iter().any(|space| space.listings.values().any(|listing| listing.loading))
-            || self.finder.as_ref().is_some_and(|finder| finder.asked.is_some())
-            || !self.probes.is_empty()
+        self.workspaces().iter().any(|space| space.listings.values().any(|listing| listing.loading))
+            || self.finder().is_some_and(|finder| finder.asked.is_some())
+            || !self.probes().is_empty()
     }
 }
 

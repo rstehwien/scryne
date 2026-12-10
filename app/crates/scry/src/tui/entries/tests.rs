@@ -96,7 +96,7 @@ fn atlas(names: &[&str]) -> Location {
 }
 
 fn dialog(app: &App) -> &Dialog {
-    match &app.overlay {
+    match app.overlay() {
         Some(Overlay::Entry(dialog)) => dialog,
         other => panic!("no file dialog: {other:?}"),
     }
@@ -108,7 +108,7 @@ fn with_beta(app: &mut App) {
     let mut beta = Workspace::new("beta", id("w2"), false);
     beta.apply(Update::Snapshot(vec![project("p9", "beacon", &["r9"]), root("r9", "/b/beacon", None)]), now);
     beta.apply(Update::Link(Link::Connected), now);
-    app.workspaces.push(beta);
+    app.add_workspace(beta);
 }
 
 #[test]
@@ -145,11 +145,11 @@ fn new_folder_asks_for_a_name_and_makes_missing_folders() {
     let job = one_job(&press(&mut app, KeyCode::Enter));
     let Work::Mkdir { workspace: 0, location } = &job.work else { panic!("{job:?}") };
     assert_eq!(names(location), ["notes", "drafts", "old"]);
-    assert!(app.overlay.is_none(), "a quick change shows no progress");
+    assert!(app.overlay().is_none(), "a quick change shows no progress");
     let made = Done { location: Some(location.clone()), ..Done::default() };
     news(&mut app, 0, job.id, News::Ended(Outcome::Done(made)));
-    assert_eq!(app.notice.as_deref(), Some("Made folder /s/atlas/notes/drafts/old"));
-    assert!(app.jobs.is_empty());
+    assert_eq!(app.notice(), Some("Made folder /s/atlas/notes/drafts/old"));
+    assert!(app.operations().is_empty());
 }
 
 /// Rename: a new name in the same folder; open documents follow it and
@@ -175,10 +175,10 @@ fn rename_runs_a_job_and_open_documents_follow_it() {
 
     let done = Done { location: Some(to.clone()), ..Done::default() };
     news(&mut app, 0, job.id, News::Ended(Outcome::Done(done)));
-    assert_eq!(app.notice.as_deref(), Some("Renamed a.md to b.md"));
+    assert_eq!(app.notice(), Some("Renamed a.md to b.md"));
     assert!(tab_of(&app, NOTE).is_none() && tab_of(&app, "/s/atlas/notes/b.md").is_some(), "the tab follows");
     let key = ("alpha".to_string(), "/s/atlas/notes/b.md".to_string());
-    assert_eq!(app.docs[&key].buffer.as_ref().map(|buffer| buffer.text().to_string()).as_deref(), Some("# A\n"));
+    assert_eq!(app.docs()[&key].buffer.as_ref().map(|buffer| buffer.text().to_string()).as_deref(), Some("# A\n"));
     let effects = settle(&mut app);
     assert!(effects.contains(&Effect::Link(0, Command::Files(FileCommand::Unwatch(old)))), "{effects:?}");
     let [(_, read, _)] = &reads(&effects)[..] else { panic!("read at the new path: {effects:?}") };
@@ -210,7 +210,7 @@ fn move_to_chooses_a_folder_in_the_browser_and_a_conflict_offers_replace_or_anot
     let job = one_job(&press(&mut app, KeyCode::Enter));
     let Work::Within { to, moving: true, replace: false, .. } = &job.work else { panic!("{job:?}") };
     assert_eq!(names(to), ["docs", "a.md"]);
-    assert!(matches!(app.overlay, Some(Overlay::Progress { .. })), "a move shows its progress");
+    assert!(matches!(app.overlay(), Some(Overlay::Progress { .. })), "a move shows its progress");
 
     // Something is there: the dialog names it, with Replace or another name.
     let exists = Outcome::Exists { location: atlas(&["docs", "a.md"]), kind: EntryKind::File };
@@ -285,10 +285,10 @@ fn trash_confirms_and_no_trash_asks_twice_before_deleting_permanently() {
     let job = one_job(&press(&mut app, KeyCode::Char('d')));
     assert!(matches!(&job.work, Work::Delete { permanent: true, .. }), "{job:?}");
     news(&mut app, 0, job.id, News::Ended(Outcome::Done(Done::default())));
-    assert_eq!(app.notice.as_deref(), Some("Deleted file a.md permanently"));
+    assert_eq!(app.notice(), Some("Deleted file a.md permanently"));
 
     let key = ("alpha".to_string(), NOTE.to_string());
-    assert!(app.docs[&key].deleted);
+    assert!(app.docs()[&key].deleted);
     let shown = draw(&mut app);
     assert!(shown.contains("Deleted on host · Save (Ctrl+S) restores it"), "{shown}");
     let effects = settle(&mut app);
@@ -301,13 +301,13 @@ fn trash_confirms_and_no_trash_asks_twice_before_deleting_permanently() {
             _ => None,
         })
         .collect();
-    let [save] = &saves[..] else { panic!("Save restores it: {:?}", app.notice) };
+    let [save] = &saves[..] else { panic!("Save restores it: {:?}", app.notice()) };
     assert_eq!((save.expected.clone(), save.bytes.as_slice()), (None, &b"# A\n"[..]), "created only if absent");
     assert_eq!(save.folder.as_ref().map(names), Some(vec!["notes".to_string()]), "its folder made again");
     let restored = SaveOutcome::Saved(Box::new(version("# A\n", "rev2")));
     app.apply(Message { workspace: 0, update: Update::Saved { operation: save.operation.clone(), outcome: restored } });
-    assert!(!app.docs[&key].deleted);
-    assert_eq!(app.notice.as_deref(), Some("Restored a.md"));
+    assert!(!app.docs()[&key].deleted);
+    assert_eq!(app.notice(), Some("Restored a.md"));
 }
 
 /// A watch saying the file was renamed elsewhere moves its tab; deleted,
@@ -324,8 +324,8 @@ fn watch_news_of_a_rename_or_delete_follows_or_marks_the_document() {
     crate::tui::docview::tests::bytes(&mut app, *request, "# A\n", "rev1");
     settle(&mut app);
     app.apply(Message { workspace: 0, update: Update::File { file: to, news: FileNews::Deleted } });
-    assert!(app.docs[&("alpha".to_string(), "/s/atlas/notes/c.md".to_string())].deleted);
-    assert!(app.notice.as_deref().unwrap_or_default().contains("was deleted on its host"));
+    assert!(app.docs()[&("alpha".to_string(), "/s/atlas/notes/c.md".to_string())].deleted);
+    assert!(app.notice().unwrap_or_default().contains("was deleted on its host"));
 }
 
 /// A copy shows its progress, and Cancel stops it.
@@ -347,14 +347,14 @@ fn a_copy_shows_progress_and_cancel_stops_it() {
     assert!(job.cancel.cancelled(), "the job's own flag");
     assert!(draw(&mut app).contains("cancelling…"));
     press(&mut app, KeyCode::Esc);
-    assert!(app.overlay.is_none(), "hidden, still running");
+    assert!(app.overlay().is_none(), "hidden, still running");
     app.invoke(Cmd::FileOperations, Target { item: Item::None, tab: None, group: None });
-    assert!(matches!(app.overlay, Some(Overlay::Progress { .. })));
+    assert!(matches!(app.overlay(), Some(Overlay::Progress { .. })));
     news(&mut app, 0, job.id, News::Ended(Outcome::Stopped("cancelled; nothing it started is left".into())));
-    assert!(app.overlay.is_none() && app.jobs.is_empty());
-    assert_eq!(app.notice.as_deref(), Some("Copying notes to /s/atlas/notes2: cancelled; nothing it started is left"));
+    assert!(app.overlay().is_none() && app.operations().is_empty());
+    assert_eq!(app.notice(), Some("Copying notes to /s/atlas/notes2: cancelled; nothing it started is left"));
     app.invoke(Cmd::FileOperations, Target { item: Item::None, tab: None, group: None });
-    assert_eq!(app.notice.as_deref(), Some("No file operations are running"));
+    assert_eq!(app.notice(), Some("No file operations are running"));
 }
 
 /// Duplicate suggests a name beside the original.

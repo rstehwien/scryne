@@ -11,6 +11,7 @@
 //! moved, open documents at or under it follow it; one moved to Trash is
 //! marked Deleted on host and keeps its text, which Save restores.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -158,6 +159,19 @@ pub struct Running {
     pub progress: Option<String>,
 }
 
+/// What only file operations use: the operations under way, by number.
+#[derive(Default)]
+pub struct Operations {
+    running: BTreeMap<u64, Running>,
+}
+
+impl Operations {
+    /// No file operation is under way.
+    pub(super) fn is_empty(&self) -> bool {
+        self.running.is_empty()
+    }
+}
+
 /// What a kind is called in a dialog: a directory is a folder here.
 fn kind_name(kind: EntryKind) -> &'static str {
     match kind {
@@ -233,21 +247,27 @@ impl App {
                 },
             }
         });
-        self.overlay =
-            Some(Overlay::Entry(Box::new(Dialog { op, subject, name, reason: None, browser, stage: Stage::Ask })));
+        self.open_overlay(Overlay::Entry(Box::new(Dialog {
+            op,
+            subject,
+            name,
+            reason: None,
+            browser,
+            stage: Stage::Ask,
+        })));
     }
 
     /// Shows the file operations in progress, if any.
     pub(super) fn show_progress(&mut self) {
-        if self.jobs.is_empty() {
-            self.notice = Some("No file operations are running".into());
+        if self.operations().is_empty() {
+            self.notify("No file operations are running");
         } else {
-            self.overlay = Some(Overlay::Progress { selected: 0 });
+            self.open_overlay(Overlay::Progress { selected: 0 });
         }
     }
 
     fn keep_dialog(&mut self, dialog: Dialog) -> Vec<Effect> {
-        self.overlay = Some(Overlay::Entry(Box::new(dialog)));
+        self.open_overlay(Overlay::Entry(Box::new(dialog)));
         Vec::new()
     }
 
@@ -259,7 +279,7 @@ impl App {
     /// The browser's rows, for the dialog's verb.
     fn browser_rows(&self, dialog: &Dialog) -> Vec<Row> {
         let verb = if dialog.op == Op::MoveTo { "Move" } else { "Copy" };
-        dialog.browser.as_ref().map(|browser| browser.rows(&self.workspaces, verb)).unwrap_or_default()
+        dialog.browser.as_ref().map(|browser| browser.rows(self.workspaces(), verb)).unwrap_or_default()
     }
 
     pub(super) fn entry_key(&mut self, mut dialog: Dialog, key: KeyEvent) -> Vec<Effect> {
@@ -340,8 +360,8 @@ impl App {
 
     /// The workspace's index, if it is connected; or why not.
     fn live_index(&self, name: &str) -> Result<usize, String> {
-        let index = self.workspaces.iter().position(|space| space.name == name).ok_or(format!("{name} is gone"))?;
-        if self.workspaces[index].live() {
+        let index = self.workspaces().iter().position(|space| space.name == name).ok_or(format!("{name} is gone"))?;
+        if self.workspaces()[index].live() {
             Ok(index)
         } else {
             Err(format!("{name} is not connected; try again once it is"))
@@ -350,7 +370,7 @@ impl App {
 
     fn location(&self, index: usize, root: &Id, segments: &[String]) -> Location {
         Location {
-            workspace_id: self.workspaces[index].workspace_id.clone(),
+            workspace_id: self.workspaces()[index].workspace_id.clone(),
             root_id: root.clone(),
             segments: segments.iter().map(Name::utf8).collect(),
         }
@@ -440,7 +460,7 @@ impl App {
         let index = match self.live_index(&dialog.subject.workspace) {
             Ok(index) => index,
             Err(reason) => {
-                self.notice = Some(format!("{}: {reason}", dialog.op.title()));
+                self.notify(format!("{}: {reason}", dialog.op.title()));
                 return Vec::new();
             }
         };
@@ -450,8 +470,7 @@ impl App {
 
     /// Starts a job for the dialog: a long one shows its progress.
     fn start(&mut self, dialog: Dialog, work: Work, destination: Option<Destination>) -> Vec<Effect> {
-        self.next_request += 1;
-        let id = self.next_request;
+        let id = self.new_request();
         let name = dialog.subject.name().to_string();
         let to = destination.as_ref().map(|destination| destination.path.clone()).unwrap_or_default();
         let label = match (&dialog.op, &work) {
@@ -469,30 +488,35 @@ impl App {
         };
         let cancel = Cancel::default();
         let long = dialog.op.long();
-        self.notice = Some(format!("{label}…"));
+        self.notify(format!("{label}…"));
         let job = Job { id, cancel: cancel.clone(), work: work.clone() };
-        self.jobs.insert(id, Running { dialog, work, destination, label, cancel, progress: None });
-        self.overlay = long.then(|| Overlay::Progress { selected: self.jobs.len() - 1 });
+        self.operations_mut().running.insert(id, Running { dialog, work, destination, label, cancel, progress: None });
+        if long {
+            self.open_overlay(Overlay::Progress { selected: self.operations().running.len() - 1 });
+        } else {
+            self.close_overlay();
+        }
         vec![Effect::File(Box::new(job))]
     }
 
     pub(super) fn progress_key(&mut self, selected: usize, code: KeyCode) -> Vec<Effect> {
-        let count = self.jobs.len();
+        let count = self.operations().running.len();
         let selected = match code {
             KeyCode::Esc | KeyCode::Enter => return Vec::new(),
             KeyCode::Up => selected.saturating_sub(1),
             KeyCode::Down => (selected + 1).min(count.saturating_sub(1)),
             KeyCode::Char('c') => {
-                if let Some(running) = self.jobs.values_mut().nth(selected) {
+                if let Some(running) = self.operations_mut().running.values_mut().nth(selected) {
                     running.cancel.cancel();
                     running.progress = Some("cancelling…".into());
-                    self.notice = Some(format!("{}: cancelling…", running.label));
+                    let text = format!("{}: cancelling…", running.label);
+                    self.notify(text);
                 }
                 selected
             }
             _ => selected,
         };
-        self.overlay = Some(Overlay::Progress { selected });
+        self.open_overlay(Overlay::Progress { selected });
         Vec::new()
     }
 
@@ -500,17 +524,17 @@ impl App {
     pub(super) fn job_news(&mut self, id: u64, news: News) {
         match news {
             News::Progress(progress) => {
-                if let Some(running) = self.jobs.get_mut(&id)
+                if let Some(running) = self.operations_mut().running.get_mut(&id)
                     && !running.cancel.cancelled()
                 {
                     running.progress = Some(progress);
                 }
             }
-            News::Notice(text) => self.notice = Some(text),
+            News::Notice(text) => self.notify(text),
             News::Ended(outcome) => {
-                let Some(running) = self.jobs.remove(&id) else { return };
-                if matches!(self.overlay, Some(Overlay::Progress { .. })) && self.jobs.is_empty() {
-                    self.overlay = None;
+                let Some(running) = self.operations_mut().running.remove(&id) else { return };
+                if matches!(self.overlay(), Some(Overlay::Progress { .. })) && self.operations().running.is_empty() {
+                    self.close_overlay();
                 }
                 self.ended(running, outcome);
             }
@@ -521,12 +545,12 @@ impl App {
     /// or a host with no Trash.
     fn ended(&mut self, running: Running, outcome: Outcome) {
         let Running { mut dialog, work, destination, label, .. } = running;
-        let free = matches!(self.overlay, None | Some(Overlay::Progress { .. }));
+        let free = matches!(self.overlay(), None | Some(Overlay::Progress { .. }));
         match outcome {
             Outcome::Done(done) => self.done(&dialog, &work, destination.as_ref(), &done),
             Outcome::Exists { location, kind } => {
                 let at = self
-                    .workspaces
+                    .workspaces()
                     .iter()
                     .find(|space| space.workspace_id == location.workspace_id)
                     .and_then(|space| {
@@ -538,27 +562,27 @@ impl App {
                 match (free, destination) {
                     (true, Some(destination)) if !matches!(work, Work::Mkdir { .. }) => {
                         dialog.stage = Stage::Conflict { at, kind, work: Box::new(work), destination };
-                        self.overlay = Some(Overlay::Entry(Box::new(dialog)));
-                        self.notice = Some(text);
+                        self.open_overlay(Overlay::Entry(Box::new(dialog)));
+                        self.notify(text);
                     }
                     (true, _) => {
                         dialog.stage = Stage::Ask;
                         dialog.reason = Some(format!("a {} is in the way at {at}; type another name", kind_name(kind)));
-                        self.overlay = Some(Overlay::Entry(Box::new(dialog)));
+                        self.open_overlay(Overlay::Entry(Box::new(dialog)));
                     }
-                    (false, _) => self.notice = Some(text),
+                    (false, _) => self.notify(text),
                 }
             }
             Outcome::NoTrash(reason) if free => {
                 dialog.stage = Stage::NoTrash(reason);
-                self.overlay = Some(Overlay::Entry(Box::new(dialog)));
+                self.open_overlay(Overlay::Entry(Box::new(dialog)));
             }
-            Outcome::NoTrash(reason) => self.notice = Some(format!("{label}: {reason}; nothing was deleted")),
+            Outcome::NoTrash(reason) => self.notify(format!("{label}: {reason}; nothing was deleted")),
             Outcome::Changed(reason) | Outcome::Stopped(reason) | Outcome::Failed(reason) => {
-                self.notice = Some(format!("{label}: {reason}"));
+                self.notify(format!("{label}: {reason}"));
             }
             Outcome::Unknown(reason) => {
-                self.notice = Some(format!("{label}: the outcome is unknown ({reason}); look before trying again"));
+                self.notify(format!("{label}: the outcome is unknown ({reason}); look before trying again"));
             }
         }
     }
@@ -593,7 +617,7 @@ impl App {
             (Op::Trash, Work::Delete { permanent: true, .. }) => format!("Deleted {} permanently", subject.what()),
             (Op::Trash, _) => format!("Moved {} to Trash", subject.what()),
         };
-        self.notice = Some(format!("{text}{extra}"));
+        self.notify(format!("{text}{extra}"));
         match work {
             Work::Mkdir { .. } => {
                 if let Some(destination) = destination {
@@ -624,7 +648,7 @@ impl App {
 
     /// Documents at or under `path`: their keys and what follows the path.
     fn documents_under(&self, workspace: &str, path: &str, separator: char) -> Vec<(DocKey, String)> {
-        self.docs
+        self.docs()
             .keys()
             .filter(|(name, _)| name == workspace)
             .filter_map(|key| {
@@ -638,16 +662,15 @@ impl App {
     /// the new path, their text and drafts are kept, and they are watched
     /// and read there. A draft's revision is checked again before it saves.
     pub(super) fn follow(&mut self, from: (&str, &str), to: (&str, &str), separator: char) {
-        let index_of = |app: &Self, name: &str| app.workspaces.iter().position(|space| space.name == name);
+        let index_of = |app: &Self, name: &str| app.workspaces().iter().position(|space| space.name == name);
         for (key, rest) in self.documents_under(from.0, from.1, separator) {
-            let Some(mut doc) = self.docs.remove(&key) else { continue };
+            let Some(mut doc) = self.documents_mut().remove(&key) else { continue };
             let new_key: DocKey = (to.0.to_string(), format!("{}{rest}", to.1));
             doc.cancel_all();
-            self.reads.retain(|_, pending| pending.key() != &key);
             if doc.watched
                 && let (Some(location), Some(index)) = (doc.location.take(), index_of(self, &key.0))
             {
-                self.queued.push(Effect::Link(index, Command::Files(FileCommand::Unwatch(location))));
+                self.queue(Effect::Link(index, Command::Files(FileCommand::Unwatch(location))));
             }
             doc.location = None;
             doc.watched = false;
@@ -659,39 +682,39 @@ impl App {
             for content in [&mut doc.content, &mut doc.server].into_iter().flatten() {
                 content.outdated = true;
             }
-            if let Some(mut old) = self.docs.insert(new_key.clone(), doc) {
+            if let Some(mut old) = self.documents_mut().insert(new_key.clone(), doc) {
                 // A document open at the destination was replaced; its tabs
                 // show the arriving one.
                 old.cancel_all();
                 if old.watched
                     && let (Some(location), Some(index)) = (old.location, index_of(self, &new_key.0))
                 {
-                    self.queued.push(Effect::Link(index, Command::Files(FileCommand::Unwatch(location))));
+                    self.queue(Effect::Link(index, Command::Files(FileCommand::Unwatch(location))));
                 }
             }
             let before = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
             let after = Resource::File { workspace: new_key.0.clone(), path: new_key.1.clone() };
-            for tab in &mut self.panels.tabs {
+            for tab in &mut self.panels_mut().tabs {
                 if tab.view == before {
                     tab.view = after.clone();
                 }
             }
-            if let Some(presentation) = self.panels.presentation.remove(&before.key()) {
-                self.panels.presentation.insert(after.key(), presentation);
+            if let Some(presentation) = self.panels_mut().presentation.remove(&before.key()) {
+                self.panels_mut().presentation.insert(after.key(), presentation);
             }
-            if let Some(group) = self.panels.placement.remove(&before.key()) {
-                self.panels.placement.insert(after.key(), group);
+            if let Some(group) = self.panels_mut().placement.remove(&before.key()) {
+                self.panels_mut().placement.insert(after.key(), group);
             }
         }
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     /// Open documents at or under a deleted entry are marked Deleted on
     /// host; they keep their text, and Save restores the file.
     pub(super) fn mark_deleted(&mut self, workspace: &str, path: &str, separator: char) {
-        let index = self.workspaces.iter().position(|space| space.name == workspace);
+        let index = self.workspaces().iter().position(|space| space.name == workspace);
         for (key, _) in self.documents_under(workspace, path, separator) {
-            let Some(doc) = self.docs.get_mut(&key) else { continue };
+            let Some(doc) = self.documents_mut().get_mut(&key) else { continue };
             if doc.new_file || doc.deleted {
                 continue;
             }
@@ -703,10 +726,10 @@ impl App {
                 && let (Some(location), Some(index)) = (doc.location.clone(), index)
             {
                 doc.watched = false;
-                self.queued.push(Effect::Link(index, Command::Files(FileCommand::Unwatch(location))));
+                self.queue(Effect::Link(index, Command::Files(FileCommand::Unwatch(location))));
             }
         }
-        self.reads.retain(|_, pending| !(pending.key().0 == workspace && pending.key().1.starts_with(path)));
+        self.documents_mut().forget_reads(|key| key.0 == workspace && key.1.starts_with(path));
     }
 
     pub(super) fn draw_entry(&mut self, dialog: &Dialog, area: Rect, buf: &mut Buffer) {
@@ -749,7 +772,7 @@ impl App {
                     let verb = if dialog.op == Op::MoveTo { "Move" } else { "Copy" };
                     lines.push(Line::from(format!("{verb} {} · {place}", subject.path)));
                     if let Some(browser) = &dialog.browser {
-                        lines.push(Line::styled(format!("To: {}", browser.crumb(&self.workspaces)), bold));
+                        lines.push(Line::styled(format!("To: {}", browser.crumb(self.workspaces())), bold));
                     }
                     rows = self.browser_rows(dialog);
                     lines.push(Line::styled(format!("Name: {}▏", dialog.name), bold));
@@ -794,7 +817,7 @@ impl App {
         all.extend(std::iter::repeat_n(Line::from(""), shown));
         all.extend(lines[header..].iter().cloned());
         let (rect, buttons) = choice_dialog(area, buf, dialog.title(), all, &choices);
-        self.hits.push((rect, Hit::Overlay));
+        self.record([(rect, Hit::Overlay)]);
         if let Some(browser) = &dialog.browser
             && !rows.is_empty()
         {
@@ -810,15 +833,15 @@ impl App {
             let height = u16::try_from(shown).unwrap_or(u16::MAX).min(inner.bottom().saturating_sub(top));
             let list = Rect { x: inner.x, y: top, width: inner.width, height };
             for (rect, index) in browser.render(&rows, list, buf) {
-                self.hits.push((rect, Hit::Picker(index)));
+                self.record([(rect, Hit::Picker(index))]);
             }
         }
-        self.hits.extend(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
 
     pub(super) fn draw_progress(&mut self, selected: usize, area: Rect, buf: &mut Buffer) {
         let mut lines = Vec::new();
-        for (index, running) in self.jobs.values().enumerate() {
+        for (index, running) in self.operations().running.values().enumerate() {
             let style = if index == selected { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
             lines.push(Line::styled(running.label.clone(), style));
             let progress = running.progress.clone().unwrap_or_else(|| "starting…".into());
@@ -829,8 +852,8 @@ impl App {
         }
         let choices = [('c', "Cancel".to_string()), ('\u{1b}', "Hide".to_string())];
         let (rect, buttons) = choice_dialog(area, buf, "File operations", lines, &choices);
-        self.hits.push((rect, Hit::Overlay));
-        self.hits.extend(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record([(rect, Hit::Overlay)]);
+        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
 }
 

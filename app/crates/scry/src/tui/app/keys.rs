@@ -183,7 +183,7 @@ impl App {
             return Vec::new();
         }
         let mut effects = self.key_inner(key);
-        if std::mem::take(&mut self.dirty) {
+        if self.take_dirty() {
             effects.push(Effect::Persist);
         }
         effects
@@ -199,7 +199,7 @@ impl App {
         }
         if ctrl && key.code == KeyCode::Char('k') {
             if !matches!(self.overlay, Some(Overlay::GlyphCheck { first: true, .. })) {
-                self.close_overlay();
+                self.dismiss_overlay();
             }
             self.menu = Some(Menu::Pending { since: self.now });
             return Vec::new();
@@ -373,7 +373,7 @@ impl App {
         self.send_input(index, &workspace, &session, terminal::encode_paste(text, &modes))
     }
 
-    fn close_overlay(&mut self) {
+    fn dismiss_overlay(&mut self) {
         if let Some(Overlay::Resize { .. }) = self.overlay {
             self.dirty = true;
         }

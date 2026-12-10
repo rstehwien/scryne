@@ -9,6 +9,8 @@
 //! that has gone is refused with the reason. A name already taken still
 //! opens the draft, saying its save would conflict.
 
+use std::collections::BTreeMap;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -55,6 +57,20 @@ pub struct Draft {
     pub folder: Location,
 }
 
+/// What only New file here uses: the new files whose folder is being
+/// checked, by request number.
+#[derive(Default)]
+pub struct Probes {
+    waiting: BTreeMap<u64, Draft>,
+}
+
+impl Probes {
+    /// No folder check is under way.
+    pub(super) fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+}
+
 /// The parts of a typed name below its folder, or why it is refused: it
 /// must name something, stay inside the folder (no `.` or `..` part, no
 /// leading separator or drive) and have no empty part. `/` separates
@@ -87,14 +103,14 @@ impl App {
     /// New file here: asks for a name in the target's folder, a file's
     /// folder, or the active project's first root.
     pub(super) fn new_file_prompt(&mut self, target: &Target) {
-        if let Some(reason) = self.recovery.read_only() {
-            self.notice = Some(format!("New file here: {reason}, so this one opens documents read only"));
+        if let Some(reason) = self.recovery().read_only() {
+            self.notify(format!("New file here: {reason}, so this one opens documents read only"));
             return;
         }
         let Some(place) = self.place_of(target) else { return };
         let Some(space) = self.workspace(&place.workspace) else { return };
         let folder = place.cwd(&space.workspace_id);
-        self.overlay = Some(Overlay::Prompt(Box::new(Prompt {
+        self.open_overlay(Overlay::Prompt(Box::new(Prompt {
             workspace: place.workspace.clone(),
             project: place.project.clone(),
             folder,
@@ -119,14 +135,14 @@ impl App {
             }
             _ => {}
         }
-        self.overlay = Some(Overlay::Prompt(Box::new(prompt)));
+        self.open_overlay(Overlay::Prompt(Box::new(prompt)));
         Vec::new()
     }
 
     /// The prompt again, saying why the name was refused.
     fn refuse(&mut self, mut prompt: Prompt, reason: String) {
         prompt.reason = Some(reason);
-        self.overlay = Some(Overlay::Prompt(Box::new(prompt)));
+        self.open_overlay(Overlay::Prompt(Box::new(prompt)));
     }
 
     /// A name was entered: checked here, then its folder by the worker.
@@ -145,15 +161,15 @@ impl App {
             parts.join(&prompt.separator.to_string())
         );
         let resource = Resource::File { workspace: prompt.workspace.clone(), path: path.clone() };
-        if self.panels.find(&resource).is_some() && !self.unreadable(&prompt.workspace, &path) {
+        if self.panels().find(&resource).is_some() && !self.unreadable(&prompt.workspace, &path) {
             self.open_resource(resource, Role::Document, None, None);
-            self.notice = Some(format!("{} is already open here", parts.join("/")));
+            self.notify(format!("{} is already open here", parts.join("/")));
             return Vec::new();
         }
-        let Some(index) = self.workspaces.iter().position(|space| space.name == prompt.workspace) else {
+        let Some(index) = self.workspaces().iter().position(|space| space.name == prompt.workspace) else {
             return Vec::new();
         };
-        if !self.workspaces[index].live() {
+        if !self.workspaces()[index].live() {
             let reason = format!("{} is not connected; try again once it is", prompt.workspace);
             self.refuse(prompt, reason);
             return Vec::new();
@@ -162,10 +178,11 @@ impl App {
         file.segments.extend(parts.iter().map(Name::utf8));
         let mut folder = file.clone();
         folder.segments.pop();
-        self.next_request += 1;
-        let request = self.next_request;
-        self.notice = Some(format!("New file {}: checking its folder…", parts.join("/")));
-        self.probes.insert(request, Draft { prompt, parts, file: file.clone(), path, folder: folder.clone() });
+        let request = self.new_request();
+        self.notify(format!("New file {}: checking its folder…", parts.join("/")));
+        self.probes_mut()
+            .waiting
+            .insert(request, Draft { prompt, parts, file: file.clone(), path, folder: folder.clone() });
         vec![Effect::Link(index, Command::Files(FileCommand::Probe { request, folder, file }))]
     }
 
@@ -173,15 +190,15 @@ impl App {
     /// are made by the first save; a folder chosen that has gone is refused
     /// with the reason. Otherwise the draft opens.
     pub(super) fn probed(&mut self, request: u64, outcome: Probed) {
-        let Some(draft) = self.probes.remove(&request) else { return };
+        let Some(draft) = self.probes_mut().waiting.remove(&request) else { return };
         let (taken, missing) = match outcome {
             Probed::Missing(_) if draft.parts.len() > 1 => (false, true),
             Probed::Missing(reason) => {
                 let text = format!("{} could not be listed ({reason})", draft.prompt.folder_path);
-                if self.overlay.is_none() {
+                if self.overlay().is_none() {
                     self.refuse(draft.prompt, text);
                 } else {
-                    self.notice = Some(format!("New file: {text}"));
+                    self.notify(format!("New file: {text}"));
                 }
                 return;
             }
@@ -198,14 +215,14 @@ impl App {
         let key = (workspace.clone(), path.clone());
         let resource = Resource::File { workspace: workspace.clone(), path };
         let name = parts.join("/");
-        if self.panels.find(&resource).is_some() && !self.unreadable(&workspace, &key.1) {
+        if self.panels().find(&resource).is_some() && !self.unreadable(&workspace, &key.1) {
             self.open_resource(resource, Role::Document, None, None);
-            self.notice = Some(format!("{name} is already open here"));
+            self.notify(format!("{name} is already open here"));
             return;
         }
         // A document whose last tab just closed goes once the views are
         // reconciled; its watch, if any, passes to the draft until then.
-        let watched = self.docs.get(&key).is_some_and(|doc| doc.watched);
+        let watched = self.documents().get(&key).is_some_and(|doc| doc.watched);
         let repository = self
             .workspace(&workspace)
             .and_then(|space| space.row("root", &file.root_id))
@@ -220,11 +237,11 @@ impl App {
         doc.recheck = false;
         doc.watched = watched;
         doc.buffer = Some(TextBuffer::new(""));
-        self.docs.insert(key, doc);
-        self.panels.presentation.insert(resource.key(), Presentation::Source);
+        self.documents_mut().insert(key, doc);
+        self.panels_mut().presentation.insert(resource.key(), Presentation::Source);
         let home = prompt.project.map(|project| ProjectRef { workspace, project: project.as_str().to_string() });
         self.open_resource(resource, Role::Document, home, None);
-        self.notice = Some(if taken {
+        self.notify(if taken {
             format!(
                 "{name} already exists, so saving this draft conflicts and writes nothing; Files or Find file opens it"
             )
@@ -239,7 +256,7 @@ impl App {
     /// An open document that could not be read, such as a restored tab
     /// whose file was deleted: a new file's draft takes its place.
     fn unreadable(&self, workspace: &str, path: &str) -> bool {
-        self.docs.get(&(workspace.to_string(), path.to_string())).is_some_and(|doc| {
+        self.documents().get(&(workspace.to_string(), path.to_string())).is_some_and(|doc| {
             doc.content.is_none() && doc.buffer.is_none() && doc.reading.is_none() && doc.problem.is_some()
         })
     }
@@ -265,8 +282,8 @@ impl App {
         ));
         let choices = [('\n', "Create draft".to_string()), ('\u{1b}', "Cancel".to_string())];
         let (rect, buttons) = choice_dialog(area, buf, "New file here", lines, &choices);
-        self.hits.push((rect, Hit::Overlay));
-        self.hits.extend(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record([(rect, Hit::Overlay)]);
+        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
 }
 

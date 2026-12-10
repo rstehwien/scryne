@@ -36,13 +36,13 @@ impl App {
         let point = self.point();
         let group = Some(point.group.clone());
         let item = match self.focused_resource() {
-            Some(Resource::Projects) => self.nav.selected.as_ref().map_or(Item::None, nav_item),
+            Some(Resource::Projects) => self.nav().selected.as_ref().map_or(Item::None, nav_item),
             Some(Resource::Attention) => {
-                let items = attention::items(&self.workspaces);
-                self.panel
+                let items = attention::items(self.workspaces());
+                self.panel()
                     .current(&items)
                     .and_then(|item| {
-                        let workspace = self.workspaces.get(item.workspace)?;
+                        let workspace = self.workspaces().get(item.workspace)?;
                         Some(Item::Session {
                             workspace: workspace.name.clone(),
                             project: workspace.project_of(&item.session),
@@ -59,7 +59,7 @@ impl App {
         // A row with a panel of its own targets that panel; other rows, the
         // panel they are listed in.
         let tab = match self.openable(&item) {
-            Some((resource, ..)) => self.panels.find(&resource),
+            Some((resource, ..)) => self.panels().find(&resource),
             None => point.tab,
         };
         Target { item, tab, group }
@@ -72,10 +72,10 @@ impl App {
     /// The target named for display: workspace › project › resource.
     pub fn breadcrumb(&self, target: &Target) -> String {
         let parts = match &target.item {
-            Item::None => match target.tab.and_then(|id| self.panels.tab(id)) {
-                Some(tab) => vec![self.live.label(&tab.group), self.tab_label(tab)],
+            Item::None => match target.tab.and_then(|id| self.panels().tab(id)) {
+                Some(tab) => vec![self.live().label(&tab.group), self.tab_label(tab)],
                 None => {
-                    return match &self.nav.active {
+                    return match &self.nav().active {
                         Some((workspace, project)) => {
                             format!("{workspace} › {} (active project)", self.project_label(workspace, project))
                         }
@@ -121,13 +121,13 @@ impl App {
         if let Some((workspace, project)) = target.item.project() {
             return Some((workspace.to_string(), project.clone()));
         }
-        if let Some(home) = target.tab.and_then(|id| self.panels.tab(id)).and_then(|tab| tab.home.as_ref())
+        if let Some(home) = target.tab.and_then(|id| self.panels().tab(id)).and_then(|tab| tab.home.as_ref())
             && let Ok(project) = Id::new(&home.project)
         {
             return Some((home.workspace.clone(), project));
         }
         if target.item == Item::None {
-            return self.nav.active.clone();
+            return self.nav().active.clone();
         }
         None
     }
@@ -233,7 +233,7 @@ impl App {
                     return Err(gone());
                 }
                 let key = (workspace.clone(), session.as_str().to_string());
-                let term = self.terms.get(&key);
+                let term = self.terms().get(&key);
                 let resource =
                     Resource::Session { workspace: workspace.clone(), session: session.as_str().to_string() };
                 if cmd == Cmd::ScrollHistory {
@@ -258,7 +258,7 @@ impl App {
                 let Item::File { workspace, path } = &target.item else {
                     return Err("select an open document first".into());
                 };
-                let doc = self.docs.get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
+                let doc = self.documents().get(&(workspace.clone(), path.clone())).ok_or_else(gone)?;
                 if cmd == Cmd::ShowPreview && super::document::format_of(path) == super::document::Format::Text {
                     return Err("Preview renders Markdown and images; this file shows as Source".into());
                 }
@@ -276,7 +276,7 @@ impl App {
             }
             needs @ (Needs::Tab | Needs::ResourceTab) => {
                 let id = target.tab.ok_or("select a panel first")?;
-                let tab = self.panels.tab(id).ok_or("that panel was closed; choose again")?;
+                let tab = self.panels().tab(id).ok_or("that panel was closed; choose again")?;
                 let fixed = tab.view.is_fixed();
                 if needs == Needs::ResourceTab && fixed {
                     return Err("Projects and Attention are not views of a resource".into());
@@ -290,8 +290,8 @@ impl App {
             Cmd::DismissAttention if self.dismissal(&target.item).is_none() => {
                 Err("nothing to dismiss: it needs no attention".into())
             }
-            Cmd::ShowAreas if self.live.hidden.is_empty() => Err("no area is hidden".into()),
-            Cmd::KeepOpen if !target.tab.and_then(|tab| self.panels.tab(tab)).is_some_and(|tab| tab.temporary) => {
+            Cmd::ShowAreas if self.live().hidden.is_empty() => Err("no area is hidden".into()),
+            Cmd::KeepOpen if !target.tab.and_then(|tab| self.panels().tab(tab)).is_some_and(|tab| tab.temporary) => {
                 Err("it is not a Temporary tab".into())
             }
             Cmd::PreviousView if self.previous().is_none() => Err("no view was focused before".into()),
@@ -303,19 +303,19 @@ impl App {
     fn activate(&mut self, workspace: &str, project: &Id) {
         self.activate_project(workspace, project);
         self.select_row(Key::Project(workspace.to_string(), project.clone()));
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     /// Focuses the panel showing a resource, such as Projects.
     fn reveal(&mut self, resource: &Resource) {
-        if let Some(tab) = self.panels.find(resource) {
-            let group = self.panels.tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
+        if let Some(tab) = self.panels().find(resource) {
+            let group = self.panels().tab(tab).map(|tab| tab.group.clone()).unwrap_or_default();
             self.set_focus(Point { group, tab: Some(tab) });
         }
     }
 
     fn picker(&mut self, title: &str, scope: &str, choices: Vec<Choice<Pick>>, target: Target) {
-        self.overlay = Some(Overlay::Picker(Box::new(Picker::new(title, scope, choices)), target));
+        self.open_overlay(Overlay::Picker(Box::new(Picker::new(title, scope, choices)), target));
     }
 
     /// Carries out a command whose target has been checked.
@@ -333,15 +333,19 @@ impl App {
                 self.open_item(&target.item);
             }
             Cmd::ToggleFocusMode => {
-                self.nav.toggle_focus_mode();
-                self.notice = Some(if self.nav.focus_mode { "Focus mode on" } else { "Focus mode off" }.into());
+                self.nav_mut().toggle_focus_mode();
+                self.notify(if self.nav().focus_mode { "Focus mode on" } else { "Focus mode off" });
             }
             Cmd::ActivateProject | Cmd::ShowChanges => match self.resolve_project(&target) {
                 Some((workspace, project)) => {
                     self.activate(&workspace, &project);
                     if cmd == Cmd::ShowChanges {
-                        self.nav.collapsed_sections.remove(&(workspace.clone(), project.clone(), Section::Changes));
-                        self.nav.select(Key::Section(workspace, project, Section::Changes));
+                        self.nav_mut().collapsed_sections.remove(&(
+                            workspace.clone(),
+                            project.clone(),
+                            Section::Changes,
+                        ));
+                        self.nav_mut().select(Key::Section(workspace, project, Section::Changes));
                         self.reveal(&Resource::Projects);
                     }
                 }
@@ -349,7 +353,7 @@ impl App {
             },
             Cmd::GoToWorkspace => {
                 let choices = self
-                    .workspaces
+                    .workspaces()
                     .iter()
                     .map(|workspace| {
                         let mut choice = Choice::new(workspace.name.clone(), Pick::Workspace(workspace.name.clone()));
@@ -361,26 +365,26 @@ impl App {
             }
             Cmd::Reconnect => {
                 let index =
-                    target.item.workspace().and_then(|name| self.workspaces.iter().position(|w| w.name == name));
+                    target.item.workspace().and_then(|name| self.workspaces().iter().position(|w| w.name == name));
                 return vec![Effect::Reconnect(index)];
             }
             Cmd::ReconnectAll => return vec![Effect::Reconnect(None)],
             Cmd::SwitchLayout => {
                 let choices = self
-                    .layouts
+                    .layouts()
                     .names()
                     .into_iter()
                     .map(|name| {
                         let mut choice =
-                            Choice::new(self.layouts.layouts[&name].label.clone(), Pick::Layout(name.clone()));
-                        choice.detail = if name == self.live.name { format!("{name} · current") } else { name };
+                            Choice::new(self.layouts().layouts[&name].label.clone(), Pick::Layout(name.clone()));
+                        choice.detail = if name == self.live().name { format!("{name} · current") } else { name };
                         choice
                     })
                     .collect();
                 self.picker("Switch layout", "Named layouts", choices, target);
             }
             Cmd::SplitRight | Cmd::SplitDown => {
-                if let Some(group) = self.panels.tab(tab).map(|found| found.group.clone()) {
+                if let Some(group) = self.panels().tab(tab).map(|found| found.group.clone()) {
                     self.split_into(tab, &group, cmd == Cmd::SplitRight);
                 }
             }
@@ -395,20 +399,20 @@ impl App {
             Cmd::FocusPicker => self.focus_picker(target),
             Cmd::PreviousView => {
                 if let Some(point) = self.previous().cloned() {
-                    if point.tab.is_some_and(|id| self.panels.tab(id).is_none()) {
+                    if point.tab.is_some_and(|id| self.panels().tab(id).is_none()) {
                         self.focus_group(&point.group);
-                    } else if self.live.is_group(&point.group) {
+                    } else if self.live().is_group(&point.group) {
                         self.set_focus(point);
                     }
                 }
             }
             Cmd::NextGroup => self.cycle_group(true),
             Cmd::PreviousGroup => self.cycle_group(false),
-            Cmd::ResizeSplit => self.overlay = Some(Overlay::Resize { before: Box::new(self.live.def.clone()) }),
+            Cmd::ResizeSplit => self.open_overlay(Overlay::Resize { before: Box::new(self.live().def.clone()) }),
             Cmd::OpenPanel => self.panel_picker(target),
             Cmd::UseGroup => {
-                let group = target.group.clone().unwrap_or_else(|| self.focus.clone());
-                let label = self.live.label(&group);
+                let group = target.group.clone().unwrap_or_else(|| self.focus().to_string());
+                let label = self.live().label(&group);
                 let choices = ROLES
                     .iter()
                     .map(|role| {
@@ -417,44 +421,42 @@ impl App {
                             Pick::UseGroup { group: group.clone(), role: *role },
                         );
                         let now = self
-                            .live
+                            .live()
                             .def
                             .destinations
                             .get(role.name())
-                            .map_or_else(|| self.live.def.fallback_group.clone(), Clone::clone);
-                        choice.detail = format!("now {}", self.live.label(&now));
+                            .map_or_else(|| self.live().def.fallback_group.clone(), Clone::clone);
+                        choice.detail = format!("now {}", self.live().label(&now));
                         choice
                     })
                     .collect();
                 self.picker("Use this group for new…", &label, choices, target);
             }
             Cmd::AcrossProjects => {
-                if let Some(found) = self.panels.tab_mut(tab) {
+                if let Some(found) = self.panels_mut().tab_mut(tab) {
                     found.across = !found.across;
                     let across = found.across;
-                    self.notice =
-                        Some(if across { "Shown across projects" } else { "Shown with its project only" }.into());
+                    self.notify(if across { "Shown across projects" } else { "Shown with its project only" });
                 }
             }
             Cmd::HideArea => {
                 let choices = self
-                    .live
+                    .live()
                     .areas()
                     .into_iter()
-                    .filter(|(id, _)| !self.live.hidden.contains(id))
+                    .filter(|(id, _)| !self.live().hidden.contains(id))
                     .map(|(id, label)| Choice::new(label, Pick::HideArea(id)))
                     .collect();
                 self.picker("Hide area", "Areas", choices, target);
             }
             Cmd::ShowAreas => {
-                self.live.hidden.clear();
-                self.rearrange();
+                self.show_areas();
             }
             Cmd::ResetPlacement => {
-                if let Some(found) = self.panels.tab(tab).cloned() {
-                    self.panels.placement.remove(&found.view.key());
+                if let Some(found) = self.panels().tab(tab).cloned() {
+                    self.panels_mut().placement.remove(&found.view.key());
                     let group = self.route_tab(&found, None);
-                    self.panels.move_tab(tab, &group, false);
+                    self.panels_mut().move_tab(tab, &group, false);
                     self.set_focus(Point { group, tab: Some(tab) });
                 }
             }
@@ -466,11 +468,11 @@ impl App {
             Cmd::GoToAttention => self.reveal(&Resource::Attention),
             Cmd::Palette => self.open_palette(target, None),
             Cmd::ContextActions => self.open_context(target, None),
-            Cmd::ShortcutHelp => self.overlay = Some(Overlay::Help { top: 0 }),
-            Cmd::About => self.overlay = Some(Overlay::About),
+            Cmd::ShortcutHelp => self.open_overlay(Overlay::Help { top: 0 }),
+            Cmd::About => self.open_overlay(Overlay::About),
             Cmd::GlyphCheck => {
-                let choice = GlyphSet::ALL.iter().position(|set| *set == self.glyphs.set()).unwrap_or(0);
-                self.overlay = Some(Overlay::GlyphCheck { choice, first: false });
+                let choice = GlyphSet::ALL.iter().position(|set| *set == self.glyphs().set()).unwrap_or(0);
+                self.open_overlay(Overlay::GlyphCheck { choice, first: false });
             }
             Cmd::CopyPath => {
                 if let Some(place) = self.place(&target.item) {
@@ -502,7 +504,7 @@ impl App {
                 if let Some(place) = self.place(&target.item) {
                     let action = Action::Open(PathBuf::from(&place.path));
                     if let Some(reason) = host::runs_program(&place.path) {
-                        self.overlay = Some(Overlay::Confirm {
+                        self.open_overlay(Overlay::Confirm {
                             message: format!(
                                 "{}: {reason}, so opening it may run it. Enter opens it · Esc cancels",
                                 place.path
@@ -522,7 +524,7 @@ impl App {
             Cmd::NewAgentHere | Cmd::NewShellHere => return self.profile_picker(cmd == Cmd::NewAgentHere, target),
             Cmd::TakeControl => {
                 if let Item::Session { workspace, session, .. } = &target.item
-                    && let Some(index) = self.workspaces.iter().position(|space| space.name == *workspace)
+                    && let Some(index) = self.workspaces().iter().position(|space| space.name == *workspace)
                 {
                     return vec![Effect::Link(index, Command::TakeControl(session.clone()))];
                 }
@@ -536,7 +538,7 @@ impl App {
                 if let Item::Session { workspace, session, .. } = &target.item {
                     match self.fit(workspace, session.as_str()) {
                         Some(effect) => return vec![effect],
-                        None => self.notice = Some("It already fits its view, or a resize is under way".into()),
+                        None => self.notify("It already fits its view, or a resize is under way"),
                     }
                 }
             }
@@ -548,7 +550,7 @@ impl App {
             Cmd::ShowSource | Cmd::ShowPreview | Cmd::ShowDiff => {
                 if let Item::File { workspace, path } = &target.item {
                     let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
-                    if let Some(tab) = self.panels.find(&resource) {
+                    if let Some(tab) = self.panels().find(&resource) {
                         let presentation = match cmd {
                             Cmd::ShowSource => Presentation::Source,
                             Cmd::ShowPreview => Presentation::Preview,
@@ -560,7 +562,7 @@ impl App {
             }
             Cmd::ChooseDiffTarget => {
                 if let Item::File { workspace, path } = &target.item {
-                    let current = self.docs.get(&(workspace.clone(), path.clone())).map(|doc| doc.diff_target);
+                    let current = self.documents().get(&(workspace.clone(), path.clone())).map(|doc| doc.diff_target);
                     let choices = DiffTarget::ALL
                         .into_iter()
                         .map(|choice| {
@@ -578,35 +580,19 @@ impl App {
             }
             Cmd::KeepOpen => {
                 self.keep(tab);
-                self.notice = Some("Kept open".into());
+                self.notify("Kept open");
             }
             Cmd::RefreshNow => {
                 if let Item::File { workspace, path } = &target.item
-                    && let Some(doc) = self.docs.get_mut(&(workspace.clone(), path.clone()))
+                    && let Some(doc) = self.documents_mut().get_mut(&(workspace.clone(), path.clone()))
                 {
                     doc.recheck = true;
-                    self.notice = Some("Refreshing".into());
+                    self.notify("Refreshing");
                 }
             }
             Cmd::ToggleGraphics => {
-                self.documents.graphics = !self.documents.graphics;
-                for doc in self.docs.values_mut() {
-                    doc.pictures.clear();
-                    for (what, (_, cancel)) in &doc.jobs {
-                        if matches!(what, super::render::For::Visual(_)) {
-                            cancel.cancel();
-                        }
-                    }
-                    doc.jobs.retain(|what, _| !matches!(what, super::render::For::Visual(_)));
-                }
-                self.notice = Some(
-                    if self.documents.graphics {
-                        "Inline graphics on"
-                    } else {
-                        "Inline graphics off: their text shows"
-                    }
-                    .into(),
-                );
+                let on = self.documents_mut().toggle_graphics();
+                self.notify(if on { "Inline graphics on" } else { "Inline graphics off: their text shows" });
             }
             Cmd::Save
             | Cmd::Undo
@@ -632,8 +618,8 @@ impl App {
     /// clearing a request or an error by hand.
     fn dismissal(&self, item: &Item) -> Option<(usize, &'static str, serde_json::Value)> {
         let Item::Session { workspace, session, .. } = item else { return None };
-        let index = self.workspaces.iter().position(|space| space.name == *workspace)?;
-        let row = self.workspaces[index].attention(session)?;
+        let index = self.workspaces().iter().position(|space| space.name == *workspace)?;
+        let row = self.workspaces()[index].attention(session)?;
         let method = match field(row, "status")? {
             "done" | "exited" => "attention.dismiss",
             "needsPermission" | "needsInput" | "needsAuth" | "error" => "attention.clear",
@@ -683,7 +669,7 @@ impl App {
         if choices.len() == 1
             && let Some(Choice { value: Pick::Create(creation), .. }) = choices.pop()
         {
-            self.dirty = true;
+            self.mark_dirty();
             return self.create(*creation);
         }
         let project =
@@ -696,8 +682,8 @@ impl App {
     /// The size a new session's view would have where its role routes.
     fn size_for(&mut self, role: Role, workspace: &str) -> Size {
         let request = Request { role, workspace: Some(workspace), project: None, profile: None };
-        let (group, _) = self.live.route(&request, None, None);
-        self.arranged
+        let (group, _) = self.live().route(&request, None, None);
+        self.arranged()
             .rect(&group)
             .and_then(|rect| {
                 Size::new(u32::from(rect.width.saturating_sub(2)), u32::from(rect.height.saturating_sub(2)))
@@ -707,18 +693,17 @@ impl App {
 
     /// Asks the workspace to start a session; it opens once started.
     fn create(&mut self, creation: Creation) -> Vec<Effect> {
-        let Some(index) = self.workspaces.iter().position(|space| space.name == creation.workspace) else {
+        let Some(index) = self.workspaces().iter().position(|space| space.name == creation.workspace) else {
             return Vec::new();
         };
-        self.next_request += 1;
-        let request = self.next_request;
+        let request = self.new_request();
         let size = self.size_for(creation.role, &creation.workspace);
         let home = creation
             .project
             .as_ref()
             .map(|project| ProjectRef { workspace: creation.workspace.clone(), project: project.as_str().to_string() });
-        self.creating.insert(request, (creation.workspace.clone(), creation.role, home));
-        self.notice = Some(format!("Starting {} in {}…", creation.label, creation.folder));
+        self.expect_session(request, creation.workspace.clone(), creation.role, home);
+        self.notify(format!("Starting {} in {}…", creation.label, creation.folder));
         let create = Create { request, profile: creation.profile, project: creation.project, cwd: creation.cwd, size };
         vec![Effect::Link(index, Command::Create(create))]
     }
@@ -726,9 +711,9 @@ impl App {
     /// Carries out a picker's choice.
     pub(super) fn pick(&mut self, pick: Pick, target: Target) -> Vec<Effect> {
         let closed = |app: &mut Self, tab: u64| {
-            let gone = app.panels.tab(tab).is_none();
+            let gone = app.panels().tab(tab).is_none();
             if gone {
-                app.notice = Some("that panel was closed; choose again".into());
+                app.notify("that panel was closed; choose again");
             }
             gone
         };
@@ -741,14 +726,14 @@ impl App {
             }
             Pick::Layout(name) => self.switch_layout(&name),
             Pick::Scripted(scenario) => {
-                self.overlay = Some(Overlay::Scripted(Box::new(super::scripted::Script::new(scenario))));
+                self.open_overlay(Overlay::Scripted(Box::new(super::scripted::Script::new(scenario))));
             }
             Pick::DiffTarget { workspace, path, target: choice } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
-                if let Some(doc) = self.docs.get_mut(&(workspace, path)) {
+                if let Some(doc) = self.documents_mut().get_mut(&(workspace, path)) {
                     doc.diff_target = choice;
                 }
-                if let Some(tab) = self.panels.find(&resource) {
+                if let Some(tab) = self.panels().find(&resource) {
                     self.present(tab, Presentation::Diff);
                 }
             }
@@ -763,20 +748,14 @@ impl App {
                 }
             }
             Pick::UseGroup { group, role } => {
-                self.live.def.destinations.insert(role.name().to_string(), group.clone());
-                self.notice = Some(format!("New {} open in {}", role.plural(), self.live.label(&group)));
+                self.use_group_for(role, &group);
+                self.notify(format!("New {} open in {}", role.plural(), self.live().label(&group)));
             }
             Pick::HideArea(id) => {
-                self.live.hidden.insert(id.clone());
-                if self.live.contains(&id, &self.focus)
-                    && let Some(group) = self.live.groups().into_iter().find(|group| !self.live.contains(&id, group))
-                {
-                    self.focus = group;
-                }
-                self.rearrange();
+                self.hide_area(&id);
             }
             Pick::Reveal(tab) => {
-                if let Some(found) = self.panels.tab(tab).cloned() {
+                if let Some(found) = self.panels().tab(tab).cloned() {
                     if !self.filter().shows(&found)
                         && let Some(home) = &found.home
                         && let Ok(project) = Id::new(&home.project)
@@ -795,16 +774,16 @@ impl App {
             }
             Pick::Copy { text, local, what } => return vec![Effect::Host(Action::Copy { text, local, what })],
             Pick::Create(creation) => {
-                self.dirty = true;
+                self.mark_dirty();
                 return self.create(*creation);
             }
             Pick::Project(workspace, project) => self.activate(&workspace, &project),
             Pick::Workspace(workspace) => {
-                self.nav.select(Key::Workspace(workspace));
+                self.nav_mut().select(Key::Workspace(workspace));
                 self.reveal(&Resource::Projects);
             }
         }
-        self.dirty = true;
+        self.mark_dirty();
         Vec::new()
     }
 
@@ -814,7 +793,7 @@ impl App {
             Some(category) => Cmd::in_category(category),
             None => Cmd::ALL.to_vec(),
         };
-        let recent = self.recent.clone();
+        let recent = self.recent().to_vec();
         let choices = commands
             .into_iter()
             .map(|cmd| {
@@ -841,32 +820,32 @@ impl App {
             picker.set_query(">");
             picker.note = "Backspace past > finds files".into();
         }
-        self.overlay = Some(Overlay::Picker(Box::new(picker), target));
+        self.open_overlay(Overlay::Picker(Box::new(picker), target));
     }
 
     /// The palette's query changed: deleting its `>` turns it into Find
     /// file, and `>` typed into Find file turns it back, the target kept.
     pub(super) fn switch_palette(&mut self) {
-        let Some(Overlay::Picker(picker, target)) = &self.overlay else { return };
+        let Some(Overlay::Picker(picker, target)) = self.overlay() else { return };
         let (query, target) = (picker.query.clone(), target.clone());
         let palette = picker.title == PALETTE && picker.prefix == Some('>');
-        let finder = picker.title == super::browse::FIND_FILE && self.finder.is_some();
+        let finder = picker.title == super::browse::FIND_FILE && self.finder().is_some();
         if palette && !query.starts_with('>') {
-            if self.nav.active.is_none() {
-                self.notice = Some("Activate a project first: Find file searches the active project".into());
-                if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+            if self.nav().active.is_none() {
+                self.notify("Activate a project first: Find file searches the active project");
+                if let Some(Overlay::Picker(picker, _)) = self.overlay_mut() {
                     picker.set_query(&format!(">{query}"));
                 }
                 return;
             }
             self.file_finder(target);
-            if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+            if let Some(Overlay::Picker(picker, _)) = self.overlay_mut() {
                 picker.set_query(&query);
             }
         } else if finder && query.starts_with('>') {
-            self.finder = None;
+            self.close_finder();
             self.open_palette(target, None);
-            if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+            if let Some(Overlay::Picker(picker, _)) = self.overlay_mut() {
                 picker.set_query(&query);
             }
         }
@@ -876,20 +855,20 @@ impl App {
     pub fn open_context(&mut self, target: Target, at: Option<(u16, u16)>) {
         let commands = context(&target);
         if commands.is_empty() {
-            self.notice = Some(format!("No context actions for {}", self.breadcrumb(&target)));
+            self.notify(format!("No context actions for {}", self.breadcrumb(&target)));
             return;
         }
         let at = at.unwrap_or_else(|| {
-            let rect = self.arranged.rect(&self.focus).unwrap_or(self.panels_area());
+            let rect = self.arranged().rect(self.focus()).unwrap_or(self.panels_area());
             (rect.x + 2, rect.y + 2)
         });
         let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
-        self.overlay = Some(Overlay::Context(ContextMenu { target, commands, selected, at }));
+        self.open_overlay(Overlay::Context(ContextMenu { target, commands, selected, at }));
     }
 
     fn project_picker(&mut self, target: Target) {
         let mut choices = Vec::new();
-        for workspace in &self.workspaces {
+        for workspace in self.workspaces() {
             for project in workspace.projects() {
                 let mut choice = Choice::new(
                     workspace.project_name(&project.id),
@@ -903,19 +882,19 @@ impl App {
     }
 
     fn move_picker(&mut self, tab: u64, target: Target) {
-        let from = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
-        let groups = self.live.groups();
+        let from = self.panels().tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+        let groups = self.live().groups();
         let mut choices: Vec<Choice<Pick>> = groups
             .iter()
             .filter(|group| **group != from)
             .map(|group| {
-                Choice::new(format!("Move to {}", self.live.label(group)), Pick::MoveTo { tab, group: group.clone() })
+                Choice::new(format!("Move to {}", self.live().label(group)), Pick::MoveTo { tab, group: group.clone() })
             })
             .collect();
         for group in &groups {
             for (right, side) in [(true, "right"), (false, "down")] {
                 let mut choice = Choice::new(
-                    format!("Split {} {side}", self.live.label(group)),
+                    format!("Split {} {side}", self.live().label(group)),
                     Pick::SplitInto { tab, group: group.clone(), right },
                 );
                 choice.detail = "a new group".into();
@@ -928,16 +907,16 @@ impl App {
     fn focus_picker(&mut self, target: Target) {
         let filter = self.filter();
         let mut choices = Vec::new();
-        for group in self.live.groups() {
-            let label = self.live.label(&group);
-            let hidden = if self.arranged.rect(&group).is_some() {
+        for group in self.live().groups() {
+            let label = self.live().label(&group);
+            let hidden = if self.arranged().rect(&group).is_some() {
                 ""
-            } else if self.live.hidden.iter().any(|area| self.live.contains(area, &group)) {
+            } else if self.live().hidden.iter().any(|area| self.live().contains(area, &group)) {
                 "hidden area"
             } else {
                 "hidden for space"
             };
-            let tabs: Vec<_> = self.panels.shown(&group, &filter).cloned().collect();
+            let tabs: Vec<_> = self.panels().shown(&group, &filter).cloned().collect();
             if tabs.is_empty() {
                 let mut choice = Choice::new(label.clone(), Pick::Focus(Point { group: group.clone(), tab: None }));
                 choice.detail =
@@ -957,12 +936,12 @@ impl App {
     fn panel_picker(&mut self, target: Target) {
         let filter = self.filter();
         let choices = self
-            .panels
+            .panels()
             .tabs
             .iter()
             .map(|tab| {
                 let mut choice = Choice::new(self.tab_label(tab), Pick::Reveal(tab.id));
-                let mut detail = vec![self.live.label(&tab.group)];
+                let mut detail = vec![self.live().label(&tab.group)];
                 if let Some(home) = &tab.home
                     && let Ok(project) = Id::new(&home.project)
                 {
@@ -980,7 +959,7 @@ impl App {
 
     /// The active project's changed files and folders: label, detail, item.
     fn files_of_active(&self) -> Vec<(String, String, Item)> {
-        let Some((name, project)) = self.nav.active.clone() else { return Vec::new() };
+        let Some((name, project)) = self.nav().active.clone() else { return Vec::new() };
         let Some(workspace) = self.workspace(&name) else { return Vec::new() };
         let mut files = Vec::new();
         for repository in workspace.repositories_of(&project) {
@@ -1009,8 +988,8 @@ impl App {
     /// as you type every file under its roots whose name matches, from the
     /// daemon's name index. It never searches other projects or workspaces.
     fn file_finder(&mut self, target: Target) {
-        let Some((workspace, project)) = self.nav.active.clone() else {
-            self.notice = Some("Activate a project first: the file finder searches the active project".into());
+        let Some((workspace, project)) = self.nav().active.clone() else {
+            self.notify("Activate a project first: the file finder searches the active project");
             return;
         };
         let choices: Vec<Choice<Pick>> = self
@@ -1025,17 +1004,9 @@ impl App {
             .collect();
         let scope =
             format!("Files of {} in {workspace} · type to search names", self.project_label(&workspace, &project));
-        self.finder = Some(super::browse::Finder {
-            workspace,
-            project,
-            fixed: choices.len(),
-            scope: scope.clone(),
-            asked: None,
-            wanted: None,
-            answered: None,
-        });
+        self.start_finder(super::browse::Finder::new(workspace, project, choices.len(), scope.clone()));
         let mut picker = Picker::new(super::browse::FIND_FILE, scope, choices);
         picker.note = "> lists commands".into();
-        self.overlay = Some(Overlay::Picker(Box::new(picker), target));
+        self.open_overlay(Overlay::Picker(Box::new(picker), target));
     }
 }

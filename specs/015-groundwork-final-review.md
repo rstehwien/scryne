@@ -184,9 +184,13 @@ None.
 
 ## Technical debt register
 
-- [ ] **T1** `App`'s shared state is still `pub(super)`, and seven modules
+- [x] **T1** `App`'s shared state is still `pub(super)`, and seven modules
   write it directly (the owner accepted this). Owner: 017, before it grows
-  the TUI.
+  the TUI. Done in 017 Phase 01: every `App` field is private, each
+  concern's state is a struct with private fields in its module, and
+  `app_and_each_concerns_state_keep_their_fields_private` in
+  `app/crates/scry/src/tui/app/tests.rs` fails on a wider field (see the
+  Phase 01 Evidence in `017-visual-design-plan.md`).
 - [x] **T2** `live_cwd` runs a blocking `canonicalize` on the session task at
   every prompt, so a stale network mount could stall that session's output
   (`terminals/session.rs:735`). Fix: skip a report that repeats the last one.

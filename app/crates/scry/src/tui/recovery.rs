@@ -625,30 +625,30 @@ impl App {
     /// same document stays kept until that one is saved or discarded.
     pub fn open_recovery(&mut self, opened: Opened, writes: bool) {
         let (recovery, mut records, mut notes) = Recovery::new(opened, writes);
-        self.recovery = recovery;
-        match self.recovery.mode() {
+        *self.recovery_mut() = recovery;
+        match self.recovery().mode() {
             Mode::Busy => notes.push(format!("Read only here: {HELD_ELSEWHERE}")),
             Mode::Failed(reason) => notes.push(format!("Drafts are not kept after this run: {reason}")),
             Mode::Off | Mode::Held => {}
         }
         records.sort_by_key(|(_, record)| std::cmp::Reverse(record.checkpoint_ms));
-        let focus = self.focus.clone();
+        let focus = self.focus().to_string();
         let mut restored = Vec::new();
         let mut older = 0;
         for (id, record) in records {
             let key = record.key();
-            if self.docs.contains_key(&key) {
+            if self.docs().contains_key(&key) {
                 older += 1;
                 continue;
             }
-            self.recovery.adopt(&id, &record);
+            self.recovery_mut().adopt(&id, &record);
             let home = match &record.place {
                 Place::File { home, .. } => home.clone(),
                 Place::Unsaved { project, .. } => Some(project.clone()),
             };
-            self.docs.insert(key.clone(), record.document(id));
+            self.documents_mut().insert(key.clone(), record.document(id));
             let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
-            if let Some(tab) = self.panels.find(&resource) {
+            if let Some(tab) = self.panels().find(&resource) {
                 self.keep(tab);
             } else {
                 let home = home.map(|project| ProjectRef { workspace: key.0.clone(), project });
@@ -656,7 +656,7 @@ impl App {
             }
             restored.push(name_of(&key.1).to_string());
         }
-        self.focus = focus;
+        self.return_focus(focus);
         if !restored.is_empty() {
             notes.insert(
                 0,
@@ -673,14 +673,9 @@ impl App {
             ));
         }
         if !notes.is_empty() {
-            let before = self.notice.take();
-            self.notice = Some(notes.into_iter().chain(before).collect::<Vec<_>>().join("; "));
+            let before = self.notice().map(str::to_string);
+            self.notify(notes.into_iter().chain(before).collect::<Vec<_>>().join("; "));
         }
-    }
-
-    /// The recovery store: its mode and commits.
-    pub fn recovery(&self) -> &Recovery {
-        &self.recovery
     }
 
     /// Commits the records that are due, at the model's clock; `flush`
@@ -688,28 +683,28 @@ impl App {
     /// one (its current text confirmed saved, or its server text taken)
     /// has its record released.
     pub fn checkpoint(&mut self, flush: bool) {
-        if !self.recovery.writing() {
+        if !self.recovery().writing() {
             return;
         }
-        let now = self.now;
+        let now = self.now();
         let mut seen = BTreeSet::new();
         let mut newly = None;
         let mut problems = Vec::new();
-        let keys: Vec<DocKey> = self.docs.keys().cloned().collect();
+        let keys: Vec<DocKey> = self.docs().keys().cloned().collect();
         for key in keys {
             let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
             let home = self
-                .panels
+                .panels()
                 .tabs
                 .iter()
                 .find(|tab| tab.view == resource)
                 .and_then(|tab| tab.home.as_ref())
                 .map(|home| home.project.clone());
             let workspace_id = self.workspace(&key.0).map(|space| space.workspace_id.clone());
-            let Some(doc) = self.docs.get_mut(&key) else { continue };
+            let Some(doc) = self.documents_mut().get_mut(&key) else { continue };
             if !wanted(doc) {
                 if let Some(id) = doc.recovery.take()
-                    && let Err(reason) = self.recovery.release(&id)
+                    && let Err(reason) = self.recovery_mut().release(&id)
                 {
                     problems.push(format!("the saved draft's recovery record was not removed: {reason}"));
                 }
@@ -722,11 +717,11 @@ impl App {
                 Some(scratch) => Place::Unsaved { name: scratch.name.clone(), project: scratch.project.clone() },
                 None => Place::File { path: key.1.clone(), location: doc.location.clone(), home },
             };
-            let record = Record {
+            let mut record = Record {
                 workspace: key.0.clone(),
                 workspace_id: workspace_id
                     .or_else(|| doc.location.as_ref().map(|location| location.workspace_id.clone())),
-                place: self.recovery.place(&id, place),
+                place,
                 separator: doc.separator,
                 base: if doc.scratch.is_some() {
                     None
@@ -746,34 +741,38 @@ impl App {
                 }),
                 checkpoint_ms: 0,
             };
-            if let Commit::Impaired { first: true } = self.recovery.commit(&id, record, now, flush) {
+            record.place = self.recovery().place(&id, record.place);
+            if let Commit::Impaired { first: true } = self.recovery_mut().commit(&id, record, now, flush) {
                 newly.get_or_insert_with(|| key.clone());
             }
         }
         // Documents closed without a Discard keep their records as committed.
-        self.recovery.dirty.retain(|id, _| seen.contains(id));
-        self.recovery.impaired.retain(|id, _| seen.contains(id));
+        self.recovery_mut().dirty.retain(|id, _| seen.contains(id));
+        self.recovery_mut().impaired.retain(|id, _| seen.contains(id));
         if let Some(key) = newly {
-            let reason =
-                self.docs.get(&key).and_then(|doc| self.recovery.impaired(doc.recovery.as_ref())).unwrap_or_default();
-            self.notice = Some(format!(
+            let reason = self
+                .documents()
+                .get(&key)
+                .and_then(|doc| self.recovery().impaired(doc.recovery.as_ref()))
+                .unwrap_or_default();
+            self.notify(format!(
                 "Recovery impaired for {}: {reason}. The last checkpoint is kept; Save, or Export draft (Ctrl+K f p)",
                 name_of(&key.1)
             ));
         } else if !problems.is_empty() {
-            self.notice = Some(problems.join("; "));
+            self.notify(problems.join("; "));
         }
     }
 
     /// An explicit Discard of a document's draft, as its last view closes:
     /// its record goes now and no other is made for it.
     pub(super) fn discard_draft(&mut self, key: &DocKey) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
         doc.discarded = true;
         if let Some(id) = doc.recovery.take()
-            && let Err(reason) = self.recovery.release(&id)
+            && let Err(reason) = self.recovery_mut().release(&id)
         {
-            self.notice = Some(format!("Closed; the discarded draft's recovery record was not removed: {reason}"));
+            self.notify(format!("Closed; the discarded draft's recovery record was not removed: {reason}"));
         }
     }
 
@@ -781,7 +780,7 @@ impl App {
     /// clipboard or through the terminal, as when recovery cannot keep it.
     pub(super) fn export_draft(&mut self, key: &DocKey) -> Vec<Effect> {
         let local = self.workspace(&key.0).is_some_and(|space| space.local);
-        let Some(text) = self.docs.get(key).and_then(Document::text) else { return Vec::new() };
+        let Some(text) = self.documents().get(key).and_then(Document::text) else { return Vec::new() };
         let what = format!("the draft of {}", name_of(&key.1));
         vec![Effect::Host(Action::Copy { text: text.to_string(), local, what })]
     }

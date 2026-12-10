@@ -42,16 +42,16 @@ fn typed(app: &mut App, text: &str) {
 }
 
 fn text_of(app: &App) -> String {
-    app.docs[&key()].text().unwrap().to_string()
+    app.docs()[&key()].text().unwrap().to_string()
 }
 
 fn doc(app: &App) -> &Document {
-    &app.docs[&key()]
+    &app.docs()[&key()]
 }
 
 /// Selects the first Preview row whose text holds `needle`.
 fn select(app: &mut App, needle: &str) {
-    let doc = app.docs.get_mut(&key()).unwrap();
+    let doc = app.documents_mut().get_mut(&key()).unwrap();
     let rendered = doc.rendered().expect("laid out");
     let rows = doc.rows(rendered);
     let row = rows
@@ -122,7 +122,7 @@ fn source_and_preview_edit_one_buffer_with_one_undo_history() {
     app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
     typed(&mut app, "Zed");
     assert!(text_of(&app).ends_with("Last line.\nZed"));
-    assert!(app.cursor.is_some() || draw(&mut app).contains("Zed"));
+    assert!(app.cursor().is_some() || draw(&mut app).contains("Zed"));
     app.invoke(Cmd::ShowPreview, target(&app, PATH));
     settle(&mut app);
     assert!(draw(&mut app).contains("Zed"));
@@ -203,11 +203,11 @@ fn right_click_selects_the_preview_block_so_its_menu_acts_on_it() {
     select(&mut app, "First paragraph");
     let at = cell_of(&mut app, "[ ] one");
     click(&mut app, MouseButton::Right, at);
-    let Some(Overlay::Context(menu)) = &app.overlay else { panic!("no context menu") };
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no context menu") };
     assert_eq!(menu.target.item, Item::File { workspace: "alpha".into(), path: PATH.into() });
     assert!(menu.commands.contains(&Cmd::ToggleCheckbox));
     draw(&mut app);
-    let toggle = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::ToggleCheckbox)).unwrap().0;
+    let toggle = app.hits().iter().find(|(_, hit)| *hit == Hit::Context(Cmd::ToggleCheckbox)).unwrap().0;
     click(&mut app, MouseButton::Left, (toggle.x + 1, toggle.y));
     assert!(text_of(&app).contains("- [x] one\n- [x] two"), "the block under the pointer: {}", text_of(&app));
     // Add comment, from the menu on another block, goes after that block.
@@ -215,9 +215,9 @@ fn right_click_selects_the_preview_block_so_its_menu_acts_on_it() {
     let at = cell_of(&mut app, "Last line.");
     click(&mut app, MouseButton::Right, at);
     draw(&mut app);
-    let add = app.hits.iter().find(|(_, hit)| *hit == Hit::Context(Cmd::AddComment)).unwrap().0;
+    let add = app.hits().iter().find(|(_, hit)| *hit == Hit::Context(Cmd::AddComment)).unwrap().0;
     click(&mut app, MouseButton::Left, (add.x + 1, add.y));
-    assert!(matches!(app.overlay, Some(Overlay::Comment(_))), "{:?}", app.overlay.as_ref().map(Overlay::name));
+    assert!(matches!(app.overlay(), Some(Overlay::Comment(_))), "{:?}", app.overlay().map(Overlay::name));
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn a_stale_rendered_target_never_edits_another_block() {
     let mut app = editing_app();
     select(&mut app, "one");
     // Another view's edit moves every block before Preview lays it out again.
-    app.docs
+    app.documents_mut()
         .get_mut(&key())
         .unwrap()
         .edit(|buffer| {
@@ -237,7 +237,7 @@ fn a_stale_rendered_target_never_edits_another_block() {
     let before = text_of(&app);
     press(&mut app, KeyCode::Char(' '));
     assert_eq!(text_of(&app), before, "nothing was toggled");
-    assert!(app.notice.as_deref().unwrap_or_default().contains("changed since"), "{:?}", app.notice);
+    assert!(app.notice().unwrap_or_default().contains("changed since"), "{:?}", app.notice());
     // Once laid out again, the same keys act on the block shown.
     settle(&mut app);
     select(&mut app, "one");
@@ -249,8 +249,8 @@ fn a_stale_rendered_target_never_edits_another_block() {
     settle(&mut app);
     select(&mut app, "First paragraph");
     press(&mut app, KeyCode::Enter);
-    assert!(matches!(app.overlay, Some(Overlay::Comment(_))));
-    app.docs
+    assert!(matches!(app.overlay(), Some(Overlay::Comment(_))));
+    app.documents_mut()
         .get_mut(&key())
         .unwrap()
         .edit(|buffer| {
@@ -262,8 +262,8 @@ fn a_stale_rendered_target_never_edits_another_block() {
     let before = text_of(&app);
     press(&mut app, KeyCode::Char('x'));
     assert_eq!(text_of(&app), before);
-    assert!(app.overlay.is_none());
-    assert!(app.notice.as_deref().unwrap_or_default().starts_with("Comment not added"), "{:?}", app.notice);
+    assert!(app.overlay().is_none());
+    assert!(app.notice().unwrap_or_default().starts_with("Comment not added"), "{:?}", app.notice());
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     select(&mut app, "First paragraph");
     press(&mut app, KeyCode::Enter);
     let generation = doc(&app).generation;
-    assert!(matches!(&app.overlay, Some(Overlay::Comment(comment)) if !comment.reply));
+    assert!(matches!(app.overlay(), Some(Overlay::Comment(comment)) if !comment.reply));
     assert_eq!((doc(&app).state, doc(&app).generation), (State::Following, generation), "opening changes nothing");
     assert!(draw(&mut app).contains("Add comment here"));
     press(&mut app, KeyCode::Tab);
@@ -286,7 +286,7 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     press(&mut app, KeyCode::Backspace);
     assert!(text_of(&app).contains("> **Note:** Hi\n\n- [ ] one"), "{}", text_of(&app));
     press(&mut app, KeyCode::Esc);
-    assert!(app.overlay.is_none());
+    assert!(app.overlay().is_none());
     settle(&mut app);
     let shown = draw(&mut app);
     assert!(shown.contains("Note: Hi"), "{shown}");
@@ -302,7 +302,7 @@ fn comments_and_replies_are_blockquotes_typed_into_the_buffer() {
     settle(&mut app);
     select(&mut app, "Question");
     press(&mut app, KeyCode::Enter);
-    assert!(matches!(&app.overlay, Some(Overlay::Comment(comment)) if comment.reply));
+    assert!(matches!(app.overlay(), Some(Overlay::Comment(comment)) if comment.reply));
     typed(&mut app, "ok");
     press(&mut app, KeyCode::Esc);
     assert!(text_of(&app).contains("> **Question:** Why?\n>\n> > **Reply:** ok\n\nLast line."), "{}", text_of(&app));
@@ -321,7 +321,7 @@ fn save_sends_the_drafts_starting_revision_and_a_confirmed_save_follows_the_file
     assert_eq!(request.bytes.as_slice(), text_of(&app).as_bytes());
     assert!(draw(&mut app).contains("saving…"));
     assert_eq!(saves(&ctrl(&mut app, KeyCode::Char('s'))).len(), 0);
-    assert_eq!(app.notice.as_deref(), Some("Save: a save is under way"));
+    assert_eq!(app.notice(), Some("Save: a save is under way"));
 
     // Typing goes on while it saves; the older save never marks it saved.
     settle(&mut app);
@@ -344,7 +344,7 @@ fn save_sends_the_drafts_starting_revision_and_a_confirmed_save_follows_the_file
     assert_eq!(doc(&app).state, State::Following);
     assert!(!temporary(&app, PATH), "saving does not make it Temporary again");
     assert_eq!(app.presentation_of(&key_resource(&key())), Presentation::Preview);
-    assert_eq!(app.notice.as_deref(), Some("Saved README.md"));
+    assert_eq!(app.notice(), Some("Saved README.md"));
     assert!(draw(&mut app).contains("Following file"));
 }
 
@@ -358,7 +358,7 @@ fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() 
     // An agent rewrites the file: the watch's change reads it as a candidate only.
     let location = doc(&app).location.clone().unwrap();
     update(&mut app, Update::File { file: location, news: FileNews::Changed });
-    app.now += Duration::from_secs(3);
+    app.set_now(app.now() + Duration::from_secs(3));
     let effects = settle(&mut app);
     let [(request, _, known)] = &reads(&effects)[..] else { panic!("{effects:?}") };
     assert_eq!(*known, Some(Digest::of(TEXT.as_bytes())), "hash-first against the base");
@@ -377,7 +377,7 @@ fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() 
 
     // Review shows base, draft and server; copy, then keep the draft.
     app.invoke(Cmd::ReviewChanges, target(&app, PATH));
-    app.dirty = false;
+    app.take_dirty();
     let shown = draw(&mut app);
     assert!(shown.contains("Base · rev1") && shown.contains("Server · rev2"), "{shown}");
     assert!(shown.contains("Server rewrote this.") && shown.contains("- [x] one") && shown.contains("- [ ] one"));
@@ -389,9 +389,9 @@ fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() 
         effects,
         vec![Effect::Host(Action::Copy { text: draft.clone(), local: true, what: "the draft".into() })]
     );
-    assert!(matches!(app.overlay, Some(Overlay::Review { .. })), "copying leaves Review open");
+    assert!(matches!(app.overlay(), Some(Overlay::Review { .. })), "copying leaves Review open");
     press(&mut app, KeyCode::Char('k'));
-    assert!(app.overlay.is_none() && !doc(&app).changed);
+    assert!(app.overlay().is_none() && !doc(&app).changed);
     assert_eq!((text_of(&app), doc(&app).state), (draft.clone(), State::Editing));
     let effects = ctrl(&mut app, KeyCode::Char('s'));
     let [save] = &saves(&effects)[..] else { panic!("{effects:?}") };
@@ -424,7 +424,7 @@ fn an_unknown_save_stays_pending_and_resolves_by_lookup_after_reconnecting() {
     update(&mut app, Update::Saved { operation: operation.clone(), outcome: unknown("still running") });
     assert!(lookups(&settle(&mut app)).is_empty(), "then waits for the next connection");
     assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "never sent again");
-    assert!(app.notice.as_deref().unwrap_or_default().contains("looked up"), "{:?}", app.notice);
+    assert!(app.notice().unwrap_or_default().contains("looked up"), "{:?}", app.notice());
     assert!(draw(&mut app).contains("save outcome unknown"));
 
     // ...and again after reconnecting, when it settles.
@@ -491,7 +491,7 @@ fn a_save_after_reconnecting_reads_the_file_again_and_goes_only_if_it_is_unchang
     reconnect(&mut app);
     let effects = ctrl(&mut app, KeyCode::Char('s'));
     assert!(saves(&effects).is_empty(), "{effects:?}");
-    assert_eq!(app.notice.as_deref(), Some("Saving README.md: reading it again first…"));
+    assert_eq!(app.notice(), Some("Saving README.md: reading it again first…"));
     assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "one save waits");
     assert!(draw(&mut app).contains("Save waits for the file to be read again"));
     let effects = settle(&mut app);
@@ -516,7 +516,7 @@ fn a_save_after_reconnecting_reads_the_file_again_and_goes_only_if_it_is_unchang
     assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "it waits for the read");
     update(&mut app, Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }));
     assert_eq!(
-        app.notice.as_deref(),
+        app.notice(),
         Some("README.md was not saved: alpha went away before it was read again; your draft is kept")
     );
     assert!(doc(&app).queued.is_none());
@@ -532,7 +532,7 @@ fn a_save_after_reconnecting_reads_the_file_again_and_goes_only_if_it_is_unchang
     bytes(&mut app, *request, "# Notes\n\nAn agent rewrote this.\n", "rev11");
     assert!(saves(&settle(&mut app)).is_empty(), "never sent");
     assert_eq!(
-        app.notice.as_deref(),
+        app.notice(),
         Some("README.md changed on the server, so nothing was written; your draft is kept · Review changes")
     );
     assert_eq!((text_of(&app), doc(&app).state), (draft, State::Editing));
@@ -592,7 +592,7 @@ fn closing_or_quitting_with_a_draft_asks_first() {
 fn scripted_dialogs_are_labeled_and_never_produce_an_effect() {
     let mut app = editing_app();
     app.invoke(Cmd::Scripted, crate::tui::commands::Target::none());
-    app.dirty = false;
+    app.take_dirty();
     assert!(draw(&mut app).contains("Scripted scenarios"));
     // Move to Trash and a destination in the way are real file commands now.
     assert!(
@@ -602,10 +602,10 @@ fn scripted_dialogs_are_labeled_and_never_produce_an_effect() {
     );
     for scenario in Scenario::ALL {
         // The first choice each time, to the end, then Enter closes it.
-        app.overlay = Some(Overlay::Scripted(Box::new(Script::new(scenario))));
+        app.open_overlay(Overlay::Scripted(Box::new(Script::new(scenario))));
         assert!(draw(&mut app).contains("Scripted: this protocol and prototype do not do this yet"));
         let mut steps = 0;
-        while let Some(Overlay::Scripted(script)) = &app.overlay {
+        while let Some(Overlay::Scripted(script)) = app.overlay() {
             let (choice, _) = script.choices()[0];
             let code = if choice == '\n' { KeyCode::Enter } else { KeyCode::Char(choice) };
             assert_eq!(press(&mut app, code), Vec::new(), "{scenario:?}");
@@ -623,7 +623,7 @@ fn following_file_documents_still_refresh_while_another_is_edited() {
     assert_eq!(doc(&app).state, State::Following);
     let location = doc(&app).location.clone().unwrap();
     update(&mut app, Update::File { file: location, news: FileNews::Changed });
-    app.now += Duration::from_secs(3);
+    app.set_now(app.now() + Duration::from_secs(3));
     let effects = settle(&mut app);
     let [(request, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
     answer(&mut app, *request, Ok(crate::tui::fetch::Fetched::Bytes(other, b"# New\n".to_vec())));

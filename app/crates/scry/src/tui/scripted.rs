@@ -243,7 +243,7 @@ impl App {
             _ => '\0',
         };
         if script.choose(key) {
-            self.overlay = Some(super::app::Overlay::Scripted(Box::new(script)));
+            self.open_overlay(super::app::Overlay::Scripted(Box::new(script)));
         }
         Vec::new()
     }
@@ -251,8 +251,8 @@ impl App {
     pub(super) fn draw_scripted(&mut self, script: &Script, area: Rect, buf: &mut Buffer) {
         let (title, lines) = script.lines();
         let (rect, buttons) = super::editing::choice_dialog(area, buf, &title, lines, &script.choices());
-        self.hits.push((rect, Hit::Overlay));
-        self.hits.extend(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record([(rect, Hit::Overlay)]);
+        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
 }
 

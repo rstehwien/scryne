@@ -191,13 +191,13 @@ pub fn choice_dialog(
 
 impl App {
     fn doc_index(&self, key: &DocKey) -> Option<usize> {
-        self.workspaces.iter().position(|space| space.name == key.0)
+        self.workspaces().iter().position(|space| space.name == key.0)
     }
 
     /// Every tab showing an edited document becomes Kept.
     fn edited(&mut self, key: &DocKey) {
         let resource = key_resource(key);
-        let tabs: Vec<u64> = self.panels.tabs.iter().filter(|tab| tab.view == resource).map(|tab| tab.id).collect();
+        let tabs: Vec<u64> = self.panels().tabs.iter().filter(|tab| tab.view == resource).map(|tab| tab.id).collect();
         for tab in tabs {
             self.keep(tab);
         }
@@ -205,7 +205,7 @@ impl App {
 
     /// Changes a document's buffer; a refusal is the notice.
     fn change(&mut self, key: &DocKey, change: impl FnOnce(&mut super::buffer::Buffer) -> bool) -> bool {
-        let Some(doc) = self.docs.get_mut(key) else { return false };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return false };
         match doc.edit(change) {
             Ok(true) => {
                 self.edited(key);
@@ -213,7 +213,7 @@ impl App {
             }
             Ok(false) => false,
             Err(reason) => {
-                self.notice = Some(format!("Not edited: {reason}"));
+                self.notify(format!("Not edited: {reason}"));
                 false
             }
         }
@@ -224,11 +224,11 @@ impl App {
     pub(super) fn document_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
         let resource = key_resource(key);
         let presentation = self.presentation_of(&resource);
-        if shows_source(presentation, &key.1) && self.docs.get(key).is_some_and(|doc| doc.buffer.is_some()) {
+        if shows_source(presentation, &key.1) && self.documents().get(key).is_some_and(|doc| doc.buffer.is_some()) {
             self.source_key(key, event);
         } else if presentation == Presentation::Preview
             && document::format_of(&key.1) == Format::Markdown
-            && self.docs.get(key).is_some_and(|doc| doc.rendered().is_some())
+            && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
         {
             return self.preview_key(key, event);
         } else {
@@ -276,7 +276,7 @@ impl App {
             _ => None,
         };
         if let Some(motion) = motion {
-            if let Some(doc) = self.docs.get_mut(key)
+            if let Some(doc) = self.documents_mut().get_mut(key)
                 && let Some(buffer) = doc.buffer.as_mut()
             {
                 buffer.step(motion);
@@ -322,7 +322,7 @@ impl App {
     /// checkbox; Enter comments on its block, or replies to its quote.
     fn preview_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
         let page = self.view_height(key).saturating_sub(1).max(1);
-        let Some(doc) = self.docs.get_mut(key) else { return Vec::new() };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return Vec::new() };
         let total = doc.rendered().map_or(0, |rendered| doc.rows(rendered).len());
         let last = total.saturating_sub(1);
         let selected = doc.selected.min(last);
@@ -353,7 +353,7 @@ impl App {
 
     /// The selected Preview block, as a target of the layout on screen.
     fn selected_target(&self, key: &DocKey) -> Result<(Target, Rendered), String> {
-        let doc = self.docs.get(key).ok_or("the document is not open")?;
+        let doc = self.documents().get(key).ok_or("the document is not open")?;
         let rendered = doc.rendered().ok_or("Preview is still laying it out")?;
         let rows = doc.rows(rendered);
         let target = doc.target_at(rendered, &rows, doc.selected).ok_or("the selected row is not part of a block")?;
@@ -377,15 +377,15 @@ impl App {
         let target = match found {
             Ok(target) => target,
             Err(reason) => {
-                self.notice = Some(format!("Toggle checkbox: {reason}"));
+                self.notify(format!("Toggle checkbox: {reason}"));
                 return;
             }
         };
-        let Some(doc) = self.docs.get(key) else { return };
+        let Some(doc) = self.documents().get(key) else { return };
         let range = match doc.check(&target) {
             Ok(range) => range,
             Err(reason) => {
-                self.notice = Some(format!("Toggle checkbox: {reason}"));
+                self.notify(format!("Toggle checkbox: {reason}"));
                 return;
             }
         };
@@ -395,7 +395,7 @@ impl App {
             let cursor = buffer.cursor();
             buffer.replace(range, mark, Some(cursor)).is_some()
         }) {
-            self.notice = Some(if checked { "Unchecked" } else { "Checked" }.into());
+            self.notify(if checked { "Unchecked" } else { "Checked" });
         }
     }
 
@@ -406,13 +406,13 @@ impl App {
         let (target, rendered) = match self.selected_target(key) {
             Ok(found) => found,
             Err(reason) => {
-                self.notice = Some(format!("Comment: {reason}"));
+                self.notify(format!("Comment: {reason}"));
                 return;
             }
         };
         let (anchor, depth) = if reply {
             let Some(quote) = enclosing(&rendered, target.block, |kind| *kind == Kind::Quote) else {
-                self.notice = Some("Reply: select a quoted comment to reply to".into());
+                self.notify("Reply: select a quoted comment to reply to");
                 return;
             };
             (quote, quote_depth(&rendered, quote) + 1)
@@ -421,18 +421,24 @@ impl App {
         };
         let Some(target) = document::target_of(&rendered, anchor, target.generation) else { return };
         let label = if reply { 4 } else { 0 };
-        self.overlay =
-            Some(Overlay::Comment(Box::new(Comment { key: key.clone(), target, depth, reply, label, typed: None })));
+        self.open_overlay(Overlay::Comment(Box::new(Comment {
+            key: key.clone(),
+            target,
+            depth,
+            reply,
+            label,
+            typed: None,
+        })));
     }
 
     /// Text typed into the comment surface; false when it closed.
     fn comment_type(&mut self, comment: &mut Comment, text: &str) -> bool {
-        let Some(doc) = self.docs.get(&comment.key) else { return false };
+        let Some(doc) = self.documents().get(&comment.key) else { return false };
         let (at, insert) = match comment.typed {
             None => {
                 // The first character: the block must still be where it was shown.
                 if let Err(reason) = doc.check(&comment.target) {
-                    self.notice = Some(format!("Comment not added: {reason}"));
+                    self.notify(format!("Comment not added: {reason}"));
                     return false;
                 }
                 let current = doc.text().cloned().unwrap_or_else(|| Arc::from(""));
@@ -450,7 +456,7 @@ impl App {
             }
             Some((_, cursor, generation)) => {
                 if doc.generation != generation {
-                    self.notice = Some("The document changed under the comment; it is kept as typed".into());
+                    self.notify("The document changed under the comment; it is kept as typed");
                     return false;
                 }
                 (cursor, text.to_string())
@@ -465,7 +471,7 @@ impl App {
         if !changed {
             return false;
         }
-        let Some(doc) = self.docs.get_mut(&comment.key) else { return false };
+        let Some(doc) = self.documents_mut().get_mut(&comment.key) else { return false };
         let cursor = doc.buffer.as_ref().map_or(at, super::buffer::Buffer::cursor);
         let start = if started { cursor - text.len() } else { comment.typed.map_or(at, |(start, ..)| start) };
         comment.typed = Some((start, cursor, doc.generation));
@@ -477,9 +483,9 @@ impl App {
     /// continued line's quote prefix with its line break.
     fn comment_backspace(&mut self, comment: &mut Comment) -> bool {
         let Some((start, cursor, generation)) = comment.typed else { return true };
-        let Some(doc) = self.docs.get(&comment.key) else { return false };
+        let Some(doc) = self.documents().get(&comment.key) else { return false };
         if doc.generation != generation {
-            self.notice = Some("The document changed under the comment; it is kept as typed".into());
+            self.notify("The document changed under the comment; it is kept as typed");
             return false;
         }
         if cursor <= start {
@@ -494,7 +500,7 @@ impl App {
             before.char_indices().next_back().map_or(start, |(index, _)| index).max(start)
         };
         self.change(&comment.key, |buffer| buffer.replace(from..cursor, "", None).is_some());
-        if let Some(doc) = self.docs.get_mut(&comment.key) {
+        if let Some(doc) = self.documents_mut().get_mut(&comment.key) {
             comment.typed = Some((start, from, doc.generation));
             doc.pick = Some(from.saturating_sub(1));
         }
@@ -510,7 +516,7 @@ impl App {
         let open = match event.code {
             KeyCode::Esc => {
                 if comment.typed.is_some() {
-                    self.notice = Some("The comment stays in the document; Ctrl+Z undoes it".into());
+                    self.notify("The comment stays in the document; Ctrl+Z undoes it");
                 }
                 false
             }
@@ -527,7 +533,7 @@ impl App {
             _ => true,
         };
         if open {
-            self.overlay = Some(Overlay::Comment(Box::new(comment)));
+            self.open_overlay(Overlay::Comment(Box::new(comment)));
         }
         Vec::new()
     }
@@ -538,11 +544,11 @@ impl App {
     /// break a line.
     pub(super) fn paste_document(&mut self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        if let Some(Overlay::Comment(comment)) = self.overlay.take() {
+        if let Some(Overlay::Comment(comment)) = self.take_overlay() {
             let mut comment = *comment;
             let flat = text.replace('\n', &format!("\n{}", quote(comment.depth)));
             if self.comment_type(&mut comment, &flat) {
-                self.overlay = Some(Overlay::Comment(Box::new(comment)));
+                self.open_overlay(Overlay::Comment(Box::new(comment)));
             }
             return true;
         }
@@ -566,45 +572,46 @@ impl App {
             buffer.seal();
             if redo { buffer.redo() } else { buffer.undo() }
         });
-        if !done && self.notice.is_none() {
-            self.notice = Some(if redo { "Nothing to redo" } else { "Nothing to undo" }.into());
+        if !done && self.notice().is_none() {
+            self.notify(if redo { "Nothing to redo" } else { "Nothing to undo" });
         }
     }
 
     /// Saves a document's text with the revision its draft started from.
     /// `close`: the tab to close once confirmed.
     pub fn save_document(&mut self, key: &DocKey, close: Option<u64>) -> Vec<Effect> {
-        if self.docs.get(key).is_some_and(|doc| doc.scratch.is_some()) {
-            self.notice = Some(format!("Save: {NO_FILE}"));
+        if self.documents().get(key).is_some_and(|doc| doc.scratch.is_some()) {
+            self.notify(format!("Save: {NO_FILE}"));
             return Vec::new();
         }
         let Some(index) = self.doc_index(key) else { return Vec::new() };
-        if !self.workspaces[index].live() {
-            self.notice = Some(format!("{} is not connected; Save when it is. The draft is kept.", key.0));
+        if !self.workspaces()[index].live() {
+            self.notify(format!("{} is not connected; Save when it is. The draft is kept.", key.0));
             return Vec::new();
         }
-        let Some(doc) = self.docs.get_mut(key) else { return Vec::new() };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return Vec::new() };
         if let Err(reason) = doc.editable() {
-            self.notice = Some(format!("Save: {reason}"));
+            self.notify(format!("Save: {reason}"));
             return Vec::new();
         }
         if let Some(saving) = &doc.saving {
-            self.notice = Some(match &saving.unknown {
+            let text = match &saving.unknown {
                 Some(_) => format!(
                     "Save: the last save's outcome is not known yet; it is looked up when {} is connected, and Save waits for that",
                     key.0
                 ),
                 None => "Save: a save is under way".into(),
-            });
+            };
+            self.notify(text);
             return Vec::new();
         }
         if let Some(queued) = &mut doc.queued {
             queued.close = close.or(queued.close);
-            self.notice = Some(format!("Save: it is sent once {} has been read again", name_of(&key.1)));
+            self.notify(format!("Save: it is sent once {} has been read again", name_of(&key.1)));
             return Vec::new();
         }
         if doc.state == State::Following && close.is_none() && !doc.deleted {
-            self.notice = Some("Nothing to save: it follows the file".into());
+            self.notify("Nothing to save: it follows the file");
             return Vec::new();
         }
         // A revision from an earlier connection may belong to a daemon since
@@ -616,7 +623,7 @@ impl App {
             if doc.reading.is_none() {
                 doc.recheck = true;
             }
-            self.notice = Some(format!("Saving {}: reading it again first…", name_of(&key.1)));
+            self.notify(format!("Saving {}: reading it again first…", name_of(&key.1)));
             return Vec::new();
         }
         let (Some(location), Some(buffer)) = (&doc.location, &doc.buffer) else {
@@ -665,13 +672,13 @@ impl App {
         } else {
             "Saving"
         };
-        self.notice = Some(format!("{verb} {}…", name_of(&key.1)));
+        self.notify(format!("{verb} {}…", name_of(&key.1)));
         vec![Effect::Link(index, Command::Save(request))]
     }
 
     /// A save's outcome, as sent or looked up.
     pub(super) fn save_done(&mut self, workspace: &str, operation: &Id, outcome: SaveOutcome) {
-        let found = self.docs.iter_mut().find(|((name, _), doc)| {
+        let found = self.documents_mut().iter_mut().find(|((name, _), doc)| {
             name == workspace && doc.saving.as_ref().is_some_and(|saving| saving.operation == *operation)
         });
         let Some((key, doc)) = found else { return };
@@ -682,7 +689,7 @@ impl App {
         let created = doc.new_file;
         let restored = doc.deleted;
         let mut listed = None;
-        self.notice = Some(match outcome {
+        let text = match outcome {
             SaveOutcome::Saved(version) => {
                 let saved = if created {
                     "Created"
@@ -749,7 +756,8 @@ impl App {
                 doc.recheck = true;
                 format!("{file}: whether it was saved is unknown ({message}); your draft is kept · Review changes")
             }
-        });
+        };
+        self.notify(text);
         if let Some((root, segments)) = listed {
             for depth in 0..=segments.len() {
                 self.relist(workspace, &root, &segments[..depth]);
@@ -768,7 +776,7 @@ impl App {
         outcome: SaveOutcome,
         kept: Option<std::path::PathBuf>,
     ) {
-        let ours = self.docs.iter().any(|((name, _), doc)| {
+        let ours = self.docs().iter().any(|((name, _), doc)| {
             name == workspace && doc.saving.as_ref().is_some_and(|saving| saving.operation == *operation)
         });
         if ours {
@@ -782,16 +790,16 @@ impl App {
             SaveOutcome::Unknown { message, .. } => format!("its outcome is unknown ({message})"),
         };
         let kept = kept.map(|path| format!("; its bytes are kept at {}", path.display())).unwrap_or_default();
-        self.notice = Some(format!("{workspace}: an earlier save {}: {ended}{kept}", operation.as_str()));
+        self.notify(format!("{workspace}: an earlier save {}: {ended}{kept}", operation.as_str()));
     }
 
     /// Lookups for saves whose outcome went unknown, once connected, and
     /// queued saves whose file has been read again.
     pub(super) fn reconcile_saves(&mut self, effects: &mut Vec<Effect>) {
-        let live: Vec<bool> = self.workspaces.iter().map(super::model::Workspace::live).collect();
-        let names: Vec<String> = self.workspaces.iter().map(|space| space.name.clone()).collect();
+        let live: Vec<bool> = self.workspaces().iter().map(super::model::Workspace::live).collect();
+        let names: Vec<String> = self.workspaces().iter().map(|space| space.name.clone()).collect();
         let ready: Vec<(DocKey, Queued)> = self
-            .docs
+            .docs()
             .iter()
             .filter(|((workspace, _), doc)| {
                 names.iter().position(|name| name == workspace).is_some_and(|index| live[index])
@@ -801,12 +809,12 @@ impl App {
             .filter_map(|(key, doc)| doc.queued.map(|queued| (key.clone(), queued)))
             .collect();
         for (key, queued) in ready {
-            if let Some(doc) = self.docs.get_mut(&key) {
+            if let Some(doc) = self.documents_mut().get_mut(&key) {
                 doc.queued = None;
             }
             effects.extend(self.save_document(&key, queued.close));
         }
-        for ((workspace, _), doc) in &mut self.docs {
+        for ((workspace, _), doc) in self.documents_mut().iter_mut() {
             let Some(index) = names.iter().position(|name| name == workspace) else { continue };
             if !live[index] {
                 continue;
@@ -826,7 +834,7 @@ impl App {
 
     /// The connection went: a save sent on it has an unknown outcome.
     pub(super) fn saves_lost(&mut self, workspace: &str) {
-        for ((name, _), doc) in &mut self.docs {
+        for ((name, _), doc) in self.documents_mut().iter_mut() {
             if name != workspace {
                 continue;
             }
@@ -842,11 +850,11 @@ impl App {
 
     /// Review changes: the base, your draft and the server's text.
     pub fn review(&mut self, key: &DocKey) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
         if doc.server.is_none() {
             doc.recheck = true;
         }
-        self.overlay = Some(Overlay::Review { key: key.clone(), top: 0 });
+        self.open_overlay(Overlay::Review { key: key.clone(), top: 0 });
     }
 
     pub(super) fn review_key(&mut self, key: DocKey, top: usize, code: KeyCode) -> Vec<Effect> {
@@ -858,34 +866,33 @@ impl App {
             KeyCode::PageUp => top = top.saturating_sub(10),
             KeyCode::PageDown => top += 10,
             KeyCode::Char('k') => {
-                if self.docs.get_mut(&key).is_some_and(Document::keep_draft) {
-                    self.notice = Some(
-                        "Draft kept: Save now replaces the server text you reviewed, checked against its revision"
-                            .into(),
+                if self.documents_mut().get_mut(&key).is_some_and(Document::keep_draft) {
+                    self.notify(
+                        "Draft kept: Save now replaces the server text you reviewed, checked against its revision",
                     );
                     return Vec::new();
                 }
-                self.notice = Some("Keep my draft: the server's text has not arrived yet".into());
+                self.notify("Keep my draft: the server's text has not arrived yet");
             }
             KeyCode::Char('t') => {
-                if self.docs.get_mut(&key).is_some_and(Document::take_server) {
+                if self.documents_mut().get_mut(&key).is_some_and(Document::take_server) {
                     self.edited(&key);
-                    self.notice = Some("Took the server text; Ctrl+Z brings your draft back".into());
+                    self.notify("Took the server text; Ctrl+Z brings your draft back");
                     return Vec::new();
                 }
-                self.notice = Some("Take server text: it has not arrived yet".into());
+                self.notify("Take server text: it has not arrived yet");
             }
             KeyCode::Char('c') => {
                 let local = self.workspace(&key.0).is_some_and(|space| space.local);
-                if let Some(text) = self.docs.get(&key).and_then(Document::text) {
+                if let Some(text) = self.documents().get(&key).and_then(Document::text) {
                     let action = Action::Copy { text: text.to_string(), local, what: "the draft".into() };
-                    self.overlay = Some(Overlay::Review { key, top });
+                    self.open_overlay(Overlay::Review { key, top });
                     return vec![Effect::Host(action)];
                 }
             }
             _ => {}
         }
-        self.overlay = Some(Overlay::Review { key, top });
+        self.open_overlay(Overlay::Review { key, top });
         Vec::new()
     }
 
@@ -903,11 +910,11 @@ impl App {
         let block = Block::bordered().title(title);
         let inner = block.inner(rect);
         block.render(rect, buf);
-        self.hits.push((rect, Hit::Overlay));
+        self.record([(rect, Hit::Overlay)]);
         if inner.height < 4 || inner.width < 12 {
             return;
         }
-        let Some(doc) = self.docs.get(key) else { return };
+        let Some(doc) = self.documents().get(key) else { return };
         let base = doc.content.as_ref().map(|content| content.text.clone());
         let draft = doc.text().cloned();
         let server = doc.server.as_ref().map(|content| content.text.clone());
@@ -971,7 +978,7 @@ impl App {
                 break;
             }
             buf.set_string(x, y, &shown, differs);
-            self.hits.push((Rect { x, y, width: cells, height: 1 }, Hit::Choice(key)));
+            self.record([(Rect { x, y, width: cells, height: 1 }, Hit::Choice(key))]);
             x += cells + 1;
         }
     }
@@ -990,9 +997,9 @@ impl App {
         let block = Block::bordered().title(format!("{what} · {}", name_of(&comment.key.1)));
         let inner = block.inner(rect);
         block.render(rect, buf);
-        self.hits.push((rect, Hit::Overlay));
+        self.record([(rect, Hit::Overlay)]);
         let typed = comment.typed.and_then(|(start, cursor, _)| {
-            let text = self.docs.get(&comment.key)?.text()?.clone();
+            let text = self.documents().get(&comment.key)?.text()?.clone();
             text.get(start..cursor).map(|typed| typed.replace(&format!("\n{}", quote(comment.depth)), " ⏎ "))
         });
         let label = match LABELS[comment.label] {
@@ -1021,25 +1028,25 @@ impl App {
             KeyCode::Char(c) => c.to_ascii_lowercase(),
             KeyCode::Esc => 'c',
             _ => {
-                self.overlay = Some(Overlay::Ask(Box::new(ask)));
+                self.open_overlay(Overlay::Ask(Box::new(ask)));
                 return Vec::new();
             }
         };
         let Some((_, _, answer)) = ask.choices.iter().find(|(choice, ..)| *choice == key).cloned() else {
-            self.overlay = Some(Overlay::Ask(Box::new(ask)));
+            self.open_overlay(Overlay::Ask(Box::new(ask)));
             return Vec::new();
         };
         match answer {
             Answer::Cancel => Vec::new(),
             Answer::Quit => vec![Effect::Quit],
             Answer::Discard { tab } => {
-                let shown = self.panels.tab(tab).map(|found| found.view.clone());
-                self.notice = Some("Closed; the draft was discarded".into());
+                let shown = self.panels().tab(tab).map(|found| found.view.clone());
+                self.notify("Closed; the draft was discarded");
                 self.close_tab(tab);
                 // The draft goes with its last view; another keeps it.
                 if let Some(Resource::File { workspace, path }) = shown {
                     let key = (workspace, path);
-                    if self.panels.find(&key_resource(&key)).is_none() {
+                    if self.panels().find(&key_resource(&key)).is_none() {
                         self.discard_draft(&key);
                     }
                 }
@@ -1053,13 +1060,13 @@ impl App {
         let lines = ask.lines.iter().map(|line| Line::from(line.clone())).collect();
         let choices: Vec<(char, String)> = ask.choices.iter().map(|(key, label, _)| (*key, label.clone())).collect();
         let (rect, buttons) = choice_dialog(area, buf, &ask.title, lines, &choices);
-        self.hits.push((rect, Hit::Overlay));
-        self.hits.extend(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record([(rect, Hit::Overlay)]);
+        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
     }
 
     /// Documents with a draft or a save not settled yet.
     fn unsettled(&self) -> Vec<DocKey> {
-        self.docs
+        self.docs()
             .iter()
             .filter(|(_, doc)| doc.state == State::Editing || doc.saving.is_some() || doc.queued.is_some())
             .map(|(key, _)| key.clone())
@@ -1074,9 +1081,9 @@ impl App {
             return vec![Effect::Quit];
         }
         self.checkpoint(true);
-        let Err(reason) = self.recovery.keeps_drafts() else { return vec![Effect::Quit] };
+        let Err(reason) = self.recovery().keeps_drafts() else { return vec![Effect::Quit] };
         let names: Vec<&str> = drafts.iter().map(|key| name_of(&key.1)).collect();
-        self.overlay = Some(Overlay::Ask(Box::new(Ask {
+        self.open_overlay(Overlay::Ask(Box::new(Ask {
             title: "Unsaved drafts".into(),
             lines: vec![
                 format!("Not saved: {}.", names.join(", ")),
@@ -1090,7 +1097,7 @@ impl App {
     /// Before closing a tab: asks Save, Discard or Cancel when it shows a
     /// document with an unsaved draft. True when it asked.
     pub fn guard_close(&mut self, tab: u64) -> bool {
-        let Some(Resource::File { workspace, path }) = self.panels.tab(tab).map(|found| &found.view) else {
+        let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| &found.view) else {
             return false;
         };
         let key = (workspace.clone(), path.clone());
@@ -1102,7 +1109,7 @@ impl App {
             ('d', "Discard and close".into(), Answer::Discard { tab }),
             ('c', "Cancel".into(), Answer::Cancel),
         ];
-        self.overlay = Some(Overlay::Ask(Box::new(Ask {
+        self.open_overlay(Overlay::Ask(Box::new(Ask {
             title: "Close an unsaved draft?".into(),
             lines: vec![
                 format!("{} has changes in Editing draft.", name_of(&key.1)),
@@ -1115,7 +1122,7 @@ impl App {
 
     /// Why an editing command cannot run on a document now.
     pub(super) fn check_editing(&self, cmd: Cmd, key: &DocKey) -> Result<(), String> {
-        let doc = self.docs.get(key).ok_or("the document is not open")?;
+        let doc = self.documents().get(key).ok_or("the document is not open")?;
         let resource = key_resource(key);
         let presentation = self.presentation_of(&resource);
         let preview = presentation == Presentation::Preview && document::format_of(&key.1) == Format::Markdown;
@@ -1185,11 +1192,11 @@ impl App {
     /// A click in a document: Source puts the cursor there, Preview
     /// selects the row.
     pub(super) fn document_click(&mut self, tab: u64, row: usize, column: Option<usize>) {
-        let Some(found) = self.panels.tab(tab).cloned() else { return };
+        let Some(found) = self.panels().tab(tab).cloned() else { return };
         self.set_focus(super::app::Point { group: found.group, tab: Some(tab) });
         let resource = found.view;
         let Resource::File { workspace, path } = resource else { return };
-        let Some(doc) = self.docs.get_mut(&(workspace, path)) else { return };
+        let Some(doc) = self.documents_mut().get_mut(&(workspace, path)) else { return };
         match column {
             Some(column) => {
                 if let Some(buffer) = doc.buffer.as_mut() {

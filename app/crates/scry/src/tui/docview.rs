@@ -10,7 +10,7 @@
 //! through [`App::read_done`], [`App::diff_done`], [`App::file_news`] and
 //! [`App::rendered`]; none of them moves focus.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;
@@ -77,6 +77,74 @@ impl Pending {
     }
 }
 
+/// What only documents use: the open documents, one per file per
+/// workspace, their settings, and the reads asked for and not answered, by
+/// request number.
+#[derive(Default)]
+pub struct Documents {
+    docs: BTreeMap<DocKey, Document>,
+    settings: DocSettings,
+    reads: BTreeMap<u64, Pending>,
+}
+
+impl Documents {
+    pub(super) fn all(&self) -> &BTreeMap<DocKey, Document> {
+        &self.docs
+    }
+
+    pub(super) fn get(&self, key: &DocKey) -> Option<&Document> {
+        self.docs.get(key)
+    }
+
+    pub(super) fn get_mut(&mut self, key: &DocKey) -> Option<&mut Document> {
+        self.docs.get_mut(key)
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&DocKey, &mut Document)> {
+        self.docs.iter_mut()
+    }
+
+    /// Opens a document, handing back one it replaces.
+    pub(super) fn insert(&mut self, key: DocKey, doc: Document) -> Option<Document> {
+        self.docs.insert(key, doc)
+    }
+
+    /// Closes a document and forgets the reads asked for it.
+    pub(super) fn remove(&mut self, key: &DocKey) -> Option<Document> {
+        self.reads.retain(|_, pending| pending.key() != key);
+        self.docs.remove(key)
+    }
+
+    /// Forgets the reads asked for the documents `which` names.
+    pub(super) fn forget_reads(&mut self, which: impl Fn(&DocKey) -> bool) {
+        self.reads.retain(|_, pending| !which(pending.key()));
+    }
+
+    pub(super) fn settings(&self) -> &DocSettings {
+        &self.settings
+    }
+
+    pub(super) fn set_settings(&mut self, settings: DocSettings) {
+        self.settings = settings;
+    }
+
+    /// Turns inline graphics on or off: pictures already made, and the
+    /// renderings in flight for them, are dropped.
+    pub(super) fn toggle_graphics(&mut self) -> bool {
+        self.settings.graphics = !self.settings.graphics;
+        for doc in self.docs.values_mut() {
+            doc.pictures.clear();
+            for (what, (_, cancel)) in &doc.jobs {
+                if matches!(what, For::Visual(_)) {
+                    cancel.cancel();
+                }
+            }
+            doc.jobs.retain(|what, _| !matches!(what, For::Visual(_)));
+        }
+        self.settings.graphics
+    }
+}
+
 /// A document view on screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
@@ -117,7 +185,7 @@ impl App {
     /// How a view presents its document: as chosen, else Preview for
     /// Markdown and images and Source for the rest.
     pub fn presentation_of(&self, resource: &Resource) -> Presentation {
-        if let Some(chosen) = self.panels.presentation.get(&resource.key()) {
+        if let Some(chosen) = self.panels().presentation.get(&resource.key()) {
             return *chosen;
         }
         match resource {
@@ -131,8 +199,8 @@ impl App {
     /// Temporary tab. Never replaces another project's tab, a Kept one or one
     /// shown across projects.
     pub fn open_document(&mut self, resource: Resource, home: Option<ProjectRef>) {
-        if let Some(id) = self.panels.find(&resource) {
-            if let Some(tab) = self.panels.tab_mut(id)
+        if let Some(id) = self.panels().find(&resource) {
+            if let Some(tab) = self.panels_mut().tab_mut(id)
                 && tab.temporary
                 && home.is_some()
                 && tab.home.is_some()
@@ -144,7 +212,7 @@ impl App {
             self.open_resource(resource, Role::Document, home, None);
             return;
         }
-        if !self.documents.temporary_tabs {
+        if !self.documents().settings().temporary_tabs {
             self.open_resource(resource, Role::Document, home, None);
             return;
         }
@@ -157,11 +225,14 @@ impl App {
             view: resource.clone(),
             temporary: true,
         };
-        let remembered =
-            if self.layouts.remember_placement { self.panels.placement.get(&resource.key()).cloned() } else { None };
+        let remembered = if self.layouts().remember_placement {
+            self.panels().placement.get(&resource.key()).cloned()
+        } else {
+            None
+        };
         let group = self.route_tab(&probe, remembered.as_deref());
         let replace = self
-            .panels
+            .panels()
             .tabs
             .iter()
             .find(|tab| {
@@ -173,38 +244,38 @@ impl App {
             })
             .map(|tab| tab.id);
         let id = if let Some(id) = replace {
-            if let Some(tab) = self.panels.tab_mut(id) {
+            if let Some(tab) = self.panels_mut().tab_mut(id) {
                 tab.view = resource;
             }
             id
         } else {
-            let id = self.panels.open(&group, Role::Document, home, resource);
-            if let Some(tab) = self.panels.tab_mut(id) {
+            let id = self.panels_mut().open(&group, Role::Document, home, resource);
+            if let Some(tab) = self.panels_mut().tab_mut(id) {
                 tab.temporary = true;
             }
             id
         };
-        self.dirty = true;
+        self.mark_dirty();
         self.set_focus(Point { group, tab: Some(id) });
     }
 
     /// A Temporary tab becomes Kept.
     pub fn keep(&mut self, tab: u64) {
-        if let Some(found) = self.panels.tab_mut(tab)
+        if let Some(found) = self.panels_mut().tab_mut(tab)
             && found.temporary
         {
             found.temporary = false;
-            self.dirty = true;
+            self.mark_dirty();
         }
     }
 
     /// Switches a document view to Source, Preview or Diff, keeping the
     /// reading position between Source and Preview by source offset.
     pub fn present(&mut self, tab: u64, presentation: Presentation) {
-        let Some(resource) = self.panels.tab(tab).map(|found| found.view.clone()) else { return };
+        let Some(resource) = self.panels().tab(tab).map(|found| found.view.clone()) else { return };
         let Some(key) = key_of(&resource) else { return };
         let before = self.presentation_of(&resource);
-        if let Some(doc) = self.docs.get_mut(&key) {
+        if let Some(doc) = self.documents_mut().get_mut(&key) {
             match (before, presentation) {
                 (Presentation::Preview, Presentation::Source) => {
                     if let Some(offset) = preview_top(doc)
@@ -233,14 +304,14 @@ impl App {
                 _ => {}
             }
         }
-        self.panels.presentation.insert(resource.key(), presentation);
-        self.dirty = true;
+        self.panels_mut().presentation.insert(resource.key(), presentation);
+        self.mark_dirty();
     }
 
     /// Document views on screen, as last laid out.
     pub fn shown_documents(&self) -> Vec<Shown> {
         let mut shown = Vec::new();
-        for (group, rect) in &self.arranged.groups {
+        for (group, rect) in &self.arranged().groups {
             let Some(tab) = self.selected_tab(group) else { continue };
             let body = Rect {
                 x: rect.x + 1,
@@ -268,7 +339,7 @@ impl App {
     pub(super) fn document_at(&self, hit: Option<Hit>) -> Option<DocKey> {
         let resource = match hit? {
             Hit::View { tab, .. } | Hit::Doc { tab, .. } | Hit::Presentation { tab, .. } => {
-                self.panels.tab(tab)?.view.clone()
+                self.panels().tab(tab)?.view.clone()
             }
             Hit::Content { group } => self.selected_tab(&group)?.view.clone(),
             _ => return None,
@@ -280,7 +351,7 @@ impl App {
     pub(super) fn scroll_document(&mut self, key: &DocKey, delta: isize) {
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
-        if let Some(doc) = self.docs.get_mut(key) {
+        if let Some(doc) = self.documents_mut().get_mut(key) {
             let top = doc.scroll(presentation).saturating_add_signed(delta);
             doc.set_scroll(presentation, top);
         }
@@ -288,15 +359,15 @@ impl App {
 
     /// Documents are being read or rendered: a snapshot waits for them.
     pub fn waiting_on_documents(&self) -> bool {
-        !self.reads.is_empty() || self.docs.values().any(|doc| !doc.jobs.is_empty())
+        !self.documents().reads.is_empty() || self.docs().values().any(|doc| !doc.jobs.is_empty())
     }
 
     /// The earliest Following file refresh due.
     pub fn refresh_due(&self) -> Option<Instant> {
-        self.docs
+        self.docs()
             .values()
             .filter(|doc| doc.reading.is_none())
-            .filter_map(|doc| doc.refresh.due(&self.documents.timings))
+            .filter_map(|doc| doc.refresh.due(&self.documents().settings().timings))
             .min()
     }
 
@@ -314,20 +385,19 @@ impl App {
     }
 
     fn request(&mut self, pending: Pending) -> u64 {
-        self.next_request += 1;
-        self.reads.insert(self.next_request, pending);
-        self.next_request
+        let request = self.new_request();
+        self.documents_mut().reads.insert(request, pending);
+        request
     }
 
     /// Brings documents in line with the views, after a draw.
     pub(super) fn reconcile_documents(&mut self, effects: &mut Vec<Effect>) {
-        let wanted: BTreeSet<DocKey> = self.panels.tabs.iter().filter_map(|tab| key_of(&tab.view)).collect();
-        let index_of = |app: &Self, name: &str| app.workspaces.iter().position(|space| space.name == name);
-        let gone: Vec<DocKey> = self.docs.keys().filter(|key| !wanted.contains(*key)).cloned().collect();
+        let wanted: BTreeSet<DocKey> = self.panels().tabs.iter().filter_map(|tab| key_of(&tab.view)).collect();
+        let index_of = |app: &Self, name: &str| app.workspaces().iter().position(|space| space.name == name);
+        let gone: Vec<DocKey> = self.docs().keys().filter(|key| !wanted.contains(*key)).cloned().collect();
         for key in gone {
-            let Some(mut doc) = self.docs.remove(&key) else { continue };
+            let Some(mut doc) = self.documents_mut().remove(&key) else { continue };
             doc.cancel_all();
-            self.reads.retain(|_, pending| *pending.key() != key);
             if doc.watched
                 && let (Some(location), Some(index)) = (doc.location, index_of(self, &key.0))
             {
@@ -335,16 +405,16 @@ impl App {
             }
         }
         let shown = self.shown_documents();
-        let read_only = self.recovery.read_only();
+        let read_only = self.recovery().read_only();
         for key in wanted {
             let located = self.locate(&key);
             let known = self.workspace(&key.0).is_some_and(super::model::Workspace::known);
             let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
             let Some(index) = index_of(self, &key.0) else { continue };
-            let due_by = self.now;
-            let timings = self.documents.timings;
+            let due_by = self.now();
+            let timings = self.documents().settings().timings;
             let on_screen = shown.iter().any(|view| view.key == key);
-            let doc = self.docs.entry(key.clone()).or_insert_with(|| {
+            let doc = self.documents_mut().docs.entry(key.clone()).or_insert_with(|| {
                 let mut doc = Document::new('/');
                 doc.read_only.clone_from(&read_only);
                 doc
@@ -392,7 +462,7 @@ impl App {
                 doc.recheck = false;
                 let known = doc.content.as_ref().map(|content| content.version.sha256);
                 let request = self.request(Pending::Document(key.clone()));
-                if let Some(doc) = self.docs.get_mut(&key) {
+                if let Some(doc) = self.documents_mut().get_mut(&key) {
                     doc.reading = Some(request);
                 }
                 let read = FileCommand::Read { request, file: location, known, limit: TEXT_LIMIT };
@@ -410,9 +480,9 @@ impl App {
     /// The renderings a view on screen needs, and the images its Preview
     /// embeds.
     fn render_jobs(&mut self, view: &Shown, effects: &mut Vec<Effect>) {
-        let (color, graphics) = (self.color, self.documents.graphics);
-        let picker = Box::new(self.picker.clone());
-        let protocol = format!("{:?} {:?}", self.picker.protocol_type(), self.picker.font_size());
+        let (color, graphics) = (self.color(), self.documents().settings().graphics);
+        let picker = Box::new(self.graphics().clone());
+        let protocol = format!("{:?} {:?}", self.graphics().protocol_type(), self.graphics().font_size());
         let format = document::format_of(&view.key.1);
         let hint = document::hint_of(&view.key.1);
         let (width, height) = (view.area.width, view.area.height);
@@ -420,7 +490,7 @@ impl App {
         let rows = height.saturating_sub(1).clamp(1, PICTURE_ROWS);
         // Where each embedded image is, worked out before the document is borrowed.
         let embeds: Vec<Embed> = self
-            .docs
+            .docs()
             .get(&view.key)
             .and_then(Document::rendered)
             .map(|rendered| {
@@ -434,7 +504,7 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        let separator = self.docs.get(&view.key).map_or('/', |doc| doc.separator);
+        let separator = self.documents().get(&view.key).map_or('/', |doc| doc.separator);
         let places: Vec<Result<(String, Location), String>> = embeds
             .iter()
             .map(|embed| match embed {
@@ -442,7 +512,7 @@ impl App {
                 Embed::Mermaid { .. } => Err(String::new()),
             })
             .collect();
-        let Some(doc) = self.docs.get_mut(&view.key) else { return };
+        let Some(doc) = self.documents_mut().get_mut(&view.key) else { return };
         // A new file's draft has text and no content read yet.
         let content = doc.content.clone();
         let Some(text) = doc.text().cloned() else { return };
@@ -540,13 +610,13 @@ impl App {
             }
         }
         effects.extend(jobs.into_iter().map(|job| Effect::Render(Box::new(job))));
-        let Some(index) = self.workspaces.iter().position(|space| space.name == view.key.0) else { return };
-        if !self.workspaces[index].live() {
+        let Some(index) = self.workspaces().iter().position(|space| space.name == view.key.0) else { return };
+        if !self.workspaces()[index].live() {
             return;
         }
         for (host, location) in reads {
             let request = self.request(Pending::Asset(view.key.clone(), host.clone()));
-            if let Some(doc) = self.docs.get_mut(&view.key) {
+            if let Some(doc) = self.documents_mut().get_mut(&view.key) {
                 doc.assets.insert(host, Asset::Reading(request));
             }
             let read = FileCommand::Read { request, file: location, known: None, limit: IMAGE_LIMIT };
@@ -576,12 +646,12 @@ impl App {
     /// Reads a shown Diff's patch when its target, the file or the
     /// repository moved.
     fn diff_read(&mut self, view: &Shown, effects: &mut Vec<Effect>) {
-        let Some(index) = self.workspaces.iter().position(|space| space.name == view.key.0) else { return };
-        let space = &self.workspaces[index];
+        let Some(index) = self.workspaces().iter().position(|space| space.name == view.key.0) else { return };
+        let space = &self.workspaces()[index];
         if !space.live() {
             return;
         }
-        let Some(doc) = self.docs.get(&view.key) else { return };
+        let Some(doc) = self.documents().get(&view.key) else { return };
         let (Some(repository), Some(location)) = (doc.repository.clone(), doc.location.clone()) else { return };
         let revision = doc.content.as_ref().map_or("-", |content| content.version.revision.as_str());
         let moved = space.row("repository", &repository).map_or("-", |row| row.revision.as_str());
@@ -593,7 +663,7 @@ impl App {
         }
         let target = doc.diff_target.param();
         let request = self.request(Pending::Diff(view.key.clone()));
-        if let Some(doc) = self.docs.get_mut(&view.key) {
+        if let Some(doc) = self.documents_mut().get_mut(&view.key) {
             doc.diffing = Some((request, stamp));
         }
         let read = FileCommand::Diff { request, repository, file: location, target, limit: DIFF_LIMIT };
@@ -602,9 +672,9 @@ impl App {
 
     /// A file read came back.
     pub(super) fn read_done(&mut self, request: u64, outcome: Result<Fetched, String>) {
-        match self.reads.remove(&request) {
+        match self.documents_mut().reads.remove(&request) {
             Some(Pending::Document(key)) => {
-                let Some(doc) = self.docs.get_mut(&key) else { return };
+                let Some(doc) = self.documents_mut().get_mut(&key) else { return };
                 if doc.reading != Some(request) {
                     return;
                 }
@@ -640,7 +710,7 @@ impl App {
                 self.read_for_save(&key);
             }
             Some(Pending::Asset(key, host)) => {
-                let Some(doc) = self.docs.get_mut(&key) else { return };
+                let Some(doc) = self.documents_mut().get_mut(&key) else { return };
                 let asset = match outcome {
                     Ok(Fetched::Bytes(_, bytes)) => Asset::Ready(std::sync::Arc::new(bytes)),
                     Ok(Fetched::TooLarge(version)) => Asset::Failed(format!(
@@ -659,8 +729,8 @@ impl App {
 
     /// A diff read came back.
     pub(super) fn diff_done(&mut self, request: u64, outcome: Result<DiffText, String>) {
-        let Some(Pending::Diff(key)) = self.reads.remove(&request) else { return };
-        let Some(doc) = self.docs.get_mut(&key) else { return };
+        let Some(Pending::Diff(key)) = self.documents_mut().reads.remove(&request) else { return };
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
         let Some((asked, stamp)) = doc.diffing.take() else { return };
         if asked != request {
             doc.diffing = Some((asked, stamp));
@@ -676,25 +746,26 @@ impl App {
     /// reconcile; when the file changed, or could not be read, nothing is
     /// sent and the draft is kept.
     fn read_for_save(&mut self, key: &DocKey) {
-        let Some(doc) = self.docs.get_mut(key) else { return };
+        let Some(doc) = self.documents_mut().get_mut(key) else { return };
         if doc.queued.is_none() || doc.content.as_ref().is_some_and(|content| !content.outdated) {
             return;
         }
         doc.queued = None;
         let file = name_of(&key.1);
-        self.notice = Some(if doc.changed {
+        let text = if doc.changed {
             format!("{file} changed on the server, so nothing was written; your draft is kept · Review changes")
         } else {
             let reason = doc.stale.clone().or_else(|| doc.problem.clone()).unwrap_or_default();
             format!("{file} was not saved: it could not be read again ({reason}); your draft is kept")
-        });
+        };
+        self.notify(text);
     }
 
     /// News of a watched file: a change starts the refresh timing; a
     /// resync watches again and rechecks. Focus never moves.
     pub(super) fn file_news(&mut self, workspace: &str, file: &Location, news: &FileNews) {
-        let now = self.now;
-        for ((name, _), doc) in &mut self.docs {
+        let now = self.now();
+        for ((name, _), doc) in &mut self.documents_mut().docs {
             if name != workspace || doc.location.as_ref() != Some(file) {
                 continue;
             }
@@ -710,7 +781,7 @@ impl App {
             }
         }
         let path = self
-            .docs
+            .docs()
             .iter()
             .find(|((name, _), doc)| name == workspace && doc.location.as_ref() == Some(file))
             .map(|((_, path), doc)| (path.clone(), doc.separator));
@@ -723,16 +794,14 @@ impl App {
                 match moved {
                     Some(moved) => {
                         self.follow((workspace, &path), (workspace, &moved), separator);
-                        self.notice =
-                            Some(format!("{} was renamed or moved on its host; its tab follows it", name_of(&path)));
+                        self.notify(format!("{} was renamed or moved on its host; its tab follows it", name_of(&path)));
                     }
                     None => self.mark_deleted(workspace, &path, separator),
                 }
             }
             FileNews::Deleted => {
                 self.mark_deleted(workspace, &path, separator);
-                self.notice =
-                    Some(format!("{} was deleted on its host; its text is kept · Save restores it", name_of(&path)));
+                self.notify(format!("{} was deleted on its host; its text is kept · Save restores it", name_of(&path)));
             }
             _ => {}
         }
@@ -742,9 +811,9 @@ impl App {
     /// Revisions read on it may not hold on the next one, and a Save
     /// waiting for a read is dropped, the draft kept.
     pub(super) fn documents_lost(&mut self, workspace: &str) {
-        self.reads.retain(|_, pending| pending.key().0 != workspace);
+        self.documents_mut().reads.retain(|_, pending| pending.key().0 != workspace);
         let mut dropped = None;
-        for ((name, path), doc) in &mut self.docs {
+        for ((name, path), doc) in &mut self.documents_mut().docs {
             if name != workspace {
                 continue;
             }
@@ -763,7 +832,7 @@ impl App {
             }
         }
         if let Some(file) = dropped {
-            self.notice = Some(format!(
+            self.notify(format!(
                 "{file} was not saved: {workspace} went away before it was read again; your draft is kept"
             ));
         }
@@ -771,7 +840,7 @@ impl App {
 
     /// A render job finished.
     pub fn rendered(&mut self, done: Done) {
-        if let Some(doc) = self.docs.get_mut(&done.doc) {
+        if let Some(doc) = self.documents_mut().get_mut(&done.doc) {
             doc.finished(done);
             settle(doc);
         }
@@ -780,7 +849,7 @@ impl App {
     /// Why a tab's document cannot be shown as `presentation` now, if it
     /// cannot: the reason its command would give.
     pub fn switch_unavailable(&self, tab: u64, presentation: Presentation) -> Option<String> {
-        let Some(Resource::File { workspace, path }) = self.panels.tab(tab).map(|found| &found.view) else {
+        let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| &found.view) else {
             return Some("not a document".into());
         };
         let cmd = match presentation {
@@ -799,8 +868,8 @@ impl App {
     fn draw_switch(&mut self, key: &DocKey, tab: u64, body: Rect, buf: &mut Buffer) -> u16 {
         let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
         let presentation = self.presentation_of(&resource);
-        let group = self.panels.tab(tab).map(|found| found.group.clone()).unwrap_or_default();
-        let separator = if self.glyphs.set() == GlyphSet::Ascii { "|" } else { "│" };
+        let group = self.panels().tab(tab).map(|found| found.group.clone()).unwrap_or_default();
+        let separator = if self.glyphs().set() == GlyphSet::Ascii { "|" } else { "│" };
         let end = body.right();
         let mut x = body.x;
         let put = |x: &mut u16, text: &str, style: Style, buf: &mut Buffer| -> Option<Rect> {
@@ -833,7 +902,7 @@ impl App {
             };
             let Some(rect) = put(&mut x, &label, style, buf) else { break };
             let hit = Hit::Presentation { group: group.clone(), tab, presentation: choice };
-            self.hits.push((rect, hit));
+            self.record([(rect, hit)]);
         }
         put(&mut x, "]", dim(), buf);
         x
@@ -841,13 +910,13 @@ impl App {
 
     /// What a document view's header says after its switch.
     fn document_status(&self, key: &DocKey, presentation: Presentation) -> String {
-        let Some(doc) = self.docs.get(key) else { return String::new() };
+        let Some(doc) = self.documents().get(key) else { return String::new() };
         let mut parts = vec![doc.state.label().to_string()];
         if doc.restored && doc.state == State::Editing {
             parts.push("restored from the last run".into());
         }
         // Why is in the notice that said so, and in Quit's question.
-        if self.recovery.impaired(doc.recovery.as_ref()).is_some() {
+        if self.recovery().impaired(doc.recovery.as_ref()).is_some() {
             parts.push("Recovery impaired · Save or Export draft".into());
         }
         if doc.scratch.is_some() {
@@ -884,7 +953,7 @@ impl App {
             parts.push(format!("read only: {reason}"));
         }
         if let Some(stale) = &doc.stale {
-            parts.push(format!("{} {stale}", self.glyphs.get(Glyph::Stale)));
+            parts.push(format!("{} {stale}", self.glyphs().get(Glyph::Stale)));
         }
         if doc.content.as_ref().is_some_and(|content| content.lossy) {
             parts.push("shown with replacement characters".into());
@@ -917,15 +986,15 @@ impl App {
         if area.height == 0 {
             return;
         }
-        let color = self.color;
+        let color = self.color();
         let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
         let format = document::format_of(&key.1);
         let point = self.point();
-        let focused = self.overlay.is_none()
-            && self.menu.is_none()
+        let focused = self.overlay().is_none()
+            && self.menu().is_none()
             && point.tab == Some(tab)
-            && self.panels.tab(tab).is_some_and(|found| found.group == self.focus);
-        let Some(doc) = self.docs.get_mut(key) else {
+            && self.panels().tab(tab).is_some_and(|found| found.group == self.focus());
+        let Some(doc) = self.documents_mut().get_mut(key) else {
             Paragraph::new(Line::styled("Opening…", dim())).render(area, buf);
             return;
         };
@@ -955,9 +1024,9 @@ impl App {
             _ => {
                 let (cursor, gutter) = draw_source(doc, area, buf, color);
                 if focused {
-                    self.cursor = cursor;
+                    self.set_cursor(cursor);
                 }
-                let doc = &self.docs[key];
+                let doc = &self.docs()[key];
                 if doc.buffer.is_some() {
                     let (top, scrolled) = (doc.scroll(Presentation::Source), doc.hscroll);
                     hits = (0..area.height)
@@ -970,7 +1039,7 @@ impl App {
                 }
             }
         }
-        self.hits.extend(hits);
+        self.record(hits);
     }
 }
 

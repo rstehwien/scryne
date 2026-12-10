@@ -10,7 +10,7 @@ use super::{App, Effect};
 use crate::tui::layout::Role;
 use crate::tui::link::Command;
 use crate::tui::model::{Link, Message, Term as TermEvent, Update, Workspace};
-use crate::tui::panels::Resource;
+use crate::tui::panels::{ProjectRef, Resource};
 use crate::tui::terminal::Attach;
 
 /// What only connection updates use.
@@ -165,6 +165,18 @@ impl App {
                 self.notice = Some(format!("Starting the {kind} failed: {reason}"));
             }
         }
+    }
+
+    /// A session asked for by request number: its view opens where `role`
+    /// routes once the workspace starts it.
+    pub(in crate::tui) fn expect_session(
+        &mut self,
+        request: u64,
+        workspace: String,
+        role: Role,
+        home: Option<ProjectRef>,
+    ) {
+        self.creating.insert(request, (workspace, role, home));
     }
 
     /// The terminal window was resized: a deliberate resize, so the

@@ -278,7 +278,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         timings: documents.timings(),
     });
     if !notices.is_empty() {
-        app.notice = Some(notices.join("; "));
+        app.notify(notices.join("; "));
     }
     // Drafts the last run kept open again, before anything connects; a
     // snapshot restores them too but writes nothing.
@@ -385,7 +385,7 @@ fn detect_graphics() -> ratatui_image::picker::Picker {
 
 /// Every workspace has connected and synchronized, or failed.
 fn settled(app: &App) -> bool {
-    app.workspaces.iter().all(|workspace| match workspace.link {
+    app.workspaces().iter().all(|workspace| match workspace.link {
         Link::Connecting => false,
         Link::Connected => workspace.live(),
         Link::Refused(_) | Link::Disconnected { .. } => true,
@@ -437,8 +437,8 @@ async fn snapshot(
     // one has arrived or failed, then until output goes quiet.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let waiting = |app: &App| {
-        !app.creating.is_empty()
-            || app.terms.values().any(|term| term.replica.is_none() && term.attach == terminal::Attach::Requested)
+        !app.creating().is_empty()
+            || app.terms().values().any(|term| term.replica.is_none() && term.attach == terminal::Attach::Requested)
             || app.waiting_on_documents()
             || app.waiting_on_files()
     };
@@ -504,8 +504,8 @@ async fn interactive(
 ) -> run::Result<()> {
     let terminal = ratatui::try_init().map_err(|error| failed(format!("the terminal: {error}")))?;
     // Before any input is read: the terminal's answers come on stdin.
-    if app.documents.graphics {
-        app.picker = detect_graphics();
+    if app.documents().settings().graphics {
+        app.set_graphics(detect_graphics());
     }
     if disambiguate {
         // After Ratatui's hook is installed, so this one runs first.
@@ -570,7 +570,7 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths
             }
             Effect::SaveGlyphs(set) => {
                 if let Err(error) = config::save_glyphs(&paths.settings, set) {
-                    app.notice = Some(format!("the glyph set was not saved: {error}"));
+                    app.notify(format!("the glyph set was not saved: {error}"));
                 }
             }
             Effect::Persist => save_state(app, paths),
@@ -581,7 +581,7 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths
 
 fn save_state(app: &mut App, paths: &Paths) {
     if let Err(error) = persist::save(&paths.state, &app.state()) {
-        app.notice = Some(format!("the client state was not saved: {error}"));
+        app.notify(format!("the client state was not saved: {error}"));
     }
 }
 
@@ -612,13 +612,13 @@ async fn event_loop(
         app.checkpoint(false);
         let started = Instant::now();
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
-        app.stats.rendered(started.elapsed());
+        app.stats_mut().rendered(started.elapsed());
         let effects = app.reconcile();
         if perform(&mut app, effects, loops, paths, &mut host) {
             return Ok(());
         }
         // The copy dialog's text is selected with the terminal's own mouse.
-        let wanted = !matches!(app.overlay, Some(app::Overlay::Copy { .. }));
+        let wanted = !matches!(app.overlay(), Some(app::Overlay::Copy { .. }));
         if wanted != mouse {
             let _ = if wanted {
                 crossterm::execute!(stdout(), EnableMouseCapture)
@@ -666,7 +666,7 @@ async fn event_loop(
                     app.apply(message);
                     count += 1;
                 }
-                app.stats.applied(count, started.elapsed());
+                app.stats_mut().applied(count, started.elapsed());
             }
             _ = tick.tick() => {}
         }
@@ -751,10 +751,10 @@ mod tests {
                 }
             }
             for path in paths_to_walk.drain(..) {
-                app.overlay = Some(app::Overlay::Scripted(Box::new(scripted::Script::new(scenario))));
+                app.open_overlay(app::Overlay::Scripted(Box::new(scripted::Script::new(scenario))));
                 let mut effects = Vec::new();
                 for index in path {
-                    let Some(app::Overlay::Scripted(script)) = &app.overlay else { break };
+                    let Some(app::Overlay::Scripted(script)) = app.overlay() else { break };
                     let (key, ..) = script.choices()[index];
                     let code = match key {
                         '\n' => KeyCode::Enter,

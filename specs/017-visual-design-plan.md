@@ -43,20 +43,20 @@ developer's. Every agent phase follows these rules.
 Goal: each TUI module's state is private to it and written only through its owner's methods (015 debt T1).
 
 ### Tasks
-- [ ] List every `pub(super)` field on `App` (`tui/app.rs`) and the modules
+- [x] List every `pub(super)` field on `App` (`tui/app.rs`) and the modules
       writing it (`editing`, `actions`, `entries`, `docview`, `screen`,
       `recovery`, `newfile`, `buffer`, `scripted`, `attachments`, `browse`).
-- [ ] Move each concern's fields into a struct in its own module with
+- [x] Move each concern's fields into a struct in its own module with
       private fields, as `Pointing` in `app/mouse.rs` does: documents and
       reads (`docview`), drafts and Review (`editing`), file jobs
       (`entries`), probes (`newfile`), recovery, the finder (`browse`).
-- [ ] Shared fields (`notice`, `overlay`, `menu`, `focus`, `hits`, `dirty`,
+- [x] Shared fields (`notice`, `overlay`, `menu`, `focus`, `hits`, `dirty`,
       `cursor`) stay with `app` and change through named methods
       (`notify`, `open_overlay`, `mark_dirty`, …).
-- [ ] A source test in `tui/app/tests.rs` fails when `App` or a concern's
+- [x] A source test in `tui/app/tests.rs` fails when `App` or a concern's
       state struct declares a field wider than private; privacy then makes
       the compiler refuse writes from other modules.
-- [ ] Tick T1 in `specs/015-groundwork-final-review.md`.
+- [x] Tick T1 in `specs/015-groundwork-final-review.md`.
 
 ### Acceptance criteria
 - The ownership test passes; behaviour is unchanged: every existing unit,
@@ -72,6 +72,63 @@ Goal: each TUI module's state is private to it and written only through its owne
 ### Notes
 - Keep the integration-test accessors (`App::workspaces` and the like) as
   read-only methods.
+
+### Evidence
+
+- **Fields found.** 32 of `App`'s 36 fields were `pub(super)` (all but
+  `overrides`, `focusing`, `pointing` and `syncing`).
+  Outside `app/`, `actions`, `docview`, `editing`, `entries`, `browse`,
+  `newfile`, `recovery`, `screen`, `scripted` and `mod.rs` wrote them
+  (`notice`, `overlay`, `dirty`, `hits`, `cursor`, `width`, `next_request`,
+  `docs`, `reads`, `documents`, `picker`, `finder`, `probes`, `jobs`,
+  `queued`, `recovery`, `creating`, `live`, `nav`, `panels`, `panel`,
+  `stats`, `workspaces`, `focus`), and their tests wrote `now`, `dirty` and
+  `workspaces`. `buffer` and `attachments` hold fields of the same names on
+  their own types, not `App`'s.
+- **Modules changed.** `tui/app.rs`: every field private; read accessors
+  (`nav`, `panel`, `glyphs`, `menu`, `stats`, `color`, `now`, `nav_width`,
+  `layouts`, `live`, `arranged`, `recent`, `creating`, `cursor`,
+  `graphics`, `documents`, `operations`, `probes`, `finder`, `recovery`)
+  and named changes (`notify`, `open_overlay`, `close_overlay`,
+  `take_overlay`, `overlay_mut`, `mark_dirty`, `take_dirty`, `clear_hits`,
+  `record`, `set_cursor`, `set_nav_width`, `new_request`, `queue`,
+  `set_graphics`, `start_finder`, `close_finder`); `_mut` accessors only for
+  parts that change through their own types' methods (`nav_mut`,
+  `panel_mut`, `panels_mut`, `stats_mut`, `workspace_mut`, `documents_mut`,
+  `operations_mut`, `probes_mut`, `recovery_mut`, `finder_mut`).
+  New state structs with private fields: `docview::Documents` (documents,
+  settings, reads; `remove` also forgets a document's reads,
+  `forget_reads`, `toggle_graphics`), `entries::Operations`,
+  `newfile::Probes`; `browse::Finder`'s fields made private with
+  `Finder::new`. `app/focus.rs` gains `show_areas`, `hide_area`,
+  `use_group_for`, `return_focus` (what `actions` and `recovery` wrote into
+  `live` and `focus`); `app/connection.rs` gains `expect_session`
+  (`creating`); `app/keys.rs`'s private `close_overlay` is now
+  `dismiss_overlay`. Call sites changed in `actions`, `browse`, `docview`,
+  `editing`, `entries`, `newfile`, `places`, `recovery`, `screen`,
+  `scripted`, `mod.rs` and the unit tests beside them.
+- **Tests added** (`tui/app/tests.rs`):
+  `app_and_each_concerns_state_keep_their_fields_private` (reads `App`,
+  `Syncing`, `Focusing`, `Pointing`, `Documents`, `Operations`, `Probes`,
+  `Recovery`, `Finder` from source; fails on a `pub` field or a missing
+  struct) and `the_ownership_check_reads_struct_fields`. It failed before
+  the change (`docview.rs declares no struct Documents`).
+- **Test count:** 694 before, 696 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.** `editing` gets no state struct: drafts live in each
+  `Document` and Review in `Overlay::Review`, so `App` held no editing
+  fields to move. Unit tests in `browse`, `docview`, `editing`, `entries`
+  and `recovery` are outside `app`, so their reads changed form with no
+  change to what they assert (`app.notice.as_deref()` is `app.notice()`,
+  `app.jobs.is_empty()` is `app.operations().is_empty()`, `app.now = t` is
+  `app.set_now(t)`, `app.dirty = false` is `app.take_dirty()`); two
+  test-only accessors are `#[cfg(test)]` (`App::hits`, `App::add_workspace`).
+  `tests/tui.rs` and the capture tests are untouched.
+- **Developer observations added to Phase 15:** none.
 
 ## Phase 02 - Style roles and the style module
 

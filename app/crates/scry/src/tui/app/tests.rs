@@ -1180,3 +1180,58 @@ fn no_visible_label_says_session() {
     app.apply(Message { workspace: 0, update: Update::Created { request: create.request, outcome } });
     assert_eq!(app.notice.as_deref(), Some("Starting the shell failed: no such program"));
 }
+
+/// The fields of a struct declared in a source file, from its `struct Name {`
+/// line to the closing brace at the same indentation; `None` when the file
+/// declares no such struct.
+fn struct_fields<'a>(source: &'a str, name: &str) -> Option<Vec<&'a str>> {
+    let header = format!("struct {name} {{");
+    let mut lines = source.lines().skip_while(|line| {
+        let line = line.trim_start();
+        let visibility = line.strip_suffix(&header).unwrap_or("-");
+        !(visibility.is_empty() || visibility.starts_with("pub"))
+    });
+    let header = lines.next()?;
+    let indent = header.len() - header.trim_start().len();
+    let close = format!("{}}}", " ".repeat(indent));
+    Some(
+        lines
+            .take_while(|line| *line != close)
+            .map(str::trim_start)
+            .filter(|line| !line.is_empty() && !line.starts_with("//") && !line.starts_with('#'))
+            .collect(),
+    )
+}
+
+#[test]
+fn app_and_each_concerns_state_keep_their_fields_private() {
+    let owned = [
+        ("app.rs", include_str!("../app.rs"), "App"),
+        ("app/connection.rs", include_str!("connection.rs"), "Syncing"),
+        ("app/focus.rs", include_str!("focus.rs"), "Focusing"),
+        ("app/mouse.rs", include_str!("mouse.rs"), "Pointing"),
+        ("docview.rs", include_str!("../docview.rs"), "Documents"),
+        ("entries.rs", include_str!("../entries.rs"), "Operations"),
+        ("newfile.rs", include_str!("../newfile.rs"), "Probes"),
+        ("recovery.rs", include_str!("../recovery.rs"), "Recovery"),
+        ("browse.rs", include_str!("../browse.rs"), "Finder"),
+    ];
+    let mut wider = Vec::new();
+    for (file, source, name) in owned {
+        let fields = struct_fields(source, name).unwrap_or_else(|| panic!("{file} declares no struct {name}"));
+        assert!(!fields.is_empty(), "{file}: struct {name} has no fields");
+        wider.extend(
+            fields.into_iter().filter(|field| field.starts_with("pub")).map(|field| format!("{file}: {name}: {field}")),
+        );
+    }
+    assert!(wider.is_empty(), "fields wider than private:\n{}", wider.join("\n"));
+}
+
+#[test]
+fn the_ownership_check_reads_struct_fields() {
+    let source =
+        "pub struct Shown {\n    pub key: u8,\n    // a note\n    area: u8,\n}\nstruct Other {\n    x: u8,\n}\n";
+    assert_eq!(struct_fields(source, "Shown"), Some(vec!["pub key: u8,", "area: u8,"]));
+    assert_eq!(struct_fields(source, "Other"), Some(vec!["x: u8,"]));
+    assert_eq!(struct_fields(source, "Missing"), None);
+}

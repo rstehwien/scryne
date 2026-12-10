@@ -22,9 +22,11 @@ use scryne_protocol::types::Id;
 
 use super::about::Stats;
 use super::attention::{self, Panel};
+use super::browse::Finder;
 use super::commands::{Cmd, Item};
 use super::document::{DocKey, Document};
-use super::docview::{DocSettings, Pending};
+use super::docview::{DocSettings, Documents};
+use super::entries::Operations;
 use super::glyphs::{GlyphSet, Glyphs};
 use super::host::Action;
 use super::layout::{Arranged, Layouts, Live, Role};
@@ -32,7 +34,9 @@ use super::link::Command;
 use super::menus::Menu;
 use super::model::Workspace;
 use super::navigator::{Key, Look, Navigator};
+use super::newfile::Probes;
 use super::panels::{Filter, Panels, ProjectRef};
+use super::recovery::Recovery;
 use super::render::Job;
 use super::summary::Need;
 use super::terminal::Term;
@@ -75,57 +79,57 @@ pub enum Effect {
 
 /// The model. Its fields are what more than one concern reads; each
 /// concern's own state is in its module's part (`focusing`, `pointing`,
-/// `syncing`).
+/// `syncing`, `documents`, `operations`, `probes`, `recovery`, `finder`),
+/// whose fields only that module sees. Every field is private: other
+/// modules read through the accessors below and change the shared fields
+/// through named methods.
 pub struct App {
-    pub(super) workspaces: Vec<Workspace>,
-    pub(super) nav: Navigator,
-    pub(super) panel: Panel,
-    pub(super) glyphs: Glyphs,
+    workspaces: Vec<Workspace>,
+    nav: Navigator,
+    panel: Panel,
+    glyphs: Glyphs,
     overrides: BTreeMap<String, String>,
-    pub(super) overlay: Option<Overlay>,
-    pub(super) menu: Option<Menu>,
-    pub(super) stats: Stats,
-    pub(super) color: bool,
-    pub(super) now: Instant,
+    overlay: Option<Overlay>,
+    menu: Option<Menu>,
+    stats: Stats,
+    color: bool,
+    now: Instant,
     /// A message for the status line, such as a settings problem.
-    pub(super) notice: Option<String>,
+    notice: Option<String>,
     /// The navigator's content width at the last draw.
-    pub(super) width: usize,
-    pub(super) layouts: Layouts,
-    pub(super) live: Live,
-    pub(super) panels: Panels,
+    width: usize,
+    layouts: Layouts,
+    live: Live,
+    panels: Panels,
     /// The focused group.
-    pub(super) focus: String,
-    pub(super) arranged: Arranged,
+    focus: String,
+    arranged: Arranged,
     /// What each screen cell holds for the mouse, recorded while drawing.
-    pub(super) hits: Vec<(Rect, Hit)>,
-    pub(super) recent: Vec<Cmd>,
-    pub(super) dirty: bool,
+    hits: Vec<(Rect, Hit)>,
+    recent: Vec<Cmd>,
+    dirty: bool,
     /// Terminals of open session views, by workspace name and session ID.
-    pub(super) terms: BTreeMap<(String, String), Term>,
+    terms: BTreeMap<(String, String), Term>,
     /// Sessions asked for and not started yet, by request number.
-    pub(super) creating: BTreeMap<u64, (String, Role, Option<ProjectRef>)>,
-    pub(super) next_request: u64,
+    creating: BTreeMap<u64, (String, Role, Option<ProjectRef>)>,
+    next_request: u64,
     /// Where the focused terminal's cursor is, from the last draw.
-    pub(super) cursor: Option<(u16, u16)>,
-    /// Open documents, one per file per workspace.
-    pub(super) docs: BTreeMap<DocKey, Document>,
-    pub(super) documents: DocSettings,
+    cursor: Option<(u16, u16)>,
     /// The terminal's graphics, detected before the event loop starts.
-    pub(super) picker: ratatui_image::picker::Picker,
-    /// File and diff reads asked for and not answered, by request number.
-    pub(super) reads: BTreeMap<u64, Pending>,
-    /// The file finder while it is open.
-    pub(super) finder: Option<super::browse::Finder>,
-    /// New files whose folder is being checked, by request number.
-    pub(super) probes: BTreeMap<u64, super::newfile::Draft>,
-    /// File operations under way, by number.
-    pub(super) jobs: BTreeMap<u64, super::entries::Running>,
+    graphics: ratatui_image::picker::Picker,
     /// Effects found outside a reconcile, such as a watch to end after a
     /// document followed its file; the next reconcile sends them.
-    pub(super) queued: Vec<Effect>,
+    queued: Vec<Effect>,
+    /// Open documents and the reads in flight for them.
+    documents: Documents,
+    /// File operations under way.
+    operations: Operations,
+    /// New files whose folder is being checked.
+    probes: Probes,
     /// The recovery store of drafts, and what was committed to it.
-    pub(super) recovery: super::recovery::Recovery,
+    recovery: Recovery,
+    /// The file finder while it is open.
+    finder: Option<Finder>,
     focusing: focus::Focusing,
     pointing: mouse::Pointing,
     syncing: connection::Syncing,
@@ -175,15 +179,13 @@ impl App {
             creating: BTreeMap::new(),
             next_request: 0,
             cursor: None,
-            docs: BTreeMap::new(),
-            documents: DocSettings::default(),
-            picker: ratatui_image::picker::Picker::halfblocks(),
-            reads: BTreeMap::new(),
-            finder: None,
-            probes: BTreeMap::new(),
-            jobs: BTreeMap::new(),
+            graphics: ratatui_image::picker::Picker::halfblocks(),
             queued: Vec::new(),
-            recovery: super::recovery::Recovery::default(),
+            documents: Documents::default(),
+            operations: Operations::default(),
+            probes: Probes::default(),
+            recovery: Recovery::default(),
+            finder: None,
             focusing: focus::Focusing::default(),
             pointing: mouse::Pointing::default(),
             syncing: connection::Syncing::default(),
@@ -235,12 +237,17 @@ impl App {
 
     /// Open documents, one per file per workspace.
     pub fn docs(&self) -> &BTreeMap<DocKey, Document> {
-        &self.docs
+        self.documents.all()
     }
 
     /// The document settings, from the client settings.
     pub fn set_documents(&mut self, documents: DocSettings) {
-        self.documents = documents;
+        self.documents.set_settings(documents);
+    }
+
+    /// The recovery store and what was committed to it.
+    pub fn recovery(&self) -> &Recovery {
+        &self.recovery
     }
 
     /// The time the model reads, as the event loop sets it before each event.
@@ -291,9 +298,248 @@ impl App {
     /// What became of a host action.
     pub fn hosted(&mut self, outcome: super::host::Outcome) {
         match outcome {
-            super::host::Outcome::Done(text) | super::host::Outcome::Failed(text) => self.notice = Some(text),
+            super::host::Outcome::Done(text) | super::host::Outcome::Failed(text) => self.notify(text),
             super::host::Outcome::Dialog { text, reason } => self.overlay = Some(Overlay::Copy { text, reason }),
         }
+    }
+}
+
+/// Reading the shared state, for the modules beside `app`.
+impl App {
+    pub(in crate::tui) fn nav(&self) -> &Navigator {
+        &self.nav
+    }
+
+    /// The navigator, changed through its own methods.
+    pub(in crate::tui) fn nav_mut(&mut self) -> &mut Navigator {
+        &mut self.nav
+    }
+
+    /// The attention panel's selection.
+    pub(in crate::tui) fn panel(&self) -> &Panel {
+        &self.panel
+    }
+
+    /// The attention panel, changed through its own methods.
+    pub(in crate::tui) fn panel_mut(&mut self) -> &mut Panel {
+        &mut self.panel
+    }
+
+    pub(in crate::tui) fn glyphs(&self) -> &Glyphs {
+        &self.glyphs
+    }
+
+    /// The progressive Ctrl+K menu or a context menu, while one is open.
+    pub(in crate::tui) fn menu(&self) -> Option<&Menu> {
+        self.menu.as_ref()
+    }
+
+    pub(in crate::tui) fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    /// False when `NO_COLOR` is set.
+    pub(in crate::tui) fn color(&self) -> bool {
+        self.color
+    }
+
+    /// The time the model reads, as the event loop last set it.
+    pub(in crate::tui) fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// The navigator's content width at the last draw.
+    pub(in crate::tui) fn nav_width(&self) -> usize {
+        self.width
+    }
+
+    pub(in crate::tui) fn layouts(&self) -> &Layouts {
+        &self.layouts
+    }
+
+    /// The active layout as it is now, with its splits and hidden areas.
+    pub(in crate::tui) fn live(&self) -> &Live {
+        &self.live
+    }
+
+    /// The open tabs, changed through their own methods.
+    pub(in crate::tui) fn panels_mut(&mut self) -> &mut Panels {
+        &mut self.panels
+    }
+
+    /// The groups' places on screen at the last arrangement.
+    pub(in crate::tui) fn arranged(&self) -> &Arranged {
+        &self.arranged
+    }
+
+    /// What each screen cell holds for the mouse, as recorded while drawing.
+    #[cfg(test)]
+    pub(in crate::tui) fn hits(&self) -> &[(Rect, Hit)] {
+        &self.hits
+    }
+
+    /// Commands run lately, most recent first.
+    pub(in crate::tui) fn recent(&self) -> &[Cmd] {
+        &self.recent
+    }
+
+    /// Sessions asked for and not started yet, by request number.
+    pub(in crate::tui) fn creating(&self) -> &BTreeMap<u64, (String, Role, Option<ProjectRef>)> {
+        &self.creating
+    }
+
+    /// Where the focused terminal's cursor is, from the last draw.
+    pub(in crate::tui) fn cursor(&self) -> Option<(u16, u16)> {
+        self.cursor
+    }
+
+    /// The terminal's graphics.
+    pub(in crate::tui) fn graphics(&self) -> &ratatui_image::picker::Picker {
+        &self.graphics
+    }
+
+    /// Open documents and their reads, changed through `docview`'s methods.
+    pub(in crate::tui) fn documents(&self) -> &Documents {
+        &self.documents
+    }
+
+    pub(in crate::tui) fn documents_mut(&mut self) -> &mut Documents {
+        &mut self.documents
+    }
+
+    /// File operations under way, changed through `entries`' methods.
+    pub(in crate::tui) fn operations(&self) -> &Operations {
+        &self.operations
+    }
+
+    pub(in crate::tui) fn operations_mut(&mut self) -> &mut Operations {
+        &mut self.operations
+    }
+
+    /// New files whose folder is being checked, changed through `newfile`'s
+    /// methods.
+    pub(in crate::tui) fn probes(&self) -> &Probes {
+        &self.probes
+    }
+
+    pub(in crate::tui) fn probes_mut(&mut self) -> &mut Probes {
+        &mut self.probes
+    }
+
+    /// The recovery store, changed through its own methods.
+    pub(in crate::tui) fn recovery_mut(&mut self) -> &mut Recovery {
+        &mut self.recovery
+    }
+
+    /// The open file finder, changed through `browse`'s methods.
+    pub(in crate::tui) fn finder(&self) -> Option<&Finder> {
+        self.finder.as_ref()
+    }
+
+    pub(in crate::tui) fn finder_mut(&mut self) -> Option<&mut Finder> {
+        self.finder.as_mut()
+    }
+}
+
+/// Changing the shared state, for the modules beside `app`.
+impl App {
+    /// Shows a message in the status line.
+    pub(in crate::tui) fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Some(text.into());
+    }
+
+    /// Opens a dialog, which owns the keys, in place of any open one.
+    pub(in crate::tui) fn open_overlay(&mut self, overlay: Overlay) {
+        self.overlay = Some(overlay);
+    }
+
+    /// Closes the open dialog.
+    pub(in crate::tui) fn close_overlay(&mut self) {
+        self.overlay = None;
+    }
+
+    /// Closes the open dialog and hands it back.
+    pub(in crate::tui) fn take_overlay(&mut self) -> Option<Overlay> {
+        self.overlay.take()
+    }
+
+    /// The open dialog, to change in place.
+    pub(in crate::tui) fn overlay_mut(&mut self) -> Option<&mut Overlay> {
+        self.overlay.as_mut()
+    }
+
+    /// The layout or the panels changed: the client state is written.
+    pub(in crate::tui) fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Whether the layout or the panels changed since this was last asked,
+    /// when the client state is to be written.
+    pub(in crate::tui) fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// Forgets what the screen held for the mouse, before a draw.
+    pub(in crate::tui) fn clear_hits(&mut self) {
+        self.hits.clear();
+    }
+
+    /// Records what screen cells hold for the mouse; a later record is on
+    /// top of an earlier one.
+    pub(in crate::tui) fn record(&mut self, hits: impl IntoIterator<Item = (Rect, Hit)>) {
+        self.hits.extend(hits);
+    }
+
+    /// Where the focused terminal's cursor is drawn.
+    pub(in crate::tui) fn set_cursor(&mut self, cursor: Option<(u16, u16)>) {
+        self.cursor = cursor;
+    }
+
+    /// Records the navigator's content width at this draw.
+    pub(in crate::tui) fn set_nav_width(&mut self, width: usize) {
+        self.width = width;
+    }
+
+    /// A new request number for a worker.
+    pub(in crate::tui) fn new_request(&mut self) -> u64 {
+        self.next_request += 1;
+        self.next_request
+    }
+
+    /// An effect for the next reconcile to send.
+    pub(in crate::tui) fn queue(&mut self, effect: Effect) {
+        self.queued.push(effect);
+    }
+
+    /// A workspace, changed through its own methods.
+    pub(in crate::tui) fn workspace_mut(&mut self, name: &str) -> Option<&mut Workspace> {
+        self.workspaces.iter_mut().find(|workspace| workspace.name == name)
+    }
+
+    /// Adds a workspace, as a test's second connection.
+    #[cfg(test)]
+    pub(in crate::tui) fn add_workspace(&mut self, workspace: Workspace) {
+        self.workspaces.push(workspace);
+    }
+
+    /// The terminal's graphics, detected before the event loop starts.
+    pub(in crate::tui) fn set_graphics(&mut self, graphics: ratatui_image::picker::Picker) {
+        self.graphics = graphics;
+    }
+
+    /// Measurements for About, changed through their own methods.
+    pub(in crate::tui) fn stats_mut(&mut self) -> &mut Stats {
+        &mut self.stats
+    }
+
+    /// Opens the file finder in place of any open one.
+    pub(in crate::tui) fn start_finder(&mut self, finder: Finder) {
+        self.finder = Some(finder);
+    }
+
+    /// Closes the file finder.
+    pub(in crate::tui) fn close_finder(&mut self) {
+        self.finder = None;
     }
 }
 

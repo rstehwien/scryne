@@ -52,7 +52,7 @@ fn on_disk(dir: &Path) -> Vec<Record> {
 }
 
 fn text_of(app: &App) -> String {
-    app.docs[&key()].text().unwrap().to_string()
+    app.docs()[&key()].text().unwrap().to_string()
 }
 
 fn typed(app: &mut App, text: &str) {
@@ -136,35 +136,35 @@ fn records_round_trip_through_their_file_and_a_damaged_one_is_refused() {
 fn typing_is_checkpointed_every_period_and_transitions_at_once() {
     let dir = state("typing");
     let mut app = editing(&dir, BUDGET);
-    let start = app.now;
+    let start = app.now();
     assert!(on_disk(&dir).is_empty(), "Following file has no record");
 
     // The first change enters Editing draft: a transition, committed at once.
     typed(&mut app, "a");
     app.checkpoint(false);
-    assert_eq!(app.recovery.commits(), 1);
+    assert_eq!(app.recovery().commits(), 1);
     assert_eq!(&*on_disk(&dir)[0].draft, format!("{TEXT}a"));
 
     // A key every 100 ms for six seconds.
     let mut commits = vec![start];
     for step in 1..=60 {
-        app.now = start + Duration::from_millis(step * 100);
+        app.set_now(start + Duration::from_millis(step * 100));
         typed(&mut app, "b");
-        let before = app.recovery.commits();
+        let before = app.recovery().commits();
         app.checkpoint(false);
-        if app.recovery.commits() > before {
-            commits.push(app.now);
+        if app.recovery().commits() > before {
+            commits.push(app.now());
         }
-        assert!(app.wake_at().is_some_and(|at| at <= app.now + PERIOD) || app.recovery.dirty.is_empty());
+        assert!(app.wake_at().is_some_and(|at| at <= app.now() + PERIOD) || app.recovery().dirty.is_empty());
     }
     let gaps: Vec<Duration> = commits.windows(2).map(|pair| pair[1] - pair[0]).collect();
     assert!(gaps.iter().all(|gap| *gap <= Duration::from_secs(2)), "{gaps:?}");
     assert!(commits.len() >= 5 && commits.len() < 15, "{} commits for 60 keys", commits.len());
     // The last keys are committed a period later, with no key pressed.
-    app.now += PERIOD;
+    app.set_now(app.now() + PERIOD);
     app.checkpoint(false);
     assert_eq!(&*on_disk(&dir)[0].draft, text_of(&app));
-    assert_eq!(on_disk(&dir)[0].generation, app.docs[&key()].generation);
+    assert_eq!(on_disk(&dir)[0].generation, app.docs()[&key()].generation);
 
     // A save sent is a transition: its record holds it at once.
     typed(&mut app, "c");
@@ -216,17 +216,17 @@ fn a_restored_draft_opens_in_editing_and_reconciles_through_review() {
     let dir = state("restore");
     let mut first = editing(&dir, BUDGET);
     typed(&mut first, " mine");
-    let generation = first.docs[&key()].generation;
+    let generation = first.docs()[&key()].generation;
     first.checkpoint(true);
     drop(first);
 
     let mut app = app();
     app.open_recovery(held(&dir, BUDGET), true);
-    assert!(app.notice.as_deref().unwrap().starts_with("Restored a draft from the last run: README.md"));
-    let doc = &app.docs[&key()];
+    assert!(app.notice().unwrap().starts_with("Restored a draft from the last run: README.md"));
+    let doc = &app.docs()[&key()];
     assert_eq!((doc.state, doc.generation, doc.restored), (State::Editing, generation, true));
     assert!(doc.content.as_ref().unwrap().outdated, "its base's revision is from an earlier connection");
-    assert!(tab_of(&app, PATH).is_some_and(|tab| !app.panels.tab(tab).unwrap().temporary));
+    assert!(tab_of(&app, PATH).is_some_and(|tab| !app.panels().tab(tab).unwrap().temporary));
     let effects = settle(&mut app);
     let [(request, _, Some(known))] = &reads(&effects)[..] else { panic!("{effects:?}") };
     assert_eq!(*known, version(TEXT, "rev1").sha256);
@@ -234,7 +234,7 @@ fn a_restored_draft_opens_in_editing_and_reconciles_through_review() {
 
     // The file changed while the TUI was gone: Review, with no merge.
     bytes(&mut app, *request, "# Notes\n\nAn agent's paragraph.\n", "rev5");
-    assert!(app.docs[&key()].changed);
+    assert!(app.docs()[&key()].changed);
     assert_eq!(text_of(&app), format!("{TEXT} mine"), "the draft never changes by itself");
     app.invoke(Cmd::ReviewChanges, target(&app, PATH));
     let shown = draw(&mut app);
@@ -266,16 +266,16 @@ fn a_draft_is_restored_offline_and_its_pending_save_is_looked_up_once_connected(
     assert!(reads(&effects).is_empty() && saves(&effects).is_empty(), "{effects:?}");
     let shown = draw(&mut app);
     assert!(shown.contains("offline") && shown.contains("Editing draft · restored from the last run"), "{shown}");
-    let saving = app.docs[&key()].saving.as_ref().unwrap();
+    let saving = app.docs()[&key()].saving.as_ref().unwrap();
     assert!(saving.unknown.is_some() && !saving.looking && saving.operation == request.operation);
 
-    let now = app.now;
+    let now = app.now();
     for update in
         [Update::Snapshot(crate::tui::docview::tests::rows()), Update::Link(crate::tui::model::Link::Connected)]
     {
         app.apply(Message { workspace: 0, update });
     }
-    app.now = now;
+    app.set_now(now);
     let effects = settle(&mut app);
     let looked: Vec<&Id> = effects
         .iter()
@@ -332,11 +332,11 @@ fn a_full_budget_or_a_failed_write_keeps_the_last_checkpoint_and_says_recovery_i
     let kept = on_disk(&dir)[0].draft.to_string();
     app.paste(&"x".repeat(4096));
     app.checkpoint(false);
-    app.now += PERIOD;
+    app.set_now(app.now() + PERIOD);
     app.checkpoint(false);
     assert_eq!(on_disk(&dir)[0].draft.to_string(), kept, "the last checkpoint stays");
-    assert!(app.notice.as_deref().unwrap().starts_with("Recovery impaired for README.md: its 4 KiB would pass"));
-    let notice = app.notice.clone().unwrap();
+    assert!(app.notice().unwrap().starts_with("Recovery impaired for README.md: its 4 KiB would pass"));
+    let notice = app.notice().unwrap().to_string();
     assert!(notice.contains("would pass the recovery store's 2 KiB budget"), "{notice}");
     let shown = draw(&mut app);
     assert!(shown.contains("Editing draft · Recovery impaired · Save or Export draft"), "{shown}");
@@ -359,17 +359,17 @@ fn a_full_budget_or_a_failed_write_keeps_the_last_checkpoint_and_says_recovery_i
     std::fs::write(&records, "in the way").unwrap();
     typed(&mut app, " more");
     app.checkpoint(false);
-    app.now += PERIOD;
+    app.set_now(app.now() + PERIOD);
     app.checkpoint(false);
-    assert!(app.notice.as_deref().unwrap().contains("it could not be written"));
+    assert!(app.notice().unwrap().contains("it could not be written"));
     assert!(draw(&mut app).contains("Recovery impaired"));
-    let tried = app.now;
+    let tried = app.now();
     std::fs::remove_file(&records).unwrap();
-    app.now = tried + PERIOD / 2;
+    app.set_now(tried + PERIOD / 2);
     app.checkpoint(false);
-    assert!(app.recovery.impaired(app.docs[&key()].recovery.as_ref()).is_some(), "tried again a period later");
+    assert!(app.recovery().impaired(app.docs()[&key()].recovery.as_ref()).is_some(), "tried again a period later");
     assert_eq!(app.wake_at(), Some(tried + PERIOD));
-    app.now = tried + PERIOD;
+    app.set_now(tried + PERIOD);
     app.checkpoint(false);
     assert!(!draw(&mut app).contains("Recovery impaired ·"), "the mark goes");
     assert_eq!(&*on_disk(&dir)[0].draft, text_of(&app));
@@ -387,16 +387,16 @@ fn one_instance_holds_the_store_and_another_opens_documents_read_only() {
 
     let mut other = app();
     other.open_recovery(Store::open(&dir, BUDGET), true);
-    assert_eq!(other.recovery.mode(), &Mode::Busy);
-    let notice = other.notice.clone().unwrap();
+    assert_eq!(other.recovery().mode(), &Mode::Busy);
+    let notice = other.notice().unwrap().to_string();
     assert_eq!(notice, "Read only here: another scry tui on this machine holds the drafts");
-    assert!(other.docs.is_empty(), "nothing restored here");
+    assert!(other.docs().is_empty(), "nothing restored here");
     opened(&mut other, PATH, TEXT);
     other.invoke(Cmd::ShowSource, target(&other, PATH));
     settle(&mut other);
     typed(&mut other, "z");
-    assert_eq!(other.docs[&key()].state, State::Following);
-    assert_eq!(other.notice.as_deref(), Some("Not edited: another scry tui on this machine holds the drafts"));
+    assert_eq!(other.docs()[&key()].state, State::Following);
+    assert_eq!(other.notice(), Some("Not edited: another scry tui on this machine holds the drafts"));
     let shown = draw(&mut other);
     assert!(shown.contains("Following file · read only: another scry tui on this machine"), "{shown}");
     other.checkpoint(true);
@@ -422,15 +422,15 @@ fn a_record_with_no_location_is_kept_and_restored_without_review() {
     for _launch in 0..2 {
         let mut app = app();
         app.open_recovery(held(&dir, BUDGET), true);
-        let doc = &app.docs[&named];
+        let doc = &app.docs()[&named];
         assert_eq!((doc.state, doc.text().map(|text| &**text)), (State::Editing, Some("Agenda")));
         assert!(doc.content.is_none() && doc.location.is_none());
-        let tab = app.panels.find(&Resource::File { workspace: "alpha".into(), path: "Meeting notes".into() });
-        let home = tab.and_then(|tab| app.panels.tab(tab)).and_then(|tab| tab.home.clone());
+        let tab = app.panels().find(&Resource::File { workspace: "alpha".into(), path: "Meeting notes".into() });
+        let home = tab.and_then(|tab| app.panels().tab(tab)).and_then(|tab| tab.home.clone());
         assert_eq!(home.map(|home| home.project), Some("p1".into()));
         let effects = settle(&mut app);
         assert!(reads(&effects).is_empty(), "nothing to read: {effects:?}");
-        let doc = &app.docs[&named];
+        let doc = &app.docs()[&named];
         assert!(!doc.changed && doc.problem.is_none() && doc.server.is_none(), "no Review");
         assert!(draw(&mut app).contains("Editing draft · restored from the last run · no file yet"));
         app.checkpoint(true);
@@ -457,7 +457,7 @@ fn a_damaged_record_is_reported_and_kept() {
     std::fs::write(records.join("good.record.77.tmp"), "partial").unwrap();
     let mut app = app();
     app.open_recovery(held(&dir, BUDGET), true);
-    let notice = app.notice.clone().unwrap();
+    let notice = app.notice().unwrap().to_string();
     assert!(notice.contains("Restored a draft") && notice.contains("bad.record could not be restored"), "{notice}");
     assert!(records.join("bad.record").exists() && !records.join("good.record.77.tmp").exists());
     std::fs::remove_dir_all(&dir).unwrap();

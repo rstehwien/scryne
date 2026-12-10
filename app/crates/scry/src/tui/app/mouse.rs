@@ -131,7 +131,7 @@ impl App {
     /// Handles a mouse event.
     pub fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
         let mut effects = self.mouse_inner(event);
-        if std::mem::take(&mut self.dirty) {
+        if self.take_dirty() {
             effects.push(Effect::Persist);
         }
         effects
