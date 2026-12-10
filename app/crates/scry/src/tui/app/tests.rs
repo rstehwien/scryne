@@ -177,6 +177,57 @@ fn a_theme_changes_colours_only_and_draws_on_its_surface() {
     }
 }
 
+/// The name of the theme the screen is drawn with.
+fn theme_of(app: &App) -> &str {
+    app.styles().theme().name()
+}
+
+#[test]
+fn theme_previews_the_selection_escape_restores_and_enter_keeps_it_changing_no_text() {
+    use crate::tui::style::{Catalogue, Overrides};
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    let broken = ("broken".to_string(), "themes/broken.toml".to_string(), Ok("[roles]\nnope = {}\n".to_string()));
+    let dusk = ("dusk".to_string(), "themes/dusk.toml".to_string(), Ok("extends = \"tokyo-night\"\n".to_string()));
+    app.set_themes(Catalogue::from_files(vec![broken, dusk], Overrides::default()));
+    let before = screen(&mut app, 160, 40);
+    keys(&mut app, "ctrl+k,w,t");
+    let all = shown(&mut app);
+    assert!(all.contains("› terminal  built-in · current") && all.contains("dusk  themes/dusk.toml"), "{all}");
+    assert!(all.contains("broken  themes/broken.toml line 2: \"nope\" is not a role"), "{all}");
+    // Each step previews; Escape restores the theme in use and writes nothing.
+    assert_eq!(press(&mut app, KeyCode::Down), [], "a preview writes nothing");
+    assert_eq!(theme_of(&app), "tokyo-night");
+    press(&mut app, KeyCode::Down);
+    assert_eq!(theme_of(&app), "catppuccin-latte");
+    assert_eq!(press(&mut app, KeyCode::Esc), []);
+    assert_eq!((theme_of(&app), app.overlay().is_none()), ("terminal", true));
+    // Typing filters, and the match previews; Enter keeps it and writes it.
+    keys(&mut app, "ctrl+k,w,t");
+    keys(&mut app, "d,u,s,k");
+    assert_eq!(theme_of(&app), "dusk");
+    assert_eq!(press(&mut app, KeyCode::Enter), [Effect::SaveTheme("dusk".into())]);
+    assert_eq!((theme_of(&app), app.overlay().is_none()), ("dusk", true));
+    assert_eq!(screen(&mut app, 160, 40), before, "a theme changes no text or layout");
+    // A theme with a problem is not previewed, and Enter tells its line.
+    keys(&mut app, "ctrl+k,w,t");
+    assert!(shown(&mut app).contains("› dusk  themes/dusk.toml · current"));
+    keys(&mut app, "b,r,o,k");
+    assert_eq!(theme_of(&app), "dusk", "the theme in use stays");
+    assert_eq!(press(&mut app, KeyCode::Enter), []);
+    let notice = app.notice().unwrap_or_default().to_string();
+    assert!(notice.contains("themes/broken.toml line 2: \"nope\" is not a role"), "{notice}");
+    assert!(matches!(app.overlay(), Some(Overlay::Picker(..))), "the picker stays open");
+    // Closing it any other way restores too: Ctrl+K, or a click outside.
+    keys(&mut app, "backspace,backspace,backspace,backspace,down,down");
+    assert_eq!(theme_of(&app), "catppuccin-latte");
+    keys(&mut app, "ctrl+k");
+    assert_eq!(theme_of(&app), "dusk");
+    keys(&mut app, "esc,ctrl+k,w,t,up,up");
+    assert_eq!(theme_of(&app), "high-contrast");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 0, 0);
+    assert_eq!((theme_of(&app), app.overlay().is_none()), ("dusk", true));
+}
+
 #[test]
 fn opening_routes_by_type_regardless_of_focus_and_reveals_existing_panels() {
     let mut app = app();
@@ -1282,6 +1333,7 @@ fn app_and_each_concerns_state_keep_their_fields_private() {
         ("newfile.rs", include_str!("../newfile.rs"), "Probes"),
         ("recovery.rs", include_str!("../recovery.rs"), "Recovery"),
         ("browse.rs", include_str!("../browse.rs"), "Finder"),
+        ("theming.rs", include_str!("../theming.rs"), "Theming"),
     ];
     let mut wider = Vec::new();
     for (file, source, name) in owned {

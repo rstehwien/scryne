@@ -10,6 +10,12 @@
 # the 16 names (`black` … `white`, `bright-black` … `bright-white`); `white`
 # is colour 7 and `bright-black` colour 8. A role left out takes its
 # group's first role.
+#
+# A user's theme, a file in `themes/` in the client configuration directory,
+# may also give `extends = "NAME"`: it then starts from that theme's roles,
+# syntax theme and [terminal] table. Without `extends`, `syntax` is "ansi"
+# unless given, and with no [terminal] table a session's colours pass
+# through, as here.
 
 syntax = "ansi"
 

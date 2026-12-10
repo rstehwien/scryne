@@ -38,6 +38,7 @@
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
 //! | [`style`] | Style roles, themes, `NO_COLOR`; the only module that names a colour | 017/02 |
+//! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -87,6 +88,7 @@ pub mod scripted;
 pub mod style;
 pub mod summary;
 pub mod terminal;
+pub mod theming;
 
 use std::io::{Write, stdout};
 use std::path::PathBuf;
@@ -273,9 +275,11 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, style::color_from_env());
     app.configure(layouts, state);
     let truecolor = style::truecolor_from_env();
-    let (theme, notice) = style::pick(settings.theme.as_deref(), truecolor);
+    let themes = style::Catalogue::load(&context.client.config.join("themes"), settings.theme_roles.clone());
+    let (theme, notice) = themes.pick(settings.theme.as_deref(), truecolor);
     notices.extend(notice);
     app.set_theme(theme);
+    app.set_themes(themes);
     let documents = &settings.documents;
     app.set_documents(DocSettings {
         temporary_tabs: documents.temporary_tabs,
@@ -577,6 +581,11 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths
             Effect::SaveGlyphs(set) => {
                 if let Err(error) = config::save_glyphs(&paths.settings, set) {
                     app.notify(format!("the glyph set was not saved: {error}"));
+                }
+            }
+            Effect::SaveTheme(name) => {
+                if let Err(error) = config::save_theme(&paths.settings, &name) {
+                    app.notify(format!("the theme was not saved: {error}"));
                 }
             }
             Effect::Persist => save_state(app, paths),

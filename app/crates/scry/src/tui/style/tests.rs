@@ -450,8 +450,8 @@ fn no_color_draws_every_theme_as_terminal_does_without_colour() {
 fn the_theme_follows_the_setting_or_colorterm() {
     assert_eq!((default_name(true), default_name(false)), ("tokyo-night", "terminal"));
     let named = |setting: Option<&str>, truecolor: bool| {
-        let (theme, notice) = pick(setting, truecolor);
-        (theme.name().to_string(), notice)
+        let (theme, notices) = Catalogue::default().pick(setting, truecolor);
+        (theme.name().to_string(), notices.first().cloned())
     };
     assert_eq!(named(None, true), ("tokyo-night".into(), None));
     assert_eq!(named(None, false), ("terminal".into(), None));
@@ -488,7 +488,6 @@ fn theme_files_refuse_unknown_roles_colours_and_syntax_themes() {
         ("syntax = \"ansi\"\n[roles]\ntext = { fg = \"purple\" }\n", "is not a colour"),
         ("syntax = \"ansi\"\n[roles]\ntext = { blink = true }\n", "blink"),
         ("syntax = \"nope\"\n", "not a syntax theme"),
-        ("[roles]\n", "syntax"),
         ("syntax = \"ansi\"\n[terminal]\nforeground = \"#ffffff\"\n", "background"),
     ] {
         let error = Theme::parse("broken", text).unwrap_err();
@@ -519,4 +518,191 @@ fn theme_files_refuse_unknown_roles_colours_and_syntax_themes() {
     assert!(Theme::parse("x", &named).unwrap_err().contains("bright-white"), "a palette colour is #rrggbb");
     let theme = Theme::parse("x", &format!("{table}bright-white = \"#fefefe\"\n")).unwrap();
     assert_eq!(theme.palette().and_then(|palette| palette.ansi(15)), Some(Color::Rgb(0xfe, 0xfe, 0xfe)));
+}
+
+/// A user's theme file and the text it is read from.
+fn user(name: &str, text: &str) -> (String, String, Result<String, String>) {
+    (name.to_string(), format!("themes/{name}.toml"), Ok(text.to_string()))
+}
+
+#[test]
+fn a_user_theme_extends_a_theme_or_takes_terminals_syntax_and_session_colours() {
+    let tokyo = built_in("tokyo-night").unwrap();
+    let catalogue = Catalogue::from_files(
+        vec![
+            user("dusk", "extends = \"tokyo-night\"\n[roles]\n\"text.muted\" = { fg = \"#010203\", italic = true }\n"),
+            user("deeper", "extends = \"dusk\"\nsyntax = \"Catppuccin Mocha\"\n[roles]\ntext = { fg = \"green\" }\n"),
+            user(
+                "plain",
+                "[roles]\nsurface = { fg = \"white\" }\n\"text.accent\" = { fg = \"#7aa2f7\", bold = true }\n",
+            ),
+        ],
+        Overrides::default(),
+    );
+    let listed: Vec<_> = catalogue.list().iter().map(|listed| (listed.name, listed.file, listed.problem)).collect();
+    assert_eq!(
+        listed,
+        [
+            ("terminal", None, None),
+            ("tokyo-night", None, None),
+            ("catppuccin-latte", None, None),
+            ("high-contrast", None, None),
+            ("deeper", Some("themes/deeper.toml"), None),
+            ("dusk", Some("themes/dusk.toml"), None),
+            ("plain", Some("themes/plain.toml"), None),
+        ]
+    );
+    // Extending: the base's roles, syntax theme and palette, with the file's roles over them.
+    let dusk = catalogue.theme("dusk").unwrap().unwrap();
+    assert_eq!(dusk.name(), "dusk");
+    assert_eq!((dusk.syntax(), dusk.palette()), (tokyo.syntax(), tokyo.palette()));
+    assert_eq!(dusk.lookup(Role::TextMuted), Some(Style::new().fg(Color::Rgb(1, 2, 3)).italic()));
+    for role in Role::all().filter(|role| *role != Role::TextMuted) {
+        assert_eq!(dusk.lookup(role), tokyo.lookup(role), "{} as tokyo-night's", role.name());
+    }
+    // A user theme extends another user theme.
+    let deeper = catalogue.theme("deeper").unwrap().unwrap();
+    assert_eq!((deeper.syntax(), deeper.palette()), ("Catppuccin Mocha", tokyo.palette()));
+    assert_eq!(deeper.lookup(Role::TextMuted), dusk.lookup(Role::TextMuted));
+    assert_eq!(deeper.lookup(Role::Text), Some(Style::new().fg(Color::Green)));
+    // Without extends: terminal's syntax theme and session colours; a role it leaves out takes its group's first.
+    let plain = catalogue.theme("plain").unwrap().unwrap();
+    assert_eq!((plain.syntax(), plain.palette()), ("ansi", None));
+    assert_eq!(plain.lookup(Role::SurfaceRaised), Some(Style::new().fg(Color::Gray)));
+    let red = Run { fg: Some(Ink::Index(1)), ..Run::default() };
+    assert_eq!(Styles::new(plain, true).session(&red).fg, Some(Color::Indexed(1)), "the terminal's own red");
+    assert!(catalogue.theme("tokyo-night").unwrap().is_ok() && catalogue.theme("nope").is_none());
+    let (picked, notices) = catalogue.pick(Some("deeper"), false);
+    assert_eq!((picked.name(), notices), ("deeper", Vec::<String>::new()));
+}
+
+#[test]
+fn overrides_change_single_roles_of_whichever_theme_is_active() {
+    let text = "glyphs = \"unicode\"\n\n[theme]\nname = \"dusk\"\n\n[theme.roles]\n\"text.accent\" = { fg = \"red\", underlined = true }\nsurface = { bg = \"#000000\" }\n";
+    let overrides = Overrides::parse(text);
+    assert_eq!(overrides.problem(), None);
+    assert_eq!(overrides.roles().collect::<Vec<_>>(), [Role::Surface, Role::TextAccent]);
+    let accent = Style::new().fg(Color::Red).underlined();
+    let catalogue = Catalogue::from_files(vec![user("dusk", "extends = \"catppuccin-latte\"\n")], overrides.clone());
+    for name in ["dusk", "tokyo-night", "terminal"] {
+        let theme = catalogue.theme(name).unwrap().unwrap();
+        let base = built_in(name).unwrap_or_else(|| built_in("catppuccin-latte").unwrap());
+        assert_eq!(theme.lookup(Role::TextAccent), Some(accent), "{name}");
+        assert_eq!(theme.lookup(Role::Surface), Some(Style::new().bg(Color::Rgb(0, 0, 0))), "{name}");
+        assert_eq!(theme.lookup(Role::Text), base.lookup(Role::Text), "{name} keeps the roles not overridden");
+    }
+    // The default for the terminal takes them too.
+    let (theme, notices) = catalogue.pick(None, true);
+    assert_eq!((theme.name(), theme.lookup(Role::TextAccent), notices), ("tokyo-night", Some(accent), Vec::new()));
+    // `theme = "name"` alone has none; a settings file without `theme` neither.
+    assert_eq!(Overrides::parse("theme = \"dusk\"\n"), Overrides::default());
+    assert_eq!(Overrides::parse("glyphs = \"nerd\"\n"), Overrides::default());
+}
+
+#[test]
+fn a_broken_theme_file_is_not_applied_and_its_notice_names_file_line_and_problem() {
+    let cases = [
+        ("role", "extends = \"tokyo-night\"\n[roles]\n\"no.such\" = {}\n", Some(3), "\"no.such\" is not a role"),
+        (
+            "colour",
+            "[roles]\ntext = { fg = \"#fff\" }\n\ngutter = { bg = \"purple\" }\n",
+            Some(2),
+            "text: \"#fff\" is not a colour",
+        ),
+        ("syntax", "\n\nsyntax = \"nope\"\n", Some(3), "syntax = \"nope\" is not a syntax theme"),
+        ("toml", "[roles]\ntext = { fg = \"red\" \n", Some(2), ""),
+        ("modifier", "[roles]\ntext = { blink = true }\n", Some(2), "blink"),
+        ("palette", "syntax = \"ansi\"\n[terminal]\nforeground = \"#ffffff\"\n", Some(2), "missing field `background`"),
+        ("unknown", "# mine\nextends = \"solarized\"\n", Some(2), "extends = \"solarized\": no theme has that name"),
+        ("on-broken", "extends = \"role\"\n", Some(1), "extends = \"role\": themes/role.toml line 3"),
+        ("circle-a", "extends = \"circle-b\"\n", Some(1), "in a circle"),
+        ("circle-b", "extends = \"circle-a\"\n", Some(1), "in a circle"),
+        ("self", "extends = \"self\"\n", Some(1), "in a circle"),
+        ("tokyo-night", "[roles]\n", None, "built-in theme's name"),
+    ];
+    let mut files: Vec<_> = cases.iter().map(|(name, text, _, _)| user(name, text)).collect();
+    files.push((
+        "unreadable".into(),
+        "themes/unreadable.toml".into(),
+        Err("stream did not contain valid UTF-8".into()),
+    ));
+    let catalogue = Catalogue::from_files(files, Overrides::default());
+    for (name, _, line, says) in cases {
+        let listed = catalogue.list().into_iter().find(|listed| listed.name == name && listed.file.is_some()).unwrap();
+        let problem = listed.problem.unwrap_or_else(|| panic!("{name} is not applied"));
+        let file = format!("themes/{name}.toml");
+        assert!(problem.starts_with(&file), "{name}: names the file: {problem}");
+        if let Some(line) = line {
+            assert!(problem.starts_with(&format!("{file} line {line}: ")), "{name}: names line {line}: {problem}");
+        }
+        assert!(problem.contains(says), "{name}: {problem}");
+        assert!(catalogue.theme(name).unwrap().is_err() || name == "tokyo-night", "{name} is not applied");
+    }
+    assert!(
+        catalogue
+            .list()
+            .iter()
+            .any(|listed| listed.name == "unreadable" && listed.problem.is_some_and(|why| why.contains("UTF-8")))
+    );
+    // The built-in of that name stays; the file is refused.
+    assert_eq!(catalogue.theme("tokyo-night").unwrap().unwrap(), built_in("tokyo-night").unwrap());
+    // Named by the setting: the default instead, with the notice.
+    let (theme, notices) = catalogue.pick(Some("role"), false);
+    assert_eq!(theme.name(), "terminal");
+    let notice = notices.iter().find(|notice| notice.starts_with("theme \"role\"")).expect("a notice for the setting");
+    assert!(
+        notice.contains("themes/role.toml line 3: \"no.such\" is not a role") && notice.ends_with("using terminal"),
+        "{notice}"
+    );
+    // Every other file not applied is told once too.
+    assert_eq!(notices.len(), cases.len() + 1, "{notices:#?}");
+}
+
+#[test]
+fn broken_overrides_are_not_applied_and_name_their_line() {
+    for (text, line, says) in [
+        (
+            "[theme]\nname = \"terminal\"\n[theme.roles]\n\"text.mutd\" = { fg = \"red\" }\n",
+            4,
+            "\"text.mutd\" is not a role",
+        ),
+        ("[theme.roles]\ntext = { fg = \"red\" }\ngutter = { fg = \"#12\" }\n", 3, "gutter: \"#12\" is not a colour"),
+        ("[theme.roles]\ntext = { fg = \"red\", blink = true }\n", 2, "blink"),
+    ] {
+        let overrides = Overrides::parse(text);
+        let problem = overrides.problem().cloned().unwrap_or_else(|| panic!("{text:?} has a problem"));
+        assert_eq!(problem.line(), Some(line), "{text:?}: {problem}");
+        assert!(problem.to_string().contains(says), "{text:?}: {problem}");
+        assert_eq!(overrides.roles().count(), 0, "none apply");
+        let (theme, notices) = Catalogue::from_files(Vec::new(), overrides).pick(Some("terminal"), true);
+        assert_eq!(theme, Theme::terminal(), "the theme without overrides");
+        assert_eq!(
+            notices,
+            [format!(
+                "[theme.roles] not applied: tui.toml line {line}: {}",
+                problem.to_string().split_once(": ").unwrap().1
+            )]
+        );
+    }
+}
+
+#[test]
+fn user_theme_files_are_read_from_the_themes_folder() {
+    let dir = std::env::temp_dir().join(format!("scry-tui-themes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(Catalogue::load(&dir, Overrides::default()).list().len(), names().count(), "no folder, no user themes");
+    std::fs::create_dir_all(dir.join("nested.toml")).unwrap();
+    std::fs::write(dir.join("dusk.toml"), "extends = \"tokyo-night\"\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "not a theme").unwrap();
+    std::fs::write(dir.join("broken.toml"), "[roles]\nnope = {}\n").unwrap();
+    let catalogue = Catalogue::load(&dir, Overrides::default());
+    let user: Vec<_> = catalogue
+        .list()
+        .into_iter()
+        .filter(|listed| listed.file.is_some())
+        .map(|listed| (listed.name, listed.problem.is_some()))
+        .collect();
+    assert_eq!(user, [("broken", true), ("dusk", false)]);
+    assert_eq!(catalogue.theme("dusk").unwrap().unwrap().syntax(), "tokyo-night");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

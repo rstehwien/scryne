@@ -8,9 +8,12 @@
 //! [`Role::mono`] modifiers stand in for what its colour said, so muted
 //! text stays dim and a needed input stays bold, in every theme alike.
 //! Themes are TOML files; the built-in ones (`terminal`, `tokyo-night`,
-//! `catppuccin-latte`, `high-contrast`) are in `style/themes/`, chosen by
-//! [`pick`], and each names the syntax theme it pairs with and, if RGB,
-//! the palette a session's colours draw in.
+//! `catppuccin-latte`, `high-contrast`) are in `style/themes/`; the user's
+//! are files in `themes/` in the client configuration directory, which may
+//! extend another theme, and `[theme.roles]` in `tui.toml` overrides single
+//! roles ([`Catalogue`]). The setting or `COLORTERM` chooses one
+//! ([`Catalogue::pick`]). Each names the syntax theme it pairs with and,
+//! if RGB, the palette a session's colours draw in.
 //!
 //! Content that brings its own colours goes through here too: syntax
 //! highlighting ([`syntax`]), a session's runs ([`Styles::session`]) and
@@ -471,7 +474,7 @@ pub fn diagram_background() -> resvg::tiny_skia::Color {
 
 mod themes;
 
-pub use themes::{built_in, default_name, names, pick, syntax_theme};
+pub use themes::{Catalogue, Listed, Overrides, Problem, built_in, default_name, names, setting_name, syntax_theme};
 
 #[cfg(test)]
 mod tests;

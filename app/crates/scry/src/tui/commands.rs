@@ -143,6 +143,7 @@ pub enum Cmd {
     ShowAreas,
     ResetPlacement,
     ToggleGraphics,
+    Theme,
     NextInput,
     GoToAttention,
     DismissAttention,
@@ -235,7 +236,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 72] = [
+    pub const ALL: [Self; 73] = [
         Self::FindFile,
         Self::NewFileHere,
         Self::NewFolder,
@@ -299,6 +300,7 @@ impl Cmd {
         Self::ShowAreas,
         Self::ResetPlacement,
         Self::ToggleGraphics,
+        Self::Theme,
         Self::NextInput,
         Self::GoToAttention,
         Self::DismissAttention,
@@ -809,6 +811,10 @@ impl Cmd {
                     Needs::Nothing,
                     "Images and diagrams in Preview, or their text",
                 )
+            },
+            Self::Theme => Meta {
+                aliases: "colours colors colour scheme dark light high contrast appearance",
+                ..m("view.theme", "Theme…", Views, 't', Needs::Nothing, "Preview each theme; Enter keeps one")
             },
             Self::NextInput => {
                 m("attention.next-input", "Next item needing input", Attention, 'n', Needs::Nothing, "Open it")

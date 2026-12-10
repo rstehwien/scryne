@@ -22,7 +22,7 @@ use scry::tui::summary;
 use scryne_client::connection::Config;
 use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve};
 use scryne_protocol::methods::{ClientInfo, ClientKind, ClientProfile};
-use scryne_protocol::screen::{Mouse, MouseEncoding, ScreenName, flags};
+use scryne_protocol::screen::{Color, Mouse, MouseEncoding, ScreenName, flags};
 use scryne_protocol::types::Id;
 use scryned::settings::Settings;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -1839,6 +1839,63 @@ fn the_first_start_glyph_check_is_recorded_and_glyphs_overrides_it_for_one_run()
     once.key(Key::Right);
     once.wait_for("· README.md");
     assert!(std::fs::read_to_string(&settings).unwrap().contains("glyphs = \"ascii\""));
+}
+
+/// Whether any cell is drawn on the RGB background `rgb`.
+fn on_background(shot: &Shot, (r, g, b): (u8, u8, u8)) -> bool {
+    shot.rows().iter().flat_map(|row| &row.runs).any(|run| run.bg == Some(Color::Rgb(r, g, b)))
+}
+
+/// 017 Phase 05, spec acceptance 4's Theme part, with a user theme and a
+/// broken one in the client's `themes/`: Theme… previews each theme as the
+/// selection moves, Escape restores the theme in use, and Enter keeps the
+/// choice in `tui.toml` across a restart.
+#[test]
+fn theme_previews_escape_restores_and_enter_persists_across_a_restart() {
+    const TOKYO_NIGHT: (u8, u8, u8) = (0x1a, 0x1b, 0x26);
+    const DUSK: (u8, u8, u8) = (0x01, 0x02, 0x03);
+    let sandbox = Sandbox::new();
+    let themes = sandbox.alpha.client.join("themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    let dusk = "extends = \"tokyo-night\"\n[roles]\nsurface = { fg = \"#c0caf5\", bg = \"#010203\" }\n";
+    std::fs::write(themes.join("dusk.toml"), dusk).unwrap();
+    std::fs::write(themes.join("broken.toml"), "[roles]\nnope = {}\n").unwrap();
+    // No truecolor and no `theme`: `terminal`, without RGB.
+    let tty = sandbox.started(120, 32);
+    let shot = tty.wait_for("themes/broken.toml line 2");
+    assert!(shot.rgb().is_none(), "terminal draws no RGB at {:?}:\n{}", shot.rgb(), shot.text());
+    let open = || {
+        tty.key(Key::Ctrl('p'));
+        tty.type_text("theme");
+        tty.wait_for("› Theme…");
+        tty.key(Key::Enter);
+        tty.wait_for("Built-in and your themes");
+    };
+    open();
+    let shot = tty.wait_for("› terminal  built-in · current");
+    assert!(
+        shot.contains("dusk  themes/dusk.toml") && shot.contains("broken  themes/broken.toml line 2"),
+        "{}",
+        shot.text()
+    );
+    tty.key(Key::Down);
+    tty.wait_until("tokyo-night previewed", |shot| on_background(shot, TOKYO_NIGHT));
+    tty.key(Key::Esc);
+    tty.wait_gone("Built-in and your themes");
+    tty.wait_until("terminal restored", |shot| shot.rgb().is_none());
+
+    open();
+    tty.type_text("dusk");
+    tty.wait_until("dusk previewed", |shot| on_background(shot, DUSK));
+    tty.key(Key::Enter);
+    tty.wait_gone("Built-in and your themes");
+    let settings = std::fs::read_to_string(sandbox.alpha.client.join("tui.toml")).unwrap();
+    assert!(settings.contains("theme = \"dusk\""), "{settings}");
+    tty.key(Key::Ctrl('q'));
+    tty.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
+
+    let again = sandbox.started(120, 32);
+    again.wait_until("dusk kept", |shot| on_background(shot, DUSK));
 }
 
 /// 014 Phase 02, Scenario 3.5: quitting saves the layout, a tab's manual

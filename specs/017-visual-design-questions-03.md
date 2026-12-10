@@ -1,7 +1,7 @@
 # 017-visual-design questions 03
 
-Raised while planning. Implementation goes ahead with each recommendation as a
-draft. Neither is folded into the spec until you answer.
+Raised while planning and implementing. Implementation goes ahead with each
+recommendation as a draft. None is folded into the spec until you answer.
 
 ## Themes
 
@@ -74,3 +74,25 @@ spec does not say what an image does there.
    comes out in the wrong colours anyway. If wrong: half blocks are reduced
    to the 16 colours, or image cells are exempt as content the way session
    RGB is.
+
+## Overrides beside the theme's name
+
+Checked: `specs/017-visual-design-spec.md` Themes 1 and 4,
+`docs/tui-design.md` Themes and configuration. Raised in Phase 05. The spec
+has `theme = "name"` and a `[theme.roles]` table in the same `tui.toml`,
+but TOML cannot make `theme` both a string and a table: a file holding both
+does not parse.
+
+4. Where does the theme's name go when `tui.toml` also has `[theme.roles]`?
+
+   **Recommendation:** `theme` is either a name, `theme = "dusk"`, or a
+   `[theme]` table with `name = "dusk"` beside `[theme.roles]`; Theme…
+   writes `name` into the table when there is one. The common case keeps
+   the spec's one-line form, and `[theme.roles]` stays as the spec and TUI
+   design name it. If wrong: the overrides move to a table of their own,
+   such as `[theme-roles]` beside `[glyph-overrides]`, and `theme` is only
+   ever a name.
+
+   **Draft in use (Phase 05):** both forms are read (`config.rs`,
+   `style::setting_name`); a problem in `[theme.roles]` drops only the
+   overrides, with a notice naming `tui.toml`'s line.

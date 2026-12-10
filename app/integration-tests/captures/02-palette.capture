@@ -1,7 +1,15 @@
-# The command palette, opened with Ctrl+P, then filtered.
+# The command palette, opened with Ctrl+P, then filtered; then Theme…, the
+# theme in use selected.
 key Ctrl+P
 wait "› Find file"
 capture palette
 type "layout"
 wait "› Switch layout"
 capture filtered
+key Esc
+key Ctrl+P
+type "theme"
+wait "› Theme…"
+key Enter
+wait "Built-in and your themes"
+capture theme

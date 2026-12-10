@@ -594,6 +594,7 @@ impl App {
                 let on = self.documents_mut().toggle_graphics();
                 self.notify(if on { "Inline graphics on" } else { "Inline graphics off: their text shows" });
             }
+            Cmd::Theme => self.theme_picker(target),
             Cmd::Save
             | Cmd::Undo
             | Cmd::Redo
@@ -725,6 +726,7 @@ impl App {
                 }
             }
             Pick::Layout(name) => self.switch_layout(&name),
+            Pick::Theme(name) => return self.keep_theme(&name),
             Pick::Scripted(scenario) => {
                 self.open_overlay(Overlay::Scripted(Box::new(super::scripted::Script::new(scenario))));
             }

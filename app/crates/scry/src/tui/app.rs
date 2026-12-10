@@ -38,9 +38,10 @@ use super::newfile::Probes;
 use super::panels::{Filter, Panels, ProjectRef};
 use super::recovery::Recovery;
 use super::render::Job;
-use super::style::{Styles, Theme};
+use super::style::{Catalogue, Styles, Theme};
 use super::summary::Need;
 use super::terminal::Term;
+use super::theming::Theming;
 
 mod connection;
 mod focus;
@@ -66,6 +67,8 @@ pub enum Effect {
     Reconnect(Option<usize>),
     /// Record the chosen glyph set in the client settings.
     SaveGlyphs(GlyphSet),
+    /// Record the chosen theme in the client settings.
+    SaveTheme(String),
     /// Write the client state.
     Persist,
     /// Ask a workspace's connection worker for something.
@@ -80,7 +83,8 @@ pub enum Effect {
 
 /// The model. Its fields are what more than one concern reads; each
 /// concern's own state is in its module's part (`focusing`, `pointing`,
-/// `syncing`, `documents`, `operations`, `probes`, `recovery`, `finder`),
+/// `syncing`, `documents`, `operations`, `probes`, `recovery`, `finder`,
+/// `theming`),
 /// whose fields only that module sees. Every field is private: other
 /// modules read through the accessors below and change the shared fields
 /// through named methods.
@@ -95,6 +99,8 @@ pub struct App {
     stats: Stats,
     /// The active theme and `NO_COLOR`.
     styles: Styles,
+    /// The themes there are, and Theme…'s preview.
+    theming: Theming,
     now: Instant,
     /// A message for the status line, such as a settings problem.
     notice: Option<String>,
@@ -166,6 +172,7 @@ impl App {
             menu: None,
             stats: Stats::default(),
             styles: Styles::terminal(color),
+            theming: Theming::default(),
             now: Instant::now(),
             notice: (!warnings.is_empty()).then(|| warnings.join("; ")),
             width: 40,
@@ -348,7 +355,20 @@ impl App {
     /// Draws with `theme` from now on, keeping whether colour is drawn.
     pub fn set_theme(&mut self, theme: Theme) {
         self.styles = Styles::new(theme, self.styles.color());
-        self.mark_dirty();
+    }
+
+    /// The themes Theme… offers: the built-in ones, the user's and the
+    /// overrides.
+    pub fn set_themes(&mut self, catalogue: Catalogue) {
+        self.theming = Theming::new(catalogue);
+    }
+
+    pub(in crate::tui) fn theming(&self) -> &Theming {
+        &self.theming
+    }
+
+    pub(in crate::tui) fn theming_mut(&mut self) -> &mut Theming {
+        &mut self.theming
     }
 
     /// The time the model reads, as the event loop last set it.

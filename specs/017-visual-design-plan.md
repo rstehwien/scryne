@@ -466,16 +466,16 @@ Goal: `tokyo-night`, `catppuccin-latte` and `high-contrast` ship with their synt
 Goal: user theme files and role overrides load or are refused with their line, and Theme… previews, restores and persists.
 
 ### Tasks
-- [ ] Theme files in the client configuration directory's `themes/`, with
+- [x] Theme files in the client configuration directory's `themes/`, with
       `extends`; `[theme.roles]` in `tui.toml` overrides the active theme.
-- [ ] A file that does not parse, or names an unknown role or colour, is
+- [x] A file that does not parse, or names an unknown role or colour, is
       not applied; the notice names file, line and problem (`toml` spans);
       the previous theme stays.
-- [ ] `Cmd::Theme` (Views category) opens a picker of every theme; moving
+- [x] `Cmd::Theme` (Views category) opens a picker of every theme; moving
       the selection previews; Enter saves `theme` (`config::save_theme`,
       keeping other keys, as `save_glyphs` does); Escape restores.
-- [ ] Unit tests: a user theme, `extends`, an override, broken files.
-- [ ] `tests/tui.rs`: Theme… previews, Escape restores, Enter persists
+- [x] Unit tests: a user theme, `extends`, an override, broken files.
+- [x] `tests/tui.rs`: Theme… previews, Escape restores, Enter persists
       across a restart (spec acceptance 3 and its acceptance 4 Theme part).
 
 ### Acceptance criteria
@@ -492,6 +492,77 @@ Goal: user theme files and role overrides load or are refused with their line, a
 ### Notes
 - A user theme without `extends` takes `terminal`'s syntax and session
   colours.
+
+### Evidence
+
+- **Modules added.** `tui/theming.rs`: `Theming` (the `Catalogue` and the
+  theme in use while Theme… is open, fields private) and `App::theme_picker`
+  (every theme, the one in use selected, `built-in` or its file and
+  `· current` as detail, a broken file listed disabled with its problem),
+  `App::preview_theme` (after each key, click and paste: draws with the
+  selected theme while Theme… is open, with the theme in use when the
+  selection is none or broken, and restores it once the picker closed
+  without a choice, by Escape, Ctrl+K or a click outside) and
+  `App::keep_theme` (draws with it and returns `Effect::SaveTheme`).
+- **Modules changed.** `style/themes.rs`: theme files take `extends`
+  (built-in or user theme, chains resolved, circles refused) and an
+  optional `syntax`; without `extends` a theme starts from no roles and
+  `terminal`'s syntax theme and session colours (questions-03 question 2);
+  `Problem` (line from the `toml` span, and the problem); colours, roles,
+  syntax and `extends` are read with their spans, and the first problem in
+  file order is reported; `Theme::read` (with a base), `Theme::overridden`;
+  `Overrides` (`[theme.roles]` read from `tui.toml`'s text; a problem drops
+  them all); `setting_name` (`theme = "name"` or `[theme] name`);
+  `Catalogue` (`load` of `themes/*.toml`, `from_files`, `list`, `theme`,
+  `pick`, which replaces the free `pick` and returns every notice). A user
+  file with a built-in's name is refused, the built-in kept. `style.rs`:
+  exports and module doc. `config.rs`: `Settings::theme` reads either form,
+  `Settings::theme_roles`; `save_theme` (sets `name` in a `[theme]` table
+  when there is one) beside `save_glyphs`, both through `save`; module doc.
+  `app.rs`: `theming` field, `set_themes`, `theming`/`theming_mut`,
+  `Effect::SaveTheme`; `set_theme` no longer marks the client state dirty
+  (the theme is a setting, and previews would write the state each step).
+  `app/keys.rs`: `Pick::Theme`; `key` and `paste` end with `preview_theme`.
+  `app/mouse.rs`: `mouse` ends with it. `actions.rs`: `Cmd::Theme`,
+  `Pick::Theme`. `commands.rs`: `Cmd::Theme` (`view.theme`, "Theme…",
+  Ctrl+K w t). `mod.rs`: loads the catalogue from `themes/` beside
+  `tui.toml`, writes `SaveTheme`, lists `theming`. `themes/terminal.toml`:
+  the format note covers `extends`. `captures/02-palette.capture`: a
+  `theme` capture of Theme… open on the theme in use.
+- **Tests added:** `style::tests::{a_user_theme_extends_a_theme_or_takes_terminals_syntax_and_session_colours,
+  overrides_change_single_roles_of_whichever_theme_is_active,
+  a_broken_theme_file_is_not_applied_and_its_notice_names_file_line_and_problem,
+  broken_overrides_are_not_applied_and_name_their_line,
+  user_theme_files_are_read_from_the_themes_folder}`,
+  `config::tests::{a_theme_table_names_the_theme_beside_its_role_overrides,
+  saving_the_theme_keeps_other_keys_and_the_theme_table}`,
+  `app::tests::theme_previews_the_selection_escape_restores_and_enter_keeps_it_changing_no_text`
+  (compares `screen::text` before and after a switch),
+  `tests/tui.rs::theme_previews_escape_restores_and_enter_persists_across_a_restart`
+  (a user theme and a broken one in the sandbox client's `themes/`).
+  Changed: `style::tests::theme_files_refuse_unknown_roles_colours_and_syntax_themes`
+  no longer expects a file without `syntax` to be refused (question 2);
+  `style::tests::the_theme_follows_the_setting_or_colorterm` calls
+  `Catalogue::pick`; the ownership test also reads `Theming`.
+- **Test count:** 726 before, 735 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - `theme = "name"` and `[theme.roles]` cannot share one TOML file, so
+    `theme` is also read as a `[theme]` table with `name` beside
+    `[theme.roles]`; raised as `017-visual-design-questions-03.md` question
+    4, with this as its draft.
+  - A problem in `[theme.roles]` drops only the overrides, with a notice
+    naming `tui.toml`'s line; other settings still apply. A wrong shape of
+    `[theme]` itself (an unknown key) refuses the settings as any unknown
+    key does.
+  - At start, besides the configured theme's problem, every user file not
+    applied is told in the notice, so a broken file is seen before Theme…
+    is opened.
+- **Developer observations added to Phase 15:** none.
 
 ## Phase 06 - Icons
 

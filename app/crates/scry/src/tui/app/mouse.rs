@@ -131,6 +131,7 @@ impl App {
     /// Handles a mouse event.
     pub fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
         let mut effects = self.mouse_inner(event);
+        self.preview_theme();
         if self.take_dirty() {
             effects.push(Effect::Persist);
         }

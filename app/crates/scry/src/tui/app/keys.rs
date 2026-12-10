@@ -136,6 +136,8 @@ pub enum Pick {
     Create(Box<Creation>),
     /// Walk through a scripted scenario.
     Scripted(crate::tui::scripted::Scenario),
+    /// Draw with a theme, and keep it.
+    Theme(String),
     /// Compare a document against another Git target.
     DiffTarget {
         workspace: String,
@@ -183,6 +185,7 @@ impl App {
             return Vec::new();
         }
         let mut effects = self.key_inner(key);
+        self.preview_theme();
         if self.take_dirty() {
             effects.push(Effect::Persist);
         }
@@ -341,6 +344,12 @@ impl App {
 
     /// Pasted text: the focused terminal's, as one paste; a picker's query.
     pub fn paste(&mut self, text: &str) -> Vec<Effect> {
+        let effects = self.paste_inner(text);
+        self.preview_theme();
+        effects
+    }
+
+    fn paste_inner(&mut self, text: &str) -> Vec<Effect> {
         if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
             for c in text.chars().filter(|c| !c.is_control()) {
                 picker.push(c);

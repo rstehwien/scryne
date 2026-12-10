@@ -1,12 +1,20 @@
 //! `scry tui`'s own settings, `tui.toml` in the client configuration
-//! directory: the glyph set and per-glyph overrides, the theme, documents
-//! and the keyboard. A missing `glyphs` key means the first-start glyph
-//! check has not been answered. A missing `theme` is `tokyo-night` when
-//! `COLORTERM` is `truecolor` or `24bit`, and `terminal` otherwise.
+//! directory: the glyph set and per-glyph overrides, the theme and role
+//! overrides, documents and the keyboard. A missing `glyphs` key means the
+//! first-start glyph check has not been answered. A missing `theme` is
+//! `tokyo-night` when `COLORTERM` is `truecolor` or `24bit`, and `terminal`
+//! otherwise; it names a built-in theme or a file in `themes/` beside this
+//! one. With role overrides, the name moves into a `[theme]` table, since
+//! TOML cannot have `theme` be both a name and a table:
 //!
 //! ```toml
 //! glyphs = "unicode"
-//! theme = "catppuccin-latte"
+//!
+//! [theme]
+//! name = "catppuccin-latte"
+//!
+//! [theme.roles]
+//! "text.muted" = { fg = "#6c6f85", italic = true }
 //!
 //! [glyph-overrides]
 //! changed = "Δ"
@@ -31,15 +39,23 @@ use serde::Deserialize;
 
 use super::document::Timings;
 use super::glyphs::GlyphSet;
+use super::style::{self, Overrides};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Settings {
     /// `nerd`, `unicode` or `ascii`; absent until the glyph check is answered.
     pub glyphs: Option<String>,
-    /// The theme's name: `terminal`, `tokyo-night`, `catppuccin-latte` or
-    /// `high-contrast`; absent, chosen by `COLORTERM` ([`super::style::pick`]).
+    /// The theme's name: `terminal`, `tokyo-night`, `catppuccin-latte`,
+    /// `high-contrast` or a user theme's; absent, chosen by `COLORTERM`
+    /// ([`style::Catalogue::pick`]). `theme = "name"`, or `name` in a
+    /// `[theme]` table.
+    #[serde(default, deserialize_with = "style::setting_name")]
     pub theme: Option<String>,
+    /// `[theme.roles]`, read apart so that a problem in it drops only the
+    /// overrides.
+    #[serde(skip)]
+    pub theme_roles: Overrides,
     #[serde(default)]
     pub glyph_overrides: BTreeMap<String, String>,
     #[serde(default)]
@@ -117,7 +133,8 @@ impl Settings {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let settings: Self = toml::from_str(text).map_err(|error| error.to_string())?;
+        let mut settings: Self = toml::from_str(text).map_err(|error| error.to_string())?;
+        settings.theme_roles = Overrides::parse(text);
         if let Some(glyphs) = &settings.glyphs
             && GlyphSet::parse(glyphs).is_none()
         {
@@ -140,13 +157,37 @@ impl Settings {
 
 /// Records the chosen glyph set in `path`, keeping the file's other keys.
 pub fn save_glyphs(path: &Path, set: GlyphSet) -> io::Result<()> {
+    save(path, |table| {
+        table.insert("glyphs".into(), toml::Value::String(set.name().into()));
+    })
+}
+
+/// Records the chosen theme in `path`, keeping the file's other keys: as
+/// `name` in its `[theme]` table when it has one, otherwise as `theme`.
+pub fn save_theme(path: &Path, name: &str) -> io::Result<()> {
+    save(path, |table| {
+        let value = toml::Value::String(name.into());
+        match table.get_mut("theme") {
+            Some(toml::Value::Table(theme)) => {
+                theme.insert("name".into(), value);
+            }
+            _ => {
+                table.insert("theme".into(), value);
+            }
+        }
+    })
+}
+
+/// Changes `path`'s settings with `change`, keeping the rest, and writes
+/// them whole.
+fn save(path: &Path, change: impl FnOnce(&mut toml::Table)) -> io::Result<()> {
     let invalid = |error: String| io::Error::new(io::ErrorKind::InvalidData, error);
     let mut table = match std::fs::read_to_string(path) {
         Ok(text) => text.parse::<toml::Table>().map_err(|error| invalid(format!("{}: {error}", path.display())))?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => toml::Table::new(),
         Err(error) => return Err(error),
     };
-    table.insert("glyphs".into(), toml::Value::String(set.name().into()));
+    change(&mut table);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -183,6 +224,46 @@ mod tests {
         let settings = Settings::parse("theme = \"terminal\"\nglyphs = \"unicode\"\n").unwrap();
         assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("terminal"), GlyphSet::Unicode));
         assert_eq!(Settings::parse("").unwrap().theme, None);
+    }
+
+    #[test]
+    fn a_theme_table_names_the_theme_beside_its_role_overrides() {
+        use crate::tui::style::Role;
+        let text = "glyphs = \"ascii\"\n[theme]\nname = \"dusk\"\n[theme.roles]\n\"text.muted\" = { fg = \"red\" }\n";
+        let settings = Settings::parse(text).unwrap();
+        assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("dusk"), GlyphSet::Ascii));
+        assert_eq!(settings.theme_roles.roles().collect::<Vec<_>>(), [Role::TextMuted]);
+        // Overrides with no name: the theme is chosen by COLORTERM.
+        let settings = Settings::parse("[theme.roles]\ntext = { bold = true }\n").unwrap();
+        assert_eq!((settings.theme, settings.theme_roles.roles().count()), (None, 1));
+        // A problem in the overrides drops them alone, keeping the other settings.
+        let settings = Settings::parse("glyphs = \"ascii\"\n[theme.roles]\nnope = {}\n").unwrap();
+        assert_eq!(settings.glyph_set(), GlyphSet::Ascii);
+        assert_eq!(settings.theme_roles.problem().and_then(super::super::style::Problem::line), Some(3));
+        // The table takes `name` and `roles` only.
+        let error = Settings::parse("[theme]\nnmae = \"dusk\"\n").unwrap_err();
+        assert!(error.contains("nmae"), "{error}");
+        assert!(Settings::parse("theme = 3\n").is_err());
+    }
+
+    #[test]
+    fn saving_the_theme_keeps_other_keys_and_the_theme_table() {
+        let dir = std::env::temp_dir().join(format!("scry-tui-theme-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = Settings::path(&dir);
+        save_theme(&path, "catppuccin-latte").unwrap();
+        assert_eq!(Settings::load(&path).unwrap().theme.as_deref(), Some("catppuccin-latte"));
+        std::fs::write(&path, "glyphs = \"ascii\"\ntheme = \"terminal\"\n[documents]\ntemporary-tabs = false\n")
+            .unwrap();
+        save_theme(&path, "high-contrast").unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("high-contrast"), GlyphSet::Ascii));
+        assert!(!settings.documents.temporary_tabs);
+        std::fs::write(&path, "[theme.roles]\ntext = { bold = true }\n").unwrap();
+        save_theme(&path, "dusk").unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!((settings.theme.as_deref(), settings.theme_roles.roles().count()), (Some("dusk"), 1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
