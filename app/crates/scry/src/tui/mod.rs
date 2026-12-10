@@ -276,6 +276,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     app.set_documents(DocSettings {
         temporary_tabs: documents.temporary_tabs,
         graphics: documents.inline_graphics,
+        truecolor: style::truecolor_from_env(),
         timings: documents.timings(),
     });
     if !notices.is_empty() {

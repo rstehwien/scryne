@@ -290,6 +290,28 @@ fn an_image_file_previews_as_a_picture_and_source_says_it_is_binary() {
 }
 
 #[test]
+fn without_truecolor_half_blocks_give_way_to_text_as_with_graphics_off() {
+    let markdown = "# Pictures\n\n![checker](images/checker.png)\n\n```mermaid\nflowchart LR\n  A --> B\n```\n";
+    let mut app = app();
+    // The model's terminal answers no graphics query: half blocks.
+    app.set_documents(DocSettings { truecolor: false, ..app.documents().settings().clone() });
+    open(&mut app, "/s/atlas/README.md", "p1");
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    bytes(&mut app, request, markdown, "rev1");
+    assert!(reads(&settle(&mut app)).is_empty(), "no image is read to be drawn as text");
+    let shown = draw(&mut app);
+    assert!(shown.contains("A --> B") && shown.contains("does not report truecolor"), "{shown}");
+    assert!(!shown.contains('▀') && !shown.contains('▄'), "{shown}");
+
+    open(&mut app, "/s/atlas/images/checker.png", "p1");
+    let [(request, ..)] = reads(&settle(&mut app))[..] else { panic!("one read") };
+    answer(&mut app, request, Ok(Fetched::Bytes(version("png", "i1"), CHECKER.to_vec())));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(shown.contains("The image is not shown") && !shown.contains('▀'), "{shown}");
+}
+
+#[test]
 fn source_preview_and_diff_present_one_document() {
     let mut app = app();
     let text = (1..=60).map(|n| format!("Paragraph {n}.")).collect::<Vec<_>>().join("\n\n");

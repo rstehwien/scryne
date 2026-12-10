@@ -174,20 +174,27 @@ pub fn fragment(shot: &Shot) -> String {
 /// One capture on the review page.
 pub struct Entry<'a> {
     pub script: &'a str,
+    /// The theme of the run that took it, for a script that runs under
+    /// several.
+    pub theme: Option<&'a str>,
     pub capture: &'a str,
     /// The capture's fragment, or none when it has not been written.
     pub fragment: Option<&'a str>,
 }
 
-/// The review page: every entry in order, under its script's and its own
-/// name, with a list of them at the top.
+/// The review page: every entry in order, under its script's, its theme's
+/// and its own name, with a list of them at the top. Entries come grouped:
+/// a script's captures, theme by theme.
 pub fn page(entries: &[Entry]) -> String {
     let mut out = String::from("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
     let _ = write!(out, "<title>Scryne review captures</title>\n{PAGE_STYLE}\n</head>\n<body>\n");
     out.push_str("<h1>Scryne review captures</h1>\n<ol>\n");
     let named = |entry: &Entry| {
         let (script, capture) = (escape(entry.script), escape(entry.capture));
-        (format!("{script}.{capture}"), format!("{script} › {capture}"))
+        match entry.theme.map(escape) {
+            Some(theme) => (format!("{script}.{capture}.{theme}"), format!("{script} › {theme} › {capture}")),
+            None => (format!("{script}.{capture}"), format!("{script} › {capture}")),
+        }
     };
     for entry in entries {
         let (id, label) = named(entry);
@@ -301,8 +308,8 @@ mod tests {
     #[test]
     fn the_page_lists_and_shows_each_capture_in_order_with_nothing_from_outside() {
         let page = page(&[
-            Entry { script: "01-first", capture: "start", fragment: Some("<p>one</p>") },
-            Entry { script: "02-<menu>", capture: "open", fragment: None },
+            Entry { script: "01-first", theme: None, capture: "start", fragment: Some("<p>one</p>") },
+            Entry { script: "02-<menu>", theme: None, capture: "open", fragment: None },
         ]);
         assert!(page.starts_with("<!DOCTYPE html>"), "{page}");
         let heading = |label: &str| page.find(&format!("<h2>{label}</h2>")).unwrap();
@@ -311,5 +318,17 @@ mod tests {
         assert!(page.contains(r##"<a href="#02-&lt;menu&gt;.open">02-&lt;menu&gt; › open</a>"##), "{page}");
         assert!(page.contains("not in this directory yet"), "{page}");
         assert!(!page.contains("://") && !page.contains("src=") && !page.contains("@import"), "{page}");
+    }
+
+    #[test]
+    fn a_themed_capture_is_named_and_linked_with_its_theme() {
+        let page = page(&[
+            Entry { script: "16-tabs", theme: Some("tokyo-night"), capture: "hover", fragment: Some("<p>dark</p>") },
+            Entry { script: "16-tabs", theme: Some("terminal"), capture: "hover", fragment: Some("<p>ansi</p>") },
+        ]);
+        let heading = |label: &str| page.find(&format!("<h2>{label}</h2>")).unwrap();
+        assert!(heading("16-tabs › tokyo-night › hover") < heading("16-tabs › terminal › hover"), "{page}");
+        assert!(page.contains(r##"<a href="#16-tabs.hover.terminal">16-tabs › terminal › hover</a>"##), "{page}");
+        assert!(page.contains(r#"<section id="16-tabs.hover.tokyo-night">"#), "{page}");
     }
 }

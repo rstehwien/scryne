@@ -249,15 +249,19 @@ Goal: every cell is drawn through a named role resolved by one style module, wit
 Goal: capture scripts choose a theme and environment, and every capture is checked for RGB under `terminal`, 16 colours and `NO_COLOR`.
 
 ### Tasks
-- [ ] Capture format (`src/capture.rs`, `captures/README.md`): leading
+- [x] Capture format (`src/capture.rs`, `captures/README.md`): leading
       steps `theme NAME` (writes `theme` to the sandbox client's `tui.toml`),
       `env NAME VALUE`, `glyphs SET`, and `themes A B C` to run the script
       once per theme with captures named `<capture>.<theme>`.
-- [ ] `Sandbox::tui_with` pins `COLORTERM` (empty unless a step sets it).
-- [ ] `tests/captures.rs`: each script also runs as `theme terminal`, with
+- [x] `Sandbox::tui_with` pins `COLORTERM` (empty unless a step sets it).
+- [x] `tests/captures.rs`: each script also runs as `theme terminal`, with
       `COLORTERM` empty and no theme, and with `NO_COLOR=1`; each capture's
       runs (`Shot` fg and bg) hold no `Color::Rgb`.
-- [ ] The HTML index groups a script's captures by theme.
+- [x] The HTML index groups a script's captures by theme.
+
+- [x] Preview draws an image as half blocks only when `COLORTERM` reports
+      truecolor; otherwise as with inline graphics off (draft answer to
+      `017-visual-design-questions-03.md` question 3).
 
 ### Acceptance criteria
 - Spec acceptance 1's capture half passes for all existing scripts.
@@ -275,6 +279,76 @@ Goal: capture scripts choose a theme and environment, and every capture is check
 ### Notes
 - `theme` works only after Phase 04 adds the setting; until then the
   harness writes it and the TUI ignores it.
+
+### Evidence
+
+- **Modules changed.** `integration-tests/src/capture.rs`: `Script` gains
+  `setup: Setup` (start size, `theme`, `themes`, `env`, `glyphs`), filled
+  by leading steps that must come before every other step (a later `size`
+  is still a resize); `Variant` (theme plus the whole pinned environment);
+  `Script::runs` (one run, or one per theme of `themes`, grouped under
+  that theme) and `Script::checks` (`terminal` theme; no theme and
+  `COLORTERM` empty; `NO_COLOR=1` over the first theme); `run` takes a
+  variant, writes the theme and starts with the script's glyphs and env,
+  restarts included; `check` runs the review runs, then each check variant
+  not already run, collects every capture with an RGB cell (capture,
+  variant, cell, glyph) and fails after writing the review page; capture
+  files are `<script>.<capture>.<theme>.html` for `themes` runs.
+  `src/sandbox.rs`: `tui_with` pins `COLORTERM` empty (the host daemon sets
+  `truecolor` in every session); `started_with` (glyph set and env);
+  `write_theme` (writes `theme` to alpha's client `tui.toml`, keeping other
+  keys). `src/shot.rs`: `Shot::rgb`. `src/html.rs`: `Entry::theme`; labels
+  and anchors carry the theme. `captures/README.md`: the new steps, file
+  names, runs and check. `crates/scry/src/tui/config.rs`: `Settings`
+  accepts `theme` (otherwise `deny_unknown_fields` would reject the file
+  and show a notice; Phase 04 gives it meaning).
+- **Half blocks need truecolor** (the task added after the RGB check found
+  Preview's half-block images). `style::truecolor` and
+  `truecolor_from_env` read `COLORTERM` (`truecolor` or `24bit`);
+  `DocSettings::truecolor` (default true for models; `tui/mod.rs` sets it
+  from the environment); `docview::pictures_off` gives Preview's reason
+  for drawing no pictures: inline graphics off, or half blocks without
+  truecolor ("the terminal has no graphics protocol and does not report
+  truecolor (COLORTERM)"). Embedded images, diagrams and image files then
+  show their text exactly as with graphics off; a graphics protocol is
+  unaffected.
+- **Tests added:** `capture::tests::{leading_steps_set_up_the_run_before_scry_tui_starts,
+  a_script_runs_once_or_once_per_theme_and_is_checked_without_rgb,
+  leading_steps_are_refused_naming_the_line}`,
+  `html::tests::a_themed_capture_is_named_and_linked_with_its_theme`,
+  `shot::tests::the_first_rgb_cell_is_found_in_either_colour`,
+  `config::tests::a_theme_is_accepted`,
+  `style::tests::colorterm_reports_truecolor_as_truecolor_or_24bit`,
+  `docview::tests::without_truecolor_half_blocks_give_way_to_text_as_with_graphics_off`;
+  `a_script_lists_its_steps_and_captures` reads the start size from `setup`.
+- **Test count:** 708 before, 716 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Finding (resolved).** With no graphics protocol, Preview drew images as
+  RGB half blocks under every theme, failing the check for `06`, `08`,
+  `09`, `11` and `13` under `terminal` and 16 colours (`NO_COLOR` passed:
+  crossterm writes no colour then). Settled by the task above, the draft
+  answer to `017-visual-design-questions-03.md` question 3.
+- **Finding (open).** The `NO_COLOR` check looks only for RGB, so it does
+  not show that inline Markdown code is no longer marked under `NO_COLOR`
+  (Phase 02); that stays open.
+- **Deviations.**
+  - Each run has its own sandbox rather than one per script: scripts
+    change files, drafts and sessions (`11`, `14`, `15`), so a second run
+    on the same sandbox would start elsewhere. A check whose variant a
+    review run already is reuses it, so a script with no theme runs three
+    times. The captures test takes about 40 s locally (11 s before).
+  - `tui.toml` accepts `theme` now (`Settings::theme`, unused until Phase
+    04): `deny_unknown_fields` would otherwise reject the file.
+  - The review captures run without truecolor, so their Preview images now
+    show text with the new reason instead of half blocks.
+    `13-narrow-column` waits for `↳ ` instead of the external image's
+    reason, which every image now shares there. `tests/tui.rs` sets
+    `truecolor: true` where it builds `DocSettings` (no assertion changed).
+- **Developer observations added to Phase 15:** none.
 
 ## Phase 04 - Built-in themes and session colours
 

@@ -35,6 +35,9 @@ use super::glyphs::GlyphSet;
 pub struct Settings {
     /// `nerd`, `unicode` or `ascii`; absent until the glyph check is answered.
     pub glyphs: Option<String>,
+    /// The theme's name. Accepted so that review captures can set it; the
+    /// themes it chooses come with 017 Phase 04.
+    pub theme: Option<String>,
     #[serde(default)]
     pub glyph_overrides: BTreeMap<String, String>,
     #[serde(default)]
@@ -171,6 +174,13 @@ mod tests {
         let backwards = Settings::parse("[documents]\nrefresh-quiet-ms = 60000\n").unwrap_err();
         assert!(backwards.contains("must not exceed"), "{backwards}");
         assert!(Settings::parse("[documents]\nrefresh-max-wait-ms = 0\n").is_err());
+    }
+
+    #[test]
+    fn a_theme_is_accepted() {
+        let settings = Settings::parse("theme = \"terminal\"\nglyphs = \"unicode\"\n").unwrap();
+        assert_eq!((settings.theme.as_deref(), settings.glyph_set()), (Some("terminal"), GlyphSet::Unicode));
+        assert_eq!(Settings::parse("").unwrap().theme, None);
     }
 
     #[test]

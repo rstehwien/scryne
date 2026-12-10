@@ -239,3 +239,12 @@ fn the_colour_check_finds_each_way_of_naming_one() {
     let gated = "#[cfg(test)]\nfn helper() {}\nconst C: Color = Color::Red;\n";
     assert_eq!(colour_uses(gated).len(), 1, "only a test module is skipped");
 }
+
+#[test]
+fn colorterm_reports_truecolor_as_truecolor_or_24bit() {
+    use std::ffi::OsStr;
+    assert!(truecolor(Some(OsStr::new("truecolor"))) && truecolor(Some(OsStr::new("24bit"))));
+    for other in [None, Some(""), Some("256color"), Some("yes"), Some("TrueColor")] {
+        assert!(!truecolor(other.map(OsStr::new)), "{other:?}");
+    }
+}

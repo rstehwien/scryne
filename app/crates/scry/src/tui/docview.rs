@@ -52,12 +52,29 @@ const PICTURE_ROWS: u16 = 40;
 pub struct DocSettings {
     pub temporary_tabs: bool,
     pub graphics: bool,
+    /// `COLORTERM` reports truecolor. Without it, and with no graphics
+    /// protocol, Preview draws no half blocks: their RGB would come out in
+    /// the wrong colours, so images show their text as with graphics off.
+    pub truecolor: bool,
     pub timings: Timings,
 }
 
 impl Default for DocSettings {
     fn default() -> Self {
-        Self { temporary_tabs: true, graphics: true, timings: Timings::default() }
+        Self { temporary_tabs: true, graphics: true, truecolor: true, timings: Timings::default() }
+    }
+}
+
+/// Why Preview draws no pictures: inline graphics are off, or the terminal
+/// has no graphics protocol and does not report truecolor. None when it
+/// draws them.
+fn pictures_off(settings: &DocSettings, protocol: ratatui_image::picker::ProtocolType) -> Option<&'static str> {
+    if !settings.graphics {
+        Some("inline graphics are off; Ctrl+K w i shows them")
+    } else if protocol == ratatui_image::picker::ProtocolType::Halfblocks && !settings.truecolor {
+        Some("the terminal has no graphics protocol and does not report truecolor (COLORTERM)")
+    } else {
+        None
     }
 }
 
@@ -477,7 +494,8 @@ impl App {
     /// The renderings a view on screen needs, and the images its Preview
     /// embeds.
     fn render_jobs(&mut self, view: &Shown, effects: &mut Vec<Effect>) {
-        let (styles, graphics) = (self.styles().clone(), self.documents().settings().graphics);
+        let styles = self.styles().clone();
+        let off = pictures_off(self.documents().settings(), self.graphics().protocol_type());
         let picker = Box::new(self.graphics().clone());
         let protocol = format!("{:?} {:?}", self.graphics().protocol_type(), self.graphics().font_size());
         let format = document::format_of(&view.key.1);
@@ -530,9 +548,8 @@ impl App {
                 let stamp = format!("{cols}x{rows} {protocol}");
                 for (embed, place) in embeds.into_iter().zip(places) {
                     let visual = visual_key(&embed);
-                    if !graphics {
-                        let off = "inline graphics are off; Ctrl+K w i shows them".to_string();
-                        doc.pictures.insert(visual, ("off".into(), Slot::Failed(off)));
+                    if let Some(off) = off {
+                        doc.pictures.insert(visual, ("off".into(), Slot::Failed(off.to_string())));
                         continue;
                     }
                     let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
@@ -571,7 +588,9 @@ impl App {
             }
             (Presentation::Preview, Format::Image { svg }) => {
                 let visual = "document".to_string();
-                if graphics {
+                if let Some(off) = off {
+                    doc.pictures.insert(visual, ("off".into(), Slot::Failed(off.to_string())));
+                } else {
                     let stamp = format!("{generation} {width}x{height} {protocol}");
                     let made = doc.pictures.get(&visual).map(|(stamp, _)| stamp.clone());
                     let bytes = content.map(|content| content.bytes).unwrap_or_default();
@@ -582,9 +601,6 @@ impl App {
                         rows: height,
                         picker,
                     }));
-                } else {
-                    let off = "inline graphics are off; Ctrl+K w i shows them".to_string();
-                    doc.pictures.insert(visual, ("off".into(), Slot::Failed(off)));
                 }
             }
             (Presentation::Diff, _) => {

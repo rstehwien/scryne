@@ -77,7 +77,8 @@ impl Sandbox {
     }
 
     /// [`Sandbox::tui`] with `env` set last, over the sandbox's own
-    /// settings, such as `STY` for a run inside GNU screen.
+    /// settings, such as `STY` for a run inside GNU screen. `NO_COLOR`,
+    /// `COLORTERM`, `TMUX` and `STY` are empty unless `env` sets them.
     pub fn tui_with(&self, cols: u16, rows: u16, args: &[&str], env_on_top: &[(&str, &str)]) -> Tty {
         let scry = programs::scry().to_string_lossy().into_owned();
         let mut argv: Vec<String> = if cfg!(windows) {
@@ -92,9 +93,9 @@ impl Sandbox {
             .into_iter()
             .map(|(name, value)| (name.to_string(), value.to_string_lossy().into_owned()))
             .collect();
-        // Colours on, and no multiplexer, whatever the developer's own
-        // environment says.
-        env.extend(["NO_COLOR", "TMUX", "STY"].map(|name| (name.to_string(), String::new())));
+        // Colours on, no truecolor claimed, and no multiplexer, whatever the
+        // developer's own environment or the host daemon's sessions say.
+        env.extend(["NO_COLOR", "COLORTERM", "TMUX", "STY"].map(|name| (name.to_string(), String::new())));
         env.extend(env_on_top.iter().map(|(name, value)| ((*name).to_string(), (*value).to_string())));
         Tty::start(&self.host, Launch { argv, env, cwd: self.host.work.clone(), cols, rows })
     }
@@ -102,11 +103,37 @@ impl Sandbox {
     /// [`Sandbox::tui`] with the Unicode glyph set, once its first screen,
     /// the Projects navigator with both workspaces, is drawn.
     pub fn started(&self, cols: u16, rows: u16) -> Tty {
-        let tty = self.tui(cols, rows, &["--glyphs", "unicode"]);
+        self.started_with(cols, rows, "unicode", &[])
+    }
+
+    /// [`Sandbox::started`] with the glyph set `glyphs` and `env` as
+    /// [`Sandbox::tui_with`] takes it.
+    pub fn started_with(&self, cols: u16, rows: u16, glyphs: &str, env: &[(&str, &str)]) -> Tty {
+        let tty = self.tui_with(cols, rows, &["--glyphs", glyphs], env);
         tty.wait_until("both workspaces' projects", |shot| {
             ["atlas", "notes", "beacon"].iter().all(|name| shot.contains(name))
         });
         tty
+    }
+
+    /// Sets `theme` in alpha's client `tui.toml`, which `scry tui` reads,
+    /// keeping the file's other keys. `theme` is lowercase letters, digits
+    /// and hyphens, as capture scripts name themes.
+    pub fn write_theme(&self, theme: &str) {
+        assert!(
+            theme.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "a theme's name is lowercase letters, digits and hyphens: {theme}"
+        );
+        let path = self.alpha.client.join("tui.toml");
+        let rest = std::fs::read_to_string(&path).unwrap_or_default();
+        let kept: Vec<&str> = rest
+            .lines()
+            .filter(|line| !["theme ", "theme="].iter().any(|key| line.trim_start().starts_with(key)))
+            .collect();
+        // A top-level key goes before any table.
+        let text = format!("theme = \"{theme}\"\n{}", kept.join("\n"));
+        std::fs::create_dir_all(&self.alpha.client).unwrap();
+        std::fs::write(&path, text).unwrap();
     }
 }
 

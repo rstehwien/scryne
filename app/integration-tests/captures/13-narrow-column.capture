@@ -1,5 +1,6 @@
-# README.md moved to the narrow Agents column: Preview's fallback reasons,
-# such as the external image's, are cut at the column's width, not wrapped.
+# README.md moved to the narrow Agents column: Preview's fallback reasons
+# are cut at the column's width, not wrapped. Without truecolor every image
+# gives the same reason; with it, the external image gives its own.
 click "atlas"
 key Right
 wait "· README.md"
@@ -9,5 +10,5 @@ wait "[ Source │ Preview │ Diff ] Following file"
 drag "README.md ━" to "Agents is empty." +4,6
 drop
 wait "Documents is empty."
-wait "↳ an external image"
+wait "↳ "
 capture narrow-preview

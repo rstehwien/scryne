@@ -2,7 +2,7 @@
 //! colours and attributes, also read as text by cell. Coordinates are
 //! 0-based cells, column first.
 
-use scryne_protocol::screen::{RowData, Run, Screen, ScreenName};
+use scryne_protocol::screen::{Color, RowData, Run, Screen, ScreenName};
 
 /// One screen, as the daemon's checkpoint and updates left it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +115,22 @@ impl Shot {
         self.find(needle).is_some()
     }
 
+    /// The first cell, `(col, row)`, whose foreground or background is an
+    /// RGB colour rather than a palette index or the default.
+    pub fn rgb(&self) -> Option<(u16, u16)> {
+        let narrow = |n: u64| u16::try_from(n).expect("a terminal's size fits u16");
+        self.rows().iter().enumerate().find_map(|(index, row)| {
+            let mut col = 0;
+            for run in &row.runs {
+                if [&run.fg, &run.bg].into_iter().flatten().any(|color| matches!(color, Color::Rgb(..))) {
+                    return Some((narrow(col), narrow(u64::try_from(index).expect("a row's index fits u64"))));
+                }
+                col += run.columns();
+            }
+            None
+        })
+    }
+
     /// The run covering cell `col` of row `row`: its colours and flags.
     pub fn run_at(&self, col: u16, row: u16) -> Option<&Run> {
         let mut at = 0;
@@ -189,5 +205,19 @@ mod tests {
         assert_eq!(shot.run_at(5, 0).and_then(|run| run.flags), Some(flags::BOLD));
         assert_eq!(shot.run_at(3, 0).and_then(|run| run.text.clone()), Some("界".into()));
         assert_eq!(shot.find("zz"), None);
+    }
+
+    #[test]
+    fn the_first_rgb_cell_is_found_in_either_colour() {
+        let indexed = Run { fg: Some(Color::Index(1)), bg: Some(Color::Index(4)), ..run(2, Some("ab")) };
+        let shot = sample(vec![RowData { wrapped: false, runs: vec![indexed.clone(), run(2, None)] }]);
+        assert_eq!(shot.rgb(), None);
+        let rgb_bg = Run { bg: Some(Color::Rgb(26, 27, 38)), ..run(1, None) };
+        let rgb_fg = Run { fg: Some(Color::Rgb(192, 202, 245)), ..run(1, Some("x")) };
+        let shot = sample(vec![
+            RowData { wrapped: false, runs: vec![indexed.clone(), run(2, None)] },
+            RowData { wrapped: false, runs: vec![indexed, rgb_bg, rgb_fg] },
+        ]);
+        assert_eq!(shot.rgb(), Some((2, 1)));
     }
 }

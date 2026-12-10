@@ -339,6 +339,16 @@ impl Theme {
     }
 }
 
+/// Whether `COLORTERM` reports truecolor.
+pub fn truecolor_from_env() -> bool {
+    truecolor(std::env::var_os("COLORTERM").as_deref())
+}
+
+/// Whether a `COLORTERM` value reports truecolor: `truecolor` or `24bit`.
+pub fn truecolor(colorterm: Option<&std::ffi::OsStr>) -> bool {
+    colorterm.is_some_and(|value| value == "truecolor" || value == "24bit")
+}
+
 /// False when `NO_COLOR` is set to anything but the empty string.
 pub fn color_from_env() -> bool {
     std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())

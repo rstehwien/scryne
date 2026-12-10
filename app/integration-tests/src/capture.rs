@@ -1,7 +1,10 @@
 //! Review captures: named scripts in `captures/` that drive `scry tui` in
 //! the [`Sandbox`] and capture its screen between steps, rendered as HTML
-//! into one review page. `captures/README.md` describes the format.
+//! into one review page. Each script also runs under the `terminal` theme,
+//! with 16 colours and with `NO_COLOR`, and fails if any capture there draws
+//! an RGB colour. `captures/README.md` describes the format.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -15,17 +18,59 @@ use crate::terminal::Tty;
 /// The terminal's size when a script names none.
 pub const SIZE: (u16, u16) = (120, 32);
 
+/// The glyph set `scry tui` starts with when a script names none.
+pub const GLYPHS: &str = "unicode";
+
 /// A parsed capture script.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Script {
     /// The file's name without `.capture`.
     pub name: String,
+    /// What its leading steps set before `scry tui` starts.
+    pub setup: Setup,
     pub steps: Vec<Step>,
+}
+
+/// What a script's leading steps set: they come before every step that
+/// drives `scry tui`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// The size `scry tui` starts at.
+    pub size: (u16, u16),
+    /// `theme` in the sandbox client's `tui.toml`.
+    pub theme: Option<String>,
+    /// The themes the script runs under, once each, its captures named
+    /// `<capture>.<theme>`; none runs it once.
+    pub themes: Vec<String>,
+    /// Variables set over the sandbox's own.
+    pub env: BTreeMap<String, String>,
+    /// The glyph set `scry tui` starts with; [`GLYPHS`] when none is named.
+    pub glyphs: Option<String>,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self { size: SIZE, theme: None, themes: Vec::new(), env: BTreeMap::new(), glyphs: None }
+    }
+}
+
+/// The variables the sandbox pins for `scry tui`, empty unless a script
+/// sets them: colour on, and no truecolor claimed.
+const PINNED: [&str; 2] = ["COLORTERM", "NO_COLOR"];
+
+/// One way of running a script: the theme written to `tui.toml` and the
+/// environment over the sandbox's. Two runs with equal variants draw the
+/// same screens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    pub theme: Option<String>,
+    /// Every variable set, the pinned ones included.
+    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// As the first step, the size `scry tui` starts at; later, a resize.
+    /// A resize; a leading `size` is [`Setup::size`].
     Size(u16, u16),
     Keys(Vec<Key>),
     Type(String),
@@ -61,6 +106,45 @@ impl Script {
             _ => None,
         })
     }
+
+    /// The glyph set `scry tui` starts with.
+    pub fn glyphs(&self) -> &str {
+        self.setup.glyphs.as_deref().unwrap_or(GLYPHS)
+    }
+
+    /// The environment its runs share: the pinned variables, then its own.
+    fn env(&self) -> BTreeMap<String, String> {
+        let mut env: BTreeMap<String, String> = PINNED.map(|name| (name.to_string(), String::new())).into();
+        env.extend(self.setup.env.clone());
+        env
+    }
+
+    /// The runs whose captures the review page shows, each with the theme
+    /// it groups them under: one per theme of `themes`, or one run.
+    pub fn runs(&self) -> Vec<(Option<String>, Variant)> {
+        if self.setup.themes.is_empty() {
+            return vec![(None, Variant { theme: self.setup.theme.clone(), env: self.env() })];
+        }
+        let themed = |theme: &String| (Some(theme.clone()), Variant { theme: Some(theme.clone()), env: self.env() });
+        self.setup.themes.iter().map(themed).collect()
+    }
+
+    /// The runs that must draw no RGB colour, each with what it checks:
+    /// the `terminal` theme, no theme and no truecolor (16 colours), and
+    /// `NO_COLOR` over the script's (first) theme.
+    pub fn checks(&self) -> [(&'static str, Variant); 3] {
+        let with = |name: &str, value: &str| {
+            let mut env = self.env();
+            env.insert(name.to_string(), value.to_string());
+            env
+        };
+        let theme = self.setup.themes.first().or(self.setup.theme.as_ref()).cloned();
+        [
+            ("the terminal theme", Variant { theme: Some("terminal".into()), env: self.env() }),
+            ("16 colours", Variant { theme: None, env: with("COLORTERM", "") }),
+            ("NO_COLOR", Variant { theme, env: with("NO_COLOR", "1") }),
+        ]
+    }
 }
 
 /// Whether `name` may name a script or a capture, and so a file.
@@ -68,19 +152,34 @@ fn named(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The steps that may only lead a script, before `scry tui` starts.
+const LEADING: [&str; 4] = ["theme", "themes", "env", "glyphs"];
+
 /// Parses the script `name`; an error names the line.
 pub fn parse(name: &str, source: &str) -> Result<Script, String> {
     if !named(name) {
         return Err(format!("a script's name is lowercase letters, digits and hyphens: {name}"));
     }
-    let mut script = Script { name: name.to_string(), steps: Vec::new() };
+    let mut script = Script { name: name.to_string(), setup: Setup::default(), steps: Vec::new() };
     let mut held = false;
+    let mut sized = false;
     for (index, line) in source.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let step = step(line, &mut held, &script).map_err(|why| format!("{name} line {}: {why}", index + 1))?;
+        let at = |why: String| format!("{name} line {}: {why}", index + 1);
+        let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(word, rest)| (word, rest.trim()));
+        let leading = script.steps.is_empty() && (LEADING.contains(&word) || (word == "size" && !sized));
+        if leading {
+            lead(word, rest, &mut script.setup).map_err(at)?;
+            sized |= word == "size";
+            continue;
+        }
+        if LEADING.contains(&word) {
+            return Err(at(format!("{word} comes before every other step")));
+        }
+        let step = step(word, rest, &mut held, &script).map_err(at)?;
         script.steps.push(step);
     }
     if script.captures().next().is_none() {
@@ -89,11 +188,76 @@ pub fn parse(name: &str, source: &str) -> Result<Script, String> {
     Ok(script)
 }
 
-/// One line's step; `held` says whether a drag holds the button.
-fn step(line: &str, held: &mut bool, script: &Script) -> Result<Step, String> {
-    let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(word, rest)| (word, rest.trim()));
+/// A leading step, into `setup`.
+fn lead(word: &str, rest: &str, setup: &mut Setup) -> Result<(), String> {
     match word {
-        "size" => size(rest),
+        "size" => setup.size = size(rest)?,
+        "theme" if setup.theme.is_some() => return Err("a second theme".into()),
+        "themes" if !setup.themes.is_empty() => return Err("a second themes".into()),
+        "theme" | "themes" if setup.theme.is_some() || !setup.themes.is_empty() => {
+            return Err("theme and themes together".into());
+        }
+        "theme" => setup.theme = Some(theme(rest)?),
+        "themes" => {
+            for name in rest.split_whitespace() {
+                let name = theme(name)?;
+                if setup.themes.contains(&name) {
+                    return Err(format!("themes names {name} twice"));
+                }
+                setup.themes.push(name);
+            }
+            if setup.themes.is_empty() {
+                return Err("themes needs at least one theme".into());
+            }
+        }
+        "glyphs" if setup.glyphs.is_some() => return Err("a second glyphs".into()),
+        "glyphs" if ["nerd", "unicode", "ascii"].contains(&rest) => setup.glyphs = Some(rest.to_string()),
+        "glyphs" => return Err(format!("glyphs is nerd, unicode or ascii, not {rest:?}")),
+        "env" => {
+            let (name, value) = variable(rest)?;
+            if setup.env.contains_key(&name) {
+                return Err(format!("a second env {name}"));
+            }
+            setup.env.insert(name, value);
+        }
+        _ => unreachable!("{word} is not a leading step"),
+    }
+    Ok(())
+}
+
+/// A theme's name: it names files, as a capture's does.
+fn theme(rest: &str) -> Result<String, String> {
+    if named(rest) {
+        Ok(rest.to_string())
+    } else {
+        Err(format!("a theme's name is lowercase letters, digits and hyphens: {rest}"))
+    }
+}
+
+/// `NAME VALUE`: a variable's name, and one word or text in double quotes.
+fn variable(rest: &str) -> Result<(String, String), String> {
+    let (name, value) = rest.split_once(char::is_whitespace).ok_or("env NAME VALUE")?;
+    let well_formed =
+        name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !name.starts_with(|c: char| c.is_ascii_digit());
+    if !well_formed {
+        return Err(format!("a variable's name is letters, digits and underscores: {name}"));
+    }
+    let value = value.trim();
+    let value = if value.starts_with('"') {
+        only_text(value)?
+    } else if value.contains(char::is_whitespace) {
+        return Err(format!("a value with spaces goes in double quotes: {value}"));
+    } else {
+        value.to_string()
+    };
+    Ok((name.to_string(), value))
+}
+
+/// One line's step, after the leading ones; `held` says whether a drag
+/// holds the button.
+fn step(word: &str, rest: &str, held: &mut bool, script: &Script) -> Result<Step, String> {
+    match word {
+        "size" => size(rest).map(|(cols, rows)| Step::Size(cols, rows)),
         "key" => {
             let keys = rest.split_whitespace().map(key).collect::<Result<Vec<_>, _>>()?;
             if keys.is_empty() { Err("key needs at least one key".into()) } else { Ok(Step::Keys(keys)) }
@@ -130,10 +294,10 @@ fn step(line: &str, held: &mut bool, script: &Script) -> Result<Step, String> {
     }
 }
 
-fn size(rest: &str) -> Result<Step, String> {
+fn size(rest: &str) -> Result<(u16, u16), String> {
     let sizes: Vec<u16> = rest.split_whitespace().filter_map(|n| n.parse().ok()).filter(|&n| n > 0).collect();
     match (rest.split_whitespace().count(), sizes.as_slice()) {
-        (2, &[cols, rows]) => Ok(Step::Size(cols, rows)),
+        (2, &[cols, rows]) => Ok((cols, rows)),
         _ => Err("size COLS ROWS, each 1 to 65535".into()),
     }
 }
@@ -269,19 +433,22 @@ pub struct Taken {
 const QUIET: Duration = Duration::from_millis(300);
 const SETTLE: Duration = Duration::from_secs(5);
 
-/// Runs `script` against a new sandbox: `scry tui` with the Unicode glyph
-/// set, once its first screen shows both workspaces.
-pub fn run(script: &Script) -> Vec<Taken> {
-    let ((cols, rows), steps) = match script.steps.split_first() {
-        Some((Step::Size(cols, rows), rest)) => ((*cols, *rows), rest),
-        _ => (SIZE, script.steps.as_slice()),
-    };
+/// Runs `script` as `variant` against a new sandbox: `scry tui` with the
+/// script's glyph set, once its first screen shows both workspaces. Each
+/// run has its own sandbox, since a script may change files, drafts and
+/// sessions a second run would start from.
+pub fn run(script: &Script, variant: &Variant) -> Vec<Taken> {
     let sandbox = Sandbox::new();
-    let mut size = (cols, rows);
-    let mut tty = sandbox.started(cols, rows);
+    if let Some(theme) = &variant.theme {
+        sandbox.write_theme(theme);
+    }
+    let env: Vec<(&str, &str)> = variant.env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let start = |(cols, rows): (u16, u16)| sandbox.started_with(cols, rows, script.glyphs(), &env);
+    let mut size = script.setup.size;
+    let mut tty = start(size);
     let mut held = None;
     let mut taken = Vec::new();
-    for step in steps {
+    for step in &script.steps {
         match step {
             Step::Size(cols, rows) => {
                 size = (*cols, *rows);
@@ -306,7 +473,7 @@ pub fn run(script: &Script) -> Vec<Taken> {
             Step::Restart(text) => {
                 sandbox.wait_for_draft(text);
                 sandbox.crash(&tty);
-                tty = sandbox.started(size.0, size.1);
+                tty = start(size);
             }
             Step::Capture(name) => taken.push(Taken { name: name.clone(), shot: settled(&tty) }),
         }
@@ -360,45 +527,89 @@ pub fn output() -> Option<PathBuf> {
     Some(std::env::current_dir().expect("the test's working directory").join(dir))
 }
 
-/// A capture's file in the output directory.
-fn file(script: &str, capture: &str) -> String {
-    format!("{script}.{capture}.html")
+/// A capture's file in the output directory: `<script>.<capture>.html`,
+/// or `<script>.<capture>.<theme>.html` for a run of `themes`.
+fn file(script: &str, theme: Option<&str>, capture: &str) -> String {
+    match theme {
+        Some(theme) => format!("{script}.{capture}.{theme}.html"),
+        None => format!("{script}.{capture}.html"),
+    }
 }
 
 /// Tests write in turn, so each index sees every capture written before it.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Writes `taken`'s captures of `script` to `dir`, each as its HTML
+/// Writes the captures `runs` took of `script` to `dir`, each as its HTML
 /// fragment, and `index.html` again: every script's captures in order,
-/// those this directory has.
-pub fn write(dir: &Path, script: &Script, taken: &[Taken]) {
+/// grouped by theme, those this directory has.
+pub fn write(dir: &Path, script: &Script, runs: &[(Option<String>, Vec<Taken>)]) {
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     std::fs::create_dir_all(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
-    for Taken { name, shot } in taken {
-        let path = dir.join(file(&script.name, name));
-        std::fs::write(&path, html::fragment(shot)).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    for (theme, taken) in runs {
+        for Taken { name, shot } in taken {
+            let path = dir.join(file(&script.name, theme.as_deref(), name));
+            std::fs::write(&path, html::fragment(shot)).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        }
     }
     let scripts: Vec<Script> = names().iter().map(|name| load(name)).collect();
-    let shown: Vec<(&str, &str, Option<String>)> = scripts
+    let shown: Vec<(&str, Option<String>, &str, Option<String>)> = scripts
         .iter()
-        .flat_map(|script| script.captures().map(move |capture| (script.name.as_str(), capture)))
-        .map(|(script, capture)| (script, capture, std::fs::read_to_string(dir.join(file(script, capture))).ok()))
+        .flat_map(|script| {
+            script.runs().into_iter().flat_map(move |(theme, _)| {
+                script.captures().map(move |capture| (script.name.as_str(), theme.clone(), capture))
+            })
+        })
+        .map(|(script, theme, capture)| {
+            let fragment = std::fs::read_to_string(dir.join(file(script, theme.as_deref(), capture))).ok();
+            (script, theme, capture, fragment)
+        })
         .collect();
     let entries: Vec<Entry> = shown
         .iter()
-        .map(|(script, capture, fragment)| Entry { script, capture, fragment: fragment.as_deref() })
+        .map(|(script, theme, capture, fragment)| Entry {
+            script,
+            theme: theme.as_deref(),
+            capture,
+            fragment: fragment.as_deref(),
+        })
         .collect();
     let index = dir.join("index.html");
     std::fs::write(&index, html::page(&entries)).unwrap_or_else(|error| panic!("{}: {error}", index.display()));
 }
 
-/// The test of the script `name`: it parses, every step and capture runs,
-/// and with `SCRYNE_CAPTURES` set its captures are written.
+/// The test of the script `name`: it parses, and every step and capture
+/// runs, once per theme it names; under the `terminal` theme, with 16
+/// colours and with `NO_COLOR` no capture draws an RGB colour; and with
+/// `SCRYNE_CAPTURES` set its captures are written. A check whose variant
+/// a review run already is reuses that run.
 pub fn check(name: &str) {
     let script = load(name);
-    let taken = run(&script);
+    let runs = script.runs();
+    let mut ran: Vec<(Variant, Vec<Taken>)> =
+        runs.iter().map(|(_, variant)| (variant.clone(), run(&script, variant))).collect();
+    let mut coloured = Vec::new();
+    let mut screen = None;
+    for (what, variant) in script.checks() {
+        if !ran.iter().any(|(done, _)| *done == variant) {
+            let taken = run(&script, &variant);
+            ran.push((variant.clone(), taken));
+        }
+        let (_, taken) = ran.iter().find(|(done, _)| *done == variant).expect("the check's run");
+        for Taken { name: capture, shot } in taken {
+            if let Some((col, row)) = shot.rgb() {
+                let cell = shot.text_from(col, row).chars().next().unwrap_or(' ');
+                coloured.push(format!("{name} › {capture} under {what}: an RGB colour at {col},{row} ({cell:?})"));
+                screen.get_or_insert_with(|| shot.text());
+            }
+        }
+    }
     if let Some(dir) = output() {
-        write(&dir, &script, &taken);
+        let shown: Vec<(Option<String>, Vec<Taken>)> =
+            runs.into_iter().zip(ran).map(|((theme, _), (_, taken))| (theme, taken)).collect();
+        write(&dir, &script, &shown);
+    }
+    if let Some(screen) = screen {
+        panic!("{}\nThe first:\n{screen}", coloured.join("\n"));
     }
 }
 
@@ -430,10 +641,10 @@ capture after-the-drop
 "#;
         let script = parse("09-tab-drag", source).unwrap();
         assert_eq!(script.name, "09-tab-drag");
+        assert_eq!(script.setup, Setup { size: (100, 30), ..Setup::default() });
         assert_eq!(
             script.steps,
             [
-                Step::Size(100, 30),
                 Step::Wait("▸ atlas   3 files".into()),
                 Step::Keys(vec![
                     Key::Ctrl('p'),
@@ -458,6 +669,104 @@ capture after-the-drop
                 Step::Capture("after-the-drop".into()),
             ]
         );
+    }
+
+    #[test]
+    fn leading_steps_set_up_the_run_before_scry_tui_starts() {
+        let source = r#"
+# Leading steps, in any order, then the script.
+theme tokyo-night
+env COLORTERM truecolor
+env LABEL "two words"
+env EMPTY ""
+glyphs ascii
+size 172 48
+size 100 30
+key Enter
+size 80 24
+capture start
+"#;
+        let script = parse("16-documents", source).unwrap();
+        let env = [("COLORTERM", "truecolor"), ("EMPTY", ""), ("LABEL", "two words")];
+        assert_eq!(
+            script.setup,
+            Setup {
+                size: (172, 48),
+                theme: Some("tokyo-night".into()),
+                themes: Vec::new(),
+                env: env.map(|(name, value)| (name.to_string(), value.to_string())).into(),
+                glyphs: Some("ascii".into()),
+            }
+        );
+        assert_eq!(script.glyphs(), "ascii");
+        // A second leading size is a resize, and ends the leading steps.
+        assert_eq!(
+            script.steps,
+            [Step::Size(100, 30), Step::Keys(vec![Key::Enter]), Step::Size(80, 24), Step::Capture("start".into())]
+        );
+        let plain = parse("plain", "capture start").unwrap();
+        assert_eq!((&plain.setup, plain.glyphs()), (&Setup::default(), GLYPHS));
+    }
+
+    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(name, value)| ((*name).to_string(), (*value).to_string())).collect()
+    }
+
+    #[test]
+    fn a_script_runs_once_or_once_per_theme_and_is_checked_without_rgb() {
+        let plain = parse("plain", "capture start").unwrap();
+        let pinned = env(&[("COLORTERM", ""), ("NO_COLOR", "")]);
+        assert_eq!(plain.runs(), [(None, Variant { theme: None, env: pinned.clone() })]);
+        let [terminal, sixteen, no_color] = plain.checks();
+        assert_eq!(terminal, ("the terminal theme", Variant { theme: Some("terminal".into()), env: pinned.clone() }));
+        // With no theme and no truecolor, a plain script's run is the
+        // 16-colour check, which so needs no run of its own.
+        assert_eq!(sixteen, ("16 colours", plain.runs()[0].1.clone()));
+        let no_color_env = env(&[("COLORTERM", ""), ("NO_COLOR", "1")]);
+        assert_eq!(no_color, ("NO_COLOR", Variant { theme: None, env: no_color_env }));
+
+        let themed = parse("themed", "themes tokyo-night terminal\nenv COLORTERM truecolor\ncapture start").unwrap();
+        let truecolor = env(&[("COLORTERM", "truecolor"), ("NO_COLOR", "")]);
+        let variant = |theme: &str| Variant { theme: Some(theme.into()), env: truecolor.clone() };
+        assert_eq!(
+            themed.runs(),
+            [(Some("tokyo-night".into()), variant("tokyo-night")), (Some("terminal".into()), variant("terminal"))]
+        );
+        let [terminal, sixteen, no_color] = themed.checks();
+        assert_eq!(terminal.1, variant("terminal"));
+        assert_eq!(sixteen.1, Variant { theme: None, env: pinned });
+        let no_color_env = env(&[("COLORTERM", "truecolor"), ("NO_COLOR", "1")]);
+        assert_eq!(no_color.1, Variant { theme: Some("tokyo-night".into()), env: no_color_env });
+    }
+
+    #[test]
+    fn leading_steps_are_refused_naming_the_line() {
+        let refused = |source: &str| parse("bad", &format!("{source}\ncapture start")).unwrap_err();
+        for (source, said) in [
+            ("theme Tokyo", "bad line 1: a theme's name is lowercase letters, digits and hyphens: Tokyo"),
+            ("theme", "bad line 1: a theme's name is lowercase letters, digits and hyphens: "),
+            ("theme a\ntheme b", "bad line 2: a second theme"),
+            ("themes a\nthemes b", "bad line 2: a second themes"),
+            ("theme a\nthemes b", "bad line 2: theme and themes together"),
+            ("themes a\ntheme b", "bad line 2: theme and themes together"),
+            ("themes", "bad line 1: themes needs at least one theme"),
+            ("themes a b a", "bad line 1: themes names a twice"),
+            ("themes a B", "bad line 1: a theme's name is lowercase letters, digits and hyphens: B"),
+            ("glyphs emoji", "bad line 1: glyphs is nerd, unicode or ascii, not \"emoji\""),
+            ("glyphs ascii\nglyphs nerd", "bad line 2: a second glyphs"),
+            ("env NO_COLOR", "bad line 1: env NAME VALUE"),
+            ("env 1X y", "bad line 1: a variable's name is letters, digits and underscores: 1X"),
+            ("env A-B y", "bad line 1: a variable's name is letters, digits and underscores: A-B"),
+            ("env X two words", "bad line 1: a value with spaces goes in double quotes: two words"),
+            ("env X \"open", "bad line 1: text goes in double quotes: \"open"),
+            ("env X 1\nenv X 2", "bad line 2: a second env X"),
+            ("key Enter\ntheme a", "bad line 2: theme comes before every other step"),
+            ("size 80 24\nsize 90 30\nenv X 1", "bad line 3: env comes before every other step"),
+            ("capture first\nglyphs nerd", "bad line 2: glyphs comes before every other step"),
+            ("key Enter\nthemes a", "bad line 2: themes comes before every other step"),
+        ] {
+            assert_eq!(refused(source), said, "{source}");
+        }
     }
 
     #[test]

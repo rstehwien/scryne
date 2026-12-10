@@ -11,24 +11,39 @@ SCRYNE_CAPTURES="$PWD/target/captures" cargo test -p scryne-integration-tests --
 ```
 
 and open `target/captures/index.html`. The directory gets one
-`<script>.<capture>.html` fragment per capture and an `index.html` showing
-every script's captures in order, scripts in name order. A relative
-`SCRYNE_CAPTURES` is taken from `app/integration-tests/`. The page uses
-nothing from outside it.
+`<script>.<capture>.html` fragment per capture (`<script>.<capture>.<theme>.html`
+for a script run under several themes) and an `index.html` showing every
+script's captures in order, scripts in name order and each script's
+captures grouped by theme. A relative `SCRYNE_CAPTURES` is taken from
+`app/integration-tests/`. The page uses nothing from outside it.
 
-Every script starts `scry tui --glyphs unicode` against the TUI sandbox
-(workspace `alpha` with projects `atlas` and `notes`, workspace `beta` with
-`beacon`, built from `../fixtures/`) once the navigator shows both
-workspaces.
+Every script starts `scry tui --glyphs unicode` (or the set `glyphs`
+names) against a new TUI sandbox (workspace `alpha` with projects `atlas`
+and `notes`, workspace `beta` with `beacon`, built from `../fixtures/`) once
+the navigator shows both workspaces. `NO_COLOR` and `COLORTERM` are empty
+unless `env` sets them, so with no `theme` a script draws in 16 colours.
+
+Each script also runs under the `terminal` theme, with no theme and
+`COLORTERM` empty (16 colours), and with `NO_COLOR=1` over its first theme,
+each in its own sandbox; the test fails if any capture of those runs draws
+an RGB colour, and names the capture and cell. A run the script already
+makes is not repeated. Only the script's own runs are written to the page.
 
 ## Format
 
 One step per line. Blank lines and lines starting with `#` are ignored.
-Text goes in double quotes and cannot hold a double quote.
+Text goes in double quotes and cannot hold a double quote. Leading steps
+come before every step that drives `scry tui`, in any order, each once
+(`env` once per name); a theme's name is lowercase letters, digits and
+hyphens.
 
 | Step | What it does |
 | --- | --- |
-| `size COLS ROWS` | As the first step, the size `scry tui` starts at (120 32 otherwise); later, a resize |
+| `size COLS ROWS` | Before any other step, the size `scry tui` starts at (120 32 otherwise); later, a resize |
+| `theme NAME` | Leading: writes `theme = "NAME"` to the sandbox client's `tui.toml` |
+| `themes NAME ...` | Leading: runs the script once per theme, each as `theme` would; captures are named `<capture>.<theme>`. Not with `theme` |
+| `env NAME VALUE` | Leading: sets the variable for `scry tui`; a value with spaces, or an empty one, goes in double quotes |
+| `glyphs SET` | Leading: starts `scry tui --glyphs SET`, `nerd`, `unicode` or `ascii` |
 | `key KEY ...` | Keys pressed one after another |
 | `type "TEXT"` | Text typed in one write |
 | `click TARGET` | A left click |
