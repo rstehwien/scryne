@@ -1,7 +1,9 @@
 //! Files and read scopes over the wire (Phase 10): exact-byte observations,
 //! ranged reads that hash once, watches, verified uploads, conditional saves
 //! through links, nested roots and case aliases, failures injected at each
-//! boundary of the filesystem adapter, retained recovery, and scopes.
+//! boundary of the filesystem adapter, retained recovery, and scopes; and
+//! (016) folders created, entries renamed and deleted, with a Trash inside
+//! each test's directory.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
@@ -36,10 +38,31 @@ const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f2001
 
 type Hook = Box<dyn FnMut() + Send>;
 
+/// Where `trash` sends an entry. Tests never reach the user's Trash: the
+/// real one is used only when `SCRYNE_TEST_REAL_TRASH=1`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TrashMode {
+    /// A `Trash` folder in the test's own directory.
+    #[default]
+    Local,
+    /// A host with no Trash.
+    Unavailable,
+    /// The entry goes, and the Trash reports a failure anyway.
+    GoneThenFail,
+    /// The platform's own Trash.
+    Real,
+}
+
 /// The native disk, with a hook or a failure at one boundary at a time, and
 /// optionally the case rules of a volume that ignores case.
 #[derive(Default)]
 struct Hooks {
+    trash: Mutex<(TrashMode, PathBuf)>,
+    trashed: AtomicUsize,
+    /// A rename that fails with this kind and moves nothing.
+    fail_rename: Mutex<Option<io::ErrorKind>>,
+    /// A rename that happens and then reports a failure.
+    rename_then_fail: AtomicBool,
     before_stage: Mutex<Option<Hook>>,
     after_publish: Mutex<Option<Hook>>,
     while_reading: Mutex<Option<Hook>>,
@@ -120,6 +143,32 @@ impl Disk for TestDisk {
         }
         scryned::platform::publish_create(staged, target)
     }
+
+    fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if let Some(kind) = *self.0.fail_rename.lock().unwrap() {
+            return Err(io::Error::new(kind, "injected rename failure"));
+        }
+        scryned::platform::rename_new(from, to)?;
+        if self.0.rename_then_fail.load(Ordering::SeqCst) {
+            return Err(io::Error::other("injected failure after the rename"));
+        }
+        Ok(())
+    }
+
+    fn trash(&self, path: &Path) -> io::Result<()> {
+        let (mode, dir) = self.0.trash.lock().unwrap().clone();
+        let n = self.0.trashed.fetch_add(1, Ordering::SeqCst);
+        let into = dir.join(format!("{n}-{}", path.file_name().unwrap().to_string_lossy()));
+        match mode {
+            TrashMode::Local => std::fs::rename(path, into),
+            TrashMode::Unavailable => Err(io::Error::new(io::ErrorKind::Unsupported, "this host has no Trash")),
+            TrashMode::GoneThenFail => {
+                std::fs::rename(path, into)?;
+                Err(io::Error::other("injected Trash failure"))
+            }
+            TrashMode::Real => scryned::platform::trash(path),
+        }
+    }
 }
 
 // ----- a daemon and a client -------------------------------------------------
@@ -164,6 +213,8 @@ fn daemon_at(dir: PathBuf, settings: &str) -> Daemon {
     let id = Id::new("w1").unwrap();
     let workspace = Workspace::open(id.clone(), &dir, &settings).unwrap();
     let hooks = Arc::new(Hooks::default());
+    std::fs::create_dir_all(dir.join("Trash")).unwrap();
+    hooks.trash.lock().unwrap().1 = dir.join("Trash");
     let adapters = Adapters { spawner: Arc::new(NativeTerminals), disk: Arc::new(TestDisk(Arc::clone(&hooks))) };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();
@@ -320,6 +371,24 @@ impl Client {
         let operation = self.result(method, params).await["operation"].clone();
         assert_eq!(operation["state"], "succeeded", "{method}: {operation}");
         operation["value"].clone()
+    }
+
+    /// A mutation with a fresh operation ID; the operation as it ended,
+    /// whatever its state.
+    async fn op(&mut self, method: &str, mut params: Value) -> Value {
+        params["operationId"] = json!(new_id());
+        params["deadlineMs"] = json!(10_000);
+        self.result(method, params).await["operation"].clone()
+    }
+
+    /// File changes from `event.file`, gathered until `done` holds for them.
+    async fn changes_until(&mut self, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        let mut changes = Vec::new();
+        while !done(&changes) {
+            let event = self.event("event.file").await;
+            changes.extend(event["params"]["changes"].as_array().unwrap().iter().cloned());
+        }
+        changes
     }
 
     /// Registers `path` as a root; its location.
@@ -1141,6 +1210,484 @@ async fn a25_a_directory_too_large_to_follow_overflows() {
     assert_eq!(resync["params"]["subscriptionId"], watching["subscriptionId"]);
     let closed = client.result("file.unwatch", json!({"subscriptionId": watching["subscriptionId"]})).await;
     assert_eq!(closed["closed"], false, "the subscription ended");
+}
+
+// ----- folders, renames and deletes (016) ------------------------------------
+
+/// The value of an operation that succeeded.
+fn succeeded(operation: &Value) -> &Value {
+    assert_eq!(operation["state"], "succeeded", "{operation}");
+    assert_eq!(operation["disposition"], "committed", "{operation}");
+    &operation["value"]
+}
+
+/// The final segment of a location.
+fn last(location: &Value) -> &str {
+    location["segments"].as_array().unwrap().last().unwrap()["value"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn mkdir_creates_missing_folders_and_an_existing_one_is_unchanged() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    let watching = client.result("file.watch", json!({"locations": [root]})).await;
+    let made = client.op("file.mkdir", json!({"location": at(&root, &["a", "b", "c"])})).await;
+    assert_eq!(succeeded(&made)["effect"], "created");
+    assert_eq!(made["value"]["location"], at(&root, &["a", "b", "c"]));
+    assert!(daemon.work.join("a").join("b").join("c").is_dir());
+    let changes = client.changes_until(|changes| changes.iter().any(|c| c["kind"] == "childAdded")).await;
+    assert_eq!(changes[0]["location"], at(&root, &["a"]));
+    let again = client.op("file.mkdir", json!({"location": at(&root, &["a", "b"])})).await;
+    assert_eq!(succeeded(&again)["effect"], "unchanged");
+    // An existing file, at the location or on the way to it, conflicts.
+    std::fs::write(daemon.work.join("a").join("file.txt"), b"x").unwrap();
+    for names in [&["a", "file.txt"][..], &["a", "file.txt", "inner"][..]] {
+        let refused = client.op("file.mkdir", json!({"location": at(&root, names)})).await;
+        assert_eq!(failed(&refused), ("conflict", "none"));
+        let details = &refused["error"]["data"]["details"];
+        assert_eq!((&details["location"], details["kind"].as_str()), (&at(&root, &["a", "file.txt"]), Some("file")));
+    }
+    assert_eq!(std::fs::read(daemon.work.join("a").join("file.txt")).unwrap(), b"x");
+    let root_itself = client.op("file.mkdir", json!({"location": root})).await;
+    assert_eq!(succeeded(&root_itself)["effect"], "unchanged");
+    client.result("file.unwatch", json!({"subscriptionId": watching["subscriptionId"]})).await;
+}
+
+#[tokio::test]
+async fn rename_needs_the_revision_of_a_file_and_never_replaces() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::create_dir(daemon.work.join("sub")).unwrap();
+    std::fs::write(daemon.work.join("a.txt"), b"a").unwrap();
+    let file = at(&root, &["a.txt"]);
+    let rename = |to: &[&str], revision: Option<&Value>| {
+        let mut params = json!({"location": file, "to": at(&root, to)});
+        if let Some(revision) = revision {
+            params["expectedRevision"] = revision.clone();
+        }
+        params
+    };
+    // A file without its revision, or at another one, changes nothing.
+    let bare = client.op("file.rename", rename(&["b.txt"], None)).await;
+    assert_eq!(failed(&bare), ("conflict", "none"));
+    let seen = client.stat(&file).await;
+    assert_eq!(bare["error"]["data"]["details"]["revision"], seen["revision"], "it names the current revision");
+    std::fs::write(daemon.work.join("a.txt"), b"agent").unwrap();
+    let stale = client.op("file.rename", rename(&["b.txt"], Some(&seen["revision"]))).await;
+    assert_eq!(failed(&stale), ("conflict", "none"));
+    assert_eq!(names_in(&daemon.work), ["a.txt", "sub"]);
+    // At its revision it moves into a folder under a new name.
+    let seen = client.stat(&file).await;
+    let moved = client.op("file.rename", rename(&["sub", "b.txt"], Some(&seen["revision"]))).await;
+    let value = succeeded(&moved);
+    assert_eq!((&value["location"], value["effect"].as_str()), (&at(&root, &["sub", "b.txt"]), Some("renamed")));
+    assert_eq!(value["replaced"], false);
+    assert_eq!(std::fs::read(daemon.work.join("sub").join("b.txt")).unwrap(), b"agent");
+    assert_eq!(names_in(&daemon.work), ["sub"]);
+    // An existing destination, even a dangling link, conflicts and names it.
+    std::fs::write(daemon.work.join("c.txt"), b"c").unwrap();
+    let moved_file = at(&root, &["sub", "b.txt"]);
+    let seen = client.stat(&moved_file).await;
+    let params = json!({"location": moved_file, "to": at(&root, &["c.txt"]), "expectedRevision": seen["revision"]});
+    let taken = client.op("file.rename", params).await;
+    assert_eq!(failed(&taken), ("conflict", "none"));
+    let details = &taken["error"]["data"]["details"];
+    assert_eq!((&details["location"], details["kind"].as_str()), (&at(&root, &["c.txt"]), Some("file")));
+    #[cfg(unix)]
+    {
+        link(&daemon.work.join("nowhere"), &daemon.work.join("dangling"));
+        let params =
+            json!({"location": moved_file, "to": at(&root, &["dangling"]), "expectedRevision": seen["revision"]});
+        let taken = client.op("file.rename", params).await;
+        assert_eq!(failed(&taken), ("conflict", "none"));
+        assert_eq!(taken["error"]["data"]["details"]["kind"], "symlink");
+        std::fs::remove_file(daemon.work.join("dangling")).unwrap();
+    }
+    assert_eq!(std::fs::read(daemon.work.join("c.txt")).unwrap(), b"c");
+    assert_eq!(std::fs::read(daemon.work.join("sub").join("b.txt")).unwrap(), b"agent");
+    // A folder moves with what it holds and has no revision.
+    let folder = at(&root, &["sub"]);
+    let with_revision = client
+        .op("file.rename", json!({"location": folder, "to": at(&root, &["s2"]), "expectedRevision": seen["revision"]}))
+        .await;
+    assert_eq!(failed(&with_revision), ("conflict", "none"));
+    let renamed = client.op("file.rename", json!({"location": folder, "to": at(&root, &["s2"])})).await;
+    assert_eq!(succeeded(&renamed)["location"], at(&root, &["s2"]));
+    assert_eq!(std::fs::read(daemon.work.join("s2").join("b.txt")).unwrap(), b"agent");
+    // Never into itself, and never a root.
+    let into = client.op("file.rename", json!({"location": at(&root, &["s2"]), "to": at(&root, &["s2", "x"])})).await;
+    assert_eq!((into["state"].as_str(), into["error"]["code"].as_i64()), (Some("failed"), Some(-32602)));
+    let root_itself = client.op("file.rename", json!({"location": root, "to": at(&root, &["r"])})).await;
+    assert_eq!(root_itself["error"]["code"], -32602);
+    assert_eq!(names_in(&daemon.work), ["c.txt", "s2"]);
+}
+
+#[tokio::test]
+async fn replace_sends_the_checked_destination_to_trash_first() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::write(daemon.work.join("new.txt"), b"new").unwrap();
+    std::fs::write(daemon.work.join("old.txt"), b"old").unwrap();
+    let (new, old) = (at(&root, &["new.txt"]), at(&root, &["old.txt"]));
+    let seen = client.stat(&new).await;
+    // A file being replaced is checked against its own revision.
+    let bare = json!({"location": new, "to": old, "expectedRevision": seen["revision"], "replace": true});
+    let refused = client.op("file.rename", bare.clone()).await;
+    assert_eq!(failed(&refused), ("conflict", "none"));
+    let replaced_seen = client.stat(&old).await;
+    let mut params = bare;
+    params["replaceRevision"] = replaced_seen["revision"].clone();
+    std::fs::write(daemon.work.join("old.txt"), b"changed").unwrap();
+    let stale = client.op("file.rename", params.clone()).await;
+    assert_eq!(failed(&stale), ("conflict", "none"));
+    assert_eq!(names_in(&daemon.dir.join("Trash")), Vec::<String>::new());
+    params["replaceRevision"] = client.stat(&old).await["revision"].clone();
+    let replaced = client.op("file.rename", params).await;
+    assert_eq!(succeeded(&replaced)["replaced"], true);
+    assert_eq!(std::fs::read(daemon.work.join("old.txt")).unwrap(), b"new");
+    assert_eq!(names_in(&daemon.work), ["old.txt"]);
+    let trash = daemon.dir.join("Trash");
+    assert_eq!(names_in(&trash), ["0-old.txt"]);
+    assert_eq!(std::fs::read(trash.join("0-old.txt")).unwrap(), b"changed", "the replaced file is in Trash");
+    // A folder in the way goes whole; a folder holding the source cannot.
+    std::fs::create_dir_all(daemon.work.join("dir").join("deep")).unwrap();
+    std::fs::write(daemon.work.join("dir").join("deep").join("f"), b"f").unwrap();
+    let seen = client.stat(&old).await;
+    let params =
+        json!({"location": old, "to": at(&root, &["dir"]), "expectedRevision": seen["revision"], "replace": true});
+    let replaced = client.op("file.rename", params).await;
+    assert_eq!(succeeded(&replaced)["replaced"], true);
+    assert_eq!(std::fs::read(trash.join("1-dir").join("deep").join("f")).unwrap(), b"f");
+    std::fs::create_dir(daemon.work.join("outer")).unwrap();
+    std::fs::write(daemon.work.join("outer").join("inner"), b"i").unwrap();
+    let inner = at(&root, &["outer", "inner"]);
+    let seen = client.stat(&inner).await;
+    let params =
+        json!({"location": inner, "to": at(&root, &["outer"]), "expectedRevision": seen["revision"], "replace": true});
+    let holding = client.op("file.rename", params).await;
+    assert_eq!(holding["error"]["code"], -32602);
+    assert_eq!(std::fs::read(daemon.work.join("outer").join("inner")).unwrap(), b"i");
+}
+
+#[tokio::test]
+async fn a_case_only_rename_changes_only_the_spelling() {
+    let daemon = daemon();
+    daemon.hooks.fold_case.store(true, Ordering::SeqCst);
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::write(daemon.work.join("ReadMe.md"), b"one").unwrap();
+    std::fs::write(daemon.work.join("Other.md"), b"two").unwrap();
+    let seen = client.stat(&at(&root, &["ReadMe.md"])).await;
+    let params = json!({"location": at(&root, &["readme.md"]), "to": at(&root, &["README.md"]),
+        "expectedRevision": seen["revision"]});
+    let renamed = client.op("file.rename", params).await;
+    assert_eq!(succeeded(&renamed)["location"], at(&root, &["README.md"]));
+    assert_eq!(renamed["value"]["replaced"], false, "the same entry is not replaced");
+    assert_eq!(names_in(&daemon.work), ["Other.md", "README.md"]);
+    // The same spelling changes nothing; another entry's alias conflicts.
+    let seen = client.stat(&at(&root, &["README.md"])).await;
+    let same = json!({"location": at(&root, &["README.md"]), "to": at(&root, &["readme.MD"]),
+        "expectedRevision": seen["revision"]});
+    assert_eq!(succeeded(&client.op("file.rename", same).await)["effect"], "renamed");
+    let seen = client.stat(&at(&root, &["readme.MD"])).await;
+    let unchanged = json!({"location": at(&root, &["readme.MD"]), "to": at(&root, &["readme.MD"]),
+        "expectedRevision": seen["revision"]});
+    let unchanged = client.op("file.rename", unchanged).await;
+    assert_eq!(unchanged["value"]["effect"], "unchanged");
+    let alias = json!({"location": at(&root, &["readme.MD"]), "to": at(&root, &["other.md"]),
+        "expectedRevision": seen["revision"]});
+    let alias = client.op("file.rename", alias).await;
+    assert_eq!(failed(&alias), ("conflict", "none"));
+    assert_eq!(alias["error"]["data"]["details"]["location"], at(&root, &["Other.md"]), "the volume's spelling");
+    assert_eq!(names_in(&daemon.work), ["Other.md", "readme.MD"]);
+}
+
+/// On the macOS and Windows runners the volume ignores case, so this is a
+/// case-only rename there and an ordinary one on Linux.
+#[tokio::test]
+async fn a_case_only_rename_works_on_this_volume() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::write(daemon.work.join("case.txt"), b"c").unwrap();
+    std::fs::create_dir(daemon.work.join("folder")).unwrap();
+    let seen = client.stat(&at(&root, &["case.txt"])).await;
+    let params = json!({"location": at(&root, &["case.txt"]), "to": at(&root, &["CASE.txt"]),
+        "expectedRevision": seen["revision"]});
+    succeeded(&client.op("file.rename", params).await);
+    let folder = json!({"location": at(&root, &["folder"]), "to": at(&root, &["Folder"])});
+    succeeded(&client.op("file.rename", folder).await);
+    assert_eq!(names_in(&daemon.work), ["CASE.txt", "Folder"]);
+    assert_eq!(std::fs::read(daemon.work.join("CASE.txt")).unwrap(), b"c");
+}
+
+#[tokio::test]
+async fn delete_goes_to_trash_or_permanently() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    let trash = daemon.dir.join("Trash");
+    std::fs::write(daemon.work.join("a.txt"), b"a").unwrap();
+    std::fs::create_dir_all(daemon.work.join("dir").join("deep")).unwrap();
+    std::fs::write(daemon.work.join("dir").join("deep").join("f"), b"f").unwrap();
+    let file = at(&root, &["a.txt"]);
+    let bare = client.op("file.delete", json!({"location": file})).await;
+    assert_eq!(failed(&bare), ("conflict", "none"));
+    let seen = client.stat(&file).await;
+    let deleted = client.op("file.delete", json!({"location": file, "expectedRevision": seen["revision"]})).await;
+    let value = succeeded(&deleted);
+    assert_eq!((&value["location"], value["effect"].as_str()), (&file, Some("trashed")));
+    assert_eq!(std::fs::read(trash.join("0-a.txt")).unwrap(), b"a");
+    let folder = client.op("file.delete", json!({"location": at(&root, &["dir"])})).await;
+    assert_eq!(succeeded(&folder)["effect"], "trashed");
+    assert!(trash.join("1-dir").join("deep").join("f").is_file());
+    assert_eq!(names_in(&daemon.work), Vec::<String>::new());
+    // Permanently: a file, and a folder with what it holds.
+    std::fs::write(daemon.work.join("b.txt"), b"b").unwrap();
+    std::fs::create_dir_all(daemon.work.join("gone").join("deep")).unwrap();
+    std::fs::write(daemon.work.join("gone").join("deep").join("f"), b"f").unwrap();
+    let seen = client.stat(&at(&root, &["b.txt"])).await;
+    let params = json!({"location": at(&root, &["b.txt"]), "expectedRevision": seen["revision"], "permanent": true});
+    assert_eq!(succeeded(&client.op("file.delete", params).await)["effect"], "deleted");
+    let params = json!({"location": at(&root, &["gone"]), "permanent": true});
+    assert_eq!(succeeded(&client.op("file.delete", params).await)["effect"], "deleted");
+    assert_eq!(names_in(&daemon.work), Vec::<String>::new());
+    assert_eq!(names_in(&trash), ["0-a.txt", "1-dir"], "nothing more went to Trash");
+    let missing = client.op("file.delete", json!({"location": at(&root, &["b.txt"])})).await;
+    assert_eq!(failed(&missing), ("notFound", "none"));
+    let root_itself = client.op("file.delete", json!({"location": root, "permanent": true})).await;
+    assert_eq!(root_itself["error"]["code"], -32602);
+    assert!(daemon.work.is_dir());
+}
+
+#[tokio::test]
+async fn without_a_trash_delete_and_replace_are_unsupported_and_permanent_still_works() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    daemon.hooks.trash.lock().unwrap().0 = TrashMode::Unavailable;
+    std::fs::write(daemon.work.join("a.txt"), b"a").unwrap();
+    std::fs::write(daemon.work.join("b.txt"), b"b").unwrap();
+    let (a, b) = (at(&root, &["a.txt"]), at(&root, &["b.txt"]));
+    let seen = client.stat(&a).await;
+    let refused = client.op("file.delete", json!({"location": a, "expectedRevision": seen["revision"]})).await;
+    assert_eq!(failed(&refused), ("unsupported", "none"));
+    let theirs = client.stat(&b).await;
+    let params = json!({"location": a, "to": b, "expectedRevision": seen["revision"], "replace": true,
+        "replaceRevision": theirs["revision"]});
+    let refused = client.op("file.rename", params).await;
+    assert_eq!(failed(&refused), ("unsupported", "none"));
+    assert_eq!(
+        (std::fs::read(daemon.work.join("a.txt")).unwrap(), std::fs::read(daemon.work.join("b.txt")).unwrap()),
+        (b"a".to_vec(), b"b".to_vec())
+    );
+    let params = json!({"location": a, "expectedRevision": seen["revision"], "permanent": true});
+    assert_eq!(succeeded(&client.op("file.delete", params).await)["effect"], "deleted");
+    assert_eq!(names_in(&daemon.work), ["b.txt"]);
+}
+
+#[tokio::test]
+async fn an_effect_without_proof_is_unknown_and_found_after_a_dropped_reply() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::create_dir(daemon.work.join("d1")).unwrap();
+    // The reply is lost: the rename is found by its operation ID on a new
+    // connection, and sending it again changes nothing.
+    let op = new_id().to_string();
+    let params =
+        json!({"operationId": op, "deadlineMs": 10_000, "location": at(&root, &["d1"]), "to": at(&root, &["d2"])});
+    client.send("file.rename", &params).await;
+    drop(client);
+    let mut client = connect(&daemon).await;
+    let mut found = Value::Null;
+    for _ in 0..100 {
+        found = client.result("operation.get", json!({"operationId": op})).await["operation"].clone();
+        if found["state"] == "succeeded" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(succeeded(&found)["location"], at(&root, &["d2"]));
+    std::fs::create_dir(daemon.work.join("d1")).unwrap();
+    let again = client.result("file.rename", params.clone()).await["operation"].clone();
+    assert_eq!(again, found, "the retained record, not a second rename");
+    assert_eq!(names_in(&daemon.work), ["d1", "d2"]);
+    let mut other = params;
+    other["to"] = at(&root, &["d3"]);
+    assert_eq!(kind(&client.error("file.rename", other).await), "operationMismatch");
+    // A rename or a Trash that reports failure after the entry went.
+    daemon.hooks.rename_then_fail.store(true, Ordering::SeqCst);
+    let renamed = client.op("file.rename", json!({"location": at(&root, &["d1"]), "to": at(&root, &["d4"])})).await;
+    assert_eq!((renamed["state"].as_str(), kind(&renamed["error"])), (Some("unknown"), "unknownOutcome"));
+    daemon.hooks.rename_then_fail.store(false, Ordering::SeqCst);
+    daemon.hooks.trash.lock().unwrap().0 = TrashMode::GoneThenFail;
+    let trashed = client.op("file.delete", json!({"location": at(&root, &["d2"])})).await;
+    assert_eq!((trashed["state"].as_str(), kind(&trashed["error"])), (Some("unknown"), "unknownOutcome"));
+    let recorded = client.result("operation.get", json!({"operationId": trashed["operationId"]})).await;
+    assert_eq!(recorded["operation"]["state"], "unknown");
+}
+
+#[tokio::test]
+async fn a_rename_across_filesystems_is_unsupported_for_now() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::write(daemon.work.join("a.txt"), b"a").unwrap();
+    *daemon.hooks.fail_rename.lock().unwrap() = Some(io::ErrorKind::CrossesDevices);
+    let seen = client.stat(&at(&root, &["a.txt"])).await;
+    let params =
+        json!({"location": at(&root, &["a.txt"]), "to": at(&root, &["b.txt"]), "expectedRevision": seen["revision"]});
+    let refused = client.op("file.rename", params).await;
+    assert_eq!(failed(&refused), ("unsupported", "none"));
+    assert_eq!(names_in(&daemon.work), ["a.txt"]);
+}
+
+#[tokio::test]
+async fn locations_outside_every_root_are_refused() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    std::fs::create_dir(daemon.work.join("inside")).unwrap();
+    let root = client.root(&daemon.work.join("inside")).await;
+    std::fs::write(daemon.work.join("inside").join("a.txt"), b"a").unwrap();
+    let seen = client.stat(&at(&root, &["a.txt"])).await;
+    // Another workspace's location is not this one's.
+    let mut elsewhere = at(&root, &["b.txt"]);
+    elsewhere["workspaceId"] = json!("w2");
+    let params = json!({"location": at(&root, &["a.txt"]), "to": elsewhere, "expectedRevision": seen["revision"]});
+    assert_eq!(failed(&client.op("file.rename", params).await), ("notFound", "none"));
+    #[cfg(unix)]
+    {
+        // A folder link inside the root that reaches outside it.
+        link(&daemon.dir, &daemon.work.join("inside").join("out"));
+        let params = json!({"location": at(&root, &["a.txt"]), "to": at(&root, &["out", "a.txt"]),
+            "expectedRevision": seen["revision"]});
+        assert_eq!(failed(&client.op("file.rename", params).await), ("unsupported", "none"));
+        let made = client.op("file.mkdir", json!({"location": at(&root, &["out", "new"])})).await;
+        assert_eq!(failed(&made), ("unsupported", "none"));
+        std::fs::write(daemon.dir.join("victim.txt"), b"v").unwrap();
+        let params = json!({"location": at(&root, &["out", "victim.txt"]), "permanent": true});
+        assert_eq!(failed(&client.op("file.delete", params).await), ("unsupported", "none"));
+        assert!(!daemon.dir.join("new").exists());
+        assert_eq!(std::fs::read(daemon.dir.join("victim.txt")).unwrap(), b"v");
+    }
+    assert_eq!(std::fs::read(daemon.work.join("inside").join("a.txt")).unwrap(), b"a");
+}
+
+/// A final link is renamed and deleted as a link, never through it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_moves_and_goes_as_a_link() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    let outside = daemon.dir.join("outside.txt");
+    std::fs::write(&outside, b"o").unwrap();
+    std::fs::write(daemon.work.join("real.txt"), b"r").unwrap();
+    link(&outside, &daemon.work.join("out.lnk"));
+    link(&daemon.work.join("real.txt"), &daemon.work.join("in.lnk"));
+    let renamed =
+        client.op("file.rename", json!({"location": at(&root, &["out.lnk"]), "to": at(&root, &["moved.lnk"])})).await;
+    succeeded(&renamed);
+    assert!(std::fs::symlink_metadata(daemon.work.join("moved.lnk")).unwrap().file_type().is_symlink());
+    // A link to a file may carry the file's revision as it reads there.
+    let seen = client.stat(&at(&root, &["in.lnk"])).await;
+    let params = json!({"location": at(&root, &["in.lnk"]), "to": at(&root, &["in2.lnk"]), "expectedRevision": seen["revision"]});
+    succeeded(&client.op("file.rename", params).await);
+    let trashed = client.op("file.delete", json!({"location": at(&root, &["moved.lnk"])})).await;
+    assert_eq!(succeeded(&trashed)["effect"], "trashed");
+    assert!(std::fs::symlink_metadata(daemon.dir.join("Trash").join("0-moved.lnk")).unwrap().file_type().is_symlink());
+    let gone = client.op("file.delete", json!({"location": at(&root, &["in2.lnk"]), "permanent": true})).await;
+    assert_eq!(succeeded(&gone)["effect"], "deleted");
+    assert_eq!(
+        (std::fs::read(&outside).unwrap(), std::fs::read(daemon.work.join("real.txt")).unwrap()),
+        (b"o".to_vec(), b"r".to_vec())
+    );
+    assert_eq!(names_in(&daemon.work), ["real.txt"]);
+}
+
+#[tokio::test]
+async fn watches_follow_a_rename_and_report_a_delete() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    std::fs::create_dir(daemon.work.join("dir")).unwrap();
+    std::fs::write(daemon.work.join("dir").join("inner.txt"), b"i").unwrap();
+    std::fs::write(daemon.work.join("f.txt"), b"f").unwrap();
+    let (file, dir, inner) = (at(&root, &["f.txt"]), at(&root, &["dir"]), at(&root, &["dir", "inner.txt"]));
+    client.result("file.watch", json!({"locations": [file, dir, inner, root]})).await;
+    let seen = client.stat(&file).await;
+    let params = json!({"location": file, "to": at(&root, &["g.txt"]), "expectedRevision": seen["revision"]});
+    succeeded(&client.op("file.rename", params).await);
+    let changes = client
+        .changes_until(|changes| {
+            changes.iter().any(|c| c["kind"] == "renamed") && changes.iter().any(|c| c["kind"] == "childRenamed")
+        })
+        .await;
+    let renamed = changes.iter().find(|c| c["kind"] == "renamed").unwrap();
+    assert_eq!((&renamed["location"], &renamed["to"]), (&file, &at(&root, &["g.txt"])), "{changes:?}");
+    assert_eq!(renamed["nativeId"], seen["nativeId"]);
+    // A folder renamed: the folder and what it holds follow.
+    succeeded(&client.op("file.rename", json!({"location": dir, "to": at(&root, &["dir2"])})).await);
+    let changes = client.changes_until(|changes| changes.iter().filter(|c| c["kind"] == "renamed").count() == 2).await;
+    let to = |location: &Value| changes.iter().find(|c| &c["location"] == location).map(|c| c["to"].clone());
+    assert_eq!(to(&dir), Some(at(&root, &["dir2"])), "{changes:?}");
+    assert_eq!(to(&inner), Some(at(&root, &["dir2", "inner.txt"])), "{changes:?}");
+    // A file deleted outside the daemon is deleted, not followed.
+    let moved = at(&root, &["g.txt"]);
+    client.result("file.watch", json!({"locations": [moved]})).await;
+    let seen = client.stat(&moved).await;
+    succeeded(&client.op("file.delete", json!({"location": moved, "expectedRevision": seen["revision"]})).await);
+    let changes = client
+        .changes_until(|changes| changes.iter().any(|c| c["location"] == moved && c["kind"] != "childRemoved"))
+        .await;
+    let gone = changes.iter().find(|c| c["location"] == moved && c["kind"] != "childRemoved").unwrap();
+    assert_eq!(gone["kind"], "deleted", "{changes:?}");
+    assert_eq!(last(&moved), "g.txt");
+}
+
+/// The platform's own Trash, which CI's disposable runners provide; a
+/// developer's machine runs it only with `SCRYNE_TEST_REAL_TRASH=1`.
+#[tokio::test]
+async fn the_real_trash_takes_a_deleted_file() {
+    if std::env::var_os("SCRYNE_TEST_REAL_TRASH").is_none_or(|value| value != "1") {
+        return;
+    }
+    let daemon = daemon();
+    daemon.hooks.trash.lock().unwrap().0 = TrashMode::Real;
+    let mut client = connect(&daemon).await;
+    let root = client.root(&daemon.work).await;
+    let name = format!("scryne-trash-test-{}", new_id());
+    std::fs::write(daemon.work.join(&name), b"to the trash").unwrap();
+    let file = at(&root, &[&name]);
+    let seen = client.stat(&file).await;
+    let trashed = client.op("file.delete", json!({"location": file, "expectedRevision": seen["revision"]})).await;
+    assert_eq!(succeeded(&trashed)["effect"], "trashed");
+    assert_eq!(names_in(&daemon.work), Vec::<String>::new());
+    in_real_trash(&name);
+}
+
+/// Finds `name` in the platform Trash and purges it.
+#[cfg(not(target_os = "macos"))]
+fn in_real_trash(name: &str) {
+    let items: Vec<_> =
+        trash::os_limited::list().unwrap().into_iter().filter(|item| item.name.to_string_lossy() == name).collect();
+    assert_eq!(items.len(), 1, "{name} is in the Trash");
+    trash::os_limited::purge_all(items).unwrap();
+}
+
+/// The macOS Trash may be unreadable without Full Disk Access; when it can
+/// be read, the file is there and is removed.
+#[cfg(target_os = "macos")]
+fn in_real_trash(name: &str) {
+    let trashed = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".Trash").join(name);
+    match std::fs::symlink_metadata(&trashed) {
+        Ok(_) => std::fs::remove_file(&trashed).unwrap(),
+        Err(error) => assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{name} is in the Trash"),
+    }
 }
 
 // ----- scopes ----------------------------------------------------------------

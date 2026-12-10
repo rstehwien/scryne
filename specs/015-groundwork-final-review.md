@@ -187,13 +187,17 @@ None.
 - [ ] **T1** `App`'s shared state is still `pub(super)`, and seven modules
   write it directly (the owner accepted this). Owner: 017, before it grows
   the TUI.
-- [ ] **T2** `live_cwd` runs a blocking `canonicalize` on the session task at
+- [x] **T2** `live_cwd` runs a blocking `canonicalize` on the session task at
   every prompt, so a stale network mount could stall that session's output
   (`terminals/session.rs:735`). Fix: skip a report that repeats the last one.
-  Owner: 016.
-- [ ] **T3** `docs/scryned-protocol.md:611` doesn't say that `liveCwd` is null
+  Owner: 016. Done in 016 Phase 01: `Session::live_cwd` skips a repeated
+  report; test `a_repeated_directory_report_is_resolved_once` in
+  `app/crates/scryned/tests/terminals.rs` (see the Phase 01 Evidence in
+  `016-file-operations-plan.md`).
+- [x] **T3** `docs/scryned-protocol.md:611` doesn't say that `liveCwd` is null
   outside every root, or that a report from another host leaves the old value,
-  which the TUI's "here" then acts on. Owner: 016.
+  which the TUI's "here" then acts on. Owner: 016. Done in 016 Phase 01: the
+  `session` row in `docs/scryned-protocol.md` (Rows) now says both.
 - [ ] **T4** The harness's terminal client (`terminal.rs`, about 400 lines)
   duplicates the attach protocol, so every protocol change needs a second
   edit. Keep it: being independent of the code under test is the point.

@@ -164,7 +164,7 @@ pub struct Range {
 }
 
 impl Files {
-    fn opened(&self, place: &Place, confine: Option<&Confine>) -> Result<(PathBuf, File), RpcError> {
+    pub(super) fn opened(&self, place: &Place, confine: Option<&Confine>) -> Result<(PathBuf, File), RpcError> {
         let target = self.disk.resolve(&place.entry).map_err(|error| fs_error(&error, "The file"))?;
         let file = self.disk.open(&target).map_err(|error| {
             // Windows refuses to open a directory as a file at all.
@@ -264,7 +264,7 @@ impl Files {
     }
 
     /// A conflict naming the file's current revision when it can be seen.
-    fn conflict_now(&self, place: &Place) -> RpcError {
+    pub(super) fn conflict_now(&self, place: &Place) -> RpcError {
         match self.observe(place, None, None, None) {
             Ok(observed) => changed(Some(&self.mint(&observed))),
             Err(_) => changed(None),

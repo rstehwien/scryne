@@ -62,6 +62,32 @@ pub fn publish_create(staged: &Path, target: &Path) -> io::Result<()> {
     })
 }
 
+/// As [`publish_create`], for a file, a folder or a link: the move fails
+/// when any entry has the name, and across volumes.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    // SAFETY: both strings are NUL-terminated.
+    check(unsafe {
+        MoveFileExW(wide(from.as_os_str()).as_ptr(), wide(to.as_os_str()).as_ptr(), MOVEFILE_WRITE_THROUGH)
+    })
+    .map_err(|error| match error.raw_os_error() {
+        // ERROR_NOT_SAME_DEVICE
+        Some(17) => io::Error::new(io::ErrorKind::CrossesDevices, error.to_string()),
+        _ => error,
+    })
+}
+
+/// A file, or a link removed as itself: a link to a folder is removed as a
+/// directory entry.
+pub fn remove_entry(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    // FILE_ATTRIBUTE_DIRECTORY
+    if meta.file_type().is_symlink() && meta.file_attributes() & 0x10 != 0 {
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
 pub fn handle_path(file: &File) -> io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let mut buffer = vec![0u16; 32_768];
@@ -122,6 +148,14 @@ mod tests {
         publish_replace(&staged, &target).unwrap();
         assert_eq!(stamp(&File::open(&target).unwrap()).unwrap().length, 5);
         assert!(!case_sensitive(&dir).unwrap());
+        fs::create_dir(dir.join("folder")).unwrap();
+        let error = crate::platform::rename_new(&dir.join("target"), &dir.join("folder")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        crate::platform::rename_new(&dir.join("folder"), &dir.join("renamed")).unwrap();
+        crate::platform::rename_case(&dir.join("renamed"), &dir.join("Renamed")).unwrap();
+        let names: Vec<_> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert!(names.contains(&"Renamed".into()), "{names:?}");
+        crate::platform::remove(&dir.join("Renamed")).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

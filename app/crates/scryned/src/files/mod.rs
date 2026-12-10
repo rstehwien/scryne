@@ -1,10 +1,12 @@
 //! Files (protocol "Files and conditional saves" and "Confined read
 //! scopes"): locations to native paths, fresh observations and the
 //! revisions minted from them, ranged reads, watches, uploads, conditional
-//! saves with retained recovery, and read scopes. Every filesystem call
+//! saves with retained recovery, folders created, entries renamed and
+//! deleted, and read scopes. Every filesystem call
 //! goes through the [`Disk`] adapter.
 
 pub mod calls;
+mod entries;
 mod observe;
 pub mod recovery;
 mod save;
@@ -35,7 +37,7 @@ const MINTED: usize = 4096;
 
 /// What a writer locks and a revision binds: the target's parent directory
 /// by native identity, and its final name as that volume compares names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     dir: String,
     name: OsString,

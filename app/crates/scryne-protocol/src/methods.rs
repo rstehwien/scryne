@@ -1388,6 +1388,102 @@ pub struct Saved {
     pub effect: SaveEffect,
 }
 
+/// `file.mkdir`: a folder and any missing parents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileMkdir {
+    pub operation_id: Id,
+    pub deadline_ms: Count,
+    pub location: Location,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MkdirEffect {
+    Created,
+    Unchanged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeDirectory {
+    pub location: Location,
+    pub effect: MkdirEffect,
+}
+
+/// `file.rename`: a file, folder or link moved to `to` in the same
+/// workspace. `expectedRevision` is the source's when it is a file;
+/// `replaceRevision` is the destination's when `replace` sends an existing
+/// file there to Trash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileRename {
+    pub operation_id: Id,
+    pub deadline_ms: Count,
+    pub location: Location,
+    pub to: Location,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub expected_revision: Option<Revision>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub replace: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub replace_revision: Option<Revision>,
+}
+
+impl Params for FileRename {
+    fn mutation(&self) -> Option<Mutation> {
+        Some(Mutation { operation_id: self.operation_id.clone(), deadline_ms: self.deadline_ms })
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.replace_revision.is_some() && self.replace != Some(true) {
+            return Err("replaceRevision needs replace: true".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RenameEffect {
+    Renamed,
+    Unchanged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Renamed {
+    /// Where the entry is now.
+    pub location: Location,
+    pub effect: RenameEffect,
+    /// Whether an existing destination went to Trash first.
+    pub replaced: bool,
+}
+
+/// `file.delete`: an entry to Trash, or with `permanent: true` deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileDelete {
+    pub operation_id: Id,
+    pub deadline_ms: Count,
+    pub location: Location,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub expected_revision: Option<Revision>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub permanent: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeleteEffect {
+    Trashed,
+    Deleted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deleted {
+    pub location: Location,
+    pub effect: DeleteEffect,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopeOpen {
@@ -1502,6 +1598,8 @@ mutation!(
     Resize,
     Release,
     TerminalEnd,
+    FileMkdir,
+    FileDelete,
 );
 
 /// A result whose schema the reference leaves open.
@@ -1685,6 +1783,9 @@ methods! {
     "file.watch" => FileWatch(FileWatch) -> Watching, Query;
     "file.unwatch" => FileUnwatch(SubscriptionRef) -> Closed, Query;
     "file.save" => FileSave(FileSave) -> Saved, Mutation;
+    "file.mkdir" => FileMkdir(FileMkdir) -> MadeDirectory, Mutation;
+    "file.rename" => FileRename(FileRename) -> Renamed, Mutation;
+    "file.delete" => FileDelete(FileDelete) -> Deleted, Mutation;
     "scope.open" => ScopeOpen(ScopeOpen) -> ScopeOpened, Query;
     "scope.resolve" => ScopeResolve(ScopeResolve) -> Resolved, Query;
     "scope.close" => ScopeClose(ScopeRef) -> Closed, Query;
@@ -1784,8 +1885,29 @@ mod tests {
     }
 
     #[test]
+    fn file_entry_mutations_take_replace_and_permanent() {
+        let at = json!({"workspaceId":"w","rootId":"r","segments":[{"encoding":"utf8","value":"a"}]});
+        let rename = json!({"operationId":"o","deadlineMs":5,"location":at,"to":at,"expectedRevision":"r1",
+            "replace":true,"replaceRevision":"r2"});
+        let call = Call::decode("file.rename", object(rename.clone())).unwrap();
+        assert_eq!((call.class(), Value::Object(call.params())), (Class::Mutation, rename));
+        let stray = json!({"operationId":"o","deadlineMs":5,"location":at,"to":at,"replaceRevision":"r2"});
+        assert_eq!(Call::decode("file.rename", object(stray)).unwrap_err().code, -32602);
+        let delete = json!({"operationId":"o","deadlineMs":5,"location":at,"permanent":true});
+        assert_eq!(Call::decode("file.delete", object(delete)).unwrap().class(), Class::Mutation);
+        let null = json!({"operationId":"o","deadlineMs":5,"location":at,"permanent":null});
+        assert_eq!(Call::decode("file.delete", object(null)).unwrap_err().code, -32602);
+        let mkdir = json!({"operationId":"o","deadlineMs":5,"location":at});
+        assert_eq!(Call::decode("file.mkdir", object(mkdir)).unwrap().method(), "file.mkdir");
+        let made = json!({"operation":{"operationId":"o","method":"file.mkdir","state":"succeeded",
+            "disposition":"committed","acceptedAt":"2026-12-09T00:00:00.000Z","retainUntil":null,
+            "value":{"location":at,"effect":"unchanged"}}});
+        assert!(round_trip_result("file.mkdir", made).is_ok());
+    }
+
+    #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 68);
+        assert_eq!(METHODS.len(), 71);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

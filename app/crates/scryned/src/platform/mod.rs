@@ -143,6 +143,71 @@ pub fn publish_create(staged: &Path, target: &Path) -> io::Result<()> {
     native::fs::publish_create(staged, target)
 }
 
+/// Renames `from` to `to` atomically only if nothing is at `to`, not even a
+/// dangling link: [`io::ErrorKind::AlreadyExists`] otherwise,
+/// [`io::ErrorKind::CrossesDevices`] when they are on different
+/// filesystems, and [`io::ErrorKind::Unsupported`] where the filesystem
+/// cannot rename without replacing. A final link is renamed as a link.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    native::fs::rename_new(from, to)
+}
+
+/// Renames `from` to `to`, which names the same entry under the volume's
+/// case rules: only the spelling changes.
+pub fn rename_case(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+/// Moves the entry at `path` to the platform's Trash: the freedesktop Trash
+/// on Linux (the home Trash, or `$topdir/.Trash-$uid` for another mount),
+/// the macOS Trash through `NSFileManager`, the Windows Recycle Bin. A final
+/// link goes as a link. [`io::ErrorKind::Unsupported`] where there is no
+/// Trash to take it.
+pub fn trash(path: &Path) -> io::Result<()> {
+    let context = trash_context();
+    // Its own thread: on Windows the crate initializes COM for the thread
+    // it runs on, which must not be a pool thread other work shares.
+    let item = path.to_path_buf();
+    std::thread::spawn(move || context.delete(&item).map_err(|error| trash_error(&item, &error)))
+        .join()
+        .map_err(|_| io::Error::new(io::ErrorKind::Unsupported, "The Trash stopped unexpectedly"))?
+}
+
+/// The Finder method needs a signed-in desktop session; a daemon may have
+/// none, so the macOS Trash is reached through `NSFileManager`.
+#[cfg(target_os = "macos")]
+fn trash_context() -> trash::TrashContext {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    let mut context = trash::TrashContext::default();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash_context() -> trash::TrashContext {
+    trash::TrashContext::default()
+}
+
+/// A Trash failure: the item's own absence or permission as they are, and
+/// anything else as a Trash that cannot take it.
+fn trash_error(item: &Path, error: &trash::Error) -> io::Error {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let trash::Error::FileSystem { path, source } = error
+        && (path == item || Some(path.as_path()) == item.parent())
+        && matches!(source.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied)
+    {
+        return io::Error::new(source.kind(), format!("{}: {source}", path.display()));
+    }
+    io::Error::new(io::ErrorKind::Unsupported, format!("The Trash cannot take {}: {error}", item.display()))
+}
+
+/// Deletes the entry at `path` permanently: a folder with everything in it,
+/// no link inside followed, and a final link as a link.
+pub fn remove(path: &Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_dir() { std::fs::remove_dir_all(path) } else { native::fs::remove_entry(path, &meta) }
+}
+
 /// Whether names in `dir` are compared case-sensitively.
 pub fn case_sensitive(dir: &Path) -> io::Result<bool> {
     native::fs::case_sensitive(dir)
@@ -216,6 +281,23 @@ pub trait Disk: Send + Sync {
 
     fn publish_create(&self, staged: &Path, target: &Path) -> io::Result<()> {
         publish_create(staged, target)
+    }
+
+    fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        rename_new(from, to)
+    }
+
+    fn rename_case(&self, from: &Path, to: &Path) -> io::Result<()> {
+        rename_case(from, to)
+    }
+
+    /// The platform Trash. Tests replace it: they never reach the user's.
+    fn trash(&self, path: &Path) -> io::Result<()> {
+        trash(path)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        remove(path)
     }
 
     /// Keeps recovery bytes in the daemon's protected storage.

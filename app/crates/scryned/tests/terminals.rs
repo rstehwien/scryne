@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,7 @@ use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::platform::{Ender, ExitStatus, Launch, Process, Spawned, Terminal, Terminals};
-use scryned::server::{self, Shared, new_id};
+use scryned::server::{self, Adapters, Shared, new_id};
 use scryned::settings::Settings;
 use scryned::term::Size;
 use scryned::workspace::Workspace;
@@ -182,6 +182,17 @@ impl Terminals for FakeTerminals {
     }
 }
 
+/// The native disk, recording each path it resolves.
+#[derive(Default)]
+struct CountingDisk(Mutex<Vec<PathBuf>>);
+
+impl scryned::platform::Disk for CountingDisk {
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        self.0.lock().unwrap().push(path.to_path_buf());
+        scryned::platform::resolve(path)
+    }
+}
+
 // ----- a daemon and a client ------------------------------------------------
 
 struct Daemon {
@@ -190,6 +201,7 @@ struct Daemon {
     dir: PathBuf,
     root: PathBuf,
     fakes: Arc<FakeTerminals>,
+    disk: Arc<CountingDisk>,
 }
 
 impl Drop for Daemon {
@@ -229,9 +241,11 @@ fn daemon_at(dir: PathBuf, settings: &str, native: bool) -> Daemon {
     let fakes = Arc::new(FakeTerminals::default());
     let spawner: Arc<dyn Terminals> =
         if native { Arc::new(scryned::platform::NativeTerminals) } else { Arc::clone(&fakes) as Arc<dyn Terminals> };
-    let shared = Shared::with_spawner(id, limits, Vec::new(), store, ops, opened, spawner);
+    let disk = Arc::new(CountingDisk::default());
+    let adapters = Adapters { spawner, disk: Arc::clone(&disk) as Arc<dyn scryned::platform::Disk> };
+    let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();
-    Daemon { shared, secret, dir, root, fakes }
+    Daemon { shared, secret, dir, root, fakes, disk }
 }
 
 fn daemon() -> Daemon {
@@ -634,6 +648,31 @@ async fn a_programs_osc_7_report_is_the_sessions_live_cwd() {
     }
     assert!(seen.ends_with(&[at(&["docs"]), notes]), "{seen:?}");
     assert!(!seen.contains(&at(&[])), "the other host's report: {seen:?}");
+}
+
+/// 015 debt T2: resolving a reported directory blocks the session, so a
+/// report that repeats the last one is not resolved again.
+#[tokio::test]
+async fn a_repeated_directory_report_is_resolved_once() {
+    let daemon = daemon();
+    let mut client = connect(&daemon).await;
+    let cwd = client.location(&daemon).await;
+    std::fs::create_dir_all(daemon.root.join("docs")).unwrap();
+    std::fs::create_dir_all(daemon.root.join("notes")).unwrap();
+    let session = client.create(&cwd, &["fake-shell"]).await;
+    let fake = daemon.fakes.last();
+    let named = |row: &Value, name: &str| row["value"]["liveCwd"]["segments"][0]["value"] == name;
+    fake.print(&osc_7("localhost", &daemon.root.join("docs")));
+    until_row(&mut client, &session, |row| named(row, "docs")).await;
+    // The same report at the next prompt, read on its own, then another.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fake.print(&osc_7("localhost", &daemon.root.join("docs")));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fake.print(&osc_7("localhost", &daemon.root.join("notes")));
+    until_row(&mut client, &session, |row| named(row, "notes")).await;
+    let resolved = daemon.disk.0.lock().unwrap().clone();
+    let of = |name: &str| resolved.iter().filter(|path| path.file_name().is_some_and(|last| last == name)).count();
+    assert_eq!((of("docs"), of("notes")), (1, 1), "{resolved:?}");
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind as IoKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -358,6 +358,9 @@ pub struct Session {
     /// The last attention value published.
     published: Option<AttentionValue>,
     exit: Option<Exit>,
+    /// The directory the program last reported, so a repeated report does
+    /// not resolve it again.
+    reported_cwd: Option<PathBuf>,
 }
 
 /// The model's clock: the runtime's, so that paused test time holds.
@@ -521,6 +524,7 @@ impl Session {
             attention: None,
             published: None,
             exit: None,
+            reported_cwd: None,
         }
     }
 
@@ -730,8 +734,15 @@ impl Session {
     }
 
     /// Sets `liveCwd` to the directory the program reported: its location
-    /// under the closest root, or null when no root holds it.
+    /// under the closest root, or null when no root holds it. A report that
+    /// repeats the last one changes nothing and is not resolved again: the
+    /// resolution blocks, and a stale mount would stall the session's
+    /// output at every prompt.
     fn live_cwd(&mut self, dir: &Path) {
+        if self.reported_cwd.as_deref() == Some(dir) {
+            return;
+        }
+        self.reported_cwd = Some(dir.to_path_buf());
         let Some(shared) = self.shared.upgrade() else { return };
         let location = shared.files.disk.resolve(dir).ok().and_then(|dir| Files::location_of(&shared, &dir));
         let location = json!(location);

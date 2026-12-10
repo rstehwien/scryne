@@ -37,6 +37,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       SCRYNE_TEST_REQUIRE: ${{ matrix.require }}
+      # The runners are disposable, so the tests that move files to the
+      # platform's real Trash run here; a developer's machine skips them.
+      SCRYNE_TEST_REAL_TRASH: "1"
     steps:
       # The host and Windows debug builds of every test outgrow the Ubuntu
       # image's free space; the Android SDK, GHC and CodeQL go unused here.

@@ -462,7 +462,7 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
     // before admission; termination, reads and attention continue.
     let refused = (SHARED.contains(&method) && method != "terminal.end")
         || call.class() == Class::Job
-        || matches!(call, Call::FileSave(_));
+        || matches!(call, Call::FileSave(_) | Call::FileMkdir(_) | Call::FileRename(_) | Call::FileDelete(_));
     if refused && shared.draining.load(Ordering::SeqCst) {
         return Err(RpcError::app(ErrorKind::Draining, "The daemon is draining"));
     }
@@ -537,6 +537,9 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
         Call::AttentionClear(params) => Ok(accepted(calls::attention(shared, operation, params, Action::Clear).await)),
         Call::AttentionDismissAll(params) => Ok(accepted(calls::dismiss_all(shared, operation, params).await)),
         Call::SessionReport(params) => Ok(accepted(calls::report(shared, operation, params).await)),
+        Call::FileMkdir(params) => Ok(accepted(files::mkdir(shared, operation, params).await)),
+        Call::FileRename(params) => Ok(accepted(files::rename(shared, operation, params).await)),
+        Call::FileDelete(params) => Ok(accepted(files::delete(shared, operation, params).await)),
         other => {
             let error = unsupported(other.method());
             Ok(accepted(shared.ops.run_now(operation, |_| Err(Failure::Error(error)))))

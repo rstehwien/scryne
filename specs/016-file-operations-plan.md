@@ -1,7 +1,7 @@
 # Plan 016-file-operations
 
 Spec: [016-file-operations-spec.md](016-file-operations-spec.md).
-Status: not started; awaiting approval. Runs after [015 groundwork](015-groundwork-spec.md); the
+Status: approved; implementing (implement-spec, 2026-12-09). Runs after [015 groundwork](015-groundwork-spec.md); the
 TUI module paths below follow 015's split of `App`. Renumbered from 015 on
 2026-12-06.
 
@@ -39,22 +39,22 @@ developer's. Every agent phase follows these rules.
 Goal: `scryned` creates folders, renames and moves within one filesystem, and deletes to Trash or permanently, with replace.
 
 ### Tasks
-- [ ] Protocol types in `scryne-protocol/src/methods.rs` for `file.mkdir`,
+- [x] Protocol types in `scryne-protocol/src/methods.rs` for `file.mkdir`,
       `file.rename` and `file.delete`, with `replace` and `permanent`; replace
       the reserved row in `docs/scryned-protocol.md` with their schemas.
-- [ ] Platform seam for Trash (`trash` crate; macOS through `NSFileManager`, not
+- [x] Platform seam for Trash (`trash` crate; macOS through `NSFileManager`, not
       Finder) and for rename with no-replace semantics, returning a distinct
       cross-device result.
-- [ ] `file.mkdir`, `file.rename` and `file.delete` as mutations through
+- [x] `file.mkdir`, `file.rename` and `file.delete` as mutations through
       `ops.rs`: root containment, links as links, conflicts, `replace` through
       Trash, case-only rename, `expectedRevision` checks.
-- [ ] A rename that reports cross-device fails `unsupported` until Phase 02.
-- [ ] Watches report `renamed` with `to` for these operations.
-- [ ] 015 debt T2: `live_cwd` skips a report that repeats the last one, so the
+- [x] A rename that reports cross-device fails `unsupported` until Phase 02.
+- [x] Watches report `renamed` with `to` for these operations.
+- [x] 015 debt T2: `live_cwd` skips a report that repeats the last one, so the
       blocking `canonicalize` in `terminals/session.rs` runs only when the
       folder changes and a stale mount cannot stall the session at every
       prompt.
-- [ ] 015 debt T3: `docs/scryned-protocol.md` says `liveCwd` is null outside
+- [x] 015 debt T3: `docs/scryned-protocol.md` says `liveCwd` is null outside
       every root, and that a report from another host leaves the old value.
 
 ### Acceptance criteria
@@ -83,6 +83,82 @@ Goal: `scryned` creates folders, renames and moves within one filesystem, and de
 
 ### Notes
 - `files/save.rs` holds the writer lock, link and conflict patterns to reuse.
+
+### Evidence
+
+Implemented 2026-12-09 (implement-spec, Phase 01 subagent).
+
+- Modules added or changed:
+  - `scryne-protocol/src/methods.rs`: `FileMkdir`/`MadeDirectory`,
+    `FileRename`/`Renamed` (`expectedRevision?`, `replace?`,
+    `replaceRevision?`, refused without `replace: true`),
+    `FileDelete`/`Deleted` (`permanent?`), and their effect enums; 71 methods.
+  - `docs/scryned-protocol.md`: the reserved row replaced by the three
+    schemas, a section on their rules (roots, links, revisions, conflicts,
+    replace through Trash, case-only rename, cross-filesystem `unsupported`,
+    Trash per platform), `renamed` for daemon renames, draining; T3 on the
+    `session` row.
+  - `scryned/src/platform/{mod.rs,unix/fs.rs,windows/fs.rs}`: `rename_new`
+    (Linux `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`,
+    Windows `MoveFileExW` without replace; `CrossesDevices` is distinct),
+    `rename_case`, `trash` (the `trash` crate on its own thread; macOS through
+    `NSFileManager`), `remove` (links as links); all on the `Disk` seam.
+  - `scryned/src/files/entries.rs` (new): `mkdir`, `rename`, `delete`, the
+    writer locks in key order, revision checks (stamps for a minted
+    revision), Trash and unknown-outcome rules, and the rename log watches
+    follow. `files/watch.rs`: `renamed` with `to` and `nativeId` when the
+    entry's identity is found at the renamed path. `files/calls.rs`,
+    `server/dispatch.rs`: the three mutations, refused while draining.
+    `files/observe.rs`: `opened` and `conflict_now` visible to `entries`.
+  - `scryned/src/terminals/session.rs`: T2, a repeated directory report is
+    not resolved again.
+  - `scryned/Cargo.toml`: `trash = "5.4"` (MIT; its new transitive crates
+    `jiff*`, `urlencoding`, `windows*`, `portable-atomic-util` pass
+    `cargo deny check licenses`; `cargo audit` shows no new warning).
+  - `.github/workflows/ci.yml`: `SCRYNE_TEST_REAL_TRASH: "1"` on the
+    Linux, macOS and Windows `verify` runners.
+- Tests added: `scryned/tests/files.rs`:
+  `mkdir_creates_missing_folders_and_an_existing_one_is_unchanged`,
+  `rename_needs_the_revision_of_a_file_and_never_replaces`,
+  `replace_sends_the_checked_destination_to_trash_first`,
+  `a_case_only_rename_changes_only_the_spelling` (through
+  `platform::case_sensitive` on the test disk),
+  `a_case_only_rename_works_on_this_volume` (case-insensitive volumes on the
+  macOS and Windows runners; runs everywhere, needs no variable),
+  `delete_goes_to_trash_or_permanently`,
+  `without_a_trash_delete_and_replace_are_unsupported_and_permanent_still_works`,
+  `an_effect_without_proof_is_unknown_and_found_after_a_dropped_reply`,
+  `a_rename_across_filesystems_is_unsupported_for_now`,
+  `locations_outside_every_root_are_refused`,
+  `a_link_moves_and_goes_as_a_link` (Unix),
+  `watches_follow_a_rename_and_report_a_delete`,
+  `the_real_trash_takes_a_deleted_file` (only with `SCRYNE_TEST_REAL_TRASH=1`;
+  finds the item in the platform Trash and purges it).
+  `scryned/tests/terminals.rs`: `a_repeated_directory_report_is_resolved_once`
+  (fails with two resolves when the fix is removed).
+  `scryned/tests/availability.rs`: the drain test also refuses the three
+  methods. Unit tests: `methods::file_entry_mutations_take_replace_and_permanent`,
+  `unix::fs::rename_new_never_replaces_and_moves_links_as_links`, the Windows
+  `fs` test extended to `rename_new`, `rename_case` and `remove`, and
+  `watch::changes_between_looks` extended to `renamed`.
+- Test count (`cargo test --workspace`, Linux): 632 before, 648 after, all
+  passing. The real-Trash test was also run once locally against a Trash in
+  the session's scratch directory (`TMPDIR` and `XDG_DATA_HOME` there).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace --all-targets`
+  pass; `cargo test --workspace` pass (648); both wasm32 builds pass; Windows
+  cross clippy and build pass; `cargo audit` pass (the 11 existing allowed
+  warnings, none new); `cargo deny check licenses` pass.
+- Deviations: `replace` carries the destination's revision as a separate
+  `replaceRevision` field. A rename that crosses filesystems after a
+  `replace` already sent the destination to Trash fails `unsupported` with
+  disposition `partial` (Phase 02 removes the case). A filesystem that
+  refuses no-replace renames (`EINVAL`/`ENOTSUP`) fails `unsupported`, as
+  create-if-absent saves do. Risk confirmed: `trash` 5.4 uses
+  `$topdir/.Trash-$uid` (falling back to the home Trash) for other mounts.
+- For Phase 03: CLI tests that run the real `scryned` will reach the platform
+  Trash through it; they need a daemon-side test seam (on Linux
+  `XDG_DATA_HOME` alone is not enough when the temp dir is another mount).
+- Developer observations added to Phase 07: none beyond the one listed above.
 
 ## Phase 02 - Daemon copy and cross-filesystem move
 

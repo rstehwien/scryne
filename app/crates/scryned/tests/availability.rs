@@ -726,7 +726,8 @@ async fn retire_drains_existing_work_refuses_new_work_and_exits_when_drained() {
     let (mut other, init) = connect_initialized(&daemon).await;
     assert_eq!(init["state"], "draining", "initialize reports draining");
 
-    // New processes, jobs, saves, metadata and token issuance are refused.
+    // New processes, jobs, saves, folder, rename and delete changes,
+    // metadata and token issuance are refused.
     let refusals = [
         ("terminal.create", Client::create_params(&cwd)),
         ("terminal.resume", json!({"sessionId": session, "mode": "restart"})),
@@ -739,6 +740,9 @@ async fn retire_drains_existing_work_refuses_new_work_and_exits_when_drained() {
         ("search.text", json!({"rootIds": [cwd["rootId"]], "query": "x", "regex": false, "caseSensitive": false})),
         ("git.discover", json!({"rootId": cwd["rootId"]})),
         ("credential.issue", json!({"label": "late"})),
+        ("file.mkdir", json!({"location": at(&cwd, &["new"])})),
+        ("file.rename", json!({"location": at(&cwd, &["a"]), "to": at(&cwd, &["b"])})),
+        ("file.delete", json!({"location": at(&cwd, &["a"]), "permanent": true})),
     ];
     for (method, params) in refusals {
         let error = other.refused(method, params).await;
@@ -1100,4 +1104,11 @@ async fn every_limit_key_is_advertised_as_configured() {
     let daemon = daemon_with(&settings);
     let (_client, init) = connect_initialized(&daemon).await;
     assert_eq!(init["limits"], Value::Object(configured), "every key, exactly as configured");
+}
+
+/// `location` with `names` below it.
+fn at(location: &Value, names: &[&str]) -> Value {
+    let mut location = location.clone();
+    location["segments"] = names.iter().map(|name| json!({"encoding": "utf8", "value": name})).collect();
+    location
 }

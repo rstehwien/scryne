@@ -249,7 +249,7 @@ bytes and the daemon bounds inflation before allocation.
 | Initialized | Authenticate and negotiate; initialize response precedes events; synchronize required resources |
 | Ready | Synced resource operations; heartbeat active; terminal input additionally requires a completed attachment |
 | Stale | Missing event/output history, wake or transport loss disables dependent mutations/input until reconciled |
-| Draining | Existing reads, attach, input, reconciliation and termination allowed; reject new processes, jobs, saves and token issuance |
+| Draining | Existing reads, attach, input, reconciliation and termination allowed; reject new processes, jobs, saves, folder, rename and delete changes, and token issuance |
 | Disconnected | Retain drafts and unknown outcomes; discard connection handles, reacquire no terminal ownership implicitly |
 
 `connection.initialize` params:
@@ -608,7 +608,7 @@ settings reported through `daemon.settings`, not client behavior.
 | `project` | `{name: string, items: [{kind: "root", rootId: Id} \| {kind: "file", file: FileRef}], meta: Meta, createdAt: Time}`; item order is significant; roots may belong to several projects; the daemon never deletes a project implicitly |
 | `root` | `{displayPath: string, platform: "unix"\|"windows", caseSensitive: boolean, exists: boolean, repositoryId: Id\|null}`; a registered native directory; `exists` false keeps the row with its projects visibly stale |
 | `profile` | `{name: string, kind: "shell"\|"command"\|"program"\|"agent", command: string\|null, program: [string]\|null, shell: string\|null, agent: boolean, resume: string\|null, resumeFallback: string\|null, resumePick: string\|null, resumeLatest: string\|null, restore: "ask"\|"shell"\|"resume"\|"restart", monitor: boolean, watch: [WatchRule], icon: string\|null, label: string\|null, color: string\|null, area: string\|null, shiftEnter: boolean}`; read from daemon settings; revision changes on settings reload; presentation fields ride along and clients may override them locally |
-| `session` | `{projectId: Id\|null, profileId: Id\|null, argv: [string], cwd: Location, liveCwd: Location\|null, label: string\|null, title: string\|null, agentConversationId: string\|null, meta: Meta, state: "starting"\|"running"\|"ending"\|"exited"\|"lost", size: Size, control: Control, exit: object\|null, history: "available"\|"unavailable", startedAt: Time}`; `label` is the pinned user title, `title` the last reported one, `liveCwd` the OSC 7 report |
+| `session` | `{projectId: Id\|null, profileId: Id\|null, argv: [string], cwd: Location, liveCwd: Location\|null, label: string\|null, title: string\|null, agentConversationId: string\|null, meta: Meta, state: "starting"\|"running"\|"ending"\|"exited"\|"lost", size: Size, control: Control, exit: object\|null, history: "available"\|"unavailable", startedAt: Time}`; `label` is the pinned user title, `title` the last reported one, `liveCwd` the directory of the last OSC 7 report naming this host, as a location under the closest root, and null while that directory is outside every root; a report naming another host is not this machine's directory and leaves the value as it was, so a client acting "here" acts on the last local directory |
 | `attention` | `{sessionId: Id, status: "unknown"\|"working"\|"needsPermission"\|"needsInput"\|"needsAuth"\|"done"\|"error"\|"idle"\|"exited", source: "shell"\|"report"\|"inferred"\|"pattern"\|"bell"\|"command"\|"typing"\|"exit"\|"manual", unread: boolean, isAgent: boolean, app: string\|null, message: string\|null, since: Time, exit: object\|null}`; one row per session, persisted with its read/dismissed state across daemon restart |
 | `repository` | `{rootId: Id, location: Location, head: string\|null, detached: boolean, upstream: string\|null, ahead: Count\|null, behind: Count\|null, localOnly: boolean, operation: "none"\|"merge"\|"rebase"\|"cherryPick"\|"revert"\|"bisect"\|"conflict", counts: {staged: Count, unstaged: Count, untracked: Count, conflicts: Count}, truncated: boolean, observedAt: Time, slow: boolean}` |
 
@@ -962,7 +962,38 @@ attachments/sizes rather than silently corrupt reconstruction.
 | `file.read` (V) | `file: FileRef, expectedRevision: Revision, offset: U64, length: Count, scopeId?: Id, credit?: U64` | `{version: FileVersion, offset: U64, length: Count, stream: Stream}`; length 0..4 MiB within EOF; stream digest describes range bytes, version digest describes whole file; `credit` is initial download credit |
 | `file.watch` (V) | `locations: [Location]` (1..200), files or directories | `{subscriptionId: Id, sequence: "0"}`; revalidate after registration to close initial read/watch race |
 | `file.unwatch` (V) | `subscriptionId: Id` | `{closed: boolean}` |
-| `file.mkdir`, `file.rename`, `file.delete` | Mutation fields; `location`, `to: Location` for rename, `expectedRevision` when a regular file is involved | Later editor methods; `delete` moves to the platform trash where available and reports `unsupported` otherwise; schemas are settled with their slice |
+| `file.mkdir` | Mutation fields; `location: Location` | `{location: Location, effect: "created"\|"unchanged"}`; creates the folder and any missing parents; an existing folder is `unchanged`; an existing entry of another kind there or on the way conflicts |
+| `file.rename` | Mutation fields; `location: Location, to: Location, expectedRevision?: Revision, replace?: boolean, replaceRevision?: Revision` | `{location: Location, effect: "renamed"\|"unchanged", replaced: boolean}`; renames or moves a file, folder or link within the workspace, atomically and never replacing; `replaceRevision` only with `replace: true` |
+| `file.delete` | Mutation fields; `location: Location, expectedRevision?: Revision, permanent?: boolean` | `{location: Location, effect: "trashed"\|"deleted"}`; moves the entry to the platform Trash, or with `permanent: true` deletes it and everything in it |
+
+Folder, rename and delete changes record operations like any mutation: they
+deduplicate by operation ID, a lost reply needs `operation.get`, and an OS
+effect without proof of what it did, such as a rename or Trash call that
+fails after the entry left, is `unknown`. Each location's parent is resolved
+and must lie inside a registered root, else `unsupported`; a root itself is
+never renamed, moved or deleted (`-32602`), and `to` must be in the same
+workspace. A final link is renamed, trashed or deleted as a link and never
+followed. A regular file named as `location` carries `expectedRevision`, and
+one at another revision, or without one, conflicts with the current revision
+in `details` and changes nothing; a folder carries none, and a link may carry
+the revision of the file it reaches. Writers of a name take the same writer
+lock saves take.
+
+`file.rename` never replaces: a destination that exists, including a
+dangling link, conflicts with `details: {location, kind}` naming it and both
+entries stay as they were. With `replace: true` the existing destination,
+checked against `replaceRevision` when it is a regular file, goes to Trash
+first, so a later failure leaves disposition `partial`; a destination that
+holds the source cannot be replaced (`-32602`), and neither can a folder move
+into itself. A destination that is the same entry under the volume's case
+rules only changes the spelling and is not a conflict; the same spelling is
+`unchanged`. A rename the filesystem refuses as crossing filesystems fails
+`unsupported` for now. The Trash is the freedesktop Trash on Linux (the home
+Trash, or `$topdir/.Trash-$uid` for another mount; no desktop session
+needed), the macOS Trash through `NSFileManager`, and the Windows Recycle Bin.
+Where it cannot take the entry, a delete or replace fails `unsupported` and
+changes nothing; `permanent: true` deletes instead. The daemon does not list
+or restore items in the Trash.
 
 File watches send `event.file {subscriptionId, sequence: U64, changes:
 [{location: Location, kind: "changed"|"replaced"|"deleted"|"renamed"|
@@ -971,7 +1002,9 @@ nativeId?: string}]}`. Sequences start at 1 and increment per subscription.
 `changed` is an in-place write; `replaced` is a new native file at the same
 location, which clients treat exactly like `changed` for reload and merge
 purposes. `renamed` carries `to` when the watcher observed the rename pair or
-the native ID reappeared elsewhere; the client follows it. `deleted` requires
+the native ID reappeared elsewhere; the client follows it. A location whose
+entry, or a folder holding it, the daemon renamed reports `renamed` with `to`
+and the entry's `nativeId` once that identity is found at the new path. `deleted` requires
 confirmed absence at the location; permission errors are `unknown`, never
 deleted. Directory watches report child kinds with the child's location.
 Watcher overflow sends

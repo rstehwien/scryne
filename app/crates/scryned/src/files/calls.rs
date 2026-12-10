@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use scryne_protocol::methods::{
-    Call, Closed, EntryKind, FileEntry, FileList, FileLocate, FileRead, FileSave, FileStat, FileWatch, Located,
-    OperationRecovery, ReadResult, RootAdd, SaveMode, ScopeOpen, ScopeRef, ScopeResolve, Stat, StreamResult,
-    SubscriptionRef, UploadOpen, UploadOpened, Watching,
+    Call, Closed, EntryKind, FileDelete, FileEntry, FileList, FileLocate, FileMkdir, FileRead, FileRename, FileSave,
+    FileStat, FileWatch, Located, OperationRecovery, ReadResult, RootAdd, SaveMode, ScopeOpen, ScopeRef, ScopeResolve,
+    Stat, StreamResult, SubscriptionRef, UploadOpen, UploadOpened, Watching,
 };
 use scryne_protocol::rpc::{ErrorKind, RpcError};
 use scryne_protocol::types::{Digest, Direction, Hasher, Id, Location, Operation, StreamDescriptor, StreamKind, U64};
@@ -21,7 +21,7 @@ use super::observe::{Range, version};
 use super::{Files, fs_error, limit};
 use crate::memory::{Charge, Kind};
 use crate::names;
-use crate::ops::{Begun, Failure};
+use crate::ops::{Begun, Control, Failure};
 use crate::server::dispatch::Context;
 use crate::server::{Command, Shared, new_id, pump};
 
@@ -424,4 +424,38 @@ pub async fn save(
         shared.git.touched(&place.entry);
     }
     Ok(done)
+}
+
+/// Runs an admitted entry change on a blocking thread and records it.
+async fn entry_change(
+    shared: &Arc<Shared>,
+    operation: Operation,
+    work: impl FnOnce(&Shared, &Control) -> Result<Value, Failure> + Send + 'static,
+) -> Operation {
+    shared
+        .ops
+        .run(operation, |control| {
+            let shared = Arc::clone(shared);
+            async move {
+                tokio::task::spawn_blocking(move || work(&shared, &control)).await.unwrap_or_else(|_| {
+                    Err(Failure::Unknown(RpcError::app(ErrorKind::UnknownOutcome, "The work stopped unexpectedly")))
+                })
+            }
+        })
+        .await
+}
+
+/// `file.mkdir`, admitted as `operation`.
+pub async fn mkdir(shared: &Arc<Shared>, operation: Operation, params: FileMkdir) -> Operation {
+    entry_change(shared, operation, move |shared, control| shared.files.mkdir(shared, control, &params)).await
+}
+
+/// `file.rename`, admitted as `operation`.
+pub async fn rename(shared: &Arc<Shared>, operation: Operation, params: FileRename) -> Operation {
+    entry_change(shared, operation, move |shared, control| shared.files.rename(shared, control, &params)).await
+}
+
+/// `file.delete`, admitted as `operation`.
+pub async fn delete(shared: &Arc<Shared>, operation: Operation, params: FileDelete) -> Operation {
+    entry_change(shared, operation, move |shared, control| shared.files.delete(shared, control, &params)).await
 }

@@ -2,7 +2,9 @@
 //! and stamp, a directory's children. Watches are hints: a permission
 //! failure is `unknown`, never `deleted`, and a directory too large to
 //! follow, or a client too slow to take events, ends the subscription
-//! with `event.resyncRequired`.
+//! with `event.resyncRequired`. A location whose entry the daemon renamed
+//! is reported `renamed` with where it went, once its identity is found
+//! there.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -96,8 +98,43 @@ fn child(location: &Location, name: &OsString) -> Location {
     child
 }
 
-/// The changes from `before` to `now` at `location`.
-fn diff(location: &Location, before: &Seen, now: &Seen) -> Vec<FileChange> {
+/// The identity of what a location held.
+fn identity(seen: &Seen) -> Option<&str> {
+    match seen {
+        Seen::File { id, .. } | Seen::Directory { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// Where the entry with identity `id` that `location` named went, when the
+/// daemon renamed it or a folder holding it: the same identity found at the
+/// renamed path, as a location under the same root where it can be.
+fn follow(shared: &Shared, location: &Location, id: &str) -> Option<Location> {
+    let moves = shared.files.watches.moves.recent();
+    if moves.is_empty() {
+        return None;
+    }
+    let entry = shared.files.place(shared, location).ok()?.entry;
+    moves.iter().rev().find_map(|(from, to)| {
+        let rest = entry.strip_prefix(from).ok()?;
+        let moved = if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) };
+        if crate::platform::entry_id(&moved).ok()? != id {
+            return None;
+        }
+        let root = shared.workspace.root_path(&location.root_id);
+        match root.as_deref().and_then(|root| moved.strip_prefix(root).ok()) {
+            Some(rest) => {
+                let segments = rest.components().map(|part| names::name(part.as_os_str())).collect();
+                Some(Location { segments, ..location.clone() })
+            }
+            None => super::Files::location_of(shared, &moved),
+        }
+    })
+}
+
+/// The changes from `before` to `now` at `location`; `followed` is where a
+/// renamed entry went.
+fn diff(location: &Location, before: &Seen, now: &Seen, followed: Option<Location>) -> Vec<FileChange> {
     use FileChangeKind as K;
     match (before, now) {
         _ if before == now => Vec::new(),
@@ -130,7 +167,14 @@ fn diff(location: &Location, before: &Seen, now: &Seen) -> Vec<FileChange> {
         (_, Seen::File { id, .. } | Seen::Directory { id, .. }) => {
             vec![change(location, K::Replaced, Some(id.clone()))]
         }
-        (_, Seen::Absent) => vec![change(location, K::Deleted, None)],
+        (_, Seen::Absent) => match followed {
+            Some(to) => {
+                let mut renamed = change(location, K::Renamed, identity(before).map(str::to_string));
+                renamed.to = Some(to);
+                vec![renamed]
+            }
+            None => vec![change(location, K::Deleted, None)],
+        },
         (_, Seen::Unreadable) => vec![change(location, K::Unknown, None)],
         (_, Seen::Overflow) => Vec::new(),
     }
@@ -144,6 +188,8 @@ struct Watch {
 #[derive(Default)]
 pub struct Watches {
     table: Mutex<HashMap<Id, Watch>>,
+    /// Renames the daemon made, for following.
+    pub moves: super::entries::Moves,
 }
 
 impl Watches {
@@ -226,10 +272,31 @@ async fn poll(
         if now.contains(&Seen::Overflow) {
             return stop("overflow");
         }
+        // Entries gone since the last look, which a rename may explain.
+        let gone: Vec<(usize, Location, String)> = seen
+            .iter()
+            .zip(&now)
+            .enumerate()
+            .filter(|(_, (_, now))| **now == Seen::Absent)
+            .filter_map(|(at, (before, _))| Some((at, locations[at].clone(), identity(before)?.to_string())))
+            .collect();
+        let mut followed: Vec<Option<Location>> = vec![None; locations.len()];
+        if !gone.is_empty() {
+            let shared = Arc::clone(&shared);
+            let found = tokio::task::spawn_blocking(move || {
+                gone.into_iter().map(|(at, location, id)| (at, follow(&shared, &location, &id))).collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            for (at, to) in found {
+                followed[at] = to;
+            }
+        }
         let changes: Vec<FileChange> = locations
             .iter()
             .zip(seen.iter().zip(&now))
-            .flat_map(|(location, (before, now))| diff(location, before, now))
+            .zip(followed)
+            .flat_map(|((location, (before, now)), followed)| diff(location, before, now, followed))
             .collect();
         seen = now;
         if changes.is_empty() {
@@ -269,16 +336,21 @@ mod tests {
     fn changes_between_looks() {
         use FileChangeKind as K;
         let at = location();
-        assert_eq!(kinds(&diff(&at, &file("1", 1), &file("1", 2))), [K::Changed]);
-        assert_eq!(kinds(&diff(&at, &file("1", 1), &file("2", 1))), [K::Replaced], "equal bytes, a new file");
-        assert_eq!(kinds(&diff(&at, &file("1", 1), &Seen::Absent)), [K::Deleted]);
-        assert_eq!(kinds(&diff(&at, &file("1", 1), &Seen::Unreadable)), [K::Unknown], "never deleted");
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &file("1", 2), None)), [K::Changed]);
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &file("2", 1), None)), [K::Replaced], "equal bytes, a new file");
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &Seen::Absent, None)), [K::Deleted]);
+        assert_eq!(kinds(&diff(&at, &file("1", 1), &Seen::Unreadable, None)), [K::Unknown], "never deleted");
         let dir = |children: &[(&str, &str)]| Seen::Directory {
             id: "d".into(),
             children: children.iter().map(|(name, id)| (OsString::from(name), (*id).to_string())).collect(),
         };
-        let changes = diff(&at, &dir(&[("a", "1"), ("b", "2")]), &dir(&[("c", "1"), ("d", "3")]));
+        let changes = diff(&at, &dir(&[("a", "1"), ("b", "2")]), &dir(&[("c", "1"), ("d", "3")]), None);
         assert_eq!(kinds(&changes), [K::ChildRenamed, K::ChildRemoved, K::ChildAdded]);
         assert_eq!(changes[0].to.as_ref().unwrap().segments.last().unwrap(), &Name::utf8("c"));
+        let mut moved = location();
+        moved.segments = vec![Name::utf8("e")];
+        let renamed = diff(&at, &file("1", 1), &Seen::Absent, Some(moved.clone()));
+        assert_eq!((kinds(&renamed), renamed[0].to.as_ref()), (vec![K::Renamed], Some(&moved)));
+        assert_eq!(renamed[0].native_id.as_deref(), Some("1"), "the identity that moved");
     }
 }
