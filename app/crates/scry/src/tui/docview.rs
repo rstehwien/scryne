@@ -335,6 +335,7 @@ impl App {
             }
         }
         let shown = self.shown_documents();
+        let read_only = self.recovery.read_only();
         for key in wanted {
             let located = self.locate(&key);
             let known = self.workspace(&key.0).is_some_and(super::model::Workspace::known);
@@ -343,8 +344,13 @@ impl App {
             let due_by = self.now;
             let timings = self.documents.timings;
             let on_screen = shown.iter().any(|view| view.key == key);
-            let doc = self.docs.entry(key.clone()).or_insert_with(|| Document::new('/'));
-            if doc.location.is_none() {
+            let doc = self.docs.entry(key.clone()).or_insert_with(|| {
+                let mut doc = Document::new('/');
+                doc.read_only.clone_from(&read_only);
+                doc
+            });
+            // A draft with no location has no file to find.
+            if doc.location.is_none() && doc.scratch.is_none() {
                 match located {
                     Some((location, repository, separator)) => {
                         doc.location = Some(location);
@@ -837,6 +843,16 @@ impl App {
     fn document_status(&self, key: &DocKey, presentation: Presentation) -> String {
         let Some(doc) = self.docs.get(key) else { return String::new() };
         let mut parts = vec![doc.state.label().to_string()];
+        if doc.restored && doc.state == State::Editing {
+            parts.push("restored from the last run".into());
+        }
+        // Why is in the notice that said so, and in Quit's question.
+        if self.recovery.impaired(doc.recovery.as_ref()).is_some() {
+            parts.push("Recovery impaired · Save or Export draft".into());
+        }
+        if doc.scratch.is_some() {
+            parts.push("no file yet".into());
+        }
         if doc.new_file {
             parts.push("new file: Save creates it if nothing has its name".into());
         }

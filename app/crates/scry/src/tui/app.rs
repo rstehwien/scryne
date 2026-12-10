@@ -124,6 +124,8 @@ pub struct App {
     /// Effects found outside a reconcile, such as a watch to end after a
     /// document followed its file; the next reconcile sends them.
     pub(super) queued: Vec<Effect>,
+    /// The recovery store of drafts, and what was committed to it.
+    pub(super) recovery: super::recovery::Recovery,
     focusing: focus::Focusing,
     pointing: mouse::Pointing,
     syncing: connection::Syncing,
@@ -181,6 +183,7 @@ impl App {
             probes: BTreeMap::new(),
             jobs: BTreeMap::new(),
             queued: Vec::new(),
+            recovery: super::recovery::Recovery::default(),
             focusing: focus::Focusing::default(),
             pointing: mouse::Pointing::default(),
             syncing: connection::Syncing::default(),
@@ -271,12 +274,13 @@ impl App {
         }
     }
 
-    /// When the next thing is due: the progressive menu's hints, or a
-    /// Following file refresh.
+    /// When the next thing is due: the progressive menu's hints, a
+    /// Following file refresh, or a recovery checkpoint.
     pub fn wake_at(&self) -> Option<Instant> {
         let hints = self.menu.as_ref().and_then(Menu::wake_at);
         let refresh = self.refresh_due();
-        [hints, refresh].into_iter().flatten().filter(|at| *at > self.now).min()
+        let checkpoint = self.recovery.due();
+        [hints, refresh, checkpoint].into_iter().flatten().filter(|at| *at > self.now).min()
     }
 
     /// The first item needing input.

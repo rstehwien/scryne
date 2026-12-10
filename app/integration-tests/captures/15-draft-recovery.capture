@@ -1,0 +1,17 @@
+# A draft typed in Source survives scry tui being killed: on the next
+# launch it is open again in Editing draft, restored, and the file is
+# untouched until Save.
+size 200 32
+click "atlas"
+key Right
+wait "· README.md"
+click "README.md"
+key Enter
+wait "[ Source │ Preview │ Diff ] Following file"
+key Ctrl+K e s
+wait " 1 # Atlas"
+type "Kept across a crash. "
+wait "Kept across a crash."
+restart "Kept across a crash."
+wait "Editing draft · restored from the last run"
+capture restored

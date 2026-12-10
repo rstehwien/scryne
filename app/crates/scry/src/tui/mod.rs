@@ -4,7 +4,8 @@
 //! Module map. Each phase of plan 014 adds modules beside these; none of
 //! them does I/O except `link` and this one, the connection worker's
 //! `attachments`, `fetch` (reads, watches, diffs, listings, name searches)
-//! and `save`, `host`, and `render`'s job runner.
+//! and `save`, `host`, `render`'s job runner, and `recovery`'s store of
+//! drafts in the client state directory.
 //!
 //! | Module | Holds | Phase |
 //! | --- | --- | --- |
@@ -35,6 +36,7 @@
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //! | [`browse`] | Folder listings for the navigator's Files; Find file's name matches | 07 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
+//! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
@@ -76,6 +78,7 @@ pub mod panels;
 pub mod persist;
 pub mod pixels;
 pub mod places;
+pub mod recovery;
 pub mod render;
 pub mod save;
 pub mod screen;
@@ -277,6 +280,10 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     if !notices.is_empty() {
         app.notice = Some(notices.join("; "));
     }
+    // Drafts the last run kept open again, before anything connects; a
+    // snapshot restores them too but writes nothing.
+    let opened = recovery::Store::open(&context.client.state, recovery::BUDGET);
+    app.open_recovery(opened, options.snapshot.is_none());
     let (commands, jobs, updates) = start(dialers);
     let (runner, rendered) = Runner::new(render::Limits::default());
     let loops = Loops { commands: &commands, runner: &runner, jobs: Some(&jobs) };
@@ -546,6 +553,8 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &Loops<'_>, paths: &Paths
                 app.hosted(outcome);
             }
             Effect::Quit => {
+                // Every draft's last text, before the process ends.
+                app.checkpoint(true);
                 save_state(app, paths);
                 return true;
             }
@@ -599,6 +608,8 @@ async fn event_loop(
     let mut mouse = true;
     loop {
         app.set_now(Instant::now());
+        // Transitions commit at once, typing within a period.
+        app.checkpoint(false);
         let started = Instant::now();
         terminal.draw(|frame| app.render(frame)).map_err(failed)?;
         app.stats.rendered(started.elapsed());
@@ -619,7 +630,10 @@ async fn event_loop(
         let hints = app.wake_at().map(tokio::time::Instant::from_std);
         tokio::select! {
             event = input.recv() => {
-                let Some(event) = event else { return Ok(()) };
+                let Some(event) = event else {
+                    app.checkpoint(true);
+                    return Ok(());
+                };
                 app.set_now(Instant::now());
                 let effects = match event {
                     Event::Key(key) => app.key(key),

@@ -171,6 +171,82 @@ Save or export; another device reads the workspace's current saved revision.
 Local autosave is never a workspace save. Clearing a disposable cache does not
 clear drafts, edited-mode records or pending save outcomes.
 
+## The TUI's recovery store
+
+`scry tui` keeps the recovery above in one store per user and machine:
+`recovery/` in the client state directory (`$XDG_STATE_HOME/scryne` on
+Linux, `~/Library/Application Support/scryne` on macOS,
+`%LOCALAPPDATA%\scryne` on Windows, or `$SCRYNE_CLIENT_DIR`), readable only
+by its user. `scry edit`'s kept copies (`edits/`), transfers' temporary
+storage (`transfers/`) and the pending-operation records are separate from
+it and never part of it.
+
+**Records.** Every document in Editing draft, or with a save whose outcome
+is not known, has one file, `recovery/records/<ID>.record`: a line of JSON
+naming the workspace (connection name and ID), the place, the line
+separator, the encoding (`utf-8`; the TUI edits UTF-8 text only), the base's
+version and length, the draft's generation and length, whether it is a new
+file (and the folder its first save makes) or deleted on its host, and any
+pending save's operation ID, generation and send time; then the base's
+bytes, the draft's text and the pending save's submitted bytes. The place
+is a host path, with its location once the workspace's roots said, and the
+project its tab belongs to; or, for a draft with no location (a scratch),
+a name and a project, with no base or revision. A record is written whole
+to a private temporary file and renamed over the last one, so a crash
+leaves the last checkpoint or the new one; a temporary file a dead run
+left is cleared when the store is next opened.
+
+**Checkpoints.** The event loop checkpoints on every pass with the model's
+clock. A state transition commits at once: entering Editing draft, a save
+sent or settled, a new base, a rename or move, a deletion. Typing commits
+one second after the first change not yet committed, however long it goes
+on, so while changes continue no checkpoint is more than two seconds old.
+Quitting, and the terminal's input ending, flush every record first. A
+`SIGKILL`, a crash or a closed terminal loses only what came after the last
+checkpoint.
+
+**Restore.** At launch every record is opened again as a Kept tab in its
+project, in Editing draft, whether or not its workspace is connected, and
+the status line names what was restored; the header says `restored from
+the last run`. The base's revision came from an earlier connection, so the
+file is read again first, and a Save waits for that read. When the file
+still has the base's bytes the draft saves against the current revision;
+when it changed, the document shows `File changed on server · Review
+changes`, and Review offers Keep my draft, Take server text and Copy
+draft. The TUI computes no merge. A pending save is looked up once
+connected and never sent again by itself. A draft with no location is
+restored as it was, with nothing to read and no Review. When two records
+name one document, the newest is restored and the other stays kept until
+that one is saved or discarded.
+
+**Release.** A record goes when the document's current generation is
+confirmed saved, or when its draft is explicitly discarded: Discard as its
+last view closes, or Take server text in Review. Nothing else deletes one:
+closing a view any other way, switching layouts, quitting and crashing all
+keep it. Quitting with drafts asks nothing while they are kept; it asks
+when they would be lost.
+
+**Budget and impairment.** Records take at most 1 GiB, counting the
+temporary copy a write makes. A write that fails, or would pass the
+budget, leaves the last checkpoint as it was; the status line says why,
+the document's header shows `Recovery impaired · Save or Export draft`,
+and the write is tried again each second until it succeeds. Export draft
+(Ctrl+K f p) copies the draft's text to the clipboard, through the
+terminal for a remote workspace, or shows it to select. Quit asks first
+while any record is impaired. No record is deleted to make room.
+
+**One instance.** The running `scry tui` holds `recovery/lock` with an
+exclusive lock (`std::fs::File::try_lock`), which the system lets go of
+when the process ends. Another `scry tui` for the same user and client
+state directory finds it taken: it restores nothing, opens every document
+read only, refuses New file here, and says `Read only here: another scry
+tui on this machine holds the drafts`. `scry tui --snapshot` restores the
+drafts it holds the lock for but writes nothing.
+
+Not yet in the TUI: deletion-recovery records for a Following file document
+deleted on its host (its bytes stay in memory only), and reporting a commit
+that took longer than its deadline on slow storage as impaired.
+
 ## Hash-first reconnect and concurrent editing
 
 The shared core retains base bytes/hash/revision, local draft and generation,

@@ -381,7 +381,9 @@ fn a_changed_server_file_keeps_the_draft_and_review_offers_keep_take_and_copy() 
     let shown = draw(&mut app);
     assert!(shown.contains("Base · rev1") && shown.contains("Server · rev2"), "{shown}");
     assert!(shown.contains("Server rewrote this.") && shown.contains("- [x] one") && shown.contains("- [ ] one"));
-    assert!(shown.contains("k Keep draft") && shown.contains("t Take server text") && shown.contains("c Copy draft"));
+    assert!(
+        shown.contains("k Keep my draft") && shown.contains("t Take server text") && shown.contains("c Copy draft")
+    );
     let effects = press(&mut app, KeyCode::Char('c'));
     assert_eq!(
         effects,

@@ -614,7 +614,8 @@ impl App {
             | Cmd::ToggleCheckbox
             | Cmd::AddComment
             | Cmd::Reply
-            | Cmd::ReviewChanges => return self.run_editing(cmd, &target),
+            | Cmd::ReviewChanges
+            | Cmd::ExportDraft => return self.run_editing(cmd, &target),
             Cmd::Scripted => {
                 let choices = super::scripted::Scenario::ALL
                     .into_iter()

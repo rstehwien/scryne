@@ -1697,6 +1697,47 @@ fn new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict(
     tty.wait_until("the file there beside the draft", |shot| shot.contains("# Plan") && shot.contains("Mine"));
 }
 
+/// Draft recovery end to end: a draft typed in Source is committed while
+/// `scry tui` runs; a second `scry tui` on the same client directory opens
+/// documents read only and says why; `scry tui` killed mid-edit starts
+/// again with the draft restored in Editing draft and the file untouched,
+/// and Save writes it and releases the record.
+#[test]
+fn a_killed_tui_restores_its_draft_and_a_second_one_opens_documents_read_only() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
+    tty.wait_for(" 1 # Atlas");
+    tty.type_text("Kept across a crash. ");
+    tty.wait_for("Kept across a crash. ");
+    sandbox.wait_for_draft("Kept across a crash. ");
+
+    // A second instance, while the first runs, says why it is read only,
+    // and its README.md tab, restored from the client state, is.
+    let second = sandbox.alpha.scry(&["tui", "--snapshot", "240x32", "--glyphs", "unicode"], "");
+    let shown = String::from_utf8_lossy(&second.stdout).into_owned();
+    assert!(second.status.success(), "{shown}{}", String::from_utf8_lossy(&second.stderr));
+    assert!(shown.contains("Read only here: another scry tui on this machine holds the drafts"), "{shown}");
+    assert!(shown.contains("Following file · read only: another scry tui on this machine"), "{shown}");
+    assert!(!shown.contains("Kept across a crash."), "the other's draft is not restored here:\n{shown}");
+
+    sandbox.crash(&tty);
+    drop(tty);
+    let readme = sandbox.alpha.work.join("atlas").join("README.md");
+    assert!(!std::fs::read_to_string(&readme).unwrap().contains("Kept across a crash."), "nothing saved by itself");
+    // Wide enough for the document's whole state.
+    let again = sandbox.started(200, 32);
+    again.wait_for("Restored a draft from the last run: README.md");
+    again.wait_for("Kept across a crash.");
+    again.wait_for("Editing draft · restored from the last run");
+    again.click(again.shot().locate("Kept across a crash."));
+    again.key(Key::Ctrl('s'));
+    again.wait_for("Saved README.md");
+    assert!(std::fs::read_to_string(&readme).unwrap().contains("Kept across a crash. "));
+    again.wait_until("the record released", |_| sandbox.draft_records().is_empty());
+}
+
 fn open_readme(tty: &scryne_integration_tests::Tty) {
     tty.click(tty.shot().locate("atlas"));
     tty.key(Key::Right);
@@ -1830,7 +1871,8 @@ fn a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed() {
     tty.key(Key::Ctrl('q'));
     tty.wait_until("the shell's own screen", |shot| shot.screen.active == ScreenName::Primary);
 
-    let again = sandbox.started(120, 32);
+    // Wide enough for the document's whole state.
+    let again = sandbox.started(200, 32);
     // Agents is narrower here, so the text wraps sooner.
     let shot = again.wait_for("A fixture repository for the Scry");
     let (_, row) = shot.locate("README.md");

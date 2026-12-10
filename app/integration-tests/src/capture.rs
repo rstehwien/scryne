@@ -38,6 +38,9 @@ pub enum Step {
     /// The held button released where the drag ended.
     Drop,
     Wait(String),
+    /// Once a draft holding the text is in the recovery store, `scry tui`
+    /// is killed as a crash would and started again at the size it had.
+    Restart(String),
     Capture(String),
 }
 
@@ -97,6 +100,7 @@ fn step(line: &str, held: &mut bool, script: &Script) -> Result<Step, String> {
         }
         "type" => Ok(Step::Type(only_text(rest)?)),
         "wait" => Ok(Step::Wait(only_text(rest)?)),
+        "restart" => Ok(Step::Restart(only_text(rest)?)),
         "click" => Ok(Step::Click(only_target(rest)?)),
         "right-click" => Ok(Step::RightClick(only_target(rest)?)),
         "hover" => Ok(Step::Hover(only_target(rest)?)),
@@ -273,12 +277,16 @@ pub fn run(script: &Script) -> Vec<Taken> {
         _ => (SIZE, script.steps.as_slice()),
     };
     let sandbox = Sandbox::new();
-    let tty = sandbox.started(cols, rows);
+    let mut size = (cols, rows);
+    let mut tty = sandbox.started(cols, rows);
     let mut held = None;
     let mut taken = Vec::new();
     for step in steps {
         match step {
-            Step::Size(cols, rows) => tty.resize(*cols, *rows),
+            Step::Size(cols, rows) => {
+                size = (*cols, *rows);
+                tty.resize(*cols, *rows);
+            }
             Step::Keys(keys) => tty.keys(keys),
             Step::Type(text) => tty.type_text(text),
             Step::Click(target) => tty.click(at(&tty, target)),
@@ -295,6 +303,11 @@ pub fn run(script: &Script) -> Vec<Taken> {
                 tty.pointer(Pointer::Release(Button::Left), held.take().expect("the parser checks a drag is held"));
             }
             Step::Wait(text) => drop(tty.wait_for(text)),
+            Step::Restart(text) => {
+                sandbox.wait_for_draft(text);
+                sandbox.crash(&tty);
+                tty = sandbox.started(size.0, size.1);
+            }
             Step::Capture(name) => taken.push(Taken { name: name.clone(), shot: settled(&tty) }),
         }
     }
@@ -408,6 +421,7 @@ type "layout "
 click "F1 Palette"
 right-click "atlas" +2,-1
 hover 4,7
+restart "Typed"
 drag "README.md ━" to "Agents is empty." +4,6
 capture tab-drag
 drop
@@ -436,6 +450,7 @@ capture after-the-drop
                 Step::Click(text("F1 Palette", (0, 0))),
                 Step::RightClick(text("atlas", (2, -1))),
                 Step::Hover(Target::Cell(4, 7)),
+                Step::Restart("Typed".into()),
                 Step::Drag(text("README.md ━", (0, 0)), text("Agents is empty.", (4, 6))),
                 Step::Capture("tab-drag".into()),
                 Step::Drop,
@@ -467,6 +482,7 @@ capture after-the-drop
             ("size 0 5", "bad line 2: size COLS ROWS, each 1 to 65535"),
             ("size 80", "bad line 2: size COLS ROWS, each 1 to 65535"),
             ("drop now", "bad line 2: drop takes nothing"),
+            ("restart", "bad line 2: text goes in double quotes: "),
             ("capture Start", "bad line 2: a capture's name is lowercase letters, digits and hyphens: Start"),
             ("capture start", "bad line 2: a second capture named start"),
         ] {

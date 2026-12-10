@@ -37,6 +37,7 @@ Text goes in double quotes and cannot hold a double quote.
 | `drag TARGET to TARGET` | The left button pressed at the first, moved to the second and held |
 | `drop` | The held button released where the drag ended |
 | `wait "TEXT"` | Waits up to 30 s for the text anywhere on the screen |
+| `restart "TEXT"` | Waits up to 30 s for a draft holding the text in the recovery store, kills `scry tui` as a crash would, and starts it again at its size once both workspaces show |
 | `capture NAME` | Waits for the screen to stay the same for 0.3 s (at most 5 s) and captures it as `NAME`: lowercase letters, digits and hyphens, once per script |
 
 A `KEY` is one character (`w`, `?`), `Space`, `Enter`, `Esc`, `Tab`,

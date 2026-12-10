@@ -500,7 +500,7 @@ Spec area: Editing and saving 1–3.
 2. From a shell, append to the file:
    `printf '\nServer line.\n' >> README.md`.
 3. Save (Ctrl+S).
-4. Files › Review changes (Ctrl+K f v). Try `k` Keep draft, `t` Take server
+4. Files › Review changes (Ctrl+K f v). Try `k` Keep my draft, `t` Take server
    text (then Ctrl+Z), `c` Copy draft, and Esc.
 5. Close the tab with Close view (Ctrl+W) while it has a draft.
 
@@ -509,7 +509,7 @@ Spec area: Editing and saving 1–3.
 - Step 3: the save never overwrites the server's text. The draft stays in
   Editing draft.
 - Step 4: Review shows the base, your draft and the server text side by side.
-  Keep draft makes the next save go against the server's revision. Take server
+  Keep my draft makes the next save go against the server's revision. Take server
   text replaces the draft, and Ctrl+Z brings the draft back. Copy draft copies
   it. No merge is computed.
 - Step 5: asks Save and close, Discard and close or Cancel. Save and close

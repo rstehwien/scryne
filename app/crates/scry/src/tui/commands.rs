@@ -99,6 +99,7 @@ pub enum Cmd {
     KeepOpen,
     RefreshNow,
     ReviewChanges,
+    ExportDraft,
     Quit,
     Undo,
     Redo,
@@ -234,7 +235,7 @@ pub struct Meta {
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 72] = [
         Self::FindFile,
         Self::NewFileHere,
         Self::NewFolder,
@@ -254,6 +255,7 @@ impl Cmd {
         Self::KeepOpen,
         Self::RefreshNow,
         Self::ReviewChanges,
+        Self::ExportDraft,
         Self::Quit,
         Self::Undo,
         Self::Redo,
@@ -490,6 +492,17 @@ impl Cmd {
                     'v',
                     Needs::Document,
                     "Base, draft and server texts: keep the draft, take the server text or copy the draft",
+                )
+            },
+            Self::ExportDraft => Meta {
+                aliases: "recovery impaired copy draft clipboard backup",
+                ..m(
+                    "file.export-draft",
+                    "Export draft",
+                    Files,
+                    'p',
+                    Needs::Document,
+                    "Copy the draft's text out, as when recovery cannot keep it",
                 )
             },
             Self::Quit => Meta {
@@ -996,6 +1009,7 @@ pub fn context(target: &Target) -> Vec<Cmd> {
         Item::File { .. } => vec![
             Cmd::Save,
             Cmd::ReviewChanges,
+            Cmd::ExportDraft,
             Cmd::ToggleCheckbox,
             Cmd::AddComment,
             Cmd::Reply,

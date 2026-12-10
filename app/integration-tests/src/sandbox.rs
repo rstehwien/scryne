@@ -6,6 +6,7 @@
 //! A third daemon, the host, runs `scry tui` in a terminal session.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::terminal::{Launch, Tty};
 use crate::{ChildDaemon, World, fixtures, git, programs};
@@ -106,6 +107,54 @@ impl Sandbox {
             ["atlas", "notes", "beacon"].iter().all(|name| shot.contains(name))
         });
         tty
+    }
+}
+
+impl Sandbox {
+    /// The record files of alpha's client recovery store, where `scry tui`
+    /// keeps its drafts.
+    pub fn draft_records(&self) -> Vec<std::path::PathBuf> {
+        let records = self.alpha.client.join("recovery").join("records");
+        let Ok(entries) = std::fs::read_dir(records) else { return Vec::new() };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "record"))
+            .collect()
+    }
+
+    /// Waits up to 30 s for a draft holding `text` to be committed to the
+    /// recovery store.
+    pub fn wait_for_draft(&self, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let holds = self.draft_records().iter().any(|path| {
+                std::fs::read(path).is_ok_and(|bytes| bytes.windows(text.len()).any(|window| window == text.as_bytes()))
+            });
+            if holds {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no draft holding {text:?} was committed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Kills `scry tui` at once, as a crash would, giving it no chance to
+    /// write anything: its terminal session ends by force (`SIGKILL` to its
+    /// process group on Unix, its job object terminated on Windows).
+    pub fn crash(&self, tty: &Tty) {
+        if self.host.profiles().is_empty() {
+            self.host.login();
+        }
+        let listed = crate::out(&self.host.scry_ok(&["ls"], ""));
+        let line = listed.lines().find(|line| line.starts_with(tty.session_id.as_str()));
+        let revision = line.and_then(|line| line.split('\t').nth(1)).expect("the session is listed").to_string();
+        self.host.scry_ok(&["end", &tty.session_id, "--rev", &revision, "--force"], "");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !tty.exited() {
+            assert!(Instant::now() < deadline, "scry tui did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 

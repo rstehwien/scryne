@@ -497,15 +497,15 @@ Implemented 2026-12-09 (implement-spec, Phase 04 subagent).
 Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on launch.
 
 ### Tasks
-- [ ] Recovery store in the client state directory: per-document records,
+- [x] Recovery store in the client state directory: per-document records,
       atomic commits, 1 GiB budget, single-instance lock.
-- [ ] A record may have no location, holding a name and project instead and no
+- [x] A record may have no location, holding a name and project instead and no
       base or revision, so 020's scratches need no format change.
-- [ ] Checkpoints at least every two seconds, at state transitions and on
+- [x] Checkpoints at least every two seconds, at state transitions and on
       shutdown, driven by an injectable clock.
-- [ ] Restore on launch, connected or not; reconcile through Review.
-- [ ] Release on confirmed save of the current generation or Discard.
-- [ ] Recovery impaired with Save and export; read-only second instance.
+- [x] Restore on launch, connected or not; reconcile through Review.
+- [x] Release on confirmed save of the current generation or Discard.
+- [x] Recovery impaired with Save and export; read-only second instance.
 
 ### Acceptance criteria
 - Tests cover checkpoint timing, restore, release, budget, write failure and the lock,
@@ -517,6 +517,83 @@ Goal: Editing drafts in `scry tui` survive a crash or quit and are restored on l
 ### Risks / blockers
 - The kill test can run `scry tui` in the terminal driver (015) rather than
   add a hold to scripted mode.
+
+### Evidence
+
+Implemented 2026-12-09 (implement-spec, Phase 05 subagent).
+
+- Modules added or changed:
+  - `scry/src/tui/recovery.rs` (new): `Record` (workspace name and ID,
+    `Place::File { path, location, home }` or `Place::Unsaved { name,
+    project }` with no base, separator, `utf-8`, base version and bytes,
+    draft and generation, new file and folder, deleted, pending save), one
+    file per record (`recovery/records/<ID>.record`: a JSON header line,
+    then base, draft and pending bytes) written by
+    `scryned::platform::write_private` (private temporary file, renamed);
+    `Store` (`recovery/lock` held with `File::try_lock`, dead runs' `.tmp`
+    files cleared, damaged records named and kept, 1 GiB `BUDGET` counting
+    the write's temporary copy); `Recovery` (modes Held, Busy, Failed, Off;
+    committed fingerprints, first uncommitted change, impaired records);
+    `App::open_recovery` (restore), `App::checkpoint` (transitions at once,
+    typing `PERIOD` = 1 s after its first uncommitted change, `flush` on
+    quit, on the model's clock), `discard_draft`, `export_draft`.
+  - `document.rs`: `recovery`, `restored`, `discarded`, `read_only`,
+    `scratch` (`Scratch { name, project }`); `editable` refuses read only.
+  - `mod.rs`: the store opened at launch (a snapshot restores and writes
+    nothing); the event loop checkpoints each pass, flushes on Quit and
+    when input ends. `app.rs`: `recovery`, `wake_at` includes its due time.
+  - `docview.rs`: new documents read only in a second instance; a draft
+    with no location is never located; header `restored from the last
+    run`, `Recovery impaired · Save or Export draft`, `no file yet`.
+  - `editing.rs`: Quit asks only when drafts would be lost (says why);
+    Discard as the last view closes releases the record; Save of a draft
+    with no location explains; Review's button is `Keep my draft`.
+    `commands.rs`, `actions.rs`: Export draft (`file.export-draft`, Ctrl+K
+    f p). `newfile.rs`: refused in a read-only instance.
+  - `integration-tests`: `Sandbox::{draft_records, wait_for_draft, crash}`
+    (`scry end --force` on the host); capture step `restart "TEXT"`
+    (`captures/README.md`).
+  - `docs/client-editing.md`: "The TUI's recovery store".
+    `docs/tui-walkthrough.md`: `Keep my draft`.
+- Tests added: `tui::recovery::tests::{records_round_trip_through_their_file_and_a_damaged_one_is_refused,
+  typing_is_checkpointed_every_period_and_transitions_at_once,
+  an_older_generations_save_keeps_the_record_and_quitting_flushes,
+  a_restored_draft_opens_in_editing_and_reconciles_through_review,
+  a_draft_is_restored_offline_and_its_pending_save_is_looked_up_once_connected,
+  discard_releases_the_record_and_nothing_else_does,
+  a_full_budget_or_a_failed_write_keeps_the_last_checkpoint_and_says_recovery_is_impaired,
+  one_instance_holds_the_store_and_another_opens_documents_read_only,
+  a_record_with_no_location_is_kept_and_restored_without_review,
+  a_damaged_record_is_reported_and_kept}`; `integration-tests/tests/tui.rs`:
+  `a_killed_tui_restores_its_draft_and_a_second_one_opens_documents_read_only`
+  (committed while typing; a `--snapshot` second instance says it is read
+  only and its README.md is; `SIGKILL`/job kill; restart restores in
+  Editing draft, file untouched; Save writes it and the record goes);
+  capture `15-draft-recovery` (`draft_recovery`). Changed: the capture
+  parser tests (`restart`), the help-scroll test (one more command), the
+  Review label assertion.
+- Test count (`cargo test --workspace`, Linux): 682 before, 694 after, all
+  passing; the kill test run three times without a failure.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace --all-targets`
+  pass; `cargo test --workspace` pass (694); both wasm32 builds pass;
+  Windows cross clippy and build pass; `cargo audit` pass (the 11 existing
+  allowed warnings, none new); `cargo deny check licenses` pass. No new
+  dependency.
+- Deviations: Take server text in Review releases the record, as an
+  explicit discard of the draft (the document follows the file again).
+  Typing commits one second after its first uncommitted change (half the
+  two-second bound). Export draft copies the text (clipboard, OSC 52 or
+  the copy dialog); it writes no file. Quit no longer asks while drafts are
+  kept. Restore opens no dialog: a changed file shows `File changed on
+  server · Review changes`, and Save conflicts into Review. Of two records
+  for one document the newest is restored and the older stays kept. A
+  restored file is located again from its path. Not done: deletion-recovery
+  records for a Following file document, and reporting a slow commit past
+  its deadline as impaired (both documented). Recovery impaired and the
+  read-only second instance have no review capture (a capture cannot make
+  the store fail or run two instances); TestBackend tests and the
+  integration test draw and check them.
+- Developer observations added to Phase 07: none.
 
 ## Phase 06 - Walkthrough
 

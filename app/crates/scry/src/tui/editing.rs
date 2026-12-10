@@ -37,6 +37,9 @@ use crate::run::wall_ms;
 /// How long the daemon may take over a save before it stops.
 pub const SAVE_DEADLINE_MS: u32 = 60_000;
 
+/// Why a draft with no location is not saved here.
+const NO_FILE: &str = "this draft has no file yet; it is kept, and Save as comes with scratches (spec 020)";
+
 /// The labels a comment can start with; Tab cycles them before typing.
 pub const LABELS: [&str; 5] = ["", "Note", "Question", "Decision", "Reply"];
 
@@ -571,6 +574,10 @@ impl App {
     /// Saves a document's text with the revision its draft started from.
     /// `close`: the tab to close once confirmed.
     pub fn save_document(&mut self, key: &DocKey, close: Option<u64>) -> Vec<Effect> {
+        if self.docs.get(key).is_some_and(|doc| doc.scratch.is_some()) {
+            self.notice = Some(format!("Save: {NO_FILE}"));
+            return Vec::new();
+        }
         let Some(index) = self.doc_index(key) else { return Vec::new() };
         if !self.workspaces[index].live() {
             self.notice = Some(format!("{} is not connected; Save when it is. The draft is kept.", key.0));
@@ -858,7 +865,7 @@ impl App {
                     );
                     return Vec::new();
                 }
-                self.notice = Some("Keep draft: the server's text has not arrived yet".into());
+                self.notice = Some("Keep my draft: the server's text has not arrived yet".into());
             }
             KeyCode::Char('t') => {
                 if self.docs.get_mut(&key).is_some_and(Document::take_server) {
@@ -954,7 +961,7 @@ impl App {
                 buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), Style::new());
             }
         }
-        let choices = [('k', "Keep draft"), ('t', "Take server text"), ('c', "Copy draft"), ('\u{1b}', "Close")];
+        let choices = [('k', "Keep my draft"), ('t', "Take server text"), ('c', "Copy draft"), ('\u{1b}', "Close")];
         let y = inner.bottom().saturating_sub(1);
         let mut x = inner.x;
         for (key, label) in choices {
@@ -1026,8 +1033,16 @@ impl App {
             Answer::Cancel => Vec::new(),
             Answer::Quit => vec![Effect::Quit],
             Answer::Discard { tab } => {
-                self.close_tab(tab);
+                let shown = self.panels.tab(tab).map(|found| found.view.clone());
                 self.notice = Some("Closed; the draft was discarded".into());
+                self.close_tab(tab);
+                // The draft goes with its last view; another keeps it.
+                if let Some(Resource::File { workspace, path }) = shown {
+                    let key = (workspace, path);
+                    if self.panels.find(&key_resource(&key)).is_none() {
+                        self.discard_draft(&key);
+                    }
+                }
                 Vec::new()
             }
             Answer::SaveClose { key, tab } => self.save_document(&key, Some(tab)),
@@ -1051,18 +1066,21 @@ impl App {
             .collect()
     }
 
-    /// Quits, or asks first when drafts would be lost.
+    /// Quits, keeping every draft in the recovery store for the next
+    /// launch; asks first when drafts would be lost because it cannot.
     pub fn quit(&mut self) -> Vec<Effect> {
         let drafts = self.unsettled();
         if drafts.is_empty() {
             return vec![Effect::Quit];
         }
+        self.checkpoint(true);
+        let Err(reason) = self.recovery.keeps_drafts() else { return vec![Effect::Quit] };
         let names: Vec<&str> = drafts.iter().map(|key| name_of(&key.1)).collect();
         self.overlay = Some(Overlay::Ask(Box::new(Ask {
             title: "Unsaved drafts".into(),
             lines: vec![
                 format!("Not saved: {}.", names.join(", ")),
-                "This prototype keeps no draft after it quits.".into(),
+                format!("They are lost if you quit now: {reason}."),
             ],
             choices: vec![('q', "Quit, losing them".into(), Answer::Quit), ('c', "Cancel".into(), Answer::Cancel)],
         })));
@@ -1104,6 +1122,9 @@ impl App {
         match cmd {
             Cmd::Save => {
                 doc.editable()?;
+                if doc.scratch.is_some() {
+                    return Err(NO_FILE.into());
+                }
                 if !self.workspace(&key.0).is_some_and(super::model::Workspace::live) {
                     return Err(format!("{} is not connected; the draft is kept", key.0));
                 }
@@ -1135,6 +1156,9 @@ impl App {
             Cmd::ReviewChanges if !doc.changed && doc.server.is_none() => {
                 return Err("the file has not changed on the server under a draft".into());
             }
+            Cmd::ExportDraft if doc.state != State::Editing => {
+                return Err("only a document in Editing draft has a draft to export".into());
+            }
             _ => {}
         }
         Ok(())
@@ -1152,6 +1176,7 @@ impl App {
             Cmd::AddComment => self.open_comment(&key, false),
             Cmd::Reply => self.open_comment(&key, true),
             Cmd::ReviewChanges => self.review(&key),
+            Cmd::ExportDraft => return self.export_draft(&key),
             _ => {}
         }
         Vec::new()

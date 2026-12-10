@@ -87,6 +87,10 @@ impl App {
     /// New file here: asks for a name in the target's folder, a file's
     /// folder, or the active project's first root.
     pub(super) fn new_file_prompt(&mut self, target: &Target) {
+        if let Some(reason) = self.recovery.read_only() {
+            self.notice = Some(format!("New file here: {reason}, so this one opens documents read only"));
+            return;
+        }
         let Some(place) = self.place_of(target) else { return };
         let Some(space) = self.workspace(&place.workspace) else { return };
         let folder = place.cwd(&space.workspace_id);

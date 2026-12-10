@@ -473,6 +473,25 @@ pub struct Document {
     pub hscroll: usize,
     /// Source scrolls to show the cursor at the next draw.
     pub reveal: bool,
+    /// The draft's record in the recovery store, once it has one.
+    pub recovery: Option<String>,
+    /// Restored from the recovery store at launch.
+    pub restored: bool,
+    /// Explicitly discarded: its record is released and none is made again.
+    pub discarded: bool,
+    /// Why the text cannot be changed in this instance at all: another
+    /// `scry tui` on this machine holds the drafts.
+    pub read_only: Option<String>,
+    /// A draft with no location: a name in a project and no base.
+    pub scratch: Option<Scratch>,
+}
+
+/// A draft with no location yet, as a scratch is: a name in a project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scratch {
+    pub name: String,
+    /// The project's ID in the document's workspace.
+    pub project: String,
 }
 
 impl Document {
@@ -499,7 +518,10 @@ impl Document {
 
     /// Why the text cannot be edited, if it cannot.
     pub fn editable(&self) -> Result<(), String> {
-        if self.new_file {
+        if let Some(reason) = &self.read_only {
+            return Err(reason.clone());
+        }
+        if self.new_file || self.scratch.is_some() {
             return self.buffer.as_ref().map(|_| ()).ok_or_else(|| "the document has no text yet".into());
         }
         let content = self.content.as_ref().ok_or("the document has no text yet")?;
