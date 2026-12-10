@@ -148,6 +148,36 @@ fn the_screen_draws_through_roles_the_same_with_and_without_colour() {
 }
 
 #[test]
+fn a_theme_changes_colours_only_and_draws_on_its_surface() {
+    use crate::tui::style::{self, Role as Paint};
+    let draw = |theme: Option<&str>, color: bool| {
+        let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, color);
+        if let Some(name) = theme {
+            app.set_theme(style::built_in(name).unwrap());
+        }
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        (app, terminal.backend().buffer().clone())
+    };
+    let (_, plain) = draw(None, true);
+    for name in ["tokyo-night", "catppuccin-latte", "high-contrast"] {
+        let (app, shown) = draw(Some(name), true);
+        assert_eq!(app.styles().theme().name(), name);
+        assert_eq!(text(&shown), text(&plain), "{name} changes no text or layout");
+        let surface = app.styles().of(Paint::Surface).bg.expect("an RGB surface");
+        let bare = shown.content().iter().filter(|cell| cell.bg == ratatui::style::Color::Reset).count();
+        assert_eq!(bare, 0, "{name}: every cell has a background");
+        assert!(shown.content().iter().any(|cell| cell.bg == surface), "{name} draws on its surface");
+        let (_, mono) = draw(Some(name), false);
+        let blank = ratatui::buffer::Cell::default();
+        assert!(
+            mono.content().iter().all(|cell| cell.fg == blank.fg && cell.bg == blank.bg),
+            "{name} under NO_COLOR draws no colour"
+        );
+    }
+}
+
+#[test]
 fn opening_routes_by_type_regardless_of_focus_and_reveals_existing_panels() {
     let mut app = app();
     select_session(&mut app, "s1");

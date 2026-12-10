@@ -15,7 +15,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Widget};
+use ratatui::widgets::{Block, Widget};
 
 use super::commands::{Category, Cmd, Target};
 use super::glyphs::width;
@@ -267,7 +267,7 @@ pub fn render(
     let width = u16::try_from(widest + 4).unwrap_or(u16::MAX).min(area.width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height);
     let rect = Rect { x: area.x, y: area.bottom().saturating_sub(height + 1), width, height };
-    Clear.render(rect, buf);
+    styles.clear(rect, buf);
     let block = Block::bordered().title(format!(" {title} "));
     let inner = block.inner(rect);
     block.render(rect, buf);
@@ -335,7 +335,7 @@ impl ContextMenu {
         let x = self.at.0.min(area.right().saturating_sub(width));
         let y = self.at.1.min(area.bottom().saturating_sub(height));
         let rect = Rect { x, y, width, height };
-        Clear.render(rect, buf);
+        styles.clear(rect, buf);
         let block = Block::bordered();
         let inner = block.inner(rect);
         block.render(rect, buf);

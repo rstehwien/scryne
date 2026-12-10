@@ -1,0 +1,72 @@
+# terminal: the terminal's own 16 colours and modifiers, so chrome follows
+# the terminal's palette. Values from the 017 spec's theme colours table;
+# roles it does not list follow Fresh's terminal theme
+# (https://github.com/sinelaw/fresh, crates/fresh-editor-core/themes/terminal.json
+# at c3b9259846fd8a81fe05c9ddfe8a5cff65ba5411, GPL-3.0). No [terminal]
+# table: a session's colours pass through to the host terminal.
+#
+# A role is a table of `fg`, `bg` and modifiers (`bold`, `dim`, `italic`,
+# `underlined`, `reversed`, `crossed-out`). A colour is `#rrggbb` or one of
+# the 16 names (`black` … `white`, `bright-black` … `bright-white`); `white`
+# is colour 7 and `bright-black` colour 8. A role left out takes its
+# group's first role.
+
+syntax = "ansi"
+
+[roles]
+"surface" = {}
+"surface.hover" = { bg = "bright-black" }
+"surface.selected" = { fg = "blue", reversed = true }
+"text" = {}
+"text.soft" = { fg = "white" }
+"text.muted" = { fg = "bright-black" }
+"text.disabled" = { fg = "bright-black" }
+"text.accent" = { fg = "blue" }
+"text.on-accent" = { reversed = true }
+"border" = { fg = "bright-black" }
+"border.focused" = { fg = "blue" }
+"divider" = { fg = "bright-black" }
+"divider.hover" = { fg = "cyan" }
+"title" = { bold = true }
+"title.focused" = { fg = "blue" }
+"tab.active" = { fg = "blue", reversed = true, bold = true }
+"tab.active.unfocused" = { bold = true }
+"tab.inactive" = { fg = "bright-black" }
+"tab.hover" = { bg = "bright-black" }
+"tab.close.hover" = { fg = "red" }
+"tab.modified" = { fg = "yellow" }
+"button" = { reversed = true }
+"button.hover" = { reversed = true, bold = true }
+"button.default" = { fg = "blue", reversed = true, bold = true }
+"input" = { bold = true }
+"input.selection" = { bg = "blue" }
+"match" = { fg = "yellow", bold = true }
+"scrollbar.track" = {}
+"scrollbar.thumb" = { fg = "bright-black", reversed = true }
+"scrollbar.thumb.hover" = { fg = "white", reversed = true }
+"dropzone" = { bg = "blue" }
+"dropzone.border" = { fg = "cyan" }
+"cursor" = { reversed = true }
+"selection" = { bg = "blue" }
+"search.match" = { fg = "black", bg = "yellow" }
+"gutter" = { fg = "bright-black" }
+"line.current" = {}
+"git.added" = { fg = "green" }
+"git.modified" = { fg = "yellow" }
+"git.deleted" = { fg = "red" }
+"git.renamed" = { fg = "cyan" }
+"git.untracked" = { fg = "green" }
+"git.conflict" = { fg = "magenta" }
+"git.ignored" = { fg = "bright-black" }
+"diff.added" = { fg = "green" }
+"diff.removed" = { fg = "red" }
+"diff.word" = { bold = true }
+"attention.input" = { fg = "yellow" }
+"attention.error" = { fg = "red" }
+"attention.finished" = { fg = "green" }
+"attention.review" = { fg = "magenta" }
+"attention.running" = { fg = "green" }
+"attention.stale" = { fg = "bright-black" }
+"workspace.connected" = { fg = "green" }
+"workspace.disconnected" = { fg = "bright-black" }
+"workspace.route" = { fg = "cyan" }

@@ -1,4 +1,6 @@
-# Highlighted Rust and Python in Source, opened with Find file.
+# Highlighted Rust and Python in Source, opened with Find file, in each
+# built-in theme.
+themes tokyo-night catppuccin-latte high-contrast terminal
 click "atlas"
 key Ctrl+K p a
 wait "▾ atlas"

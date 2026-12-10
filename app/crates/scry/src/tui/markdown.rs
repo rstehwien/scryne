@@ -536,7 +536,7 @@ impl<'a> Layout<'a> {
         let highlighted = if diagram || !self.roles.color() {
             Vec::new()
         } else {
-            highlight::lines(code, language, &highlight::Stop::never())
+            highlight::lines(code, language, self.roles, &highlight::Stop::never())
         };
         let mut cursor = range.start;
         let mut lines = Vec::new();

@@ -1,0 +1,128 @@
+# catppuccin-latte: Catppuccin's light flavour.
+#
+# Role values from the 017 spec's theme colours table, which darkens
+# Latte's yellow 28 % (#a16615) and green 17 % (#358524) so that badges
+# reach 3:1 on every Latte surface. Roles it does not list take Latte
+# palette colours from https://github.com/catppuccin/palette (palette.json
+# at 07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd); the [terminal] table is
+# https://github.com/catppuccin/kitty themes/latte.conf at
+# 177d447f0c3626959ef001b4605f5d844541fd63. Values that are not palette
+# colours say how they were made. Syntax is two-face's Catppuccin Latte.
+#
+# Both sources carry this notice:
+#
+#   MIT License
+#
+#   Copyright (c) 2021 Catppuccin
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a
+#   copy of this software and associated documentation files (the
+#   "Software"), to deal in the Software without restriction, including
+#   without limitation the rights to use, copy, modify, merge, publish,
+#   distribute, sublicense, and/or sell copies of the Software, and to
+#   permit persons to whom the Software is furnished to do so, subject to
+#   the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included
+#   in all copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+#   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+#   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+#   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+#   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+#   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+#   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#
+# The format is terminal.toml's.
+
+syntax = "Catppuccin Latte"
+
+[roles]
+# base, mantle, crust, surface0
+"surface" = { fg = "#4c4f69", bg = "#eff1f5" }
+"surface.navigation" = { bg = "#e6e9ef" }
+"surface.raised" = { bg = "#ccd0da" }
+"surface.strip" = { bg = "#dce0e8" }
+"surface.hover" = { bg = "#dce0e8" }
+"surface.selected" = { bg = "#ccd0da" }
+# text, subtext1, subtext0, overlay1, blue, base
+"text" = { fg = "#4c4f69" }
+"text.soft" = { fg = "#5c5f77" }
+"text.muted" = { fg = "#6c6f85" }
+"text.disabled" = { fg = "#8c8fa1" }
+"text.accent" = { fg = "#1e66f5" }
+"text.on-accent" = { fg = "#eff1f5" }
+# surface2, blue, sapphire
+"border" = { fg = "#acb0be" }
+"border.focused" = { fg = "#1e66f5" }
+"divider" = { fg = "#acb0be" }
+"divider.hover" = { fg = "#209fb5" }
+"title" = { fg = "#4c4f69", bold = true }
+"title.focused" = { fg = "#1e66f5" }
+"tab.active" = { fg = "#eff1f5", bg = "#1e66f5", bold = true }
+"tab.active.unfocused" = { fg = "#4c4f69", bg = "#ccd0da", bold = true }
+"tab.inactive" = { fg = "#6c6f85" }
+"tab.hover" = { bg = "#dce0e8" }
+"tab.close.hover" = { fg = "#d20f39" }
+"tab.modified" = { fg = "#a16615" }
+# surface1, surface2
+"button" = { fg = "#4c4f69", bg = "#bcc0cc" }
+"button.hover" = { fg = "#4c4f69", bg = "#acb0be", bold = true }
+"button.default" = { fg = "#eff1f5", bg = "#1e66f5", bold = true }
+"input" = { fg = "#4c4f69", bg = "#eff1f5" }
+"input.selection" = { bg = "#bcc0cc" }
+"match" = { fg = "#1e66f5", bold = true }
+# crust, overlay1, overlay2
+"scrollbar.track" = { bg = "#dce0e8" }
+"scrollbar.thumb" = { bg = "#8c8fa1" }
+"scrollbar.thumb.hover" = { bg = "#7c7f93" }
+# blue 20 % blended into base
+"dropzone" = { bg = "#c5d5f5" }
+"dropzone.border" = { fg = "#1e66f5" }
+"cursor" = { reversed = true }
+"selection" = { bg = "#bcc0cc" }
+"search.match" = { fg = "#eff1f5", bg = "#a16615" }
+"gutter" = { fg = "#8c8fa1" }
+"line.current" = { bg = "#ccd0da" }
+# Sapphire is below 3:1 on Latte's surfaces, so renamed takes blue.
+"git.added" = { fg = "#358524" }
+"git.modified" = { fg = "#a16615" }
+"git.deleted" = { fg = "#d20f39" }
+"git.renamed" = { fg = "#1e66f5" }
+"git.untracked" = { fg = "#358524" }
+"git.conflict" = { fg = "#8839ef" }
+"git.ignored" = { fg = "#8c8fa1" }
+# green 16 % and red 12 % blended into base
+"diff.added" = { fg = "#358524", bg = "#d3e4d5" }
+"diff.removed" = { fg = "#d20f39", bg = "#ecd6de" }
+"diff.word" = { bold = true }
+"attention.input" = { fg = "#a16615" }
+"attention.error" = { fg = "#d20f39" }
+"attention.finished" = { fg = "#358524" }
+"attention.review" = { fg = "#8839ef" }
+"attention.running" = { fg = "#358524" }
+"attention.stale" = { fg = "#6c6f85" }
+"workspace.connected" = { fg = "#358524" }
+"workspace.disconnected" = { fg = "#8c8fa1" }
+"workspace.route" = { fg = "#209fb5" }
+
+[terminal]
+foreground = "#4c4f69"
+background = "#eff1f5"
+black = "#5c5f77"
+red = "#d20f39"
+green = "#40a02b"
+yellow = "#df8e1d"
+blue = "#1e66f5"
+magenta = "#ea76cb"
+cyan = "#179299"
+white = "#acb0be"
+bright-black = "#6c6f85"
+bright-red = "#de293e"
+bright-green = "#49af3d"
+bright-yellow = "#eea02d"
+bright-blue = "#456eff"
+bright-magenta = "#fe85d8"
+bright-cyan = "#2d9fa8"
+bright-white = "#bcc0cc"

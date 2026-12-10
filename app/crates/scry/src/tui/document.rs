@@ -891,7 +891,11 @@ mod tests {
     fn jobs_are_stamped_and_late_results_dropped() {
         let key: DocKey = ("alpha".into(), "/s/a.md".into());
         let mut doc = Document::new('/');
-        let work = || Work::Highlight { text: "a".into(), hint: "md".into() };
+        let work = || Work::Highlight {
+            text: "a".into(),
+            hint: "md".into(),
+            styles: crate::tui::style::Styles::terminal(true),
+        };
         let first = doc.job(&key, For::Source, "g1", None, work).unwrap();
         assert!(doc.job(&key, For::Source, "g1", None, work).is_none(), "one job per stamp");
         let second = doc.job(&key, For::Source, "g2", None, work).unwrap();

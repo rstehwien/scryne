@@ -1,10 +1,12 @@
 //! `scry tui`'s own settings, `tui.toml` in the client configuration
-//! directory: the glyph set and per-glyph overrides, documents and the
-//! keyboard. A missing `glyphs` key
-//! means the first-start glyph check has not been answered.
+//! directory: the glyph set and per-glyph overrides, the theme, documents
+//! and the keyboard. A missing `glyphs` key means the first-start glyph
+//! check has not been answered. A missing `theme` is `tokyo-night` when
+//! `COLORTERM` is `truecolor` or `24bit`, and `terminal` otherwise.
 //!
 //! ```toml
 //! glyphs = "unicode"
+//! theme = "catppuccin-latte"
 //!
 //! [glyph-overrides]
 //! changed = "Δ"
@@ -35,8 +37,8 @@ use super::glyphs::GlyphSet;
 pub struct Settings {
     /// `nerd`, `unicode` or `ascii`; absent until the glyph check is answered.
     pub glyphs: Option<String>,
-    /// The theme's name. Accepted so that review captures can set it; the
-    /// themes it chooses come with 017 Phase 04.
+    /// The theme's name: `terminal`, `tokyo-night`, `catppuccin-latte` or
+    /// `high-contrast`; absent, chosen by `COLORTERM` ([`super::style::pick`]).
     pub theme: Option<String>,
     #[serde(default)]
     pub glyph_overrides: BTreeMap<String, String>,

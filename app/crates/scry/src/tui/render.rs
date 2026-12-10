@@ -112,6 +112,7 @@ pub enum Work {
     Highlight {
         text: Arc<str>,
         hint: String,
+        styles: Styles,
     },
     Diff {
         patch: Arc<str>,
@@ -248,11 +249,11 @@ pub fn run(work: Work, cancel: &Cancel, limits: &Limits) -> Result<Output, Strin
             }
             Ok(Output::Preview(markdown::render(&text, width, &styles)))
         }
-        Work::Highlight { text, hint } => {
+        Work::Highlight { text, hint, styles } => {
             if text.len() > limits.text_bytes {
                 return Err(too_large("the document", limits.text_bytes));
             }
-            Ok(Output::Lines(highlight::lines(&text, &hint, &cancel.stop())))
+            Ok(Output::Lines(highlight::lines(&text, &hint, &styles, &cancel.stop())))
         }
         Work::Diff { patch, hint, styles } => {
             if patch.len() > limits.text_bytes {

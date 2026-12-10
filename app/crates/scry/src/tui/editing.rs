@@ -19,7 +19,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::app::{App, Effect, Hit, Overlay};
@@ -166,7 +166,7 @@ pub fn choice_dialog(
         width: wide,
         height,
     };
-    Clear.render(rect, buf);
+    styles.clear(rect, buf);
     let block = Block::bordered().title(title.to_string());
     let inner = block.inner(rect);
     block.render(rect, buf);
@@ -907,7 +907,7 @@ impl App {
             width: area.width.saturating_sub(2),
             height: area.height.saturating_sub(2),
         };
-        Clear.render(rect, buf);
+        self.styles().clone().clear(rect, buf);
         let title = format!("Review changes · {} · nothing is merged", name_of(&key.1));
         let block = Block::bordered().title(title);
         let inner = block.inner(rect);
@@ -995,7 +995,7 @@ impl App {
             width: area.width.saturating_sub(2),
             height,
         };
-        Clear.render(rect, buf);
+        self.styles().clone().clear(rect, buf);
         let what = if comment.reply { "Reply" } else { "Add comment here" };
         let block = Block::bordered().title(format!("{what} · {}", name_of(&comment.key.1)));
         let inner = block.inner(rect);

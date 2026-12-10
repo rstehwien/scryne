@@ -355,22 +355,22 @@ Goal: capture scripts choose a theme and environment, and every capture is check
 Goal: `tokyo-night`, `catppuccin-latte` and `high-contrast` ship with their syntax themes and terminal palettes, chosen by `theme` or `COLORTERM`.
 
 ### Tasks
-- [ ] Built-in themes as TOML in `tui/style/themes/` (included at build),
+- [x] Built-in themes as TOML in `tui/style/themes/` (included at build),
       the same format as user themes (Phase 05), each with `syntax` and a
       `[terminal]` table of 16 colours plus default foreground and background.
-- [ ] `tokyo-night` and `catppuccin-latte` role values from the spec's theme
+- [x] `tokyo-night` and `catppuccin-latte` role values from the spec's theme
       colours table; unlisted roles from the family's palette.
-- [ ] `high-contrast` drafted from a published high-contrast theme with a
+- [x] `high-contrast` drafted from a published high-contrast theme with a
       GPL-compatible licence (source and notice kept); values recorded in
       `017-visual-design-questions-03.md` for the developer to confirm.
-- [ ] Bundle Tokyo Night's `.tmTheme` with its licence notice; Latte from
+- [x] Bundle Tokyo Night's `.tmTheme` with its licence notice; Latte from
       `two-face`; `terminal` keeps the ANSI theme. `highlight.rs` takes the
       active theme's syntax.
-- [ ] `config.rs`: `theme` setting; unset, `tokyo-night` when `COLORTERM`
+- [x] `config.rs`: `theme` setting; unset, `tokyo-night` when `COLORTERM`
       is `truecolor` or `24bit`, else `terminal` (read in `tui/mod.rs`).
-- [ ] Session colours: in RGB themes ANSI 0–15 and default fg/bg map to
+- [x] Session colours: in RGB themes ANSI 0–15 and default fg/bg map to
       `[terminal]`; 16–255 and RGB pass through; `terminal` passes all.
-- [ ] Tests: spec acceptance 6; every role resolves in every built-in;
+- [x] Tests: spec acceptance 6; every role resolves in every built-in;
       Latte's badge roles reach 3:1 on every Latte surface; default by
       `COLORTERM`.
 
@@ -386,6 +386,80 @@ Goal: `tokyo-night`, `catppuccin-latte` and `high-contrast` ship with their synt
 
 ### Notes
 - Changing themes rebuilds highlighted documents; cache by theme.
+
+### Evidence
+
+- **Theme files.** `tui/style/themes/` (new), included at build:
+  `terminal.toml` (Phase 02's `Theme::terminal` moved into the format,
+  same values, with the Fresh notice it was adapted under),
+  `tokyo-night.toml`, `catppuccin-latte.toml`, `high-contrast.toml`, and
+  Tokyo Night's syntax theme `tokyo-night.tmTheme` with
+  `tokyo-night.LICENSE`. Format: `syntax`, `[roles]` (quoted role names;
+  `fg`, `bg` as `#rrggbb` or the 16 names; `bold`, `dim`, `italic`,
+  `underlined`, `reversed`, `crossed-out`), `[terminal]` (`foreground`,
+  `background` and the 16 colours by name, `#rrggbb` only). Unknown keys,
+  roles, colours and syntax themes are refused; Phase 05 adds `extends`,
+  file and line.
+- **Sources and licences** (all GPL-3.0-compatible, notices kept):
+  Tokyo Night roles, palette and `[terminal]` from folke/tokyonight.nvim
+  `d8e9ca64c0b8` (Apache-2.0; the tmTheme is
+  `extras/sublime/tokyonight_night.tmTheme`, bundled unchanged; its
+  template credits enkia/enki-theme `0b629142733a`, MIT, also in the
+  notice); Latte from catppuccin/palette `07d02aa110ef` and
+  catppuccin/kitty `177d447f0c36` (MIT); `high-contrast` from
+  microsoft/vscode `e0f71f5b281a` (MIT), its values recorded in
+  `017-visual-design-questions-03.md` question 1. Syntax: `tokyo-night`
+  bundled, `catppuccin-latte` two-face Catppuccin Latte, `high-contrast`
+  two-face Catppuccin Mocha (the only two-face theme reaching 7:1 on black
+  for every colour), `terminal` ANSI.
+- **Modules changed.** `tui/style/themes.rs` (new): parsing, `built_in`,
+  `names`, `default_name`, `pick` (setting or `COLORTERM`; an unknown name
+  gives the default and a notice), `syntax_theme`. `tui/style.rs`: `Theme`
+  carries `syntax` and `Palette`; `Styles::syntax_theme`, `Styles::under`
+  (a highlighted span on a role's background, for Diff lines),
+  `Styles::clear` (an overlay clears to `surface`); `Styles::session` maps
+  ANSI 0–15 and default fg/bg through the palette; under `NO_COLOR` every
+  theme takes `terminal`'s modifiers. `highlight.rs`: `lines` takes
+  `&Styles`; the syntax set alone is cached. `render.rs`:
+  `Work::Highlight` carries `styles`. `docview.rs`: Source and Diff
+  highlight stamps include `Styles::stamp`. `markdown.rs`: code blocks in
+  the theme's syntax. `app.rs`: `App::set_theme`. `mod.rs`: picks the
+  theme. `config.rs`: `theme` documented. `screen.rs`: the frame starts on
+  `surface`. `menus`, `palette`, `editing`, `screen` dialogs: `Clear`
+  became `Styles::clear`. `captures/12-highlighting.capture` runs under
+  `themes tokyo-night catppuccin-latte high-contrast terminal`.
+- **Tests added:** `style::tests::{every_built_in_theme_parses_and_resolves_every_role,
+  built_in_themes_resolve_the_spec_colour_table,
+  latte_badges_reach_three_to_one_on_every_latte_surface,
+  a_sessions_ansi_colours_draw_in_the_themes_terminal_palette,
+  no_color_draws_every_theme_as_terminal_does_without_colour,
+  the_theme_follows_the_setting_or_colorterm,
+  syntax_themes_load_and_tokyo_night_is_bundled,
+  theme_files_refuse_unknown_roles_colours_and_syntax_themes}`,
+  `highlight::tests::code_takes_the_themes_syntax_colours`,
+  `app::tests::a_theme_changes_colours_only_and_draws_on_its_surface`;
+  `highlight::tests::a_patch_colors_each_side` also checks Diff lines on
+  `diff.added`/`diff.removed` under `tokyo-night`.
+- **Test count:** 716 before, 726 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - Roles the table does not list: hover `#323852` (halfway between
+    `bg_highlight` and `fg_gutter`), Latte's `dropzone` blue 20 % into
+    base, and Latte's `git.renamed` blue, since sapphire is 2.0–2.8:1 on
+    Latte's surfaces. The 3:1 test covers `attention.*` and `git.*` but
+    `git.ignored`, which is faint on purpose.
+  - `surface` carries the text colour too, and the screen is filled with
+    it before drawing, and overlays clear to it: without that, RGB themes
+    showed the terminal's own background wherever nothing was drawn.
+    Overlays get `surface.raised` in Phase 10.
+  - Under `NO_COLOR` every theme draws with `terminal`'s modifiers, so a
+    selected row or active tab stays marked when the theme marks it by
+    background only.
+- **Developer observations added to Phase 15:** none.
 
 ## Phase 05 - User themes, overrides and Theme…
 

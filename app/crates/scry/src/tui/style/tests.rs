@@ -248,3 +248,275 @@ fn colorterm_reports_truecolor_as_truecolor_or_24bit() {
         assert!(!truecolor(other.map(OsStr::new)), "{other:?}");
     }
 }
+
+const RGB_THEMES: [&str; 3] = ["tokyo-night", "catppuccin-latte", "high-contrast"];
+
+fn hex(text: &str) -> Color {
+    let byte = |at: usize| u8::from_str_radix(&text[at..at + 2], 16).expect("a hex byte");
+    Color::Rgb(byte(1), byte(3), byte(5))
+}
+
+#[test]
+fn every_built_in_theme_parses_and_resolves_every_role() {
+    let names: Vec<&str> = names().collect();
+    assert_eq!(names, ["terminal", "tokyo-night", "catppuccin-latte", "high-contrast"]);
+    for name in names {
+        let theme = built_in(name).unwrap_or_else(|| panic!("{name} is built in"));
+        assert_eq!(theme.name(), name);
+        for role in Role::all() {
+            assert!(theme.lookup(role).is_some(), "{} resolves in {name}", role.name());
+        }
+        assert!(syntax_theme(theme.syntax()).is_some(), "{name}'s syntax theme {} loads", theme.syntax());
+    }
+    for name in RGB_THEMES {
+        let theme = built_in(name).unwrap();
+        let unnamed: Vec<&str> = Role::all().filter(|role| !theme.roles.contains_key(role)).map(Role::name).collect();
+        assert!(unnamed.is_empty(), "{name} names every role itself: {unnamed:?}");
+        assert!(theme.palette().is_some(), "{name} has a [terminal] table");
+    }
+    assert_eq!(Theme::terminal().palette(), None, "terminal passes session colours through");
+    assert_eq!(Theme::terminal().syntax(), "ansi");
+    assert_eq!(built_in("no-such-theme"), None);
+}
+
+#[test]
+fn built_in_themes_resolve_the_spec_colour_table() {
+    // (role, fg or bg, tokyo-night, catppuccin-latte), from the spec's theme colours table.
+    let table: [(Role, bool, &str, &str); 33] = [
+        (Role::Surface, false, "#1a1b26", "#eff1f5"),
+        (Role::SurfaceNavigation, false, "#1f2335", "#e6e9ef"),
+        (Role::SurfaceStrip, false, "#16161e", "#dce0e8"),
+        (Role::SurfaceRaised, false, "#24283b", "#ccd0da"),
+        (Role::SurfaceSelected, false, "#292e42", "#ccd0da"),
+        (Role::LineCurrent, false, "#292e42", "#ccd0da"),
+        (Role::Text, true, "#c0caf5", "#4c4f69"),
+        (Role::TextSoft, true, "#a9b1d6", "#5c5f77"),
+        (Role::TextMuted, true, "#828bb8", "#6c6f85"),
+        (Role::TextDisabled, true, "#565f89", "#8c8fa1"),
+        (Role::Gutter, true, "#545c7e", "#8c8fa1"),
+        (Role::TextAccent, true, "#7aa2f7", "#1e66f5"),
+        (Role::BorderFocused, true, "#7aa2f7", "#1e66f5"),
+        (Role::TitleFocused, true, "#7aa2f7", "#1e66f5"),
+        (Role::TextOnAccent, true, "#1a1b26", "#eff1f5"),
+        (Role::TabActive, false, "#7aa2f7", "#1e66f5"),
+        (Role::TabActive, true, "#1a1b26", "#eff1f5"),
+        (Role::TabActiveUnfocused, false, "#292e42", "#ccd0da"),
+        (Role::Divider, true, "#3b4261", "#acb0be"),
+        (Role::AttentionInput, true, "#e0af68", "#a16615"),
+        (Role::GitModified, true, "#e0af68", "#a16615"),
+        (Role::AttentionError, true, "#f7768e", "#d20f39"),
+        (Role::GitDeleted, true, "#f7768e", "#d20f39"),
+        (Role::AttentionFinished, true, "#9ece6a", "#358524"),
+        (Role::AttentionRunning, true, "#9ece6a", "#358524"),
+        (Role::GitAdded, true, "#9ece6a", "#358524"),
+        (Role::GitUntracked, true, "#9ece6a", "#358524"),
+        (Role::WorkspaceConnected, true, "#9ece6a", "#358524"),
+        (Role::AttentionStale, true, "#828bb8", "#6c6f85"),
+        (Role::WorkspaceRoute, true, "#7dcfff", "#209fb5"),
+        // Green 16 % and red 12 % blended into Latte's base.
+        (Role::DiffAdded, false, "#202c26", "#d3e4d5"),
+        (Role::DiffRemoved, false, "#2d202a", "#ecd6de"),
+        (Role::ScrollbarThumb, false, "#565f89", "#8c8fa1"),
+    ];
+    let (tokyo, latte) =
+        (Styles::new(built_in("tokyo-night").unwrap(), true), Styles::new(built_in("catppuccin-latte").unwrap(), true));
+    for (role, foreground, night, light) in table {
+        for (styles, want) in [(&tokyo, night), (&latte, light)] {
+            let style = styles.of(role);
+            let got = if foreground { style.fg } else { style.bg };
+            assert_eq!(
+                got,
+                Some(hex(want)),
+                "{} {} in {}",
+                role.name(),
+                if foreground { "fg" } else { "bg" },
+                styles.theme().name()
+            );
+        }
+    }
+    for styles in [&tokyo, &latte] {
+        assert!(styles.of(Role::TabActive).add_modifier.contains(Modifier::BOLD));
+        assert!(styles.of(Role::TabActiveUnfocused).add_modifier.contains(Modifier::BOLD));
+        assert_eq!(styles.of(Role::Cursor), Style::new().add_modifier(Modifier::REVERSED));
+    }
+    // terminal's column.
+    let terminal = Styles::terminal(true);
+    assert_eq!(
+        terminal.of(Role::TabActive),
+        Style::new().fg(Color::Blue).add_modifier(Modifier::REVERSED | Modifier::BOLD)
+    );
+    assert_eq!(terminal.of(Role::TabActiveUnfocused), Style::new().add_modifier(Modifier::BOLD));
+    assert_eq!(terminal.of(Role::SurfaceSelected), Style::new().fg(Color::Blue).add_modifier(Modifier::REVERSED));
+    assert_eq!(terminal.of(Role::TextOnAccent), Style::new().add_modifier(Modifier::REVERSED));
+    assert_eq!(terminal.of(Role::Divider).fg, Some(Color::DarkGray));
+    assert_eq!(terminal.of(Role::GitAdded).fg, Some(Color::Green));
+    assert_eq!(terminal.of(Role::AttentionError).fg, Some(Color::Red));
+    assert_eq!(terminal.of(Role::ScrollbarThumb), Style::new().fg(Color::DarkGray).add_modifier(Modifier::REVERSED));
+    assert_eq!((terminal.of(Role::DiffAdded).bg, terminal.of(Role::LineCurrent)), (None, Style::new()));
+}
+
+/// WCAG contrast between two RGB colours.
+fn contrast(a: Color, b: Color) -> f64 {
+    let luminance = |color: Color| {
+        let Color::Rgb(r, g, b) = color else { panic!("{color:?} is not RGB") };
+        let channel = |value: u8| {
+            let value = f64::from(value) / 255.0;
+            if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    };
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+#[test]
+fn latte_badges_reach_three_to_one_on_every_latte_surface() {
+    let styles = Styles::new(built_in("catppuccin-latte").unwrap(), true);
+    let surfaces = [
+        Role::Surface,
+        Role::SurfaceNavigation,
+        Role::SurfaceRaised,
+        Role::SurfaceStrip,
+        Role::SurfaceHover,
+        Role::SurfaceSelected,
+        Role::LineCurrent,
+    ];
+    let badges = [
+        Role::AttentionInput,
+        Role::AttentionError,
+        Role::AttentionFinished,
+        Role::AttentionReview,
+        Role::AttentionRunning,
+        Role::AttentionStale,
+        Role::GitAdded,
+        Role::GitModified,
+        Role::GitDeleted,
+        Role::GitRenamed,
+        Role::GitUntracked,
+        Role::GitConflict,
+    ];
+    for badge in badges {
+        let fg = styles.of(badge).fg.expect("a badge has a colour");
+        for surface in surfaces {
+            let bg = styles.of(surface).bg.expect("a surface has a background");
+            let ratio = contrast(fg, bg);
+            assert!(ratio >= 3.0, "{} on {}: {ratio:.2}:1", badge.name(), surface.name());
+        }
+    }
+    // Latte's own yellow and green would not.
+    assert!(contrast(hex("#df8e1d"), hex("#eff1f5")) < 3.0 && contrast(hex("#40a02b"), hex("#eff1f5")) < 3.0);
+}
+
+#[test]
+fn a_sessions_ansi_colours_draw_in_the_themes_terminal_palette() {
+    let run = |fg: Option<Ink>, bg: Option<Ink>| Run { n: 1, text: Some("r".into()), fg, bg, ..Run::default() };
+    let red = run(Some(Ink::Index(1)), None);
+    let tokyo = Styles::new(built_in("tokyo-night").unwrap(), true);
+    let drawn = tokyo.session(&red);
+    assert_eq!(drawn.fg, Some(hex("#f7768e")), "ANSI red is the theme's red");
+    assert_eq!(drawn.bg, Some(hex("#1a1b26")), "the default background is the theme's");
+    let plain = tokyo.session(&run(None, None));
+    assert_eq!((plain.fg, plain.bg), (Some(hex("#c0caf5")), Some(hex("#1a1b26"))));
+    let bright = tokyo.session(&run(Some(Ink::Index(9)), Some(Ink::Index(0))));
+    assert_eq!((bright.fg, bright.bg), (Some(hex("#ff899d")), Some(hex("#15161e"))));
+    let beyond = tokyo.session(&run(Some(Ink::Index(16)), Some(Ink::Rgb(1, 2, 3))));
+    assert_eq!(
+        (beyond.fg, beyond.bg),
+        (Some(Color::Indexed(16)), Some(Color::Rgb(1, 2, 3))),
+        "16–255 and RGB pass through"
+    );
+    let latte = Styles::new(built_in("catppuccin-latte").unwrap(), true);
+    assert_eq!(latte.session(&red).fg, Some(hex("#d20f39")));
+    assert_eq!(Styles::terminal(true).session(&red).fg, Some(Color::Indexed(1)), "indexed colour 1 under terminal");
+    assert_eq!(Styles::terminal(true).session(&run(None, None)).bg, Some(Color::Reset));
+    let mono = Styles::new(built_in("tokyo-night").unwrap(), false);
+    assert_eq!((mono.session(&red).fg, mono.session(&red).bg), (Some(Color::Reset), Some(Color::Reset)));
+}
+
+#[test]
+fn no_color_draws_every_theme_as_terminal_does_without_colour() {
+    let terminal = Styles::terminal(false);
+    for name in RGB_THEMES {
+        let styles = Styles::new(built_in(name).unwrap(), false);
+        for role in Role::all() {
+            assert_eq!(styles.of(role), terminal.of(role), "{} in {name}", role.name());
+        }
+        let style = styles.under(Role::DiffAdded, Style::new().fg(Color::Rgb(1, 2, 3)).italic());
+        assert_eq!(style, Style::new().italic());
+    }
+}
+
+#[test]
+fn the_theme_follows_the_setting_or_colorterm() {
+    assert_eq!((default_name(true), default_name(false)), ("tokyo-night", "terminal"));
+    let named = |setting: Option<&str>, truecolor: bool| {
+        let (theme, notice) = pick(setting, truecolor);
+        (theme.name().to_string(), notice)
+    };
+    assert_eq!(named(None, true), ("tokyo-night".into(), None));
+    assert_eq!(named(None, false), ("terminal".into(), None));
+    assert_eq!(named(Some("catppuccin-latte"), false), ("catppuccin-latte".into(), None));
+    assert_eq!(named(Some("terminal"), true), ("terminal".into(), None));
+    let (name, notice) = named(Some("solarized"), true);
+    assert_eq!(name, "tokyo-night");
+    let notice = notice.expect("a notice");
+    assert!(notice.contains("\"solarized\"") && notice.contains("high-contrast"), "{notice}");
+}
+
+#[test]
+fn syntax_themes_load_and_tokyo_night_is_bundled() {
+    let tokyo = syntax_theme("tokyo-night").expect("the bundled tmTheme loads");
+    assert_eq!(tokyo.name.as_deref(), Some("TokyoNight"));
+    let background = tokyo.settings.background.expect("a background");
+    assert_eq!((background.r, background.g, background.b), (0x1a, 0x1b, 0x26));
+    assert!(syntax_theme("Catppuccin Latte").is_some() && syntax_theme("ansi").is_some());
+    assert!(syntax_theme("no-such-syntax").is_none());
+    let styles = Styles::new(built_in("high-contrast").unwrap(), true);
+    assert_eq!(styles.syntax_theme().name.as_deref(), Some("Catppuccin Mocha"));
+}
+
+#[test]
+fn theme_files_refuse_unknown_roles_colours_and_syntax_themes() {
+    let ok = Theme::parse("mine", "syntax = \"ansi\"\n[roles]\n\"text.muted\" = { fg = \"#010203\", italic = true }\nborder = { fg = \"bright-black\" }\n")
+        .unwrap();
+    assert_eq!(ok.lookup(Role::TextMuted), Some(Style::new().fg(Color::Rgb(1, 2, 3)).italic()));
+    assert_eq!(ok.lookup(Role::Border), Some(Style::new().fg(Color::DarkGray)));
+    assert_eq!(ok.palette(), None);
+    for (text, says) in [
+        ("syntax = \"ansi\"\n[roles]\n\"no.such\" = {}\n", "\"no.such\" is not a role"),
+        ("syntax = \"ansi\"\n[roles]\ntext = { fg = \"#12345\" }\n", "is not a colour"),
+        ("syntax = \"ansi\"\n[roles]\ntext = { fg = \"purple\" }\n", "is not a colour"),
+        ("syntax = \"ansi\"\n[roles]\ntext = { blink = true }\n", "blink"),
+        ("syntax = \"nope\"\n", "not a syntax theme"),
+        ("[roles]\n", "syntax"),
+        ("syntax = \"ansi\"\n[terminal]\nforeground = \"#ffffff\"\n", "background"),
+    ] {
+        let error = Theme::parse("broken", text).unwrap_err();
+        assert!(error.contains(says), "{text:?}: {error}");
+    }
+    let mut table = String::from("syntax = \"ansi\"\n[terminal]\nforeground = \"#ffffff\"\nbackground = \"#000000\"\n");
+    for name in [
+        "black",
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "white",
+        "bright-black",
+        "bright-red",
+        "bright-green",
+        "bright-yellow",
+        "bright-blue",
+        "bright-magenta",
+        "bright-cyan",
+    ] {
+        table.push_str(name);
+        table.push_str(" = \"#000000\"\n");
+    }
+    let named = format!("{table}bright-white = \"blue\"\n");
+    assert!(Theme::parse("x", &named).unwrap_err().contains("bright-white"), "a palette colour is #rrggbb");
+    let theme = Theme::parse("x", &format!("{table}bright-white = \"#fefefe\"\n")).unwrap();
+    assert_eq!(theme.palette().and_then(|palette| palette.ansi(15)), Some(Color::Rgb(0xfe, 0xfe, 0xfe)));
+}

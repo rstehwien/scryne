@@ -1,0 +1,95 @@
+# tokyo-night: Tokyo Night's "night" style, the default with truecolor.
+#
+# Role values from the 017 spec's theme colours table. Roles it does not
+# list take colours from the Tokyo Night palette, and the [terminal] table
+# is its kitty palette, both from https://github.com/folke/tokyonight.nvim
+# at d8e9ca64c0b8e574051f14bf1486ecd12b81de89 (lua/tokyonight/colors/night.lua
+# and storm.lua; extras/kitty/tokyonight_night.conf), Copyright Folke
+# Lemaitre, Apache License 2.0 (its text is in tokyo-night.LICENSE).
+# Values that are not palette colours say how they were made.
+#
+# The format is terminal.toml's.
+
+syntax = "tokyo-night"
+
+[roles]
+"surface" = { fg = "#c0caf5", bg = "#1a1b26" }
+"surface.navigation" = { bg = "#1f2335" }
+"surface.raised" = { bg = "#24283b" }
+"surface.strip" = { bg = "#16161e" }
+# Halfway between bg_highlight #292e42 and fg_gutter #3b4261.
+"surface.hover" = { bg = "#323852" }
+"surface.selected" = { bg = "#292e42" }
+"text" = { fg = "#c0caf5" }
+"text.soft" = { fg = "#a9b1d6" }
+"text.muted" = { fg = "#828bb8" }
+"text.disabled" = { fg = "#565f89" }
+"text.accent" = { fg = "#7aa2f7" }
+"text.on-accent" = { fg = "#1a1b26" }
+"border" = { fg = "#3b4261" }
+"border.focused" = { fg = "#7aa2f7" }
+"divider" = { fg = "#3b4261" }
+"divider.hover" = { fg = "#7dcfff" }
+"title" = { fg = "#c0caf5", bold = true }
+"title.focused" = { fg = "#7aa2f7" }
+"tab.active" = { fg = "#1a1b26", bg = "#7aa2f7", bold = true }
+"tab.active.unfocused" = { fg = "#c0caf5", bg = "#292e42", bold = true }
+"tab.inactive" = { fg = "#828bb8" }
+"tab.hover" = { bg = "#323852" }
+"tab.close.hover" = { fg = "#f7768e" }
+"tab.modified" = { fg = "#e0af68" }
+"button" = { fg = "#c0caf5", bg = "#3b4261" }
+"button.hover" = { fg = "#c0caf5", bg = "#414868", bold = true }
+"button.default" = { fg = "#1a1b26", bg = "#7aa2f7", bold = true }
+"input" = { fg = "#c0caf5", bg = "#16161e" }
+"input.selection" = { bg = "#283457" }
+"match" = { fg = "#7aa2f7", bold = true }
+"scrollbar.track" = { bg = "#16161e" }
+"scrollbar.thumb" = { bg = "#565f89" }
+"scrollbar.thumb.hover" = { bg = "#737aa2" }
+"dropzone" = { bg = "#3d59a1" }
+"dropzone.border" = { fg = "#7aa2f7" }
+"cursor" = { reversed = true }
+"selection" = { bg = "#283457" }
+"search.match" = { fg = "#1a1b26", bg = "#e0af68" }
+"gutter" = { fg = "#545c7e" }
+"line.current" = { bg = "#292e42" }
+"git.added" = { fg = "#9ece6a" }
+"git.modified" = { fg = "#e0af68" }
+"git.deleted" = { fg = "#f7768e" }
+"git.renamed" = { fg = "#7dcfff" }
+"git.untracked" = { fg = "#9ece6a" }
+"git.conflict" = { fg = "#bb9af7" }
+"git.ignored" = { fg = "#565f89" }
+"diff.added" = { fg = "#9ece6a", bg = "#202c26" }
+"diff.removed" = { fg = "#f7768e", bg = "#2d202a" }
+"diff.word" = { bold = true }
+"attention.input" = { fg = "#e0af68" }
+"attention.error" = { fg = "#f7768e" }
+"attention.finished" = { fg = "#9ece6a" }
+"attention.review" = { fg = "#bb9af7" }
+"attention.running" = { fg = "#9ece6a" }
+"attention.stale" = { fg = "#828bb8" }
+"workspace.connected" = { fg = "#9ece6a" }
+"workspace.disconnected" = { fg = "#565f89" }
+"workspace.route" = { fg = "#7dcfff" }
+
+[terminal]
+foreground = "#c0caf5"
+background = "#1a1b26"
+black = "#15161e"
+red = "#f7768e"
+green = "#9ece6a"
+yellow = "#e0af68"
+blue = "#7aa2f7"
+magenta = "#bb9af7"
+cyan = "#7dcfff"
+white = "#a9b1d6"
+bright-black = "#414868"
+bright-red = "#ff899d"
+bright-green = "#9fe044"
+bright-yellow = "#faba4a"
+bright-blue = "#8db0ff"
+bright-magenta = "#c7a9ff"
+bright-cyan = "#a4daff"
+bright-white = "#c0caf5"

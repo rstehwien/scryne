@@ -605,7 +605,7 @@ impl App {
             }
             (Presentation::Diff, _) => {
                 if let Some(Made { stamp, value: Ok(patch) }) = &doc.patch {
-                    let (stamp, text) = (stamp.clone(), patch.text.clone());
+                    let (stamp, text) = (diff_stamp(stamp, &styles), patch.text.clone());
                     let made = doc.diff.as_ref().map(|made| made.stamp.clone());
                     jobs.extend(doc.job(key, For::Diff, &stamp, made.as_deref(), || Work::Diff {
                         patch: text,
@@ -616,9 +616,13 @@ impl App {
             }
             _ => {
                 if styles.color() && !binary {
-                    let stamp = generation.to_string();
+                    let stamp = format!("{generation} {}", styles.stamp());
                     let made = doc.source.as_ref().map(|made| made.stamp.clone());
-                    jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight { text, hint }));
+                    jobs.extend(doc.job(key, For::Source, &stamp, made.as_deref(), || Work::Highlight {
+                        text,
+                        hint,
+                        styles: styles.clone(),
+                    }));
                 }
             }
         }
@@ -1241,6 +1245,12 @@ fn draw_source(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles
     (shown, gutter)
 }
 
+/// What a highlighted patch depends on: the patch and the styles, so a
+/// theme change highlights it again.
+fn diff_stamp(patch: &str, styles: &Styles) -> String {
+    format!("{patch} {}", styles.stamp())
+}
+
 fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) {
     let target = doc.diff_target.label();
     let patch = match &doc.patch {
@@ -1274,6 +1284,7 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) 
     let header = Line::styled(notes.join(" · "), muted(styles).add_modifier(Modifier::ITALIC));
     draw_line(header, area.x, area.y, area.width, buf);
     let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
+    let stamp = diff_stamp(&stamp, styles);
     let lines: Vec<Line<'static>> = match doc.diff.as_ref().filter(|made| made.stamp == stamp) {
         Some(Made { value: Ok(lines), .. }) => lines.iter().map(|line| styled(line, styles)).collect(),
         _ => patch.text.lines().map(|line| Line::from(line.to_string())).collect(),

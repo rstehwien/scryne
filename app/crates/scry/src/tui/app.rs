@@ -38,7 +38,7 @@ use super::newfile::Probes;
 use super::panels::{Filter, Panels, ProjectRef};
 use super::recovery::Recovery;
 use super::render::Job;
-use super::style::Styles;
+use super::style::{Styles, Theme};
 use super::summary::Need;
 use super::terminal::Term;
 
@@ -343,6 +343,12 @@ impl App {
     /// The styles every cell is drawn with.
     pub fn styles(&self) -> &Styles {
         &self.styles
+    }
+
+    /// Draws with `theme` from now on, keeping whether colour is drawn.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.styles = Styles::new(theme, self.styles.color());
+        self.mark_dirty();
     }
 
     /// The time the model reads, as the event loop last set it.

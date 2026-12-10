@@ -4,16 +4,20 @@
 //! [`Styles::of`] for a role's style and never name a colour. A [`Theme`]
 //! gives each role a foreground, background and modifiers; a role a theme
 //! leaves out takes its group's first role. [`Styles`] is the active theme
-//! plus `NO_COLOR`: without colour a role keeps its modifiers, and its
+//! plus `NO_COLOR`: without colour a role keeps `terminal`'s modifiers, and its
 //! [`Role::mono`] modifiers stand in for what its colour said, so muted
-//! text stays dim and a needed input stays bold.
+//! text stays dim and a needed input stays bold, in every theme alike.
+//! Themes are TOML files; the built-in ones (`terminal`, `tokyo-night`,
+//! `catppuccin-latte`, `high-contrast`) are in `style/themes/`, chosen by
+//! [`pick`], and each names the syntax theme it pairs with and, if RGB,
+//! the palette a session's colours draw in.
 //!
 //! Content that brings its own colours goes through here too: syntax
 //! highlighting ([`syntax`]), a session's runs ([`Styles::session`]) and
 //! the background diagrams are drawn on ([`diagram_background`]).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use ratatui::style::{Color, Modifier, Style};
 use scryne_protocol::screen::{Color as Ink, Run, flags};
@@ -240,22 +244,52 @@ impl Role {
     }
 }
 
-/// A theme: a style for each role it names.
+/// A theme: a style for each role it names, the syntax theme it pairs
+/// with, and in an RGB theme the colours a session's palette draws as.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     name: String,
+    syntax: String,
+    palette: Option<Palette>,
     roles: BTreeMap<Role, Style>,
 }
 
+/// An RGB theme's `[terminal]` colours: what a session's 16 ANSI colours
+/// and its default foreground and background draw as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    ansi: [Color; 16],
+    foreground: Color,
+    background: Color,
+}
+
+impl Palette {
+    /// ANSI colour `index` (0–15) as the theme draws it.
+    pub fn ansi(&self, index: u8) -> Option<Color> {
+        self.ansi.get(usize::from(index)).copied()
+    }
+}
+
 impl Theme {
-    /// A theme with no roles yet.
+    /// A theme with no roles yet, the ANSI syntax theme and no palette.
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), roles: BTreeMap::new() }
+        Self { name: name.into(), syntax: "ansi".into(), palette: None, roles: BTreeMap::new() }
     }
 
     /// The theme's name, as the `theme` setting gives it.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The syntax theme's name, as [`syntax_theme`] takes it.
+    pub fn syntax(&self) -> &str {
+        &self.syntax
+    }
+
+    /// The `[terminal]` colours; none in `terminal`, which passes a
+    /// session's colours through.
+    pub fn palette(&self) -> Option<&Palette> {
+        self.palette.as_ref()
     }
 
     /// Sets one role's style.
@@ -272,70 +306,9 @@ impl Theme {
     }
 
     /// `terminal`: the terminal's own 16 colours and modifiers, so chrome
-    /// follows the terminal's palette. Values from the spec's theme
-    /// colours table; roles it does not list follow Fresh's `terminal`
-    /// theme. Roles it leaves out take their group's first.
+    /// follows the terminal's palette (`themes/terminal.toml`).
     pub fn terminal() -> Self {
-        let plain = Style::new();
-        let fg = |color: Color| Style::new().fg(color);
-        let bg = |color: Color| Style::new().bg(color);
-        Self::new("terminal")
-            .with(Role::Surface, plain)
-            .with(Role::SurfaceHover, bg(Color::DarkGray))
-            .with(Role::SurfaceSelected, fg(Color::Blue).add_modifier(Modifier::REVERSED))
-            .with(Role::Text, plain)
-            .with(Role::TextSoft, fg(Color::Gray))
-            .with(Role::TextMuted, fg(Color::DarkGray))
-            .with(Role::TextDisabled, fg(Color::DarkGray))
-            .with(Role::TextAccent, fg(Color::Blue))
-            .with(Role::TextOnAccent, plain.add_modifier(Modifier::REVERSED))
-            .with(Role::Border, fg(Color::DarkGray))
-            .with(Role::BorderFocused, fg(Color::Blue))
-            .with(Role::Divider, fg(Color::DarkGray))
-            .with(Role::DividerHover, fg(Color::Cyan))
-            .with(Role::Title, plain.add_modifier(Modifier::BOLD))
-            .with(Role::TitleFocused, fg(Color::Blue))
-            .with(Role::TabActive, fg(Color::Blue).add_modifier(Modifier::REVERSED | Modifier::BOLD))
-            .with(Role::TabActiveUnfocused, plain.add_modifier(Modifier::BOLD))
-            .with(Role::TabInactive, fg(Color::DarkGray))
-            .with(Role::TabHover, bg(Color::DarkGray))
-            .with(Role::TabCloseHover, fg(Color::Red))
-            .with(Role::TabModified, fg(Color::Yellow))
-            .with(Role::Button, plain.add_modifier(Modifier::REVERSED))
-            .with(Role::ButtonHover, plain.add_modifier(Modifier::REVERSED | Modifier::BOLD))
-            .with(Role::ButtonDefault, fg(Color::Blue).add_modifier(Modifier::REVERSED | Modifier::BOLD))
-            .with(Role::Input, plain.add_modifier(Modifier::BOLD))
-            .with(Role::InputSelection, bg(Color::Blue))
-            .with(Role::Match, fg(Color::Yellow).add_modifier(Modifier::BOLD))
-            .with(Role::ScrollbarTrack, plain)
-            .with(Role::ScrollbarThumb, fg(Color::DarkGray).add_modifier(Modifier::REVERSED))
-            .with(Role::ScrollbarThumbHover, fg(Color::Gray).add_modifier(Modifier::REVERSED))
-            .with(Role::Dropzone, bg(Color::Blue))
-            .with(Role::DropzoneBorder, fg(Color::Cyan))
-            .with(Role::Cursor, plain.add_modifier(Modifier::REVERSED))
-            .with(Role::Selection, bg(Color::Blue))
-            .with(Role::SearchMatch, fg(Color::Black).bg(Color::Yellow))
-            .with(Role::Gutter, fg(Color::DarkGray))
-            .with(Role::LineCurrent, plain)
-            .with(Role::GitAdded, fg(Color::Green))
-            .with(Role::GitModified, fg(Color::Yellow))
-            .with(Role::GitDeleted, fg(Color::Red))
-            .with(Role::GitRenamed, fg(Color::Cyan))
-            .with(Role::GitUntracked, fg(Color::Green))
-            .with(Role::GitConflict, fg(Color::Magenta))
-            .with(Role::GitIgnored, fg(Color::DarkGray))
-            .with(Role::DiffAdded, fg(Color::Green))
-            .with(Role::DiffRemoved, fg(Color::Red))
-            .with(Role::DiffWord, plain.add_modifier(Modifier::BOLD))
-            .with(Role::AttentionInput, fg(Color::Yellow))
-            .with(Role::AttentionError, fg(Color::Red))
-            .with(Role::AttentionFinished, fg(Color::Green))
-            .with(Role::AttentionReview, fg(Color::Magenta))
-            .with(Role::AttentionRunning, fg(Color::Green))
-            .with(Role::AttentionStale, fg(Color::DarkGray))
-            .with(Role::WorkspaceConnected, fg(Color::Green))
-            .with(Role::WorkspaceDisconnected, fg(Color::DarkGray))
-            .with(Role::WorkspaceRoute, fg(Color::Cyan))
+        built_in("terminal").expect("terminal is a built-in theme")
     }
 }
 
@@ -385,11 +358,40 @@ impl Styles {
         format!("{}/{}", self.theme.name(), if self.color { "color" } else { "mono" })
     }
 
-    /// The role's style: the theme's, or under `NO_COLOR` its modifiers
-    /// and the role's own [`Role::mono`] ones.
+    /// The syntax theme highlighting draws with.
+    pub fn syntax_theme(&self) -> &'static syntect::highlighting::Theme {
+        syntax_theme(self.theme.syntax()).or_else(|| syntax_theme("ansi")).expect("two-face has the ANSI syntax theme")
+    }
+
+    /// The role's style: the theme's, or under `NO_COLOR` the modifiers
+    /// `terminal` gives it and the role's own [`Role::mono`] ones, whatever
+    /// the theme, so that every theme draws alike without colour.
     pub fn of(&self, role: Role) -> Style {
-        let style = self.theme.lookup(role).unwrap_or_default();
-        if self.color { style } else { Style::new().add_modifier(style.add_modifier | role.mono()) }
+        static TERMINAL: LazyLock<Theme> = LazyLock::new(Theme::terminal);
+        if self.color {
+            self.theme.lookup(role).unwrap_or_default()
+        } else {
+            let style = TERMINAL.lookup(role).unwrap_or_default();
+            Style::new().add_modifier(style.add_modifier | role.mono())
+        }
+    }
+
+    /// Clears `area` to the theme's `surface`, as an overlay starts.
+    pub fn clear(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+        use ratatui::widgets::Widget;
+        ratatui::widgets::Clear.render(area, buf);
+        buf.set_style(area, self.of(Role::Surface));
+    }
+
+    /// A content style, such as a highlighted span's, on the role's
+    /// background when it has none of its own: a Diff line's text on
+    /// `diff.added`.
+    pub fn under(&self, role: Role, style: Style) -> Style {
+        let content = self.content(style);
+        match (content.bg, self.of(role).bg) {
+            (None, Some(bg)) => content.bg(bg),
+            _ => content,
+        }
     }
 
     /// A content style, such as a highlighted span's, as drawn: unchanged,
@@ -399,13 +401,18 @@ impl Styles {
     }
 
     /// A session's run: its attributes, and its colours unless `NO_COLOR`.
-    /// Palette indexes and RGB colours pass through; a run without a colour
+    /// In a theme with a palette, ANSI colours 0–15 and the default
+    /// foreground and background draw as the theme's `[terminal]` colours;
+    /// colours 16–255 and RGB colours pass through. Without a palette
+    /// (`terminal`) every colour passes through, and a run without one
     /// takes the terminal's default.
     pub fn session(&self, run: &Run) -> Style {
-        let ink = |color: Option<Ink>| match color {
-            Some(Ink::Index(index)) if self.color => Color::Indexed(index),
-            Some(Ink::Rgb(r, g, b)) if self.color => Color::Rgb(r, g, b),
-            _ => Color::Reset,
+        let palette = self.theme.palette();
+        let ink = |color: Option<Ink>, default: Option<Color>| match color {
+            _ if !self.color => Color::Reset,
+            Some(Ink::Index(index)) => palette.and_then(|palette| palette.ansi(index)).unwrap_or(Color::Indexed(index)),
+            Some(Ink::Rgb(r, g, b)) => Color::Rgb(r, g, b),
+            None => default.unwrap_or(Color::Reset),
         };
         let bits = run.flags.unwrap_or(0);
         let mut modifier = Modifier::empty();
@@ -424,7 +431,8 @@ impl Styles {
                 modifier |= add;
             }
         }
-        Style::new().fg(ink(run.fg)).bg(ink(run.bg)).add_modifier(modifier)
+        let (foreground, background) = (palette.map(|p| p.foreground), palette.map(|p| p.background));
+        Style::new().fg(ink(run.fg, foreground)).bg(ink(run.bg, background)).add_modifier(modifier)
     }
 }
 
@@ -460,6 +468,10 @@ pub fn syntax(syntect: syntect::highlighting::Style) -> Style {
 pub fn diagram_background() -> resvg::tiny_skia::Color {
     resvg::tiny_skia::Color::WHITE
 }
+
+mod themes;
+
+pub use themes::{built_in, default_name, names, pick, syntax_theme};
 
 #[cfg(test)]
 mod tests;

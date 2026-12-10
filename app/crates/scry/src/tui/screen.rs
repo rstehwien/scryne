@@ -17,7 +17,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, BorderType, Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::about;
@@ -55,6 +55,8 @@ impl App {
     pub fn draw(&mut self, area: Rect, buf: &mut Buffer) {
         self.clear_hits();
         self.set_cursor(None);
+        // Every cell starts on the theme's surface.
+        buf.set_style(area, self.styles().of(Role::Surface));
         if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
             let text =
                 format!("Terminal too small: {}×{}; Scry needs {MIN_WIDTH}×{MIN_HEIGHT}", area.width, area.height);
@@ -475,6 +477,7 @@ impl App {
 
     fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
         let Some(mut overlay) = self.take_overlay() else { return };
+        let styles = self.styles().clone();
         match &mut overlay {
             Overlay::About => {
                 let mut lines = about::lines(self.workspaces(), self.glyphs(), self.stats(), self.styles());
@@ -490,11 +493,11 @@ impl App {
                     "Graphics: {protocol}, {state} · cells {}×{} px",
                     font.width, font.height
                 )));
-                let rect = dialog(area, buf, "About", lines);
+                let rect = dialog(area, buf, &styles, "About", lines);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::GlyphCheck { choice, first } => {
-                let rect = dialog(area, buf, "Glyph check", glyph_check(*choice, *first, self.styles()));
+                let rect = dialog(area, buf, &styles, "Glyph check", glyph_check(*choice, *first, self.styles()));
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Help { top } => {
@@ -502,7 +505,7 @@ impl App {
                 let room = usize::from(area.height.saturating_sub(4));
                 *top = (*top).min(lines.len().saturating_sub(room));
                 let shown: Vec<Line<'static>> = lines.into_iter().skip(*top).collect();
-                let rect = dialog(area, buf, "Keyboard shortcuts · ↑↓ scroll · Esc close", shown);
+                let rect = dialog(area, buf, &styles, "Keyboard shortcuts · ↑↓ scroll · Esc close", shown);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Picker(picker, target) => {
@@ -527,11 +530,11 @@ impl App {
                     Line::from(""),
                     Line::styled("Esc or Enter closes", self.styles().of(Role::TextMuted)),
                 ];
-                let rect = dialog(area, buf, "Copy", lines);
+                let rect = dialog(area, buf, &styles, "Copy", lines);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Confirm { message, .. } => {
-                let rect = dialog(area, buf, "Confirm", vec![Line::from(message.clone())]);
+                let rect = dialog(area, buf, &styles, "Confirm", vec![Line::from(message.clone())]);
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Review { key, top } => {
@@ -610,7 +613,7 @@ fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>
 }
 
 /// A centred dialog with `lines`, clearing what is under it.
-fn dialog(area: Rect, buf: &mut Buffer, title: &str, lines: Vec<Line<'static>>) -> Rect {
+fn dialog(area: Rect, buf: &mut Buffer, styles: &Styles, title: &str, lines: Vec<Line<'static>>) -> Rect {
     let width = area.width.saturating_sub(4).min(110);
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2).min(area.height.saturating_sub(2));
     let rect = Rect {
@@ -619,7 +622,7 @@ fn dialog(area: Rect, buf: &mut Buffer, title: &str, lines: Vec<Line<'static>>) 
         width,
         height,
     };
-    Clear.render(rect, buf);
+    styles.clear(rect, buf);
     let block = Block::bordered().title(title.to_string());
     let inner = block.inner(rect);
     block.render(rect, buf);

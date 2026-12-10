@@ -17,6 +17,39 @@ user theme without `extends` uses for syntax and session colours.
    palette. Keep the source's notice, and record the values in Phase 04's
    Evidence. If wrong: you supply the values and only the theme file changes.
 
+   **Draft in use (Phase 04),** `app/crates/scry/src/tui/style/themes/high-contrast.toml`,
+   adapted from VS Code's Default High Contrast (microsoft/vscode
+   `e0f71f5b281a`, MIT; its notice is in the file):
+
+   | Roles | Value | VS Code source |
+   | --- | --- | --- |
+   | `surface`, `.navigation`, `.raised`, `.strip` | `#000000` bg, `#ffffff` fg | `editor.background`, `foreground` |
+   | `surface.hover`, `tab.hover` | `#1a1a1a` | `list.hoverBackground` (white 10 %) |
+   | `surface.selected`, `line.current`, `tab.active.unfocused`, `button` | `#383a49` | `actionBar.toggledBackground` (VS Code outlines these) |
+   | `text`, `text.soft`, `gutter` | `#ffffff` | `foreground`, `editorLineNumber.foreground` |
+   | `text.muted`, `tab.inactive`, `attention.stale` | `#b3b3b3` | `descriptionForeground` (70 %) |
+   | `text.disabled`, `workspace.disconnected` | `#a5a5a5` | `disabledForeground` |
+   | `text.accent`, `border.focused`, `title.focused`, `tab.active` bg, `button.default`, `match` | `#f38518` | `focusBorder` |
+   | `border`, `divider` | `#6fc3df` | `contrastBorder` |
+   | `selection`, `input.selection` | `#008000` bg, white | `selection.background` |
+   | `scrollbar.thumb`, `.hover` | `#437586`, `#599cb2` | `scrollbarSlider` (60 %, 80 %) |
+   | `git.added`, `attention.finished`, `.running`, `workspace.connected` | `#a1e3ad` | `gitDecoration.addedResourceForeground` |
+   | `git.modified`, `tab.modified`, `attention.input` | `#e2c08d` | `gitDecoration.modifiedResourceForeground` |
+   | `git.renamed`, `git.untracked` | `#73c991` | `gitDecoration` |
+   | `git.deleted`, `git.conflict`, `attention.error`, `tab.close.hover` | `#f48771` | `errorForeground` (Git's `#c74e39` is 4.6:1 on black) |
+   | `diff.added`, `diff.removed` | `#33ff2e`, `#ff008f` text, no background | `diffEditor.inserted/removedTextBorder` |
+   | `attention.review` | `#ff00ff` | terminal bright magenta |
+   | `workspace.route` | `#21a6ff` | `textLink.foreground` |
+
+   Syntax: two-face's Catppuccin Mocha, the two-face theme whose every
+   colour reaches 7:1 on black (two-face has no high-contrast theme).
+   `[terminal]`: VS Code's high-contrast terminal palette, foreground
+   `#ffffff`, background `#000000`, 0–7 `#000000 #cd0000 #00cd00 #cdcd00
+   #0000ee #cd00cd #00cdcd #e5e5e5`, 8–15 `#7f7f7f #ff0000 #00ff00
+   #ffff00 #5c5cff #ff00ff #00ffff #ffffff`. Its blue `#0000ee` is 2.3:1
+   on black; VS Code raises such colours with its minimum contrast ratio,
+   which Scry does not have.
+
 2. What does a user theme without `extends` use for syntax and session
    colours?
 

@@ -272,11 +272,15 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
     let check = settings.glyph_check_due() && options.glyphs.is_none() && options.snapshot.is_none();
     let mut app = App::new(workspaces, set, settings.glyph_overrides.clone(), check, style::color_from_env());
     app.configure(layouts, state);
+    let truecolor = style::truecolor_from_env();
+    let (theme, notice) = style::pick(settings.theme.as_deref(), truecolor);
+    notices.extend(notice);
+    app.set_theme(theme);
     let documents = &settings.documents;
     app.set_documents(DocSettings {
         temporary_tabs: documents.temporary_tabs,
         graphics: documents.inline_graphics,
-        truecolor: style::truecolor_from_env(),
+        truecolor,
         timings: documents.timings(),
     });
     if !notices.is_empty() {

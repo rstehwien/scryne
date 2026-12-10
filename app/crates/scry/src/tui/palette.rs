@@ -8,7 +8,7 @@ use frizbee::{Config, Matcher};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Widget};
+use ratatui::widgets::{Block, Widget};
 
 use super::glyphs;
 use super::style::{Role, Styles};
@@ -189,7 +189,7 @@ impl<T> Picker<T> {
             width,
             height,
         };
-        Clear.render(rect, buf);
+        styles.clear(rect, buf);
         let block = Block::bordered()
             .title(format!(" {} ", self.title))
             .title(Line::from(format!(" {} ", self.scope)).right_aligned());

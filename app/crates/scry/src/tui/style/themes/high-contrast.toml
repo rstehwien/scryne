@@ -1,0 +1,139 @@
+# high-contrast: black surfaces, white text, an orange focus colour and
+# cyan borders. A draft (017-visual-design-questions-03.md question 1).
+#
+# Adapted from Visual Studio Code's Default High Contrast theme,
+# https://github.com/microsoft/vscode at
+# e0f71f5b281a795a1614e1ea913a33464703a4b5: its hcDark colour defaults
+# (src/vs/platform/theme/common/colors/baseColors.ts, listColors.ts,
+# miscColors.ts, src/vs/editor/common/core/editorColorRegistry.ts),
+# extensions/theme-defaults/themes/hc_black.json, the Git decoration
+# colours in extensions/git/package.json, and the terminal palette in
+# src/vs/workbench/contrib/terminal/common/terminalColorRegistry.ts.
+# VS Code draws much of its high contrast with outlines, which a cell
+# cannot; where it does, the role says what stands in. Syntax is two-face's
+# Catppuccin Mocha, the two-face theme whose every colour reaches 7:1 on
+# black.
+#
+#   MIT License
+#
+#   Copyright (c) 2015 - present Microsoft Corporation
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a
+#   copy of this software and associated documentation files (the
+#   "Software"), to deal in the Software without restriction, including
+#   without limitation the rights to use, copy, modify, merge, publish,
+#   distribute, sublicense, and/or sell copies of the Software, and to
+#   permit persons to whom the Software is furnished to do so, subject to
+#   the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included
+#   in all copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+#   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+#   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+#   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+#   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+#   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+#   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#
+# The format is terminal.toml's.
+
+syntax = "Catppuccin Mocha"
+
+[roles]
+# editor.background, foreground
+"surface" = { fg = "#ffffff", bg = "#000000" }
+"surface.navigation" = { bg = "#000000" }
+"surface.raised" = { bg = "#000000" }
+"surface.strip" = { bg = "#000000" }
+# list.hoverBackground: white 10 % over black
+"surface.hover" = { bg = "#1a1a1a" }
+# actionBar.toggledBackground, for VS Code's selection outline
+"surface.selected" = { bg = "#383a49" }
+# foreground; descriptionForeground (70 % white); disabledForeground;
+# focusBorder
+"text" = { fg = "#ffffff" }
+"text.soft" = { fg = "#ffffff" }
+"text.muted" = { fg = "#b3b3b3" }
+"text.disabled" = { fg = "#a5a5a5" }
+"text.accent" = { fg = "#f38518" }
+"text.on-accent" = { fg = "#000000" }
+# contrastBorder, focusBorder
+"border" = { fg = "#6fc3df" }
+"border.focused" = { fg = "#f38518" }
+"divider" = { fg = "#6fc3df" }
+"divider.hover" = { fg = "#f38518" }
+"title" = { fg = "#ffffff", bold = true }
+"title.focused" = { fg = "#f38518" }
+"tab.active" = { fg = "#000000", bg = "#f38518", bold = true }
+"tab.active.unfocused" = { fg = "#ffffff", bg = "#383a49", bold = true }
+"tab.inactive" = { fg = "#b3b3b3" }
+"tab.hover" = { bg = "#1a1a1a" }
+# errorForeground
+"tab.close.hover" = { fg = "#f48771" }
+"tab.modified" = { fg = "#e2c08d" }
+"button" = { fg = "#ffffff", bg = "#383a49" }
+"button.hover" = { fg = "#000000", bg = "#6fc3df", bold = true }
+"button.default" = { fg = "#000000", bg = "#f38518", bold = true }
+"input" = { fg = "#ffffff", bg = "#000000" }
+# hc_black.json selection.background
+"input.selection" = { fg = "#ffffff", bg = "#008000" }
+"match" = { fg = "#f38518", bold = true }
+# scrollbarSlider: contrastBorder at 60 % and 80 % over black
+"scrollbar.track" = { bg = "#1a1a1a" }
+"scrollbar.thumb" = { bg = "#437586" }
+"scrollbar.thumb.hover" = { bg = "#599cb2" }
+"dropzone" = { bg = "#383a49" }
+"dropzone.border" = { fg = "#f38518" }
+"cursor" = { reversed = true }
+"selection" = { fg = "#ffffff", bg = "#008000" }
+"search.match" = { fg = "#000000", bg = "#f38518" }
+# editorLineNumber.foreground
+"gutter" = { fg = "#ffffff" }
+# For editor.lineHighlightBorder's orange outline.
+"line.current" = { bg = "#383a49" }
+# gitDecoration.*; deleted and conflicting take errorForeground, since
+# their #c74e39 is 4.6:1 on black.
+"git.added" = { fg = "#a1e3ad" }
+"git.modified" = { fg = "#e2c08d" }
+"git.deleted" = { fg = "#f48771" }
+"git.renamed" = { fg = "#73c991" }
+"git.untracked" = { fg = "#73c991" }
+"git.conflict" = { fg = "#f48771", bold = true }
+"git.ignored" = { fg = "#a7a8a9" }
+# diffEditor.insertedTextBorder and removedTextBorder, as text colours
+"diff.added" = { fg = "#33ff2e" }
+"diff.removed" = { fg = "#ff008f" }
+"diff.word" = { bold = true, underlined = true }
+"attention.input" = { fg = "#e2c08d" }
+"attention.error" = { fg = "#f48771" }
+"attention.finished" = { fg = "#a1e3ad" }
+# terminal bright magenta
+"attention.review" = { fg = "#ff00ff" }
+"attention.running" = { fg = "#a1e3ad" }
+"attention.stale" = { fg = "#b3b3b3" }
+"workspace.connected" = { fg = "#a1e3ad" }
+"workspace.disconnected" = { fg = "#a5a5a5" }
+# textLink.foreground
+"workspace.route" = { fg = "#21a6ff" }
+
+[terminal]
+foreground = "#ffffff"
+background = "#000000"
+black = "#000000"
+red = "#cd0000"
+green = "#00cd00"
+yellow = "#cdcd00"
+blue = "#0000ee"
+magenta = "#cd00cd"
+cyan = "#00cdcd"
+white = "#e5e5e5"
+bright-black = "#7f7f7f"
+bright-red = "#ff0000"
+bright-green = "#00ff00"
+bright-yellow = "#ffff00"
+bright-blue = "#5c5cff"
+bright-magenta = "#ff00ff"
+bright-cyan = "#00ffff"
+bright-white = "#ffffff"
