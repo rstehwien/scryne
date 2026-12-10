@@ -1461,15 +1461,15 @@ Goal: every widget state has captures in three themes, and each built-in theme h
 Goal: `docs/tui-walkthrough.md` covers themes and the new chrome with scenarios that run against the sandbox.
 
 ### Tasks
-- [ ] Scenarios: Theme… preview, Escape and Enter; a user theme in the
+- [x] Scenarios: Theme… preview, Escape and Enter; a user theme in the
       sandbox's `themes/`, an override and a broken file; `COLORTERM` and
       `NO_COLOR` launches; hover names; divider drag; drop zones and strip
       insert; tab overflow and close; presentation row; scrollbars and
       sideways scrolling; clipped live terminal; row `…`; Glyph check icons.
-- [ ] Update `docs/tui-design.md` where shipped behaviour differs, the
+- [x] Update `docs/tui-design.md` where shipped behaviour differs, the
       `tui.toml` keys in `config.rs`'s doc and the walkthrough's settings,
       and `tui/mod.rs`'s module table.
-- [ ] Run every scenario against the sandbox through the terminal driver.
+- [x] Run every scenario against the sandbox through the terminal driver.
 
 ### Acceptance criteria
 - Every scenario runs against the sandbox as written.
@@ -1483,6 +1483,108 @@ Goal: `docs/tui-walkthrough.md` covers themes and the new chrome with scenarios 
 ### Notes
 - Follow 016 Phase 06's way of running scenarios without touching the
   developer's own sandbox.
+
+### Evidence
+
+- **Files changed.** `docs/tui-walkthrough.md`: the intro names 017; How to
+  find commands clicks the `Ctrl+P Palette` and `Ctrl+K Commands` keycaps
+  (was `F1 Palette`); the launch section says how `COLORTERM` and `theme`
+  choose the colours; new Scenario 11, Themes (11.1 Theme… preview, Escape
+  and Enter across a restart; 11.2 a user theme with `extends`, a broken
+  file, a `[theme.roles]` override beside `[theme] name`, Theme… writing
+  `name` into that table, a broken override; 11.3 `COLORTERM`, `NO_COLOR`,
+  a session's ANSI red and colour 208, the `theme` setting over
+  `COLORTERM` and `NO_COLOR` over the setting) and Scenario 12, Chrome
+  (12.1 panels, heavy joins, keycaps, hover names, divider drag, focus;
+  12.2 tab hover, close, modified, 3-cell threshold, drop zones, strip
+  insert, release off every group, overflow caps, close; 12.3 the
+  presentation row, chip, CRLF, `line:column`, gutter, narrowing; 12.4
+  vertical and sideways bars in Source, Diff, a Preview table, the history
+  view and the palette, track paging, thumb drag, horizontal wheel; 12.5 a
+  clipped live terminal and Fit; 12.6 a long row's `…` and a path cut at
+  its start; 12.7 Glyph check's chrome and file-type icons, nerd and
+  unicode file marks). Stale text from earlier phases fixed: 3.1 (heavy
+  edges, no `▶`), 3.2 (`Ctrl+P Palette`), 3.4 (divider, the drop zone,
+  italic Temporary tab), 4.3 (divider; Fit with the shell focused), 5.1
+  (the presentation row without `[ ]`, the accent-filled segment, half
+  blocks only with truecolor), 5.2 and 9.2 (italic instead of `~`).
+  `docs/tui-design.md`: the glyph table gains the 14 chrome icons with
+  their Nerd classes and `unicode`/`ascii` forms (drafts, questions-03
+  question 5); Direction drops the `▶` arrow; the Tab strip's caps are `‹`
+  `›` and the presentation switch row's facts and narrowing (question 7);
+  Themes and configuration gain user theme files, `extends`, broken files,
+  `[theme] name` beside `[theme.roles]` (question 4), Theme…, session
+  colours, `NO_COLOR` and images without truecolor (question 3); Icons
+  says which icons are drawn now and which wait for 018; Tab overflow
+  follows question 8's draft. `docs/platform-testing.md`: H17 (the
+  presentation row, captures `18-tab-strip`), H6 (half blocks or text) and
+  H18 (themes; colour indices under `terminal`). `tui/config.rs` module
+  doc: the theme file format, overrides dropped alone, and `save`
+  rewriting the file. `tui/mod.rs` module table: `config`, `glyphs` and
+  `style` rows brought up to date; `jobs`, `location`, `entries` (016
+  Phase 04) were missing and are listed.
+- **How each was run.** A throwaway integration test (deleted afterwards)
+  ran the real `scripts/tui-sandbox.sh --dir <scratch> --bin
+  app/target/debug` in a session of a temporary host daemon, one scratch
+  sandbox per scenario under the session's scratchpad (never the
+  developer's `app/target/tui-sandbox` or daemons; each was stopped with
+  `--stop --dir` after its run), and replayed every step of 11.1–11.3,
+  12.1–12.7 and the changed 3.1–3.4, 4.3 (a second `scry tui` with the
+  printed environment), 5.1, 5.2 and 9.2: keys, clicks, pointer moves,
+  drags, resizes and the horizontal wheel (SGR 67), waiting for each
+  Expected text and checking colours and attributes in the daemon's rows
+  (backgrounds `#1a1b26` and `#eff1f5`, Tokyo Night's red `#f7768e` against
+  indexed 1, colour 208 passed through, no colour at all under `NO_COLOR`,
+  bold edges, reversed selection, dim muted text, italic Temporary tabs,
+  thumbs). The shell commands (theme files, `tui.toml`, the CRLF file, the
+  deep folder, `cat`, `sed -i.bak`) ran against `--reset --no-tui`
+  sandboxes; `COLORTERM` and `NO_COLOR` were set per run as written. As in
+  016 Phase 06, runs passed `-- --glyphs unicode` where a scenario starts
+  past the Glyph check. All passed as finally written; text fixed after
+  the runs: 11.1's ↑ first (the list does not wrap), 11.2's picker order
+  (`broken` before `dusk`), the override written back as a
+  `[theme.roles."tab.active"]` table and its notice naming `tab.active`,
+  12.1's joins (`┪` `┠`; the navigator reaches the status line), 12.2's
+  overflow (the navigator hides at 80 columns; caps may scroll the active
+  tab away), 12.3 (the CRLF file made before the first Find file; Documents
+  widened so the facts fit; narrowing hides the navigator before the icons
+  go), 12.4's palette opened by its keycap (the focused shell takes
+  Ctrl+P), 12.5's footer cut at the view's edge, 12.6's status-line path
+  cut at its start beside the sandbox's long target until about 300
+  columns, 12.7's Glyph check rows as drawn. Not run: the Windows `.ps1`
+  variants and a real Nerd Font's rendering (Phase 15).
+- **Tests added:** none kept (the scenario runs were throwaway). **Test
+  count:** 816 before, 816 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (the 11 allowed
+  warnings, none new); `cargo deny check licenses` pass.
+- **Findings (not fixed here):**
+  1. Theme… and the glyph check save `tui.toml` through `config::save`,
+     which parses and re-serialises the whole file: comments and layout go,
+     and `[theme.roles]` comes back as `[theme.roles."tab.active"]` tables
+     (pre-existing for `glyphs` since 014). Keys and values are kept.
+  2. Find file's name search does not see a file created within 10 s of
+     the last search of its root (`scryned` keeps each root's index for
+     `INDEX_AGE`), and the same query is not asked again; 12.3 makes its
+     file before the first search.
+  3. A Temporary file's context menu from its tab offers no Rename (9.2
+     right-clicks the Changes row, as written).
+  4. After `Ctrl+K z is not a command`, the Ctrl+K menu stays pending
+     (`Input → Ctrl+K menu`) until Esc, so the next Ctrl+K is taken as
+     Ctrl+K Ctrl+K (3.2 step 6, unchanged; its text says nothing else
+     happens).
+  5. The status line cuts a notice plus hover name without `…`, and the
+     compact indicator then runs into the cut text (`Input →
+     dCompact: navigation hidden` at 80 columns, 12.2 step 7).
+- **Deviations.** The scenarios run as one person would at the sizes they
+  name; spec acceptance 4's end-to-end parts stay the `tests/tui.rs` tests
+  of Phases 05–12.
+- **Developer observations added to Phase 15:** none (its tasks already
+  cover Nerd icons and joins, hover and the horizontal wheel in real
+  terminals, `terminal` following the host palette, and the 172 × 48
+  comparison).
 
 ## Phase 15 - Developer testing
 

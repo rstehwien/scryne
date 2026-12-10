@@ -6,7 +6,9 @@ Each scenario below covers one spec area against two throwaway sandbox
 workspaces. Phase 08 of the plan lists the observations to record and points
 back to these scenario numbers. Scenarios 9 and 10 cover spec 016's file and
 folder operations and draft recovery
-([spec](../specs/016-file-operations-spec.md), [plan](../specs/016-file-operations-plan.md)).
+([spec](../specs/016-file-operations-spec.md), [plan](../specs/016-file-operations-plan.md)),
+and Scenarios 11 and 12 spec 017's themes and chrome
+([spec](../specs/017-visual-design-spec.md), [plan](../specs/017-visual-design-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -17,15 +19,16 @@ runs on in the same sandbox.
 
 You never need to memorize a key. Every command can be reached three ways:
 
-- **Palette:** press Ctrl+P (or F1, or Ctrl+Shift+P), or click **F1 Palette**
-  at the right end of the status line. It opens with `>` typed, listing
-  commands. Type part of a name, such as `layout` or `shell`, and press Enter.
-  Commands that cannot run show the reason next to their name. Backspace past
-  the `>` and it becomes Find file; type `>` there to return to commands.
-- **Menu:** press Ctrl+K, or click **Ctrl+K Commands**. Hints appear after a
-  moment. Press a category letter, then a command letter. Ctrl+K then Enter
-  opens the menu for browsing with the arrow keys; its first row is
-  **Command palette** (`/`).
+- **Palette:** press Ctrl+P (or F1, or Ctrl+Shift+P), or click the
+  **Ctrl+P Palette** keycap at the right end of the status line. It opens
+  with `>` typed, listing commands. Type part of a name, such as `layout` or
+  `shell`, and press Enter. Commands that cannot run show the reason next to
+  their name. Backspace past the `>` and it becomes Find file; type `>`
+  there to return to commands.
+- **Menu:** press Ctrl+K, or click the **Ctrl+K Commands** keycap. Hints
+  appear after a moment. Press a category letter, then a command letter.
+  Ctrl+K then Enter opens the menu for browsing with the arrow keys; its
+  first row is **Command palette** (`/`).
 - **Context menu:** right-click a row, tab, view or Preview block, or press
   Ctrl+K then `.` (or Shift+F10). Right-click selects the row or block under
   the pointer first, so the menu acts on what you clicked.
@@ -77,6 +80,11 @@ because its daemon stops.
 **After `--reset`** the TUI opens with the first-start **Glyph check**. Pick a
 row and press Enter (Scenario 2 covers it). To skip the check for one run, add
 `-- --glyphs unicode`.
+
+**Colours** follow the terminal the sandbox runs in: with no `theme` in
+`tui.toml`, the TUI draws in `tokyo-night` when `COLORTERM` is `truecolor` or
+`24bit` (Ghostty, kitty, WezTerm and iTerm2 set it), and otherwise in
+`terminal`, the terminal's own 16 colours. Scenario 11 covers themes.
 
 **A second TUI or a shell in the sandbox:** in another terminal, run
 `scripts/tui-sandbox.sh --no-tui`. It leaves running daemons alone and prints
@@ -187,14 +195,14 @@ Spec area: Layout and discovery 1–5.
   work shows.
 - Step 4: with Focus mode off, the README tab returns. With it back on, it
   hides again.
-- The focused view has a heavy border and `▶` in its title, and the status line
-  names it after `Input →`. The command target appears as `Target: …` in every
-  palette and menu.
+- The focused group's edges are heavy (`┃` `━`) and in the accent colour,
+  and the status line names it after `Input →`. The command target appears
+  as `Target: …` in every palette and menu.
 
 ### 3.2 Palette, menus, context menus and help
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Click **F1 Palette**, type `layout`, and look at the list. Press Esc.
+2. Click **Ctrl+P Palette**, type `layout`, and look at the list. Press Esc.
 3. Click **Ctrl+K Commands**, browse with ↑↓ and Enter into a category, then
    Esc. Press Ctrl+K and wait: the hints appear after about 300 ms. Press `w`.
 4. Right-click `atlas`, then right-click `README.md` in its Changes.
@@ -238,8 +246,8 @@ Spec area: Layout and discovery 1–5.
 1. Continue from 3.3 (Documents centered).
 2. Drag the README tab onto the Agents group. Drag it back onto the right edge
    of Documents.
-3. Drag the border between Documents and Agents. Then use Views › Resize split
-   (Ctrl+K w s): arrows move the borders, Enter keeps and Esc undoes.
+3. Drag the divider between Documents and Agents. Then use Views › Resize split
+   (Ctrl+K w s): arrows move the dividers, Enter keeps and Esc undoes.
 4. With the README focused, use Views › Move panel to group (Ctrl+K w m) and
    Split group right (w r).
 5. Move focus: Ctrl+K then an arrow, Ctrl+K Tab or F6 to cycle groups, and
@@ -247,9 +255,10 @@ Spec area: Layout and discovery 1–5.
 6. Views › Hide area (Ctrl+K w h), then Show hidden areas (w e).
 
 **Expected:**
-- While dragging, the status line says `Drop: move to …` or `Drop: split …`.
+- While dragging a tab, the status line says `Drop: move to …` or `Drop: split
+  …`, and the zone it would land in is drawn over the group (Scenario 12.2).
 - Each drag has a command that does the same.
-- Moving or splitting a Temporary tab (italic `~` in its title) makes it Kept.
+- Moving or splitting a Temporary tab (its name in italic) makes it Kept.
 - A tab holds one view: there is no Split tab or Treat tab as. A state saved
   by an earlier version with a split tab restores each view as its own tab.
 - A palette or menu captures its target when it opens. Background updates
@@ -335,8 +344,9 @@ Spec area: Terminals and file actions 1–4.
 1. `scripts/tui-sandbox.sh --reset --keep`. Start a shell in `atlas`.
 2. Note the size in the shell's footer (`W×H`). Move focus around, hide and
    show areas (Ctrl+K w h / w e) and collapse by narrowing.
-3. Resize the window. Then drag a border, finish Resize split (Ctrl+K w s,
-   Enter), and run Agents › Fit terminal to panel (Ctrl+K a f).
+3. Resize the window. Then drag a divider, finish Resize split (Ctrl+K w s,
+   Enter), and, with the shell focused, run Agents › Fit terminal to panel
+   (Ctrl+K a f).
 4. In a second terminal, run `scripts/tui-sandbox.sh --no-tui` and the command
    it prints, at a different window size. Open the same shell from `atlas` ›
    Agents and shells.
@@ -385,24 +395,27 @@ Spec area: Documents and visual rendering 1–4.
 1. `scripts/tui-sandbox.sh --reset`.
 2. Open `atlas` › Changes › `README.md` (select and press Enter).
 3. Scroll down with PageDown or the wheel to the diagram, then back up.
-4. Switch with the header's `[ Source │ Preview │ Diff ]` control (point at a
-   segment, then click), or Edit › Source (Ctrl+K e s), Edit › Preview (e p)
-   and Git › Diff (Ctrl+K g d).
+4. Switch with the presentation row's `Source │ Preview │ Diff` control (point
+   at a segment, then click), or Edit › Source (Ctrl+K e s), Edit › Preview
+   (e p) and Git › Diff (Ctrl+K g d).
 5. Git › Diff against… (Ctrl+K g t): choose Staged changes, then Unstaged.
    Repeat on `docs/design.md`.
 6. Views › Toggle inline graphics (Ctrl+K w i), twice.
 7. Help › About (Ctrl+K ? a).
 
 **Expected:**
-- The tab is titled `~README.md` (italic `~`: Temporary), with the header
-  `[ Source │ Preview │ Diff ] Following file`. The control reads as a button
-  group, not as tabs: the active segment is reversed, the one under the
-  pointer is underlined and named in the status line (`Click: show Diff`), and
-  an unavailable one is dim and says why when clicked.
+- The tab reads `README.md` in italic (Temporary). Under it, the presentation
+  row reads `Source │ Preview │ Diff   Following file`, with `Markdown` at its
+  right when the group is wide enough. The control reads as a button group,
+  not as tabs: the active segment is filled in the accent colour, the one
+  under the pointer is lit and named in the status line (`Click: show Diff`),
+  and an unavailable one is greyed and says why when pointed at or clicked.
 - Preview draws the checkerboard PNG, the SVG and the Mermaid flowchart as
   pictures: Kitty or Sixel graphics where the terminal supports them, half
-  blocks otherwise. The external image shows its alt text and a reason, and is
-  never fetched. Code blocks are highlighted.
+  blocks otherwise when `COLORTERM` reports truecolor. Without either, each
+  shows its text and a reason (`the terminal has no graphics protocol and
+  does not report truecolor`). The external image shows its alt text and a
+  reason, and is never fetched. Code blocks are highlighted.
 - Source shows numbered lines. Switching views keeps your place.
 - Diff reads `Diff · Saved working tree vs HEAD · read only`, with the patch
   from the daemon's Git. Staged and unstaged targets change it, and
@@ -422,7 +435,7 @@ Spec area: Documents and visual rendering 1–4.
 **Expected:**
 - Step 2: `TODO.md` replaces the Temporary `README.md` tab.
 - Step 3: `TODO.md` stays, and `docs/design.md` opens as a new Temporary tab.
-- Step 4: README opens Kept (no `~`).
+- Step 4: README opens Kept (its name no longer italic).
 
 ### 5.3 Following file refresh
 
@@ -695,8 +708,8 @@ long path.
   `r Replace`, `n Another name` and `Esc Cancel`. Nothing has changed yet.
 - Step 3: the name dialog returns with `Not done: …/atlas/docs is taken; type
   another name`. Then `Renamed README.md to GUIDE.md`. The tab is now
-  `~GUIDE.md`, still `Following file` with the same text, and Changes lists
-  `GUIDE.md  untracked`.
+  `GUIDE.md` (italic: still Temporary), still `Following file` with the same
+  text, and Changes lists `GUIDE.md  untracked`.
 - Step 4: refused with `Not done: a name only, no folders; Move to… moves it to
   another folder`.
 
@@ -956,6 +969,337 @@ Spec area: 016 Draft recovery 1–6; Acceptance 4.
   `Server line.`
 - Step 4: Discard releases the record (`client/recovery/records` is empty),
   and the next launch restores nothing.
+
+## 11. Themes
+
+Spec area: 017 Themes 1–8; Acceptance 3, 4 and 6.
+
+Themes change colours only: no scenario here moves or rewords anything on
+the screen. The built-in themes are `terminal`, `tokyo-night`,
+`catppuccin-latte` (light) and `high-contrast`.
+
+### 11.1 Theme…: preview, Escape and Enter
+
+1. From a terminal that sets `COLORTERM=truecolor` (Ghostty, kitty, WezTerm,
+   iTerm2): `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Views › Theme… (Ctrl+K w t, or `theme` in the palette).
+3. Press ↑ to `terminal`, then ↓ one theme at a time to `high-contrast`, then
+   Esc.
+4. Open Theme… again, type `latte` and press Enter.
+5. Quit (Ctrl+Q). Run `cat app/target/tui-sandbox/client/tui.toml`, then
+   `scripts/tui-sandbox.sh -- --glyphs unicode` (no reset).
+
+**Expected:**
+- Step 1: the TUI draws in `tokyo-night`: a dark navy background, a darker
+  navigator column and strips, and blue for what is focused.
+- Step 2: the **Theme** picker reads `Built-in and your themes` and lists
+  `terminal`, `tokyo-night`, `catppuccin-latte` and `high-contrast`, each
+  `built-in`, with `tokyo-night` selected and marked `built-in · current`.
+  Its footer says `the selection previews; Esc restores`. The screen behind
+  it is dimmed.
+- Step 3: the whole screen redraws in each theme as the selection reaches
+  it: `terminal` in your terminal's own colours, `catppuccin-latte` light,
+  `high-contrast` black with orange for what is focused. No text or layout
+  changes. Esc restores `tokyo-night`.
+- Step 4: the screen stays in `catppuccin-latte`.
+- Step 5: `tui.toml` reads `theme = "catppuccin-latte"`, and the TUI starts
+  in it.
+
+### 11.2 A user theme, an override and a broken file
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. Then write two theme files:
+   ```
+   mkdir -p app/target/tui-sandbox/client/themes
+   cat > app/target/tui-sandbox/client/themes/dusk.toml <<'TOML'
+   extends = "tokyo-night"
+
+   [roles]
+   "border.focused" = { fg = "#ff9e64" }
+   "title.focused" = { fg = "#ff9e64" }
+   TOML
+   printf '[roles]\n"surface" = { bg = "#000000" }\n"text.loud" = { fg = "red" }\n' \
+     > app/target/tui-sandbox/client/themes/broken.toml
+   ```
+2. `scripts/tui-sandbox.sh -- --glyphs unicode` (no reset).
+3. Open Theme… (Ctrl+K w t). Press ↓ three times, to `broken`. Then type
+   `dusk` and press Enter.
+4. Quit. Give the theme a role override:
+   ```
+   cat > app/target/tui-sandbox/client/tui.toml <<'TOML'
+   [theme]
+   name = "dusk"
+
+   [theme.roles]
+   "tab.active" = { fg = "#1a1b26", bg = "#9ece6a", bold = true }
+   TOML
+   ```
+   Run `scripts/tui-sandbox.sh -- --glyphs unicode`, and open
+   `atlas` › Changes › `README.md`.
+5. Open Theme…, choose `tokyo-night` with Enter, quit, and run
+   `cat app/target/tui-sandbox/client/tui.toml`.
+6. Change the override's colour to one that does not exist:
+   `sed -i.bak 's/#9ece6a/nope/' app/target/tui-sandbox/client/tui.toml`.
+   Run `scripts/tui-sandbox.sh -- --glyphs unicode` again.
+
+**Expected:**
+- Step 2: the status line says `theme "broken" not applied:
+  themes/broken.toml line 3: "text.loud" is not a role` (cut at its end if
+  the line is short). Nothing else changes.
+- Step 3: after the built-in themes the picker lists `broken
+  themes/broken.toml line 3: "text.loud" is not a role`, greyed, and `dusk
+  themes/dusk.toml`. With `broken` selected the screen keeps the theme in
+  use. `dusk` draws as `tokyo-night` with orange focused edges and titles,
+  and is kept.
+- Step 4: the active tab in the focused group is green; the rest is `dusk`.
+- Step 5: `[theme]` now reads `name = "tokyo-night"`, and the override is
+  kept, written back as a `[theme.roles."tab.active"]` table. The override
+  applies to whichever theme is active.
+- Step 6: the status line says `[theme.roles] not applied: tui.toml line 5:
+  tab.active: "nope" is not a colour: …`, and the TUI draws `tokyo-night`
+  without the override. The other settings still apply.
+
+### 11.3 `COLORTERM`, `NO_COLOR` and a session's colours
+
+1. `COLORTERM=truecolor scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+   Start a shell in `atlas` (select `atlas`, then Ctrl+K a t) and run
+   `printf '\033[31mred\033[0m \033[38;5;208morange\033[0m\n'`.
+2. Quit (Ctrl+K f q: the focused shell takes Ctrl+Q).
+   `COLORTERM= scripts/tui-sandbox.sh -- --glyphs unicode`, and do the same.
+3. Quit (Ctrl+K f q). `NO_COLOR=1 scripts/tui-sandbox.sh -- --glyphs
+   unicode`. Select `atlas` and expand it (→).
+4. Quit. Name a theme:
+   `printf 'theme = "catppuccin-latte"\n' > app/target/tui-sandbox/client/tui.toml`.
+   Run `COLORTERM= scripts/tui-sandbox.sh -- --glyphs unicode`, quit, and run
+   `NO_COLOR=1 scripts/tui-sandbox.sh -- --glyphs unicode`.
+
+**Expected:**
+- Step 1: `tokyo-night`. The shell's `red` is Tokyo Night's red (`#f7768e`,
+  a soft pink-red), since a session's 16 colours draw in the theme's
+  terminal palette; `orange` (colour 208) passes through as it is.
+- Step 2: `terminal`: chrome in your terminal's own 16 colours (the
+  selected navigator row reversed in blue, the focused edges blue), and the
+  shell's `red` is your terminal's own red.
+- Step 3: no colour at all: the focused edges are heavy and bold, the
+  selected row reversed, muted text (`Focus mode`) dim. Every mark and word
+  is still there.
+- Step 4: the `theme` setting wins over `COLORTERM`: `catppuccin-latte`
+  draws although the terminal does not report truecolor. `NO_COLOR` wins
+  over the setting: no colour again.
+
+## 12. Chrome: panels, tabs, scrollbars and icons
+
+Spec area: 017 Values, Chrome 1–11, Icons 1–3; Acceptance 4.
+
+Each step that points means moving the mouse over something without
+pressing a button; the terminal must report pointer motion (Phase 15 of the
+017 plan lists where it does not). Make the window about 172 columns by 48
+rows for 12.2 and 12.3; any size does elsewhere.
+
+### 12.1 Panels, dividers, hover and the status line
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Look at the screen, then point at `atlas`, at the **Ctrl+K Commands**
+   keycap, and at the divider right of Projects.
+3. Drag that divider a few cells to the right, watching the groups before
+   you release.
+4. Click Documents' empty text.
+
+**Expected:**
+- Step 2: no panel has a box. Attention and Projects each have a title row
+  on a strip (Attention with its count, Projects with `Focus mode`);
+  Documents, Agents and Terminals name themselves at the right of their
+  strips. Groups are one
+  divider cell apart. The focused group, Projects, has heavy edges in the
+  accent colour, joined to the light dividers with `┪` and `┠`. The
+  status line reads ` Input → Projects navigator`, with the keycaps
+  `Ctrl+K Commands` and `Ctrl+P Palette` at its right.
+- Pointing lights what is under the pointer and names it in the status
+  line: `atlas`'s row and its path, `Click: the commands menu, as Ctrl+K
+  opens it`, and `Divider: drag left or right to resize` with the divider
+  lit.
+- Step 3: the groups resize as the divider moves, and the status line says
+  `Resizing: release to keep the new sizes` until you release.
+- Step 4: focus moves to Documents: its edges turn heavy and Projects' turn
+  light. Projects' content keeps its colours: only menus, the palette and
+  dialogs dim what is behind them.
+
+### 12.2 Tabs: hover, close, drag, drop zones and overflow
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Select `atlas` and
+   activate it (Ctrl+K p a).
+2. Find file (Ctrl+P, Backspace), type `README.md` and press Enter; Files ›
+   Keep open (Ctrl+K f k). Do the same for `routes.rs`. Then open `TODO.md`
+   with Find file, without Keep open.
+3. Point at the `README.md` tab, then at its `×`.
+4. Click the `routes.rs` tab, then its text, and type `x`. Point at its `●`.
+5. Drag the `TODO.md` tab onto the `routes.rs` tab and release.
+6. Drag the `README.md` tab over Agents: to its middle, near its right edge,
+   near its bottom edge, then down onto the status line, and release there.
+7. Narrow the window to about 80 columns. Click the `›` at the right end of
+   Documents' strip, then the `‹` at its left.
+8. Widen the window again, and click the `×` on the `TODO.md` tab.
+
+**Expected:**
+- Step 2: each tab reads `· name ×`: the file's icon, its name and a close
+  button, one cell apart, on the strip. The active tab in the focused group
+  is filled in the accent colour; `TODO.md`'s name is italic (Temporary).
+- Step 3: the `README.md` tab lights and the status line says `README.md:
+  click to show, drag to move`; its `×` gets a pill and says `Click: close
+  README.md`.
+- Step 4: the tab shows `●` in place of `×`: unsaved changes. Pointed at,
+  the `×` returns and says `Click: close routes.rs, which has unsaved
+  changes: Save, Discard or Cancel first`.
+- Step 5: the strip shows an insert mark and the status line says `Drop:
+  insert in Documents before routes.rs`. `TODO.md` lands there and is Kept.
+- Step 6: nothing moves until the pointer is 3 cells from where you
+  pressed. Over Agents a washed box shows where the tab would land: the whole
+  group (`Drop: move to Agents`), its right half (`Drop: split Agents
+  right`) or its bottom half (`Drop: split Agents down`). Off every group the
+  status line says `Drag onto a group to move the tab there…`, and the
+  release leaves the tab where it was.
+- Step 7: the navigator hides (`Compact: navigation hidden`) and the tabs no
+  longer fit: `‹` and `›` caps take the strip's ends, with the active tab
+  shown. Pointed at, `›` says `Click: scroll the tabs right`. Each click
+  scrolls one tab, and may scroll the active tab out of view; selecting a
+  tab scrolls it back. A cap with nothing more that way is greyed.
+- Step 8: `TODO.md` closes.
+
+### 12.3 The presentation row and the gutter
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. Make a file with CRLF line
+   endings:
+   `printf 'one\r\ntwo\r\n' > app/target/tui-sandbox/work/alpha/atlas/crlf.txt`.
+2. `scripts/tui-sandbox.sh -- --glyphs unicode`, about 172 columns wide.
+   Activate `atlas`. Find file (Ctrl+P, Backspace) `routes.rs`, open it, and
+   press ↓ twice.
+3. Point at `Preview`, then at `Diff`.
+4. Open `crlf.txt` with Find file (`crlf`). Drag the divider between
+   Documents and Agents about 20 cells to the right.
+5. Narrow the window step by step to about 100 columns.
+
+**Expected:**
+- Step 2: under the tabs, the presentation row reads `≡ Source │ ◉ Preview
+  │ ± Diff`, then the state (`Following file`), and at its right the
+  language chip `Rust` and the cursor's `3:1`. Source's line numbers sit in
+  a gutter; the cursor's line has its own shade in the RGB themes, and its
+  number is brighter.
+- Step 3: `Preview` is greyed; pointed at, the status line gives the reason
+  (`Preview: …`). `Diff` lights and says `Click: show Diff`.
+- Step 4: at first the row's right end shows only `Plain Text`: what does
+  not fit goes, the cursor's position first. Once Documents is wider it
+  reads `Plain Text   UTF-8 · CRLF   1:1`: the encoding and line ending show
+  only when they are not UTF-8 and LF.
+- Step 5: as Documents narrows, the row gives up, in order, the cursor's
+  position, the encoding and line ending, then the chip, so that the state
+  still fits. Narrower still, the navigator hides (`Compact: navigation
+  hidden`) and Documents gets room back. A group too narrow for the
+  segments' icons drops them too, as the default layout at 120 columns does
+  (5.1).
+
+### 12.4 Scrollbars and sideways scrolling
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`. Open `atlas` ›
+   Changes › `README.md` and switch to Source (Ctrl+K e s).
+2. Point at the bar in Documents' last column, below its thumb, and click
+   there. Then drag the thumb back to the top.
+3. A line is wider than the view, so the bottom row holds a bar too. Drag its
+   thumb to the right, then use the horizontal wheel (or a sideways swipe on
+   a trackpad) over the text.
+4. Click `Diff` in the presentation row and drag its bottom bar.
+5. Find file `design.md`, open it in Preview, and scroll down to `Routes`.
+   Drag the bar right under the table.
+6. Start a shell in `atlas` (Ctrl+K a t), run `seq 1 2000`, and turn the
+   wheel up over it. Then press Esc.
+7. Click the **Ctrl+P Palette** keycap (the focused shell takes Ctrl+P), and
+   point at the bar in the palette's right margin.
+
+**Expected:**
+- Step 1: the bar is drawn in background colours only, its thumb in the
+  accent colour while Documents is focused; it shows only because the text
+  is longer than the view.
+- Step 2: pointed at, the track says `Scrollbar: click to page toward the
+  click, drag the thumb to scroll`; the click pages down a view, and the
+  thumb follows. Dragging the thumb scrolls in proportion and the status
+  line says `Scrolling: drag along the bar, release to stop`.
+- Step 3: the text scrolls sideways; the line numbers stay.
+- Step 4: the patch scrolls sideways under its `Diff · …` header line, which
+  stays.
+- Step 5: the table has its own bar on the row right under it, and scrolls
+  sideways alone; the prose around it wraps and does not move.
+- Step 6: the history view shows a bar over the view's last column; Esc
+  returns to the live screen, which has none.
+- Step 7: the palette's list is longer than it, so a bar shows in its right
+  margin; its thumb says `Scrollbar: drag to scroll`. The navigator, menus,
+  the palette and pickers never scroll sideways.
+
+### 12.5 A live terminal larger than its view
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`, about 160 columns
+   by 40 rows. Start a shell in `atlas` (Ctrl+K a t).
+2. Drag the shell's tab into Documents' middle and release, then run Agents
+   › Fit terminal to panel (Ctrl+K a f).
+3. Drag the tab near the right edge of Terminals and release, splitting
+   Terminals (the new group is `Split 1`).
+4. Drag the bar on the view's last row to the right, and the bar in its last
+   column down.
+5. Fit again (Ctrl+K a f).
+
+**Expected:**
+- Step 3: the screen is larger than its new view both ways. Its footer
+  reads `control free · W×H clipped: scroll, or Fit`, cut at the view's
+  edge, and a bar is drawn on each axis it clips, over the view's last row
+  and last column.
+- Step 4: the screen scrolls sideways, then down.
+- Step 5: the footer's size becomes the view's whole size, the bars' cells
+  included, and no bar shows.
+
+### 12.6 Long rows and paths
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`. Make a deep folder in notes:
+   ```
+   mkdir -p app/target/tui-sandbox/work/alpha/notes/a-folder-whose-name-runs-far-past-the-projects-navigator/second-level/third-level-of-nesting
+   printf '# Target\n' > app/target/tui-sandbox/work/alpha/notes/a-folder-whose-name-runs-far-past-the-projects-navigator/second-level/third-level-of-nesting/a-target-file.md
+   ```
+2. `scripts/tui-sandbox.sh -- --glyphs unicode`, as wide as your screen
+   allows. Select `notes` and expand it (→); under its Files, select the
+   root and press →. Point at the long folder's row.
+3. Find file (Ctrl+P, Backspace), type `a-target-file`, and point at the row.
+   Then widen the window as far as it goes and point at the row again.
+
+**Expected:**
+- Step 2: the row ends in `…` at the navigator's edge. Pointed at, the
+  status line names it whole (`▸ a-folder-whose-name-runs-far-past-the-projects-navigator`).
+- Step 3: the row's path is cut at its start and keeps its end:
+  `· …/second-level/third-level-of-nesting/a-target-file.md`. Selected or
+  pointed at, the status line names the path after the finder's target, cut
+  at its start there too while it does not fit (about 250 columns are not
+  enough beside the sandbox's long target); at about 300 columns it names
+  the whole path.
+
+### 12.7 Icons and Glyph check
+
+Needs a Nerd Font Mono font, such as `JetBrainsMono Nerd Font Mono`.
+
+1. `scripts/tui-sandbox.sh --reset`. Glyph check opens.
+2. Press `1` and Enter (nerd).
+3. Expand `atlas`, then its root under Files. Open `README.md` from Changes.
+4. Find file (Ctrl+P, Backspace) and type `routes`.
+5. Help › Glyph check (Ctrl+K ? g), choose `unicode`, and look again.
+
+**Expected:**
+- Step 1: under each set's status marks is a second row of chrome icons:
+  the workspace by route (local, remote, container), project, branch, open
+  folder, Source, Preview, Diff, close, modified, filter, search and history
+  (`|▣|▣|▣|◇|⎇|▾|≡|◉|±|×|●|▽|⌕|↺|` in unicode, `# # # * @ v {} o +- x + =
+  / <<` in ascii). Below, `File types in nerd` shows three rows of file-type
+  icons. Every icon fills one cell and the bars line up.
+- Step 3: in nerd, Changes and Files rows carry their file type's icon (the
+  Markdown mark on `README.md`), folders a folder and the expanded root an
+  open folder; the tab carries its icon and a nerd close mark, and the
+  presentation row its segments' icons.
+- Step 4: Find file's rows carry the same icons.
+- Step 5: in unicode every file carries the generic mark `·`, as in
+  `· README.md`.
 
 ## Checking without an interactive terminal
 

@@ -210,6 +210,16 @@ Glyph shape carries the meaning and color reinforces it, so monochrome terminals
 | `agent` | Agent session or profile | `nf-md-robot` | `◆` | `agent` |
 | `shell` | Shell session or profile | `nf-oct-terminal` | `❯` | `shell` |
 | `folder` / `file` | Navigator entries | `nf-md-folder` / `nf-md-file` | `▸` / `·` | `>` / `-` |
+| `workspace-local` / `workspace-remote` / `workspace-container` | Workspace by route | `nf-md-laptop` / `nf-md-server` / `nf-md-docker` | `▣` | `#` |
+| `project` | Project | `nf-oct-repo` | `◇` | `*` |
+| `branch` | Current branch | `nf-dev-git_branch` | `⎇` | `@` |
+| `folder-open` | Expanded folder | `nf-md-folder_open` | `▾` | `v` |
+| `source` / `preview` / `diff` | Presentation segments | `nf-md-code_braces` / `nf-md-eye` / `nf-md-file_compare` | `≡` / `◉` / `±` | `{}` / `o` / `+-` |
+| `close` / `modified` | Tab close button; unsaved changes | `nf-md-close` / `nf-md-circle_medium` | `×` / `●` | `x` / `+` |
+| `filter` / `search` | Filter bar; pickers | `nf-md-filter` / `nf-md-magnify` | `▽` / `⌕` | `=` / `/` |
+| `history` | Terminal history view | `nf-md-history` | `↺` | `<<` |
+
+The chrome icons' `unicode` and `ascii` forms other than the workspaces' are drafts ([017 questions 03](../specs/017-visual-design-questions-03.md), question 5). A file's own icon comes from the [file-type table](#icons), in `nerd` only; `unicode` and `ascii` draw `file`'s mark for every file. Help › Glyph check shows each set's chrome icons under its status marks, and the `nerd` file-type icons.
 
 # Focus mode and attention
 
@@ -555,7 +565,7 @@ Decided for the daily-use specs, from the Phase 08 findings and [014 questions 0
 
 Modern minimalist workbench, in the manner of lazygit, yazi and Fresh. Structure comes from background shades and one accent colour rather than heavy borders. Scry is an IDE-style client (tree, tabs, palette, status line), not a dashboard and not a retro or neon console.
 
-- **One accent.** The focused panel, the active tab and the selected row use the accent; everything else is neutral. The focused panel's highlight and arrow stay as they are.
+- **One accent.** The focused panel, the active tab and the selected row use the accent; everything else is neutral. The focused group's edges are heavy and in the accent, joined to the light dividers (`┨` `┡` `┩`); no `▶` marks it.
 - **Quiet chrome.** Unfocused borders and dividers are muted. Panels are told apart by shade and a title row more than by boxes, which also saves rows and columns.
 - **Looks clickable, answers the pointer.** Anything that can be clicked or dragged looks like a control (tab, button, segmented switch, grip), highlights on hover, and shows a pressed or dragging state. A drag always shows where it will land. Hover also names the control in the status line, since a terminal has no tooltips.
 - **Icons first.** With the `nerd` glyph set, chrome uses icons where today it mixes icons and words; words remain in the `ascii` set, in hover names and in the Help legend. Shape carries meaning and colour reinforces it, as for glyphs.
@@ -568,8 +578,8 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Widget | Where | States | Reference and notes |
 | --- | --- | --- | --- |
 | Panel title row | navigator and Attention; a tab group's tab strip is its title | normal, focused, stale | no box; the focused group's dividers are heavy and in the accent |
-| Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover; overflow arrows | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `<` `>` scroll caps, shortest unique names |
-| Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag |
+| Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover and pressed; overflow arrows | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `‹` `›` scroll caps, shortest unique names |
+| Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag. Its row also holds the document's state and, at the right, the language chip, the encoding and line ending when not UTF-8 and LF, and Source's `line:column`; a narrow group drops those (the position first), then the icons, before the state |
 | Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
 | Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
 | Scrollbar | documents, tree, lists, terminal history, a live terminal screen larger than its view | track, thumb, thumb hover, dragging | Fresh: background colours only (glyphs leave gaps between rows), click jumps, thumb drags; shown on overflow, vertical and horizontal; on a live terminal drawn over its last column or row, never changing the size Fit asks for. The tree, menus, palette and pickers never scroll sideways: a row that does not fit ends in `…`, a path keeps its end (`…/src/tui/view.rs`), and hover names the whole row in the status line |
@@ -610,25 +620,19 @@ Syntax colours come from the highlighter's theme, paired with each Scry theme (V
 - Client setting `theme`, beside `glyphs`: `"terminal"` or a built-in or user theme name. Scry draws all chrome locally, so a remote workspace never affects it.
 - **`terminal`** uses only the terminal's 16 colours and modifiers, as Fresh's `terminal.json` does: chrome follows the terminal's own theme (Ghostty's, for instance), and syntax uses `two-face`'s ANSI theme, as today. It is the fallback when the terminal does not report truecolor (`COLORTERM` is not `truecolor` or `24bit`) and the base under `NO_COLOR`.
 - **Built-in themes:** `tokyo-night` (dark, the default with truecolor), `catppuccin-latte` (light), `high-contrast` and `terminal`. Each RGB theme comes from a known family and names the syntax theme and the 16-colour terminal palette made to go with it, so code, chrome and session output match. `tokyo-night`'s role colours follow the [v3.1 mockup](../prototypes/scry-design-v3/README.md); its syntax theme is Tokyo Night's own `.tmTheme`, bundled with its notice, and the others' come from `two-face`. More families (Catppuccin Mocha, Gruvbox, Nord, Dracula, Solarized) come later as theme files.
-- **Overrides:** a `[theme.roles]` table in client configuration overrides single roles, as glyph overrides do. User themes are TOML files in the client configuration directory naming the same roles.
-- **Switching:** a Theme… palette command lists themes and previews each as the selection moves; Enter keeps it, Escape restores the previous one. A theme never changes layout, only drawing.
+- **Overrides:** a `[theme.roles]` table in `tui.toml` overrides single roles of whichever theme is active, as glyph overrides do. TOML cannot make `theme` both a name and a table, so beside `[theme.roles]` the name moves into the table: `[theme]` with `name = "…"` (draft, [017 questions 03](../specs/017-visual-design-questions-03.md) question 4).
+- **User themes** are TOML files in `themes/` in the client configuration directory, one per theme, named by the file: `syntax`, `[roles]` and `[terminal]` as the built-in files in `tui/style/themes/` give them, and optionally `extends = "NAME"` to start from another theme. Without `extends` a theme starts from no roles, with `terminal`'s syntax theme and session colours. A file that does not parse, or names an unknown role, colour, syntax theme or theme to extend, is not applied: the notice names the file, its line and the problem, and Theme… lists it greyed with the problem. A problem in `[theme.roles]` drops only the overrides.
+- **Switching:** Views › Theme… (Ctrl+K w t) lists every theme and previews each as the selection moves; Enter keeps it and writes `theme` to `tui.toml`, Escape restores the theme in use. A theme never changes layout or text, only drawing.
+- **Session colours:** in an RGB theme a session's 16 ANSI colours and its default foreground and background draw in the theme's `[terminal]` palette; colours 16–255 and RGB pass through. `terminal` passes every colour through. Under `NO_COLOR` every theme draws with `terminal`'s modifiers and no colour.
+- **Images:** without a graphics protocol, Preview draws pictures as half blocks only when `COLORTERM` reports truecolor; otherwise it shows each picture's text and the reason (017 questions 03, question 3).
 
 ## Icons
 
-Extend the glyph table so chrome uses icons consistently in the `nerd` set (classes to confirm with Help › Glyph check). Each entry keeps `unicode` and `ascii` forms.
+Chrome uses icons in the `nerd` set from the [glyph table](#glyph-sets): workspaces by route, project, branch, expanded folder, the presentation segments, close, modified, filter, search and history, each with `unicode` and `ascii` forms. Today the tree draws `folder-open`, tabs `close` and `modified`, and the presentation row its segments; the workspace, project, branch, filter, search and history icons wait for the navigator accordion and filter bar (018).
 
-| Name | Meaning | `nerd` candidate |
-| --- | --- | --- |
-| `workspace-local` / `workspace-remote` / `workspace-container` | workspace by route | `nf-md-laptop` / `nf-md-server` / `nf-md-docker` |
-| `project` | project | `nf-oct-repo` or `nf-md-briefcase` |
-| `branch` | current branch | `nf-dev-git_branch` |
-| `folder-open` | expanded folder | `nf-md-folder_open` |
-| file types | by extension, as yazi and Fresh do | Devicons and Seti classes |
-| `source` / `preview` / `diff` | presentation switch | `nf-md-code_braces` / `nf-md-eye` / `nf-md-file_compare` |
-| `close` / `modified` | tab | `nf-md-close` / `nf-md-circle_medium` |
-| `filter` / `search` | filter bar, pickers | `nf-md-filter` / `nf-md-magnify` |
-| `history` | terminal history view | `nf-md-history` |
-| Git status | added, modified, deleted, renamed, untracked, conflict | letters (A M D R ? !) coloured by role, or icons (V5) |
+File types: about 60 extensions and names (languages, data, documents, images, archives, configuration) map to Devicons and Seti classes, adapted from Fresh's `view/file_icons.rs` (`tui/icons.rs`). The tree, tabs and Find file draw them in `nerd`; any other file, and every file in `unicode` and `ascii`, takes the `file` glyph.
+
+Git status stays as letters (A M D R ? !) coloured by role (V5).
 
 **Workspaces must not read as folders.** The navigator is an accordion, not one tree: a workspace is a full-width header band (route icon, label, host and connection state on `surface.strip`); a project is a sub-header with its own shade and icon; Agents, Shells and Files are labelled groups beneath it, except that an agent or shell alone in its group takes the label's place, and only Files is an indented tree. Folders never use a band.
 
@@ -677,7 +681,7 @@ Every empty panel says what goes there and offers its action as a button. The sa
 | Agents and shells | A session is an agent when launched from a profile marked as an agent; a shell never becomes one. End terminates (confirmed while running), Remove clears an exited one, Rename sets the name shown in tabs, Move to project… moves one between projects, `No project` included |
 | New file | Asks for the name first, starting in the folder where New file ran, then opens the empty draft that its first Save creates; the file then shows in the tree. A document with no name is a scratch (Ctrl+N) |
 | Context menus | At most eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target; commands that do not apply are left out. Menus and the palette take clicks and the wheel |
-| Tab overflow | Arrows at the strip's ends scroll it; the active tab stays visible; Go to tab lists all |
+| Tab overflow | `‹` `›` caps at the strip's ends scroll it a tab at a time and may scroll the active tab out of view; a newly selected tab scrolls into view; Go to tab lists all (draft, 017 questions 03, question 8) |
 | Arrangement | A Layout button in the status line and the tab's right-click offer Switch layout, Split right, Split down, Join and Maximize; Join merges a group into its neighbour, and dragging out a group's last tab joins it away. Maximize fills everything but the navigator, as Fresh and the GPUI client do |
 | Git | Status in the tree and the Changed filter; Git operations run in a shell. Fuller Git work, worktrees included, is a later spec |
 

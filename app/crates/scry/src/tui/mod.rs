@@ -13,8 +13,8 @@
 //! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect | 01 |
 //! | [`model`] | Per-workspace state: link, daemon, last rows, changed files | 01 |
 //! | [`summary`] | Counts and adaptive summary layout | 01 |
-//! | [`glyphs`] | The glyph table, sets, overrides, widths | 01 |
-//! | [`config`] | `tui.toml`: the glyph set and overrides | 01 |
+//! | [`glyphs`] | The glyph table (status marks and chrome icons), sets, overrides, widths | 01, 017/06 |
+//! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents, the keyboard | 01, 017/05 |
 //! | [`navigator`] | The Projects navigator: disclosure, Focus mode, selection, drawing | 01 |
 //! | [`attention`] | The global attention panel | 01 |
 //! | [`about`] | About and the event loop's measurements | 01 |
@@ -36,8 +36,9 @@
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //! | [`browse`] | Folder listings for the navigator's Files; Find file's name matches | 07 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
+//! | [`jobs`], [`location`], [`entries`] | File operations off the connection workers; the location browser; the file commands' dialogs and news | 016/04 |
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
-//! | [`style`] | Style roles, themes, `NO_COLOR`; the only module that names a colour | 017/02 |
+//! | [`style`] | Style roles; built-in and user themes, role overrides, session colours; `NO_COLOR`; the only module that names a colour | 017/02, 017/04, 017/05 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
 //! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |

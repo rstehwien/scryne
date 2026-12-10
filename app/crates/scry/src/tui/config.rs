@@ -4,8 +4,12 @@
 //! first-start glyph check has not been answered. A missing `theme` is
 //! `tokyo-night` when `COLORTERM` is `truecolor` or `24bit`, and `terminal`
 //! otherwise; it names a built-in theme or a file in `themes/` beside this
-//! one. With role overrides, the name moves into a `[theme]` table, since
-//! TOML cannot have `theme` be both a name and a table:
+//! one (the format is `style/themes/terminal.toml`'s, plus an optional
+//! `extends`). With role overrides, the name moves into a `[theme]` table,
+//! since TOML cannot have `theme` be both a name and a table; a problem in
+//! `[theme.roles]` drops only the overrides. Theme… and the glyph check
+//! write their choice back through `save`, which keeps every key but
+//! not the file's comments or layout:
 //!
 //! ```toml
 //! glyphs = "unicode"
