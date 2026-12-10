@@ -561,3 +561,111 @@ fn a_modified_tab_shows_its_mark_until_its_close_button_is_hovered() {
     assert!(draw(&mut app).contains("Close an unsaved draft?"));
     assert!(tab_of(&app, "/s/atlas/src/main.rs").is_some());
 }
+
+// 017 Phase 11: vertical scrollbars on Source, Preview and Diff.
+
+/// The track of the bar that scrolls `scrolls`, as last drawn.
+fn bar_of(app: &App, scrolls: &Scrolls) -> Option<Bar> {
+    app.hits().iter().find_map(|(_, hit)| match hit {
+        Hit::Scrollbar { scrolls: of, bar, thumb: false } if of == scrolls => Some(*bar),
+        _ => None,
+    })
+}
+
+#[test]
+fn source_preview_and_diff_show_a_bar_in_their_last_column_only_when_they_overflow() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    use style::Role as Paint;
+    let mut app = coloured();
+    opened(&mut app, "/s/atlas/src/short.rs", "fn main() {}\n");
+    buffer(&mut app);
+    let short = tab_of(&app, "/s/atlas/src/short.rs").unwrap();
+    assert_eq!(bar_of(&app, &Scrolls::Document(short)), None, "text that fits has no bar");
+
+    let long = (1..=100).map(|n| format!("line {n} {}", "x".repeat(300))).collect::<Vec<_>>().join("\n") + "\n";
+    opened(&mut app, "/s/atlas/src/long.rs", &long);
+    let tab = tab_of(&app, "/s/atlas/src/long.rs").unwrap();
+    let key = ("alpha".to_string(), "/s/atlas/src/long.rs".to_string());
+    let buf = buffer(&mut app);
+    let styles = app.styles().clone();
+    let documents = app.arranged().rect("documents").unwrap();
+    let bar = bar_of(&app, &Scrolls::Document(tab)).expect("a hundred lines overflow");
+    let height = usize::from(bar.track.height);
+    assert_eq!(bar.track.x, documents.right() - 1, "the content's last column");
+    assert_eq!(bar.extent, Extent::new(101, height, 0), "the empty line after the last newline counts");
+    // Text stops short of it: the bar is background only.
+    let thumb = bar.thumb_rect();
+    assert_eq!(buf[(thumb.x, thumb.y)].symbol(), " ");
+    assert_eq!(buf[(thumb.x - 1, thumb.y)].symbol(), "x", "the line runs up to the bar");
+    assert_eq!(buf[(thumb.x, thumb.y)].bg, styles.filled(Paint::BorderFocused).bg.unwrap(), "focused: the accent");
+    assert_eq!(buf[(thumb.x, thumb.bottom())].bg, styles.of(Paint::ScrollbarTrack).bg.unwrap(), "the track");
+
+    // A click below the thumb pages down; above it, back up.
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (bar.track.x, bar.track.bottom() - 1));
+    assert_eq!(app.docs()[&key].scroll(Presentation::Source), height);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (bar.track.x, bar.track.bottom() - 1));
+    buffer(&mut app);
+    let bar = bar_of(&app, &Scrolls::Document(tab)).unwrap();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (bar.track.x, bar.track.y));
+    assert_eq!(app.docs()[&key].scroll(Presentation::Source), 0);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (bar.track.x, bar.track.y));
+
+    // The thumb hovers, and dragged to the bottom it shows the last page.
+    mouse(&mut app, MouseEventKind::Moved, (0, 0));
+    let buf = buffer(&mut app);
+    let bar = bar_of(&app, &Scrolls::Document(tab)).unwrap();
+    let thumb = bar.thumb_rect();
+    mouse(&mut app, MouseEventKind::Moved, (thumb.x, thumb.y));
+    let lit = buffer(&mut app);
+    assert_ne!(buf[(thumb.x, thumb.y)].bg, lit[(thumb.x, thumb.y)].bg);
+    assert_eq!(lit[(thumb.x, thumb.y)].bg, styles.of(Paint::ScrollbarThumbHover).bg.unwrap(), "hovered");
+    assert!(draw(&mut app).contains("Scrollbar: drag to scroll"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (thumb.x, thumb.y));
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), (thumb.x, bar.track.bottom() + 5));
+    assert_eq!(app.docs()[&key].scroll(Presentation::Source), 101 - height, "the last page");
+    let held = buffer(&mut app);
+    let moved = bar_of(&app, &Scrolls::Document(tab)).unwrap().thumb_rect();
+    assert_eq!(moved.bottom(), bar.track.bottom(), "the thumb ends with the track");
+    assert_eq!(held[(moved.x, moved.y)].bg, styles.of(Paint::ScrollbarThumbHover).bg.unwrap(), "lit while held");
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), (thumb.x, bar.track.y));
+    assert_eq!(app.docs()[&key].scroll(Presentation::Source), 0, "and back to the top");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (thumb.x, bar.track.y));
+
+    // Another group focused: the thumb takes scrollbar.thumb.
+    app.focus_group("projects");
+    mouse(&mut app, MouseEventKind::Moved, (0, 0));
+    let buf = buffer(&mut app);
+    let thumb = bar_of(&app, &Scrolls::Document(tab)).unwrap().thumb_rect();
+    assert_eq!(buf[(thumb.x, thumb.y)].bg, styles.of(Paint::ScrollbarThumb).bg.unwrap(), "unfocused");
+
+    // Preview lays out one cell narrower, and its rows scroll by the bar too.
+    let text = (1..=60).map(|n| format!("Paragraph {n}.")).collect::<Vec<_>>().join("\n\n");
+    opened(&mut app, "/s/atlas/README.md", &format!("# Notes\n\n{text}"));
+    let readme = tab_of(&app, "/s/atlas/README.md").unwrap();
+    buffer(&mut app);
+    let shown = app.shown_documents().into_iter().find(|shown| shown.tab == readme).unwrap();
+    let bar = bar_of(&app, &Scrolls::Document(readme)).expect("sixty paragraphs overflow");
+    assert_eq!(shown.area.right(), bar.track.x, "Preview's width stops at the bar");
+    assert_eq!(bar.extent.total, 121);
+
+    // Diff, under its header line.
+    app.invoke(Cmd::ShowDiff, target(&app, "/s/atlas/README.md"));
+    let effects = settle(&mut app);
+    let request = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Diff { request, .. })) => Some(*request),
+            _ => None,
+        })
+        .unwrap();
+    let lines = (1..=80).map(|n| format!("+added {n}")).collect::<Vec<_>>().join("\n") + "\n";
+    let patch =
+        format!("diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -0,0 +1,80 @@\n{lines}");
+    let outcome = Ok(DiffText { text: patch, binary: false, untracked: false });
+    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    settle(&mut app);
+    buffer(&mut app);
+    let diff = bar_of(&app, &Scrolls::Document(readme)).expect("a long patch overflows");
+    assert_eq!(diff.extent.total, 84);
+    assert_eq!(diff.track.y, shown.area.y + 1, "below Diff's own header line");
+}

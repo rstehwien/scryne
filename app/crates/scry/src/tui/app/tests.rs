@@ -2144,3 +2144,170 @@ fn a_long_navigator_row_ends_in_an_ellipsis_and_a_long_path_keeps_its_end() {
     assert!(status.contains("   …/") && status.contains("/folders/atlas-of-everything"), "{status}");
     assert!(!status.contains("/s/deeply"), "{status}");
 }
+
+// 017 Phase 11: vertical scrollbars.
+
+/// The bar recorded for `scrolls`, as last drawn.
+fn bar_for(app: &App, scrolls: &Scrolls) -> Option<crate::tui::scrollbar::Bar> {
+    app.hits.iter().find_map(|(_, hit)| match hit {
+        Hit::Scrollbar { scrolls: of, bar, thumb: false } if of == scrolls => Some(*bar),
+        _ => None,
+    })
+}
+
+/// Clicks a bar's track at its last cell, below the thumb.
+fn page_down(app: &mut App, bar: crate::tui::scrollbar::Bar) {
+    let (x, y) = (bar.track.x, bar.track.bottom() - 1);
+    mouse(app, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(app, MouseEventKind::Up(MouseButton::Left), x, y);
+}
+
+/// alpha with forty sessions in atlas, each needing input.
+fn crowded() -> App {
+    let now = Instant::now();
+    let mut alpha = Workspace::new("alpha", id("w1"), true);
+    let mut rows = vec![project("p1", "atlas", &[])];
+    for n in 1..=40 {
+        rows.push(session(&format!("s{n}"), Some("p1"), "running", &format!("agent {n}")));
+        rows.push(attention(&format!("s{n}"), "needsInput", true, true));
+    }
+    alpha.apply(Update::Snapshot(rows), now);
+    alpha.apply(Update::Link(Link::Connected), now);
+    let mut app = App::new(vec![alpha], GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.set_theme(crate::tui::style::built_in("tokyo-night").unwrap());
+    app.nav.activate("alpha", &id("p1"));
+    app
+}
+
+#[test]
+fn the_navigator_and_attention_show_bars_on_overflow_that_page_and_keep_the_selection_shown() {
+    let mut app = crowded();
+    app.focus_group("projects");
+    let buf = redraw(&mut app);
+    let projects = app.arranged().rect("projects").unwrap();
+    let bar = bar_for(&app, &Scrolls::Navigator).expect("forty sessions overflow the navigator");
+    assert_eq!(bar.track.x, projects.right() - 1, "its last column");
+    assert_eq!(bar.extent.offset, 0);
+    let styles = app.styles().clone();
+    let thumb = bar.thumb_rect();
+    assert_eq!(buf[(thumb.x, thumb.y)].bg, styles.filled(Paint::BorderFocused).bg.unwrap(), "focused");
+    // Rows stop short of the bar: a row's hit and hover end before it.
+    let row = hit_rect(&app, |hit| matches!(hit, Hit::NavRow { .. }));
+    assert_eq!(row.right(), bar.track.x);
+    page_down(&mut app, bar);
+    redraw(&mut app);
+    let paged = bar_for(&app, &Scrolls::Navigator).unwrap();
+    assert!(paged.extent.offset > 0, "a page down: {:?}", paged.extent);
+    let selected = app.nav.selected.clone().unwrap();
+    let selected_row = nav_row(&app, &selected);
+    assert!(selected_row.y > projects.y, "the selection came along, shown");
+    // The wheel over the bar scrolls the view.
+    mouse(&mut app, MouseEventKind::ScrollUp, paged.track.x, paged.track.y);
+    redraw(&mut app);
+    assert!(bar_for(&app, &Scrolls::Navigator).unwrap().extent.offset < paged.extent.offset);
+
+    // Attention: forty items in a short panel.
+    let attention = app.arranged().rect("attention").unwrap();
+    let bar = bar_for(&app, &Scrolls::Attention).expect("forty items overflow Attention");
+    assert_eq!(bar.track.x, attention.right() - 1);
+    assert_eq!(buf[(bar.thumb_rect().x, bar.thumb_rect().y)].bg, styles.of(Paint::ScrollbarThumb).bg.unwrap());
+    page_down(&mut app, bar);
+    redraw(&mut app);
+    assert_eq!(app.panel.top(), bar.extent.view, "one page");
+}
+
+#[test]
+fn menus_the_palette_and_review_scroll_their_lists_by_the_bar() {
+    use crate::tui::commands::Category;
+    let mut app = crowded();
+    // The palette lists every command, more than its fourteen rows.
+    let target = app.capture();
+    app.open_palette(target.clone(), None);
+    redraw(&mut app);
+    let bar = bar_for(&app, &Scrolls::Picker).expect("every command overflows the palette");
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the palette") };
+    let rect = hit_rect(&app, |hit| *hit == Hit::Overlay);
+    assert_eq!(bar.track.x, rect.right() - 1, "in the right margin");
+    let rows = app.hits.iter().filter(|(_, hit)| matches!(hit, Hit::Picker(_))).count();
+    assert_eq!(bar.extent, crate::tui::scrollbar::Extent::new(picker.shown.len(), rows, 0));
+    page_down(&mut app, bar);
+    assert!(app.overlay().is_some(), "the palette stays open");
+    redraw(&mut app);
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the palette") };
+    assert_eq!(picker.selected, rows, "the selection follows onto the page");
+    assert_eq!(bar_for(&app, &Scrolls::Picker).unwrap().extent.offset, rows);
+    // The thumb, dragged, scrolls in proportion.
+    let bar = bar_for(&app, &Scrolls::Picker).unwrap();
+    let thumb = bar.thumb_rect();
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), thumb.x, thumb.y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), thumb.x, bar.track.bottom() + 3);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), thumb.x, bar.track.bottom() + 3);
+    redraw(&mut app);
+    assert_eq!(bar_for(&app, &Scrolls::Picker).unwrap().extent.offset, bar.extent.most(), "the end");
+    press(&mut app, KeyCode::Esc);
+
+    // A Ctrl+K category longer than a short screen has room for.
+    let category = Category::ALL.into_iter().max_by_key(|category| Cmd::in_category(*category).len()).unwrap();
+    app.menu = Some(crate::tui::menus::Menu::Category { category, selected: 0 });
+    screen(&mut app, 160, 12);
+    let bar = bar_for(&app, &Scrolls::Menu).expect("the category overflows twelve rows");
+    page_down(&mut app, bar);
+    assert!(app.menu.is_some(), "the menu stays open");
+    let Some(crate::tui::menus::Menu::Category { selected, .. }) = app.menu else { panic!("{:?}", app.menu) };
+    let page = bar.extent.view.min(bar.extent.most());
+    assert_eq!(selected, page + bar.extent.view - 1, "the last row of the next page");
+    screen(&mut app, 160, 12);
+    assert_eq!(bar_for(&app, &Scrolls::Menu).unwrap().extent.offset, page);
+    app.menu = None;
+
+    // A context menu at the bottom of a short screen.
+    app.open_context(target, Some((10, 2)));
+    screen(&mut app, 160, 7);
+    let bar = bar_for(&app, &Scrolls::Context).expect("the commands overflow");
+    page_down(&mut app, bar);
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("the menu stays open") };
+    let page = bar.extent.view.min(bar.extent.most());
+    assert_eq!((menu.top, menu.selected), (page, page), "the selection scrolled out moves onto the page");
+}
+
+#[test]
+fn reviews_columns_scroll_together_by_their_bars() {
+    use crate::tui::docview::tests::{app as documents, opened};
+    let mut app = documents();
+    let long = (1..=100).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n") + "\n";
+    opened(&mut app, "/s/atlas/notes.md", &long);
+    app.review(&("alpha".to_string(), "/s/atlas/notes.md".to_string()));
+    redraw(&mut app);
+    let bars: Vec<_> = app
+        .hits
+        .iter()
+        .filter_map(|(_, hit)| match hit {
+            Hit::Scrollbar { scrolls: Scrolls::Review, bar, thumb: false } => Some(*bar),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bars.len(), 3, "one per column");
+    assert!(bars.iter().all(|bar| bar.extent == bars[0].extent && bar.track.y == bars[0].track.y));
+    page_down(&mut app, bars[1]);
+    let Some(Overlay::Review { top, .. }) = app.overlay() else { panic!("Review stays open") };
+    assert_eq!(*top, bars[1].extent.view);
+}
+
+#[test]
+fn a_terminals_history_view_shows_a_bar_over_its_last_column_and_the_live_screen_none() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    redraw(&mut app);
+    let tab = app.panels.find(&session_resource("s2")).unwrap();
+    assert_eq!(bar_for(&app, &Scrolls::Terminal(tab)), None, "the live screen has no bar");
+    keys(&mut app, "shift+pageup");
+    redraw(&mut app);
+    let body = app.pane(&session_resource("s2")).unwrap();
+    let bar = bar_for(&app, &Scrolls::Terminal(tab)).expect("its history view has one");
+    assert_eq!(bar.track.x, body.right() - 1, "over the view's last column");
+    assert_eq!(bar.extent.total, 30 + usize::from(body.height).max(5));
+    let before = term_of(&app, "s2").top;
+    page_down(&mut app, bar);
+    assert_ne!(term_of(&app, "s2").top, before, "a click on the track pages");
+    assert!(term_of(&app, "s2").history, "still in the history view");
+}

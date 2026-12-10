@@ -17,6 +17,7 @@ use super::browse::host_path;
 use super::chrome::{Pointer, fit_end_text};
 use super::menus::mark_row;
 use super::model::{Workspace, field};
+use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 
 /// Where the browser stands.
@@ -274,9 +275,29 @@ impl Browser {
         }
     }
 
+    /// The first of `count` rows a list `height` rows high shows: as few
+    /// as keep the selection in view, so the selection sits at the bottom
+    /// once the list scrolls.
+    fn top(&self, height: usize) -> usize {
+        self.selected.saturating_sub(height.saturating_sub(1))
+    }
+
+    /// Scrolls a list `height` rows high to start at row `offset`. The
+    /// selection keeps the list's start, so it moves to the last row
+    /// shown, or stays when the list is back at its first row.
+    pub fn scroll_to(&mut self, offset: usize, height: usize, count: usize) {
+        if count == 0 || height == 0 {
+            return;
+        }
+        let offset = offset.min(count.saturating_sub(height));
+        self.selected = if offset == 0 { self.selected.min(height - 1) } else { offset + height - 1 }.min(count - 1);
+    }
+
     /// Draws the rows in `area`, the selected one on `surface.selected`
     /// and kept in view, the one under the pointer on `surface.hover`, a
-    /// row too long ending in `…`; returns each drawn row's rect and index.
+    /// row too long ending in `…`; returns each drawn row's rect and index,
+    /// and a scrollbar for the column right of `area` when the rows
+    /// overflow it.
     pub fn render(
         &self,
         rows: &[Row],
@@ -284,12 +305,12 @@ impl Browser {
         buf: &mut Buffer,
         styles: &Styles,
         pointer: Pointer,
-    ) -> Vec<(Rect, usize)> {
+    ) -> (Vec<(Rect, usize)>, Option<Bar>) {
         let height = usize::from(area.height);
         if height == 0 {
-            return Vec::new();
+            return (Vec::new(), None);
         }
-        let top = self.selected.saturating_sub(height - 1);
+        let top = self.top(height);
         let mut hits = Vec::new();
         for (offset, (index, row)) in rows.iter().enumerate().skip(top).take(height).enumerate() {
             let Ok(offset) = u16::try_from(offset) else { break };
@@ -307,7 +328,8 @@ impl Browser {
             mark_row(buf, rect, index == self.selected, pointer.on(rect), styles);
             hits.push((rect, index));
         }
-        hits
+        let column = Rect { x: area.right(), width: 1, ..area };
+        (hits, Bar::vertical(column, Extent::new(rows.len(), height, top)))
     }
 }
 
@@ -401,5 +423,26 @@ mod tests {
         assert_eq!(browser.level, Level::Projects { workspace: "alpha".into() });
         browser.up();
         assert_eq!((browser.level.clone(), browser.selected), (Level::Workspaces, 0));
+    }
+
+    #[test]
+    fn a_long_list_shows_a_bar_beside_it_and_scrolling_keeps_the_selection_shown() {
+        let rows: Vec<Row> = (0..30).map(|n| Row::Folder(format!("folder {n}"))).collect();
+        let mut browser = Browser::new();
+        let area = Rect::new(1, 1, 20, 10);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 12));
+        let styles = Styles::terminal(true);
+        let (hits, bar) = browser.render(&rows, area, &mut buf, &styles, Pointer::default());
+        assert_eq!(hits.len(), 10);
+        let bar = bar.expect("thirty rows overflow ten");
+        assert_eq!((bar.track, bar.extent), (Rect::new(21, 1, 1, 10), Extent::new(30, 10, 0)), "right of the rows");
+        browser.scroll_to(10, 10, rows.len());
+        let (hits, bar) = browser.render(&rows, area, &mut buf, &styles, Pointer::default());
+        assert_eq!((hits[0].1, bar.unwrap().extent.offset), (10, 10), "the list starts where it was scrolled to");
+        assert_eq!(browser.selected, 19, "the selection, scrolled out, is the last row shown");
+        browser.scroll_to(0, 10, rows.len());
+        assert_eq!(browser.selected, 9);
+        let few = &rows[..5];
+        assert_eq!(browser.render(few, area, &mut buf, &styles, Pointer::default()).1, None, "rows that fit");
     }
 }

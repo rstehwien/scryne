@@ -50,7 +50,7 @@ mod keys;
 mod mouse;
 
 pub use self::keys::{Creation, Overlay, Pick};
-pub use self::mouse::{Drag, Drop, Hit};
+pub use self::mouse::{Drag, Drop, Hit, Scrolls};
 pub use super::screen::text;
 
 /// A focusable place: a group and its selected tab.

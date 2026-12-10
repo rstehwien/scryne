@@ -17,6 +17,7 @@ use scryne_protocol::screen::{Modes, RowData, ScreenName};
 use scryne_protocol::types::{Id, Row, Size};
 use serde_json::Value;
 
+use super::scrollbar::Extent;
 use super::style::{Role, Styles};
 
 /// Where an attachment stands.
@@ -143,6 +144,25 @@ impl Term {
         let highest = i128::from(self.last_top(height).max(self.first()));
         let top = u64::try_from(top.clamp(lowest, highest)).unwrap_or_default();
         self.top = (top != self.screen_start()).then_some(top);
+    }
+
+    /// The rows a view `height` rows high can scroll through, from the
+    /// oldest history row to the screen's bottom, and where it is.
+    pub fn extent(&self, height: u16) -> Extent {
+        let first = self.first();
+        let last = self.last_top(height).max(first);
+        let total =
+            usize::try_from(last.saturating_sub(first)).unwrap_or(usize::MAX).saturating_add(usize::from(height));
+        let offset = usize::try_from(self.view_top(height).saturating_sub(first)).unwrap_or(usize::MAX);
+        Extent::new(total, usize::from(height), offset)
+    }
+
+    /// Scrolls so that the view starts `offset` rows after the oldest
+    /// history row, as [`Term::extent`] counts them.
+    pub fn scroll_to(&mut self, offset: usize, height: u16) {
+        let target = self.first().saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+        let delta = i128::from(target) - i128::from(self.view_top(height));
+        self.scroll(i64::try_from(delta).unwrap_or(if delta < 0 { i64::MIN } else { i64::MAX }), height);
     }
 
     /// Scrolls sideways by `delta` columns within the screen's width.
@@ -631,6 +651,20 @@ pub(crate) mod tests {
         assert_eq!(term.view_top(2), 0, "never above the oldest row");
         term.follow();
         assert_eq!(drawn(&term, 4, 2).0, ["s0", "s1"]);
+    }
+
+    #[test]
+    fn the_history_views_extent_runs_from_the_oldest_row_to_the_screens_bottom() {
+        let mut term = term(4, 2, 3);
+        // Three history rows and a two-row screen in a two-row view.
+        assert_eq!(term.extent(2), Extent::new(5, 2, 3), "live: the screen at the bottom");
+        term.scroll_to(1, 2);
+        assert_eq!(drawn(&term, 4, 2).0, ["h1", "h2"]);
+        assert_eq!(term.extent(2).offset, 1);
+        term.scroll_to(99, 2);
+        assert_eq!(term.top, None, "past the end rests on the screen");
+        term.scroll_to(0, 2);
+        assert_eq!(drawn(&term, 4, 2).0, ["h0", "h1"]);
     }
 
     #[test]

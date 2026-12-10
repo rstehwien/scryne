@@ -223,7 +223,8 @@ impl Role {
 
     /// What stands in for the role's colour when there is none: dim for
     /// what is quiet, bold for what must be seen, reversed for what is
-    /// chosen or hovered.
+    /// chosen or hovered, and for `text.soft`, inline code's role, which
+    /// colour alone sets apart from the prose around it.
     pub fn mono(self) -> Modifier {
         match self {
             Self::TextMuted
@@ -243,7 +244,9 @@ impl Role {
             | Self::AttentionInput
             | Self::AttentionError => Modifier::BOLD,
             Self::SurfaceHover | Self::TabHover => Modifier::UNDERLINED,
-            Self::DividerHover | Self::InputSelection | Self::Selection | Self::SearchMatch => Modifier::REVERSED,
+            Self::TextSoft | Self::DividerHover | Self::InputSelection | Self::Selection | Self::SearchMatch => {
+                Modifier::REVERSED
+            }
             _ => Modifier::empty(),
         }
     }

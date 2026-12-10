@@ -1128,17 +1128,17 @@ Goal: overlays draw raised with a shadow over a dimmed screen, controls look lik
 Goal: everything that scrolls vertically shows a scrollbar on overflow, with track paging and thumb dragging.
 
 ### Tasks
-- [ ] `tui/scrollbar.rs` (new): vertical and horizontal bars in background
+- [x] `tui/scrollbar.rs` (new): vertical and horizontal bars in background
       colours only; shown only on overflow; thumb `border.focused` in the
       focused group; hover and dragging; `Hit::Scrollbar` and `Drag::Thumb`.
-- [ ] Vertical bars on Source, Preview, Diff, the navigator, menus, the
+- [x] Vertical bars on Source, Preview, Diff, the navigator, menus, the
       palette and pickers, Review's columns and the terminal history view.
-- [ ] Track click pages toward the click; thumb drag scrolls proportionally.
-- [ ] Tests: thumb size and place, overflow only, paging, dragging;
+- [x] Track click pages toward the click; thumb drag scrolls proportionally.
+- [x] Tests: thumb size and place, overflow only, paging, dragging;
       `tests/tui.rs`: a click on a track pages.
-- [ ] Captures (three themes): track, thumb, hover, focused and unfocused.
+- [x] Captures (three themes): track, thumb, hover, focused and unfocused.
 
-- [ ] Phase 02 finding: under `NO_COLOR`, inline Markdown code is marked
+- [x] Phase 02 finding: under `NO_COLOR`, inline Markdown code is marked
       again (a modifier on its role), with a test.
 
 ### Acceptance criteria
@@ -1153,6 +1153,96 @@ Goal: everything that scrolls vertically shows a scrollbar on overflow, with tra
 
 ### Notes
 - Live terminal bars come in Phase 12.
+
+### Evidence
+
+- **Modules added.** `tui/scrollbar.rs`: `Extent` (total, view, offset;
+  `overflows`, `most`), `Axis`, `Bar` (`vertical` in an area's right
+  column and `horizontal` on its bottom row, each only on overflow;
+  `thumb`: the view's share of the track, at least one cell, placed as the
+  offset is among the offsets there can be; `thumb_rect`, `on_thumb`;
+  `page`: one view toward a click on the track, kept within the content,
+  unchanged on the thumb; `grab` and `drag`: the thumb held where pressed
+  moves the offset in proportion), `beside` (an area less its right
+  column), `draw` (every cell a blank on the ground's surface with
+  `scrollbar.track`; the thumb `scrollbar.thumb`, `border.focused` filled
+  as an active tab is when its group is focused, `scrollbar.thumb.hover`
+  hovered or held).
+- **Modules changed.** `app/mouse.rs`: `Scrolls` (Document, Terminal,
+  Navigator, Attention, Menu, Context, Picker, Browser, Review),
+  `Hit::Scrollbar { scrolls, bar, thumb }` (hovers; names itself;
+  overlay bars answer while their overlay is open), `Drag::Thumb`; a press
+  on a track pages, on a thumb starts the drag, which scrolls on each
+  move; the wheel over a bar moves the view by 3; `scroll_to` per target;
+  `draw_bar` draws and records track and thumb. `docview.rs`: Source,
+  Preview and Diff keep their last column for the bar (`Shown::area`
+  less it, so Preview lays out and fits pictures one cell narrower); the
+  draws return what they scrolled, the bar drawn under Diff's header line.
+  `terminal.rs`: `Term::extent`, `Term::scroll_to`; the history view's bar
+  over the view's last column (`screen.rs`), the cursor hidden under it.
+  `navigator.rs`: `extent`, `scroll_to` (the entry holding the line at the
+  top). `attention.rs`: `top`, `scroll_to`. `palette.rs`:
+  `Picker::scroll_to`; `render` returns the list's bar in the raised
+  surface's right margin. `menus.rs`: the Ctrl+K menu's and context
+  menus' rows scroll, keeping the selection in view (they were cut
+  before); `Menu::scroll_to`, `ContextMenu::top` and `scroll_to`; bars
+  in the right margin. `location.rs`: `Browser::scroll_to`; `render`
+  returns its bar (`entries.rs` draws it). `editing.rs`: Review's three
+  columns each draw a bar in their last cell, scrolling together.
+  `screen.rs`: bars on the navigator and Attention (rows one cell
+  narrower only when they overflow), the menus, palette and context menu;
+  the status line says "Scrolling: drag along the bar, release to stop"
+  while a thumb is held; help mentions the bars. `mod.rs`: module table.
+  `style.rs`: `text.soft`'s `Role::mono` is reversed (the Phase 02
+  finding). Capture `20-scrollbars.capture` (new, `themes tokyo-night
+  catppuccin-latte terminal`): `focused`, `thumb-hover`, `track-hover`,
+  `paged`, `unfocused`, `palette`.
+- **Tests added:** `scrollbar::tests::{a_bar_shows_only_when_the_content_overflows,
+  the_thumb_is_the_views_share_placed_at_its_offset,
+  a_click_on_the_track_pages_toward_it_and_on_the_thumb_does_nothing,
+  dragging_the_thumb_scrolls_in_proportion,
+  a_bar_draws_in_background_colours_only_lit_and_focused}`,
+  `terminal::tests::the_history_views_extent_runs_from_the_oldest_row_to_the_screens_bottom`,
+  `navigator::tests::scrolling_to_a_line_moves_the_top_and_keeps_the_selection_in_view`,
+  `location::tests::a_long_list_shows_a_bar_beside_it_and_scrolling_keeps_the_selection_shown`,
+  `docview::tests::source_preview_and_diff_show_a_bar_in_their_last_column_only_when_they_overflow`
+  (overflow only, track paging both ways, thumb hover, drag to the end
+  and back, focused and unfocused thumbs, Preview's narrower layout,
+  Diff under its header), `app::tests::{the_navigator_and_attention_show_bars_on_overflow_that_page_and_keep_the_selection_shown,
+  menus_the_palette_and_review_scroll_their_lists_by_the_bar,
+  reviews_columns_scroll_together_by_their_bars,
+  a_terminals_history_view_shows_a_bar_over_its_last_column_and_the_live_screen_none}`,
+  `markdown::tests::without_colour_inline_code_is_still_marked_as_code`,
+  `tests/tui.rs::a_click_on_a_scrollbars_track_pages_the_view` (spec
+  acceptance 4's track part), `captures::scrollbars`.
+- **Test count:** 787 before, 803 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - Source, Preview and Diff always keep their last column for the bar,
+    drawn only on overflow, so text never reflows as a document starts
+    or stops overflowing. The navigator and Attention give up their last
+    column only while they overflow. Menus, the palette and pickers put
+    the bar in the raised surface's right margin and lose no width.
+  - Lists that keep their selection in view (navigator, Attention,
+    palette and pickers, menus, the location browser) move a selection
+    that paging or a drag scrolls out to the nearest row shown, as Vim's
+    Ctrl+E does. The Ctrl+K menu and the location browser derive their
+    view from the selection, so there the selection is the last row shown.
+  - Beyond the spec's list: Attention and Move to…/Copy to…'s location
+    browser have bars; Keyboard shortcuts (Help) scrolls without one.
+  - Review draws a bar per column; the three move together.
+  - The wheel over a bar scrolls the view by three, not a selection.
+  - Under `NO_COLOR` the thumb is reversed and the track not drawn; a
+    focused thumb looks like an unfocused one there.
+  - The `NO_COLOR` fix reverses everything in `text.soft` without colour:
+    inline code, and a code block's lines when they are drawn
+    unhighlighted.
+- **Developer observations added to Phase 15:** none (its captures task
+  covers the bars' look per theme).
 
 ## Phase 12 - Horizontal scrolling
 

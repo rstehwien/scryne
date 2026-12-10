@@ -2339,3 +2339,36 @@ fn long_rows_end_in_an_ellipsis_long_paths_keep_their_end_and_hover_names_them_w
     tty.hover((row.0 + 2, row.1));
     tty.wait_until("the path named whole", |shot| shot.line(39).contains(&path));
 }
+
+/// 017 Phase 11, spec acceptance 4's track part: a document longer than
+/// its view shows a scrollbar in its last column, the thumb at the top;
+/// a click on the track below the thumb pages the view down, and above it
+/// pages back up.
+#[test]
+fn a_click_on_a_scrollbars_track_pages_the_view() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('e'), Key::Char('s')]);
+    let shot = tty.wait_for(" 1 # Atlas");
+    let (col, row) = shot.locate(" 1 # Atlas");
+    let bar = divider_at(&shot, row, col).expect("the divider right of Documents") - 1;
+    // Documents ends above Terminals' strip, whose top edge is heavy.
+    let bottom = shot.locate("┡").1 - 1;
+    let reversed =
+        |shot: &Shot, y: u16| shot.run_at(bar, y).and_then(|run| run.flags).unwrap_or(0) & flags::INVERSE != 0;
+    assert!(reversed(&shot, row), "the thumb at the top of the bar:\n{}", shot.text());
+    assert!(!reversed(&shot, bottom), "the track below it");
+    assert_eq!(shot.line(row).chars().nth(usize::from(bar)), Some(' '), "background only");
+    tty.hover((bar, bottom));
+    tty.wait_for("Scrollbar: click to page toward the click");
+    tty.click((bar, bottom));
+    let shot = tty.wait_gone(" 1 # Atlas");
+    let source: String = shot.line(row).chars().skip(usize::from(col)).collect();
+    let first: usize = source.split_whitespace().next().and_then(|n| n.parse().ok()).expect("a line number");
+    assert!(first > 1, "paged down to line {first}:\n{}", shot.text());
+    let moved = !reversed(&shot, row) && (row..=bottom).any(|y| reversed(&shot, y));
+    assert!(moved, "the thumb went down with it:\n{}", shot.text());
+    tty.click((bar, row));
+    tty.wait_for(" 1 # Atlas");
+}

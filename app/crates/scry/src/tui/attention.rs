@@ -161,6 +161,24 @@ impl Panel {
         rows
     }
 
+    /// The first item drawn last.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// Scrolls so that item `offset` is at the top of a view `height`
+    /// rows high; a selection scrolled out moves to the nearest item shown.
+    pub fn scroll_to(&mut self, items: &[Item], offset: usize, height: usize) {
+        if items.is_empty() || height == 0 {
+            return;
+        }
+        self.top = offset.min(items.len().saturating_sub(height));
+        if let Some(index) = self.index(items) {
+            let kept = index.clamp(self.top, (self.top + height - 1).min(items.len() - 1));
+            self.selected = Some((items[kept].workspace, items[kept].session.clone()));
+        }
+    }
+
     /// Selects an item by its index in `items`.
     pub fn choose(&mut self, items: &[Item], index: usize) {
         if let Some(item) = items.get(index) {

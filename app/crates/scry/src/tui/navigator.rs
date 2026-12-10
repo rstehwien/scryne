@@ -23,6 +23,7 @@ use serde_json::Value;
 use super::glyphs::{Glyph, Glyphs};
 use super::icons;
 use super::model::{Link, Workspace, field};
+use super::scrollbar::Extent;
 use super::style::{Role, Styles};
 use super::summary::{self, Need, Token, need};
 
@@ -695,6 +696,48 @@ impl Navigator {
         self.selected = Some(Key::Session(workspace.name.clone(), project, session.clone()));
     }
 
+    /// The lines all entries take, `height` of them shown, from the first
+    /// line of the entry last drawn at the top.
+    pub fn extent(&self, entries: &[Entry], height: usize) -> Extent {
+        let total = entries.iter().map(|entry| entry.lines.len()).sum();
+        let first = self.top.as_ref().and_then(|key| entries.iter().position(|entry| &entry.key == key)).unwrap_or(0);
+        let offset = entries.iter().take(first).map(|entry| entry.lines.len()).sum();
+        Extent::new(total, height, offset)
+    }
+
+    /// Scrolls so that the entry holding line `line` is at the top of a
+    /// view `height` lines high. A selection scrolled out moves to the
+    /// nearest entry shown whole, as the view keeps it in sight.
+    pub fn scroll_to(&mut self, entries: &[Entry], line: usize, height: usize) {
+        if entries.is_empty() {
+            return;
+        }
+        let mut start = 0;
+        let mut first = entries.len() - 1;
+        for (index, entry) in entries.iter().enumerate() {
+            if line < start + entry.lines.len() {
+                first = index;
+                break;
+            }
+            start += entry.lines.len();
+        }
+        // The last entry shown whole below it: at least the first.
+        let mut last = first;
+        let mut used = entries[first].lines.len();
+        while let Some(next) = entries.get(last + 1) {
+            if used + next.lines.len() > height {
+                break;
+            }
+            used += next.lines.len();
+            last += 1;
+        }
+        let selected = self.resolve(entries);
+        let kept = selected.clamp(first, last);
+        self.selected = Some(entries[kept].key.clone());
+        self.selected_index = kept;
+        self.top = Some(entries[first].key.clone());
+    }
+
     /// Draws the rows into `area`, each cut to end in `…` when it does not
     /// fit, the selected one marked by a caret and
     /// on `surface.selected`, focused or not, keeping the scroll anchor;
@@ -1052,6 +1095,35 @@ mod tests {
             })
             .unwrap();
         assert_eq!(text(terminal.backend().buffer()), ["       ▸ /s/atlas", "   ▸ notes", "›▾ beta", "   ▸ beacon"]);
+    }
+
+    #[test]
+    fn scrolling_to_a_line_moves_the_top_and_keeps_the_selection_in_view() {
+        let workspaces = workspaces();
+        let glyphs = glyphs();
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let entries = nav.entries(&workspaces, look(&glyphs), 29);
+        let total: usize = entries.iter().map(|entry| entry.lines.len()).sum();
+        let draw = |nav: &mut Navigator| {
+            let mut terminal = Terminal::new(TestBackend::new(30, 4)).unwrap();
+            terminal
+                .draw(|frame| {
+                    nav.render(&entries, frame.area(), frame.buffer_mut(), &PLAIN, None);
+                })
+                .unwrap();
+            text(terminal.backend().buffer())
+        };
+        nav.select(entries[0].key.clone());
+        draw(&mut nav);
+        assert_eq!(nav.extent(&entries, 4), Extent::new(total, 4, 0));
+        // To the last page: the top moves and the selection comes along.
+        nav.scroll_to(&entries, total - 4, 4);
+        let shown = draw(&mut nav);
+        assert_eq!(nav.extent(&entries, 4).offset, total - 4, "the view starts where it was scrolled to");
+        assert_eq!(shown.iter().filter(|row| row.starts_with('›')).count(), 1, "the selection is shown: {shown:?}");
+        assert!(shown[0].starts_with('›'), "moved to the first row shown: {shown:?}");
+        assert_eq!(shown.last().map(String::as_str), Some("   ▸ beacon"));
     }
 
     #[test]

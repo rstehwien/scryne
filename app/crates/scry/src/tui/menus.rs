@@ -19,6 +19,7 @@ use ratatui::text::{Line, Span};
 use super::chrome::{self, Pointer};
 use super::commands::{Category, Cmd, Target};
 use super::glyphs::width;
+use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 
 /// How long after Ctrl+K the hints appear.
@@ -197,13 +198,48 @@ pub enum Row {
     Command(Cmd),
 }
 
+impl Menu {
+    /// Scrolls the menu's list, `view` rows high, to start at row
+    /// `offset`. The list keeps its selection in view with as little
+    /// scrolling as it can, so the selection moves to the last row shown,
+    /// or stays when the list is back at its first row. Pending starts
+    /// browsing the root.
+    pub fn scroll_to(&mut self, offset: usize, view: usize) {
+        let count = rows_len_of(self);
+        if let Self::Pending { .. } = self {
+            *self = Self::Root { selected: 0 };
+        }
+        if let Self::Root { selected } | Self::Category { selected, .. } = self {
+            *selected = kept_in_view(*selected, offset, view, count);
+        }
+    }
+}
+
+/// The first row a list `view` rows high shows to keep row `selected` in
+/// view with as little scrolling as it can.
+fn window(selected: usize, view: usize) -> usize {
+    selected.saturating_sub(view.saturating_sub(1))
+}
+
+/// The selection that makes [`window`] start at `offset`: the last row
+/// shown, or `selected` itself while the list starts at its first row.
+fn kept_in_view(selected: usize, offset: usize, view: usize, count: usize) -> usize {
+    if count == 0 || view == 0 {
+        return selected;
+    }
+    let offset = offset.min(count.saturating_sub(view));
+    if offset == 0 { selected.min(view - 1) } else { offset + view - 1 }.min(count - 1)
+}
+
 /// The root's rows: Command palette, then each category.
 pub fn root_rows() -> Vec<Row> {
     std::iter::once(Row::Palette).chain((0..Category::ALL.len()).map(Row::Category)).collect()
 }
 
 /// Draws the menu above the bottom of `area`; `available` gives each
-/// command's reason when it cannot run. Returns the menu's rect and its rows.
+/// command's reason when it cannot run. Returns the menu's rect, its rows,
+/// and the scrollbar its list shows in the right margin when it is longer
+/// than the room it has.
 pub fn render(
     menu: &Menu,
     area: Rect,
@@ -212,9 +248,9 @@ pub fn render(
     available: &dyn Fn(Cmd) -> Result<(), String>,
     styles: &Styles,
     pointer: Pointer,
-) -> (Rect, Vec<(Rect, Row)>) {
+) -> (Rect, Vec<(Rect, Row)>, Option<Bar>) {
     let dim = styles.of(Role::TextMuted);
-    let (title, mut lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
+    let (title, lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
         match *menu {
             Menu::Pending { .. } | Menu::Root { .. } => {
                 let rows = root_rows();
@@ -259,18 +295,35 @@ pub fn render(
                 )
             }
         };
-    lines.insert(0, Line::from(vec![Span::styled("Target: ", dim), Span::raw(target.to_string())]));
-    lines.push(Line::styled(footer, dim));
+    let header = Line::from(vec![Span::styled("Target: ", dim), Span::raw(target.to_string())]);
+    let mut footers = vec![Line::styled(footer, dim)];
     if matches!(menu, Menu::Pending { .. }) {
-        lines.push(Line::styled("Ctrl+K Ctrl+K: a literal Ctrl+K to the terminal", dim));
+        footers.push(Line::styled("Ctrl+K Ctrl+K: a literal Ctrl+K to the terminal", dim));
     }
-    let widest = lines.iter().map(|line| width(&super::summary::plain(line))).max().unwrap_or(10);
+    let widest = std::iter::once(&header)
+        .chain(&lines)
+        .chain(&footers)
+        .map(|line| width(&super::summary::plain(line)))
+        .max()
+        .unwrap_or(10);
     let width = u16::try_from(widest + 4).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
-    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
+    let wanted = 1 + lines.len() + footers.len();
+    let height = u16::try_from(wanted + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
     let rect = Rect { x: area.x, y: area.bottom().saturating_sub(height + 1), width, height };
     let inner = chrome::raised(buf, rect, area, (&title, ""), styles);
+    // The target first and the footers last; the rows between scroll,
+    // keeping the selection in view, when they do not all fit.
+    let room = usize::from(inner.height);
+    let view = room.saturating_sub(1 + footers.len()).max(1).min(lines.len());
+    let count = lines.len();
+    let top = window(selected.unwrap_or(0), view).min(count.saturating_sub(view));
+    let mut shown = vec![(header, None)];
+    shown.extend(
+        lines.into_iter().zip(rows).enumerate().skip(top).take(view).map(|(n, (line, row))| (line, Some((n, row)))),
+    );
+    shown.extend(footers.into_iter().map(|line| (line, None)));
     let mut hits = Vec::new();
-    for (n, line) in lines.iter().enumerate() {
+    for (n, (line, choice)) in shown.iter().enumerate() {
         let Ok(offset) = u16::try_from(n) else { break };
         let y = inner.y + offset;
         if y >= inner.bottom() {
@@ -278,12 +331,26 @@ pub fn render(
         }
         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
         buf.set_line(inner.x, y, &chrome::fit_end(line, usize::from(inner.width)), inner.width);
-        if let Some(choice) = n.checked_sub(1).and_then(|index| rows.get(index)) {
-            mark_row(buf, row, selected == n.checked_sub(1), pointer.on(row), styles);
+        if let Some((index, choice)) = choice {
+            mark_row(buf, row, selected == Some(*index), pointer.on(row), styles);
             hits.push((row, *choice));
         }
     }
-    (rect, hits)
+    let list = Rect {
+        x: inner.right(),
+        y: inner.y.saturating_add(1),
+        width: rect.right().saturating_sub(inner.right()).min(1),
+        height: u16::try_from(view).unwrap_or(0).min(inner.height.saturating_sub(1)),
+    };
+    (rect, hits, Bar::vertical(list, Extent::new(count, view, top)))
+}
+
+/// How many rows a menu lists.
+fn rows_len_of(menu: &Menu) -> usize {
+    match *menu {
+        Menu::Category { category, .. } => Cmd::in_category(category).len(),
+        Menu::Pending { .. } | Menu::Root { .. } => root_rows().len(),
+    }
 }
 
 /// A menu row's state: `surface.selected` when selected, else
@@ -316,6 +383,8 @@ pub struct ContextMenu {
     pub selected: usize,
     /// Where it opened: the pointer, or the selected row.
     pub at: (u16, u16),
+    /// The first command shown, when they do not all fit.
+    pub top: usize,
 }
 
 impl ContextMenu {
@@ -324,16 +393,28 @@ impl ContextMenu {
         self.selected = self.selected.saturating_add_signed(delta).min(last);
     }
 
-    /// Draws the menu at its position, kept on screen; returns its rect and rows.
+    /// Scrolls the list, `view` rows high, to start at command `offset`;
+    /// a selection scrolled out moves to the nearest command shown.
+    pub fn scroll_to(&mut self, offset: usize, view: usize) {
+        if self.commands.is_empty() || view == 0 {
+            return;
+        }
+        self.top = offset.min(self.commands.len().saturating_sub(view));
+        self.selected = self.selected.clamp(self.top, (self.top + view - 1).min(self.commands.len() - 1));
+    }
+
+    /// Draws the menu at its position, kept on screen; returns its rect,
+    /// its rows, and the scrollbar in its right margin when the commands do
+    /// not all fit.
     pub fn render(
-        &self,
+        &mut self,
         area: Rect,
         buf: &mut Buffer,
         breadcrumb: &str,
         available: &dyn Fn(Cmd) -> Result<(), String>,
         styles: &Styles,
         pointer: Pointer,
-    ) -> (Rect, Vec<(Rect, Cmd)>) {
+    ) -> (Rect, Vec<(Rect, Cmd)>, Option<Bar>) {
         let dim = styles.of(Role::TextMuted);
         let mut lines = Vec::new();
         for cmd in &self.commands {
@@ -357,19 +438,25 @@ impl ContextMenu {
         let y = self.at.1.min(area.bottom().saturating_sub(height + 1));
         let rect = Rect { x, y, width, height };
         let inner = chrome::raised(buf, rect, area, (breadcrumb, ""), styles);
+        // The selection kept in view, with as little scrolling as it takes.
+        let view = usize::from(inner.height).min(lines.len());
+        if self.selected < self.top {
+            self.top = self.selected;
+        } else if view > 0 && self.selected >= self.top + view {
+            self.top = self.selected + 1 - view;
+        }
+        self.top = self.top.min(lines.len().saturating_sub(view));
         let mut hits = Vec::new();
-        for (n, line) in lines.iter().enumerate() {
-            let Ok(offset) = u16::try_from(n) else { break };
+        for (row_index, (n, line)) in lines.iter().enumerate().skip(self.top).take(view).enumerate() {
+            let Ok(offset) = u16::try_from(row_index) else { break };
             let y = inner.y + offset;
-            if y >= inner.bottom() {
-                break;
-            }
             buf.set_line(inner.x, y, &chrome::fit_end(line, usize::from(inner.width)), inner.width);
             let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
             mark_row(buf, row, n == self.selected, pointer.on(row), styles);
             hits.push((row, self.commands[n]));
         }
-        (rect, hits)
+        let list = Rect { x: inner.right(), width: rect.right().saturating_sub(inner.right()).min(1), ..inner };
+        (rect, hits, Bar::vertical(list, Extent::new(lines.len(), view, self.top)))
     }
 }
 
@@ -438,7 +525,7 @@ mod tests {
         assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Search(None));
         let area = Rect::new(0, 0, 80, 20);
         let mut buf = Buffer::empty(area);
-        let (_, rows) = render(
+        let (_, rows, _) = render(
             &Menu::Root { selected: 0 },
             area,
             &mut buf,
@@ -465,7 +552,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let menu = Menu::Category { category: Category::Files, selected: 0 };
         let unavailable = |_| Err("not here".to_string());
-        let (_, rows) = render(&menu, area, &mut buf, "nothing", &unavailable, &styles, Pointer::default());
+        let (_, rows, _) = render(&menu, area, &mut buf, "nothing", &unavailable, &styles, Pointer::default());
         let (second, _) = rows[1];
         let pointer = Pointer { at: Some((second.x + 2, second.y)), pressed: None };
         let mut buf = Buffer::empty(area);

@@ -864,7 +864,7 @@ impl App {
             (rect.x + 2, rect.y + 2)
         });
         let selected = commands.iter().position(|cmd| self.check(*cmd, &target).is_ok()).unwrap_or(0);
-        self.open_overlay(Overlay::Context(ContextMenu { target, commands, selected, at }));
+        self.open_overlay(Overlay::Context(ContextMenu { target, commands, selected, at, top: 0 }));
     }
 
     fn project_picker(&mut self, target: Target) {

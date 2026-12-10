@@ -951,4 +951,28 @@ mod tests {
         assert_eq!(span("│"), styles.of(Role::TextMuted), "a quote's bar");
         assert_eq!(span("───"), styles.of(Role::TextMuted), "a rule");
     }
+
+    #[test]
+    fn without_colour_inline_code_is_still_marked_as_code() {
+        let span = |styles: &Styles, text: &str| {
+            render("Run `cargo test` now.\n", 40, styles)
+                .pieces
+                .iter()
+                .find_map(|piece| match piece {
+                    Piece::Line(line) => line.spans.iter().find(|span| span.text.contains(text)).map(|span| span.style),
+                    Piece::Visual(_) => None,
+                })
+                .unwrap_or_else(|| panic!("{text} is shown"))
+        };
+        let mono = Styles::terminal(false);
+        assert_eq!(span(&mono, "cargo test"), mono.of(Role::TextSoft));
+        assert!(
+            span(&mono, "cargo test").add_modifier.contains(Modifier::REVERSED),
+            "code stands apart without colour"
+        );
+        assert!(!span(&mono, "now").add_modifier.contains(Modifier::REVERSED), "prose around it does not");
+        // With colour, `text.soft`'s colour marks it and nothing is reversed.
+        let color = Styles::terminal(true);
+        assert!(!span(&color, "cargo test").add_modifier.contains(Modifier::REVERSED));
+    }
 }

@@ -14,6 +14,7 @@ use ratatui::text::{Line, Span};
 use super::chrome::{self, Pointer};
 use super::glyphs;
 use super::menus;
+use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 
 /// One choice: what it shows, what it matches, and what choosing it does.
@@ -162,6 +163,16 @@ impl<T> Picker<T> {
         self.selected = self.selected.saturating_add_signed(delta).min(last);
     }
 
+    /// Scrolls so that shown row `offset` is at the top of a list `view`
+    /// rows high; a selection scrolled out moves to the nearest row shown.
+    pub fn scroll_to(&mut self, offset: usize, view: usize) {
+        if self.shown.is_empty() || view == 0 {
+            return;
+        }
+        self.top = offset.min(self.shown.len().saturating_sub(view));
+        self.selected = self.selected.clamp(self.top, (self.top + view - 1).min(self.shown.len() - 1));
+    }
+
     /// Selects the `n`th shown row.
     pub fn select(&mut self, n: usize) {
         if n < self.shown.len() {
@@ -191,9 +202,11 @@ impl<T> Picker<T> {
     }
 
     /// Draws the picker raised, centred in `area`, and returns each shown
-    /// row's rect with its position in the shown list. `target` names
-    /// what the choice acts on. Rows never scroll sideways: a row that
-    /// does not fit ends in `…`, and a path keeps its end.
+    /// row's rect with its position in the shown list, and the list's
+    /// scrollbar, in the right margin, when there are more rows than it
+    /// shows. `target` names what the choice acts on. Rows never scroll
+    /// sideways: a row that does not fit ends in `…`, and a path keeps its
+    /// end.
     pub fn render(
         &mut self,
         area: Rect,
@@ -201,7 +214,7 @@ impl<T> Picker<T> {
         target: Option<&str>,
         styles: &Styles,
         pointer: Pointer,
-    ) -> (Rect, Vec<(Rect, usize)>) {
+    ) -> (Rect, Vec<(Rect, usize)>, Option<Bar>) {
         let width = area.width.saturating_sub(4).clamp(20, 90).min(area.width.saturating_sub(1));
         let rows = u16::try_from(self.shown.len().clamp(1, 14)).unwrap_or(14);
         let header = if target.is_some() { 3 } else { 2 };
@@ -235,6 +248,7 @@ impl<T> Picker<T> {
         }
         y += 1;
         let list_height = usize::from(inner.bottom().saturating_sub(y).saturating_sub(1));
+        let list_top = y;
         if self.selected < self.top {
             self.top = self.selected;
         } else if list_height > 0 && self.selected >= self.top + list_height {
@@ -274,7 +288,14 @@ impl<T> Picker<T> {
         }
         let hints = chrome::fit_end_text(&hints, usize::from(inner.width));
         buf.set_stringn(inner.x, inner.bottom().saturating_sub(1), hints, usize::from(inner.width), dim);
-        (rect, hits)
+        let list = Rect {
+            x: inner.right(),
+            y: list_top,
+            width: rect.right().saturating_sub(inner.right()).min(1),
+            height: u16::try_from(list_height).unwrap_or(0),
+        };
+        let bar = Bar::vertical(list, Extent::new(self.shown.len(), list_height, self.top));
+        (rect, hits, bar)
     }
 }
 

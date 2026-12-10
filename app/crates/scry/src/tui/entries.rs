@@ -21,7 +21,7 @@ use ratatui::text::Line;
 use scryne_protocol::methods::EntryKind;
 use scryne_protocol::types::{Id, Location, Name};
 
-use super::app::{App, Effect, Hit, Overlay};
+use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::browse::host_path;
 use super::commands::{Cmd, Target};
 use super::document::DocKey;
@@ -277,7 +277,7 @@ impl App {
     }
 
     /// The browser's rows, for the dialog's verb.
-    fn browser_rows(&self, dialog: &Dialog) -> Vec<Row> {
+    pub(super) fn browser_rows(&self, dialog: &Dialog) -> Vec<Row> {
         let verb = if dialog.op == Op::MoveTo { "Move" } else { "Copy" };
         dialog.browser.as_ref().map(|browser| browser.rows(self.workspaces(), verb)).unwrap_or_default()
     }
@@ -833,8 +833,12 @@ impl App {
             let top = inner.y + u16::try_from(above).unwrap_or(u16::MAX);
             let height = u16::try_from(shown).unwrap_or(u16::MAX).min(inner.bottom().saturating_sub(top));
             let list = Rect { x: inner.x, y: top, width: inner.width, height };
-            for (rect, index) in browser.render(&rows, list, buf, self.styles(), self.overlay_pointer()) {
+            let (hits, bar) = browser.render(&rows, list, buf, self.styles(), self.overlay_pointer());
+            for (rect, index) in hits {
                 self.record([(rect, Hit::Picker(index))]);
+            }
+            if let Some(bar) = bar.filter(|bar| bar.track.x < rect.right()) {
+                self.draw_bar(buf, bar, Scrolls::Browser, (true, Role::SurfaceRaised));
             }
         }
         self.record_buttons(buttons);

@@ -22,7 +22,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
-use super::app::{App, Effect, Hit, Overlay};
+use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::buffer::Motion;
 use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
@@ -32,6 +32,7 @@ use super::link::Command;
 use super::markdown::{Kind, Rendered};
 use super::panels::Resource;
 use super::save::{SaveOutcome, SaveRequest};
+use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 use crate::run::wall_ms;
 
@@ -990,6 +991,15 @@ impl App {
                 let mark = if column_index > 0 && line != base_line { "▌" } else { " " };
                 buf.set_stringn(x, y, mark, 1, differs);
                 buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), plain);
+            }
+        }
+        // Each column's last cell holds its bar; the three scroll together.
+        let extent = Extent::new(total, usize::from(body), *top);
+        for index in 0..3 {
+            let x = inner.x + column * index;
+            let rows = Rect { x, y: inner.y + 2, width: column, height: body };
+            if let Some(bar) = Bar::vertical(rows, extent) {
+                self.draw_bar(buf, bar, Scrolls::Review, (true, Role::SurfaceRaised));
             }
         }
         let choices: Vec<(char, String)> =

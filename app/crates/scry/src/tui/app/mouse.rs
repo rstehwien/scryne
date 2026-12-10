@@ -1,6 +1,7 @@
 //! Mouse handling: clicks and double clicks, right clicks, drags of tabs
 //! (onto a group, its edges or in among its tabs) and dividers, a tab's
-//! close button pressed and released, the strip's `‹` `›` caps, the wheel,
+//! close button pressed and released, the strip's `‹` `›` caps,
+//! scrollbars (a track clicked pages, a thumb dragged scrolls), the wheel,
 //! and hover: the control or row under the
 //! pointer, which highlights and names itself in the status line. A move
 //! that keeps the hovered target changes nothing drawn, so the event loop
@@ -20,6 +21,32 @@ use crate::tui::layout::Divider;
 use crate::tui::menus::{Menu, Row};
 use crate::tui::navigator::Key;
 use crate::tui::panels::Resource;
+use crate::tui::scrollbar::Bar;
+
+/// What a scrollbar scrolls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scrolls {
+    /// A document view's presentation, by its tab.
+    Document(u64),
+    /// A terminal's history view, by its tab.
+    Terminal(u64),
+    Navigator,
+    Attention,
+    /// The Ctrl+K menu.
+    Menu,
+    Context,
+    Picker,
+    /// Move to… and Copy to…'s location browser.
+    Browser,
+    Review,
+}
+
+impl Scrolls {
+    /// Whether it is part of a menu, the palette or a dialog.
+    fn in_overlay(&self) -> bool {
+        matches!(self, Self::Menu | Self::Context | Self::Picker | Self::Browser | Self::Review)
+    }
+}
 
 /// What a screen cell holds for the mouse, recorded while drawing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +104,12 @@ pub enum Hit {
         row: usize,
         source: Option<(u16, usize)>,
     },
+    /// A scrollbar's track, or its thumb.
+    Scrollbar {
+        scrolls: Scrolls,
+        bar: Bar,
+        thumb: bool,
+    },
 }
 
 impl Hit {
@@ -100,13 +133,17 @@ impl Hit {
                 | Self::Picker(_)
                 | Self::Context(_)
                 | Self::Choice(_)
+                | Self::Scrollbar { .. }
         )
     }
 
     /// Whether the hit belongs to a menu, the palette or a dialog, the
     /// only hits that answer the pointer while one is open.
     fn in_overlay(&self) -> bool {
-        matches!(self, Self::Menu(_) | Self::Picker(_) | Self::Context(_) | Self::Choice(_))
+        match self {
+            Self::Scrollbar { scrolls, .. } => scrolls.in_overlay(),
+            _ => matches!(self, Self::Menu(_) | Self::Picker(_) | Self::Context(_) | Self::Choice(_)),
+        }
     }
 
     /// What the status line says while the pointer is on the hit, as a
@@ -184,6 +221,10 @@ impl Hit {
                 _ => None,
             },
             Self::Choice(_) => app.tip(),
+            Self::Scrollbar { thumb: true, .. } => Some("Scrollbar: drag to scroll".into()),
+            Self::Scrollbar { thumb: false, .. } => {
+                Some("Scrollbar: click to page toward the click, drag the thumb to scroll".into())
+            }
             Self::Commands => Some("Click: the commands menu, as Ctrl+K opens it".into()),
             Self::Palette => Some("Click: the command palette, as Ctrl+P opens it".into()),
             _ => None,
@@ -219,6 +260,13 @@ pub enum Drag {
     /// A dialog's button held down, by its key: it is chosen if released
     /// over it.
     Press(char),
+    /// A scrollbar's thumb held `grab` cells from its start, on the bar
+    /// as it was when pressed.
+    Thumb {
+        scrolls: Scrolls,
+        bar: Bar,
+        grab: usize,
+    },
 }
 
 impl Drag {
@@ -415,6 +463,18 @@ impl App {
         let hit = self.hit_at(x, y);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left)
+                if let Some(Hit::Scrollbar { scrolls, bar, thumb }) = hit.clone()
+                    && (scrolls.in_overlay() || (self.overlay.is_none() && self.menu.is_none())) =>
+            {
+                if thumb {
+                    let grab = bar.grab((x, y));
+                    self.pointing.drag = Some(Drag::Thumb { scrolls, bar, grab });
+                } else {
+                    self.scroll_to(&scrolls, bar.page((x, y)), bar.extent.view);
+                }
+                Vec::new()
+            }
+            MouseEventKind::Down(MouseButton::Left)
                 if self.overlay.is_none()
                     && self.menu.is_none()
                     && let Some(Hit::Doc { tab, row, source }) = hit.clone() =>
@@ -449,6 +509,9 @@ impl App {
                         let at = if divider.row { x } else { y };
                         self.live.resize(&divider, at.saturating_sub(divider.start));
                         self.rearrange();
+                    }
+                    Some(Drag::Thumb { scrolls, bar, grab }) => {
+                        self.scroll_to(&scrolls, bar.drag(grab, (x, y)), bar.extent.view);
                     }
                     Some(Drag::Close { .. } | Drag::Press(_)) | None => {}
                 }
@@ -682,6 +745,14 @@ impl App {
     }
 
     fn scroll(&mut self, hit: Option<Hit>, delta: isize) {
+        if let Some(Hit::Scrollbar { scrolls, bar, .. }) = &hit
+            && (scrolls.in_overlay() || (self.overlay.is_none() && self.menu.is_none()))
+        {
+            // The wheel over a bar moves the view, never a selection.
+            let offset = bar.extent.offset.saturating_add_signed(delta).min(bar.extent.most());
+            self.scroll_to(scrolls, offset, bar.extent.view);
+            return;
+        }
         match (&mut self.overlay, hit) {
             (Some(Overlay::Picker(picker, _)), _) => picker.step(delta),
             (Some(Overlay::Help { top }), _) => *top = top.saturating_add_signed(delta),
@@ -712,6 +783,90 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Scrolls what a scrollbar scrolls so that its view, `view` rows
+    /// high, starts at `offset`. A list that keeps its selection in view
+    /// moves a selection scrolled out to the nearest row still shown.
+    fn scroll_to(&mut self, scrolls: &Scrolls, offset: usize, view: usize) {
+        match scrolls {
+            Scrolls::Document(tab) => {
+                let Some(resource) = self.panels.tab(*tab).map(|found| found.view.clone()) else { return };
+                let presentation = self.presentation_of(&resource);
+                if let Resource::File { workspace, path } = resource
+                    && let Some(doc) = self.documents_mut().get_mut(&(workspace, path))
+                {
+                    doc.set_scroll(presentation, offset);
+                }
+            }
+            Scrolls::Terminal(tab) => {
+                let Some(Resource::Session { workspace, session }) = self.panels.tab(*tab).map(|found| &found.view)
+                else {
+                    return;
+                };
+                let key = (workspace.clone(), session.clone());
+                if let Some(term) = self.terms.get_mut(&key) {
+                    term.scroll_to(offset, u16::try_from(view).unwrap_or(u16::MAX));
+                }
+            }
+            Scrolls::Navigator => {
+                let entries = self.nav.entries(&self.workspaces, self.look(), self.nav_width());
+                self.nav.scroll_to(&entries, offset, view);
+            }
+            Scrolls::Attention => {
+                let items = attention::items(&self.workspaces);
+                self.panel.scroll_to(&items, offset, view);
+            }
+            Scrolls::Menu => {
+                if let Some(menu) = &mut self.menu {
+                    menu.scroll_to(offset, view);
+                }
+            }
+            Scrolls::Context => {
+                if let Some(Overlay::Context(menu)) = &mut self.overlay {
+                    menu.scroll_to(offset, view);
+                }
+            }
+            Scrolls::Picker => {
+                if let Some(Overlay::Picker(picker, _)) = &mut self.overlay {
+                    picker.scroll_to(offset, view);
+                }
+            }
+            Scrolls::Browser => {
+                let count = match &self.overlay {
+                    Some(Overlay::Entry(dialog)) => self.browser_rows(dialog).len(),
+                    _ => 0,
+                };
+                if let Some(Overlay::Entry(dialog)) = &mut self.overlay
+                    && let Some(browser) = &mut dialog.browser
+                {
+                    browser.scroll_to(offset, view, count);
+                }
+            }
+            Scrolls::Review => {
+                if let Some(Overlay::Review { top, .. }) = &mut self.overlay {
+                    *top = offset;
+                }
+            }
+        }
+    }
+
+    /// Draws a scrollbar on `ground` and records its track and thumb: the
+    /// thumb accent-filled when `focused`, lit under the pointer or while
+    /// it is held.
+    pub(in crate::tui) fn draw_bar(
+        &mut self,
+        buf: &mut ratatui::buffer::Buffer,
+        bar: Bar,
+        scrolls: Scrolls,
+        (focused, ground): (bool, crate::tui::style::Role),
+    ) {
+        let held = matches!(&self.pointing.drag, Some(Drag::Thumb { scrolls: held, .. }) if *held == scrolls);
+        let pointer = if scrolls.in_overlay() { self.pointing.pointer } else { self.hover_point() };
+        let lit = held || pointer.is_some_and(|at| bar.on_thumb(at));
+        crate::tui::scrollbar::draw(buf, &bar, (focused, lit), ground, &self.styles().clone());
+        self.hits.push((bar.track, Hit::Scrollbar { scrolls: scrolls.clone(), bar, thumb: false }));
+        self.hits.push((bar.thumb_rect(), Hit::Scrollbar { scrolls, bar, thumb: true }));
     }
 
     /// A command as a menu row names it: its label, and why it cannot run

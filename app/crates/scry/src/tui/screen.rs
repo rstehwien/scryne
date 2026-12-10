@@ -23,7 +23,7 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::about;
-use super::app::{App, Drag, Drop, Hit, Overlay};
+use super::app::{App, Drag, Drop, Hit, Overlay, Scrolls};
 use super::attention;
 use super::chrome::{self, Title};
 use super::commands::{Category, Cmd, Needs};
@@ -32,6 +32,7 @@ use super::icons;
 use super::menus;
 use super::model::field;
 use super::panels::{Resource, Tab};
+use super::scrollbar::{self, Bar, Extent};
 use super::style::{Role, Styles};
 use super::terminal::{self, Attach};
 
@@ -134,10 +135,13 @@ impl App {
             let target = self.capture();
             let crumb = self.breadcrumb(&target);
             let available = |cmd| self.check(cmd, &target);
-            let (rect, rows) =
+            let (rect, rows, bar) =
                 menus::render(menu, main, buf, &crumb, &available, self.styles(), self.overlay_pointer());
             self.record([(rect, Hit::Overlay)]);
             self.record(rows.into_iter().map(|(row, choice)| (row, Hit::Menu(choice))));
+            if let Some(bar) = bar {
+                self.draw_bar(buf, bar, Scrolls::Menu, (true, Role::SurfaceRaised));
+            }
         }
         // Last, so that it names what the pointer is on, overlays included.
         self.draw_status(status, buf);
@@ -278,13 +282,24 @@ impl App {
             None => self.draw_empty(group, inner, buf),
             Some(tab) => match tab.view {
                 Resource::Projects => {
+                    // Rows that overflow give their last column to the bar.
                     self.set_nav_width(usize::from(inner.width.saturating_sub(1)));
-                    let entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
+                    let mut entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
+                    let height = usize::from(inner.height);
+                    let mut rows_area = inner;
+                    if entries.iter().map(|entry| entry.lines.len()).sum::<usize>() > height {
+                        rows_area = scrollbar::beside(inner).0;
+                        self.set_nav_width(usize::from(rows_area.width.saturating_sub(1)));
+                        entries = self.nav().entries(self.workspaces(), self.look(), self.nav_width());
+                    }
                     let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
-                    let rows = self.nav_mut().render(&entries, inner, buf, &styles, hover);
+                    let rows = self.nav_mut().render(&entries, rows_area, buf, &styles, hover);
                     for (y, key) in rows {
-                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                        let row = Rect { x: inner.x, y, width: rows_area.width, height: 1 };
                         self.record([(row, Hit::NavRow { group: group.to_string(), key })]);
+                    }
+                    if let Some(bar) = Bar::vertical(inner, self.nav().extent(&entries, height)) {
+                        self.draw_bar(buf, bar, Scrolls::Navigator, (focused, Role::SurfaceNavigation));
                     }
                 }
                 Resource::Attention => {
@@ -294,10 +309,16 @@ impl App {
                         .map(|item| attention::line(self.workspaces(), item, self.glyphs(), &styles))
                         .collect();
                     let hover = self.hover_point().filter(|&(x, y)| inner.contains((x, y).into())).map(|(_, y)| y);
-                    let rows = self.panel_mut().render(&lines, &items, inner, buf, &styles, hover);
+                    let height = usize::from(inner.height);
+                    let rows_area = if lines.len() > height { scrollbar::beside(inner).0 } else { inner };
+                    let rows = self.panel_mut().render(&lines, &items, rows_area, buf, &styles, hover);
                     for (y, index) in rows {
-                        let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+                        let row = Rect { x: inner.x, y, width: rows_area.width, height: 1 };
                         self.record([(row, Hit::AttentionRow { group: group.to_string(), index })]);
+                    }
+                    let extent = Extent::new(lines.len(), height, self.panel().top());
+                    if let Some(bar) = Bar::vertical(inner, extent) {
+                        self.draw_bar(buf, bar, Scrolls::Attention, (focused, Role::SurfaceNavigation));
                     }
                 }
                 _ => {
@@ -462,8 +483,13 @@ impl App {
         };
         if let Some(term) = term {
             let cursor = terminal::draw(term, inner, buf, self.styles());
+            // Its history view shows where it is, over the last column.
+            let bar = Bar::vertical(inner, term.extent(inner.height)).filter(|_| term.history);
             if keys_here {
-                self.set_cursor(cursor);
+                self.set_cursor(cursor.filter(|(x, _)| bar.is_none_or(|bar| *x < bar.track.x)));
+            }
+            if let Some(bar) = bar {
+                self.draw_bar(buf, bar, Scrolls::Terminal(tab.id), (focused, Role::Surface));
             }
         } else if let Resource::File { workspace, path } = view {
             self.draw_document(&(workspace.clone(), path.clone()), tab.id, inner, buf);
@@ -640,6 +666,9 @@ impl App {
             Some(Drag::Divider(_)) => {
                 return (Line::styled(" Resizing: release to keep the new sizes", plain), None);
             }
+            Some(Drag::Thumb { .. }) => {
+                return (Line::styled(" Scrolling: drag along the bar, release to stop", plain), None);
+            }
             _ => {}
         }
         let mut lead = Vec::new();
@@ -787,18 +816,24 @@ impl App {
             Overlay::Picker(picker, target) => {
                 let crumb = self.breadcrumb(target);
                 let pointer = self.overlay_pointer();
-                let (rect, rows) = picker.render(area, buf, Some(&crumb), self.styles(), pointer);
+                let (rect, rows, bar) = picker.render(area, buf, Some(&crumb), self.styles(), pointer);
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, n)| (row, Hit::Picker(n))));
+                if let Some(bar) = bar {
+                    self.draw_bar(buf, bar, Scrolls::Picker, (true, Role::SurfaceRaised));
+                }
             }
             Overlay::Context(menu) => {
                 let crumb = self.breadcrumb(&menu.target);
                 let target = menu.target.clone();
                 let available = |cmd| self.check(cmd, &target);
                 let pointer = self.overlay_pointer();
-                let (rect, rows) = menu.render(area, buf, &crumb, &available, self.styles(), pointer);
+                let (rect, rows, bar) = menu.render(area, buf, &crumb, &available, self.styles(), pointer);
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
+                if let Some(bar) = bar {
+                    self.draw_bar(buf, bar, Scrolls::Context, (true, Role::SurfaceRaised));
+                }
             }
             Overlay::Copy { text, reason } => {
                 let lines = vec![
@@ -850,7 +885,7 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
             "Terminals keep their size until you resize the window, drag a divider, finish Resize split or run Fit; with another client in control, the size applies when you type here.",
         ),
         Line::from(
-            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; right-click selects the row or block under the pointer and opens its context actions.",
+            "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split group right or down, Resize split."),
     ];
