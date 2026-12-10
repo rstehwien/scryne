@@ -82,12 +82,13 @@ fn listed(app: &mut App, workspace: usize, folder: Location, entries: &[(&str, b
             name: Name::utf8(*name),
             kind: if *folder { EntryKind::Directory } else { EntryKind::File },
             hidden: false,
+            ignored: false,
             repository_id: None,
             symlink_target: None,
             version: None,
         })
         .collect();
-    let outcome = Ok(Listed { entries, next: None });
+    let outcome = Ok(Listed { entries, next: None, total: None });
     app.apply(Message { workspace, update: Update::Listed { folder, first: true, outcome } });
 }
 

@@ -177,7 +177,15 @@ fn entry(shared: &Shared, dir: &Path, child: &std::fs::DirEntry) -> FileEntry {
         .then(|| shared.files.disk.resolve(&dir.join(&name)).ok())
         .flatten()
         .and_then(|target| Files::location_of(shared, &target));
-    FileEntry { name: names::name(&name), kind, hidden, repository_id: None, symlink_target, version: None }
+    FileEntry {
+        name: names::name(&name),
+        kind,
+        hidden,
+        ignored: false,
+        repository_id: None,
+        symlink_target,
+        version: None,
+    }
 }
 
 #[cfg(windows)]
@@ -191,17 +199,26 @@ fn hidden_attribute(_: &std::fs::DirEntry) -> bool {
     false
 }
 
-/// `file.list`: a directory's entries in name order.
+/// `file.list`: a directory's entries in name order, each saying whether
+/// the rules the name index walks with leave it out (`ignored`). `.git`
+/// is never ignored: Git keeps it, and it is hidden.
 pub async fn list(shared: &Arc<Shared>, params: &FileList) -> Result<Vec<FileEntry>, RpcError> {
     let location = params.location.clone();
     blocking(shared, move |shared| {
         let place = shared.files.place(shared, &location)?;
         let dir = shared.files.disk.resolve(&place.entry).map_err(|error| fs_error(&error, "The directory"))?;
         let children = std::fs::read_dir(&dir).map_err(|error| fs_error(&error, "The directory"))?;
+        // Through a link the folder is walked on its own: a walk from the
+        // root never follows one.
+        let root = shared.workspace.root_path(&place.location.root_id).filter(|_| place.entry == dir);
+        let walked = crate::search::walked_names(root.as_deref().unwrap_or(&dir), &dir);
         let mut entries = Vec::new();
         for child in children {
             let child = child.map_err(|error| fs_error(&error, "The directory"))?;
-            entries.push((child.file_name(), entry(shared, &place.entry, &child)));
+            let mut listed = entry(shared, &place.entry, &child);
+            let name = child.file_name();
+            listed.ignored = name != ".git" && walked.as_ref().is_none_or(|walked| !walked.contains(&name));
+            entries.push((name, listed));
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(entries.into_iter().map(|(_, entry)| entry).collect())

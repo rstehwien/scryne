@@ -475,6 +475,10 @@ pub struct Page<T> {
     #[serde(deserialize_with = "nullable")]
     pub next_cursor: Option<Id>,
     pub snapshot_id: Id,
+    /// How many items the whole list holds, where the method says it does
+    /// (`file.list`). Additive in 0.2.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
+    pub total: Option<Count>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

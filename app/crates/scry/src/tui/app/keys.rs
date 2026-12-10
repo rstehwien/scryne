@@ -651,9 +651,20 @@ impl App {
         self.invoke(group.command(), Target { item, tab: None, group: Some(self.focus.clone()) })
     }
 
-    /// The selected root or folder was just expanded, or not: expanded, it
-    /// is listed again, so expanding shows what is there now.
+    /// The selected root, folder or project was just expanded, or not:
+    /// expanded, it is listed again, so expanding shows what is there now.
+    /// A project of one folder shows that folder's entries.
     fn folder_opened(&mut self) {
+        if let Some(Key::Project(workspace, project)) = &self.nav.selected
+            && self.nav.is_expanded(workspace, project)
+        {
+            let roots = self.workspace(workspace).map(|space| space.roots_of(project)).unwrap_or_default();
+            if let [root] = roots.as_slice() {
+                let (workspace, root) = (workspace.clone(), root.id.clone());
+                self.relist(&workspace, &root, &[]);
+            }
+            return;
+        }
         let Some((workspace, project, root, segments)) = self.nav.selected.as_ref().and_then(Key::folder) else {
             return;
         };

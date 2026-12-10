@@ -472,3 +472,75 @@ fn ctrl_c_at_ssh_s_question_returns_to_the_dialog() {
     assert!(shot.contains("route-test"), "{}", shot.text());
     assert!(!sandbox.alpha.profiles().contains("route-test"), "{}", sandbox.alpha.profiles());
 }
+
+/// Spec acceptance 1, the tree: atlas's one folder at the top of Files,
+/// folders first with `▸`, each changed file's letter and a mark on the
+/// folder holding a change; a changed and an unchanged file open from it;
+/// a folder expanded shows `▾` and stays expanded after a restart.
+#[test]
+fn the_files_tree_opens_changed_and_unchanged_files_and_keeps_expansion_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    let ends =
+        |shot: &Shot, text: &str, end: char| rows_with(shot, text).first().is_some_and(|(_, row)| row.ends_with(end));
+    let shot = tty.wait_until("atlas's files with their changes", |shot| {
+        ends(shot, "· TODO.md", '?') && ends(shot, "· README.md", 'M') && ends(shot, "▸ docs", '±')
+    });
+    let (files, _) = rows_with(&shot, "FILES")[0].clone();
+    let tree: Vec<String> = shot.lines()[files + 1..files + 8].iter().map(|line| row(line)).collect();
+    let starts = [
+        "   ▸ docs",
+        "   ▸ images",
+        "   ▸ src",
+        "   ▸ tools",
+        "     · CHANGELOG.md",
+        "     · README.md",
+        "     · TODO.md",
+    ];
+    for (row, start) in tree.iter().zip(starts) {
+        assert!(row.starts_with(start), "{row:?} is {start:?}…:\n{}", shot.text());
+    }
+    assert_eq!(tree[4], "     · CHANGELOG.md", "committed, so no letter");
+
+    // An unchanged file and a changed one open from the tree.
+    tty.click(shot.locate("CHANGELOG.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("Unpushed: the sandbox fixtures.");
+    tty.click(tty.shot().locate("· README.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("A fixture repository for the Scry TUI");
+
+    // A folder expanded, its staged change lettered, kept across a restart.
+    tty.click(tty.shot().locate("▸ docs"));
+    tty.key(Key::Right);
+    tty.wait_until("docs expanded", |shot| ends(shot, "▾ docs", '±') && ends(shot, "· design.md", 'M'));
+    tty.key(Key::Ctrl('q'));
+    tty.wait_until("the shell's own screen", |shot| shot.screen.active == scryne_protocol::screen::ScreenName::Primary);
+    let again = sandbox.started(120, 40);
+    again.wait_until("docs still expanded", |shot| ends(shot, "▾ docs", '±') && ends(shot, "· design.md", 'M'));
+    let state = std::fs::read_to_string(sandbox.alpha.client.join("tui-state.toml")).unwrap();
+    assert!(state.contains("expanded_folders") && state.contains("\"docs\""), "{state}");
+}
+
+/// Spec acceptance 1: a folder of 2005 files lists its first 2000, then a
+/// row saying how many more there are and that Find file reaches them.
+#[test]
+fn a_folder_of_2005_files_lists_2000_and_says_how_many_more_find_file_reaches() {
+    let sandbox = Sandbox::new();
+    let many = sandbox.alpha.work.join("notes").join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for n in 0..2005 {
+        std::fs::write(many.join(format!("entry-{n:04}.md")), "").unwrap();
+    }
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("▸ ◇ notes"));
+    tty.key(Key::Right);
+    tty.click(tty.wait_for("▸ many").locate("many"));
+    tty.key(Key::Right);
+    tty.wait_for("entry-0000.md");
+    tty.key(Key::End);
+    let shot = tty.wait_for("5 more entries; Find");
+    assert!(shot.contains("entry-1999.md") && !shot.contains("entry-2000.md"), "{}", shot.text());
+}

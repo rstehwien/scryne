@@ -80,6 +80,8 @@ pub enum FileCommand {
 pub struct Listed {
     pub entries: Vec<FileEntry>,
     pub next: Option<Id>,
+    /// How many entries the folder holds, when the daemon says.
+    pub total: Option<u32>,
 }
 
 /// What the check before a new file's draft found.
@@ -338,9 +340,11 @@ impl Files {
                 if let Some(cursor) = &cursor {
                     params["cursor"] = json!(cursor);
                 }
-                let outcome = ask::<Page<FileEntry>>(session, "file.list", params)
-                    .await?
-                    .map(|page| Listed { entries: page.items, next: page.next_cursor });
+                let outcome = ask::<Page<FileEntry>>(session, "file.list", params).await?.map(|page| Listed {
+                    entries: page.items,
+                    next: page.next_cursor,
+                    total: page.total,
+                });
                 out.send(Update::Listed { folder, first: cursor.is_none(), outcome })?;
             }
             FileCommand::Names { request, project, query, limit } => {

@@ -3,8 +3,12 @@
 //! Agents, Shells and Files. An Agents or Shells group of one row draws that
 //! row in its label's place, and a group with nothing in it is not drawn.
 //! Sessions outside every project sit under the workspace's `No project`.
-//! Files lists each root; a root or folder expanded shows its entries as
-//! they were last listed ([`super::browse`]), folders first.
+//! Files is one tree: a project of one folder shows that folder's entries
+//! at its top, its branch on the project's row; a project of several shows
+//! a row for each folder, with its branch. A folder expanded shows its
+//! entries as they were last listed ([`super::browse`]), folders first,
+//! each changed file with its Git status letter and each folder holding a
+//! change with a mark.
 //!
 //! Several workspaces may be expanded at once. In Focus mode, on by
 //! default, only the active project is expanded; activating another
@@ -26,7 +30,7 @@ use serde_json::Value;
 use super::commands::Cmd;
 use super::glyphs::{Glyph, Glyphs};
 use super::icons;
-use super::model::{Link, Workspace, field};
+use super::model::{Branch, Link, Workspace, field};
 use super::scrollbar::Extent;
 use super::style::{Role, Styles};
 use super::summary::{self, Need, need};
@@ -175,12 +179,13 @@ impl Key {
 }
 
 /// Where listed entries are: the workspace, the project showing them and
-/// the root they are under.
+/// the root they are under, with the changed files below that root.
 #[derive(Clone, Copy)]
 struct Under<'a> {
     workspace: &'a Workspace,
     project: &'a Id,
     root: &'a Id,
+    changes: &'a BTreeMap<Vec<String>, String>,
 }
 
 /// One selectable row, which may take several screen lines.
@@ -372,12 +377,40 @@ impl Navigator {
         self.expanded_folders.contains(&(workspace.to_string(), project.clone(), root.clone(), segments.to_vec()))
     }
 
-    /// Whether a root or folder's entries are on the navigator now: its
-    /// workspace, project and every folder above it expanded.
-    pub fn folder_shown(&self, workspace: &str, project: &Id, root: &Id, segments: &[String]) -> bool {
-        !self.collapsed_workspaces.contains(workspace)
-            && self.is_expanded(workspace, project)
-            && (0..=segments.len()).all(|depth| self.folder_expanded(workspace, project, root, &segments[..depth]))
+    /// The roots and folders whose entries are on the navigator now, as
+    /// workspace, project, root and the names below it: under an expanded
+    /// project of a shown workspace, a project's one root always, another
+    /// root when its row is expanded, and a folder when it and every folder
+    /// above it are.
+    pub fn shown_folders(&self, workspaces: &[Workspace]) -> Vec<(String, Id, Id, Vec<String>)> {
+        let mut shown = Vec::new();
+        for workspace in workspaces.iter().filter(|workspace| !workspace.hidden) {
+            let name = &workspace.name;
+            if self.collapsed_workspaces.contains(name) {
+                continue;
+            }
+            for project in workspace.projects() {
+                if !self.is_expanded(name, &project.id) {
+                    continue;
+                }
+                let roots = workspace.roots_of(&project.id);
+                for root in &roots {
+                    if roots.len() > 1 && !self.folder_expanded(name, &project.id, &root.id, &[]) {
+                        continue;
+                    }
+                    shown.push((name.clone(), project.id.clone(), root.id.clone(), Vec::new()));
+                    let open = |segments: &[String]| self.folder_expanded(name, &project.id, &root.id, segments);
+                    for (_, _, _, segments) in self.expanded_folders.iter().filter(|(w, p, r, segments)| {
+                        w == name && *p == project.id && r == &root.id && !segments.is_empty()
+                    }) {
+                        if (1..segments.len()).all(|depth| open(&segments[..depth])) {
+                            shown.push((name.clone(), project.id.clone(), root.id.clone(), segments.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        shown
     }
 
     /// Expands, collapses (`Some`) or toggles the selected root or folder;
@@ -564,8 +597,9 @@ impl Navigator {
         }
     }
 
-    /// A project's sub-header: marker, icon, name and at the right its
-    /// badges. Expanded, its Agents, Shells and Files.
+    /// A project's sub-header: marker, icon, name, its one folder's branch
+    /// when it fits, and at the right its badges. Expanded, its Agents,
+    /// Shells and Files.
     fn project_entries(
         &self,
         workspace: &Workspace,
@@ -579,12 +613,21 @@ impl Navigator {
         let expanded = self.is_expanded(name, id);
         let styles = look.styles;
         let role = if self.is_active(name, id) { Role::TextAccent } else { Role::Text };
-        let left = vec![
+        let roots = workspace.roots_of(id);
+        let mut left = vec![
             Span::styled(format!("{} ", marker(expanded)), styles.of(Role::TextMuted)),
             Span::styled(format!("{} ", look.glyphs.get(Glyph::Project)), styles.of(Role::TextAccent)),
             Span::styled(workspace.project_name(id), styles.of(role)),
         ];
         let right = badges(workspace, id, look.glyphs, styles);
+        if let [root] = roots.as_slice()
+            && let Some(branch) = workspace.branch(root)
+        {
+            let branch = Span::styled(format!("  {}", branch_text(look.glyphs, &branch)), styles.of(Role::TextMuted));
+            if fits(&left, &branch, &right, width) {
+                left.push(branch);
+            }
+        }
         let mut entry = Entry::row(Key::Project(name.clone(), id.clone()), aligned(left, right, width), 2);
         entry.ground = Some(Role::SurfaceRaised);
         entries.push(entry);
@@ -593,12 +636,19 @@ impl Navigator {
         }
         let before = entries.len();
         session_groups(workspace, Some(id), look, width, entries);
-        let roots = workspace.roots_of(id);
         if !roots.is_empty() {
             entries.push(label(name, Some(id), Group::Files, look, width));
         }
-        for root in roots {
-            self.root_entries(workspace, id, root, look, width, entries);
+        if let [root] = roots.as_slice() {
+            let changes = workspace.changes_under(root);
+            let under = Under { workspace, project: id, root: &root.id, changes: &changes };
+            self.folder_entries(under, &[], 3, (look, width), entries);
+        } else {
+            let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
+            for (root, own) in roots.iter().zip(&names) {
+                let shared = names.iter().filter(|name| *name == own).count() > 1;
+                self.root_entries(workspace, id, root, shared, (look, width), entries);
+            }
         }
         if entries.len() == before {
             let text = "No folders, agents or shells";
@@ -606,77 +656,110 @@ impl Navigator {
         }
     }
 
-    /// A root's row under Files, and its entries when expanded.
+    /// A project folder's row under Files: marker, icon and the folder's
+    /// name, its parent's too when another folder of the project shares the
+    /// name (`shared`), and at the right its branch, or that it is missing.
+    /// Expanded, its entries.
     fn root_entries(
         &self,
         workspace: &Workspace,
         project: &Id,
         root: &Row,
-        look: Look<'_>,
-        width: usize,
+        shared: bool,
+        (look, width): (Look<'_>, usize),
         entries: &mut Vec<Entry>,
     ) {
         const LEAD: usize = 3;
         let name = &workspace.name;
+        let styles = look.styles;
         let expanded = self.folder_expanded(name, project, &root.id, &[]);
         let right = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
-            vec![Span::styled(mark(look.glyphs, Glyph::Stale, "missing"), look.styles.of(Role::AttentionStale))]
+            vec![Span::styled(mark(look.glyphs, Glyph::Stale, "missing"), styles.of(Role::AttentionStale))]
+        } else if let Some(branch) = workspace.branch(root) {
+            vec![Span::styled(branch_text(look.glyphs, &branch), styles.of(Role::TextMuted))]
         } else {
             Vec::new()
         };
-        let right_width: usize = right.iter().map(Span::width).sum();
-        let lead = format!("{}{}", spaces(LEAD), folder_mark(look.glyphs, expanded));
-        // A path too long keeps its end.
-        let room =
-            width.saturating_sub(super::glyphs::width(&lead) + if right.is_empty() { 0 } else { right_width + 2 });
-        let path = super::chrome::fit_path(field(root, "displayPath").unwrap_or_default(), room);
-        let row = aligned(vec![Span::raw(lead), Span::raw(path)], right, width);
-        entries.push(Entry::row(Key::Root(name.clone(), project.clone(), root.id.clone()), row, 1));
+        let mut left = vec![
+            Span::raw(format!("{}{}", spaces(LEAD), folder_mark(look.glyphs, expanded))),
+            Span::styled(folder_name(root), styles.of(Role::Text)),
+        ];
+        if shared && let Some(parent) = parent_name(root) {
+            left.push(Span::styled(format!("  {parent}"), styles.of(Role::TextMuted)));
+        }
+        entries.push(Entry::row(
+            Key::Root(name.clone(), project.clone(), root.id.clone()),
+            aligned(left, right, width),
+            1,
+        ));
         if expanded {
-            let under = Under { workspace, project, root: &root.id };
-            self.folder_entries(under, &[], LEAD + 2, look, entries);
+            let changes = workspace.changes_under(root);
+            let under = Under { workspace, project, root: &root.id, changes: &changes };
+            self.folder_entries(under, &[], LEAD + 2, (look, width), entries);
         }
     }
 
     /// A listed root or folder's entries at `lead` cells, folders first,
-    /// each expanded folder's entries under it, then at most one note.
+    /// each expanded folder's entries under it, then at most one note. A
+    /// changed file shows its status letter at the right and an ignored one
+    /// `!`; a folder holding a change shows a mark there. Ignored names draw
+    /// in `git.ignored`, hidden ones in `text.muted`.
     fn folder_entries(
         &self,
         under: Under<'_>,
         segments: &[String],
         lead: usize,
-        look: Look<'_>,
+        (look, width): (Look<'_>, usize),
         entries: &mut Vec<Entry>,
     ) {
-        let Under { workspace, project, root } = under;
+        let Under { workspace, project, root, changes } = under;
         let name = &workspace.name;
         let glyphs = look.glyphs;
+        let styles = look.styles;
         let listing = workspace.listings.get(&(root.clone(), segments.to_vec())).filter(|listing| listing.listed);
         let mut shown = 0;
         for entry in listing.map(|listing| listing.entries.as_slice()).unwrap_or_default() {
             let mut child = segments.to_vec();
             child.push(entry.name.clone());
             shown += 1;
+            let role = if entry.ignored {
+                Role::GitIgnored
+            } else if entry.hidden {
+                Role::TextMuted
+            } else {
+                Role::Text
+            };
             if entry.folder {
                 let expanded = self.folder_expanded(name, project, root, &child);
-                let line = Line::from(vec![
+                let left = vec![
                     Span::raw(format!("{}{}", spaces(lead), folder_mark(glyphs, expanded))),
-                    Span::raw(entry.name.clone()),
-                ]);
+                    Span::styled(entry.name.clone(), styles.of(role)),
+                ];
+                let right = if holds_change(changes, &child) {
+                    vec![Span::styled(glyphs.get(Glyph::Changed).to_string(), styles.of(summary::role(Glyph::Changed)))]
+                } else {
+                    Vec::new()
+                };
                 let key = Key::Folder(name.clone(), project.clone(), root.clone(), child.clone());
-                entries.push(Entry::row(key, (line, None), 1));
+                entries.push(Entry::row(key, aligned(left, right, width), 1));
                 if expanded {
-                    self.folder_entries(under, &child, lead + 2, look, entries);
+                    self.folder_entries(under, &child, lead + 2, (look, width), entries);
                 }
             } else {
                 let link = if entry.link { " →" } else { "" };
-                let line = Line::from(vec![
+                let left = vec![
                     Span::raw(format!("{}  {} ", spaces(lead), icons::file(glyphs, &entry.name))),
-                    Span::raw(entry.name.clone()),
+                    Span::styled(entry.name.clone(), styles.of(role)),
                     Span::raw(link),
-                ]);
+                ];
+                let status = changes.get(&child).and_then(|status| status_letter(status));
+                let right = match status {
+                    Some((letter, role)) => vec![Span::styled(letter, styles.of(role))],
+                    None if entry.ignored => vec![Span::styled("!", styles.of(Role::GitIgnored))],
+                    None => Vec::new(),
+                };
                 let key = Key::File(name.clone(), project.clone(), root.clone(), child);
-                entries.push(Entry::row(key, (line, None), 1));
+                entries.push(Entry::row(key, aligned(left, right, width), 1));
             }
         }
         let text = match listing {
@@ -689,7 +772,10 @@ impl Navigator {
                 } else if listing.loading || (listing.stale && workspace.live() && shown == 0) {
                     parts.push(if shown == 0 { "Listing…".into() } else { "Listing more…".into() });
                 } else if listing.capped() {
-                    parts.push(format!("The first {shown} entries; Find file reaches the rest"));
+                    parts.push(match listing.more() {
+                        Some(more) => format!("{more} more entries; Find file reaches them"),
+                        None => format!("The first {shown} entries; Find file reaches the rest"),
+                    });
                 } else if shown == 0 && listing.unnamed == 0 {
                     parts.push("Empty folder".into());
                 }
@@ -957,6 +1043,63 @@ fn note_entry(key: Key, text: &str, lead: usize, look: Look<'_>) -> Entry {
     Entry::new(key, vec![Line::styled(format!("{}{text}", spaces(lead)), look.styles.of(Role::TextMuted))])
 }
 
+/// Whether `extra` fits on a row after `left`, with `right` at its end.
+fn fits(left: &[Span<'_>], extra: &Span<'_>, right: &[Span<'_>], width: usize) -> bool {
+    let used: usize = left.iter().map(Span::width).sum::<usize>() + extra.width();
+    let right_width: usize = right.iter().map(Span::width).sum();
+    used <= width.saturating_sub(MARGIN + if right.is_empty() { 0 } else { right_width + 1 })
+}
+
+/// A branch as a row shows it: `main ↑1 ↓2`, counts of none left out.
+fn branch_text(glyphs: &Glyphs, branch: &Branch) -> String {
+    let mut parts = vec![branch.head.clone()];
+    for (glyph, count) in [(Glyph::Ahead, branch.ahead), (Glyph::Behind, branch.behind)] {
+        if count > 0 {
+            let sign = glyphs.get(glyph);
+            parts.push(if glyphs.is_ascii() { format!("{sign} {count}") } else { format!("{sign}{count}") });
+        }
+    }
+    parts.join(" ")
+}
+
+/// A project folder's name: the last folder of its host path.
+fn folder_name(root: &Row) -> String {
+    let path = field(root, "displayPath").unwrap_or_default();
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()).unwrap_or(path).to_string()
+}
+
+/// The folder a project folder sits in, by name.
+fn parent_name(root: &Row) -> Option<String> {
+    let path = field(root, "displayPath")?.trim_end_matches(['/', '\\']);
+    let mut names = path.rsplit(['/', '\\']).filter(|name| !name.is_empty());
+    names.next()?;
+    names.next().map(str::to_string)
+}
+
+/// Whether a changed file sits somewhere below the folder `segments`.
+fn holds_change(changes: &BTreeMap<Vec<String>, String>, segments: &[String]) -> bool {
+    use std::ops::Bound;
+    changes
+        .range::<[String], _>((Bound::Excluded(segments), Bound::Unbounded))
+        .next()
+        .is_some_and(|(path, _)| path.len() > segments.len() && path.starts_with(segments))
+}
+
+/// A Git status word's letter and the role it draws in: A, M, D, R, `?`
+/// for untracked and `U` for a conflict, as `git status` prints them.
+pub fn status_letter(status: &str) -> Option<(&'static str, Role)> {
+    Some(match status {
+        "added" => ("A", Role::GitAdded),
+        "modified" => ("M", Role::GitModified),
+        "deleted" => ("D", Role::GitDeleted),
+        "renamed" => ("R", Role::GitRenamed),
+        "untracked" => ("?", Role::GitUntracked),
+        "conflict" => ("U", Role::GitConflict),
+        _ => return None,
+    })
+}
+
 /// A workspace band's right part: its route word and connection mark:
 /// `●` connected, `◌` connecting, and once it is lost, `◌ stale` while it
 /// keeps rows, then `⊘` unreachable, or `✗` when it refused.
@@ -1143,7 +1286,7 @@ mod tests {
     use super::super::app::text;
     use super::super::glyphs::GlyphSet;
     use super::super::model::fixtures::*;
-    use super::super::model::{ChangedFile, Changes, RouteKind, Update};
+    use super::super::model::{Branch, ChangedFile, Changes, RouteKind, Update};
     use super::super::style;
     use super::*;
 
@@ -1206,7 +1349,7 @@ mod tests {
             texts(&nav.entries(&workspaces, look(&glyphs), 40)),
             [
                 "▣ alpha                         local ●",
-                "▸ ◇ atlas                           ? 1",
+                "▸ ◇ atlas  main ↑1                  ? 1",
                 "▸ ◇ notes",
                 "",
                 "▣ beta                            wss ●",
@@ -1219,10 +1362,10 @@ mod tests {
             shown,
             [
                 "▣ alpha                         local ●",
-                "▾ ◇ atlas                           ? 1",
+                "▾ ◇ atlas  main ↑1                  ? 1",
                 "  ◆ fixture agent               ? input",
                 "  FILES                               +",
-                "   ▸ /s/atlas",
+                "     Listing…",
                 "▸ ◇ notes",
                 "",
                 "▣ beta                            wss ●",
@@ -1231,7 +1374,7 @@ mod tests {
         );
         nav.activate("beta", &id("p9"));
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
-        assert!(shown.contains(&"▸ ◇ atlas                           ? 1".to_string()), "{shown:?}");
+        assert!(shown.contains(&"▸ ◇ atlas  main ↑1                  ? 1".to_string()), "{shown:?}");
         assert!(shown.contains(&"▾ ◇ beacon".to_string()));
         assert!(shown.contains(&"  No folders, agents or shells".to_string()), "{shown:?}");
         nav.toggle_focus_mode();
@@ -1247,10 +1390,11 @@ mod tests {
         let mut archology = Workspace::new("archology", id("w1"), true);
         archology.apply(
             Update::Snapshot(vec![
-                project("p1", "tab-strip", &["r1"]),
+                project("p1", "tab-strip", &["r1", "r3"]),
                 project("p2", "theme-roles", &["r2"]),
                 root("r1", "/s/scryne", Some("g1")),
                 root("r2", "/s/protocol", None),
+                root("r3", "/s/fresh", None),
                 repository("g1", "r1", [1, 2, 0, 0], 1),
                 profile("cc", "Claude Code", true),
                 profile("fa", "Fixture agent", true),
@@ -1286,7 +1430,7 @@ mod tests {
         nav.collapsed_workspaces.insert("devbox".into());
         nav.select(Key::Session("archology".into(), Some(id("p1")), id("s4444")));
         let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
-        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 16));
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 17));
         assert_eq!(
             text(&buffer),
             [
@@ -1299,7 +1443,8 @@ mod tests {
                 "    ❯ zsh                      ↻",
                 "›   ❯ cargo watch              ↻",
                 "   FILES                       +",
-                "    ▸ /s/scryne",
+                "    ▸ scryne             main ↑1",
+                "    ▸ fresh",
                 " ▸ ◇ theme-roles             ● 1",
                 "",
                 " ▣ build-host              ssh ●",
@@ -1317,11 +1462,13 @@ mod tests {
         assert_eq!(at(1, 0).fg, tokyo.of(Role::WorkspaceRoute).fg, "the route icon");
         assert_eq!(at(31, 0).fg, tokyo.of(Role::WorkspaceConnected).fg, "the connection mark");
         assert_eq!(at(25, 0).fg, tokyo.of(Role::TextMuted).fg, "the route word");
-        assert_eq!(at(23, 15).fg, tokyo.of(Role::AttentionStale).fg, "stale");
-        assert_eq!(at(31, 15).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
+        assert_eq!(at(23, 16).fg, tokyo.of(Role::AttentionStale).fg, "stale");
+        assert_eq!(at(31, 16).fg, tokyo.of(Role::WorkspaceDisconnected).fg, "unreachable");
         // The active project's name in text.accent; its badges in their roles.
         assert_eq!(at(5, 1).fg, tokyo.of(Role::TextAccent).fg);
-        assert_eq!(at(5, 10).fg, tokyo.of(Role::Text).fg, "another project's name");
+        assert_eq!(at(5, 11).fg, tokyo.of(Role::Text).fg, "another project's name");
+        // A project folder's branch in text.muted.
+        assert_eq!(at(26, 9).fg, tokyo.of(Role::TextMuted).fg);
         assert_eq!(at(25, 1).fg, tokyo.of(Role::AttentionInput).fg);
         assert_eq!(at(29, 1).fg, tokyo.of(Role::GitModified).fg);
         // Labels and their `+` in text.muted.
@@ -1365,7 +1512,7 @@ mod tests {
                 "   ❯ zsh                      ↻",
                 "   ❯ cargo watch              ↻",
                 "  FILES                       +",
-                "   ▸ /s/scryne",
+                "   ▸ scryne             main ↑1",
             ]
         );
         // One shell too: neither group has a label.
@@ -1377,7 +1524,7 @@ mod tests {
         let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
         assert_eq!(
             &shown[1..4],
-            ["▾ ◇ tab-strip               ± 3", "  FILES                       +", "   ▸ /s/scryne"]
+            ["▾ ◇ tab-strip               ± 3", "  FILES                       +", "   ▸ scryne             main ↑1"]
         );
     }
 
@@ -1408,7 +1555,7 @@ mod tests {
             &shown[..8],
             [
                 "▣ alpha                         local ●",
-                "▸ ◇ atlas                           ? 1",
+                "▸ ◇ atlas  main ↑1                  ? 1",
                 "▸ ◇ notes",
                 "  No project",
                 "  ◆ loose agent                ○ exited",
@@ -1569,7 +1716,7 @@ mod tests {
             texts(&nav.entries(&workspaces, Look { glyphs: &glyphs, styles: &Styles::terminal(false), now }, 40));
         assert_eq!(
             &shown[..3],
-            ["▣ alpha                         local ●", "▸ ◇ atlas                           ? 1", "▸ ◇ notes"]
+            ["▣ alpha                         local ●", "▸ ◇ atlas  main ↑1                  ? 1", "▸ ◇ notes"]
         );
         assert_eq!(
             &shown[3..],
@@ -1622,6 +1769,233 @@ mod tests {
         assert_eq!(nav.extent(&entries, 4).offset, total - 4, "the view starts where it was scrolled to");
         assert_eq!(shown.iter().filter(|row| row.starts_with('›')).count(), 1, "the selection is shown: {shown:?}");
         assert!(shown.last().is_some_and(|row| row.starts_with(" ▸ ◇ beacon")), "{shown:?}");
+    }
+
+    /// A folder's entries as the daemon lists them: name, folder, hidden
+    /// and ignored.
+    fn list(workspace: &mut Workspace, root: &str, segments: &[&str], entries: &[(&str, bool, bool, bool)]) {
+        use scryne_protocol::methods::{EntryKind, FileEntry};
+        use scryne_protocol::types::{Location, Name};
+        let entries = entries
+            .iter()
+            .map(|&(name, folder, hidden, ignored)| FileEntry {
+                name: Name::utf8(name),
+                kind: if folder { EntryKind::Directory } else { EntryKind::File },
+                hidden,
+                ignored,
+                repository_id: None,
+                symlink_target: None,
+                version: None,
+            })
+            .collect();
+        let folder = Location {
+            workspace_id: workspace.workspace_id.clone(),
+            root_id: id(root),
+            segments: segments.iter().map(|name| Name::utf8(*name)).collect(),
+        };
+        let outcome = Ok(super::super::fetch::Listed { entries, next: None, total: None });
+        workspace.apply(Update::Listed { folder, first: true, outcome }, Instant::now());
+    }
+
+    fn changed(path: &str, status: &str) -> ChangedFile {
+        ChangedFile { path: path.into(), status: status.into(), staged: false, unstaged: true }
+    }
+
+    /// One folder's project shows its entries at the top of Files and its
+    /// branch on the project's row; a project of several shows a row for
+    /// each, by name (its parent's too when two share one), its branch with
+    /// ahead and behind at the right, and lists a folder's entries only
+    /// once it is expanded.
+    #[test]
+    fn one_folder_shows_its_entries_at_the_top_and_several_show_a_row_each_with_its_branch() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        let mut behind = repository("g2", "r2", [0; 4], 0);
+        behind.value.insert("behind".into(), json!(2));
+        let mut detached = repository("g3", "r3", [0; 4], 0);
+        detached.value.insert("head".into(), json!("0123456789abcdef"));
+        detached.value.insert("detached".into(), json!(true));
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &["r1"]),
+                project("p2", "notes", &["r2", "r3", "r4"]),
+                root("r1", "/s/atlas", Some("g1")),
+                root("r2", "/s/one/notes", Some("g2")),
+                root("r3", "/s/two/notes", Some("g3")),
+                root("r4", "/s/plain", None),
+                repository("g1", "r1", [0; 4], 1),
+                behind,
+                detached,
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        list(&mut alpha, "r1", &[], &[("README.md", false, false, false), ("docs", true, false, false)]);
+        let mut workspaces = vec![alpha];
+        let glyphs = glyphs();
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(
+            &shown[1..5],
+            ["▾ ◇ atlas  main ↑1", "  FILES                               +", "   ▸ docs", "     · README.md"]
+        );
+        assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p1"), id("r1"), Vec::new())]);
+        // Too narrow for the branch: the name keeps its room.
+        assert_eq!(texts(&nav.entries(&workspaces, look(&glyphs), 14))[1], "▾ ◇ atlas");
+
+        nav.activate("alpha", &id("p2"));
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(
+            &shown[2..],
+            [
+                "▾ ◇ notes",
+                "  FILES                               +",
+                "   ▸ notes  one                 main ↓2",
+                "   ▸ notes  two                 0123456",
+                "   ▸ plain",
+            ]
+        );
+        assert!(nav.shown_folders(&workspaces).is_empty(), "nothing listed while collapsed");
+        nav.select(Key::Root("alpha".into(), id("p2"), id("r4")));
+        assert!(nav.toggle_folder(None));
+        assert_eq!(nav.shown_folders(&workspaces), [("alpha".into(), id("p2"), id("r4"), Vec::new())]);
+        list(&mut workspaces[0], "r4", &[], &[("todo.md", false, false, false)]);
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 40));
+        assert_eq!(&shown[6..], ["   ▾ plain", "       · todo.md"]);
+
+        // Ahead and behind in ASCII are words.
+        let ascii = Glyphs::new(GlyphSet::Ascii, &BTreeMap::new()).0;
+        let branch = Branch { head: "main".into(), ahead: 1, behind: 2 };
+        assert_eq!(branch_text(&ascii, &branch), "main ahead 1 behind 2");
+        assert_eq!(branch_text(&glyphs, &branch), "main ↑1 ↓2");
+    }
+
+    /// Folders first and files after, each by name ignoring case; each
+    /// changed file's letter in its `git.*` role, a mark on each folder
+    /// holding a change, `!` on an ignored file, ignored names in
+    /// `git.ignored` and hidden ones in `text.muted`.
+    #[test]
+    fn status_letters_change_marks_and_hidden_and_ignored_entries_draw_in_their_roles() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &["r1"]),
+                root("r1", "/s/atlas", Some("g1")),
+                repository("g1", "r1", [1, 1, 1, 0], 0),
+            ]),
+            now,
+        );
+        alpha.apply(Update::Link(Link::Connected), now);
+        let files = vec![
+            changed("README.md", "modified"),
+            changed("added.rs", "added"),
+            changed("c.md", "conflict"),
+            changed("gone.md", "deleted"),
+            changed("renamed.md", "renamed"),
+            changed("src/deep/new.rs", "untracked"),
+        ];
+        alpha.apply(Update::Repository { id: id("g1"), changes: Some(Changes { files, truncated: false }) }, now);
+        list(
+            &mut alpha,
+            "r1",
+            &[],
+            &[
+                (".env", false, true, false),
+                (".github", true, true, false),
+                ("README.md", false, false, false),
+                ("Zed.md", false, false, false),
+                ("added.rs", false, false, false),
+                ("c.md", false, false, false),
+                ("debug.log", false, false, true),
+                ("renamed.md", false, false, false),
+                ("src", true, false, false),
+                ("target", true, false, true),
+            ],
+        );
+        let workspaces = vec![alpha];
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let tokyo = Styles::new(style::built_in("tokyo-night").unwrap(), true);
+        let buffer = drawn(&mut nav, &workspaces, &tokyo, (34, 16));
+        assert_eq!(
+            &text(&buffer)[2..13],
+            [
+                "   FILES                       +",
+                "    ▸ .github",
+                "    ▸ src                      ±",
+                "    ▸ target",
+                "      · .env",
+                "      · added.rs               A",
+                "      · c.md                   U",
+                "      · debug.log              !",
+                "      · README.md              M",
+                "      · renamed.md             R",
+                "      · Zed.md",
+            ]
+        );
+        let at = |x: u16, y: u16| buffer.cell((x, y)).unwrap().style().fg;
+        assert_eq!(at(31, 4), tokyo.of(Role::GitModified).fg, "a folder holding a change");
+        assert_eq!(at(31, 7), tokyo.of(Role::GitAdded).fg);
+        assert_eq!(at(31, 8), tokyo.of(Role::GitConflict).fg);
+        assert_eq!(at(31, 9), tokyo.of(Role::GitIgnored).fg);
+        assert_eq!(at(31, 10), tokyo.of(Role::GitModified).fg);
+        assert_eq!(at(31, 11), tokyo.of(Role::GitRenamed).fg);
+        assert_eq!(at(8, 9), tokyo.of(Role::GitIgnored).fg, "an ignored file's name");
+        assert_eq!(at(6, 5), tokyo.of(Role::GitIgnored).fg, "an ignored folder's name");
+        assert_eq!(at(6, 3), tokyo.of(Role::TextMuted).fg, "a hidden folder's name");
+        assert_eq!(at(8, 6), tokyo.of(Role::TextMuted).fg, "a hidden file's name");
+        assert_eq!(at(8, 12), tokyo.of(Role::Text).fg, "an unchanged file's name");
+        // Untracked deep below: each folder above it marked, the file `?`.
+        let mut workspaces = workspaces;
+        list(&mut workspaces[0], "r1", &["src"], &[("deep", true, false, false)]);
+        list(&mut workspaces[0], "r1", &["src", "deep"], &[("new.rs", false, false, false)]);
+        for segments in [vec!["src".to_string()], vec!["src".to_string(), "deep".to_string()]] {
+            nav.expanded_folders.insert(("alpha".into(), id("p1"), id("r1"), segments));
+        }
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&workspaces, look(&glyphs), 32));
+        let at = |name: &str| shown.iter().find(|row| row.contains(name)).unwrap().clone();
+        assert_eq!(at("deep"), "     ▾ deep                   ±");
+        assert_eq!(at("new.rs"), "         · new.rs             ?");
+    }
+
+    /// A folder lists its first 2000 entries, then says how many more the
+    /// daemon counts and that Find file reaches them.
+    #[test]
+    fn a_folder_past_2000_entries_says_how_many_more_find_file_reaches() {
+        use scryne_protocol::methods::{EntryKind, FileEntry};
+        use scryne_protocol::types::{Location, Name};
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(Update::Snapshot(vec![project("p1", "atlas", &["r1"]), root("r1", "/s/atlas", None)]), now);
+        alpha.apply(Update::Link(Link::Connected), now);
+        let folder = Location { workspace_id: id("w1"), root_id: id("r1"), segments: Vec::new() };
+        let mut total = 0;
+        for page in 0..10 {
+            let entries: Vec<FileEntry> = (0..200)
+                .map(|n| FileEntry {
+                    name: Name::utf8(format!("f{:04}.md", page * 200 + n)),
+                    kind: EntryKind::File,
+                    hidden: false,
+                    ignored: false,
+                    repository_id: None,
+                    symlink_target: None,
+                    version: None,
+                })
+                .collect();
+            total += entries.len();
+            let outcome = Ok(super::super::fetch::Listed { entries, next: Some(id("c1")), total: Some(2005) });
+            alpha.apply(Update::Listed { folder: folder.clone(), first: page == 0, outcome }, now);
+        }
+        assert_eq!(total, 2000);
+        let mut nav = Navigator::default();
+        nav.activate("alpha", &id("p1"));
+        let glyphs = glyphs();
+        let shown = texts(&nav.entries(&[alpha], look(&glyphs), 60));
+        assert_eq!(shown.last().map(String::as_str), Some("     5 more entries; Find file reaches them"));
+        assert_eq!(shown.len(), 2 + 1 + 2000 + 1);
     }
 
     #[test]

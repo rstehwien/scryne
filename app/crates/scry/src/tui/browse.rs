@@ -1,5 +1,5 @@
-//! Browsing and finding files: each root's folders listed on expansion in
-//! the navigator's Files section, and Find file's matches from the
+//! Browsing and finding files: each project's Files tree listed as the
+//! navigator shows it, and Find file's matches from the
 //! daemon's name index beside the active project's changes.
 //!
 //! Nothing here does I/O. Listings and name searches are worker commands
@@ -35,13 +35,21 @@ pub struct Entry {
     pub folder: bool,
     /// A link, opened as the file it names.
     pub link: bool,
+    /// A dot name, or hidden by the host's own attribute.
+    pub hidden: bool,
+    /// Left out by the ignore rules the daemon's name index walks with.
+    pub ignored: bool,
 }
 
 /// What the TUI knows of a folder's entries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
-    /// Folders first, then files, each in the daemon's name order.
+    /// Folders first, then files, each by name ignoring case.
     pub entries: Vec<Entry>,
+    /// How many entries the folder holds, when the daemon says.
+    pub total: Option<u32>,
+    /// How many entries the pages so far held, shown or not.
+    pub received: usize,
     /// The cursor of the next page, while there is one.
     pub next: Option<Id>,
     /// A page has been asked for and not answered.
@@ -76,6 +84,12 @@ impl Listing {
         self.next.is_some() && self.entries.len() >= LIST_MOST
     }
 
+    /// How many entries past those listed the folder holds, when known.
+    pub fn more(&self) -> Option<usize> {
+        let total = usize::try_from(self.total?).ok()?;
+        Some(total.saturating_sub(self.received))
+    }
+
     /// The connection went: a page in flight never arrives, and the
     /// folder is listed again once connected.
     pub fn lost(&mut self) {
@@ -95,13 +109,18 @@ impl Listing {
                 if first {
                     self.entries.clear();
                     self.unnamed = 0;
+                    self.received = 0;
+                    self.total = None;
                 }
                 self.error = None;
+                self.total = page.total.or(self.total);
+                self.received += page.entries.len();
                 for entry in page.entries {
                     self.push(entry);
                 }
-                // Stable: folders first, each kind keeping the daemon's order.
-                self.entries.sort_by_key(|entry| !entry.folder);
+                // Folders first, then files, each by name ignoring case;
+                // names equal but for case in the daemon's order.
+                self.entries.sort_by_cached_key(|entry| (!entry.folder, entry.name.to_lowercase()));
                 self.next = page.next;
             }
             Err(reason) => {
@@ -123,7 +142,13 @@ impl Listing {
         if folder && entry.name.value == ".git" {
             return;
         }
-        self.entries.push(Entry { name: entry.name.value, folder, link: entry.kind == EntryKind::Symlink });
+        self.entries.push(Entry {
+            name: entry.name.value,
+            folder,
+            link: entry.kind == EntryKind::Symlink,
+            hidden: entry.hidden,
+            ignored: entry.ignored,
+        });
     }
 }
 
@@ -285,11 +310,7 @@ impl App {
     /// Folder listings for expanded folders shown in the navigator, and
     /// the file finder's next name search, as worker commands.
     pub(super) fn reconcile_files(&mut self, effects: &mut Vec<Effect>) {
-        let expanded: Vec<(String, Id, Id, Vec<String>)> = self.nav().expanded_folders.iter().cloned().collect();
-        for (name, project, root, segments) in expanded {
-            if !self.nav().folder_shown(&name, &project, &root, &segments) {
-                continue;
-            }
+        for (name, _, root, segments) in self.nav().shown_folders(self.workspaces()) {
             self.list_folder(&name, root, segments, effects);
         }
         // The location browser's folder, listed as the navigator's are.

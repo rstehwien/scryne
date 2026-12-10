@@ -359,7 +359,7 @@ pub async fn log(shared: &Arc<Shared>, params: GitLog, deadline: Instant) -> Res
         .collect();
     let next_cursor =
         (end < entries.len()).then(|| Id::new(format!("{}-{end}", snapshot.as_str())).expect("a cursor is an Id"));
-    Ok(to_value(&Page { items, next_cursor, snapshot_id: snapshot }))
+    Ok(to_value(&Page { items, next_cursor, snapshot_id: snapshot, total: None }))
 }
 
 fn lost() -> RpcError {

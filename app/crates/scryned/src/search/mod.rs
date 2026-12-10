@@ -6,7 +6,8 @@
 mod names;
 mod text;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,6 +42,34 @@ fn walker(root: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).filter_entry(|entry| entry.file_name() != ".git");
     builder
+}
+
+/// The names in folder `dir` under `root` that a search walks, by the
+/// rules every search uses; `None` when `dir` or a folder above it within
+/// the root is left out, so everything in it is. A `dir` outside `root`
+/// is walked on its own, its parents' ignore files still read.
+pub fn walked_names(root: &Path, dir: &Path) -> Option<HashSet<OsString>> {
+    let (root, depth) = match dir.strip_prefix(root) {
+        Ok(below) => (root, below.components().count()),
+        Err(_) => (dir, 0),
+    };
+    let target = dir.to_path_buf();
+    let mut builder = WalkBuilder::new(root);
+    // Only the folders down to `dir` and its own entries are read.
+    builder.hidden(false).follow_links(false).max_depth(Some(depth + 1)).filter_entry(move |entry| {
+        entry.file_name() != ".git"
+            && (target.starts_with(entry.path()) || entry.path().parent() == Some(target.as_path()))
+    });
+    let mut names = HashSet::new();
+    let mut reached = depth == 0;
+    for entry in builder.build().flatten() {
+        if entry.depth() == depth + 1 {
+            names.insert(entry.file_name().to_os_string());
+        } else if entry.depth() == depth && entry.path() == dir {
+            reached = true;
+        }
+    }
+    reached.then_some(names)
 }
 
 /// The roots a search covers: `rootIds`, else the project's roots, else

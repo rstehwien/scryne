@@ -9,9 +9,7 @@ size 160 40
 themes tokyo-night catppuccin-latte terminal
 click "atlas"
 key Right
-# Its folder under Files, the row after the label.
-click "FILES" +0,1
-key Right
+# Its one folder's files are at the top of Files.
 wait "· README.md"
 click "README.md"
 key Enter

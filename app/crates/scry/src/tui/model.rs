@@ -534,6 +534,69 @@ impl Workspace {
         let profile = id_of(session, "profileId").and_then(|id| self.row("profile", &id))?;
         text(profile, "icon")
     }
+
+    /// The changed files under a root, by the names below it, with Git's
+    /// status word: from every repository the root belongs to or holds,
+    /// each path mapped from the root Git reports it under to this one
+    /// through their host paths, so a root inside a repository and a
+    /// repository inside a root, registered as a root of its own or not,
+    /// both match.
+    pub fn changes_under(&self, root: &Row) -> BTreeMap<Vec<String>, String> {
+        let mut found = BTreeMap::new();
+        let Some(here) = host_parts(root) else { return found };
+        for repository in self.rows_of("repository") {
+            let Some(changes) = self.changes(&repository.id) else { continue };
+            let Some(base) = id_of(repository, "rootId").and_then(|base| self.row("root", &base)).and_then(host_parts)
+            else {
+                continue;
+            };
+            // Names to drop from, or put before, each path Git reports.
+            let (drop, before): (&[String], &[String]) = if here.starts_with(&base) {
+                (&here[base.len()..], &[])
+            } else if base.starts_with(&here) {
+                (&[], &base[here.len()..])
+            } else {
+                continue;
+            };
+            for file in changes.files {
+                let names: Vec<String> = file.path.split('/').map(str::to_string).collect();
+                let Some(rest) = names.strip_prefix(drop) else { continue };
+                let segments: Vec<String> = before.iter().chain(rest).cloned().collect();
+                if !segments.is_empty() {
+                    found.insert(segments, file.status);
+                }
+            }
+        }
+        found
+    }
+
+    /// A root's branch, as its repository row says: the branch, or the
+    /// commit a detached head is at, and how far ahead and behind.
+    pub fn branch(&self, root: &Row) -> Option<Branch> {
+        let repository = self.row("repository", &id_of(root, "repositoryId")?)?;
+        let head = text(repository, "head")?;
+        let detached = repository.value.get("detached").and_then(Value::as_bool) == Some(true);
+        let count = |key: &str| repository.value.get(key).and_then(Value::as_u64).unwrap_or(0);
+        Some(Branch {
+            head: if detached { head.chars().take(7).collect() } else { head.to_string() },
+            ahead: count("ahead"),
+            behind: count("behind"),
+        })
+    }
+}
+
+/// A repository's branch as a folder row shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub head: String,
+    pub ahead: u64,
+    pub behind: u64,
+}
+
+/// The names of a root's host path, whichever separator it uses.
+fn host_parts(root: &Row) -> Option<Vec<String>> {
+    let path = text(root, "displayPath")?;
+    Some(path.split(['/', '\\']).filter(|part| !part.is_empty()).map(str::to_string).collect())
 }
 
 /// The value of a string field of a row, for views.
@@ -653,6 +716,54 @@ mod tests {
         workspace.apply(Update::Changes(vec![put, remove]), now);
         let names: Vec<String> = workspace.projects().iter().map(|row| workspace.project_name(&row.id)).collect();
         assert_eq!(names, ["beacon"]);
+    }
+
+    /// `git.status` reports paths under the repository's root; a project
+    /// folder inside the repository, or holding it, finds them by name.
+    #[test]
+    fn changed_files_map_to_a_folder_inside_a_repository_and_one_holding_it() {
+        let now = Instant::now();
+        let mut workspace = Workspace::new("alpha", id("w1"), true);
+        let mut nested = root("r2", "/s/scryne/app", Some("g1"));
+        nested.value.insert("repositoryId".into(), serde_json::json!("g1"));
+        let mut inner = repository("g2", "r3", [1, 0, 0, 0], 0);
+        inner.value.insert("location".into(), serde_json::json!({"workspaceId": "w1", "rootId": "r3", "segments": []}));
+        workspace.apply(
+            Update::Snapshot(vec![
+                project("p1", "inside", &["r2"]),
+                project("p2", "holding", &["r4"]),
+                root("r1", "/s/scryne", Some("g1")),
+                nested,
+                root("r3", "/s/src/fresh", Some("g2")),
+                root("r4", "/s/src", None),
+                repository("g1", "r1", [0, 2, 0, 0], 0),
+                inner,
+            ]),
+            now,
+        );
+        let file = |path: &str, status: &str| ChangedFile {
+            path: path.into(),
+            status: status.into(),
+            staged: false,
+            unstaged: true,
+        };
+        let changes = |files: Vec<ChangedFile>| Some(Changes { files, truncated: false });
+        workspace.apply(
+            Update::Repository {
+                id: id("g1"),
+                changes: changes(vec![file("app/src/lib.rs", "modified"), file("docs/a.md", "added")]),
+            },
+            now,
+        );
+        workspace.apply(Update::Repository { id: id("g2"), changes: changes(vec![file("x.md", "untracked")]) }, now);
+        let under = |root: &str| workspace.changes_under(workspace.row("root", &id(root)).unwrap());
+        let inside = under("r2");
+        assert_eq!(inside.len(), 1, "a change outside the folder is not in it: {inside:?}");
+        assert_eq!(inside.get(&vec!["src".to_string(), "lib.rs".to_string()]).map(String::as_str), Some("modified"));
+        // /s/src holds the repository of r3, a root of its own.
+        let held = under("r4");
+        assert_eq!(held.get(&vec!["fresh".to_string(), "x.md".to_string()]).map(String::as_str), Some("untracked"));
+        assert_eq!(workspace.branch(workspace.row("root", &id("r2")).unwrap()).unwrap().head, "main");
     }
 
     #[test]

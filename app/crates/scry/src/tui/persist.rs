@@ -21,6 +21,10 @@ pub struct Disclosure {
     pub active: Option<(String, String)>,
     pub collapsed_workspaces: Vec<String>,
     pub expanded_projects: Vec<(String, String)>,
+    /// Folders shown expanded: workspace, project, root and the names below
+    /// the root (none for a project folder's own row).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub expanded_folders: Vec<(String, String, String, Vec<String>)>,
     /// Workspace, project and section name, from before 018's groups:
     /// read so older state still loads, then ignored and never written.
     #[serde(skip_serializing)]
@@ -113,6 +117,10 @@ mod tests {
                 active: Some(("alpha".into(), "p1".into())),
                 collapsed_workspaces: vec!["beta".into()],
                 expanded_projects: Vec::new(),
+                expanded_folders: vec![
+                    ("alpha".into(), "p1".into(), "r1".into(), Vec::new()),
+                    ("alpha".into(), "p1".into(), "r1".into(), vec!["docs".into(), "notes".into()]),
+                ],
                 collapsed_sections: Vec::new(),
             },
             recent: vec!["view.split-right".into()],

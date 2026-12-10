@@ -171,7 +171,11 @@ async fn answer(
             Call::FileRead(params) => files::read(shared, context, params).await,
             Call::FileList(params) => {
                 let entries = files::list(shared, &params).await?;
-                page_of(shared, &entries, &PageParams { cursor: params.cursor, limit: params.limit })
+                let mut page = page_of(shared, &entries, &PageParams { cursor: params.cursor, limit: params.limit })?;
+                // Every page says how many entries the folder holds; a
+                // count past `Count` says as many as it can.
+                page["total"] = Value::from(u32::try_from(entries.len()).unwrap_or(u32::MAX));
+                Ok(page)
             }
             Call::FileWatch(params) => files::watch(shared, context, params).await,
             Call::ScopeOpen(params) => files::scope_open(shared, context, params).await,
@@ -421,7 +425,7 @@ pub(crate) fn page_of<T: Serialize + Clone>(shared: &Shared, rows: &[T], page: &
     let next_cursor =
         (end < rows.len()).then(|| Id::new(format!("{}-{end}", snapshot_id.as_str())).expect("a cursor is an Id"));
     let items = rows[start..end].to_vec();
-    Ok(to_value(&Page { items, next_cursor, snapshot_id }))
+    Ok(to_value(&Page { items, next_cursor, snapshot_id, total: None }))
 }
 
 fn accepted(operation: Operation) -> Value {

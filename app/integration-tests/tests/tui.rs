@@ -1779,20 +1779,17 @@ fn a_killed_tui_restores_its_draft_and_a_second_one_opens_documents_read_only() 
     again.wait_until("the record released", |_| sandbox.draft_records().is_empty());
 }
 
-/// Activates atlas and expands its folder under Files, the row after the
-/// label, until its files are listed.
+/// Activates atlas until its one folder's files are listed under Files.
 fn atlas_files(tty: &scryne_integration_tests::Tty) {
     project_files(tty, "atlas");
 }
 
-/// Activates a project and expands its folder under Files, the row after
-/// the label, until its files are listed.
+/// Activates a project of one folder until that folder's files are listed
+/// at the top of Files.
 fn project_files(tty: &scryne_integration_tests::Tty, project: &str) {
     tty.click(tty.shot().locate(project));
     tty.key(Key::Right);
-    let (col, row) = tty.wait_for("FILES").locate("FILES");
-    tty.click((col, row + 1));
-    tty.key(Key::Right);
+    tty.wait_for("FILES");
     tty.wait_for("README.md");
 }
 
@@ -2269,15 +2266,12 @@ fn a_large_folder_lists_its_first_2000_entries_and_find_file_reaches_the_rest() 
     let tty = sandbox.started(120, 32);
     tty.click(tty.shot().locate("▸ ◇ notes"));
     tty.key(Key::Right);
-    let (col, row) = tty.wait_for("FILES").locate("FILES");
-    tty.click((col + 4, row + 1));
-    tty.key(Key::Right);
     tty.click(tty.wait_for("▸ many").locate("many"));
     tty.key(Key::Right);
     tty.wait_for("entry-0000.md");
     tty.key(Key::End);
     // Cut at the column's width.
-    tty.wait_for("The first 2000 entries;");
+    tty.wait_for("500 more entries;");
     tty.key(Key::Ctrl('p'));
     tty.key(Key::Backspace);
     tty.type_text("entry-2499");
@@ -2346,9 +2340,6 @@ fn long_rows_end_in_an_ellipsis_long_paths_keep_their_end_and_hover_names_them_w
     // sandbox's long breadcrumb.
     let tty = sandbox.started(250, 40);
     tty.click(tty.shot().locate("▸ ◇ notes"));
-    tty.key(Key::Right);
-    let (col, row) = tty.wait_for("FILES").locate("FILES");
-    tty.click((col + 4, row + 1));
     tty.key(Key::Right);
     let shot = tty.wait_for("▸ a-folder-whose-name");
     let at = shot.locate("▸ a-folder-whose-name");

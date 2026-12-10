@@ -48,6 +48,7 @@ fn entry(name: &str, kind: EntryKind) -> FileEntry {
         name: Name::utf8(name),
         kind,
         hidden: name.starts_with('.'),
+        ignored: false,
         repository_id: None,
         symlink_target: None,
         version: None,
@@ -76,7 +77,7 @@ fn lists(effects: &[Effect]) -> Vec<(Vec<String>, Option<Id>)> {
 }
 
 fn listed(app: &mut App, at: Location, first: bool, entries: Vec<FileEntry>, next: Option<&str>) {
-    let outcome = Ok(Listed { entries, next: next.map(id) });
+    let outcome = Ok(Listed { entries, next: next.map(id), total: None });
     update(app, Update::Listed { folder: at, first, outcome });
 }
 
@@ -96,22 +97,29 @@ fn a_listing_pages_up_to_its_cap_folders_first_and_lists_again_when_stale() {
     assert_eq!(listing.wanted(), Some(None), "never listed: the first page");
     listing.loading = true;
     assert_eq!(listing.wanted(), None, "one page at a time");
-    let page = |entries: Vec<FileEntry>, next: Option<&str>| Ok(Listed { entries, next: next.map(id) });
-    listing.take(true, page(vec![file("b.md"), dir(".git"), dir("docs"), file("a.md")], Some("c1")));
+    let page = |entries: Vec<FileEntry>, next: Option<&str>| Ok(Listed { entries, next: next.map(id), total: Some(7) });
+    let mut hidden = file(".env");
+    hidden.ignored = true;
+    listing.take(true, page(vec![file("b.md"), dir(".git"), dir("docs"), file("a.md"), hidden], Some("c1")));
     let names: Vec<(&str, bool)> = listing.entries.iter().map(|entry| (entry.name.as_str(), entry.folder)).collect();
-    assert_eq!(names, [("docs", true), ("b.md", false), ("a.md", false)], ".git is not shown");
+    assert_eq!(names, [("docs", true), (".env", false), ("a.md", false), ("b.md", false)], ".git is not shown");
+    assert!(listing.entries[1].hidden && listing.entries[1].ignored && !listing.entries[2].hidden);
     assert_eq!(listing.wanted(), Some(Some(id("c1"))));
     let mut unnamed = file("x");
     unnamed.name = Name { encoding: scryne_protocol::types::NameEncoding::UnixBytes, value: "_w".into() };
-    listing.take(false, page(vec![dir("zeta"), unnamed], None));
+    listing.take(false, page(vec![dir("Zeta"), unnamed], None));
     let names: Vec<&str> = listing.entries.iter().map(|entry| entry.name.as_str()).collect();
-    assert_eq!(names, ["docs", "zeta", "b.md", "a.md"]);
+    assert_eq!(names, ["docs", "Zeta", ".env", "a.md", "b.md"], "by name ignoring case");
     assert_eq!((listing.unnamed, listing.wanted()), (1, None), "the last page");
+    assert_eq!(listing.more(), Some(0), "every entry the folder holds came");
 
-    // Past the cap, no more pages: Find file reaches the rest.
+    // Past the cap, no more pages: Find file reaches the rest, of which
+    // the daemon says how many there are.
     let many: Vec<FileEntry> = (0..LIST_MOST).map(|n| file(&format!("f{n}"))).collect();
-    listing.take(true, page(many, Some("c9")));
+    let total = u32::try_from(LIST_MOST + 5).unwrap();
+    listing.take(true, Ok(Listed { entries: many, next: Some(id("c9")), total: Some(total) }));
     assert!(listing.capped() && listing.wanted().is_none());
+    assert_eq!(listing.more(), Some(5));
 
     // A lost connection, or expanding again, lists from the first page.
     listing.loading = true;
@@ -122,21 +130,18 @@ fn a_listing_pages_up_to_its_cap_folders_first_and_lists_again_when_stale() {
     assert_eq!(listing.error.as_deref(), Some("The directory: not found"));
 }
 
-/// An unchanged file opens from the navigator: a root expanded lists its
-/// entries, a folder expanded lists its own, and Enter on a file opens it.
+/// An unchanged file opens from the navigator: a project of one folder
+/// lists that folder's entries at the top of Files once expanded, a folder
+/// expanded lists its own, and Enter on a file opens it.
 #[test]
 fn files_browses_each_roots_folders_on_expansion_and_any_file_opens() {
     let mut app = app();
+    assert!(lists(&settle(&mut app)).is_empty(), "nothing listed while collapsed");
     app.activate_project("alpha", &id("p2"));
     app.focus_group("projects");
     let notes = Key::Root("alpha".into(), id("p2"), id("r2"));
-    app.select_row(notes.clone());
-    assert!(draw(&mut app).contains("▸ /s/notes"));
-    assert!(lists(&settle(&mut app)).is_empty(), "nothing listed while collapsed");
-
-    press(&mut app, KeyCode::Right);
     let shown = draw(&mut app);
-    assert!(shown.contains("▾ /s/notes") && shown.contains("Listing…"), "{shown}");
+    assert!(shown.contains("FILES") && shown.contains("Listing…") && !shown.contains("/s/notes"), "{shown}");
     assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), None)]);
     assert!(lists(&settle(&mut app)).is_empty(), "asked once");
     listed(&mut app, folder("r2", &[]), true, vec![file("ideas.md"), dir("drafts")], Some("c1"));
@@ -148,7 +153,8 @@ fn files_browses_each_roots_folders_on_expansion_and_any_file_opens() {
     assert!(at("▸ drafts") < at("· ideas.md") && at("· ideas.md") < at("· zeta.md"), "{shown}");
 
     // A folder expanded lists its own entries.
-    app.select_row(Key::Folder("alpha".into(), id("p2"), id("r2"), vec!["drafts".into()]));
+    let drafts = Key::Folder("alpha".into(), id("p2"), id("r2"), vec!["drafts".into()]);
+    app.select_row(drafts.clone());
     press(&mut app, KeyCode::Enter);
     assert_eq!(lists(&settle(&mut app)), [(vec!["drafts".to_string()], None)]);
     listed(&mut app, folder("r2", &["drafts"]), true, Vec::new(), None);
@@ -173,13 +179,17 @@ fn files_browses_each_roots_folders_on_expansion_and_any_file_opens() {
     let root_target = Target { item: crate::tui::app::nav_item(&notes), tab: None, group: None };
     assert!(crate::tui::commands::context(&root_target).contains(&Cmd::NewFileHere));
 
-    // Collapsing hides the entries; expanding again lists afresh.
+    // Collapsing hides a folder's entries; expanding again lists afresh,
+    // as Enter on the project lists its folder afresh.
     app.focus_group("projects");
-    app.select_row(notes.clone());
+    app.select_row(drafts);
     press(&mut app, KeyCode::Left);
-    assert!(!draw(&mut app).replace(" · ideas.md × ", "").contains("· ideas.md"), "only its tab is left");
+    assert!(!draw(&mut app).contains("Empty folder"));
     press(&mut app, KeyCode::Right);
-    assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), None)], "the root afresh; drafts as listed");
+    assert_eq!(lists(&settle(&mut app)), [(vec!["drafts".to_string()], None)], "drafts afresh");
+    app.select_row(Key::Project("alpha".into(), id("p2")));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(lists(&settle(&mut app)), [(Vec::<String>::new(), None)], "the project's folder afresh");
 
     // A lost connection lists again once connected.
     listed(&mut app, folder("r2", &[]), true, vec![file("ideas.md")], None);
@@ -279,13 +289,20 @@ fn files_tabs_and_find_file_carry_file_type_icons() {
     app.set_glyphs(GlyphSet::Nerd);
     app.activate_project("alpha", &id("p2"));
     app.focus_group("projects");
-    app.select_row(Key::Root("alpha".into(), id("p2"), id("r2")));
+    settle(&mut app);
+    listed(
+        &mut app,
+        folder("r2", &[]),
+        true,
+        vec![file("main.rs"), file("ideas.xyz"), dir("drafts"), dir("Open")],
+        None,
+    );
+    app.select_row(Key::Folder("alpha".into(), id("p2"), id("r2"), vec!["Open".into()]));
     press(&mut app, KeyCode::Right);
     settle(&mut app);
-    listed(&mut app, folder("r2", &[]), true, vec![file("main.rs"), file("ideas.xyz"), dir("drafts")], None);
     let shown = draw(&mut app);
     for row in [
-        format!("▾ {} /s/notes", nerd(Glyph::FolderOpen)),
+        format!("▾ {} Open", nerd(Glyph::FolderOpen)),
         format!("▸ {} drafts", nerd(Glyph::Folder)),
         format!("{rust} main.rs"),
         format!("{} ideas.xyz", nerd(Glyph::File)),

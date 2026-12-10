@@ -594,9 +594,11 @@ Read-only file discovery may run earlier.
 
 Page fields for `credential.list`, `file.list`, `git.status`, `git.log`,
 `profile.list` and future services are `cursor?: Id, limit?: Count`; response
-`{items: [object], nextCursor: Id|null, snapshotId: Id}`. Cursors bind original
+`{items: [object], nextCursor: Id|null, snapshotId: Id, total?: Count}`. Cursors bind original
 query/authority/incarnation; additional arguments cannot change between pages.
-Same 60-second/200-item/byte rules apply.
+Same 60-second/200-item/byte rules apply. `total`, added in 0.2 without a
+version change, is the whole list's item count on every page of a method that
+says it gives one (`file.list`); clients read its absence as unknown.
 
 ## Workspace services
 
@@ -648,7 +650,14 @@ replaced, when the client types a line break or a line matches that same rule's
 | `project.remove` | Mutation fields (job when ending); `projectId, expectedRevision, sessions: "refuse"\|"orphan"\|"end", sessionIds?: [Id]` | `{removed: true}`; `refuse` conflicts while any session belongs to it; `orphan` moves them to `projectId: null`; `end` requires the confirmed session list and ends only those, as `daemon.stop` does |
 | `session.move` | Mutation fields; `sessionId, expectedRevision, projectId: Id\|null` | `{row: Row}`; the only way a session changes project; `meta` never carries membership |
 | `session.metadata` | Mutation fields; `sessionId, expectedRevision, meta: Meta` | `{row: Row}`; cannot mutate process/control/project through metadata |
-| `file.list` (V) | `location: Location` plus Page fields | Immutable observed entries `{name: Name, kind: "file"\|"directory"\|"symlink"\|"other", hidden: boolean, repositoryId?: Id, symlinkTarget?: Location, version?: FileVersion}`; later mutations require fresh checks |
+| `file.list` (V) | `location: Location` plus Page fields | Immutable observed entries `{name: Name, kind: "file"\|"directory"\|"symlink"\|"other", hidden: boolean, ignored?: boolean, repositoryId?: Id, symlinkTarget?: Location, version?: FileVersion}` in name order; every page carries `total`, the folder's entry count; later mutations require fresh checks |
+
+`ignored` (added in 0.2 without a version change; absent reads as false) is
+true when the walk the name index makes leaves the entry out: its repository's
+`.gitignore` rules, `.git/info/exclude` and the global excludes file, and
+`.ignore` files, apply, an entry inside an ignored folder is ignored, and `.git`
+itself never is. A folder reached through a link is judged on its own, as the
+walk never follows links.
 
 A session with `projectId: null` is orphaned, remains listed and can be moved;
 "closing" a project in a client is presentation. Project rows reference roots,

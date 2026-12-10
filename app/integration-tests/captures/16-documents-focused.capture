@@ -13,10 +13,10 @@ agent
 click "atlas"
 key Ctrl+K a n
 wait "Continue? [y/n]"
-click "atlas   "
+click "atlas  main"
 key Ctrl+K a t
 wait "Shell · atlas"
-click "atlas   "
+click "atlas  main"
 key Ctrl+K p a
 key Ctrl+P Backspace
 type "routes.rs"

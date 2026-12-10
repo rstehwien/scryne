@@ -476,20 +476,20 @@ Goal: Rename, Remove, re-adding by route, Forget and revoke…, Reconnect and Ed
 Goal: each project shows one Files tree, folders first by name ignoring case, with status letters, change marks, hidden and ignored entries, the 2000-entry row and project folder rows with branches.
 
 ### Tasks
-- [ ] `tui/navigator.rs`: a one-folder project's contents at the top of
+- [x] `tui/navigator.rs`: a one-folder project's contents at the top of
       Files, its branch on the project row; with several, a project folder
       row each (last folder name, parent on a clash, `main ↑1 ↓2` from the
       repository row's `head`, `ahead`, `behind`).
-- [ ] `tui/browse.rs`: folders then files, each by name ignoring case.
-- [ ] Status letters A, M, D, R, ?, ! in their `git.*` roles from
+- [x] `tui/browse.rs`: folders then files, each by name ignoring case.
+- [x] Status letters A, M, D, R, ?, ! in their `git.*` roles from
       `Workspace::changes`, matched by root and segments; a change mark on
       folders holding one; hidden entries in `text.muted`.
-- [ ] Questions 03, 1–2: `scryned` `files/calls.rs` `list` reports
+- [x] Questions 03, 1–2: `scryned` `files/calls.rs` `list` reports
       `ignored` per entry and `total`; `scryne-protocol` `FileEntry` and
       the page gain the optional fields; the row reads "N more entries;
       Find file reaches them".
-- [ ] Selecting a file opens it, changed or not.
-- [ ] `persist::Disclosure` keeps each folder's expansion by workspace,
+- [x] Selecting a file opens it, changed or not.
+- [x] `persist::Disclosure` keeps each folder's expansion by workspace,
       project, root and segments.
 
 ### Acceptance criteria
@@ -509,6 +509,74 @@ Goal: each project shows one Files tree, folders first by name ignoring case, wi
 
 ### Notes
 - Deleted files are not listed in All; they show in Changed (Phase 06).
+
+### Evidence
+
+- **Modules changed.** `scryne-protocol` `methods.rs` (`FileEntry.ignored`,
+  `#[serde(default)]`) and `types.rs` (`Page.total: Option<Count>`,
+  omitted when none); `scryned` `search/mod.rs` (`walked_names`: the
+  names of a folder the name index's walk keeps, `None` when the folder or
+  one above it within the root is left out), `files/calls.rs` (`list`
+  sets `ignored`; `.git` never; a folder reached through a link is walked
+  on its own), `server/dispatch.rs` (`file.list` pages carry `total`),
+  `git/calls.rs`; `docs/scryned-protocol.md` (Page fields' `total?`,
+  `file.list`'s `ignored?` and `total`, what `ignored` means; no version
+  change); `tui/fetch.rs` (`Listed.total`); `tui/browse.rs` (`Entry`
+  `hidden`, `ignored`; `Listing` `total`, `received`, `more`; folders then
+  files by name ignoring case; `reconcile_files` lists
+  `Navigator::shown_folders`); `tui/model.rs` (`changes_under`: every
+  repository's changed files mapped to a root's names through the roots'
+  host paths; `branch`, `Branch`); `tui/navigator.rs` (`shown_folders`
+  replaces `folder_shown`; one folder's entries at the top of Files and
+  its branch on the project row when it fits; project folder rows by last
+  folder name, the parent added on a clash, branch or `◌ missing` at the
+  right; file rows with their letter, `!` when ignored; folder rows with
+  `±` when holding a change; names in `git.ignored` or `text.muted`;
+  `N more entries; Find file reaches them`; `status_letter`,
+  `branch_text`); `tui/app/keys.rs` (Enter or → on a one-folder project
+  lists its folder again); `tui/persist.rs`, `tui/app/focus.rs`
+  (`expanded_folders` saved and restored).
+- **Tests added.** scryned `tests/git.rs`:
+  `file_list_says_which_entries_are_ignored_and_how_many_a_folder_holds`
+  (the conformance test); navigator:
+  `one_folder_shows_its_entries_at_the_top_and_several_show_a_row_each_with_its_branch`,
+  `status_letters_change_marks_and_hidden_and_ignored_entries_draw_in_their_roles`,
+  `a_folder_past_2000_entries_says_how_many_more_find_file_reaches`;
+  model: `changed_files_map_to_a_folder_inside_a_repository_and_one_holding_it`;
+  `tests/navigator.rs`:
+  `the_files_tree_opens_changed_and_unchanged_files_and_keeps_expansion_after_a_restart`,
+  `a_folder_of_2005_files_lists_2000_and_says_how_many_more_find_file_reaches`.
+  browse's listing test gained case order, hidden, ignored and `more`;
+  persist's round trip gained `expanded_folders`.
+- **Test count.** 863 before, 870 after.
+- **Checks.** All nine pass: fmt, clippy, test (870 passed), both wasm
+  builds, Windows clippy and build, `cargo audit` (warnings only),
+  `cargo deny check licenses`.
+- **Existing tests whose navigator text changed.** navigator: the Focus
+  mode, mockup (its tab-strip now has two folders, `scryne main ↑1` and
+  `fresh`, drawn 17 rows high), group-of-one, `No project` and stopped
+  daemon tests (atlas's row shows `main ↑1`; a root's path row is gone);
+  browse: `files_browses_each_roots_folders_on_expansion_and_any_file_opens`
+  and `files_tabs_and_find_file_carry_file_type_icons` (no root row; the
+  open-folder icon checked on a folder); `tests/tui.rs`: `project_files`
+  (no root row to expand), the 2000-entry and long-path tests (no root
+  row; `500 more entries;`). Captures 05, 06, 08, 09, 11, 13, 14, 15, 20
+  and 21 no longer expand a root row; 14 opens New folder from `FILES`;
+  01 and 17 wait for `atlas  main ↑1` and `beacon  main ↑1`; 16 clicks
+  `atlas  main`.
+- **Deviations.** A conflict shows `U` in `git.conflict`, as `git status`
+  prints it; the spec's list has no conflict letter. `!` marks ignored
+  files only; an ignored folder draws its name in `git.ignored`. The
+  folder change mark is the `changed` glyph (`±`) in `git.modified`'s
+  role. Changes come from every repository of the workspace, not only the
+  project's, so a repository registered as a root of its own inside a
+  project folder still marks that folder's tree. The project row's branch
+  drops first when the row is too narrow. `total` is on every page of
+  `file.list`, not only the first. A one-folder project's top listing has
+  no row of its own: → or Enter on the project lists it again; ← on a
+  top-level entry selects `FILES`.
+- **Drafts used.** Questions 03, 1 (`ignored`) and 2 (`total`).
+- **Developer observations.** None added.
 
 ## Phase 06 - Filter bar and name search
 

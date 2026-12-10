@@ -365,6 +365,7 @@ mod tests {
             name: scryne_protocol::types::Name::utf8(name),
             kind,
             hidden: false,
+            ignored: false,
             repository_id: None,
             symlink_target: None,
             version: None,
@@ -399,6 +400,7 @@ mod tests {
         let page = Listed {
             entries: vec![entry("README.md", EntryKind::File), entry("docs", EntryKind::Directory)],
             next: None,
+            total: None,
         };
         spaces[0].apply(Update::Listed { folder, first: true, outcome: Ok(page) }, Instant::now());
         let rows = browser.rows(&spaces, "Move");

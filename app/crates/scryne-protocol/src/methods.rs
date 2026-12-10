@@ -593,6 +593,11 @@ pub struct FileEntry {
     pub name: Name,
     pub kind: EntryKind,
     pub hidden: bool,
+    /// The entry's repository ignores it, or the rules every search walks
+    /// with leave it out. Additive in 0.2: a daemon that does not say is
+    /// read as not ignored.
+    #[serde(default)]
+    pub ignored: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]
     pub repository_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "optional")]

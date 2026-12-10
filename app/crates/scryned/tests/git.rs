@@ -731,6 +731,51 @@ async fn name_search_ranks_follows_ignore_rules_and_refuses_an_unindexed_root() 
     assert_eq!(alone["items"].as_array().unwrap().len(), 2);
 }
 
+/// `file.list` (018, questions 03 1–2): each entry says whether the rules
+/// the name index walks with leave it out, an entry inside an ignored
+/// folder included and `.git` never, and every page says how many entries
+/// the folder holds.
+#[tokio::test]
+async fn file_list_says_which_entries_are_ignored_and_how_many_a_folder_holds() {
+    let daemon = daemon("{}");
+    let work = daemon.work.clone();
+    repository(&work, &[(".gitignore", "target/\n*.log\n"), ("src/main.rs", ""), ("README.md", "")]);
+    write(&work.join("target/debug/app"), "");
+    write(&work.join("build.log"), "");
+    write(&work.join(".env"), "");
+    let mut client = connect(&daemon).await;
+    let root = client.root(&work).await;
+    let flags = |page: &Value| -> Vec<(String, bool)> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| (item["name"]["value"].as_str().unwrap().to_string(), item["ignored"].as_bool().unwrap()))
+            .collect()
+    };
+    let first = client.result("file.list", json!({"location": root, "limit": 4})).await;
+    assert_eq!(first["total"], 7, "{first}");
+    let rest = client.result("file.list", json!({"location": root, "cursor": first["nextCursor"]})).await;
+    assert_eq!(rest["total"], 7, "every page counts the folder");
+    let mut all = flags(&first);
+    all.extend(flags(&rest));
+    let expected = [
+        (".env", false),
+        (".git", false),
+        (".gitignore", false),
+        ("README.md", false),
+        ("build.log", true),
+        ("src", false),
+        ("target", true),
+    ];
+    assert_eq!(all, expected.map(|(name, ignored)| (name.to_string(), ignored)));
+    let inside = client.result("file.list", json!({"location": under(&root, "target/debug")})).await;
+    assert_eq!(flags(&inside), [("app".to_string(), true)], "inside an ignored folder");
+    assert_eq!(inside["total"], 1);
+    let src = client.result("file.list", json!({"location": under(&root, "src")})).await;
+    assert_eq!(flags(&src), [("main.rs".to_string(), false)]);
+}
+
 // ----- text search --------------------------------------------------------------------
 
 #[tokio::test]

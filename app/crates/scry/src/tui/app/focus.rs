@@ -156,6 +156,13 @@ impl App {
             .iter()
             .filter_map(|(workspace, project)| Some((workspace.clone(), id(project)?)))
             .collect();
+        self.nav.expanded_folders = disclosure
+            .expanded_folders
+            .iter()
+            .filter_map(|(workspace, project, root, segments)| {
+                Some((workspace.clone(), id(project)?, id(root)?, segments.clone()))
+            })
+            .collect();
     }
 
     /// The client state to save.
@@ -180,6 +187,13 @@ impl App {
                     .expanded_projects
                     .iter()
                     .map(|(workspace, project)| (workspace.clone(), project.as_str().to_string()))
+                    .collect(),
+                expanded_folders: nav
+                    .expanded_folders
+                    .iter()
+                    .map(|(workspace, project, root, segments)| {
+                        (workspace.clone(), project.as_str().to_string(), root.as_str().to_string(), segments.clone())
+                    })
                     .collect(),
                 collapsed_sections: Vec::new(),
             },
