@@ -1617,3 +1617,28 @@ Goal: the developer records the observations no test can make.
 
 ### Notes
 - Review captures: `SCRYNE_CAPTURES` per `captures/README.md`.
+
+## Phase 16 - Findings from Phase 14
+
+Runs before Phase 15, which stays deferred. Takes the two Phase 14 findings
+that are 017's own; the others (Find file's 10 s index, tab Rename, a
+pending Ctrl+K after an unknown key) go to the specs that own those areas.
+
+Goal: settings writes keep the user's `tui.toml`, and the status line fits at any width.
+
+### Tasks
+- [ ] Theme… and Glyph check change only their own key in `tui.toml`:
+      comments, order and the `[theme.roles]` table's form survive. A
+      direct dependency on `toml_edit` is allowed if needed (already in the
+      tree through `toml`; check its licence).
+- [ ] At 80 columns the status line ends in `…` and keeps a cell before the
+      compact indicator.
+
+### Acceptance criteria
+- A test writes `theme` and `glyphs` into a commented `tui.toml` and finds
+  every other line unchanged.
+- A test draws the status line at 80 columns with a long target and finds
+  `…` and the gap.
+
+### Out of scope
+- The other Phase 14 findings.
