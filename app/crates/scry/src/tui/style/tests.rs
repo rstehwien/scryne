@@ -706,3 +706,53 @@ fn user_theme_files_are_read_from_the_themes_folder() {
     assert_eq!(catalogue.theme("dusk").unwrap().unwrap().syntax(), "tokyo-night");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 017 Phase 10: behind a menu, the palette or a dialog, an RGB theme's
+/// colours blend 40 % toward `surface`; colours it cannot blend (the
+/// terminal's 16, its default, `NO_COLOR`) are drawn `DIM`. The text stays.
+#[test]
+fn behind_an_overlay_rgb_blends_toward_surface_and_the_rest_dims() {
+    let tokyo = Styles::new(built_in("tokyo-night").unwrap(), true);
+    let area = Rect::new(0, 0, 3, 1);
+    let mut buf = Buffer::empty(area);
+    buf.set_style(area, tokyo.of(Role::Surface));
+    buf.set_string(0, 0, "abc", Style::new().fg(hex("#ffffff")).bg(hex("#000000")));
+    buf[(2, 0)].set_fg(Color::Indexed(1));
+    tokyo.dim_behind(area, &mut buf);
+    // #ffffff and #000000 moved 40 % toward #1a1b26.
+    assert_eq!(buf[(0, 0)].fg, Color::Rgb(0xa3, 0xa4, 0xa8));
+    assert_eq!(buf[(0, 0)].bg, Color::Rgb(0x0a, 0x0b, 0x0f));
+    assert!(!buf[(0, 0)].modifier.contains(Modifier::DIM));
+    assert!(buf[(2, 0)].modifier.contains(Modifier::DIM), "an indexed colour cannot blend");
+    assert_eq!(buf[(2, 0)].fg, Color::Indexed(1));
+    assert_eq!((buf[(0, 0)].symbol(), buf[(2, 0)].symbol()), ("a", "c"), "text unchanged");
+    for styles in
+        [Styles::terminal(true), Styles::terminal(false), Styles::new(built_in("tokyo-night").unwrap(), false)]
+    {
+        let mut buf = Buffer::empty(area);
+        buf.set_string(0, 0, "abc", Style::new().fg(Color::Indexed(4)));
+        styles.dim_behind(area, &mut buf);
+        assert!((0..3).all(|x| buf[(x, 0)].modifier.contains(Modifier::DIM)), "{}", styles.stamp());
+        assert_eq!(buf[(0, 0)].fg, Color::Indexed(4), "{}: no colour made", styles.stamp());
+    }
+}
+
+/// A raised surface's shadow darkens RGB colours 35 % toward black and
+/// keeps the text; where nothing blends it changes nothing.
+#[test]
+fn a_shadow_darkens_rgb_and_keeps_text() {
+    let tokyo = Styles::new(built_in("tokyo-night").unwrap(), true);
+    let area = Rect::new(0, 0, 2, 1);
+    let mut buf = Buffer::empty(area);
+    buf.set_string(0, 0, "ab", Style::new().fg(hex("#ffffff")).bg(hex("#646464")));
+    tokyo.shadow(Rect::new(1, 0, 5, 5), &mut buf);
+    assert_eq!(buf[(1, 0)].fg, Color::Rgb(0xa6, 0xa6, 0xa6));
+    assert_eq!(buf[(1, 0)].bg, Color::Rgb(0x41, 0x41, 0x41));
+    assert_eq!(buf[(0, 0)].bg, hex("#646464"), "outside the shadow");
+    assert_eq!(buf[(1, 0)].symbol(), "b");
+    let mut plain = Buffer::empty(area);
+    plain.set_string(0, 0, "ab", Style::new().fg(Color::Indexed(4)));
+    let before = plain.clone();
+    Styles::terminal(true).shadow(area, &mut plain);
+    assert_eq!(plain, before);
+}

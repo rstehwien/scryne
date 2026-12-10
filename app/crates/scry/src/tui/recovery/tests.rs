@@ -238,7 +238,7 @@ fn a_restored_draft_opens_in_editing_and_reconciles_through_review() {
     assert_eq!(text_of(&app), format!("{TEXT} mine"), "the draft never changes by itself");
     app.invoke(Cmd::ReviewChanges, target(&app, PATH));
     let shown = draw(&mut app);
-    for choice in ["k Keep my draft", "t Take server text", "c Copy draft", "nothing is merged"] {
+    for choice in ["[ Keep my draft ]", "[ Take server text ]", "[ Copy draft ]", "nothing is merged"] {
         assert!(shown.contains(choice), "{choice}:\n{shown}");
     }
     app.key(plain(KeyCode::Char('t')));

@@ -4,12 +4,17 @@
 //! them, the focused group's edges heavy in `border.focused` with mixed
 //! joins (`┨ ┡ ┩`). Also keycaps, the footer row of a session view, and
 //! what a dragged tab would land in: a drop zone or a strip's insert mark.
+//! Menus, the palette and dialogs are [`raised`] with a strip title and a
+//! shadow over a dimmed screen, their choices drawn as [`button`]s. Rows
+//! that never scroll sideways are fitted: [`fit_end`] ends a row in `…`,
+//! and [`fit_path`] cuts a path at its start (`…/src/tui/view.rs`).
 
 use std::collections::BTreeMap;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
 
 use super::glyphs::{GlyphSet, width};
 use super::layout::Divider;
@@ -167,6 +172,194 @@ pub fn insert_mark(buf: &mut Buffer, (x, y): (u16, u16), set: GlyphSet, styles: 
     let style = styles.of(Role::Dropzone).patch(styles.of(Role::DropzoneBorder)).add_modifier(Modifier::BOLD);
     let mark = if set == GlyphSet::Ascii { '|' } else { '┃' };
     buf[(x, y)].set_char(mark).set_style(style);
+}
+
+/// Draws a menu, the palette or a dialog raised over `rect`: cleared to
+/// `surface.raised`, its title row on `surface.strip` (`title` at the left
+/// in `title.focused`, `right` right-aligned in `text.muted` when it fits),
+/// and a one-cell shadow below and to the right, inside `bounds`. Returns
+/// its body: the rect less its title row, a bottom row and a one-cell
+/// margin at each side, as a bordered block's inside would be.
+pub fn raised(buf: &mut Buffer, rect: Rect, bounds: Rect, (title, right): (&str, &str), styles: &Styles) -> Rect {
+    let rect = rect.intersection(buf.area);
+    styles.clear(rect, buf);
+    buf.set_style(rect, styles.of(Role::SurfaceRaised));
+    let bounds = bounds.intersection(buf.area);
+    let below = Rect { x: rect.x.saturating_add(1), y: rect.bottom(), width: rect.width, height: 1 };
+    let beside = Rect { x: rect.right(), y: rect.y.saturating_add(1), width: 1, height: rect.height };
+    for shade in [below, beside] {
+        styles.shadow(shade.intersection(bounds), buf);
+    }
+    if rect.height == 0 {
+        return rect;
+    }
+    let strip = Rect { height: 1, ..rect };
+    buf.set_style(strip, styles.of(Role::SurfaceStrip));
+    let room = rect.width.saturating_sub(2);
+    let title = fit_end_text(title, usize::from(room));
+    buf.set_string(rect.x + 1, rect.y, &title, styles.of(Role::TitleFocused));
+    let (used, wanted) = (cells(&title), cells(right));
+    if !right.is_empty() && used + 2 + wanted <= room {
+        buf.set_string(rect.x + 1 + room - wanted, rect.y, right, styles.of(Role::TextMuted));
+    }
+    Rect {
+        x: rect.x.saturating_add(1),
+        y: rect.y.saturating_add(1),
+        width: rect.width.saturating_sub(2),
+        height: rect.height.saturating_sub(2),
+    }
+}
+
+/// Where the pointer is and which button it holds down, for drawing an
+/// overlay's rows and buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pointer {
+    pub at: Option<(u16, u16)>,
+    /// The key of the button pressed and not yet released.
+    pub pressed: Option<char>,
+}
+
+impl Pointer {
+    /// Whether the pointer is on `rect`.
+    pub fn on(&self, rect: Rect) -> bool {
+        self.at.is_some_and(|(x, y)| rect.contains((x, y).into()))
+    }
+}
+
+/// A button's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Button {
+    /// What Enter chooses: drawn in `button.default`.
+    pub default: bool,
+    pub hovered: bool,
+    /// Held down under the pointer.
+    pub pressed: bool,
+    pub disabled: bool,
+}
+
+/// A button's text: `[ Label ]`.
+pub fn button_text(label: &str) -> String {
+    format!("[ {label} ]")
+}
+
+/// The cells a button takes.
+pub fn button_width(label: &str) -> u16 {
+    cells(&button_text(label))
+}
+
+/// Draws a button, `[ Label ]`, at `(x, y)`: `button`, or `button.default`
+/// for the default; `button.hover` under the pointer; that colour swapped
+/// while pressed; `text.disabled` when it cannot be chosen. The first
+/// letter of `label` that is `key` is underlined, so the key that chooses
+/// it shows. Returns its rect.
+pub fn button(
+    buf: &mut Buffer,
+    (x, y): (u16, u16),
+    label: &str,
+    key: Option<char>,
+    state: Button,
+    styles: &Styles,
+) -> Rect {
+    let role = match (state.disabled, state.hovered || state.pressed, state.default) {
+        (false, true, _) => Role::ButtonHover,
+        (false, false, true) => Role::ButtonDefault,
+        _ => Role::Button,
+    };
+    let mut style = if state.pressed && !state.disabled { styles.pressed(role) } else { styles.of(role) };
+    if state.disabled {
+        style = style.patch(styles.of(Role::TextDisabled));
+    }
+    let text = button_text(label);
+    let rect = Rect { x, y, width: cells(&text), height: 1 }.intersection(buf.area);
+    buf.set_stringn(x, y, &text, usize::from(rect.width), style);
+    let letter = key.and_then(|key| {
+        let at = label.char_indices().find(|(_, c)| c.eq_ignore_ascii_case(&key))?.0;
+        Some(cells(&label[..at]) + 2)
+    });
+    if let Some(offset) = letter.filter(|offset| *offset < rect.width) {
+        let cell = &mut buf[(x + offset, y)];
+        cell.modifier.insert(Modifier::UNDERLINED);
+    }
+    rect
+}
+
+/// `line` fitted to `room` cells: whole when it fits, else cut so that it
+/// ends in `…`, keeping each span's style.
+pub fn fit_end(line: &Line<'_>, room: usize) -> Line<'static> {
+    let owned = |line: &Line<'_>| {
+        Line::from(line.spans.iter().map(|span| Span::styled(span.content.to_string(), span.style)).collect::<Vec<_>>())
+            .style(line.style)
+    };
+    if line.width() <= room {
+        return owned(line);
+    }
+    let mut left = room.saturating_sub(1);
+    let mut spans = Vec::new();
+    let mut last = line.style;
+    for span in &line.spans {
+        let mut kept = String::new();
+        for c in span.content.chars() {
+            let wide = width(c.encode_utf8(&mut [0; 4]));
+            if wide > left {
+                left = 0;
+                break;
+            }
+            left -= wide;
+            kept.push(c);
+        }
+        last = span.style;
+        if !kept.is_empty() {
+            spans.push(Span::styled(kept, span.style));
+        }
+        if left == 0 {
+            break;
+        }
+    }
+    if room > 0 {
+        spans.push(Span::styled("…", last));
+    }
+    Line::from(spans).style(line.style)
+}
+
+/// `text` fitted to `room` cells, ending in `…` when cut.
+pub fn fit_end_text(text: &str, room: usize) -> String {
+    fit_end(&Line::from(text), room).spans.iter().map(|span| span.content.as_ref()).collect()
+}
+
+/// A path fitted to `room` cells: whole when it fits, else cut at its
+/// start, keeping its end from a separator where one fits:
+/// `…/src/tui/view.rs`.
+pub fn fit_path(path: &str, room: usize) -> String {
+    if width(path) <= room {
+        return path.to_string();
+    }
+    if room == 0 {
+        return String::new();
+    }
+    let keep = room - 1;
+    // From a separator, the longest end that fits.
+    let from_separator = path
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '/' | '\\'))
+        .map(|(at, _)| &path[at..])
+        .find(|end| width(end) <= keep);
+    let end = from_separator.map_or_else(
+        || {
+            let mut end: Vec<char> = Vec::new();
+            let mut used = 0;
+            for c in path.chars().rev() {
+                let wide = width(c.encode_utf8(&mut [0; 4]));
+                if used + wide > keep {
+                    break;
+                }
+                used += wide;
+                end.push(c);
+            }
+            end.into_iter().rev().collect()
+        },
+        str::to_string,
+    );
+    format!("…{end}")
 }
 
 /// How heavy a line leaving a cell is.
@@ -345,5 +538,88 @@ mod tests {
         let tiny = Rect { height: 1, ..group };
         assert_eq!(content(tiny).height, 0);
         assert_eq!(footer_row(tiny), None);
+    }
+
+    #[test]
+    fn a_row_that_does_not_fit_ends_in_an_ellipsis_keeping_its_styles() {
+        use ratatui::style::Style;
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let line = Line::from(vec![Span::raw("▸ docs"), Span::styled("  folder", bold)]);
+        assert_eq!(fit_end(&line, 20), line, "a row that fits is whole");
+        let cut = fit_end(&line, 9);
+        assert_eq!(cut.width(), 9);
+        assert_eq!(crate::tui::summary::plain(&cut), "▸ docs  …");
+        assert_eq!(cut.spans.last().unwrap().style, bold, "the … takes the cut span's style");
+        assert_eq!(fit_end_text("a wide 漢字 name", 9), "a wide …", "a wide character is never split");
+        assert_eq!(fit_end_text("abc", 1), "…");
+        assert_eq!(fit_end_text("abc", 0), "");
+    }
+
+    #[test]
+    fn a_path_that_does_not_fit_keeps_its_end_from_a_separator() {
+        let path = "app/crates/scry/src/tui/view.rs";
+        assert_eq!(fit_path(path, 40), path);
+        assert_eq!(fit_path(path, 18), "…/src/tui/view.rs");
+        assert_eq!(fit_path(path, 12), "…/view.rs");
+        assert_eq!(fit_path(path, 6), "…ew.rs", "a name too long keeps what fits of its end");
+        assert_eq!(fit_path(r"C:\work\atlas\README.md", 12), r"…\README.md");
+        assert_eq!(fit_path(path, 0), "");
+    }
+
+    #[test]
+    fn a_raised_surface_has_a_strip_title_a_body_and_a_shadow_inside_its_bounds() {
+        let styles = Styles::new(crate::tui::style::built_in("tokyo-night").unwrap(), true);
+        let area = Rect::new(0, 0, 20, 8);
+        let mut buf = Buffer::empty(area);
+        buf.set_style(area, styles.of(Role::Surface));
+        let rect = Rect::new(2, 1, 12, 5);
+        let body = raised(&mut buf, rect, Rect::new(0, 0, 20, 7), ("Palette", "Files"), &styles);
+        assert_eq!(body, Rect::new(3, 2, 10, 3), "less the title row, a bottom row and a margin each side");
+        let row: String = (2..14).map(|x| buf[(x, 1)].symbol()).collect();
+        assert_eq!(row, " Palette    ", "the right text needs two cells of room");
+        assert_eq!(buf[(3, 1)].bg, styles.of(Role::SurfaceStrip).bg.unwrap());
+        assert_eq!(buf[(3, 1)].fg, styles.of(Role::TitleFocused).fg.unwrap());
+        assert_eq!(buf[(3, 3)].bg, styles.of(Role::SurfaceRaised).bg.unwrap());
+        let surface = styles.of(Role::Surface).bg.unwrap();
+        assert_ne!(buf[(14, 2)].bg, surface, "the shadow to the right, one row down");
+        assert_eq!(buf[(14, 1)].bg, surface);
+        assert_ne!(buf[(5, 6)].bg, surface, "the shadow below, one column on");
+        assert_eq!(buf[(2, 6)].bg, surface);
+        let mut tall = Buffer::empty(area);
+        tall.set_style(area, styles.of(Role::Surface));
+        raised(&mut tall, Rect::new(2, 1, 12, 5), Rect::new(0, 0, 20, 6), ("Wide title here", "x"), &styles);
+        assert_eq!(tall[(5, 6)].bg, surface, "no shadow outside the bounds");
+        let row: String = (2..14).map(|x| tall[(x, 1)].symbol()).collect();
+        assert_eq!(row, " Wide titl… ");
+    }
+
+    #[test]
+    fn a_button_draws_each_state_with_its_key_underlined() {
+        let styles = Styles::new(crate::tui::style::built_in("tokyo-night").unwrap(), true);
+        let draw = |state: Button| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+            let rect = button(&mut buf, (1, 0), "Replace", Some('r'), state, &styles);
+            (buf, rect)
+        };
+        let (buf, rect) = draw(Button::default());
+        assert_eq!(rect, Rect::new(1, 0, 11, 1));
+        let text: String = (1..12).map(|x| buf[(x, 0)].symbol()).collect();
+        assert_eq!(text, "[ Replace ]");
+        assert_eq!(buf[(1, 0)].bg, styles.of(Role::Button).bg.unwrap());
+        assert!(buf[(3, 0)].modifier.contains(Modifier::UNDERLINED), "r chooses it");
+        assert!(!buf[(4, 0)].modifier.contains(Modifier::UNDERLINED));
+        let bg = |state| draw(state).0[(1, 0)].bg;
+        assert_eq!(bg(Button { default: true, ..Button::default() }), styles.of(Role::ButtonDefault).bg.unwrap());
+        assert_eq!(bg(Button { hovered: true, ..Button::default() }), styles.of(Role::ButtonHover).bg.unwrap());
+        let (pressed, _) = draw(Button { hovered: true, pressed: true, ..Button::default() });
+        assert!(pressed[(1, 0)].modifier.contains(Modifier::REVERSED), "pressed swaps its colours");
+        let (disabled, _) = draw(Button { disabled: true, hovered: true, ..Button::default() });
+        assert_eq!(disabled[(1, 0)].fg, styles.of(Role::TextDisabled).fg.unwrap());
+        assert_eq!(disabled[(1, 0)].bg, styles.of(Role::Button).bg.unwrap(), "a disabled button does not hover");
+        // Without colour the states stay apart by modifiers.
+        let mono = Styles::terminal(false);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+        button(&mut buf, (0, 0), "Cancel", None, Button { default: true, ..Button::default() }, &mono);
+        assert!(buf[(0, 0)].modifier.contains(Modifier::REVERSED | Modifier::BOLD));
     }
 }

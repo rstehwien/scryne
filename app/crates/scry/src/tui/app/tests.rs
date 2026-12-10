@@ -701,9 +701,9 @@ fn glyph_check_shows_the_chrome_and_file_type_icons() {
     let rows = screen(&mut app, 120, 40);
     let all = rows.join("\n");
     for set in GlyphSet::ALL {
-        let marks = rows.iter().position(|row| row.contains(&sample(set))).unwrap_or_else(|| panic!("{all}"));
+        let marks = rows.iter().position(|row| row.contains(sample(set).trim_end())).unwrap_or_else(|| panic!("{all}"));
         let icons = &rows[marks + 1];
-        assert!(icons.contains(&icon_sample(set)), "{} icons under its marks: {all}", set.name());
+        assert!(icons.contains(icon_sample(set).trim_end()), "{} icons under its marks: {all}", set.name());
         if set != GlyphSet::Ascii {
             let column = |row: &str, text: &str| crate::tui::glyphs::width(&row[..row.find(text).unwrap()]);
             assert_eq!(column(&rows[marks], &sample(set)), column(icons, &icon_sample(set)), "{all}");
@@ -1063,10 +1063,12 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
     assert!(all.contains("New shell here") && all.contains("bash") && !all.contains("claude  "), "{all}");
     // The filter prompt is labeled; only the selected row carries ›.
     let prompt = rows.iter().find(|row| row.contains("Search: ▏")).expect("the prompt");
+    // The filter, up to the scope right of it.
     let prompt = &prompt[prompt.find("Search: ▏").unwrap_or_default()..];
+    let prompt = prompt.split("  ").next().unwrap_or_default();
     assert!(!prompt.contains('›'), "{prompt}");
-    // Inside the picker, past its left edge: the navigator beside it marks its own.
-    let picked = rows.iter().filter(|row| row.contains("│›")).count();
+    // One profile row is selected.
+    let picked = rows.iter().filter(|row| row.contains("› bash") || row.contains("› zsh")).count();
     assert_eq!(picked, 1, "{all}");
     let effects = io(press(&mut app, KeyCode::Enter));
     let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
@@ -1990,4 +1992,155 @@ fn a_session_tab_carries_its_agent_or_shell_mark_and_fixed_panels_no_close() {
     let agents = rows.iter().find(|row| row.contains(" fixture agent × ")).unwrap();
     assert!(agents.contains("  Projects  "), "{agents}");
     assert!(!app.hits.iter().any(|(_, hit)| matches!(hit, Hit::TabClose { tab, .. } if *tab == projects)));
+}
+
+// 017 Phase 10: menus, palette, dialogs and row fitting.
+
+/// The palette is raised over a screen blended toward `surface`: its title
+/// on `surface.strip`, its body on `surface.raised`, a shadow below and to
+/// the right; the status line is not dimmed. Resize dims nothing.
+#[test]
+fn menus_the_palette_and_dialogs_rise_over_a_dimmed_screen_with_a_shadow() {
+    let (mut app, before) = drawn(GlyphSet::Unicode, "documents");
+    let styles = app.styles().clone();
+    for opened in ["ctrl+p", "ctrl+k,w", "ctrl+k,?,a"] {
+        keys(&mut app, opened);
+        let buf = redraw(&mut app);
+        let rect = hit_rect(&app, |hit| *hit == Hit::Overlay);
+        assert_eq!(buf[(rect.x + 1, rect.y)].bg, styles.of(Paint::SurfaceStrip).bg.unwrap(), "{opened}: strip");
+        let body = (rect.x + 1, rect.bottom() - 1);
+        assert_eq!(buf[body].bg, styles.of(Paint::SurfaceRaised).bg.unwrap(), "{opened}: raised");
+        // Behind: the same text, its colours blended, the shadow darker.
+        let behind = (rect.right() + 2, rect.y + 1);
+        assert_eq!(buf[behind].symbol(), before[behind].symbol(), "{opened}");
+        assert_ne!(buf[behind].fg, before[behind].fg, "{opened}: dimmed");
+        let shadow = (rect.right(), rect.y + 1);
+        assert_ne!(buf[shadow].fg, buf[behind].fg, "{opened}: the shadow");
+        assert_eq!(buf[(0, 39)].bg, before[(0, 39)].bg, "{opened}: the status line stays");
+        keys(&mut app, "esc");
+    }
+    let buf = redraw(&mut app);
+    assert_eq!(buf, before, "closed, the screen is as it was");
+    app.invoke(Cmd::ResizeSplit, Target { item: Item::None, tab: None, group: Some("documents".into()) });
+    let buf = redraw(&mut app);
+    assert!(app.overlay.is_some());
+    assert_eq!(buf[(60, 10)].bg, before[(60, 10)].bg, "Resize dims nothing");
+}
+
+/// Rows of menus and the palette hover on `surface.hover`; the hovered
+/// row, or with none the selected one, names itself whole in the status
+/// line, an unavailable command with its reason, as TUI design asks.
+#[test]
+fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable() {
+    use crate::tui::commands::Category;
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let styles = app.styles().clone();
+    let status = |buf: &ratatui::buffer::Buffer| text(buf)[39].clone();
+    let reason = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
+    keys(&mut app, "ctrl+k,f");
+    let at = Cmd::in_category(Category::Files).iter().position(|cmd| *cmd == Cmd::NewScratch).unwrap();
+    for _ in 0..at {
+        press(&mut app, KeyCode::Down);
+    }
+    let buf = redraw(&mut app);
+    assert!(status(&buf).contains(&format!("   New scratch: {}", &reason[..30])), "{}", status(&buf));
+    let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::NewScratch)));
+    assert_eq!(buf[(scratch.x + 1, scratch.y)].fg, styles.of(Paint::TextDisabled).fg.unwrap(), "disabled");
+    let second = Cmd::in_category(Category::Files)[usize::from(at == 0)];
+    let row = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(second)));
+    mouse(&mut app, MouseEventKind::Moved, row.x + 2, row.y);
+    let buf = redraw(&mut app);
+    assert_eq!(buf[(row.right() - 1, row.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
+    assert_eq!(buf[(scratch.right() - 1, scratch.y)].bg, styles.of(Paint::SurfaceSelected).bg.unwrap());
+    assert!(status(&buf).contains(&format!("   {}", second.meta().label)), "{}", status(&buf));
+    mouse(&mut app, MouseEventKind::Moved, row.x + 3, row.y);
+    assert!(app.take_quiet(), "the same row: no redraw");
+    keys(&mut app, "esc");
+
+    // The palette: hover a row, then the selection names itself again.
+    keys(&mut app, "ctrl+p");
+    redraw(&mut app);
+    let row = hit_rect(&app, |hit| *hit == Hit::Picker(1));
+    mouse(&mut app, MouseEventKind::Moved, row.x + 2, row.y);
+    let buf = redraw(&mut app);
+    assert_eq!(buf[(row.right() - 1, row.y)].bg, styles.of(Paint::SurfaceHover).bg.unwrap());
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
+    let (hovered, selected) = (picker.whole(1).unwrap(), picker.whole(0).unwrap());
+    assert!(status(&buf).contains(&format!("   {hovered}")), "{}", status(&buf));
+    mouse(&mut app, MouseEventKind::Moved, 0, 39);
+    let buf = redraw(&mut app);
+    assert!(status(&buf).contains(&format!("   {selected}")), "{}", status(&buf));
+    keys(&mut app, "esc");
+}
+
+/// A dialog's choices are buttons, `[ Label ]`: the letter that chooses
+/// one is underlined, hover lights one and names it, and a press shows it
+/// pressed and chooses it only when released over it.
+#[test]
+fn dialog_buttons_hover_press_and_choose_on_release_over_them() {
+    use ratatui::style::Modifier;
+
+    use crate::tui::editing::{Answer, Ask};
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    let styles = app.styles().clone();
+    let status = |buf: &ratatui::buffer::Buffer| text(buf)[39].clone();
+    app.open_overlay(Overlay::Ask(Box::new(Ask {
+        title: "Quit?".into(),
+        lines: vec!["Leave Scry.".into()],
+        choices: vec![('q', "Quit".into(), Answer::Quit), ('c', "Cancel".into(), Answer::Cancel)],
+    })));
+    let buf = redraw(&mut app);
+    let all = text(&buf).join("\n");
+    assert!(all.contains("[ Quit ]  [ Cancel ]"), "{all}");
+    let quit = hit_rect(&app, |hit| *hit == Hit::Choice('q'));
+    let cancel = hit_rect(&app, |hit| *hit == Hit::Choice('c'));
+    assert_eq!(buf[(quit.x, quit.y)].bg, styles.of(Paint::Button).bg.unwrap());
+    assert!(buf[(quit.x + 2, quit.y)].modifier.contains(Modifier::UNDERLINED), "q chooses it");
+    mouse(&mut app, MouseEventKind::Moved, cancel.x + 1, cancel.y);
+    let buf = redraw(&mut app);
+    assert_eq!(buf[(cancel.x, cancel.y)].bg, styles.of(Paint::ButtonHover).bg.unwrap());
+    assert_eq!(buf[(quit.x, quit.y)].bg, styles.of(Paint::Button).bg.unwrap());
+    assert!(status(&buf).starts_with(" Click: Cancel (c) · Input →"), "{}", status(&buf));
+    // Pressed on Quit, released off it: nothing.
+    assert_eq!(mouse(&mut app, MouseEventKind::Down(MouseButton::Left), quit.x + 1, quit.y), Vec::new());
+    let buf = redraw(&mut app);
+    assert!(buf[(quit.x, quit.y)].modifier.contains(Modifier::REVERSED), "pressed");
+    assert_eq!(mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 0, 0), Vec::new());
+    assert!(app.overlay.is_some(), "released off the button");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), quit.x + 1, quit.y);
+    assert_eq!(mouse(&mut app, MouseEventKind::Up(MouseButton::Left), quit.x + 2, quit.y), vec![Effect::Quit]);
+}
+
+/// A navigator row that does not fit ends in `…`, and hovering it names it
+/// whole; the status line cuts a long selected path at its start.
+#[test]
+fn a_long_navigator_row_ends_in_an_ellipsis_and_a_long_path_keeps_its_end() {
+    let now = Instant::now();
+    let long = format!("/s/{}/atlas-of-everything", ["deeply", "nested", "folders"].repeat(12).join("/"));
+    let mut workspaces = workspaces();
+    workspaces[0].apply(
+        Update::Snapshot(vec![
+            project("p1", "an-atlas-whose-name-is-much-too-long-for-the-navigator", &["r1"]),
+            project("p2", "notes", &[]),
+            root("r1", &long, None),
+        ]),
+        now,
+    );
+    let mut app = App::new(workspaces, GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.focus_group("projects");
+    let buf = redraw(&mut app);
+    let rows = text(&buf);
+    let project = nav_row(&app, &Key::Project("alpha".into(), id("p1")));
+    let row = &rows[usize::from(project.y)];
+    let cells: String = row.chars().skip(usize::from(project.x)).take(usize::from(project.width)).collect();
+    assert!(cells.trim_end().ends_with('…') && cells.contains("an-atlas-whose"), "{cells:?}");
+    mouse(&mut app, MouseEventKind::Moved, project.x + 3, project.y);
+    let buf = redraw(&mut app);
+    assert!(text(&buf)[39].contains("an-atlas-whose-name-is-much-too-long-for-the-navigator"), "{}", text(&buf)[39]);
+    // The root selected: its path, cut at its start, keeps its end.
+    app.nav.select(Key::Root("alpha".into(), id("p1"), id("r1")));
+    mouse(&mut app, MouseEventKind::Moved, 0, 39);
+    let status = text(&redraw(&mut app))[39].clone();
+    assert!(status.contains("   …/") && status.contains("/folders/atlas-of-everything"), "{status}");
+    assert!(!status.contains("/s/deeply"), "{status}");
 }

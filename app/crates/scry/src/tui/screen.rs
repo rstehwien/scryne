@@ -19,7 +19,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::about;
@@ -120,17 +120,27 @@ impl App {
                 }
             }
         }
-        self.draw_status(status, buf);
+        // Menus, the palette and dialogs dim what is behind them.
+        let menu_shown = self.menu().is_some_and(|menu| menu.hints_due(self.now()));
+        let dialog =
+            self.overlay().is_some_and(|overlay| !matches!(overlay, Overlay::Resize { .. } | Overlay::Comment(_)));
+        if menu_shown || dialog {
+            self.styles().dim_behind(main, buf);
+        }
         self.draw_overlay(main, buf);
         if let Some(menu) = self.menu()
-            && menu.hints_due(self.now())
+            && menu_shown
         {
             let target = self.capture();
             let crumb = self.breadcrumb(&target);
-            let (rect, rows) = menus::render(menu, main, buf, &crumb, &|cmd| self.check(cmd, &target), self.styles());
+            let available = |cmd| self.check(cmd, &target);
+            let (rect, rows) =
+                menus::render(menu, main, buf, &crumb, &available, self.styles(), self.overlay_pointer());
             self.record([(rect, Hit::Overlay)]);
             self.record(rows.into_iter().map(|(row, choice)| (row, Hit::Menu(choice))));
         }
+        // Last, so that it names what the pointer is on, overlays included.
+        self.draw_status(status, buf);
         self.settle_hover();
     }
 
@@ -595,8 +605,10 @@ impl App {
     /// The status line's left part: modes, a hovered control's name and
     /// notices, then where input goes (`Input → target · project ·
     /// workspace`) and the selection's path, or the hovered row's whole
-    /// name in its place. Read once the status line's own hits are recorded.
-    fn status_text(&self) -> Line<'static> {
+    /// name in its place, or an open menu's or picker's selected row's.
+    /// The path or name comes apart from the rest, to be fitted to the
+    /// room left. Read once the status line's own hits are recorded.
+    fn status_text(&self) -> (Line<'static>, Option<String>) {
         let styles = self.styles();
         let (plain, muted) = (styles.of(Role::Text), styles.of(Role::TextMuted));
         if let Some(drop) = self.dropping() {
@@ -613,16 +625,21 @@ impl App {
                     format!("Drop: split {} {}", self.live().label(group), if *right { "right" } else { "down" })
                 }
             };
-            return Line::styled(format!(" {text}"), plain);
+            return (Line::styled(format!(" {text}"), plain), None);
         }
         match self.dragging() {
             Some(Drag::Tab { moved: true, .. }) => {
-                return Line::styled(
-                    " Drag onto a group to move the tab there, onto its tabs to place it among them; its right or bottom edge splits it",
-                    plain,
+                return (
+                    Line::styled(
+                        " Drag onto a group to move the tab there, onto its tabs to place it among them; its right or bottom edge splits it",
+                        plain,
+                    ),
+                    None,
                 );
             }
-            Some(Drag::Divider(_)) => return Line::styled(" Resizing: release to keep the new sizes", plain),
+            Some(Drag::Divider(_)) => {
+                return (Line::styled(" Resizing: release to keep the new sizes", plain), None);
+            }
             _ => {}
         }
         let mut lead = Vec::new();
@@ -656,12 +673,23 @@ impl App {
                 plain,
             ));
         }
-        if let Some(name) = row_name {
-            spans.push(Span::styled(format!("   {name}"), styles.of(Role::TextDisabled)));
-        } else if let Some(path) = self.selection_path() {
-            spans.push(Span::styled(format!("   {path}"), styles.of(Role::TextDisabled)));
+        let name = row_name.or_else(|| self.overlay_selection().and_then(|hit| hit.name(self)));
+        (Line::from(spans), name.or_else(|| self.selection_path()))
+    }
+
+    /// The selected row of an open menu, palette or picker, as the hit a
+    /// click on it would be: the status line names it as it names a
+    /// hovered row.
+    fn overlay_selection(&self) -> Option<Hit> {
+        match (self.menu(), self.overlay()) {
+            (Some(menus::Menu::Root { selected }), _) => menus::root_rows().get(*selected).copied().map(Hit::Menu),
+            (Some(menus::Menu::Category { category, selected }), _) => {
+                Cmd::in_category(*category).get(*selected).map(|cmd| Hit::Menu(menus::Row::Command(*cmd)))
+            }
+            (None, Some(Overlay::Picker(picker, _))) => Some(Hit::Picker(picker.selected)),
+            (None, Some(Overlay::Context(menu))) => menu.commands.get(menu.selected).copied().map(Hit::Context),
+            _ => None,
         }
-        Line::from(spans)
     }
 
     /// The status line's indicators: compact areas hidden, and how many
@@ -708,7 +736,18 @@ impl App {
             end -= indicators;
             buf.set_string(end, status.y, format!("{right}  "), styles.of(Role::Text));
         }
-        let left = self.status_text();
+        let (mut left, name) = self.status_text();
+        // The path or row name takes what room is left, three cells on; a
+        // path cut keeps its end.
+        let room = usize::from(end - status.x).saturating_sub(left.width() + 3);
+        if let Some(name) = name.filter(|_| room > 1) {
+            let fitted = if name.contains(['/', '\\']) {
+                chrome::fit_path(&name, room)
+            } else {
+                chrome::fit_end_text(&name, room)
+            };
+            left.spans.push(Span::styled(format!("   {fitted}"), styles.of(Role::TextDisabled)));
+        }
         buf.set_line(status.x, status.y, &left, end - status.x);
     }
 
@@ -747,14 +786,17 @@ impl App {
             }
             Overlay::Picker(picker, target) => {
                 let crumb = self.breadcrumb(target);
-                let (rect, rows) = picker.render(area, buf, Some(&crumb), self.styles());
+                let pointer = self.overlay_pointer();
+                let (rect, rows) = picker.render(area, buf, Some(&crumb), self.styles(), pointer);
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, n)| (row, Hit::Picker(n))));
             }
             Overlay::Context(menu) => {
                 let crumb = self.breadcrumb(&menu.target);
                 let target = menu.target.clone();
-                let (rect, rows) = menu.render(area, buf, &crumb, &|cmd| self.check(cmd, &target), self.styles());
+                let available = |cmd| self.check(cmd, &target);
+                let pointer = self.overlay_pointer();
+                let (rect, rows) = menu.render(area, buf, &crumb, &available, self.styles(), pointer);
                 self.record([(rect, Hit::Overlay)]);
                 self.record(rows.into_iter().map(|(row, cmd)| (row, Hit::Context(cmd))));
             }
@@ -859,7 +901,7 @@ fn glyph_check(choice: usize, first: bool, styles: &Styles) -> Vec<Line<'static>
     lines
 }
 
-/// A centred dialog with `lines`, clearing what is under it.
+/// A centred dialog with `lines`, raised over what is under it.
 fn dialog(area: Rect, buf: &mut Buffer, styles: &Styles, title: &str, lines: Vec<Line<'static>>) -> Rect {
     let width = area.width.saturating_sub(4).min(110);
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2).min(area.height.saturating_sub(2));
@@ -869,10 +911,7 @@ fn dialog(area: Rect, buf: &mut Buffer, styles: &Styles, title: &str, lines: Vec
         width,
         height,
     };
-    styles.clear(rect, buf);
-    let block = Block::bordered().title(title.to_string());
-    let inner = block.inner(rect);
-    block.render(rect, buf);
+    let inner = chrome::raised(buf, rect, area, (title, ""), styles);
     Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
     rect
 }

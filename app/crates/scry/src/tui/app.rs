@@ -115,6 +115,9 @@ pub struct App {
     arranged: Arranged,
     /// What each screen cell holds for the mouse, recorded while drawing.
     hits: Vec<(Rect, Hit)>,
+    /// What a dialog's buttons are called, by their rects, recorded with
+    /// their hits: what hovering one names.
+    tips: Vec<(Rect, String)>,
     recent: Vec<Cmd>,
     dirty: bool,
     /// Terminals of open session views, by workspace name and session ID.
@@ -185,6 +188,7 @@ impl App {
             focus: String::new(),
             arranged: Arranged::default(),
             hits: Vec::new(),
+            tips: Vec::new(),
             recent: Vec::new(),
             dirty: false,
             terms: BTreeMap::new(),
@@ -519,6 +523,22 @@ impl App {
     /// Forgets what the screen held for the mouse, before a draw.
     pub(in crate::tui) fn clear_hits(&mut self) {
         self.hits.clear();
+        self.tips.clear();
+    }
+
+    /// Records a dialog's buttons, by key and label: a click chooses one,
+    /// and hovering one names it.
+    pub(in crate::tui) fn record_buttons(&mut self, buttons: impl IntoIterator<Item = (Rect, char, String)>) {
+        for (rect, key, label) in buttons {
+            self.hits.push((rect, Hit::Choice(key)));
+            self.tips.push((rect, format!("Click: {label}")));
+        }
+    }
+
+    /// What the button under the pointer does, as last drawn.
+    pub(in crate::tui) fn tip(&self) -> Option<String> {
+        let (x, y) = self.pointer()?;
+        self.tips.iter().rev().find(|(rect, _)| rect.contains((x, y).into())).map(|(_, tip)| tip.clone())
     }
 
     /// Records what screen cells hold for the mouse; a later record is on

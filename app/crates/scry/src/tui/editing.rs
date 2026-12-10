@@ -19,14 +19,14 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Paragraph, Widget, Wrap};
 use scryne_protocol::types::Id;
 
 use super::app::{App, Effect, Hit, Overlay};
 use super::buffer::Motion;
+use super::chrome::{self, Pointer};
 use super::commands::{Cmd, Item, Target as CmdTarget};
 use super::document::{self, DocKey, Document, Format, Presentation, Queued, Saving, State, Target};
-use super::glyphs::width;
 use super::host::Action;
 use super::link::Command;
 use super::markdown::{Kind, Rendered};
@@ -145,8 +145,9 @@ fn line_end(text: &str, after: usize) -> usize {
     text.get(from..).and_then(|rest| rest.find('\n')).map_or(text.len(), |at| from + at)
 }
 
-/// A dialog with lines and a row of choice buttons; the dialog's area and
-/// each button's, by key.
+/// A dialog with lines and a row of choice buttons, raised over a dimmed
+/// screen; the dialog's area and each button's, with its key and label.
+/// The Enter choice is the default button.
 pub fn choice_dialog(
     area: Rect,
     buf: &mut Buffer,
@@ -154,7 +155,8 @@ pub fn choice_dialog(
     mut lines: Vec<Line<'static>>,
     choices: &[(char, String)],
     styles: &Styles,
-) -> (Rect, Vec<(Rect, char)>) {
+    pointer: Pointer,
+) -> (Rect, Vec<(Rect, char, String)>) {
     lines.push(Line::from(""));
     let wide = area.width.saturating_sub(4).min(100);
     let inner_width = usize::from(wide.saturating_sub(2)).max(1);
@@ -166,29 +168,52 @@ pub fn choice_dialog(
         width: wide,
         height,
     };
-    styles.clear(rect, buf);
-    let block = Block::bordered().title(title.to_string());
-    let inner = block.inner(rect);
-    block.render(rect, buf);
+    let inner = chrome::raised(buf, rect, area, (title, ""), styles);
     Paragraph::new(lines).wrap(Wrap { trim: false }).render(inner, buf);
     let y = inner.bottom().saturating_sub(1);
-    let mut x = inner.x;
+    let buttons = choice_buttons(buf, (inner.x, y), inner.right(), choices, styles, pointer);
+    (rect, buttons)
+}
+
+/// A row of buttons from `(x, y)` up to column `right`, two cells apart:
+/// each choice's label, its key's letter underlined (or put before the
+/// label when the label has none); the Enter choice is the default.
+pub fn choice_buttons(
+    buf: &mut Buffer,
+    (mut x, y): (u16, u16),
+    right: u16,
+    choices: &[(char, String)],
+    styles: &Styles,
+    pointer: Pointer,
+) -> Vec<(Rect, char, String)> {
     let mut buttons = Vec::new();
     for (key, label) in choices {
-        let shown = match key {
-            '\n' => format!(" Enter {label} "),
-            '\u{1b}' => format!(" Esc {label} "),
-            key => format!(" {key} {label} "),
+        let letter = (!matches!(key, '\n' | '\u{1b}')).then_some(*key);
+        let shown = match letter {
+            Some(letter) if !label.chars().any(|c| c.eq_ignore_ascii_case(&letter)) => format!("{letter} {label}"),
+            _ => label.clone(),
         };
-        let cells = u16::try_from(width(&shown)).unwrap_or(u16::MAX);
-        if x + cells > inner.right() {
+        let cells = chrome::button_width(&shown);
+        if x + cells > right {
             break;
         }
-        buf.set_string(x, y, &shown, styles.of(Role::Button));
-        buttons.push((Rect { x, y, width: cells, height: 1 }, *key));
-        x += cells + 1;
+        let at = Rect { x, y, width: cells, height: 1 };
+        let state = chrome::Button {
+            default: *key == '\n',
+            hovered: pointer.on(at),
+            pressed: pointer.pressed == Some(*key) && pointer.on(at),
+            disabled: false,
+        };
+        let rect = chrome::button(buf, (x, y), &shown, letter, state, styles);
+        let name = match key {
+            '\n' => format!("{label} (Enter)"),
+            '\u{1b}' => format!("{label} (Esc)"),
+            key => format!("{label} ({key})"),
+        };
+        buttons.push((rect, *key, name));
+        x += cells + 2;
     }
-    (rect, buttons)
+    buttons
 }
 
 impl App {
@@ -907,11 +932,8 @@ impl App {
             width: area.width.saturating_sub(2),
             height: area.height.saturating_sub(2),
         };
-        self.styles().clone().clear(rect, buf);
         let title = format!("Review changes · {} · nothing is merged", name_of(&key.1));
-        let block = Block::bordered().title(title);
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone());
         self.record([(rect, Hit::Overlay)]);
         if inner.height < 4 || inner.width < 12 {
             return;
@@ -954,8 +976,7 @@ impl App {
         let total = base.len().max(draft.len()).max(server.len());
         let body = inner.height.saturating_sub(3);
         *top = (*top).min(total.saturating_sub(usize::from(body)));
-        let (differs, plain, button) =
-            (self.styles().of(Role::GitModified), self.styles().of(Role::Text), self.styles().of(Role::Button));
+        let (differs, plain) = (self.styles().of(Role::GitModified), self.styles().of(Role::Text));
         for row in 0..usize::from(body) {
             let index = *top + row;
             if index >= total {
@@ -971,19 +992,14 @@ impl App {
                 buf.set_stringn(x + 1, y, line, usize::from(column.saturating_sub(2)), plain);
             }
         }
-        let choices = [('k', "Keep my draft"), ('t', "Take server text"), ('c', "Copy draft"), ('\u{1b}', "Close")];
+        let choices: Vec<(char, String)> =
+            [('k', "Keep my draft"), ('t', "Take server text"), ('c', "Copy draft"), ('\u{1b}', "Close")]
+                .map(|(key, label)| (key, label.to_string()))
+                .into();
         let y = inner.bottom().saturating_sub(1);
-        let mut x = inner.x;
-        for (key, label) in choices {
-            let shown = if key == '\u{1b}' { format!(" Esc {label} ") } else { format!(" {key} {label} ") };
-            let cells = u16::try_from(width(&shown)).unwrap_or(u16::MAX);
-            if x + cells > inner.right() {
-                break;
-            }
-            buf.set_string(x, y, &shown, button);
-            self.record([(Rect { x, y, width: cells, height: 1 }, Hit::Choice(key))]);
-            x += cells + 1;
-        }
+        let styles = self.styles().clone();
+        let buttons = choice_buttons(buf, (inner.x, y), inner.right(), &choices, &styles, self.overlay_pointer());
+        self.record_buttons(buttons);
     }
 
     /// Draws the comment surface at the bottom of the panels.
@@ -995,11 +1011,9 @@ impl App {
             width: area.width.saturating_sub(2),
             height,
         };
-        self.styles().clone().clear(rect, buf);
         let what = if comment.reply { "Reply" } else { "Add comment here" };
-        let block = Block::bordered().title(format!("{what} · {}", name_of(&comment.key.1)));
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let title = format!("{what} · {}", name_of(&comment.key.1));
+        let inner = chrome::raised(buf, rect, area, (&title, ""), &self.styles().clone());
         self.record([(rect, Hit::Overlay)]);
         let typed = comment.typed.and_then(|(start, cursor, _)| {
             let text = self.documents().get(&comment.key)?.text()?.clone();
@@ -1062,9 +1076,10 @@ impl App {
     pub(super) fn draw_ask(&mut self, ask: &Ask, area: Rect, buf: &mut Buffer) {
         let lines = ask.lines.iter().map(|line| Line::from(line.clone())).collect();
         let choices: Vec<(char, String)> = ask.choices.iter().map(|(key, label, _)| (*key, label.clone())).collect();
-        let (rect, buttons) = choice_dialog(area, buf, &ask.title, lines, &choices, self.styles());
+        let (rect, buttons) =
+            choice_dialog(area, buf, &ask.title, lines, &choices, self.styles(), self.overlay_pointer());
         self.record([(rect, Hit::Overlay)]);
-        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record_buttons(buttons);
     }
 
     /// Whether a document has changes not yet saved: its tab shows the

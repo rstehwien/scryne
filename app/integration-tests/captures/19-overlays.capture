@@ -1,0 +1,35 @@
+# Menus, the palette and dialogs (017 Phase 10): raised on surface.raised
+# under a strip title, with a one-cell shadow, over a screen dimmed toward
+# surface; menu rows hovered, selected and unavailable (the reason in the
+# status line); the palette's matched characters; a context menu row
+# hovered; a dialog's buttons as buttons: the default, one hovered, one
+# pressed.
+themes tokyo-night catppuccin-latte terminal
+key Ctrl+K f
+wait "n  New scratch"
+hover "n  New scratch"
+wait "New scratch: scratches"
+capture menu-unavailable-hover
+key Esc
+key Ctrl+P
+type "layout"
+wait "› Switch layout"
+capture palette-match
+key Esc
+right-click "atlas"
+wait "Show changes"
+hover "Show changes"
+wait "   Show changes"
+capture context-hover
+key Esc
+click "atlas"
+key Ctrl+K f h
+wait "[ Create draft ]"
+capture dialog
+hover "[ Cancel ]"
+wait "Click: Cancel"
+capture button-hover
+drag "[ Cancel ]" to "[ Cancel ]"
+capture button-pressed
+drop
+wait "Input → Projects navigator"

@@ -1005,6 +1005,7 @@ impl App {
                 let mut choice = Choice::new(label, pick);
                 choice.icon = icon.to_string();
                 choice.detail = detail;
+                choice.path = true;
                 choice
             })
             .collect();

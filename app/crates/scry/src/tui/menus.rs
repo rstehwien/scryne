@@ -15,8 +15,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Widget};
 
+use super::chrome::{self, Pointer};
 use super::commands::{Category, Cmd, Target};
 use super::glyphs::width;
 use super::style::{Role, Styles};
@@ -211,6 +211,7 @@ pub fn render(
     target: &str,
     available: &dyn Fn(Cmd) -> Result<(), String>,
     styles: &Styles,
+    pointer: Pointer,
 ) -> (Rect, Vec<(Rect, Row)>) {
     let dim = styles.of(Role::TextMuted);
     let (title, mut lines, rows, selected, footer): (String, Vec<Line<'static>>, Vec<Row>, Option<usize>, &str) =
@@ -264,13 +265,10 @@ pub fn render(
         lines.push(Line::styled("Ctrl+K Ctrl+K: a literal Ctrl+K to the terminal", dim));
     }
     let widest = lines.iter().map(|line| width(&super::summary::plain(line))).max().unwrap_or(10);
-    let width = u16::try_from(widest + 4).unwrap_or(u16::MAX).min(area.width);
-    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height);
+    let width = u16::try_from(widest + 4).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
     let rect = Rect { x: area.x, y: area.bottom().saturating_sub(height + 1), width, height };
-    styles.clear(rect, buf);
-    let block = Block::bordered().title(format!(" {title} "));
-    let inner = block.inner(rect);
-    block.render(rect, buf);
+    let inner = chrome::raised(buf, rect, area, (&title, ""), styles);
     let mut hits = Vec::new();
     for (n, line) in lines.iter().enumerate() {
         let Ok(offset) = u16::try_from(n) else { break };
@@ -278,16 +276,36 @@ pub fn render(
         if y >= inner.bottom() {
             break;
         }
-        buf.set_line(inner.x, y, line, inner.width);
         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+        buf.set_line(inner.x, y, &chrome::fit_end(line, usize::from(inner.width)), inner.width);
         if let Some(choice) = n.checked_sub(1).and_then(|index| rows.get(index)) {
-            if selected == n.checked_sub(1) {
-                buf.set_style(row, styles.of(Role::SurfaceSelected));
-            }
+            mark_row(buf, row, selected == n.checked_sub(1), pointer.on(row), styles);
             hits.push((row, *choice));
         }
     }
     (rect, hits)
+}
+
+/// A menu row's state: `surface.selected` when selected, else
+/// `surface.hover` under the pointer. Text the hover colour would hide
+/// (`terminal` draws disabled text and hover both bright black) turns
+/// to `text`.
+pub fn mark_row(buf: &mut Buffer, row: Rect, selected: bool, hovered: bool, styles: &Styles) {
+    if selected {
+        buf.set_style(row, styles.of(Role::SurfaceSelected));
+    } else if hovered {
+        let hover = styles.of(Role::SurfaceHover);
+        buf.set_style(row, hover);
+        let row = row.intersection(buf.area);
+        for y in row.top()..row.bottom() {
+            for x in row.left()..row.right() {
+                let cell = &mut buf[(x, y)];
+                if hover.bg.is_some() && Some(cell.fg) == hover.bg {
+                    cell.set_style(styles.on(Role::SurfaceHover, Role::Text));
+                }
+            }
+        }
+    }
 }
 
 /// A context menu: the target it was opened on and its commands.
@@ -314,9 +332,10 @@ impl ContextMenu {
         breadcrumb: &str,
         available: &dyn Fn(Cmd) -> Result<(), String>,
         styles: &Styles,
+        pointer: Pointer,
     ) -> (Rect, Vec<(Rect, Cmd)>) {
         let dim = styles.of(Role::TextMuted);
-        let mut lines = vec![Line::styled(breadcrumb.to_string(), styles.of(Role::Title))];
+        let mut lines = Vec::new();
         for cmd in &self.commands {
             let meta = cmd.meta();
             match available(*cmd) {
@@ -330,15 +349,14 @@ impl ContextMenu {
             }
         }
         let widest = lines.iter().map(|line| width(&super::summary::plain(line))).max().unwrap_or(10);
-        let width = u16::try_from(widest + 3).unwrap_or(u16::MAX).min(area.width);
-        let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height);
-        let x = self.at.0.min(area.right().saturating_sub(width));
-        let y = self.at.1.min(area.bottom().saturating_sub(height));
+        // The breadcrumb is its title.
+        let widest = widest.max(width(breadcrumb) + 1);
+        let width = u16::try_from(widest + 3).unwrap_or(u16::MAX).min(area.width.saturating_sub(1));
+        let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX).min(area.height.saturating_sub(1));
+        let x = self.at.0.min(area.right().saturating_sub(width + 1));
+        let y = self.at.1.min(area.bottom().saturating_sub(height + 1));
         let rect = Rect { x, y, width, height };
-        styles.clear(rect, buf);
-        let block = Block::bordered();
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = chrome::raised(buf, rect, area, (breadcrumb, ""), styles);
         let mut hits = Vec::new();
         for (n, line) in lines.iter().enumerate() {
             let Ok(offset) = u16::try_from(n) else { break };
@@ -346,14 +364,10 @@ impl ContextMenu {
             if y >= inner.bottom() {
                 break;
             }
-            buf.set_line(inner.x, y, line, inner.width);
-            if let Some(index) = n.checked_sub(1) {
-                let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
-                if index == self.selected {
-                    buf.set_style(row, styles.of(Role::SurfaceSelected));
-                }
-                hits.push((row, self.commands[index]));
-            }
+            buf.set_line(inner.x, y, &chrome::fit_end(line, usize::from(inner.width)), inner.width);
+            let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
+            mark_row(buf, row, n == self.selected, pointer.on(row), styles);
+            hits.push((row, self.commands[n]));
         }
         (rect, hits)
     }
@@ -424,8 +438,15 @@ mod tests {
         assert_eq!(menu.key(key(KeyCode::Enter)), Outcome::Search(None));
         let area = Rect::new(0, 0, 80, 20);
         let mut buf = Buffer::empty(area);
-        let (_, rows) =
-            render(&Menu::Root { selected: 0 }, area, &mut buf, "nothing", &|_| Ok(()), &Styles::terminal(false));
+        let (_, rows) = render(
+            &Menu::Root { selected: 0 },
+            area,
+            &mut buf,
+            "nothing",
+            &|_| Ok(()),
+            &Styles::terminal(false),
+            Pointer::default(),
+        );
         assert_eq!(rows[0].1, Row::Palette);
         let line: String = (0..area.width).map(|x| buf[(x, rows[0].0.y)].symbol()).collect();
         assert!(line.contains("/  Command palette"), "{line}");
@@ -435,5 +456,24 @@ mod tests {
     fn ctrl_k_twice_passes_one_ctrl_k_through() {
         let mut menu = pending();
         assert_eq!(menu.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)), Outcome::PassThrough);
+    }
+
+    #[test]
+    fn a_hovered_row_keeps_its_text_readable_and_the_selected_row_its_mark() {
+        let styles = Styles::terminal(true);
+        let area = Rect::new(0, 0, 80, 30);
+        let mut buf = Buffer::empty(area);
+        let menu = Menu::Category { category: Category::Files, selected: 0 };
+        let unavailable = |_| Err("not here".to_string());
+        let (_, rows) = render(&menu, area, &mut buf, "nothing", &unavailable, &styles, Pointer::default());
+        let (second, _) = rows[1];
+        let pointer = Pointer { at: Some((second.x + 2, second.y)), pressed: None };
+        let mut buf = Buffer::empty(area);
+        render(&menu, area, &mut buf, "nothing", &unavailable, &styles, pointer);
+        let hover = styles.of(Role::SurfaceHover).bg.unwrap();
+        assert_eq!(buf[(second.x + 2, second.y)].bg, hover);
+        assert!((second.left()..second.right()).all(|x| buf[(x, second.y)].fg != hover), "no text hidden");
+        let (first, _) = rows[0];
+        assert!(buf[(first.x + 2, first.y)].modifier.contains(ratatui::style::Modifier::REVERSED), "selected");
     }
 }

@@ -997,19 +997,19 @@ Goal: tabs look like tabs and documents get the presentation row and current-lin
 Goal: overlays draw raised with a shadow over a dimmed screen, controls look like controls, and long rows end in `…`.
 
 ### Tasks
-- [ ] `menus.rs`, `palette.rs`, `location.rs`, `entries.rs`, `editing.rs`,
+- [x] `menus.rs`, `palette.rs`, `location.rs`, `entries.rs`, `editing.rs`,
       `newfile.rs`, `screen.rs` dialogs: `surface.raised`, strip title,
       one-cell shadow, items normal, hover, selected, disabled with reason in
       the status line; `match` characters.
-- [ ] Behind an overlay, every cell blends 40 % toward `surface` (style
+- [x] Behind an overlay, every cell blends 40 % toward `surface` (style
       module); in 16 colours and `NO_COLOR` it adds `DIM`.
-- [ ] Buttons `[ Label ]`: normal, hover, pressed, default, disabled.
-- [ ] Rows in the navigator, menus, palette and pickers end in `…`; paths
+- [x] Buttons `[ Label ]`: normal, hover, pressed, default, disabled.
+- [x] Rows in the navigator, menus, palette and pickers end in `…`; paths
       cut at the start (`…/src/tui/view.rs`) in rows and the status line;
       hover or selection names the whole row.
-- [ ] Tests for each; `tests/tui.rs`: a long navigator row ends in `…`, a
+- [x] Tests for each; `tests/tui.rs`: a long navigator row ends in `…`, a
       long Find file path starts with `…`, hovering names each whole.
-- [ ] Captures (three themes): menu, palette, dialog, button states.
+- [x] Captures (three themes): menu, palette, dialog, button states.
 
 ### Acceptance criteria
 - Spec acceptance 4's row and path parts pass.
@@ -1022,6 +1022,106 @@ Goal: overlays draw raised with a shadow over a dimmed screen, controls look lik
 
 ### Notes
 - Ctrl+K root keeps its "Command palette" row.
+
+### Evidence
+
+- **Modules changed.** `style.rs`: `Styles::dim_behind` (each RGB colour
+  blends `BEHIND` = 40 % toward `surface`'s background; a foreground that
+  is not RGB, and every cell in `terminal` or under `NO_COLOR`, takes
+  `DIM`; text unchanged), `Styles::shadow` (RGB colours `SHADOW` = 35 %
+  toward black, text kept; nothing where nothing blends), `Styles::on`,
+  integer `blend`. `chrome.rs`: `raised` (cleared to `surface.raised`,
+  title row on `surface.strip` with the title in `title.focused` and an
+  optional right text in `text.muted`, shadow below and right clipped to
+  the bounds; the body is the rect less title row, bottom row and a
+  one-cell margin each side, as a bordered block's inside was), `Pointer`,
+  `Button`, `button` (`[ Label ]` in `button`, `button.default`,
+  `button.hover`, pressed as its hover reversed, `text.disabled`; the
+  key's letter underlined), `button_text`, `button_width`, `fit_end`,
+  `fit_end_text`, `fit_path`. `menus.rs`: the Ctrl+K menu and context
+  menus raised (the context menu's breadcrumb is its title row), rows
+  fitted, `mark_row` (selected `surface.selected`; hovered
+  `surface.hover`, text the hover colour would hide turned to `text`).
+  `palette.rs`: raised; the scope right of the filter; rows fitted
+  (`Choice::path` labels keep their end, others end in `…`); matched
+  characters in `match` (frizbee's byte offsets into the haystack);
+  hover; `Picker::whole`. `location.rs`: rows fitted, hover. `editing.rs`:
+  `choice_dialog` raised with `choice_buttons` (Enter's is the default; a
+  letter not in its label goes before it); Review and the comment surface
+  raised. `entries.rs`, `newfile.rs`, `scripted.rs`: buttons and pointer.
+  `screen.rs`: what is behind a menu, the palette or a dialog is dimmed
+  (not behind Resize or the comment surface); `dialog` raised; the status
+  line is drawn last so that it names overlay rows and buttons; it names
+  an open menu's or picker's selected row (an unavailable command with its
+  reason) as it names a hovered row, and fits that name or path to the
+  room left, a path cut at its start. `app.rs`: `tips`,
+  `record_buttons`, `tip`. `app/mouse.rs`: menu, picker, context and
+  button hits hover and name themselves while an overlay is open (only
+  they); `overlay_pointer`; `Drag::Press` (a button acts on its release
+  over it); `command_name`; a navigator row cut to fit is named by its
+  whole text. `navigator.rs`: rows end in `…`; a Files root and a Changes
+  path too long keep their end. `navigator.rs`, `attention.rs`: hover
+  through `mark_row`. `actions.rs`, `browse.rs`: Find file choices are
+  paths. Captures: `19-overlays.capture` (new, `themes tokyo-night
+  catppuccin-latte terminal`): `menu-unavailable-hover`, `palette-match`,
+  `context-hover`, `dialog`, `button-hover`, `button-pressed`.
+- **Tests added:** `style::tests::{behind_an_overlay_rgb_blends_toward_surface_and_the_rest_dims,
+  a_shadow_darkens_rgb_and_keeps_text}`,
+  `chrome::tests::{a_row_that_does_not_fit_ends_in_an_ellipsis_keeping_its_styles,
+  a_path_that_does_not_fit_keeps_its_end_from_a_separator,
+  a_raised_surface_has_a_strip_title_a_body_and_a_shadow_inside_its_bounds,
+  a_button_draws_each_state_with_its_key_underlined}`,
+  `palette::tests::{matched_characters_draw_in_match,
+  a_long_row_ends_in_an_ellipsis_and_a_long_path_keeps_its_end}`,
+  `menus::tests::a_hovered_row_keeps_its_text_readable_and_the_selected_row_its_mark`,
+  `app::tests::{menus_the_palette_and_dialogs_rise_over_a_dimmed_screen_with_a_shadow,
+  menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable,
+  dialog_buttons_hover_press_and_choose_on_release_over_them,
+  a_long_navigator_row_ends_in_an_ellipsis_and_a_long_path_keeps_its_end}`,
+  `tests/tui.rs::long_rows_end_in_an_ellipsis_long_paths_keep_their_end_and_hover_names_them_whole`
+  (spec acceptance 4's row and path parts), `captures::menus_palette_and_dialogs`.
+- **Updated:** button text (`[ Keep my draft ]`, `[ Replace ]`, `[ Move to
+  Trash ]`, `[ Delete permanently… ]`) in `editing`, `entries` and
+  `recovery` tests; Glyph check's samples matched without their trailing
+  space (rows are trimmed now that no border follows them); the New shell
+  here test counts the selected profile row instead of `│›` and reads the
+  filter up to the scope beside it.
+- **Test count:** 772 before, 787 after, 0 failed, 0 ignored.
+- **Checks** (Linux): `cargo fmt --check` pass; clippy (pedantic, `-D
+  warnings`) pass; `cargo test --workspace` pass; wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and build
+  (`x86_64-pc-windows-gnu`) pass; `cargo audit` pass (warnings only);
+  `cargo deny check licenses` pass.
+- **Deviations.**
+  - In `terminal`, `high-contrast` (all surfaces black) and under
+    `NO_COLOR` a raised surface has no shade of its own and the shadow
+    draws nothing (the screen behind is already `DIM`): an overlay stands
+    out by the dimmed screen and its `title.focused` strip title. A box
+    would change text between themes (Themes 8).
+  - The comment surface is raised but dims nothing: the text it adds to
+    is behind it. Resize draws no overlay and dims nothing.
+  - Choice keys stay visible: a button underlines its key's letter, or
+    shows the letter before its label when the label has none; Enter's
+    choice is the default button, Escape's is labelled as before. A
+    button acts on its release over it (as the tab close does), so it
+    can show pressed. Its hover name is `Click: Label (key)`.
+  - The palette keeps its `Target:` and `Search:` lines; its scope moved
+    from the title row to the right of the filter, where a long one is
+    cut at its end. Menu footers stay text, not keycaps (Phase 13 compares
+    with the mockup).
+  - A hovered row's text that the hover colour would hide turns to
+    `text` (`terminal` draws disabled and muted text and hover alike in
+    bright black); applied to navigator and Attention rows too.
+  - A navigator row cut to fit is named by its whole text on hover; one
+    that fits keeps Phase 08's name (its path or breadcrumb). Navigator
+    roots and Changes paths keep their end.
+  - The end-to-end test runs at 250 × 40: the sandbox's breadcrumb (a
+    temporary path) leaves too little of the status line at 120 columns to
+    name a long path whole.
+  - The `NO_COLOR` inline-code finding (Phase 02) stays open: this phase
+    does not touch `text.soft`.
+- **Developer observations added to Phase 15:** none (its captures task
+  covers the overlays' look per theme).
 
 ## Phase 11 - Vertical scrollbars
 

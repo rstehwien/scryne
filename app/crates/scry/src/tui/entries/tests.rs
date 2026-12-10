@@ -216,7 +216,7 @@ fn move_to_chooses_a_folder_in_the_browser_and_a_conflict_offers_replace_or_anot
     let exists = Outcome::Exists { location: atlas(&["docs", "a.md"]), kind: EntryKind::File };
     news(&mut app, 0, job.id, News::Ended(exists.clone()));
     let shown = draw(&mut app);
-    assert!(shown.contains("A file is already at /s/atlas/docs/a.md") && shown.contains("r Replace"), "{shown}");
+    assert!(shown.contains("A file is already at /s/atlas/docs/a.md") && shown.contains("[ Replace ]"), "{shown}");
     let job = one_job(&press(&mut app, KeyCode::Char('r')));
     assert!(matches!(&job.work, Work::Within { replace: true, .. }), "{job:?}");
     news(&mut app, 0, job.id, News::Ended(exists));
@@ -273,12 +273,12 @@ fn trash_confirms_and_no_trash_asks_twice_before_deleting_permanently() {
     opened(&mut app, NOTE, "# A\n");
     app.invoke(Cmd::MoveToTrash, entry(&["notes", "a.md"], false));
     let shown = draw(&mut app);
-    assert!(shown.contains("Move file a.md to Trash?") && shown.contains("Enter Move to Trash"), "{shown}");
+    assert!(shown.contains("Move file a.md to Trash?") && shown.contains("[ Move to Trash ]"), "{shown}");
     let job = one_job(&press(&mut app, KeyCode::Enter));
     assert!(matches!(&job.work, Work::Delete { permanent: false, .. }), "{job:?}");
     news(&mut app, 0, job.id, News::Ended(Outcome::NoTrash("no Trash on this volume".into())));
     let shown = draw(&mut app);
-    assert!(shown.contains("alpha has no Trash: no Trash on this volume") && shown.contains("d Delete permanently…"));
+    assert!(shown.contains("alpha has no Trash: no Trash on this volume") && shown.contains("[ Delete permanently… ]"));
     assert!(jobs(&press(&mut app, KeyCode::Char('d'))).is_empty(), "asked again first");
     let shown = draw(&mut app);
     assert!(shown.contains("Delete file a.md permanently?") && shown.contains("It cannot be restored"), "{shown}");

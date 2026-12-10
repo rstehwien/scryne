@@ -479,7 +479,10 @@ impl Navigator {
                 for root in workspace.roots_of(project) {
                     let path = field(root, "displayPath").unwrap_or_default();
                     let expanded = self.folder_expanded(name, project, &root.id, &[]);
-                    let title = Line::from(format!("{}{}{path}", indent(3), folder_mark(glyphs, expanded)));
+                    // A path too long keeps its end.
+                    let lead = format!("{}{}", indent(3), folder_mark(glyphs, expanded));
+                    let path = super::chrome::fit_path(path, width.saturating_sub(super::glyphs::width(&lead)));
+                    let title = Line::from(format!("{lead}{path}"));
                     let tokens = if root.value.get("exists").and_then(Value::as_bool) == Some(false) {
                         vec![word(Glyph::Stale, "missing", "missing")]
                     } else {
@@ -692,7 +695,8 @@ impl Navigator {
         self.selected = Some(Key::Session(workspace.name.clone(), project, session.clone()));
     }
 
-    /// Draws the rows into `area`, the selected one marked by a caret and
+    /// Draws the rows into `area`, each cut to end in `…` when it does not
+    /// fit, the selected one marked by a caret and
     /// on `surface.selected`, focused or not, keeping the scroll anchor;
     /// the entry with a line on row `hover` on `surface.hover` unless it is
     /// the selected one. Returns each drawn line's row and the entry it
@@ -743,7 +747,8 @@ impl Navigator {
                 let caret = if index == selected && n == 0 { "›" } else { " " };
                 buf.set_string(area.x, y, caret, styles.of(Role::TextAccent));
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
-                buf.set_line(row.x, row.y, line, row.width);
+                // A row too long ends in `…`; hovering names it whole.
+                buf.set_line(row.x, row.y, &super::chrome::fit_end(line, usize::from(row.width)), row.width);
                 if index == selected {
                     buf.set_style(row, styles.of(Role::SurfaceSelected));
                 }
@@ -754,7 +759,7 @@ impl Navigator {
         if let Some(hovered) = hovered.filter(|&index| index != selected) {
             for &(y, _) in drawn.iter().filter(|(_, index)| *index == hovered) {
                 let row = Rect { x: area.x + 1, y, width: area.width.saturating_sub(1), height: 1 };
-                buf.set_style(row, styles.of(Role::SurfaceHover));
+                super::menus::mark_row(buf, row, false, true, styles);
             }
         }
         rows
@@ -845,7 +850,10 @@ fn repository_entries(
         let width_used = title.width();
         let mut lines = vec![title];
         if width_used > width {
-            lines = vec![Line::from(format!("{}{} {}", indent(4), icons::file(glyphs, &file.path), file.path))];
+            // Without its state; a path still too long keeps its end.
+            let lead = format!("{}{} ", indent(4), icons::file(glyphs, &file.path));
+            let path = super::chrome::fit_path(&file.path, width.saturating_sub(super::glyphs::width(&lead)));
+            lines = vec![Line::from(format!("{lead}{path}"))];
         }
         entries.push(Entry { key: Key::Change(name.clone(), project.clone(), repository.clone(), file.path), lines });
     }

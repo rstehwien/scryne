@@ -2299,3 +2299,43 @@ fn dragging_a_divider_resizes_and_a_held_tab_draws_its_drop_zone() {
     tty.wait_gone("Resizing:");
     assert_eq!(divider_at(&tty.shot(), row, 0), Some(x + 6), "{}", tty.shot().text());
 }
+
+/// 017 Phase 10, spec acceptance 4's row and path parts: a navigator row
+/// too long for its column ends in `…`, a Find file path too long for the
+/// palette starts with `…` and keeps its end, and hovering either names it
+/// whole in the status line (as selecting the Find file row does).
+#[test]
+fn long_rows_end_in_an_ellipsis_long_paths_keep_their_end_and_hover_names_them_whole() {
+    let sandbox = Sandbox::new();
+    let folder = "a-folder-whose-name-runs-far-past-the-projects-navigator";
+    let path = format!("{folder}/second-level/third-level-of-nesting/a-target-file.md");
+    let nested = sandbox.alpha.work.join("notes").join(&path);
+    std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    std::fs::write(&nested, "# Target\n").unwrap();
+    // Wide enough for the status line to hold the whole path beside the
+    // sandbox's long breadcrumb.
+    let tty = sandbox.started(250, 40);
+    tty.click(tty.shot().locate("▸ notes"));
+    tty.key(Key::Right);
+    let (col, row) = tty.wait_for("▾ Files").locate("▾ Files");
+    tty.click((col + 4, row + 1));
+    tty.key(Key::Right);
+    let shot = tty.wait_for("▸ a-folder-whose-name");
+    let at = shot.locate("▸ a-folder-whose-name");
+    let line = shot.line(at.1);
+    let cell = line.chars().skip(usize::from(at.0)).take_while(|c| !('│'..='\u{257f}').contains(c)).collect::<String>();
+    assert!(cell.trim_end().ends_with('…') && !cell.contains(folder), "cut to fit: {cell:?}\n{}", shot.text());
+    tty.hover((at.0 + 4, at.1));
+    tty.wait_until("the row named whole", |shot| shot.line(39).contains(&format!("▸ {folder}")));
+
+    // Find file: the path keeps its end in the palette, whole when hovered.
+    tty.key(Key::Ctrl('p'));
+    tty.key(Key::Backspace);
+    tty.type_text("a-target-file");
+    let shot = tty.wait_for("/third-level-of-nesting/a-target-file.md");
+    let row = shot.locate("/third-level-of-nesting/a-target-file.md");
+    let line = shot.line(row.1);
+    assert!(line.contains("› · …/") && !line.contains(&path), "the row starts with …: {}", shot.text());
+    tty.hover((row.0 + 2, row.1));
+    tty.wait_until("the path named whole", |shot| shot.line(39).contains(&path));
+}

@@ -816,7 +816,8 @@ impl App {
         let mut all: Vec<Line<'static>> = lines[..header].to_vec();
         all.extend(std::iter::repeat_n(Line::from(""), shown));
         all.extend(lines[header..].iter().cloned());
-        let (rect, buttons) = choice_dialog(area, buf, dialog.title(), all, &choices, self.styles());
+        let (rect, buttons) =
+            choice_dialog(area, buf, dialog.title(), all, &choices, self.styles(), self.overlay_pointer());
         self.record([(rect, Hit::Overlay)]);
         if let Some(browser) = &dialog.browser
             && !rows.is_empty()
@@ -832,11 +833,11 @@ impl App {
             let top = inner.y + u16::try_from(above).unwrap_or(u16::MAX);
             let height = u16::try_from(shown).unwrap_or(u16::MAX).min(inner.bottom().saturating_sub(top));
             let list = Rect { x: inner.x, y: top, width: inner.width, height };
-            for (rect, index) in browser.render(&rows, list, buf, self.styles()) {
+            for (rect, index) in browser.render(&rows, list, buf, self.styles(), self.overlay_pointer()) {
                 self.record([(rect, Hit::Picker(index))]);
             }
         }
-        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record_buttons(buttons);
     }
 
     pub(super) fn draw_progress(&mut self, selected: usize, area: Rect, buf: &mut Buffer) {
@@ -851,9 +852,10 @@ impl App {
             lines.push(Line::from("Nothing is running."));
         }
         let choices = [('c', "Cancel".to_string()), ('\u{1b}', "Hide".to_string())];
-        let (rect, buttons) = choice_dialog(area, buf, "File operations", lines, &choices, self.styles());
+        let (rect, buttons) =
+            choice_dialog(area, buf, "File operations", lines, &choices, self.styles(), self.overlay_pointer());
         self.record([(rect, Hit::Overlay)]);
-        self.record(buttons.into_iter().map(|(rect, key)| (rect, Hit::Choice(key))));
+        self.record_buttons(buttons);
     }
 }
 

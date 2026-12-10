@@ -155,7 +155,7 @@ impl Panel {
             if chosen {
                 buf.set_style(row, styles.of(Role::SurfaceSelected));
             } else if hover == Some(y) {
-                buf.set_style(row, styles.of(Role::SurfaceHover));
+                super::menus::mark_row(buf, row, false, true, styles);
             }
         }
         rows

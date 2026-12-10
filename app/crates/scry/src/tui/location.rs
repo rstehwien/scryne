@@ -14,6 +14,8 @@ use ratatui::layout::Rect;
 use scryne_protocol::types::Id;
 
 use super::browse::host_path;
+use super::chrome::{Pointer, fit_end_text};
+use super::menus::mark_row;
 use super::model::{Workspace, field};
 use super::style::{Role, Styles};
 
@@ -272,9 +274,17 @@ impl Browser {
         }
     }
 
-    /// Draws the rows in `area`, the selected one reversed and kept in
-    /// view; returns each drawn row's rect and index.
-    pub fn render(&self, rows: &[Row], area: Rect, buf: &mut Buffer, styles: &Styles) -> Vec<(Rect, usize)> {
+    /// Draws the rows in `area`, the selected one on `surface.selected`
+    /// and kept in view, the one under the pointer on `surface.hover`, a
+    /// row too long ending in `…`; returns each drawn row's rect and index.
+    pub fn render(
+        &self,
+        rows: &[Row],
+        area: Rect,
+        buf: &mut Buffer,
+        styles: &Styles,
+        pointer: Pointer,
+    ) -> Vec<(Rect, usize)> {
         let height = usize::from(area.height);
         if height == 0 {
             return Vec::new();
@@ -292,9 +302,9 @@ impl Browser {
                 Row::Root { path, .. } | Row::Folder(path) => (format!("▸ {path}"), Role::Text),
                 Row::Note(text) => (format!("  {text}"), Role::TextMuted),
             };
-            let style = styles.of(role);
-            let style = if index == self.selected { style.patch(styles.of(Role::SurfaceSelected)) } else { style };
-            buf.set_stringn(rect.x, rect.y, format!(" {text}"), usize::from(rect.width), style);
+            let text = fit_end_text(&format!(" {text}"), usize::from(rect.width));
+            buf.set_stringn(rect.x, rect.y, text, usize::from(rect.width), styles.of(role));
+            mark_row(buf, rect, index == self.selected, pointer.on(rect), styles);
             hits.push((rect, index));
         }
         hits

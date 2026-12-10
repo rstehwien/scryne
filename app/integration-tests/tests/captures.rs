@@ -37,6 +37,7 @@ scripts! {
     draft_recovery => "15-draft-recovery",
     panels_dividers_and_status_line => "17-panels",
     tab_strip_and_presentation_row => "18-tab-strip",
+    menus_palette_and_dialogs => "19-overlays",
 }
 
 #[test]

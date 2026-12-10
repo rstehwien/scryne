@@ -22,6 +22,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use scryne_protocol::screen::{Color as Ink, Run, flags};
 
@@ -407,6 +409,18 @@ impl Styles {
         }
     }
 
+    /// `ink`'s text on `ground`'s background, whatever text was there:
+    /// a hovered row's look, so that muted or disabled text never sits on
+    /// a hover colour of its own (`terminal` draws both bright black).
+    pub fn on(&self, ground: Role, ink: Role) -> Style {
+        let (ground, ink) = (self.of(ground), self.of(ink));
+        let mut style = ground.add_modifier(ink.add_modifier);
+        if self.color {
+            style = style.fg(ink.fg.unwrap_or(Color::Reset));
+        }
+        style
+    }
+
     /// A control's pressed look: its hover style with reversing toggled,
     /// so a pill held down shows its colours swapped in every theme.
     pub fn pressed(&self, role: Role) -> Style {
@@ -418,8 +432,58 @@ impl Styles {
         }
     }
 
+    /// Whether cells can be blended: colour is drawn and `surface` has an
+    /// RGB background to blend toward.
+    fn blends(&self) -> Option<(u8, u8, u8)> {
+        match self.of(Role::Surface).bg {
+            Some(Color::Rgb(r, g, b)) if self.color => Some((r, g, b)),
+            _ => None,
+        }
+    }
+
+    /// Dims everything in `area` behind a menu, the palette or a dialog:
+    /// each RGB colour blends [`BEHIND`] % toward `surface`'s background;
+    /// a cell whose foreground is not RGB (16 colours, the terminal's
+    /// default, `NO_COLOR`) is drawn `DIM` instead. Text is unchanged.
+    pub fn dim_behind(&self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        let toward = self.blends();
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let cell = &mut buf[(x, y)];
+                match (toward, cell.fg) {
+                    (Some(to), Color::Rgb(r, g, b)) => cell.fg = blend((r, g, b), to, BEHIND),
+                    _ => cell.modifier.insert(Modifier::DIM),
+                }
+                if let (Some(to), Color::Rgb(r, g, b)) = (toward, cell.bg) {
+                    cell.bg = blend((r, g, b), to, BEHIND);
+                }
+            }
+        }
+    }
+
+    /// A raised surface's shadow over `area`: its RGB colours darkened
+    /// [`SHADOW`] % toward black, its text kept. Where nothing blends the
+    /// cells are already dimmed behind the overlay and stay so.
+    pub fn shadow(&self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        if self.blends().is_none() {
+            return;
+        }
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let cell = &mut buf[(x, y)];
+                for color in [&mut cell.fg, &mut cell.bg] {
+                    if let Color::Rgb(r, g, b) = *color {
+                        *color = blend((r, g, b), (0, 0, 0), SHADOW);
+                    }
+                }
+            }
+        }
+    }
+
     /// Clears `area` to the theme's `surface`, as an overlay starts.
-    pub fn clear(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+    pub fn clear(&self, area: Rect, buf: &mut Buffer) {
         use ratatui::widgets::Widget;
         ratatui::widgets::Clear.render(area, buf);
         buf.set_style(area, self.of(Role::Surface));
@@ -476,6 +540,21 @@ impl Styles {
         let (foreground, background) = (palette.map(|p| p.foreground), palette.map(|p| p.background));
         Style::new().fg(ink(run.fg, foreground)).bg(ink(run.bg, background)).add_modifier(modifier)
     }
+}
+
+/// How far, in percent, what is behind an overlay blends toward `surface`.
+pub const BEHIND: u16 = 40;
+
+/// How far, in percent, a raised surface's shadow darkens what it falls on.
+pub const SHADOW: u16 = 35;
+
+/// `from` moved `percent` % of the way to `to`.
+fn blend(from: (u8, u8, u8), to: (u8, u8, u8), percent: u16) -> Color {
+    let mix = |a: u8, b: u8| {
+        let mixed = (u16::from(a) * (100 - percent) + u16::from(b) * percent + 50) / 100;
+        u8::try_from(mixed).expect("a mix of two channels is a channel")
+    };
+    Color::Rgb(mix(from.0, to.0), mix(from.1, to.1), mix(from.2, to.2))
 }
 
 /// A syntect style as a Ratatui one. The ANSI syntax theme carries a

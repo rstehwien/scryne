@@ -81,8 +81,9 @@ pub enum Hit {
 
 impl Hit {
     /// Whether the hit answers the pointer: a control or a row, which
-    /// highlights under it and names itself. Areas (a group's content, a
-    /// view, a document's rows) and overlays do not.
+    /// highlights under it and names itself: menu, picker and dialog rows
+    /// and buttons too. Areas (a group's content, a view, a document's
+    /// rows, an overlay's background) do not.
     pub fn hovers(&self) -> bool {
         matches!(
             self,
@@ -95,7 +96,17 @@ impl Hit {
                 | Self::Presentation { .. }
                 | Self::Commands
                 | Self::Palette
+                | Self::Menu(_)
+                | Self::Picker(_)
+                | Self::Context(_)
+                | Self::Choice(_)
         )
+    }
+
+    /// Whether the hit belongs to a menu, the palette or a dialog, the
+    /// only hits that answer the pointer while one is open.
+    fn in_overlay(&self) -> bool {
+        matches!(self, Self::Menu(_) | Self::Picker(_) | Self::Context(_) | Self::Choice(_))
     }
 
     /// What the status line says while the pointer is on the hit, as a
@@ -121,6 +132,12 @@ impl Hit {
                 Some((if *forward { "Click: scroll the tabs right" } else { "Click: scroll the tabs left" }).into())
             }
             Self::NavRow { key, .. } => {
+                // A row cut to fit is named whole.
+                let entries = app.nav().entries(app.workspaces(), app.look(), app.nav_width());
+                let lines = entries.iter().find(|entry| entry.key == *key).map(|entry| &entry.lines);
+                if let Some(line) = lines.and_then(|lines| lines.iter().find(|line| line.width() > app.nav_width())) {
+                    return Some(crate::tui::summary::plain(line).trim().to_string());
+                }
                 let item = nav_item(key);
                 if matches!(item, Item::None) {
                     return None;
@@ -152,6 +169,21 @@ impl Hit {
                 Some(reason) => format!("{}: {reason}", presentation.label()),
                 None => format!("Click: show {}", presentation.label()),
             }),
+            Self::Menu(Row::Palette) => Some("Command palette: search every command".into()),
+            Self::Menu(Row::Category(index)) => {
+                let category = crate::tui::commands::Category::ALL.get(*index)?;
+                Some(format!("{}: browse its commands", category.label()))
+            }
+            Self::Menu(Row::Command(cmd)) => Some(app.command_name(*cmd, &app.capture())),
+            Self::Context(cmd) => match app.overlay() {
+                Some(Overlay::Context(menu)) => Some(app.command_name(*cmd, &menu.target)),
+                _ => None,
+            },
+            Self::Picker(n) => match app.overlay() {
+                Some(Overlay::Picker(picker, _)) => picker.whole(*n),
+                _ => None,
+            },
+            Self::Choice(_) => app.tip(),
             Self::Commands => Some("Click: the commands menu, as Ctrl+K opens it".into()),
             Self::Palette => Some("Click: the command palette, as Ctrl+P opens it".into()),
             _ => None,
@@ -161,7 +193,10 @@ impl Hit {
     /// Whether the hit names a row, whose name stands in the status line
     /// where the selection's path does, rather than a control's action.
     pub fn is_row(&self) -> bool {
-        matches!(self, Self::NavRow { .. } | Self::AttentionRow { .. })
+        matches!(
+            self,
+            Self::NavRow { .. } | Self::AttentionRow { .. } | Self::Menu(_) | Self::Picker(_) | Self::Context(_)
+        )
     }
 }
 
@@ -181,6 +216,9 @@ pub enum Drag {
     Close {
         tab: u64,
     },
+    /// A dialog's button held down, by its key: it is chosen if released
+    /// over it.
+    Press(char),
 }
 
 impl Drag {
@@ -258,10 +296,27 @@ impl App {
         self.hover_point().is_some_and(|(x, y)| rect.contains((x, y).into()))
     }
 
-    /// The control or row under the pointer, among the hits recorded so far.
+    /// The control or row under the pointer, among the hits recorded so
+    /// far: while a menu, the palette or a dialog is open, only its own.
     pub(in crate::tui) fn hover_hit(&self) -> Option<Hit> {
+        if self.overlay.is_some() || self.menu.is_some() {
+            let (x, y) = self.pointing.pointer?;
+            return self.hit_at(x, y).filter(Hit::in_overlay);
+        }
         let (x, y) = self.hover_point()?;
         self.hit_at(x, y).filter(Hit::hovers)
+    }
+
+    /// The pointer as a menu, the palette or a dialog draws it: where it
+    /// is, and the button it holds down. Only an open one asks.
+    pub(in crate::tui) fn overlay_pointer(&self) -> crate::tui::chrome::Pointer {
+        crate::tui::chrome::Pointer {
+            at: self.pointing.pointer,
+            pressed: match self.pointing.drag {
+                Some(Drag::Press(key)) => Some(key),
+                _ => None,
+            },
+        }
     }
 
     /// Keeps the hovered target once a draw has recorded every hit.
@@ -395,7 +450,7 @@ impl App {
                         self.live.resize(&divider, at.saturating_sub(divider.start));
                         self.rearrange();
                     }
-                    Some(Drag::Close { .. }) | None => {}
+                    Some(Drag::Close { .. } | Drag::Press(_)) | None => {}
                 }
                 Vec::new()
             }
@@ -415,6 +470,19 @@ impl App {
                             self.pointing.drop = None;
                             let target = self.tab_target(tab, group);
                             return self.invoke(Cmd::CloseView, target);
+                        }
+                    }
+                    Some(Drag::Press(key)) => {
+                        if hit == Some(Hit::Choice(key))
+                            && let Some(overlay) = self.overlay.take()
+                        {
+                            let code = match key {
+                                '\n' => KeyCode::Enter,
+                                '\u{1b}' => KeyCode::Esc,
+                                key => KeyCode::Char(key),
+                            };
+                            self.pointing.drop = None;
+                            return self.overlay_key(overlay, plain(code));
                         }
                     }
                     Some(Drag::Divider(_)) => {
@@ -487,12 +555,10 @@ impl App {
                     self.invoke(cmd, menu.target)
                 }
                 (overlay, Some(Hit::Choice(key))) => {
-                    let code = match key {
-                        '\n' => KeyCode::Enter,
-                        '\u{1b}' => KeyCode::Esc,
-                        key => KeyCode::Char(key),
-                    };
-                    self.overlay_key(overlay, plain(code))
+                    // A button acts on its release over it.
+                    self.overlay = Some(overlay);
+                    self.pointing.drag = Some(Drag::Press(key));
+                    Vec::new()
                 }
                 (overlay @ (Overlay::Resize { .. } | Overlay::GlyphCheck { first: true, .. }), _)
                 | (overlay, Some(Hit::Overlay | Hit::Picker(_) | Hit::Context(_))) => {
@@ -645,6 +711,16 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A command as a menu row names it: its label, and why it cannot run
+    /// on `target` when it cannot.
+    pub(in crate::tui) fn command_name(&self, cmd: Cmd, target: &Target) -> String {
+        let label = cmd.meta().label;
+        match self.check(cmd, target) {
+            Ok(()) => label.to_string(),
+            Err(reason) => format!("{label}: {reason}"),
         }
     }
 
