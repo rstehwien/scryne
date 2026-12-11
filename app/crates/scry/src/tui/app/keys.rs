@@ -4,9 +4,10 @@
 //! open overlay; Ctrl+C or Ctrl+Shift+C in a terminal view with a
 //! selection, which copies it; a focused running terminal, which takes
 //! every other key, Ctrl+C, Ctrl+Q and Ctrl+] included, but for its history
-//! view's keys and Shift moving a selection's end; Ctrl+Q; the registry's direct
-//! bindings; then the focused panel's own keys (arrows and Enter in
-//! Projects and Attention).
+//! view's keys and Shift moving a selection's end; Ctrl+Q; a focused
+//! document's find bar, but for Ctrl keys; the registry's direct bindings;
+//! then the focused panel's own keys (arrows and Enter in Projects and
+//! Attention).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use scryne_protocol::types::{Id, Location};
@@ -249,6 +250,12 @@ impl App {
             && self.history_key(&workspace, &session, &key)
         {
             return Vec::new();
+        }
+        // A focused document's find bar, while typing goes to it.
+        if let Some(Resource::File { workspace, path }) = self.focused_resource().cloned()
+            && let Some(effects) = self.find_key(&(workspace, path), &key)
+        {
+            return effects;
         }
         if let Some(cmd) = Cmd::bound_to(&key) {
             let target = self.capture();

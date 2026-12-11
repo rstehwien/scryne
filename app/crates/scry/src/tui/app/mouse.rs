@@ -136,6 +136,11 @@ pub enum Hit {
         row: usize,
         source: Option<(u16, usize)>,
     },
+    /// A control of a document view's find bar.
+    Find {
+        tab: u64,
+        part: crate::tui::find::Part,
+    },
     /// A scrollbar's track, or its thumb.
     Scrollbar {
         scrolls: Scrolls,
@@ -171,6 +176,7 @@ impl Hit {
                 | Self::Context(_)
                 | Self::More
                 | Self::Choice(_)
+                | Self::Find { .. }
                 | Self::Scrollbar { .. }
         )
     }
@@ -300,6 +306,7 @@ impl Hit {
                 _ => None,
             },
             Self::Choice(_) => app.tip(),
+            Self::Find { part, .. } => Some(part.tip().into()),
             Self::Scrollbar { thumb: true, .. } => Some("Scrollbar: drag to scroll".into()),
             Self::Scrollbar { thumb: false, .. } => {
                 Some("Scrollbar: click to page toward the click, drag the thumb to scroll".into())
@@ -889,6 +896,7 @@ impl App {
                     None => self.present(tab, presentation),
                 }
             }
+            Some(Hit::Find { tab, part }) => return self.find_click(tab, part),
             Some(Hit::AttentionRow { group, index }) => {
                 self.focus_group(&group);
                 let items = attention::items(&self.workspaces);

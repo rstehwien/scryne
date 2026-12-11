@@ -11,6 +11,7 @@
 //! [`App::rendered`]; none of them moves focus.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;
@@ -350,13 +351,15 @@ impl App {
             if body.width == 0 || body.height < 2 {
                 continue;
             }
+            // Below its find bar, when it has one.
+            let bar = self.find_rows(&key).min(body.height - 2);
             shown.push(Shown {
-                key,
                 presentation: self.presentation_of(view),
                 tab: tab.id,
                 header: Rect { height: 1, ..body },
                 // Less the column its scrollbar takes.
-                area: scrollbar::beside(Rect { y: body.y + 1, height: body.height - 1, ..body }).0,
+                area: scrollbar::beside(Rect { y: body.y + 1 + bar, height: body.height - 1 - bar, ..body }).0,
+                key,
             });
         }
         shown
@@ -1143,18 +1146,28 @@ impl App {
         if state < end {
             buf.set_stringn(state, body.y, status, usize::from(end - state), muted(self.styles()));
         }
-        let (area, column) = scrollbar::beside(Rect { y: body.y + 1, height: body.height.saturating_sub(1), ..body });
-        if area.height == 0 {
-            return;
-        }
-        let styles = self.styles().clone();
-        let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
-        let format = document::format_of(&key.1);
         let point = self.point();
         let focused = self.overlay().is_none()
             && self.menu().is_none()
             && point.tab == Some(tab)
             && self.panels().tab(tab).is_some_and(|found| found.group == self.focus());
+        // The find bar's rows, below the header, when the view has room.
+        if let Some(doc) = self.documents_mut().get_mut(key) {
+            settle(doc);
+        }
+        let bar = self.find_rows(key).min(body.height.saturating_sub(2));
+        if bar > 0 {
+            self.draw_find(key, tab, Rect { y: body.y + 1, height: bar, ..body }, focused, buf);
+        }
+        let below = Rect { y: body.y + 1 + bar, height: body.height.saturating_sub(1 + bar), ..body };
+        let (area, column) = scrollbar::beside(below);
+        if area.height == 0 {
+            return;
+        }
+        let finding = self.finding(key);
+        let styles = self.styles().clone();
+        let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);
+        let format = document::format_of(&key.1);
         let Some(doc) = self.documents_mut().get_mut(key) else {
             Paragraph::new(Line::styled("Opening…", muted(&styles))).render(area, buf);
             return;
@@ -1172,9 +1185,10 @@ impl App {
             return;
         }
         let mut hits = Vec::new();
+        let matches = super::find::shown(doc, super::editing::shown_as(presentation, &key.1));
         let scrolled: Scrolled = match (presentation, format) {
             (Presentation::Diff, _) => {
-                let (scrolled, shown) = draw_diff(doc, area, buf, &styles, focused);
+                let (scrolled, shown) = draw_diff(doc, area, buf, (&styles, &matches), focused);
                 if let Some((rows, top)) = shown {
                     let left = doc.diff_hscroll;
                     hits = (0..rows.height)
@@ -1187,7 +1201,7 @@ impl App {
                 scrolled
             }
             (Presentation::Preview, Format::Markdown) => {
-                let scrolled = draw_preview(doc, area, buf, &styles, focused);
+                let scrolled = draw_preview(doc, area, buf, (&styles, &matches), focused);
                 if let Some(rendered) = doc.rendered() {
                     let rows = doc.rows(rendered);
                     let top = doc.scroll(Presentation::Preview);
@@ -1203,8 +1217,9 @@ impl App {
             }
             (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf, &styles),
             _ => {
-                let (cursor, gutter, scrolled) = draw_source(doc, area, buf, &styles);
-                if focused {
+                let (cursor, gutter, scrolled) = draw_source(doc, area, buf, (&styles, &matches));
+                // Typing in the find bar, its field shows where.
+                if focused && !finding {
                     self.set_cursor(cursor);
                 }
                 let doc = &self.docs()[key];
@@ -1414,7 +1429,7 @@ fn draw_source(
     doc: &mut Document,
     area: Rect,
     buf: &mut Buffer,
-    styles: &Styles,
+    (styles, matches): (&Styles, &[Range<usize>]),
 ) -> (Option<(u16, u16)>, u16, Scrolled) {
     let Some(text) = doc.text().cloned() else { return (None, 0, Scrolled::default()) };
     if let Some(content) = doc.content.as_ref().filter(|content| content.binary()) {
@@ -1481,6 +1496,12 @@ fn draw_source(
             .filter(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>() == line_text)
             .map_or_else(|| Line::from(line_text.clone()), |line| styled(line, styles));
         draw_line(shift(&line, scrolled), area.x + gutter, y, area.width.saturating_sub(gutter), buf);
+        let text_area = Rect { x: area.x + gutter, width: area.width.saturating_sub(gutter), ..area };
+        if let Some(buffer) = &doc.buffer {
+            for cells in super::find::line_cells(buffer, matches, number) {
+                paint(buf, text_area, y, cells, scrolled, styles.of(style::Role::SearchMatch));
+            }
+        }
         if let Some(buffer) = &doc.buffer
             && let Some((from, to)) = selected_cells(buffer, number)
         {
@@ -1533,7 +1554,7 @@ fn draw_diff(
     doc: &mut Document,
     area: Rect,
     buf: &mut Buffer,
-    styles: &Styles,
+    (styles, matches): (&Styles, &[Range<usize>]),
     focused: bool,
 ) -> (Scrolled, Option<(Rect, usize)>) {
     let target = doc.diff_target.label();
@@ -1606,6 +1627,9 @@ fn draw_diff(
         let y = rows.y + u16::try_from(row).unwrap_or(0);
         draw_line(shift(&line, left), rows.x, y, rows.width, buf);
         let Some(caret) = caret else { continue };
+        for cells in super::find::line_cells(caret, matches, top + row) {
+            paint(buf, rows, y, cells, left, styles.of(style::Role::SearchMatch));
+        }
         if let Some(cells) = selected_cells(caret, top + row) {
             paint(buf, rows, y, cells, left, styles.of(style::Role::Selection));
         }
@@ -1634,7 +1658,13 @@ fn left_of(doc: &Document, rendered: &super::markdown::Rendered, rows: &[Row], r
 /// Draws Preview's rows, its selection on `selection` and, `focused`,
 /// its cursor on `cursor`: a visual's selection and cursor in the column
 /// left of its picture, or over its text.
-fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles, focused: bool) -> Scrolled {
+fn draw_preview(
+    doc: &mut Document,
+    area: Rect,
+    buf: &mut Buffer,
+    (styles, matches): (&Styles, &[Range<usize>]),
+    focused: bool,
+) -> Scrolled {
     let rows = match doc.preview.as_ref().map(|made| &made.value) {
         Some(Ok(rendered)) => doc.rows(rendered),
         Some(Err(reason)) => {
@@ -1742,6 +1772,9 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
         let Some(caret) = caret else { continue };
         match shown {
             Row::Line(piece) => {
+                for cells in super::find::line_cells(caret, matches, *piece) {
+                    paint(buf, area, y, cells, left, styles.of(style::Role::SearchMatch));
+                }
                 if let Some(cells) = text::selected_columns(rendered, caret, *piece) {
                     paint(buf, area, y, cells, left, selection);
                 }

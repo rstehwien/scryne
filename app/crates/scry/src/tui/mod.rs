@@ -33,6 +33,7 @@
 //! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04 |
 //! | [`fetch`] | A worker's file reads, watches and Git diffs | 04 |
 //! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards, closing several tabs | 05, 019/03 |
+//! | [`find`] | A document view's find bar: the query, case and regular expressions, matches in the text shown, Replace and Replace all | 020/05 |
 //! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06 |
@@ -74,6 +75,7 @@ pub mod docview;
 pub mod editing;
 pub mod entries;
 pub mod fetch;
+pub mod find;
 pub mod glyphs;
 pub mod highlight;
 pub mod host;

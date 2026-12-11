@@ -294,7 +294,7 @@ impl App {
     }
 
     /// Changes a document's buffer; a refusal is the notice.
-    fn change(&mut self, key: &DocKey, change: impl FnOnce(&mut super::buffer::Buffer) -> bool) -> bool {
+    pub(super) fn change(&mut self, key: &DocKey, change: impl FnOnce(&mut super::buffer::Buffer) -> bool) -> bool {
         let Some(doc) = self.documents_mut().get_mut(key) else { return false };
         match doc.edit(change) {
             Ok(true) => {
@@ -646,6 +646,9 @@ impl App {
     /// selection, in the file's own line breaks, as one undo step; false
     /// when it is not shown as Source.
     pub(super) fn paste_source(&mut self, key: &DocKey, text: &str) -> bool {
+        if self.paste_find(key, text) {
+            return true;
+        }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if !shows_source(self.presentation_of(&key_resource(key)), &key.1) {
             return false;
@@ -1379,6 +1382,10 @@ impl App {
                 let buffer = super::docview::text::current(doc, Presentation::Preview).ok_or("select text first")?;
                 buffer.selection().ok_or("select text first")?;
             }
+            Cmd::FindInDocument => self.findable(key)?,
+            Cmd::ReplaceInDocument => self.replaceable(key)?,
+            // A paste while typing goes to the find bar lands there.
+            Cmd::Paste if doc.find.as_ref().is_some_and(|find| find.active) => {}
             Cmd::Cut | Cmd::Copy | Cmd::Paste if !shows_source(presentation, &key.1) => {
                 if cmd != Cmd::Copy {
                     return Err("Preview and Diff are not edited as text; use Source".into());
@@ -1445,6 +1452,8 @@ impl App {
             Cmd::Reply => self.open_comment(&key, true),
             Cmd::ReviewChanges => self.review(&key),
             Cmd::ExportDraft => return self.export_draft(&key),
+            Cmd::FindInDocument => self.open_find(&key, false),
+            Cmd::ReplaceInDocument => self.open_find(&key, true),
             _ => {}
         }
         Vec::new()
@@ -1481,6 +1490,7 @@ impl App {
     /// alike (Selection 2 and 5).
     pub(super) fn source_press(&mut self, tab: u64, (row, column): (usize, usize), clicks: u8, shift: bool) {
         let Some((doc, presentation)) = self.clicked_document(tab) else { return };
+        super::find::release(doc);
         let line = caret_line(doc, presentation, row);
         let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
         let offset = buffer.offset_at(line, column);

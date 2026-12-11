@@ -1077,6 +1077,15 @@ fn diff_keys_and_mouse_select_and_copy_its_lines() {
     mouse_with(&mut app, MouseEventKind::Down(MouseButton::Left), (x + 7, y), false);
     mouse_with(&mut app, MouseEventKind::Drag(MouseButton::Left), (x + 4, y + 1), false);
     assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("title\n+# N"));
+
+    // Find (020 Find and replace) runs over the lines shown; Replace not.
+    assert!(app.check(Cmd::ReplaceInDocument, &diff).unwrap_err().contains("Replace works in Source"));
+    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    for c in "title".chars() {
+        press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    assert_eq!(copied(&mut app, Cmd::Copy).as_deref(), Some("title"), "the match in the patch is selected");
+    assert!(draw(&mut app).contains("1 of 1"));
 }
 
 /// The cursor is drawn on `cursor` and the selection on `selection` in
@@ -1104,4 +1113,43 @@ fn preview_and_diff_draw_the_cursor_and_the_selection_on_their_roles() {
     let drawn = buffer(&mut app);
     assert!(on(&drawn[(fx, fy)], selection), "its stand-in text");
     assert!(on(&drawn[(fx, fy - 1)], selection), "its note");
+}
+
+/// 020 Find and replace 4: find in Preview matches the rendered text and
+/// scrolls to the block holding the match.
+#[test]
+fn find_in_preview_scrolls_to_the_block_holding_the_match() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let path = "/s/atlas/long.md";
+    let paragraphs: Vec<String> = (1..=60).map(|n| format!("Paragraph {n}.")).collect();
+    let paragraphs = paragraphs.join("\n\n") + "\n\n";
+    let source = format!("# Top\n\n{paragraphs}The **needle** is here.\n");
+    let mut app = app();
+    opened(&mut app, path, &source);
+    let key: DocKey = ("alpha".into(), path.into());
+    assert_eq!(app.docs()[&key].scroll(Presentation::Preview), 0);
+    assert!(!draw(&mut app).contains("The needle is here."));
+    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    for c in "needle".chars() {
+        press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    let shown = draw(&mut app);
+    assert!(shown.contains("The needle is here.") && shown.contains("1 of 1"), "{shown}");
+    assert!(app.docs()[&key].scroll(Presentation::Preview) > 0, "scrolled down to it");
+    let doc = app.documents_mut().get_mut(&key).unwrap();
+    let caret = text::preview(doc).unwrap();
+    let selected = caret.selection().map(|range| caret.text()[range].to_string());
+    assert_eq!(selected.as_deref(), Some("needle"), "the match is selected in the rendered text");
+
+    // Back to the top and Enter again: the same block, scrolled to again.
+    press_with(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    press_with(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    draw(&mut app);
+    assert_eq!(app.docs()[&key].scroll(Presentation::Preview), 0);
+    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    for c in "paragraph 42".chars() {
+        press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    assert!(draw(&mut app).contains("Paragraph 42."));
+    assert!(app.docs()[&key].scroll(Presentation::Preview) > 0);
 }

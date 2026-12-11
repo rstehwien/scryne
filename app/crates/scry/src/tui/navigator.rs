@@ -414,7 +414,7 @@ fn spaces(cells: usize) -> String {
 
 /// The disclosure marker: `▸` or `▾`, and in `ascii`, which draws no East
 /// Asian ambiguous-width character, `>` or `v`.
-fn marker(glyphs: &Glyphs, expanded: bool) -> &'static str {
+pub(super) fn marker(glyphs: &Glyphs, expanded: bool) -> &'static str {
     match (glyphs.is_ascii(), expanded) {
         (false, false) => "▸",
         (false, true) => "▾",

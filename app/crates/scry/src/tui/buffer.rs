@@ -182,6 +182,36 @@ impl Buffer {
         Some(())
     }
 
+    /// Replaces each of `ranges`, in order and not overlapping, with its
+    /// text, as one undoable step; the cursor goes after the last
+    /// replacement. `None` when a range is out of order or not on
+    /// character boundaries inside the text; nothing changes.
+    pub fn replace_each(&mut self, ranges: &[(Range<usize>, String)]) -> Option<()> {
+        let ordered = ranges.windows(2).all(|pair| pair[0].0.end <= pair[1].0.start);
+        if ranges.is_empty() || !ordered || !ranges.iter().all(|(range, _)| self.valid(range)) {
+            return None;
+        }
+        // The last replacement's end, moved by every change before it.
+        let inserted: usize = ranges.iter().map(|(_, with)| with.len()).sum();
+        let removed: usize = ranges.iter().map(|(range, _)| range.len()).sum();
+        let last = &ranges.last()?.0;
+        let end = (last.start + last.len() + inserted).saturating_sub(removed);
+        let (before, anchor) = (self.cursor, self.anchor.take());
+        // From the last, so each change's offset is still the original's,
+        // and undo, taking them in reverse, restores each where it was.
+        let mut changes = Vec::with_capacity(ranges.len());
+        for (range, with) in ranges.iter().rev() {
+            let removed = self.apply(range.start, range.len(), with);
+            changes.push(Change { at: range.start, removed, inserted: with.clone() });
+        }
+        self.cursor = self.boundary(end);
+        self.goal = None;
+        self.open = None;
+        self.undo.push(Step { changes, before, anchor, after: self.cursor });
+        self.redo.clear();
+        Some(())
+    }
+
     /// Replaces the whole text as one undoable step, cursor kept in bounds.
     pub fn replace_all(&mut self, with: &str) {
         let keep = self.cursor;

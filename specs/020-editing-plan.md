@@ -514,20 +514,20 @@ them from OSC 52).
 Goal: the find bar finds in Source, Preview and Diff with case and regular expressions, and replaces in Source as one undo step.
 
 ### Tasks
-- [ ] Add `regex` to `scry` (as `scryned` pins it, with its comment), the
+- [x] Add `regex` to `scry` (as `scryned` pins it, with its comment), the
       dialect `search.text` uses.
-- [ ] New `tui/find.rs`: per view, query, `Aa`, `.*`, matches, current, an
+- [x] New `tui/find.rs`: per view, query, `Aa`, `.*`, matches, current, an
       invalid expression's error (matching nothing), an optional
       replacement; matching over the buffer (Source), the shown text
       (Diff) or Preview's rendered text.
-- [ ] `FindInDocument` runs (Ctrl+F): the bar opens prefilled with a
+- [x] `FindInDocument` runs (Ctrl+F): the bar opens prefilled with a
       one-line selection; matches highlight as typed; Enter and Shift+Enter
       move; Escape closes with the cursor on the current match.
-- [ ] Replace: the bar's toggle, a palette command, and Ctrl+H when it
+- [x] Replace: the bar's toggle, a palette command, and Ctrl+H when it
       arrives distinct from Backspace; Replace and Replace all, the latter
       one buffer step. Unavailable in Preview and Diff, with a reason.
-- [ ] Preview's find scrolls to the block holding the match.
-- [ ] Draw the bar's rows (`input`, `button`, count, `‹` `›`) and matches on
+- [x] Preview's find scrolls to the block holding the match.
+- [x] Draw the bar's rows (`input`, `button`, count, `‹` `›`) and matches on
       `search.match`; mouse on its toggles and buttons.
 
 ### Acceptance criteria
@@ -545,6 +545,81 @@ Goal: the find bar finds in Source, Preview and Diff with case and regular expre
 
 ### Notes
 - Matches recompute on each generation; the bar keeps the query.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 05 subagent). Drafts used:
+none (questions 04 concerns Phases 02, 04, 07 and 09).
+
+- Modules added: `tui/find.rs` (`Find`: query, `Aa`, `.*`, the
+  replacement, which field typing goes to, whether typing goes to the bar,
+  the origin typing finds from; `pattern` built as `search.text` builds
+  it, plus multi-line and CRLF `^`/`$`; `refresh` finds again only when
+  the text's `Arc` or the pattern changed; `label` ("2 of 3", "3
+  matches", "No results", "Invalid: …"); `find_all`, `current`,
+  `nearest`, `step` wrapping, `replacement` expanding `$1` with `.*`,
+  `line_cells`, `shown`, `release`; on `App`: `findable`, `replaceable`,
+  `open_find`, `find_key`, `find_click`, `paste_find`, `close_find`,
+  Replace and Replace all, `find_rows`, `finding`, `draw_find` with its
+  `Bar`).
+- Modules changed: `Cargo.toml` (`regex = "=1.13.1"` in `scry`, with its
+  comment; already in the tree through `scryned`); `tui/buffer.rs`
+  (`replace_each`: several replacements as one undo step);
+  `tui/document.rs` (`Document::find`); `tui/commands.rs`
+  (`FindInDocument` runs, `Needs::Document`; new `ReplaceInDocument`,
+  `search.replace-in-document`, Ctrl+K s r, Ctrl+H); `tui/editing.rs`
+  (`check_editing` and `run_editing` for both; a paste while typing in the
+  bar goes there; a press in the text sends keys to the document again;
+  `change` visible to `find`); `tui/actions.rs` (routing);
+  `tui/app/keys.rs` (a focused document's bar takes its keys before the
+  direct bindings, Ctrl keys excepted; Escape closes it from the text
+  too); `tui/app/mouse.rs` (`Hit::Find` with hover tips, clicks);
+  `tui/docview.rs` (the bar's rows under the header in `draw_document`
+  and `shown_documents`; matches on `search.match` in Source, Preview and
+  Diff under the selection; no terminal cursor while typing in the bar);
+  `tui/navigator.rs` (`marker` shared); `tui/mod.rs` (module table).
+- Tests added: `find::tests::case_and_regular_expressions_change_what_matches`,
+  `an_invalid_expression_says_why_and_matches_nothing`,
+  `stepping_wraps_around_and_starts_from_the_cursor`,
+  `a_replacement_expands_groups_only_with_a_regular_expression`,
+  `matches_are_kept_until_the_text_or_the_pattern_changes`,
+  `typing_goes_to_the_field_of_its_choice`,
+  `a_match_paints_the_cells_of_each_line_it_touches`;
+  `editing::tests::find_opens_from_the_selection_moves_between_matches_and_escape_keeps_the_match`,
+  `replace_takes_the_current_match_and_replace_all_is_one_undo_step`,
+  `replace_is_refused_in_preview_where_find_matches_the_rendered_text`,
+  `the_find_bars_controls_answer_the_mouse`;
+  `docview::tests::find_in_preview_scrolls_to_the_block_holding_the_match`.
+  `docview::tests::diff_keys_and_mouse_select_and_copy_its_lines` gained a
+  find in Diff and Replace's refusal there.
+- Existing tests changed: `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Keyboard shortcuts has one more row, Replace in document, so 52 Downs,
+  not 51).
+- Test count: 1018 before, 1030 after (`cargo test --workspace`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: the current match is the one the selection covers, so
+  Enter after moving the cursor goes to the next match from the cursor.
+  Typing finds the first match from where the cursor was when the bar
+  opened (or the last match moved to); with none, the cursor goes back
+  there. Ctrl+F on the current match keeps the query, so an expression is
+  never replaced by its match. The bar takes its keys while typing goes
+  to it: Tab between its fields, Alt+C, Alt+R and Alt+A (Replace all),
+  Enter in the replacement replaces; other cursor keys do nothing there,
+  and Ctrl keys run their commands. A press in the text sends keys to the
+  document, the bar staying; a click on its field or Ctrl+F takes them
+  back. Escape closes the bar from its text too. Its fields are typed at
+  the end, as the other prompts are. Beyond the spec's elements the bar
+  has the tree's disclosure marker for Replace and a close mark; in Preview
+  and Diff the marker is drawn disabled and says why. A match does not
+  run across a wrapped Preview row's break, since each laid-out row is a
+  line of Preview's text. Replace with `.*` expands `$1` and `${name}`.
+  Review captures of the bar are Phase 10's `32-find`.
+- Developer observations added to Phase 13: Shift+Enter and Alt+C, Alt+R
+  and Alt+A in the find bar, folded into the keys item.
 
 ## Phase 06 - Indentation, go to line, line numbers and language
 
@@ -792,9 +867,11 @@ ready; integration tests stay current meanwhile.
 Goal: the developer records the observations no test can make.
 
 ### Tasks
-- [ ] Shift- and Ctrl+Shift-arrows, Ctrl+Shift+C and Ctrl+H in Ghostty,
-      Windows Terminal, kitty and the macOS terminals. Not automated: which
-      keys the emulator keeps for itself is outside the test PTY.
+- [ ] Shift- and Ctrl+Shift-arrows, Ctrl+Shift+C and Ctrl+H, and in the
+      find bar Shift+Enter, Alt+C, Alt+R and Alt+A, in Ghostty, Windows
+      Terminal, kitty and the macOS terminals. Not automated: which keys
+      the emulator keeps for itself, or reports without Shift, is outside
+      the test PTY.
 - [ ] A copy over SSH and inside tmux lands in the desktop's clipboard
       through OSC 52. Not automated: the emulator's clipboard is outside
       the test PTY.

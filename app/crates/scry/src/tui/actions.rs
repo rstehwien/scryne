@@ -765,7 +765,9 @@ impl App {
             | Cmd::ToggleCheckbox
             | Cmd::AddComment
             | Cmd::Reply
-            | Cmd::ExportDraft => return self.run_editing(cmd, &target),
+            | Cmd::ExportDraft
+            | Cmd::FindInDocument
+            | Cmd::ReplaceInDocument => return self.run_editing(cmd, &target),
             Cmd::Scripted => {
                 let choices = super::scripted::Scenario::ALL
                     .into_iter()
@@ -773,7 +775,7 @@ impl App {
                     .collect();
                 self.picker("Scripted scenarios", "Labeled walk-throughs; nothing is written", choices, target);
             }
-            Cmd::NewScratch | Cmd::FindInDocument | Cmd::WorkspaceSettings => {}
+            Cmd::NewScratch | Cmd::WorkspaceSettings => {}
         }
         Vec::new()
     }

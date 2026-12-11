@@ -117,6 +117,7 @@ pub enum Cmd {
     ShowSource,
     ShowPreview,
     FindInDocument,
+    ReplaceInDocument,
     ToggleFocusMode,
     ActivateProject,
     NewProject,
@@ -272,7 +273,7 @@ const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 100] = [
+    pub const ALL: [Self; 101] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -310,6 +311,7 @@ impl Cmd {
         Self::ShowSource,
         Self::ShowPreview,
         Self::FindInDocument,
+        Self::ReplaceInDocument,
         Self::ToggleFocusMode,
         Self::ActivateProject,
         Self::NewProject,
@@ -725,14 +727,27 @@ impl Cmd {
                 ..m("doc.preview", "Preview", Edit, 'p', Needs::Document, "Markdown rendered, with images and diagrams")
             },
             Self::FindInDocument => Meta {
+                aliases: "search look for match",
                 bindings: const { &[Binding::ctrl('f', "Ctrl+F")] },
                 ..m(
                     "search.in-document",
                     "Find in document",
                     Search,
                     'f',
-                    Needs::Later("finding in a document is not in this prototype"),
-                    "Search the focused document",
+                    Needs::Document,
+                    "The find bar on the text shown, from the selection; Enter and Shift+Enter move between matches",
+                )
+            },
+            Self::ReplaceInDocument => Meta {
+                aliases: "substitute find and replace all",
+                bindings: const { &[Binding::ctrl('h', "Ctrl+H")] },
+                ..m(
+                    "search.replace-in-document",
+                    "Replace in document",
+                    Search,
+                    'r',
+                    Needs::Document,
+                    "The find bar with a replacement: Replace, or Replace all as one undo step; Source only",
                 )
             },
             Self::ToggleFocusMode => Meta {

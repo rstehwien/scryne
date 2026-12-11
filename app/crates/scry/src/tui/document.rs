@@ -503,6 +503,8 @@ pub struct Document {
     pub read_only: Option<String>,
     /// A draft with no location: a name in a project and no base.
     pub scratch: Option<Scratch>,
+    /// The view's find bar, while it is open.
+    pub find: Option<super::find::Find>,
 }
 
 /// A draft with no location yet, as a scratch is: a name in a project.

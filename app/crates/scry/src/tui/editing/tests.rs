@@ -959,3 +959,264 @@ fn cut_copy_and_paste_act_on_the_source_selection_through_the_host() {
     }
     assert_eq!(app.check(Cmd::Copy, &preview), Err("select text first".into()), "Preview copies its own selection");
 }
+
+/// 020 Phase 05: the find bar.
+const FIND_PATH: &str = "/s/atlas/find.txt";
+const FIND_TEXT: &str = "alpha beta\nBeta gamma beta\ndelta\n";
+
+fn find_key() -> DocKey {
+    ("alpha".into(), FIND_PATH.into())
+}
+
+/// Opens a text file, shown as Source, focused.
+fn find_app() -> App {
+    let mut app = crate::tui::docview::tests::app();
+    opened(&mut app, FIND_PATH, FIND_TEXT);
+    app
+}
+
+fn found_selection(app: &App) -> Option<std::ops::Range<usize>> {
+    app.docs()[&find_key()].buffer.as_ref()?.selection()
+}
+
+fn find_of(app: &App) -> Option<&crate::tui::find::Find> {
+    app.docs()[&find_key()].find.as_ref()
+}
+
+fn alt(app: &mut App, c: char) {
+    app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT));
+}
+
+/// Find and replace 1 and 2: Ctrl+F opens the bar prefilled with a
+/// one-line selection; matches highlight as typed; Enter and Shift+Enter
+/// move round them; `Aa` and `.*` change what matches, an invalid
+/// expression saying why; Escape closes it with the cursor on the match.
+#[test]
+fn find_opens_from_the_selection_moves_between_matches_and_escape_keeps_the_match() {
+    let mut app = find_app();
+    app.documents_mut().get_mut(&find_key()).unwrap().buffer.as_mut().unwrap().select(6..10);
+    ctrl(&mut app, KeyCode::Char('f'));
+    let find = find_of(&app).expect("the bar is open");
+    assert_eq!((find.query.as_str(), find.active), ("beta", true), "prefilled from the selection");
+    assert_eq!(found_selection(&app), Some(6..10));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Find    beta▏") && shown.contains("1 of 3"), "{shown}");
+
+    // Every match is on `search.match`; the current one is the selection.
+    let (x, y) = cell_of(&mut app, "Beta gamma");
+    let drawn = {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let matched = app.styles().of(Role::SearchMatch);
+    let on = |(x, y): (u16, u16)| {
+        let cell = &drawn[(x, y)];
+        matched.bg.is_none_or(|bg| cell.bg == bg) && cell.modifier.contains(matched.add_modifier)
+    };
+    assert!((0..4).all(|dx| on((x + dx, y))) && !on((x + 4, y)), "Beta, case ignored");
+    assert!((11..15).all(|dx| on((x + dx, y))) && !on((x + 5, y)), "and beta after gamma, not gamma");
+
+    // Enter and Shift+Enter go round, wrapping.
+    for expected in [11..15, 22..26, 6..10] {
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(found_selection(&app), Some(expected));
+    }
+    with(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    assert_eq!(found_selection(&app), Some(22..26), "Shift+Enter past the first: the last");
+    assert!(draw(&mut app).contains("3 of 3"));
+
+    // Aa: case matters, the nearest match from the last one stays.
+    alt(&mut app, 'c');
+    assert!(find_of(&app).unwrap().case);
+    assert_eq!(found_selection(&app), Some(22..26));
+    assert!(draw(&mut app).contains("2 of 2"));
+    alt(&mut app, 'c');
+
+    // Escape closes it; the match stays selected and keys go to the text.
+    press(&mut app, KeyCode::Esc);
+    assert!(find_of(&app).is_none());
+    assert_eq!(found_selection(&app), Some(22..26), "the cursor stays on the match");
+    assert!(!draw(&mut app).contains("Find    "));
+    press(&mut app, KeyCode::Right);
+    assert_eq!((found_selection(&app), app.docs()[&find_key()].buffer.as_ref().unwrap().cursor()), (None, 26));
+
+    // A selection over two lines is not a query; typing finds as it goes.
+    app.documents_mut().get_mut(&find_key()).unwrap().buffer.as_mut().unwrap().select(0..15);
+    ctrl(&mut app, KeyCode::Char('f'));
+    assert_eq!(find_of(&app).unwrap().query, "");
+    typed(&mut app, "gam");
+    assert_eq!(found_selection(&app), Some(16..19));
+    typed(&mut app, "x");
+    assert_eq!(found_selection(&app), None, "no match: the cursor goes back where it was");
+    assert!(draw(&mut app).contains("No results"));
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    assert_eq!(find_of(&app).unwrap().query, "");
+
+    // .*: an invalid expression says why and matches nothing.
+    alt(&mut app, 'r');
+    typed(&mut app, "(b");
+    assert!(draw(&mut app).contains("Invalid: unclosed group"));
+    assert_eq!(find_of(&app).unwrap().matches().len(), 0, "matches nothing");
+    typed(&mut app, ")eta$");
+    assert_eq!(find_of(&app).unwrap().matches(), [6..10, 22..26], "beta at the end of a line");
+
+    // Text the document is clicked in takes the keys again.
+    let at = cell_of(&mut app, "delta");
+    click(&mut app, crossterm::event::MouseButton::Left, at);
+    assert!(!find_of(&app).unwrap().active);
+    press(&mut app, KeyCode::Char('Z'));
+    assert!(app.docs()[&find_key()].text().unwrap().contains("Zdelta"), "typed into the document");
+    assert!(draw(&mut app).contains("Find    (b)eta$ "), "the bar stays, its query kept");
+    press(&mut app, KeyCode::Esc);
+    assert!(find_of(&app).is_none(), "Escape closes the bar from the text too");
+}
+
+/// Find and replace 3: Replace replaces the current match and goes to the
+/// next, one undo step each; Replace all is one undo step; `.*` expands
+/// groups.
+#[test]
+fn replace_takes_the_current_match_and_replace_all_is_one_undo_step() {
+    let mut app = find_app();
+    ctrl(&mut app, KeyCode::Char('h'));
+    let find = find_of(&app).expect("Ctrl+H opens the bar");
+    assert_eq!((find.replacement.as_deref(), find.field), (Some(""), crate::tui::find::Field::Query));
+    assert!(draw(&mut app).contains("[ Replace all ]"));
+    typed(&mut app, "beta");
+    press(&mut app, KeyCode::Tab);
+    typed(&mut app, "B");
+    assert_eq!(find_of(&app).unwrap().replacement.as_deref(), Some("B"));
+    assert_eq!(found_selection(&app), Some(6..10));
+
+    // Enter in Replace: this match, then the next is selected.
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(text_of_find(&app), "alpha B\nBeta gamma beta\ndelta\n");
+    assert_eq!(found_selection(&app), Some(8..12), "the next match, Beta");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(text_of_find(&app), "alpha B\nB gamma beta\ndelta\n");
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!(text_of_find(&app), "alpha B\nBeta gamma beta\ndelta\n", "one undo step each");
+
+    // Replace all: every match, one step.
+    alt(&mut app, 'a');
+    assert_eq!(text_of_find(&app), "alpha B\nB gamma B\ndelta\n");
+    assert_eq!(app.notice(), Some("Replaced 2 matches"));
+    assert!(draw(&mut app).contains("No results"));
+    ctrl(&mut app, KeyCode::Char('z'));
+    assert_eq!(text_of_find(&app), "alpha B\nBeta gamma beta\ndelta\n", "Replace all undone in one step");
+    ctrl(&mut app, KeyCode::Char('y'));
+    assert_eq!(text_of_find(&app), "alpha B\nB gamma B\ndelta\n", "and redone");
+
+    // .*: groups expand into the replacement.
+    ctrl(&mut app, KeyCode::Char('f'));
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    alt(&mut app, 'r');
+    typed(&mut app, r"(\w+)a$");
+    press(&mut app, KeyCode::Tab);
+    for _ in 0..1 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "[$1]");
+    alt(&mut app, 'a');
+    assert_eq!(text_of_find(&app), "alpha B\nB gamma B\n[delt]\n");
+}
+
+fn text_of_find(app: &App) -> String {
+    app.docs()[&find_key()].text().unwrap().to_string()
+}
+
+/// Find and replace 3 and 4: Find works in Preview, on the rendered text;
+/// Replace there is refused with the reason, by key, command and toggle.
+#[test]
+fn replace_is_refused_in_preview_where_find_matches_the_rendered_text() {
+    let mut app = editing_app();
+    let preview = target(&app, PATH);
+    let refused = app.check(Cmd::ReplaceInDocument, &preview).unwrap_err();
+    assert!(refused.contains("Replace works in Source"), "{refused}");
+    ctrl(&mut app, KeyCode::Char('h'));
+    assert!(app.notice().is_some_and(|notice| notice.starts_with("Replace in document: Preview and Diff")));
+    assert!(doc(&app).find.is_none());
+
+    ctrl(&mut app, KeyCode::Char('f'));
+    typed(&mut app, "question");
+    let doc = app.documents_mut().get_mut(&key()).unwrap();
+    let caret = crate::tui::docview::text::preview(doc).unwrap();
+    let picked = caret.selection().map(|range| caret.text()[range].to_string());
+    assert_eq!(picked.as_deref(), Some("Question"), "the rendered text, without the ** around it");
+    let shown = draw(&mut app);
+    assert!(shown.contains("1 of 1") && !shown.contains("[ Replace all ]"), "{shown}");
+    let toggle = app
+        .hits()
+        .iter()
+        .find_map(|(rect, hit)| {
+            matches!(hit, Hit::Find { part: crate::tui::find::Part::Toggle, .. }).then_some((rect.x + 1, rect.y))
+        })
+        .expect("the Replace marker");
+    click(&mut app, crossterm::event::MouseButton::Left, toggle);
+    assert!(app.notice().is_some_and(|notice| notice.starts_with("Replace: Preview and Diff")));
+    assert!(app.docs()[&key()].find.as_ref().unwrap().replacement.is_none());
+    assert_eq!(app.check(Cmd::Copy, &preview), Ok(()), "Copy takes the match");
+}
+
+/// The bar's controls answer the mouse: `Aa`, `.*`, `‹` `›`, the Replace
+/// marker, the fields, Replace all and close, each named on hover.
+#[test]
+fn the_find_bars_controls_answer_the_mouse() {
+    use crate::tui::find::Part;
+    fn spot(app: &mut App, part: Part) -> (u16, u16) {
+        draw(app);
+        app.hits()
+            .iter()
+            .rev()
+            .find_map(|(rect, hit)| {
+                matches!(hit, Hit::Find { part: of, .. } if *of == part).then_some((rect.x, rect.y))
+            })
+            .unwrap_or_else(|| panic!("no {part:?}"))
+    }
+    let left = crossterm::event::MouseButton::Left;
+    let mut app = find_app();
+    ctrl(&mut app, KeyCode::Char('f'));
+    typed(&mut app, "beta");
+    let at = spot(&mut app, Part::Case);
+    assert_eq!(app.hit_at(at.0, at.1).and_then(|hit| hit.name(&app)).as_deref(), Some(Part::Case.tip()));
+    click(&mut app, left, at);
+    assert!(find_of(&app).unwrap().case);
+    assert_eq!(find_of(&app).unwrap().matches(), [6..10, 22..26]);
+    let at = spot(&mut app, Part::Next);
+    click(&mut app, left, at);
+    assert_eq!(found_selection(&app), Some(22..26));
+    let at = spot(&mut app, Part::Previous);
+    click(&mut app, left, at);
+    assert_eq!(found_selection(&app), Some(6..10));
+    let at = spot(&mut app, Part::Regex);
+    click(&mut app, left, at);
+    assert!(find_of(&app).unwrap().regex);
+
+    // The marker shows Replace; its field and Replace all.
+    let at = spot(&mut app, Part::Toggle);
+    click(&mut app, left, at);
+    assert!(draw(&mut app).contains("[ Replace all ]"));
+    let at = spot(&mut app, Part::Query);
+    click(&mut app, left, at);
+    assert_eq!(find_of(&app).unwrap().field, crate::tui::find::Field::Query);
+    let at = spot(&mut app, Part::Replacement);
+    click(&mut app, left, at);
+    assert_eq!(find_of(&app).unwrap().field, crate::tui::find::Field::Replacement);
+    typed(&mut app, "x");
+    let at = spot(&mut app, Part::ReplaceAll);
+    click(&mut app, left, at);
+    assert_eq!(text_of_find(&app), "alpha x\nBeta gamma x\ndelta\n");
+    let at = spot(&mut app, Part::Close);
+    click(&mut app, left, at);
+    assert!(find_of(&app).is_none());
+
+    // A paste while typing in the bar goes into it.
+    ctrl(&mut app, KeyCode::Char('f'));
+    app.paste("gam\nma");
+    assert_eq!(find_of(&app).unwrap().query, "gam");
+    assert_eq!(text_of_find(&app), "alpha x\nBeta gamma x\ndelta\n", "nothing pasted into the text");
+}
