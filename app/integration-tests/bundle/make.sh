@@ -17,7 +17,9 @@
 #   repo/           the repository files the tests read, at their own paths:
 #                   app/integration-tests/{fixtures,captures,platform,bundle},
 #                   app/node, scripts/scryned-container.sh,
-#                   scripts/tui-sandbox.{sh,ps1} and scripts/install.{sh,ps1}
+#                   scripts/tui-sandbox.{sh,ps1}, scripts/install.{sh,ps1},
+#                   and README.md and docs/getting-started.md, whose command
+#                   lines tests/docs.rs parses
 #   run-suite.sh    (macOS, Linux) or run-suite.ps1 (Windows): the runner
 #
 # Run it from Git Bash on Windows. Needs cargo, jq and the
@@ -25,7 +27,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
 [ $# -ge 1 ] && [ $# -le 2 ] || { usage >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 app=$(cd "$here/../.." && pwd -P)
@@ -49,7 +51,7 @@ local_path() {
     if command -v cygpath >/dev/null; then cygpath -u "$1"; else printf '%s\n' "$1"; fi
 }
 
-mkdir -p "$out/bin" "$out/tests" "$out/repo/app/integration-tests" "$out/repo/scripts"
+mkdir -p "$out/bin" "$out/tests" "$out/repo/app/integration-tests" "$out/repo/scripts" "$out/repo/docs"
 out=$(cd "$out" && pwd -P)
 bin=$(cd "$bin" && pwd -P)
 for program in scry scryned; do
@@ -77,5 +79,7 @@ cp -R integration-tests/fixtures integration-tests/captures integration-tests/pl
 cp -R node "$out/repo/app/"
 cp "$repo/scripts/scryned-container.sh" "$repo/scripts/tui-sandbox.sh" "$repo/scripts/tui-sandbox.ps1" \
     "$repo/scripts/install.sh" "$repo/scripts/install.ps1" "$out/repo/scripts/"
+cp "$repo/README.md" "$out/repo/"
+cp "$repo/docs/getting-started.md" "$out/repo/docs/"
 cp "$here/$runner" "$out/"
 echo "bundled $count test executables, scry and scryned from $bin, in $out"

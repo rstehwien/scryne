@@ -6,6 +6,7 @@ use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
+use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand};
 use scryne_protocol::types::VERSION;
 
@@ -22,6 +23,21 @@ static VERSION_TEXT: LazyLock<String> = LazyLock::new(|| {
     let build = option_env!("SCRYNE_BUILD").unwrap_or("dev");
     format!("{} (protocol {VERSION}, build {build})", env!("CARGO_PKG_VERSION"))
 });
+
+/// The recommended setup, which `scry tui --help` and the README name
+/// (spec 022, Documentation 1). Each name stays on one line, so the help
+/// and a search find it whole.
+pub const RECOMMENDED_SETUP: &str = "\
+Recommended setup:
+  A terminal with the kitty keyboard protocol and inline images: Ghostty,
+  kitty, WezTerm or iTerm2. In another, Scry says once at startup which
+  keys will not arrive.
+  A Nerd Font, such as JetBrainsMono Nerd Font Mono, for its icons. The
+  first start asks which glyphs show.
+  In tmux, set these in ~/.tmux.conf with set -g:
+    extended-keys on
+    set-clipboard on
+    allow-passthrough on";
 
 /// The scryned command-line client. With no command on a terminal, `scry
 /// tui`.
@@ -287,6 +303,7 @@ enum Command {
     /// The terminal UI: every connection profile's workspace in one
     /// Projects navigator, with attention across them. It starts the local
     /// daemon when none answers, never a remote one.
+    #[command(after_help = RECOMMENDED_SETUP)]
     Tui {
         /// Print one screen of this size, such as 100x30, as text and exit
         /// once the workspaces settle, instead of running interactively.
@@ -802,6 +819,18 @@ async fn dispatch(connection: Option<String>, command: Command) -> run::Result<(
     }
 }
 
+/// Whether `scry` takes the command line `args`, its own name left out,
+/// so a test can check every command line the documentation names. A
+/// request for the help or the version is taken; the error is what `scry`
+/// would print.
+pub fn parses(args: &[&str]) -> Result<(), String> {
+    match Cli::try_parse_from(std::iter::once("scry").chain(args.iter().copied())) {
+        Ok(_) => Ok(()),
+        Err(error) if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// The command `scry` with none runs: `scry tui` with its defaults when
 /// standard input and output are both terminals (spec 022, Starting the
 /// daemon 4); otherwise none, and the help is printed.
@@ -878,6 +907,26 @@ mod tests {
         assert!(Cli::try_parse_from(["scry", "frobnicate"]).is_err());
         assert!(Cli::try_parse_from(["scry"]).is_ok_and(|cli| cli.command.is_none()), "no command");
         assert!(Cli::try_parse_from(["scry", "login", "--ssh", "a", "--podman", "b"]).is_err());
+    }
+
+    #[test]
+    fn parses_takes_help_and_version_and_refuses_the_rest() {
+        for line in [&["version"][..], &[], &["tui", "--help"], &["--version"], &["login", "--podman", "dev"]] {
+            assert_eq!(parses(line), Ok(()), "{line:?}");
+        }
+        for wrong in [&["frobnicate"][..], &["login", "--ssh"], &["daemon", "retire"]] {
+            assert!(parses(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    /// Spec 022, Documentation 1: `scry tui --help` names the recommended
+    /// setup, and calls nothing a prototype.
+    #[test]
+    fn tui_help_names_the_recommended_setup() {
+        let mut command = Cli::command();
+        let help = command.find_subcommand_mut("tui").expect("tui").render_long_help().to_string();
+        assert!(help.contains(RECOMMENDED_SETUP), "{help}");
+        assert!(!help.to_lowercase().contains("prototype"), "{help}");
     }
 
     #[test]

@@ -978,17 +978,17 @@ Goal: `scry tui` and `scry profiles --detect` ask the daemon to detect its profi
 Goal: the README says `scry` to start and names the recommended setup, `docs/getting-started.md` covers its ten sections in order, and a test parses every command line in both.
 
 ### Tasks
-- [ ] `README.md`: `scry` to start; install with `scripts/install.sh`
+- [x] `README.md`: `scry` to start; install with `scripts/install.sh`
       or `install.ps1`; the recommended setup; a link to the guide.
       Replace the stale protocol 0.2 text.
-- [ ] `scry tui --help` names the same setup. One constant in `scry`
+- [x] `scry tui --help` names the same setup. One constant in `scry`
       holds the text.
-- [ ] `docs/getting-started.md`, with the spec's ten sections in order.
+- [x] `docs/getting-started.md`, with the spec's ten sections in order.
       It points at the empty states rather than repeating them. Files
       come from `scry/src/dirs.rs` and `scryned/src/paths.rs`.
-- [ ] `app/README.md`: protocol 0.3, the install scripts and
+- [x] `app/README.md`: protocol 0.3, the install scripts and
       `scryned service`.
-- [ ] `integration-tests/bundle/make.sh`: include `README.md` and the
+- [x] `integration-tests/bundle/make.sh`: include `README.md` and the
       guide.
 
 ### Acceptance criteria
@@ -1009,6 +1009,61 @@ Goal: the README says `scry` to start and names the recommended setup, `docs/get
 
 ### Notes
 - The sandbox walkthrough stays separate (spec Documentation 3).
+
+### Evidence
+
+- Modules changed: `scry/src/cli.rs` (`RECOMMENDED_SETUP`, the one
+  constant holding the setup text, shown by `scry tui --help` and `-h`
+  through `after_help`; `parses(&[&str])`, which takes a command line
+  without the program's name and counts a help or version request as
+  taken, so the test needs no `clap` of its own).
+- Documents: `README.md` rewritten: what Scryne is, Install and start
+  (`scripts/install.sh`, `install.ps1`, then `scry`; `scryned service
+  install`), Recommended setup, a link to the guide; the stale "rebuilt to
+  serve protocol 0.2" text gone. New `docs/getting-started.md`, the ten
+  sections in order, pointing at the empty states and dialogs; Files from
+  `dirs.rs`, `paths.rs`, `persist.rs`, `config.rs`, `layout.rs`,
+  `recovery.rs`, `files.rs` and `log.rs`. `app/README.md`: protocol 0.3,
+  Versions, Install (both scripts, `scryned service`), the crates table.
+  `integration-tests/bundle/make.sh` bundles `README.md` and
+  `docs/getting-started.md` at their paths. `docs/platform-testing.md`:
+  a `tests/docs.rs` row.
+- Tests added: `scry` `cli::tests::parses_takes_help_and_version_and_refuses_the_rest`,
+  `cli::tests::tui_help_names_the_recommended_setup`; `tests/docs.rs`
+  `the_extractor_finds_fenced_and_inline_command_lines`,
+  `every_command_line_in_the_readme_and_the_guide_parses` (and that the
+  README has `scry` and the guide `scryned service`, `scry login`,
+  `scry report` and `scry version`),
+  `the_guide_has_its_ten_sections_in_order_and_the_readme_links_it`,
+  `the_guides_settings_examples_are_settings_the_daemon_takes` (each
+  `toml` block parses with `scryned::settings::Settings::parse`, watch
+  patterns compiled),
+  `the_readme_and_tui_help_name_the_recommended_setup` (the built
+  `scry tui --help`; neither says "prototype", the `prototypes/` folder
+  aside).
+- Expected text changed in existing tests: none.
+- Test count: 1275 before, 1282 after (`cargo test --workspace`, Linux:
+  1281 in the full run, then the settings-examples test, run alone).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (8 allowed
+  warnings); `cargo deny check licenses` pass.
+- Drafts used: none built here; the guide describes questions 03, 3
+  (Reconnect starts the local daemon), 5 (Connect to this machine on a
+  new machine), 6 (`install` starts the daemon now) and 8 (`*.exe.old`) as
+  implemented.
+- Deviations: the test reads a fenced line of `scry` alone as a command,
+  but an inline span of a program's name alone (`scryned`) as prose. No
+  template marker was needed: the guide uses real examples (a 22-character
+  ID, a 64-digit pin). So that every inline command parses, the guide
+  names retiring in prose and shows `scry daemon retire --rev` whole in a
+  block. `scry --connection` is documented for the command line only.
+  The guide's watch-rule example (`kind = "command"`, a password prompt
+  and a sign-in URL with `until`) and `[profiles.claude-plan]` are parsed
+  as settings but not run; Phase 12's walkthrough follows the guide in
+  the sandbox.
+- Developer observations added to Phase 14: none (its cross-machine row
+  already follows the guide).
 
 ## Phase 11 - Review captures
 
