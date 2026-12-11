@@ -811,7 +811,7 @@ impl App {
         Some(Vec::new())
     }
 
-    /// Enter on a navigator row: open a session or file, run a group
+    /// Enter on a navigator row: open a session, file or scratch, run a group
     /// label's `+`, otherwise toggle or activate.
     pub(super) fn navigator_enter(&mut self) -> Vec<Effect> {
         let item = self.nav.selected.as_ref().map_or(Item::None, nav_item);
@@ -831,7 +831,7 @@ impl App {
                     self.present(tab, crate::tui::document::Presentation::Diff);
                 }
             }
-            Some(Key::Session(..)) => {
+            Some(Key::Session(..) | Key::Scratch(..)) => {
                 self.open_item(&item);
             }
             Some(key @ Key::Group(..)) => return self.nav_plus(&key.clone()),

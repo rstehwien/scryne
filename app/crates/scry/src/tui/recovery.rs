@@ -21,6 +21,11 @@
 //! is explicitly discarded (Discard, or Take server text in Review);
 //! nothing else deletes one.
 //!
+//! A scratch ([`super::scratch`]) is a record with no location. Its
+//! header says `hidden` once its tab is closed, which commits at once; it
+//! is restored with no tab, in its project's Scratch group. Records from
+//! before scratches had no `hidden` and load as shown.
+//!
 //! Records fit a [`BUDGET`] of 1 GiB, counting the temporary copy a
 //! write makes. A write that fails or would pass the budget leaves the
 //! last checkpoint as it was, marks the document Recovery impaired and is
@@ -43,7 +48,7 @@ use serde::{Deserialize, Serialize};
 
 use super::app::{App, Effect};
 use super::buffer::Buffer;
-use super::document::{Content, DocKey, Document, Saving, Scratch, State};
+use super::document::{self, Content, DocKey, Document, Saving, Scratch, State};
 use super::editing::name_of;
 use super::host::Action;
 use super::layout::Role;
@@ -108,6 +113,9 @@ pub struct Record {
     /// Deleted on its host: Save restores it.
     pub deleted: bool,
     pub pending: Option<PendingSave>,
+    /// A scratch whose tab was closed: restored with no tab, listed in its
+    /// project's Scratch group.
+    pub hidden: bool,
     /// When it was committed, in milliseconds since the Unix epoch.
     pub checkpoint_ms: u64,
 }
@@ -139,6 +147,9 @@ struct Header {
     folder: Option<Location>,
     deleted: bool,
     pending: Option<PendingHeader>,
+    /// Absent in records from before scratches could be closed.
+    #[serde(default)]
+    hidden: bool,
     checkpoint_ms: u64,
 }
 
@@ -147,12 +158,12 @@ fn length(bytes: &[u8]) -> u64 {
 }
 
 impl Record {
-    /// The document's key: its workspace and path, or name for a draft
-    /// with no location.
+    /// The document's key: its workspace and path, or for a draft with no
+    /// location its project and name, kept apart from every path.
     pub fn key(&self) -> DocKey {
         match &self.place {
             Place::File { path, .. } => (self.workspace.clone(), path.clone()),
-            Place::Unsaved { name, .. } => (self.workspace.clone(), name.clone()),
+            Place::Unsaved { name, project } => (self.workspace.clone(), document::scratch_path(project, name)),
         }
     }
 
@@ -176,6 +187,7 @@ impl Record {
                 sent_ms: pending.sent_ms,
                 length: length(&pending.bytes),
             }),
+            hidden: self.hidden,
             checkpoint_ms: self.checkpoint_ms,
         }
     }
@@ -254,6 +266,7 @@ impl Record {
             folder: header.folder,
             deleted: header.deleted,
             pending,
+            hidden: header.hidden,
             checkpoint_ms: header.checkpoint_ms,
         })
     }
@@ -642,19 +655,46 @@ impl App {
                 continue;
             }
             self.recovery_mut().adopt(&id, &record);
-            let home = match &record.place {
-                Place::File { home, .. } => home.clone(),
-                Place::Unsaved { project, .. } => Some(project.clone()),
+            let (home, role) = match &record.place {
+                Place::File { home, .. } => (home.clone(), Role::Document),
+                Place::Unsaved { project, .. } => (Some(project.clone()), Role::Scratch),
             };
+            // A scratch closed last time stays in its Scratch group, untold.
+            let hidden = record.hidden && role == Role::Scratch;
             self.documents_mut().insert(key.clone(), record.document(id));
             let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
+            if hidden {
+                // Its record, committed as it closed, outranks a tab the
+                // client state kept from before.
+                if let Some(tab) = self.panels().find(&resource) {
+                    self.close_tab(tab);
+                }
+                continue;
+            }
             if let Some(tab) = self.panels().find(&resource) {
                 self.keep(tab);
             } else {
                 let home = home.map(|project| ProjectRef { workspace: key.0.clone(), project });
-                self.open_resource(resource, Role::Document, home, None);
+                self.open_resource(resource, role, home, None);
             }
             restored.push(name_of(&key.1).to_string());
+        }
+        // A scratch's tab kept in client state without its record (a run
+        // that kept no drafts) has nothing to show.
+        let orphans: Vec<u64> = self
+            .panels()
+            .tabs
+            .iter()
+            .filter(|tab| match &tab.view {
+                Resource::File { workspace, path } => {
+                    document::is_scratch(path) && !self.docs().contains_key(&(workspace.clone(), path.clone()))
+                }
+                _ => false,
+            })
+            .map(|tab| tab.id)
+            .collect();
+        for tab in orphans {
+            self.close_tab(tab);
         }
         self.return_focus(focus);
         if !restored.is_empty() {
@@ -693,13 +733,9 @@ impl App {
         let keys: Vec<DocKey> = self.docs().keys().cloned().collect();
         for key in keys {
             let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
-            let home = self
-                .panels()
-                .tabs
-                .iter()
-                .find(|tab| tab.view == resource)
-                .and_then(|tab| tab.home.as_ref())
-                .map(|home| home.project.clone());
+            let tab = self.panels().tabs.iter().find(|tab| tab.view == resource);
+            let shown = tab.is_some();
+            let home = tab.and_then(|tab| tab.home.as_ref()).map(|home| home.project.clone());
             let workspace_id = self.workspace(&key.0).map(|space| space.workspace_id.clone());
             let Some(doc) = self.documents_mut().get_mut(&key) else { continue };
             if !wanted(doc) {
@@ -739,6 +775,8 @@ impl App {
                     sent_ms: saving.sent_ms,
                     bytes: saving.bytes.clone(),
                 }),
+                // A scratch with no tab is hidden: closing it asked nothing.
+                hidden: doc.scratch.is_some() && !shown,
                 checkpoint_ms: 0,
             };
             record.place = self.recovery().place(&id, record.place);

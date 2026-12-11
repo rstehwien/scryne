@@ -95,6 +95,7 @@ pub enum Cmd {
     OpenToSide,
     Save,
     NewScratch,
+    DiscardScratch,
     CopyPath,
     CopyRelativePath,
     OpenDefaultApp,
@@ -222,6 +223,8 @@ pub enum Needs {
     /// A folder of a project: its project folder row, or the one folder
     /// of a project selected.
     ProjectFolder,
+    /// A scratch: its row in a project's Scratch group, or its tab.
+    Scratch,
     /// Not in this prototype phase, with the reason.
     Later(&'static str),
 }
@@ -273,10 +276,8 @@ pub struct Meta {
 /// IDs no longer used, and the command that took each one's place.
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
-const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
-
 impl Cmd {
-    pub const ALL: [Self; 104] = [
+    pub const ALL: [Self; 105] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -292,6 +293,7 @@ impl Cmd {
         Self::OpenToSide,
         Self::Save,
         Self::NewScratch,
+        Self::DiscardScratch,
         Self::CopyPath,
         Self::CopyRelativePath,
         Self::OpenDefaultApp,
@@ -535,7 +537,26 @@ impl Cmd {
             },
             Self::NewScratch => Meta {
                 bindings: const { &[Binding::ctrl('n', "Ctrl+N")] },
-                ..m("file.new-scratch", "New scratch", Files, 'n', Needs::Later(SCRATCH), "A document with no path yet")
+                aliases: "untitled note draft empty document",
+                ..m(
+                    "file.new-scratch",
+                    "New scratch",
+                    Files,
+                    'n',
+                    Needs::Project,
+                    "A document with no file, in the active project; kept, closed or not, until discarded",
+                )
+            },
+            Self::DiscardScratch => Meta {
+                aliases: "delete remove scratch",
+                ..m(
+                    "file.discard-scratch",
+                    "Discard scratch…",
+                    Files,
+                    'z',
+                    Needs::Scratch,
+                    "Delete a scratch for good, after one question",
+                )
             },
             Self::CopyPath => Meta {
                 aliases: "clipboard",
@@ -1470,10 +1491,12 @@ pub enum Kind {
     Filter,
     /// A row of a Find in files tab.
     Result,
+    /// A scratch's row in a project's Scratch group.
+    Scratch,
 }
 
 impl Kind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::File,
         Self::Folder,
         Self::ProjectFolder,
@@ -1487,6 +1510,7 @@ impl Kind {
         Self::Empty,
         Self::Filter,
         Self::Result,
+        Self::Scratch,
     ];
 
     /// The kind of an item, as a row or view shows it; an open file's text
@@ -1521,6 +1545,7 @@ impl Kind {
             Self::Empty => "Empty panel area",
             Self::Filter => "Files filter",
             Self::Result => "Find in files result",
+            Self::Scratch => "Scratch",
         }
     }
 }
@@ -1634,6 +1659,8 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
                 commands.extend([Cmd::AcrossProjects, Cmd::ResetPlacement]);
             }
             match item {
+                // A scratch has no path; it is discarded instead.
+                Item::File { path, .. } if super::document::is_scratch(path) => commands.push(Cmd::DiscardScratch),
                 Item::File { .. } => commands.extend(PATH),
                 Item::Session { .. } => commands.extend(&SESSION[1..]),
                 _ => {}
@@ -1649,6 +1676,7 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
         Kind::Empty => [&text[..], &[NewFolder, LayoutMenu], &TAB[6..], &[HideArea, ShowAreas, UseGroup]].concat(),
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
         Kind::Result => [&[Open, OpenToSide, ShowChanges][..], &PATH].concat(),
+        Kind::Scratch => vec![Open, Cmd::DiscardScratch],
     }
 }
 
@@ -1668,8 +1696,8 @@ pub fn applies(cmd: Cmd, kind: Kind, item: &Item) -> bool {
 pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
     use Cmd::{
         ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, Copy, CopyAsMarkdown, CopyPath,
-        EndSession, ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash, NewAgentHere,
-        NewFileHere, NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject,
+        DiscardScratch, EndSession, ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash,
+        NewAgentHere, NewFileHere, NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject,
         RemoveProject, RemoveSession, RemoveWorkspace, Rename, RenameProject, RenameSession, RenameWorkspace,
         ResumeSession, RevealInFiles, ScrollHistory, ShowAllFiles, ShowChanges, ShowHiddenFiles, SplitDown, SplitRight,
         ToggleCheckbox, WorkspaceSettings,
@@ -1704,6 +1732,7 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
             vec![CloseView, CloseOthers, KeepOpen],
             vec![SplitRight, SplitDown, MovePanel],
             vec![CopyPath, RevealInFiles],
+            vec![DiscardScratch],
         ],
         Kind::Source => vec![CLIPBOARD.to_vec(), text],
         Kind::Diff => vec![vec![Copy], text],
@@ -1711,6 +1740,7 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
         Kind::Empty => vec![text, vec![LayoutMenu]],
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
         Kind::Result => vec![vec![Open, OpenToSide], vec![CopyPath, RevealInFiles]],
+        Kind::Scratch => vec![vec![Open], vec![DiscardScratch]],
     };
     let more = context_more(kind, item);
     groups
@@ -1806,6 +1836,8 @@ mod tests {
         };
         let file = Item::File { workspace: workspace(), path: "/s/notes.md".into() };
         let session = Item::Session { workspace: workspace(), project: None, session: id("s1") };
+        let scratch =
+            Item::File { workspace: workspace(), path: crate::tui::document::scratch_path("p1", "Scratch-1") };
         vec![
             (Kind::File, entry(false)),
             (
@@ -1826,6 +1858,8 @@ mod tests {
             (Kind::Empty, Item::None),
             (Kind::Filter, Item::Files { workspace: workspace(), project: id("p1") }),
             (Kind::Result, file),
+            (Kind::Scratch, scratch.clone()),
+            (Kind::Tab, scratch),
         ]
     }
 
@@ -1900,5 +1934,31 @@ mod tests {
         // A session's tab closes; ending it is the session's own command.
         assert!(!context(Kind::Tab, &session).concat().contains(&Cmd::EndSession));
         assert!(!context(Kind::Session, &session).concat().contains(&Cmd::CloseView));
+    }
+
+    /// 020 New file and scratches 4: a scratch's row and tab offer Discard
+    /// scratch…, and its tab none of a file's path commands.
+    #[test]
+    fn a_scratchs_row_and_tab_offer_discard_scratch_and_no_path() {
+        let labels = |kind, item: &Item| -> Vec<Vec<&str>> {
+            context(kind, item).iter().map(|group| group.iter().map(|cmd| cmd.meta().label).collect()).collect()
+        };
+        let scratch =
+            Item::File { workspace: "alpha".into(), path: crate::tui::document::scratch_path("p1", "Scratch-1") };
+        assert_eq!(labels(Kind::Scratch, &scratch), [vec!["Open"], vec!["Discard scratch…"]]);
+        assert_eq!(
+            labels(Kind::Tab, &scratch),
+            [
+                vec!["Close", "Close others", "Keep open"],
+                vec!["Split right", "Split down", "Move panel to group"],
+                vec!["Discard scratch…"]
+            ]
+        );
+        let more = context_more(Kind::Tab, &scratch);
+        assert!(PATH.iter().all(|cmd| !more.contains(cmd)), "{more:?}");
+        let file = Item::File { workspace: "alpha".into(), path: "/s/a.md".into() };
+        assert!(!context_more(Kind::Tab, &file).contains(&Cmd::DiscardScratch));
+        assert_eq!(Cmd::NewScratch.keys(), "Ctrl+K f n · Ctrl+N");
+        assert_eq!(Cmd::DiscardScratch.keys(), "Ctrl+K f z");
     }
 }

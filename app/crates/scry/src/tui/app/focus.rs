@@ -605,6 +605,14 @@ impl App {
                 let path = crate::tui::browse::host_path(self.workspace(workspace)?.row("root", root)?, segments)?;
                 Some((Resource::File { workspace: workspace.clone(), path }, Role::Document, home(workspace, project)))
             }
+            // A scratch opens in its own project, open or hidden.
+            Item::File { workspace, path } if let Some((project, _)) = crate::tui::document::scratch_of(path) => {
+                Some((
+                    Resource::File { workspace: workspace.clone(), path: path.clone() },
+                    Role::Scratch,
+                    home(workspace, &Id::new(project).ok()?),
+                ))
+            }
             Item::File { workspace, path } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
                 let home =
@@ -640,6 +648,7 @@ impl App {
     /// Temporary tab when it has none yet.
     pub fn open_item(&mut self, item: &Item) -> bool {
         match self.openable(item) {
+            Some((Resource::File { workspace, path }, Role::Scratch, _)) => self.open_scratch(&(workspace, path)),
             Some((resource @ Resource::File { .. }, _, home)) => {
                 self.open_document(resource, home);
                 true

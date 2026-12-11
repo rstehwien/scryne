@@ -579,3 +579,77 @@ fn reveal_in_files_from_a_result_and_from_a_tab_shows_a_file_three_folders_down(
         tty.wait_until("deep.md selected again", |shot| selected_in_nav(shot, "deep.md") && shot.contains("⌕ filter"));
     assert!(shot.contains("▾ b"), "{}", shot.text());
 }
+
+/// Waits up to 30 s for `sandbox`'s recovery store to hold `count` records
+/// and, among them, a hidden one exactly when `hidden`.
+fn wait_for_records(sandbox: &Sandbox, count: usize, hidden: bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let records = sandbox.draft_records();
+        let any_hidden = records.iter().any(|path| {
+            std::fs::read(path).is_ok_and(|bytes| bytes.windows(13).any(|window| window == br#""hidden":true"#))
+        });
+        if records.len() == count && any_hidden == hidden {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "{} records, one hidden {any_hidden}", records.len());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// New file and scratches 2–4 in the built `scry tui` (plan Phase 08):
+/// two scratches typed in atlas; the first closed, asking nothing, and
+/// `scry tui` killed; started again, it is still hidden, listed in atlas's
+/// Scratch group, and opens there with its text; Discard scratch… from
+/// the second's row removes it, and after another restart it is gone.
+#[test]
+fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_discard_removes_another() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(140, 32);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.wait_for("FILES");
+    tty.key(Key::Ctrl('n'));
+    tty.wait_for("Scratch-1 in atlas: no file");
+    tty.type_text("Kept in a scratch.");
+    sandbox.wait_for_draft("Kept in a scratch.");
+    tty.key(Key::Ctrl('n'));
+    tty.wait_for("Scratch-2 in atlas: no file");
+    tty.type_text("Thrown away.");
+    sandbox.wait_for_draft("Thrown away.");
+
+    tty.click(tty.shot().locate("Scratch-1 ×"));
+    tty.key(Key::Ctrl('w'));
+    let shot = tty.wait_until("Scratch-1 hidden", |shot| {
+        !shot.contains("Scratch-1 ×") && shot.contains("Scratch-1  Kept in a scratch.")
+    });
+    assert!(!shot.contains("Close an unsaved draft?"), "{}", shot.text());
+    assert!(shot.contains("SCRATCH") && shot.contains("Scratch-2  Thrown away."), "{}", shot.text());
+    wait_for_records(&sandbox, 2, true);
+
+    sandbox.crash(&tty);
+    drop(tty);
+    let again = sandbox.started(140, 32);
+    let shot = again.wait_for("Scratch-1  Kept in a scratch.");
+    assert!(!shot.contains("Scratch-1 ×") && shot.contains("Scratch-2 ×"), "still hidden:\n{}", shot.text());
+    again.click(shot.locate("Scratch-1  Kept"));
+    again.key(Key::Enter);
+    again.wait_until("Scratch-1 open again", |shot| {
+        shot.contains("Scratch-1 ×") && shot.lines().iter().any(|line| line.contains("1 Kept in a scratch."))
+    });
+    wait_for_records(&sandbox, 2, false);
+
+    again.right_click(again.shot().locate("Scratch-2  Thrown"));
+    again.click(again.wait_for("Discard scratch…").locate("Discard scratch…"));
+    again.wait_for("Scratch-2 in atlas has 1 line.");
+    again.key(Key::Char('d'));
+    let shot = again.wait_for("Discarded Scratch-2");
+    assert!(!shot.contains("Scratch-2 ×") && !shot.contains("Thrown away."), "{}", shot.text());
+    wait_for_records(&sandbox, 1, false);
+
+    sandbox.crash(&again);
+    drop(again);
+    let third = sandbox.started(140, 32);
+    let shot = third.wait_for("Scratch-1 ×");
+    assert!(!shot.contains("Scratch-2"), "gone for good:\n{}", shot.text());
+}

@@ -7,9 +7,9 @@
 # (019 Phase 07).
 themes tokyo-night catppuccin-latte terminal
 key Ctrl+K f
-wait "New scratch"
-hover "New scratch"
-wait "scratches are not in"
+wait "Export draft"
+hover "Export draft"
+wait "select an open document first"
 capture menu-unavailable-hover
 key Esc
 key Ctrl+P

@@ -532,7 +532,13 @@ impl App {
     pub(super) fn reconcile_documents(&mut self, effects: &mut Vec<Effect>) {
         let wanted: BTreeSet<DocKey> = self.panels().tabs.iter().filter_map(|tab| key_of(&tab.view)).collect();
         let index_of = |app: &Self, name: &str| app.workspaces().iter().position(|space| space.name == name);
-        let gone: Vec<DocKey> = self.docs().keys().filter(|key| !wanted.contains(*key)).cloned().collect();
+        // A scratch outlives its tab, hidden in its Scratch group, until discarded.
+        let gone: Vec<DocKey> = self
+            .docs()
+            .iter()
+            .filter(|(key, doc)| !wanted.contains(*key) && (doc.scratch.is_none() || doc.discarded))
+            .map(|(key, _)| key.clone())
+            .collect();
         for key in gone {
             let Some(mut doc) = self.documents_mut().remove(&key) else { continue };
             doc.cancel_all();
@@ -545,6 +551,10 @@ impl App {
         let shown = self.shown_documents();
         let read_only = self.recovery().read_only();
         for key in wanted {
+            // A scratch is only ever what its record restored or New scratch made.
+            if document::is_scratch(&key.1) && !self.docs().contains_key(&key) {
+                continue;
+            }
             let located = self.locate(&key);
             let known = self.workspace(&key.0).is_some_and(super::model::Workspace::known);
             let live = self.workspace(&key.0).is_some_and(super::model::Workspace::live);

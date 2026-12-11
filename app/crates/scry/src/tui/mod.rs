@@ -41,7 +41,8 @@
 //! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
 //! | [`jobs`], [`location`], [`entries`] | File operations and Find in files' search off the connection workers; the location browser; the file commands' dialogs and news, a moved document taking its new project | 016/04, 019/01 |
-//! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
+//! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock; a closed scratch's record kept hidden | 016/05, 020/08 |
+//! | [`scratch`] | Scratches: New scratch, hidden when closed, the navigator's Scratch groups, Discard scratch… | 020/08 |
 //! | [`style`] | Style roles; built-in and user themes, role overrides, session colours; `NO_COLOR`; the only module that names a colour | 017/02, 017/04, 017/05 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
@@ -102,6 +103,7 @@ pub mod projects;
 pub mod recovery;
 pub mod render;
 pub mod save;
+pub mod scratch;
 pub mod screen;
 pub mod scripted;
 pub mod scrollbar;

@@ -123,6 +123,12 @@ impl App {
             Item::Entry { workspace, project, segments, .. } => {
                 vec![workspace.clone(), self.project_label(workspace, project), segments.join("/")]
             }
+            // A scratch under its project, by its name.
+            Item::File { workspace, path } if let Some((project, name)) = super::document::scratch_of(path) => {
+                let project = Id::new(project)
+                    .map_or_else(|_| project.to_string(), |project| self.project_label(workspace, &project));
+                vec![workspace.clone(), project, name.to_string()]
+            }
             // An open file under its project, as a file row names it; under
             // no root, by its path.
             Item::File { workspace, path } => match self.place(&target.item) {
@@ -203,6 +209,11 @@ impl App {
                 _ => return Err("select an agent, a shell or a file first".into()),
             },
             Needs::Path => {
+                if let Item::File { path, .. } = &target.item
+                    && super::document::is_scratch(path)
+                {
+                    return Err("a scratch has no file yet, so no path".into());
+                }
                 if !matches!(
                     target.item,
                     Item::Change { .. } | Item::Root { .. } | Item::Entry { .. } | Item::File { .. }
@@ -307,6 +318,12 @@ impl App {
                 self.check_editing(cmd, &(workspace.clone(), path.clone()))?;
             }
             Needs::ProjectFolder => self.check_project(cmd, target)?,
+            Needs::Scratch => match &target.item {
+                Item::File { path, .. } if super::document::is_scratch(path) => {
+                    self.scratch_target(target).ok_or_else(gone)?;
+                }
+                _ => return Err("select a scratch first: its row in a project's Scratch group, or its tab".into()),
+            },
             needs @ (Needs::Tab | Needs::ResourceTab) => {
                 let id = target.tab.ok_or("select a panel first")?;
                 let tab = self.panels().tab(id).ok_or("that panel was closed; choose again")?;
@@ -788,7 +805,13 @@ impl App {
                     .collect();
                 self.picker("Scripted scenarios", "Labeled walk-throughs; nothing is written", choices, target);
             }
-            Cmd::NewScratch | Cmd::WorkspaceSettings => {}
+            Cmd::NewScratch => self.new_scratch(&target),
+            Cmd::DiscardScratch => {
+                if let Some(key) = self.scratch_target(&target) {
+                    self.ask_discard_scratch(&key);
+                }
+            }
+            Cmd::WorkspaceSettings => {}
         }
         Vec::new()
     }
@@ -818,6 +841,10 @@ impl App {
                 self.place(&Item::Project(workspace, project))
             }
             Item::Session { workspace, project, session } => self.session_place(workspace, project.as_ref(), session),
+            // A scratch starts things in its project, having no folder.
+            Item::File { workspace, path } if let Some((project, _)) = super::document::scratch_of(path) => {
+                self.place(&Item::Project(workspace.clone(), Id::new(project).ok()?))
+            }
             item => self.place(item),
         }
     }
@@ -1098,7 +1125,14 @@ impl App {
     /// What a context menu opened on a target, not on a tab's strip, is
     /// for: its item's kind, an open file's text by how its view shows it.
     pub fn context_kind(&self, target: &Target) -> Kind {
+        // A scratch's row in the navigator, open or not.
+        let navigator = target
+            .group
+            .as_ref()
+            .and_then(|group| self.selected_tab(group))
+            .is_some_and(|tab| tab.view == Resource::Projects);
         match &target.item {
+            Item::File { path, .. } if navigator && super::document::is_scratch(path) => Kind::Scratch,
             Item::File { workspace, path } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
                 match super::editing::shown_as(self.presentation_of(&resource), path) {
@@ -1308,7 +1342,7 @@ impl App {
     }
 
     /// The file finder: the active project's recently opened files, its
-    /// changed files and roots, and as you type every file under its roots
+    /// changed files, roots and scratches, and as you type every file under its roots
     /// whose name matches, from the daemon's name index. With nothing
     /// typed, the files it opened most recently come first. It never
     /// searches other projects or workspaces.
@@ -1342,7 +1376,14 @@ impl App {
                 (label, detail, item, index)
             }),
         );
+        // The project's scratches, by name: they have no file to search for.
+        let scratches = self.scratches_of(&workspace, &project).into_iter().map(|listed| {
+            let path = super::document::scratch_path(project.as_str(), &listed.name);
+            let item = Item::File { workspace: workspace.clone(), path };
+            (listed.name, "scratch".to_string(), item, None)
+        });
         let choices: Vec<Choice<Pick>> = files
+            .chain(scratches)
             .map(|(label, detail, item, index)| {
                 let (icon, pick) = if matches!(item, Item::Root { .. }) {
                     (self.glyphs().get(Glyph::Folder), Pick::Context(item))

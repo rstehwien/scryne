@@ -720,6 +720,11 @@ pub fn nav_item(key: &Key) -> Item {
         Key::Session(workspace, project, session) => {
             Item::Session { workspace: workspace.clone(), project: project.clone(), session: session.clone() }
         }
+        // A scratch's row stands for its document, open or hidden.
+        Key::Scratch(workspace, project, name) => Item::File {
+            workspace: workspace.clone(),
+            path: crate::tui::document::scratch_path(project.as_str(), name),
+        },
         Key::Filter(workspace, project) => Item::Files { workspace: workspace.clone(), project: project.clone() },
         Key::Root(workspace, project, root) => {
             Item::Root { workspace: workspace.clone(), project: project.clone(), root: root.clone() }

@@ -41,8 +41,8 @@ use crate::run::wall_ms;
 /// How long the daemon may take over a save before it stops.
 pub const SAVE_DEADLINE_MS: u32 = 60_000;
 
-/// Why a draft with no location is not saved here.
-const NO_FILE: &str = "this draft has no file yet; it is kept, and Save as comes with scratches (spec 020)";
+/// Why a scratch is not saved here, until Save as (020 Phase 09).
+const NO_FILE: &str = "a scratch has no file yet; it is kept until you discard it, and Save as is not here yet";
 
 /// The labels a comment can start with; Tab cycles them before typing.
 pub const LABELS: [&str; 5] = ["", "Note", "Question", "Decision", "Reply"];
@@ -106,6 +106,8 @@ pub enum Answer {
         text: String,
         what: String,
     },
+    /// Delete a scratch for good.
+    DiscardScratch(DocKey),
 }
 
 /// A question with choices, such as closing an unsaved draft.
@@ -1220,6 +1222,10 @@ impl App {
             }
             Answer::EndSession { workspace, session, revision } => self.end_session(&workspace, &session, revision),
             Answer::Copy { text, what } => vec![Effect::Host(Action::Copy { text, what })],
+            Answer::DiscardScratch(key) => {
+                self.discard_scratch(&key);
+                Vec::new()
+            }
         }
     }
 
@@ -1240,11 +1246,12 @@ impl App {
     }
 
     /// Whether a document has changes not yet saved: its tab shows the
-    /// modified mark in place of its close button.
+    /// modified mark in place of its close button. A scratch has no file
+    /// to save to and closes without asking, so it never shows it.
     pub fn modified(&self, key: &DocKey) -> bool {
-        self.docs()
-            .get(key)
-            .is_some_and(|doc| doc.state == State::Editing || doc.saving.is_some() || doc.queued.is_some())
+        self.docs().get(key).is_some_and(|doc| {
+            doc.scratch.is_none() && (doc.state == State::Editing || doc.saving.is_some() || doc.queued.is_some())
+        })
     }
 
     /// Documents with a draft or a save not settled yet.
@@ -1259,7 +1266,8 @@ impl App {
     /// Quits, keeping every draft in the recovery store for the next
     /// launch; asks first when drafts would be lost because it cannot.
     pub fn quit(&mut self) -> Vec<Effect> {
-        let drafts = self.unsettled();
+        // A scratch is never asked about: it is kept, or not, as a draft is.
+        let drafts: Vec<DocKey> = self.unsettled().into_iter().filter(|key| !document::is_scratch(&key.1)).collect();
         if drafts.is_empty() {
             return vec![Effect::Quit];
         }
@@ -1277,11 +1285,15 @@ impl App {
         Vec::new()
     }
 
-    /// The document with an unsaved draft a tab shows, if any.
+    /// The document with an unsaved draft a tab shows, if any; a scratch's
+    /// tab closes without asking, hiding it.
     fn draft_in(&self, tab: u64) -> Option<DocKey> {
         let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| &found.view) else {
             return None;
         };
+        if document::is_scratch(path) {
+            return None;
+        }
         let key = (workspace.clone(), path.clone());
         self.unsettled().contains(&key).then_some(key)
     }

@@ -880,20 +880,20 @@ the tab of the project it started from). Reveal in Files is 019 Phase
 Goal: New scratch opens a nameless document kept only in the recovery store, hidden when closed, reopened from its project's Scratch group, and discarded for good on request.
 
 ### Tasks
-- [ ] `NewScratch` runs (Ctrl+N, Ctrl+K f n, palette): `Scratch-N` in the
+- [x] `NewScratch` runs (Ctrl+N, Ctrl+K f n, palette): `Scratch-N` in the
       active project, the next unused N, a record (`Place::Unsaved`)
       written at once, nothing sent to the host.
-- [ ] `recovery.rs`: the header gains `hidden` (absent in old records);
+- [x] `recovery.rs`: the header gains `hidden` (absent in old records);
       closing a scratch's tab sets it without asking; it is restored
       hidden; `guard_close` and Quit never ask about a scratch.
-- [ ] Scratch tab: its name in italic on the `tab.*` roles.
-- [ ] `navigator.rs`: the Scratch group under its project after Shells and
+- [x] Scratch tab: its name in italic on the `tab.*` roles.
+- [x] `navigator.rs`: the Scratch group under its project after Shells and
       before Files, drawn only while it has a scratch; a row per scratch,
       name on `text`, first line on `text.muted`; choosing one reopens it.
-- [ ] Find file matches scratch names and opens them.
-- [ ] Discard scratch… (Scratch row and tab menus, palette): one question
+- [x] Find file matches scratch names and opens them.
+- [x] Discard scratch… (Scratch row and tab menus, palette): one question
       naming the scratch and its line count, then the record deleted.
-- [ ] Retire `commands.rs` `SCRATCH` and the scratches' "not in this
+- [x] Retire `commands.rs` `SCRATCH` and the scratches' "not in this
       prototype" reasons.
 
 ### Acceptance criteria
@@ -914,6 +914,103 @@ Goal: New scratch opens a nameless document kept only in the recovery store, hid
 
 ### Notes
 - Ctrl+K ? s's scripted scratch scenario goes in Phase 09 with Save as.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 08 subagent). Drafts used:
+none (questions 04 concerns Phases 02, 04, 07 and 09). Scratches use
+016's record with no location (`Place::Unsaved`: name and project)
+unchanged; the header gains only `hidden`.
+
+- Modules added: `tui/scratch.rs` (`next_name`, the group's order,
+  `Listed`/`Scratches`; `App::scratches`, `new_scratch`, `open_scratch`,
+  `scratch_target`, `ask_discard_scratch`, `discard_scratch`,
+  `list_scratches`; `is_scratch_view`).
+- Modules changed: `tui/document.rs` (`Scratch::path`, `scratch_path`,
+  `scratch_of`, `is_scratch`: a scratch's `DocKey` path is
+  `scratch:<project>/<name>`, which no POSIX or Windows absolute path can
+  be); `tui/recovery.rs` (`Record::hidden`, the header's `hidden` with
+  `#[serde(default)]`; `Record::key` keys an unsaved record apart;
+  `checkpoint` records a scratch with no tab hidden, a transition, so it
+  commits at once; `open_recovery` restores a hidden scratch with no tab
+  and closes one the client state kept, opens a shown one with
+  `Role::Scratch`, and closes a scratch tab with no record; module docs);
+  `tui/docview.rs` (`reconcile_documents` keeps a scratch with no tab and
+  makes no document for a scratch path with none); `tui/editing.rs`
+  (`Answer::DiscardScratch`; `modified` false for a scratch; `draft_in`
+  and `quit` leave scratches out; `NO_FILE` reworded);
+  `tui/navigator.rs` (`Group::Scratch`, label `SCRATCH`, its `+` runs New
+  scratch; `Key::Scratch`; `Navigator::scratches`; the group after the
+  sessions and before Files; `scratch_entry`); `tui/app.rs` (`nav_item`
+  of a Scratch row); `tui/app/keys.rs` (Enter opens a Scratch row);
+  `tui/app/focus.rs` (`openable` and `open_item` open a scratch in its
+  project, never Temporary); `tui/screen.rs` (the navigator's list
+  refreshed each draw; a scratch tab italic); `tui/commands.rs`
+  (`SCRATCH` retired; New scratch `Needs::Project`; `Cmd::DiscardScratch`
+  `file.discard-scratch`, Ctrl+K f z; `Needs::Scratch`; `Kind::Scratch`
+  [Open] [Discard scratch…]; a scratch's tab menu has Discard scratch… in
+  place of the path commands); `tui/actions.rs` (check and run;
+  `context_kind` gives `Kind::Scratch` for a scratch opened on from the
+  navigator; Find file lists the active project's scratches; breadcrumb
+  `workspace › project › name`; `Needs::Path` refuses a scratch;
+  `place_of` a scratch is its project's); `tui/mod.rs` (module table).
+- Tests added: `scratch::tests::the_next_name_takes_the_first_number_unused`;
+  `commands::tests::a_scratchs_row_and_tab_offer_discard_scratch_and_no_path`;
+  `recovery::tests::an_empty_scratch_is_recorded_at_once_and_a_closed_one_stays_hidden_across_restores`,
+  `records_from_before_hidden_load_as_shown`;
+  `app::tests::new_scratch_takes_the_next_number_closes_without_asking_and_reopens_from_its_scratch_group`
+  (numbering, nothing sent, close asks nothing, the group's place and
+  rows, reopening, Quit naming no scratch, no path, its project's place),
+  `a_scratch_tab_is_italic_and_its_row_shows_its_name_then_its_first_line_muted`,
+  `discard_scratch_asks_once_naming_it_and_its_lines_then_deletes_it`,
+  `find_file_matches_the_active_projects_scratch_names_and_opens_a_hidden_one`;
+  `tests/editing.rs` (PTY)
+  `a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_discard_removes_another`.
+- Existing tests changed: `recovery::tests::records_round_trip_through_their_file_and_a_damaged_one_is_refused`
+  and `a_record_with_no_location_is_kept_and_restored_without_review`
+  (the unsaved record's key is now `scratch:p1/Meeting notes`, the
+  plan's "key it apart"); New scratch is no longer an unavailable
+  command, so the tests that used it as one use another:
+  `app::tests::unavailable_commands_are_found_with_their_reason_and_never_run`
+  (Edit workspace settings…, Ctrl+K p s),
+  `menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable`
+  and `a_notice_never_cuts_away_an_open_lists_row_and_a_refused_clicks_clears_with_the_list`
+  (Save, with no document), `tests/arrangement.rs`
+  `menu_and_palette_rows_show_label_and_key_and_the_status_line_says_the_rest`
+  (Save), `captures/19-overlays.capture` (Export draft hovered);
+  `the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Keyboard shortcuts has one more row, Discard scratch…: 56 Downs);
+  the labels check lists `Group::Scratch` too.
+- Test count: 1049 before (Phase 07's), 1058 after (`cargo test
+  --workspace --no-fail-fast`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: N is the lowest unused in the project, so a discarded
+  number is used again. New scratch takes the target's project (a row's,
+  or a tab's home) before the active one; with none it says to activate a
+  project, and a read-only instance refuses it. A scratch's tab shows its
+  close button, never the modified mark, and opens as a kept tab routed
+  by the `scratch` role. A Scratch row is its name then its trimmed first
+  line, no icon, under a `SCRATCH` label whose `+` runs New scratch; a
+  project with no folders or sessions but a scratch no longer shows "No
+  folders, agents or shells". A hidden scratch restored is not named in
+  the "Restored … from the last run" notice. Discard scratch… asks
+  "Discard scratch?" with "Scratch-1 in atlas has 3 lines." and
+  "Discarding deletes it for good: it has no file, and no copy is kept.",
+  Discard (d) or Cancel (c), then says "Discarded Scratch-1". The
+  palette's Discard scratch… needs a scratch's row or tab, else says to
+  select one. Save on a scratch is still refused until Phase 09; its
+  reason now reads "a scratch has no file yet; it is kept until you
+  discard it, and Save as is not here yet". Review captures of the tab and
+  group are Phase 10's `34-scratches`, as planned.
+- Known, not changed here: Rename workspace counts hidden scratches among
+  its "open documents" to close first (a hidden one is opened or
+  discarded instead); a shown scratch restored is named in the notice
+  that says drafts are "checked against the file once connected".
+- Developer observations added to Phase 13: none.
 
 ## Phase 09 - Save as, the name step and New file conflicts
 
@@ -1021,6 +1118,9 @@ that are 020's own; tasks are filled in when Phase 11 reports.
 Goal: editing, scratches and Find in files behave as the walkthrough describes.
 
 ### Tasks
+- [ ] Rename workspace does not count hidden scratches as open documents.
+- [ ] A scratch restored at launch is not named in the notice about
+      drafts "checked against the file".
 - [ ] Phase 07's PTY cancel test does not depend on search timing (a
       seam that holds the search until cancelled, or an equivalent).
 - [ ] To be filled in from Phase 11's findings.

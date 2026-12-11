@@ -1,7 +1,9 @@
 //! The Projects navigator: a band for each workspace, a sub-header for each
 //! of its projects and, under an expanded project, its labelled groups:
-//! Agents, Shells and Files. An Agents or Shells group of one row draws that
-//! row in its label's place, and a group with nothing in it is not drawn.
+//! Agents, Shells, Scratch and Files. An Agents or Shells group of one row
+//! draws that row in its label's place, and a group with nothing in it is
+//! not drawn. Scratch lists the project's scratches, open or hidden, each
+//! by its name and first line.
 //! Sessions outside every project sit under the workspace's `No project`.
 //! Files is one tree: a project of one folder shows that folder's entries
 //! at its top, its branch on the project's row; a project of several shows
@@ -35,6 +37,7 @@ use super::commands::Cmd;
 use super::glyphs::{Glyph, GlyphSet, Glyphs};
 use super::icons;
 use super::model::{Branch, Link, Workspace, field};
+use super::scratch::{Listed, Scratches};
 use super::scrollbar::Extent;
 use super::style::{Role, Styles};
 use super::summary::{self, Need, need};
@@ -44,6 +47,7 @@ use super::summary::{self, Need, need};
 pub enum Group {
     Agents,
     Shells,
+    Scratch,
     Files,
 }
 
@@ -52,6 +56,7 @@ impl Group {
         match self {
             Self::Agents => "AGENTS",
             Self::Shells => "SHELLS",
+            Self::Scratch => "SCRATCH",
             Self::Files => "FILES",
         }
     }
@@ -61,6 +66,7 @@ impl Group {
         match self {
             Self::Agents => Cmd::NewAgentHere,
             Self::Shells => Cmd::NewShellHere,
+            Self::Scratch => Cmd::NewScratch,
             Self::Files => Cmd::NewFileHere,
         }
     }
@@ -87,6 +93,8 @@ pub enum Key {
     Group(String, Option<Id>, Group),
     /// An agent or shell: workspace, project (none under `No project`) and session.
     Session(String, Option<Id>, Id),
+    /// A scratch under its project's Scratch label: workspace, project and name.
+    Scratch(String, Id, String),
     /// A project's filter bar under its `FILES` label: workspace and project.
     Filter(String, Id),
     Root(String, Id, Id),
@@ -110,6 +118,7 @@ impl Key {
             | Self::NoProject(workspace)
             | Self::Group(workspace, ..)
             | Self::Session(workspace, ..)
+            | Self::Scratch(workspace, ..)
             | Self::Filter(workspace, _)
             | Self::Root(workspace, ..)
             | Self::Folder(workspace, ..)
@@ -139,6 +148,9 @@ impl Key {
             }
             Self::Root(workspace, project, _) | Self::Filter(workspace, project) => {
                 Some(Self::Group(workspace.clone(), Some(project.clone()), Group::Files))
+            }
+            Self::Scratch(workspace, project, _) => {
+                Some(Self::Group(workspace.clone(), Some(project.clone()), Group::Scratch))
             }
             Self::Folder(workspace, project, root, segments) | Self::File(workspace, project, root, segments) => {
                 Some(Self::holder(workspace, project, root, &segments[..segments.len().saturating_sub(1)]))
@@ -185,6 +197,7 @@ impl Key {
             | Self::NoProject(workspace)
             | Self::Group(workspace, ..)
             | Self::Session(workspace, ..)
+            | Self::Scratch(workspace, ..)
             | Self::Filter(workspace, _)
             | Self::Root(workspace, ..)
             | Self::Folder(workspace, ..)
@@ -337,6 +350,8 @@ pub struct Navigator {
     /// A daemon on this machine answers: the empty state offers Connect to
     /// this machine.
     pub local_daemon: bool,
+    /// Each project's scratches, as the model last listed them.
+    pub scratches: Scratches,
 }
 
 impl Default for Navigator {
@@ -353,6 +368,7 @@ impl Default for Navigator {
             revealing: None,
             top: None,
             local_daemon: false,
+            scratches: Scratches::new(),
         }
     }
 }
@@ -841,6 +857,12 @@ impl Navigator {
         if entries.len() == before && !roots.is_empty() {
             for cmd in [Cmd::NewAgentHere, Cmd::NewShellHere] {
                 entries.push(offer_entry(Key::Action(name.clone(), Some(id.clone()), cmd), 2, look));
+            }
+        }
+        if let Some(scratches) = self.scratches.get(&(name.clone(), id.clone())).filter(|listed| !listed.is_empty()) {
+            entries.push(label(name, Some(id), Group::Scratch, look, width));
+            for listed in scratches {
+                entries.push(scratch_entry(name, id, listed, look, width));
             }
         }
         if !roots.is_empty() {
@@ -1833,6 +1855,18 @@ fn session_entry(
     }
     let key = Key::Session(workspace.name.clone(), project.cloned(), session.id.clone());
     Entry::row(key, aligned(left, right, width, look.glyphs.set()), 2)
+}
+
+/// A scratch's row under its project's Scratch label: its name on `text`,
+/// then its first line on `text.muted`, cut to fit.
+fn scratch_entry(workspace: &str, project: &Id, listed: &Listed, look: Look<'_>, width: usize) -> Entry {
+    let styles = look.styles;
+    let mut left = vec![Span::raw(spaces(3)), Span::styled(listed.name.clone(), styles.of(Role::Text))];
+    if !listed.first.is_empty() {
+        left.push(Span::styled(format!("  {}", listed.first), styles.of(Role::TextMuted)));
+    }
+    let key = Key::Scratch(workspace.to_string(), project.clone(), listed.name.clone());
+    Entry::row(key, aligned(left, Vec::new(), width, look.glyphs.set()), 1)
 }
 
 /// The text of every line of `entries`, a gap as an empty line, for tests.

@@ -394,20 +394,20 @@ fn the_palette_matches_shows_keys_and_runs_with_the_captured_target() {
 #[test]
 fn unavailable_commands_are_found_with_their_reason_and_never_run() {
     let mut app = app();
-    keys(&mut app, "ctrl+shift+p,n,e,w,s,c,r");
+    keys(&mut app, "ctrl+shift+p,e,d,i,t,space,w,o,r,k,s,p,a,c,e");
     let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("no palette") };
-    assert_eq!(picker.current().unwrap().label, "New scratch");
-    let reason = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
+    assert_eq!(picker.current().unwrap().label, "Edit workspace settings…");
+    let reason = "opens the daemon's settings file once protocol 0.3 (021) serves it";
     assert_eq!(picker.current().unwrap().disabled.as_deref(), Some(reason));
     press(&mut app, KeyCode::Enter);
     assert!(app.overlay.is_some(), "the palette stays open");
-    assert_eq!(app.notice, Some(format!("New scratch: {reason}")));
+    assert_eq!(app.notice, Some(format!("Edit workspace settings…: {reason}")));
     press(&mut app, KeyCode::Esc);
     // In the progressive menu, too: the menu stays with the reason.
     app.notice = None;
-    keys(&mut app, "ctrl+k,f,n");
-    assert_eq!(app.menu, Some(Menu::Category { category: super::super::commands::Category::Files, selected: 0 }));
-    assert_eq!(app.notice, Some(format!("New scratch: {reason}")));
+    keys(&mut app, "ctrl+k,p,s");
+    assert_eq!(app.menu, Some(Menu::Category { category: super::super::commands::Category::Projects, selected: 0 }));
+    assert_eq!(app.notice, Some(format!("Edit workspace settings…: {reason}")));
     keys(&mut app, "esc");
     app.notice = None;
     assert_eq!(keys(&mut app, "ctrl+s"), Vec::new(), "the direct binding says why, too");
@@ -902,7 +902,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..55 {
+    for _ in 0..56 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -1721,7 +1721,7 @@ fn no_visible_label_says_session() {
     for category in Category::ALL {
         assert!(!says(category.label()), "{}", category.label());
     }
-    for group in [Group::Agents, Group::Shells, Group::Files] {
+    for group in [Group::Agents, Group::Shells, Group::Scratch, Group::Files] {
         assert!(!says(group.label()), "{}", group.label());
     }
     for glyph in Glyph::ALL {
@@ -2479,23 +2479,23 @@ fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable(
     let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
     let styles = app.styles().clone();
     let status = |buf: &ratatui::buffer::Buffer| text(buf)[39].clone();
-    let reason = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
+    let reason = "select an open document first";
 
     // A Ctrl+K category: the selected row, then a hovered one.
     keys(&mut app, "ctrl+k,f");
-    let at = Cmd::in_category(Category::Files).iter().position(|cmd| *cmd == Cmd::NewScratch).unwrap();
+    let at = Cmd::in_category(Category::Files).iter().position(|cmd| *cmd == Cmd::Save).unwrap();
     for _ in 0..at {
         press(&mut app, KeyCode::Down);
     }
     let buf = redraw(&mut app);
-    assert!(status(&buf).contains(&format!("   {}", &reason[..40])), "{}", status(&buf));
-    assert!(!status(&buf).contains("New scratch"), "a whole label is not repeated: {}", status(&buf));
+    assert!(status(&buf).contains(&format!("   {reason}")), "{}", status(&buf));
+    assert!(!status(&buf).contains("Save"), "a whole label is not repeated: {}", status(&buf));
     for (rect, hit) in app.hits.clone() {
         if let Hit::Menu(Row::Command(cmd)) = hit {
             assert_eq!(row_parts(&buf, rect), [cmd.meta().label.to_string(), cmd.meta().key.to_string()]);
         }
     }
-    let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::NewScratch)));
+    let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::Save)));
     assert_eq!(buf[(scratch.x + 1, scratch.y)].fg, styles.of(Paint::TextDisabled).fg.unwrap(), "disabled");
     let second = Cmd::in_category(Category::Files)[usize::from(at == 0)];
     let row = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(second)));
@@ -2511,7 +2511,7 @@ fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable(
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), scratch.x + 2, scratch.y);
     let buf = redraw(&mut app);
     assert!(app.menu.is_some(), "the menu stays: {:?} {:?}", app.menu, app.notice);
-    assert!(status(&buf).contains(&reason[..40]), "{:?} {:?} {}", app.menu, app.notice, status(&buf));
+    assert!(status(&buf).contains(reason), "{:?} {:?} {}", app.menu, app.notice, status(&buf));
     keys(&mut app, "esc");
 
     // A context menu: each row its label and keys.
@@ -2565,12 +2565,12 @@ fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable(
     mouse(&mut app, MouseEventKind::Moved, 0, 39);
     let buf = redraw(&mut app);
     assert!(status(&buf).contains(&format!("   {}", start(&selected))), "{}", status(&buf));
-    keys(&mut app, "n,e,w,space,s,c,r,a,t,c,h");
+    keys(&mut app, "s,a,v,e");
     let row = hit_rect(&app, |hit| *hit == Hit::Picker(0));
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), row.x + 2, row.y);
     let buf = redraw(&mut app);
     assert!(matches!(app.overlay, Some(Overlay::Picker(..))), "the palette stays");
-    assert!(status(&buf).contains(&reason[..40]), "{}", status(&buf));
+    assert!(status(&buf).contains(reason), "{}", status(&buf));
     keys(&mut app, "esc");
 }
 
@@ -3654,10 +3654,10 @@ fn in_ascii_the_status_lines_input_arrow_and_breadcrumbs_are_ascii() {
 #[test]
 fn a_notice_never_cuts_away_an_open_lists_row_and_a_refused_clicks_clears_with_the_list() {
     let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
-    let reason = "scratches are not in this prototype";
+    let reason = "select an open document first";
     keys(&mut app, "ctrl+k,f");
     status_at(&mut app, 100);
-    let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::NewScratch)));
+    let scratch = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(Cmd::Save)));
     mouse(&mut app, MouseEventKind::Moved, scratch.x + 2, scratch.y);
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), scratch.x + 2, scratch.y);
     assert!(app.menu.is_some(), "the menu stays open");
@@ -3672,14 +3672,14 @@ fn a_notice_never_cuts_away_an_open_lists_row_and_a_refused_clicks_clears_with_t
     keys(&mut app, "esc");
     assert!(app.menu.is_none());
     let (row, _) = status_at(&mut app, 100);
-    assert!(!row.contains("New scratch"), "{row}");
+    assert!(!row.contains(reason), "{row}");
     assert_eq!(app.notice(), None);
     // A notice from before the palette opened waits while it is open; the
     // palette's longer target needs 150 columns for the row's reason.
     app.notify("Layout: Default, with every area in its place and nothing hidden");
     mouse(&mut app, MouseEventKind::Moved, 1, 1);
     keys(&mut app, "ctrl+p");
-    keys(&mut app, "n,e,w,space,s,c,r,a,t,c,h");
+    keys(&mut app, "s,a,v,e");
     let (row, _) = status_at(&mut app, 150);
     assert!(!row.contains("Layout: Default") && row.contains(&format!("   {reason}")), "{row}");
     keys(&mut app, "esc");
@@ -4084,4 +4084,188 @@ fn a_find_in_files_results_menu_reveals_its_file_in_files_and_opens_it_at_the_hi
     app.invoke(Cmd::Open, target);
     let file = Resource::File { workspace: "alpha".into(), path: "/s/atlas/a/b/c/deep.md".into() };
     assert_eq!(app.focused_resource(), Some(&file));
+}
+
+// 020 Phase 08: scratches.
+
+use crate::tui::commands::Kind;
+use crate::tui::document::State;
+
+/// A scratch's key in alpha: its project and name.
+fn scratch(project: &str, name: &str) -> DocKey {
+    ("alpha".into(), crate::tui::document::scratch_path(project, name))
+}
+
+fn scratch_tab(app: &App, key: &DocKey) -> Option<u64> {
+    app.panels.find(&Resource::File { workspace: key.0.clone(), path: key.1.clone() })
+}
+
+/// Closes a tab as Close does, asking first where it would.
+fn close(app: &mut App, tab: u64) {
+    let group = app.panels.tab(tab).unwrap().group.clone();
+    let target = app.tab_target(tab, group);
+    app.invoke(Cmd::CloseView, target);
+}
+
+/// The first cell of `needle` in a one-row `rect`.
+fn cell_of(buf: &ratatui::buffer::Buffer, rect: Rect, needle: &str) -> (u16, u16) {
+    let chars: Vec<String> = needle.chars().map(String::from).collect();
+    (rect.x..rect.right())
+        .find(|&x| {
+            chars.iter().enumerate().all(|(index, c)| {
+                let x = u16::try_from(index).map_or(u16::MAX, |index| x.saturating_add(index));
+                x < rect.right() && buf[(x, rect.y)].symbol() == c
+            })
+        })
+        .map_or_else(|| panic!("{needle} is not in {rect:?}"), |x| (x, rect.y))
+}
+
+/// New file and scratches 2 and 3: Ctrl+N opens `Scratch-N` in the active
+/// project, the first N unused, sending nothing; closing its tab asks
+/// nothing and hides it, listed in its project's Scratch group after its
+/// Shells and before Files, from which it opens again; Quit names no
+/// scratch even when this run keeps no drafts.
+#[test]
+fn new_scratch_takes_the_next_number_closes_without_asking_and_reopens_from_its_scratch_group() {
+    let mut app = app();
+    // Only client state is saved: nothing goes to the host.
+    let local = |effects: Vec<Effect>| effects.iter().all(|effect| *effect == Effect::Persist);
+    assert!(local(keys(&mut app, "ctrl+n")));
+    assert_eq!(app.notice(), Some("New scratch: activate a project first; a scratch belongs to a project"));
+    app.nav.activate("alpha", &id("p1"));
+    assert!(local(keys(&mut app, "ctrl+n")), "nothing goes to the host");
+    let first = scratch("p1", "Scratch-1");
+    let doc = &app.docs()[&first];
+    assert_eq!((doc.state, doc.text().map(|text| &**text)), (State::Editing, Some("")));
+    let tab = scratch_tab(&app, &first).unwrap();
+    assert_eq!(app.point().tab, Some(tab), "focused at once");
+    let found = app.panels.tab(tab).unwrap();
+    assert_eq!((found.role, found.temporary), (crate::tui::layout::Role::Scratch, false));
+    assert_eq!(app.tab_label(found), "Scratch-1");
+    typed(&mut app, "Agenda");
+    assert_eq!(app.docs()[&first].text().map(|text| text.to_string()), Some("Agenda".into()));
+    assert!(!app.modified(&first), "no modified mark: it closes without asking");
+    // No path; New file, agent or shell here start in its project.
+    let target = app.tab_target(tab, app.panels.tab(tab).unwrap().group.clone());
+    assert_eq!(app.check(Cmd::CopyPath, &target), Err("a scratch has no file yet, so no path".into()));
+    let place = app.place_of(&target).expect("its project's place");
+    assert_eq!((place.workspace.as_str(), place.project), ("alpha", Some(id("p1"))));
+
+    keys(&mut app, "ctrl+n");
+    assert!(app.docs().contains_key(&scratch("p1", "Scratch-2")));
+    close(&mut app, tab);
+    assert!(app.overlay().is_none(), "closing a scratch asks nothing");
+    shown(&mut app);
+    assert!(scratch_tab(&app, &first).is_none() && app.docs().contains_key(&first), "hidden, not gone");
+    keys(&mut app, "ctrl+n");
+    assert!(app.docs().contains_key(&scratch("p1", "Scratch-3")), "1 and 2 are taken");
+
+    let rows = screen(&mut app, 160, 40);
+    let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("{text}"));
+    let label = at("SCRATCH");
+    assert!(at("build shell") < label && label < at("FILES"), "{}", rows.join("\n"));
+    assert!(rows[label + 1].contains("Scratch-1  Agenda"), "{}", rows[label + 1]);
+    assert!(rows[label + 2].contains("Scratch-2") && rows[label + 3].contains("Scratch-3"));
+
+    app.focus_group("projects");
+    app.nav.select(Key::Scratch("alpha".into(), id("p1"), "Scratch-1".into()));
+    press(&mut app, KeyCode::Enter);
+    let tab = scratch_tab(&app, &first).expect("opened again");
+    assert_eq!(app.point().tab, Some(tab));
+    assert_eq!(app.docs()[&first].text().map(|text| text.to_string()), Some("Agenda".into()));
+
+    assert_eq!(app.quit(), vec![Effect::Quit], "no question names a scratch");
+    assert!(app.overlay().is_none());
+}
+
+/// The Values table's Scratch tab and Scratch group: the tab's name in
+/// italic on its `tab.*` role; a row's name on `text`, its first line on
+/// `text.muted`.
+#[test]
+fn a_scratch_tab_is_italic_and_its_row_shows_its_name_then_its_first_line_muted() {
+    use ratatui::style::Modifier;
+    let (mut app, _) = drawn(GlyphSet::Unicode, "documents");
+    app.nav.activate("alpha", &id("p1"));
+    keys(&mut app, "ctrl+n");
+    typed(&mut app, "First line");
+    let tab = scratch_tab(&app, &scratch("p1", "Scratch-1")).unwrap();
+    let buf = redraw(&mut app);
+    let styles = app.styles().clone();
+    let strip = hit_rect(&app, |hit| matches!(hit, Hit::Tab { tab: found, .. } if *found == tab));
+    let name = &buf[cell_of(&buf, strip, "Scratch-1")];
+    assert!(name.modifier.contains(Modifier::ITALIC), "{name:?}");
+    assert_eq!(name.fg, styles.of(Paint::TabActive).fg.unwrap());
+    let row = nav_row(&app, &Key::Scratch("alpha".into(), id("p1"), "Scratch-1".into()));
+    assert_eq!(buf[cell_of(&buf, row, "Scratch-1")].fg, styles.of(Paint::Text).fg.unwrap());
+    assert_eq!(buf[cell_of(&buf, row, "First line")].fg, styles.of(Paint::TextMuted).fg.unwrap());
+}
+
+/// New file and scratches 4: Discard scratch… from its tab's menu or its
+/// row's asks once, naming it and its line count; Cancel keeps it,
+/// Discard deletes it and its group goes with its last scratch.
+#[test]
+fn discard_scratch_asks_once_naming_it_and_its_lines_then_deletes_it() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    keys(&mut app, "ctrl+n");
+    typed(&mut app, "one");
+    press(&mut app, KeyCode::Enter);
+    typed(&mut app, "two");
+    press(&mut app, KeyCode::Enter);
+    typed(&mut app, "three");
+    let key = scratch("p1", "Scratch-1");
+    let tab = scratch_tab(&app, &key).unwrap();
+    let target = app.tab_target(tab, app.panels.tab(tab).unwrap().group.clone());
+    assert!(crate::tui::commands::context(Kind::Tab, &target.item).concat().contains(&Cmd::DiscardScratch));
+    app.invoke(Cmd::DiscardScratch, target);
+    let Some(Overlay::Ask(ask)) = app.overlay() else { panic!("no question") };
+    assert_eq!(ask.title, "Discard scratch?");
+    assert_eq!(
+        ask.lines,
+        ["Scratch-1 in atlas has 3 lines.", "Discarding deletes it for good: it has no file, and no copy is kept."]
+    );
+    press(&mut app, KeyCode::Esc);
+    assert!(app.docs().contains_key(&key) && scratch_tab(&app, &key).is_some(), "Cancel keeps it");
+
+    close(&mut app, tab);
+    screen(&mut app, 160, 40);
+    let row = Key::Scratch("alpha".into(), id("p1"), "Scratch-1".into());
+    let rect = nav_row(&app, &row);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), rect.x + 2, rect.y);
+    let Some(Overlay::Context(menu)) = app.overlay() else { panic!("no context menu") };
+    assert_eq!((menu.kind, menu.commands()), (Some(Kind::Scratch), vec![Cmd::Open, Cmd::DiscardScratch]));
+    assert_eq!(app.breadcrumb(&menu.target), "alpha › atlas › Scratch-1");
+    let target = menu.target.clone();
+    press(&mut app, KeyCode::Esc);
+    app.invoke(Cmd::DiscardScratch, target);
+    assert!(matches!(app.overlay(), Some(Overlay::Ask(ask)) if ask.lines[0] == "Scratch-1 in atlas has 3 lines."));
+    press(&mut app, KeyCode::Char('d'));
+    assert!(!app.docs().contains_key(&key) && scratch_tab(&app, &key).is_none(), "gone for good");
+    assert_eq!(app.notice(), Some("Discarded Scratch-1"));
+    assert!(!shown(&mut app).contains("SCRATCH"), "no group without a scratch");
+    assert_eq!(
+        app.check(Cmd::DiscardScratch, &Target::none()),
+        Err("select a scratch first: its row in a project's Scratch group, or its tab".into())
+    );
+}
+
+/// New file and scratches 3: Find file lists the active project's
+/// scratches by name and opens a hidden one.
+#[test]
+fn find_file_matches_the_active_projects_scratch_names_and_opens_a_hidden_one() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    keys(&mut app, "ctrl+n");
+    typed(&mut app, "kept");
+    let key = scratch("p1", "Scratch-1");
+    let tab = scratch_tab(&app, &key).unwrap();
+    close(&mut app, tab);
+    app.invoke(Cmd::FindFile, Target::none());
+    typed(&mut app, "scratch");
+    let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("no finder") };
+    let current = picker.current().unwrap();
+    assert_eq!((current.label.as_str(), current.detail.as_str()), ("Scratch-1", "scratch"));
+    press(&mut app, KeyCode::Enter);
+    assert!(scratch_tab(&app, &key).is_some(), "opened");
+    assert_eq!(app.docs()[&key].text().map(|text| text.to_string()), Some("kept".into()));
 }

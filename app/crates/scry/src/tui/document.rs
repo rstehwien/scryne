@@ -515,6 +515,34 @@ pub struct Scratch {
     pub project: String,
 }
 
+/// What a scratch's path in its [`DocKey`] starts with. No host path does:
+/// an absolute POSIX path starts with `/`, a Windows one with a drive's
+/// one letter and `:`, or `\\`; so a scratch's key never meets a file's.
+const SCRATCH: &str = "scratch:";
+
+impl Scratch {
+    /// Its path in its [`DocKey`]: [`SCRATCH`], its project, then its name,
+    /// which [`super::editing::name_of`] gives back.
+    pub fn path(&self) -> String {
+        scratch_path(&self.project, &self.name)
+    }
+}
+
+/// The path in a scratch's [`DocKey`], by its project and name.
+pub fn scratch_path(project: &str, name: &str) -> String {
+    format!("{SCRATCH}{project}/{name}")
+}
+
+/// Whether a [`DocKey`]'s path is a scratch's: its project and name.
+pub fn scratch_of(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix(SCRATCH)?.split_once('/')
+}
+
+/// Whether a [`DocKey`]'s path is a scratch's rather than a file's.
+pub fn is_scratch(path: &str) -> bool {
+    scratch_of(path).is_some()
+}
+
 impl Document {
     pub fn new(separator: char) -> Self {
         Self { separator, recheck: true, ..Self::default() }

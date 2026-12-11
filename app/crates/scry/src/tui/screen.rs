@@ -84,6 +84,7 @@ impl App {
     pub fn draw(&mut self, area: Rect, buf: &mut Buffer) {
         self.clear_hits();
         self.set_cursor(None);
+        self.list_scratches();
         // Every cell starts on the theme's surface.
         buf.set_style(area, self.styles().of(Role::Surface));
         if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
@@ -450,7 +451,8 @@ impl App {
 
     /// Draws one tab in `rect`: active in the focused group (`tab.active`)
     /// or another (`tab.active.unfocused`), else inactive, lit under the
-    /// pointer; italic while Temporary; washed in `dropzone` while dragged.
+    /// pointer; italic while Temporary and for a scratch; washed in
+    /// `dropzone` while dragged.
     /// Its close button shows a pill under the pointer and swaps it while
     /// pressed; a modified tab's `●` stands in for it until hovered.
     fn draw_tab(&mut self, group: &str, tab: &Tab, face: &TabFace, rect: Rect, state: (bool, bool), buf: &mut Buffer) {
@@ -464,7 +466,7 @@ impl App {
         if !active && self.hovering(rect) {
             style = style.patch(styles.of(Role::TabHover));
         }
-        if tab.temporary {
+        if tab.temporary || super::scratch::is_scratch_view(&tab.view) {
             style = style.add_modifier(Modifier::ITALIC);
         }
         if matches!(self.dragging(), Some(Drag::Tab { tab: held, moved: true, .. }) if *held == tab.id) {

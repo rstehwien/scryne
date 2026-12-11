@@ -12,7 +12,7 @@ use scryne_protocol::types::Id;
 
 use super::*;
 use crate::tui::app::plain;
-use crate::tui::commands::Cmd;
+use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::docview::tests::{app, bytes, draw, opened, reads, settle, tab_of, target, version};
 use crate::tui::link::Command;
 use crate::tui::model::{Message, Update, Workspace};
@@ -103,6 +103,7 @@ fn record(place: Place, draft: &str) -> Record {
         folder: None,
         deleted: false,
         pending: None,
+        hidden: false,
         checkpoint_ms: 0,
     }
 }
@@ -121,7 +122,7 @@ fn records_round_trip_through_their_file_and_a_damaged_one_is_refused() {
     assert_eq!(Record::decode(&encoded).unwrap(), file);
     let scratch = record(Place::Unsaved { name: "Meeting notes".into(), project: "p1".into() }, "Agenda");
     assert_eq!(Record::decode(&scratch.encode()).unwrap(), scratch);
-    assert_eq!(scratch.key(), ("alpha".to_string(), "Meeting notes".to_string()));
+    assert_eq!(scratch.key(), ("alpha".to_string(), "scratch:p1/Meeting notes".to_string()));
 
     assert!(Record::decode(&encoded[..encoded.len() - 1]).unwrap_err().contains("cut short"));
     let mut longer = encoded.clone();
@@ -418,14 +419,14 @@ fn a_record_with_no_location_is_kept_and_restored_without_review() {
     store.write("scratch1", &scratch).unwrap();
     drop(store);
 
-    let named: DocKey = ("alpha".into(), "Meeting notes".into());
+    let named: DocKey = ("alpha".into(), "scratch:p1/Meeting notes".into());
     for _launch in 0..2 {
         let mut app = app();
         app.open_recovery(held(&dir, BUDGET), true);
         let doc = &app.docs()[&named];
         assert_eq!((doc.state, doc.text().map(|text| &**text)), (State::Editing, Some("Agenda")));
         assert!(doc.content.is_none() && doc.location.is_none());
-        let tab = app.panels().find(&Resource::File { workspace: "alpha".into(), path: "Meeting notes".into() });
+        let tab = app.panels().find(&Resource::File { workspace: "alpha".into(), path: named.1.clone() });
         let home = tab.and_then(|tab| app.panels().tab(tab)).and_then(|tab| tab.home.clone());
         assert_eq!(home.map(|home| home.project), Some("p1".into()));
         let effects = settle(&mut app);
@@ -461,4 +462,78 @@ fn a_damaged_record_is_reported_and_kept() {
     assert!(notice.contains("Restored a draft") && notice.contains("bad.record could not be restored"), "{notice}");
     assert!(records.join("bad.record").exists() && !records.join("good.record.77.tmp").exists());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 020 New file and scratches 2 and 3 (plan Phase 08): New scratch's
+/// empty draft is recorded at once with no location, and nothing is read;
+/// closing its tab asks nothing and commits it hidden at once; restored,
+/// it stays hidden, with no tab and its record kept so, until it is opened
+/// again.
+#[test]
+fn an_empty_scratch_is_recorded_at_once_and_a_closed_one_stays_hidden_across_restores() {
+    let dir = state("new-scratch");
+    let key: DocKey = ("alpha".into(), document::scratch_path("p1", "Scratch-1"));
+    let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
+    let mut first = app();
+    first.open_recovery(held(&dir, BUDGET), true);
+    first.nav_mut().activate("alpha", &Id::new("p1").unwrap());
+    assert_eq!(first.invoke(Cmd::NewScratch, Target::none()), Vec::new());
+    assert!(reads(&settle(&mut first)).is_empty(), "nothing is read for a scratch");
+    first.checkpoint(false);
+    let kept = on_disk(&dir);
+    assert_eq!(kept.len(), 1, "written at once");
+    let place = Place::Unsaved { name: "Scratch-1".into(), project: "p1".into() };
+    assert_eq!((&kept[0].place, &*kept[0].draft, kept[0].base.is_none(), kept[0].hidden), (&place, "", true, false));
+
+    let tab = first.panels().find(&resource).unwrap();
+    let group = first.panels().tab(tab).unwrap().group.clone();
+    first.invoke(
+        Cmd::CloseView,
+        Target {
+            item: Item::File { workspace: key.0.clone(), path: key.1.clone() },
+            tab: Some(tab),
+            group: Some(group),
+        },
+    );
+    assert!(first.overlay().is_none(), "closing a scratch asks nothing");
+    settle(&mut first);
+    assert!(first.panels().find(&resource).is_none() && first.docs().contains_key(&key), "hidden, not gone");
+    first.checkpoint(false);
+    assert!(on_disk(&dir)[0].hidden, "hidden at once");
+    drop(first);
+
+    for _launch in 0..2 {
+        let mut again = app();
+        // A tab the client state kept from before it closed goes too.
+        again.open_resource(resource.clone(), Role::Scratch, None, None);
+        again.open_recovery(held(&dir, BUDGET), true);
+        assert!(again.docs().contains_key(&key) && again.panels().find(&resource).is_none(), "restored hidden");
+        assert!(!again.notice().unwrap_or_default().contains("Scratch-1"), "a hidden scratch comes back untold");
+        settle(&mut again);
+        assert!(again.docs().contains_key(&key), "kept with no tab");
+        again.checkpoint(true);
+        assert!(on_disk(&dir)[0].hidden);
+    }
+    let mut shown = app();
+    shown.open_recovery(held(&dir, BUDGET), true);
+    assert!(shown.open_item(&Item::File { workspace: key.0.clone(), path: key.1.clone() }));
+    let home = shown.panels().find(&resource).and_then(|tab| shown.panels().tab(tab)).and_then(|tab| tab.home.clone());
+    assert_eq!(home.map(|home| home.project), Some("p1".into()));
+    shown.checkpoint(false);
+    let kept = on_disk(&dir);
+    assert_eq!((kept.len(), kept[0].hidden), (1, false), "shown again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A record from before scratches could be hidden has no `hidden` in its
+/// header and loads as shown; a hidden one round-trips.
+#[test]
+fn records_from_before_hidden_load_as_shown() {
+    let scratch = record(Place::Unsaved { name: "Scratch-1".into(), project: "p1".into() }, "Agenda");
+    let encoded = String::from_utf8(scratch.encode()).unwrap();
+    assert!(encoded.contains(r#""hidden":false,"#), "{encoded}");
+    let old = encoded.replace(r#""hidden":false,"#, "");
+    assert_eq!(Record::decode(old.as_bytes()).unwrap(), scratch);
+    let hidden = Record { hidden: true, ..scratch };
+    assert_eq!(Record::decode(&hidden.encode()).unwrap(), hidden);
 }

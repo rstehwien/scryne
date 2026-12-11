@@ -247,21 +247,20 @@ fn status(shot: &Shot) -> String {
 fn menu_and_palette_rows_show_label_and_key_and_the_status_line_says_the_rest() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(140, 32);
-    let reason = "scratches are not in this prototype";
+    let reason = "select an open document first";
 
-    // A Ctrl+K category: the selected Find file, then the disabled New
-    // scratch hovered and clicked.
+    // A Ctrl+K category: the selected Find file, then the disabled Save,
+    // with no document open, hovered and clicked.
     tty.keys(&[Key::Ctrl('k'), Key::Char('f')]);
     let shot = tty.wait_for("Ctrl+K f Files");
     assert_eq!(shot.key_after(" Find file"), "o", "{}", shot.text());
-    assert_eq!(shot.key_after(" New scratch"), "n", "no reason beside it:\n{}", shot.text());
+    assert_eq!(shot.key_after(" Save"), "s", "no reason beside it:\n{}", shot.text());
     let shot = tty.wait_until("Find file's description", |shot| status(shot).contains("   Every file under"));
-    let scratch = shot.locate(" New scratch");
-    tty.hover((scratch.0 + 2, scratch.1));
-    tty.wait_until("New scratch's reason", |shot| status(shot).contains(&format!("   {reason}")));
-    tty.click((scratch.0 + 2, scratch.1));
-    let shot =
-        tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("New scratch: {reason}")));
+    let save = shot.locate(" Save");
+    tty.hover((save.0 + 2, save.1));
+    tty.wait_until("Save's reason", |shot| status(shot).contains(&format!("   {reason}")));
+    tty.click((save.0 + 2, save.1));
+    let shot = tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("Save: {reason}")));
     assert!(shot.contains("Ctrl+K f Files"), "the menu stays open:\n{}", shot.text());
     tty.key(Key::Esc);
     tty.wait_gone("Ctrl+K f Files");
@@ -282,14 +281,13 @@ fn menu_and_palette_rows_show_label_and_key_and_the_status_line_says_the_rest() 
     // The palette: no category beside a row; the disabled row's reason.
     tty.key(Key::Ctrl('p'));
     tty.wait_for("Search: >");
-    tty.type_text("new scratch");
-    let shot = tty.wait_for("› New scratch");
-    assert_eq!(shot.key_after("› New scratch"), "Ctrl+K f n · Ctrl+N", "only its keys:\n{}", shot.text());
+    tty.type_text("save");
+    let shot = tty.wait_for("› Save");
+    assert_eq!(shot.key_after("› Save"), "Ctrl+K f s · Ctrl+S", "only its keys:\n{}", shot.text());
     tty.wait_until("the selected row's reason", |shot| status(shot).contains(&format!("   {reason}")));
-    tty.click(shot.locate("› New scratch"));
-    let shot =
-        tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("New scratch: {reason}")));
-    assert!(shot.contains("› New scratch"), "the palette stays open:\n{}", shot.text());
+    tty.click(shot.locate("› Save"));
+    let shot = tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("Save: {reason}")));
+    assert!(shot.contains("› Save"), "the palette stays open:\n{}", shot.text());
 }
 
 /// Spec Menus 1 and 3, acceptance 3: with the mouse alone, on a terminal
