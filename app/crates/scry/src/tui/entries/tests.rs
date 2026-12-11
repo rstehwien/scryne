@@ -265,6 +265,36 @@ fn a_folder_chosen_in_another_workspace_is_a_transfer() {
     assert_eq!(destination.workspace_id, id("w2"));
 }
 
+/// A document moved to another workspace takes the project of its new
+/// place, so Focus mode shows its tab with that project (016 Phase 06).
+#[test]
+fn a_document_moved_to_another_workspace_takes_the_project_there() {
+    let mut app = app();
+    with_beta(&mut app);
+    opened(&mut app, NOTE, "# A\n");
+    app.invoke(Cmd::MoveTo, entry(&["notes", "a.md"], false));
+    settle(&mut app);
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Left);
+    }
+    press(&mut app, KeyCode::Down);
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Enter);
+    }
+    let shown = draw(&mut app);
+    assert!(shown.contains("To: beta › beacon › /b/beacon"), "{shown}");
+    let job = one_job(&press(&mut app, KeyCode::Enter));
+    let Work::Transfer { destination, .. } = &job.work else { panic!("{job:?}") };
+    let done = Done { location: Some(destination.clone()), ..Done::default() };
+    news(&mut app, 0, job.id, News::Ended(Outcome::Done(done)));
+
+    let moved = Resource::File { workspace: "beta".into(), path: "/b/beacon/a.md".into() };
+    let tab = app.panels().find(&moved).and_then(|tab| app.panels().tab(tab)).cloned().expect("the tab follows");
+    assert_eq!(tab.home, Some(ProjectRef { workspace: "beta".into(), project: "p9".into() }));
+    app.activate_project("beta", &id("p9"));
+    assert!(app.filter().focus_mode && app.filter().shows(&tab), "shown with beacon active");
+}
+
 /// Move to Trash names what goes and asks; a host with no Trash offers
 /// Delete permanently, which asks again. The open document is marked
 /// Deleted on host, keeps its text, and Save restores it.

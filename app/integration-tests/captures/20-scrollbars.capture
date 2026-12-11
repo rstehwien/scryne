@@ -15,13 +15,13 @@ wait "Source │ Preview │ Diff   Following file"
 key Ctrl+K e s
 wait " 1 # Atlas"
 capture focused
-hover " 1 # Atlas" +43,0
+hover " 1 # Atlas" +46,0
 wait "Scrollbar: drag to scroll"
 capture thumb-hover
-hover " 1 # Atlas" +43,15
+hover " 1 # Atlas" +46,15
 wait "Scrollbar: click to page"
 capture track-hover
-click " 1 # Atlas" +43,15
+click " 1 # Atlas" +46,15
 wait "18 ```mermaid"
 capture paged
 click "atlas"

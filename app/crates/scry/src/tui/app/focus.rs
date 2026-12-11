@@ -11,12 +11,12 @@ use super::{App, Point};
 use crate::tui::attention;
 use crate::tui::chrome;
 use crate::tui::commands::{Cmd, Item};
-use crate::tui::layout::{Divider, Layouts, Live, Request, Role};
+use crate::tui::layout::{Divider, Layouts, Live, ProjectKey, Request, Role};
 use crate::tui::menus::Direction;
 use crate::tui::model::field;
 use crate::tui::navigator::FilesFilter;
 use crate::tui::panels::{Panels, ProjectRef, Resource, Tab};
-use crate::tui::persist::{Disclosure, SavedFilter, State};
+use crate::tui::persist::{ClosedAreas, Disclosure, SavedFilter, State};
 
 /// What only focus and layout use.
 #[derive(Default)]
@@ -27,6 +27,8 @@ pub(super) struct Focusing {
     auto: BTreeSet<String>,
     /// The panels' area at the last draw.
     area: Rect,
+    /// The group the user maximized; never saved.
+    maximized: Option<String>,
 }
 
 impl App {
@@ -46,15 +48,28 @@ impl App {
         self.rearrange();
     }
 
-    /// Shows every hidden area again.
+    /// The active project, which closed areas are kept under.
+    fn active_key(&self) -> Option<ProjectKey> {
+        self.nav.active.as_ref().map(|(workspace, project)| (workspace.clone(), project.as_str().to_string()))
+    }
+
+    /// The areas closed in the active project, or with none active.
+    pub(in crate::tui) fn hidden_areas(&self) -> &BTreeSet<String> {
+        self.live.hidden_in(self.active_key().as_ref())
+    }
+
+    /// Shows every area closed in the active project again.
     pub(in crate::tui) fn show_areas(&mut self) {
-        self.live.hidden.clear();
+        let key = self.active_key();
+        self.live.hidden_in_mut(key.as_ref()).clear();
         self.rearrange();
     }
 
-    /// Hides an area; focus leaves it for a group still shown.
+    /// Closes an area in the active project; focus leaves it for a group
+    /// still shown.
     pub(in crate::tui) fn hide_area(&mut self, id: &str) {
-        self.live.hidden.insert(id.to_string());
+        let key = self.active_key();
+        self.live.hidden_in_mut(key.as_ref()).insert(id.to_string());
         if self.live.contains(id, &self.focus)
             && let Some(group) = self.live.groups().into_iter().find(|group| !self.live.contains(id, group))
         {
@@ -118,6 +133,13 @@ impl App {
                 }
             }
             live.hidden = state.hidden_areas.iter().filter(|id| live.node(id).is_some()).cloned().collect();
+            for closed in &state.closed_areas {
+                let areas: BTreeSet<String> =
+                    closed.areas.iter().filter(|id| live.node(id).is_some()).cloned().collect();
+                if !areas.is_empty() {
+                    live.closed.insert((closed.workspace.clone(), closed.project.clone()), areas);
+                }
+            }
             live.splits = state.splits;
         }
         self.live = live;
@@ -182,6 +204,17 @@ impl App {
             layout: Some(self.live.name.clone()),
             definition: Some(self.live.def.clone()),
             hidden_areas: self.live.hidden.iter().cloned().collect(),
+            closed_areas: self
+                .live
+                .closed
+                .iter()
+                .filter(|(_, areas)| !areas.is_empty())
+                .map(|((workspace, project), areas)| ClosedAreas {
+                    workspace: workspace.clone(),
+                    project: project.clone(),
+                    areas: areas.iter().cloned().collect(),
+                })
+                .collect(),
             splits: self.live.splits,
             panels: self.panels.clone(),
             focus: Some(self.focus.clone()),
@@ -243,8 +276,9 @@ impl App {
         self.selected_tab(&self.focus).map(|tab| &tab.view)
     }
 
-    /// Focuses a point, remembering the one before; a group in an area the
-    /// user hid is shown again.
+    /// Focuses a point, remembering the one before; a group in an area
+    /// closed in the active project is shown again, and focusing another
+    /// group than the maximized one restores the arrangement.
     pub fn set_focus(&mut self, point: Point) {
         let current = self.point();
         if current != point {
@@ -254,13 +288,14 @@ impl App {
         if let Some(id) = point.tab {
             self.panels.select(&point.group, &filter, id);
         }
-        if let Some(area) = self.live.area_of(&point.group) {
-            self.live.hidden.remove(&area);
-        }
+        let key = self.active_key();
         let live = &self.live;
         let hidden: BTreeSet<String> =
-            live.hidden.iter().filter(|id| !live.contains(id, &point.group)).cloned().collect();
-        self.live.hidden = hidden;
+            live.hidden_in(key.as_ref()).iter().filter(|id| !live.contains(id, &point.group)).cloned().collect();
+        *self.live.hidden_in_mut(key.as_ref()) = hidden;
+        if self.focusing.maximized.as_ref().is_some_and(|group| *group != point.group) {
+            self.focusing.maximized = None;
+        }
         self.focus = point.group;
         self.dirty = true;
         self.rearrange();
@@ -285,8 +320,77 @@ impl App {
             return;
         }
         let mut auto = std::mem::take(&mut self.focusing.auto);
-        self.arranged = self.live.arrange(self.focusing.area, &self.focus, &mut auto);
+        let key = self.active_key();
+        let maximized = self.focusing.maximized.as_ref() == Some(&self.focus);
+        self.arranged = self.live.arrange(self.focusing.area, &self.focus, key.as_ref(), maximized, &mut auto);
         self.focusing.auto = auto;
+    }
+
+    /// The group the user maximized.
+    #[cfg(test)]
+    pub(in crate::tui) fn maximized(&self) -> Option<&str> {
+        self.focusing.maximized.as_deref()
+    }
+
+    /// Maximize: the focused group fills everything but the navigator, or,
+    /// maximized already, the arrangement returns. Nothing is resized on
+    /// the daemon until a deliberate resize; the navigator's groups are not
+    /// maximized.
+    pub fn toggle_maximize(&mut self) {
+        if self.focusing.maximized.as_ref() == Some(&self.focus) {
+            self.focusing.maximized = None;
+        } else if self.live.is_navigator(&self.focus) {
+            self.notice = Some("the navigator is not maximized; it stays beside a maximized group".into());
+            return;
+        } else {
+            self.focusing.maximized = Some(self.focus.clone());
+        }
+        self.dirty = true;
+        self.rearrange();
+    }
+
+    /// Join: the focused group joins its neighbour, its tabs after the
+    /// neighbour's, and focus moves there with the same tab selected.
+    pub fn join(&mut self) {
+        let group = self.focus.clone();
+        let tab = self.point().tab;
+        if self.live.is_navigator(&group) {
+            self.notice = Some("the navigator stays; Close area hides it".into());
+            return;
+        }
+        let Some(neighbour) = self.join_group(&group) else {
+            self.notice = Some(format!("{} has no group beside it to join", self.live.label(&group)));
+            return;
+        };
+        let tab = tab.or_else(|| self.selected_tab(&neighbour).map(|tab| tab.id));
+        self.set_focus(Point { group: neighbour, tab });
+        if self.focusing.previous.as_ref().is_some_and(|point| point.group == group) {
+            self.focusing.previous = None;
+        }
+        self.dirty = true;
+        self.rearrange();
+    }
+
+    /// Joins a group into its neighbour, which is returned: its tabs go in
+    /// order after the neighbour's, and what was remembered there is
+    /// remembered in the neighbour.
+    fn join_group(&mut self, group: &str) -> Option<String> {
+        let neighbour = self.live.join(group)?;
+        let (moving, staying): (Vec<Tab>, Vec<Tab>) =
+            std::mem::take(&mut self.panels.tabs).into_iter().partition(|tab| tab.group == group);
+        self.panels.tabs = staying;
+        self.panels.tabs.extend(moving.into_iter().map(|tab| Tab { group: neighbour.clone(), ..tab }));
+        for target in self.panels.placement.values_mut() {
+            if target == group {
+                target.clone_from(&neighbour);
+            }
+        }
+        let prefix = format!("{group} ");
+        self.panels.selected.retain(|key, _| key != group && !key.starts_with(&prefix));
+        if self.focusing.maximized.as_deref() == Some(group) {
+            self.focusing.maximized = None;
+        }
+        Some(neighbour)
     }
 
     /// Every focusable point on screen, with its rect: each group at its
@@ -532,21 +636,30 @@ impl App {
         self.dirty = true;
     }
 
-    /// Splits a group and moves a tab into the new group.
+    /// Splits a group and moves a tab into the new group. A group whose
+    /// last tab splits off another group joins away; one that splits off
+    /// its own last tab stays, unless it is itself a split.
     pub fn split_into(&mut self, tab: u64, group: &str, right: bool) {
         let Some(from) = self.panels.tab(tab).map(|tab| tab.group.clone()) else { return };
         self.keep(tab);
         let new = self.live.split(group, right);
         self.panels.move_tab(tab, &new, self.layouts.remember_placement);
         self.set_focus(Point { group: new, tab: Some(tab) });
-        self.tidy(&from);
+        if from == group {
+            if !self.panels.tabs.iter().any(|tab| tab.group == from) && self.live.remove_split(&from) {
+                self.rearrange();
+            }
+        } else {
+            self.tidy(&from);
+        }
     }
 
-    /// Removes a split group left with no tabs.
+    /// Joins away a group left with no tabs, as when its last tab is
+    /// dragged out; the navigator's groups stay.
     fn tidy(&mut self, group: &str) {
         if group != self.focus
             && !self.panels.tabs.iter().any(|tab| tab.group == group)
-            && self.live.remove_split(group)
+            && self.join_group(group).is_some()
         {
             self.rearrange();
         }
@@ -567,12 +680,20 @@ impl App {
     }
 
     /// Switches the named layout: its geometry and destinations, placement
-    /// forgotten, every tab routed by its role. Nothing opens or ends.
+    /// forgotten, every tab routed by its role, the active project's closed
+    /// areas shown and nothing maximized. Other projects keep their closed
+    /// areas. Nothing opens or ends.
     pub fn switch_layout(&mut self, name: &str) {
         let Some(def) = self.layouts.layouts.get(name).cloned() else { return };
         let focused_tab = self.point().tab;
-        self.live = Live::new(name, def);
+        let key = self.active_key();
+        let mut live = Live::new(name, def);
+        live.hidden = std::mem::take(&mut self.live.hidden);
+        live.closed = std::mem::take(&mut self.live.closed);
+        live.hidden_in_mut(key.as_ref()).clear();
+        self.live = live;
         self.focusing.auto.clear();
+        self.focusing.maximized = None;
         self.panels.placement.clear();
         for id in self.panels.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() {
             let Some(tab) = self.panels.tab(id).cloned() else { continue };
@@ -587,6 +708,14 @@ impl App {
         self.notice = Some(format!("Layout: {}", self.live.def.label));
         self.dirty = true;
         self.rearrange();
+    }
+
+    /// Reset layout: the current layout as configured, as switching to it
+    /// does.
+    pub fn reset_layout(&mut self) {
+        let name = self.live.name.clone();
+        self.switch_layout(&name);
+        self.notice = Some(format!("Layout reset: {}", self.live.def.label));
     }
 
     /// The divider beside the focused group in a direction: its far edge

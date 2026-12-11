@@ -31,7 +31,7 @@ weights = [2, 5, 4]
 [layouts.documents-centered.nodes.navigation]
 kind = "column"
 area = "navigation"
-size = 38
+size = 34
 collapse = 1
 children = ["attention", "projects"]
 weights = [1, 3]
@@ -93,7 +93,7 @@ weights = [2, 5, 5]
 [layouts.agents-centered.nodes.navigation]
 kind = "column"
 area = "navigation"
-size = 38
+size = 34
 collapse = 1
 children = ["attention", "projects"]
 weights = [1, 3]
@@ -155,7 +155,7 @@ weights = [2, 5, 5]
 [layouts.shared-work.nodes.navigation]
 kind = "column"
 area = "navigation"
-size = 38
+size = 34
 collapse = 1
 children = ["attention", "projects"]
 weights = [1, 3]

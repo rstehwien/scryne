@@ -1,8 +1,8 @@
 //! Client state: `tui-state.toml` in the client state directory. It holds
-//! the active layout as the user adjusted it, hidden areas, remembered
-//! placement, the open tabs (explicitly closed ones are simply absent),
-//! focus, navigator disclosure, recent commands and the workspaces removed
-//! from the navigator. The daemon never sees it; two clients keep their own.
+//! the active layout as the user adjusted it, closed areas per project,
+//! remembered placement, the open tabs (explicitly closed ones are simply
+//! absent), focus, navigator disclosure, recent commands and the workspaces
+//! removed from the navigator. The daemon never sees it; two clients keep their own.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,15 @@ fn shown() -> bool {
     true
 }
 
+/// The areas a project closed, by workspace connection name and project ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosedAreas {
+    pub workspace: String,
+    pub project: String,
+    pub areas: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
@@ -61,7 +70,11 @@ pub struct State {
     pub layout: Option<String>,
     /// Its runtime geometry: sizes, splits and destination changes.
     pub definition: Option<Definition>,
+    /// Areas closed with no active project; before 019, every closed area.
     pub hidden_areas: Vec<String>,
+    /// Areas closed in each project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed_areas: Vec<ClosedAreas>,
     pub splits: u32,
     pub panels: Panels,
     pub focus: Option<String>,
@@ -131,6 +144,11 @@ mod tests {
             layout: Some("agents-centered".into()),
             definition: Some(layouts.layouts["agents-centered"].clone()),
             hidden_areas: vec!["terminals".into()],
+            closed_areas: vec![ClosedAreas {
+                workspace: "alpha".into(),
+                project: "p1".into(),
+                areas: vec!["agents".into()],
+            }],
             splits: 2,
             panels,
             focus: Some("documents".into()),

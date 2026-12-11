@@ -1571,16 +1571,17 @@ fn a_file_opens_and_typed_and_pasted_edits_save_to_disk() {
     let start = format!("Typed here. Pasted line one{newline}line two{newline}# Atlas{newline}");
     assert!(saved.starts_with(&start), "{saved:?}");
 
-    // A tab dragged onto another group moves there.
+    // A tab dragged onto another group moves there; Documents, left with
+    // no tab, joins Terminals (019).
     let tab = tab_at(&tty.shot(), "README.md");
     let agents = tty.shot().locate("Agents is empty.");
     tty.drag(tab, &[(tab.0 + 4, tab.1 + 3), (agents.0 + 4, agents.1 + 6)]);
-    let shot = tty.wait_for("Documents is empty.");
-    // Agents' strip, right of Documents', holds it.
+    let shot = tty.wait_gone("Agents is empty.");
+    // Agents' strip, right of Terminals', holds it.
     let strips = shot.line(tab_at(&shot, "README.md").1);
-    let order = ["Documents", "README.md", "Agents"].map(|text| strips.find(text));
+    let order = ["Terminals", "README.md", "Agents"].map(|text| strips.find(text));
     assert!(order[0] < order[1] && order[1] < order[2], "{}", shot.text());
-    assert!(!shot.contains("Agents is empty."), "{}", shot.text());
+    assert!(!shot.line(0).contains("Documents"), "Documents joined Terminals:\n{}", shot.text());
 }
 
 #[test]
@@ -1989,7 +1990,8 @@ fn a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed() {
     let tab = tab_at(&tty.shot(), "README.md");
     let agents = tty.shot().locate("Agents is empty.");
     tty.drag(tab, &[(tab.0 + 4, tab.1 + 3), (agents.0 + 4, agents.1 + 6)]);
-    tty.wait_for("Documents is empty.");
+    // Documents, left with no tab, joins Terminals (019).
+    tty.wait_gone("Agents is empty.");
     tty.click(tty.shot().locate("· TODO.md"));
     tty.key(Key::Enter);
     tty.wait_for("Untracked.");
@@ -2004,7 +2006,8 @@ fn a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed() {
     let shot = again.wait_for("A fixture repository for the Scry");
     let (_, row) = shot.locate("README.md");
     assert!(shot.line(row).contains("Agents"), "README.md is back in Agents:\n{}", shot.text());
-    assert!(shot.contains("Documents is empty.") && !shot.line(0).contains("TODO.md"), "{}", shot.text());
+    assert!(shot.contains("Terminals is empty.") && !shot.line(0).contains("TODO.md"), "{}", shot.text());
+    assert!(!shot.line(0).contains("Documents"), "Documents stays joined:\n{}", shot.text());
     again.key(Key::Ctrl('p'));
     again.type_text("switch layout");
     again.wait_for("› Switch layout");
@@ -2466,32 +2469,43 @@ fn a_long_source_line_a_wide_diff_line_and_a_wide_preview_table_scroll_sideways_
 /// fitted to Documents, moved into half of the shorter Terminals group, is
 /// larger than its view both ways: it shows a bar on each axis over the
 /// view's last column and row, the thumbs drag it, and Fit asks for the
-/// view's full size, after which no bar shows.
+/// view's full size, after which no bar shows. README in Documents and a
+/// second shell in Terminals keep both groups open as the first shell moves
+/// between them, since an emptied group joins away (019).
 #[test]
 fn a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_full_view() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(160, 40);
+    atlas_files(&tty);
+    tty.click(tty.wait_for("· README.md").locate("README.md"));
+    tty.key(Key::Enter);
+    tty.wait_for("Following file");
     shell_in_atlas(&tty);
-    let documents = tty.shot().locate("Documents is empty.");
-    tty.drag(
-        tty.shot().locate("Shell · atlas"),
-        &[(documents.0 + 10, documents.1 + 2), (documents.0 + 20, documents.1 + 6)],
-    );
-    tty.wait_for("Terminals is empty.");
+    let shells = |shot: &Shot| shot.text().matches("Shell · atlas").count();
+    let one = shells(&tty.shot());
+    tty.click(tty.shot().locate("atlas"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('t')]);
+    tty.wait_until("a second shell", |shot| shells(shot) > one && shot.contains("control free"));
+    // The first shell's tab, the first on Terminals' strip, into Documents.
+    let readme = tty.shot().locate("README.md");
+    tty.drag(tty.shot().locate("Shell · atlas"), &[(readme.0 + 10, readme.1 + 2), (readme.0 + 20, readme.1 + 6)]);
+    tty.wait_until("the shell in Documents", |shot| shot.line(0).contains("Shell · atlas"));
     tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('f')]);
-    tty.wait_until("the screen fitted to Documents", |shot| {
-        shot.contains("control free") && !shot.contains("padded") && !shot.contains("clipped")
-    });
-    // Into a new group splitting Terminals, right of its last quarter.
-    let terminals = tty.shot().locate("Terminals is empty.");
-    let edge = (terminals.0 + 60, terminals.1 + 4);
+    tty.wait_for("69×21 · Ctrl+K");
+    // Into a new group splitting Terminals, right of its last quarter: left
+    // of its label, which ends its strip.
+    let terminals = tty.shot().locate("Terminals");
+    let edge = (terminals.0 - 2, terminals.1 + 5);
     tty.drag(tty.shot().locate("Shell · atlas"), &[(edge.0 - 6, edge.1), edge]);
-    let shot = tty.wait_for("67×21 clipped");
-    let (footer_x, footer) = shot.locate("control free");
+    let shot = tty.wait_for("69×21 clipped");
+    let (footer_x, footer) = shot.locate("69×21 clipped");
     let right = divider_at(&shot, footer, footer_x).expect("the view's right edge") - 1;
-    let prompt = shot.locate("$");
-    let (left, top) = (prompt.0, prompt.1);
+    let divider = |c: &char| ('│'..='\u{257f}').contains(c);
+    let row: Vec<char> = shot.line(footer).chars().collect();
+    let left = (0..footer_x).rev().find(|x| divider(&row[usize::from(*x)])).expect("the view's left edge") + 1;
+    let top = shot.locate("Split 1").1 + 1;
     let last = footer - 1;
+    assert!(shot.has_at(left, top, "$"), "the prompt at the view's top left:\n{}", shot.text());
     assert!(reversed_at(&shot, right, top), "the vertical thumb at the top of the last column:\n{}", shot.text());
     assert!(reversed_at(&shot, left, last), "the horizontal thumb at the start of the last row:\n{}", shot.text());
     assert!(!reversed_at(&shot, right, last - 1) && !reversed_at(&shot, right - 1, last), "tracks beyond them");
@@ -2499,16 +2513,20 @@ fn a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_ful
     // The thumbs scroll the screen: sideways, then down.
     tty.drag((left, last), &[(left + 4, last), (left + 12, last)]);
     let shot = tty.wait_until("the screen scrolled sideways", |shot| !reversed_at(shot, left, last));
-    assert!(!shot.line(top).contains('$'), "the prompt scrolled off to the left:\n{}", shot.text());
+    let view: String = shot.text_from(left, top).chars().take(usize::from(right - left)).collect();
+    assert!(!view.contains('$'), "the prompt scrolled off to the left:\n{}", shot.text());
     tty.drag((right, top), &[(right, top + 3), (right, last)]);
     tty.wait_until("the screen scrolled down", |shot| !reversed_at(shot, right, top));
 
     // Fit: the screen takes the view's full size, bars' cells included.
     tty.keys(&[Key::Ctrl('k'), Key::Char('a'), Key::Char('f')]);
-    let shot = tty.wait_until("the screen fitted to its view", |shot| {
-        shot.contains("control free") && !shot.contains("padded") && !shot.contains("clipped")
-    });
     let size = format!("{}×{}", right - left + 1, last - top + 1);
-    assert!(shot.contains(&format!("control free · {size}")), "Fit asked for {size}:\n{}", shot.text());
+    let shot = tty.wait_for(&format!("control free · {size} ·"));
+    let footer_text = shot.text_from(left, footer);
+    assert!(
+        !footer_text.contains("padded") && !footer_text.contains("clipped"),
+        "Fit asked for {size}:\n{}",
+        shot.text()
+    );
     assert!(!reversed_at(&shot, right, top + 1) && !reversed_at(&shot, left + 1, last), "no bars:\n{}", shot.text());
 }

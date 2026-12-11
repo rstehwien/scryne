@@ -88,7 +88,7 @@ fn add_workspace_for_this_machine_asks_nothing_and_connects() {
     let _started = Detached::started_by(&sandbox.alpha, None);
     let tty = sandbox.started_empty(120, 32, &[]);
     let shot = tty.shot();
-    assert!(shot.contains("A workspace is a scryned daemon on"), "{}", shot.text());
+    assert!(shot.contains("A workspace is a scryned daemon"), "{}", shot.text());
     assert!(!shot.contains("Connect to this machine"), "no daemon answers:\n{}", shot.text());
     tty.click(shot.locate("Add workspace…"));
     tty.wait_for("asks nothing");

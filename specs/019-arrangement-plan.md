@@ -45,25 +45,25 @@ each phase's end; Phase 11 is the developer's.
 Goal: the live layout joins, maximizes, closes areas per project and resets, as model operations with tests, before any of it is drawn.
 
 ### Tasks
-- [ ] `layout.rs` `Live::join(group) -> Option<String>`: removes any group
+- [x] `layout.rs` `Live::join(group) -> Option<String>`: removes any group
       but the navigator's, returning the neighbour; destinations and
       placements move to it; boxes collapse as `remove_split` does
       (questions 03, 1).
-- [ ] `app/focus.rs` `join`: tabs go in order after the neighbour's; focus
+- [x] `app/focus.rs` `join`: tabs go in order after the neighbour's; focus
       moves to it. `tidy` joins any emptied group away, so dragging out a
       last tab joins (questions 01, 5).
-- [ ] Maximize: `App` keeps the maximized group; `Live::arrange` gives it
+- [x] Maximize: `App` keeps the maximized group; `Live::arrange` gives it
       everything but the navigation area. Choosing Maximize again or
       focusing another group restores. No `Command::Resize` is sent.
-- [ ] Close area per project (questions 03, 4): hidden areas keyed by
+- [x] Close area per project (questions 03, 4): hidden areas keyed by
       workspace and project in `persist::State`; today's `hidden_areas`
       loads as the client-wide set. `set_focus` and routing a panel to a
       hidden area show it again.
-- [ ] Reset layout: `switch_layout` to the current name, the active
+- [x] Reset layout: `switch_layout` to the current name, the active
       project's closed areas cleared.
-- [ ] Finding (018 Phase 10): the navigation node's `size` is 34 in the
+- [x] Finding (018 Phase 10): the navigation node's `size` is 34 in the
       three built-in layouts (`layouts.toml`), as the mockup draws.
-- [ ] Finding (016 Phase 06): a document moved to another workspace takes
+- [x] Finding (016 Phase 06): a document moved to another workspace takes
       the project of its new place, so Focus mode keeps its tab shown.
 
 ### Acceptance criteria
@@ -82,6 +82,67 @@ Goal: the live layout joins, maximizes, closes areas per project and resets, as 
 
 ### Notes
 - Compact collapse's own `maximized` stays separate from the user's.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 01 subagent). Drafts used:
+questions 03, 1 (Join, the neighbour rule, layout groups) and 4 (closed
+areas per project); questions 01, 5 (an emptied group joins away).
+
+- Modules changed: `tui/layout.rs` (`ProjectKey`; `Live::closed`,
+  `hidden_in`, `hidden_in_mut`, `navigator`, `is_navigator`, `join`,
+  `neighbour`, `detach` shared with `remove_split`; `arrange` takes the
+  active project and the user's Maximize, a maximized copy pruned to the
+  focused group and the navigator's area); `tui/layouts.toml` (navigation
+  `size = 34` in the three layouts); `tui/app/focus.rs` (`join`,
+  `join_group`, `toggle_maximize`, `maximized`, `reset_layout`,
+  `hidden_areas`; `tidy` joins; `set_focus` shows the active project's
+  closed area and ends Maximize on another group; `switch_layout` keeps
+  other projects' closed areas); `tui/persist.rs` (`ClosedAreas`,
+  `State::closed_areas`); `tui/actions.rs` (reads the active project's
+  closed areas); `tui/entries.rs` (`rehome` after a move).
+- Tests added: `layout::tests::joining_a_split_a_layout_group_and_a_nested_box_keeps_a_valid_tree`,
+  `the_neighbour_is_before_else_after_and_never_the_navigator`,
+  `a_maximized_group_fills_everything_but_the_navigator`,
+  `closed_areas_are_kept_per_project`;
+  `app::tests::join_puts_the_tabs_after_the_neighbours_and_focuses_it`,
+  `dragging_out_a_groups_last_tab_joins_it_away_but_never_the_navigators`,
+  `maximize_fills_all_but_the_navigator_until_chosen_again_or_focus_moves`
+  (no `Command::Resize`), `the_navigator_is_34_columns_wide_at_172`,
+  `closed_areas_are_kept_per_project_and_return_when_something_routes_there`,
+  `hidden_areas_saved_before_019_load_as_the_client_wide_set`,
+  `reset_layout_brings_back_the_configured_layout_and_the_projects_closed_areas`;
+  `entries::tests::a_document_moved_to_another_workspace_takes_the_project_there`
+  (red before `rehome`). `persist` round trip covers `closed_areas`.
+- Test count: 922 before, 934 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (934);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass; `cargo deny check licenses` pass.
+- Existing tests changed, each because the row or arrangement changed:
+  the 34-column navigator moved text in `app::tests::the_default_layout_shows_both_workspaces_attention_and_the_input_destination`,
+  `browse::tests` (`row_with` and `navigator_of` read 33 columns; the
+  name filter's empty line wraps), `workspaces::tests::the_empty_state_explains_a_workspace_and_offers_to_add_one`,
+  `tests/navigator.rs` `add_workspace_for_this_machine_asks_nothing_and_connects`,
+  layout tests' widths (34, 124), and captures 01, 08, 17, 20 and 21
+  (waits, the divider at 34, the scrollbar at +46, the sideways drag).
+  Join: `tests/tui.rs` `a_file_opens_and_typed_and_pasted_edits_save_to_disk`
+  and `a_restart_restores_the_layout_a_moved_tab_and_keeps_a_closed_tab_closed`
+  (Documents, emptied, joins Terminals), `a_live_terminal_larger_than_its_view_shows_both_bars_and_fit_asks_for_the_full_view`
+  (README and a second shell keep Documents and Terminals), captures 09,
+  13 and 21 (the same). `app::tests` `group_cycling…` and `hiding_an_area…`
+  read closed areas through `hide_area` and `hidden_areas`.
+- Deviations: a group splitting off its own last tab (Split right or down
+  on a one-tab group) stays, unless it is itself a split, as before; else
+  splitting a one-tab layout group would only rename it. Switching layouts
+  clears only the active project's closed areas (before, all); Reset
+  layout is that switch to the current layout. Maximize on a navigator
+  group and Join on one or on a group with no neighbour leave a notice;
+  Phase 02 turns these into disabled reasons. A moved document's tab keeps
+  its project when that project lists the destination root (a rename
+  too). `App::maximized` is `#[cfg(test)]` until Phase 02 draws the
+  restore mark from it.
+- Developer observations added to Phase 11: none.
 
 ## Phase 02 - Layout button and arrangement commands
 

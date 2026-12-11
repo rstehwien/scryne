@@ -109,7 +109,7 @@ fn the_default_layout_shows_both_workspaces_attention_and_the_input_destination(
     assert!(rows[0].starts_with(" Attention") && all.contains(" Projects ") && all.contains("Focus mode"), "{all}");
     assert!(all.contains("▣ alpha") && all.contains("▸ ◇ atlas") && all.contains("local ●"), "{all}");
     assert!(all.contains("▣ beta") && all.contains("ssh ◌") && all.contains("Projects not yet known"), "{all}");
-    assert!(all.contains("? alpha · atlas · fixture ag…  input"), "the state at the right: {all}");
+    assert!(all.contains("? alpha · atlas · fixtur…  input"), "the state at the right: {all}");
     assert!(all.contains("Documents") && all.contains("Terminals") && all.contains("Agents"), "{all}");
     assert!(rows[39].starts_with(" Input → Projects navigator"), "{}", rows[39]);
     assert!(rows[39].ends_with(" Ctrl+K  Commands   Ctrl+P  Palette"), "{}", rows[39]);
@@ -344,7 +344,7 @@ fn group_cycling_wraps_in_layout_order_and_skips_hidden_areas() {
     keys(&mut app, "shift+f6,ctrl+k,shift+tab");
     assert_eq!(app.focus, "attention", "backwards, wrapping");
     app.focus_group("agents");
-    app.live.hidden.insert("terminals".into());
+    app.hide_area("terminals");
     screen(&mut app, 160, 40);
     keys(&mut app, "ctrl+k,shift+tab");
     assert_eq!(app.focus, "documents", "terminals is hidden");
@@ -657,12 +657,164 @@ fn a_long_status_line_ends_in_an_ellipsis_a_cell_before_the_indicators() {
 fn hiding_an_area_is_kept_until_shown_again() {
     let mut app = app();
     keys(&mut app, "ctrl+k,w,h,t,e,r,m,enter");
-    assert!(app.live.hidden.contains("terminals"));
+    assert!(app.hidden_areas().contains("terminals"));
     screen(&mut app, 200, 50);
     assert!(app.arranged.rect("terminals").is_none(), "a manual collapse survives space");
     keys(&mut app, "ctrl+k,w,e");
     screen(&mut app, 200, 50);
     assert!(app.arranged.rect("terminals").is_some());
+}
+
+fn file_resource(path: &str) -> Resource {
+    Resource::File { workspace: "alpha".into(), path: path.into() }
+}
+
+fn groups_shown(app: &App) -> Vec<&str> {
+    app.arranged.groups.iter().map(|(group, _)| group.as_str()).collect()
+}
+
+#[test]
+fn join_puts_the_tabs_after_the_neighbours_and_focuses_it() {
+    let mut app = app();
+    let d1 = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/a.md"));
+    let d2 = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/b.md"));
+    let t1 = app.panels.open("terminals", Role::Terminal, None, session_resource("s2"));
+    let t2 = app.panels.open("terminals", Role::Terminal, None, session_resource("s9"));
+    app.panels.placement.insert("file alpha /s/atlas/c.md".into(), "terminals".into());
+    app.set_focus(Point { group: "terminals".into(), tab: Some(t2) });
+    app.join();
+    assert_eq!(app.point(), Point { group: "documents".into(), tab: Some(t2) }, "focus follows its tab");
+    let order: Vec<u64> = app.panels.shown("documents", &app.filter()).map(|tab| tab.id).collect();
+    assert_eq!(order, [d1, d2, t1, t2], "in order after the neighbour's");
+    assert!(!app.live.is_group("terminals"));
+    assert_eq!(app.panels.placement["file alpha /s/atlas/c.md"], "documents");
+    let request = crate::tui::layout::Request { role: Role::Terminal, workspace: None, project: None, profile: None };
+    assert_eq!(app.live.route(&request, None, None).0, "documents", "terminals route to it now");
+    screen(&mut app, 160, 40);
+    assert_eq!(groups_shown(&app), ["attention", "projects", "documents", "agents"]);
+    // The navigator stays.
+    app.focus_group("projects");
+    app.join();
+    assert_eq!(app.notice(), Some("the navigator stays; Close area hides it"));
+    assert_eq!(app.live.groups().len(), 4);
+}
+
+#[test]
+fn dragging_out_a_groups_last_tab_joins_it_away_but_never_the_navigators() {
+    let mut app = app();
+    let t1 = app.panels.open("terminals", Role::Terminal, None, session_resource("s2"));
+    app.move_tab(t1, "agents");
+    assert!(!app.live.is_group("terminals"), "the emptied group joined away");
+    assert_eq!(group_of(&app, &session_resource("s2")).as_deref(), Some("agents"));
+    assert_eq!(app.focus, "agents");
+    let a1 = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/a.md"));
+    app.insert_tab(a1, "agents", None);
+    assert_eq!(app.live.groups(), ["attention", "projects", "agents"], "a strip drop joins too");
+    let attention = app.panels.find(&Resource::Attention).unwrap();
+    app.move_tab(attention, "agents");
+    assert!(app.live.is_group("attention"), "the navigator's group stays, empty");
+}
+
+#[test]
+fn maximize_fills_all_but_the_navigator_until_chosen_again_or_focus_moves() {
+    let mut app = app();
+    attached(&mut app, "s2", 20, 5);
+    app.reconcile();
+    assert_eq!(app.focus, "terminals");
+    app.toggle_maximize();
+    assert_eq!(app.maximized(), Some("terminals"));
+    screen(&mut app, 172, 48);
+    assert_eq!(groups_shown(&app), ["attention", "projects", "terminals"]);
+    assert_eq!(app.arranged.rect("terminals").map(|rect| (rect.x, rect.width)), Some((35, 137)));
+    assert!(resizes(&app.reconcile()).is_empty(), "Maximize never resizes the terminal");
+    // Chosen again: restored.
+    app.toggle_maximize();
+    screen(&mut app, 172, 48);
+    assert_eq!(app.maximized(), None);
+    assert_eq!(groups_shown(&app).len(), 5);
+    // Focusing another group restores it too.
+    app.toggle_maximize();
+    app.focus_group("terminals");
+    assert_eq!(app.maximized(), Some("terminals"), "focusing the same group keeps it");
+    app.focus_group("agents");
+    screen(&mut app, 172, 48);
+    assert_eq!(app.maximized(), None);
+    assert_eq!(groups_shown(&app).len(), 5);
+    assert!(resizes(&app.reconcile()).is_empty(), "nor does restoring");
+    // The navigator is not maximized.
+    app.focus_group("projects");
+    app.toggle_maximize();
+    assert_eq!(app.maximized(), None);
+    assert!(app.notice().is_some_and(|notice| notice.contains("navigator")));
+}
+
+#[test]
+fn the_navigator_is_34_columns_wide_at_172() {
+    let mut app = app();
+    screen(&mut app, 172, 48);
+    assert_eq!(app.arranged.rect("projects").map(|rect| rect.width), Some(34));
+    assert_eq!(app.arranged.rect("attention").map(|rect| rect.width), Some(34));
+}
+
+#[test]
+fn closed_areas_are_kept_per_project_and_return_when_something_routes_there() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    keys(&mut app, "ctrl+k,w,h,t,e,r,m,enter");
+    screen(&mut app, 160, 40);
+    assert!(app.hidden_areas().contains("terminals") && app.arranged.rect("terminals").is_none());
+    app.nav.activate("alpha", &id("p2"));
+    screen(&mut app, 160, 40);
+    assert!(app.hidden_areas().is_empty() && app.arranged.rect("terminals").is_some(), "another project's");
+    app.nav.activate("alpha", &id("p1"));
+    screen(&mut app, 160, 40);
+    assert!(app.arranged.rect("terminals").is_none());
+
+    // Saved per project.
+    let text = crate::tui::persist::to_text(&app.state()).unwrap();
+    assert!(text.contains("[[closed_areas]]") && text.contains("hidden_areas = []"), "{text}");
+    let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    again.configure(Layouts::built_in(), Some(toml::from_str(&text).unwrap()));
+    screen(&mut again, 160, 40);
+    assert!(again.arranged.rect("terminals").is_none(), "closed in atlas after a restart");
+
+    // A shell routed to Terminals shows the area again.
+    select_session(&mut app, "s2");
+    press(&mut app, KeyCode::Enter);
+    screen(&mut app, 160, 40);
+    assert_eq!(group_of(&app, &session_resource("s2")).as_deref(), Some("terminals"));
+    assert!(app.arranged.rect("terminals").is_some() && app.hidden_areas().is_empty());
+}
+
+#[test]
+fn hidden_areas_saved_before_019_load_as_the_client_wide_set() {
+    let text = "version = 1\nlayout = \"documents-centered\"\nhidden_areas = [\"terminals\"]\n";
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.configure(Layouts::built_in(), Some(toml::from_str(text).unwrap()));
+    screen(&mut app, 160, 40);
+    assert!(app.nav.active.is_none() && app.arranged.rect("terminals").is_none(), "with no project active");
+    app.nav.activate("alpha", &id("p1"));
+    screen(&mut app, 160, 40);
+    assert!(app.arranged.rect("terminals").is_some(), "a project starts with none closed");
+}
+
+#[test]
+fn reset_layout_brings_back_the_configured_layout_and_the_projects_closed_areas() {
+    let mut app = app();
+    let configured = app.live.def.clone();
+    app.nav.activate("alpha", &id("p2"));
+    app.hide_area("agents");
+    app.nav.activate("alpha", &id("p1"));
+    app.hide_area("terminals");
+    app.focus_group("documents");
+    app.live.split("documents", true);
+    app.toggle_maximize();
+    app.reset_layout();
+    assert_eq!(app.live.def, configured);
+    assert!(app.hidden_areas().is_empty() && app.maximized().is_none());
+    assert_eq!(app.notice(), Some("Layout reset: Documents centered"));
+    app.nav.activate("alpha", &id("p2"));
+    assert!(app.hidden_areas().contains("agents"), "other projects keep theirs");
 }
 
 #[test]

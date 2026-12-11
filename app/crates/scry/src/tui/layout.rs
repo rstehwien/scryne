@@ -396,22 +396,72 @@ pub struct Request<'a> {
     pub profile: Option<&'a str>,
 }
 
-/// The active layout as the user has adjusted it: sizes, splits, hidden
+/// A project, by workspace connection name and project ID: what closed
+/// areas are kept under.
+pub type ProjectKey = (String, String);
+
+/// No areas: what a project that closed none has.
+static NONE_CLOSED: BTreeSet<String> = BTreeSet::new();
+
+/// The active layout as the user has adjusted it: sizes, splits, closed
 /// areas and destination changes. Switching layouts starts a new one from
 /// the definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     pub name: String,
     pub def: Definition,
-    /// Areas the user collapsed; they stay collapsed until shown again.
+    /// Areas the user closed while no project was active; they stay closed
+    /// until shown again. State saved before 019 loads here.
     pub hidden: BTreeSet<String>,
+    /// Areas the user closed in each project.
+    pub closed: BTreeMap<ProjectKey, BTreeSet<String>>,
     /// The last group split number used.
     pub splits: u32,
 }
 
 impl Live {
     pub fn new(name: &str, def: Definition) -> Self {
-        Self { name: name.to_string(), def, hidden: BTreeSet::new(), splits: 0 }
+        Self { name: name.to_string(), def, hidden: BTreeSet::new(), closed: BTreeMap::new(), splits: 0 }
+    }
+
+    /// The areas closed in a project, or with none active.
+    pub fn hidden_in(&self, project: Option<&ProjectKey>) -> &BTreeSet<String> {
+        match project {
+            Some(project) => self.closed.get(project).unwrap_or(&NONE_CLOSED),
+            None => &self.hidden,
+        }
+    }
+
+    /// The areas closed in a project, or with none active, to change.
+    pub fn hidden_in_mut(&mut self, project: Option<&ProjectKey>) -> &mut BTreeSet<String> {
+        match project {
+            Some(project) => self.closed.entry(project.clone()).or_default(),
+            None => &mut self.hidden,
+        }
+    }
+
+    /// The groups the navigator's panels, Projects and Attention, route to.
+    pub fn navigator(&self) -> Vec<String> {
+        [Role::Projects, Role::Attention]
+            .into_iter()
+            .filter_map(|role| self.def.destinations.get(role.name()))
+            .filter(|group| self.is_group(group))
+            .cloned()
+            .collect()
+    }
+
+    /// The group is one the navigator's panels route to.
+    pub fn is_navigator(&self, group: &str) -> bool {
+        self.navigator().iter().any(|id| id == group)
+    }
+
+    /// The node is in the navigator's area: the area holding a navigator
+    /// group, or that group itself when it is in no area.
+    fn in_navigator(&self, id: &str) -> bool {
+        self.navigator().iter().any(|group| {
+            let area = self.area_of(group).unwrap_or_else(|| group.clone());
+            self.contains(&area, id)
+        })
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {
@@ -586,17 +636,78 @@ impl Live {
         order.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// Lays the layout out in `area` for the focused group: areas the user
-    /// collapsed stay hidden; when groups would be smaller than their
+    /// Lays the layout out in `area` for the focused group: areas closed in
+    /// `project` stay hidden; a `maximized` focused group fills everything
+    /// but the navigator's area; when groups would be smaller than their
     /// minimum, areas hide by priority into `auto`, never one holding the
     /// focused group, and return once they fit again with a margin. When
     /// nothing more can hide, only the focused group is shown. The saved
     /// geometry is never changed.
-    pub fn arrange(&self, area: Rect, focused: &str, auto: &mut BTreeSet<String>) -> Arranged {
+    pub fn arrange(
+        &self,
+        area: Rect,
+        focused: &str,
+        project: Option<&ProjectKey>,
+        maximized: bool,
+        auto: &mut BTreeSet<String>,
+    ) -> Arranged {
+        if maximized && self.is_group(focused) && !self.is_navigator(focused) {
+            return self.maximized(focused).arrange_hiding(area, focused, self.hidden_in(project), auto);
+        }
+        self.arrange_hiding(area, focused, self.hidden_in(project), auto)
+    }
+
+    /// This layout with only the focused group and the navigator's area,
+    /// the focused group taking what the navigator leaves.
+    fn maximized(&self, focused: &str) -> Self {
+        let mut copy = self.clone();
+        copy.prune(&self.def.root.clone(), focused);
+        let mut current = Some(focused.to_string());
+        while let Some(id) = current {
+            if let Some(node) = copy.def.nodes.get_mut(&id) {
+                node.size = None;
+            }
+            current = copy.parent(&id).map(|(parent, _)| parent);
+        }
+        copy
+    }
+
+    /// Drops every group under `id` but `focused` and the navigator's area,
+    /// and every row or column left empty; true when `id` is kept.
+    fn prune(&mut self, id: &str, focused: &str) -> bool {
+        let Some(node) = self.def.nodes.get(id) else { return false };
+        if node.kind == Kind::Group {
+            return id == focused || self.in_navigator(id);
+        }
+        let children = node.children.clone();
+        let weights = node.weights.clone();
+        let mut kept = Vec::new();
+        let mut kept_weights = Vec::new();
+        for (index, child) in children.iter().enumerate() {
+            if self.prune(child, focused) {
+                kept.push(child.clone());
+                if let Some(weight) = weights.get(index) {
+                    kept_weights.push(*weight);
+                }
+            }
+        }
+        let node = self.def.nodes.get_mut(id).expect("the pruned node");
+        node.children = kept;
+        node.weights = kept_weights;
+        !node.children.is_empty()
+    }
+
+    fn arrange_hiding(
+        &self,
+        area: Rect,
+        focused: &str,
+        closed: &BTreeSet<String>,
+        auto: &mut BTreeSet<String>,
+    ) -> Arranged {
         let protect = |id: &str| self.contains(id, focused);
         auto.retain(|id| self.def.nodes.contains_key(id) && !protect(id));
         let hidden_with = |auto: &BTreeSet<String>| -> BTreeSet<String> {
-            self.hidden.iter().filter(|id| !protect(id)).chain(auto.iter()).cloned().collect()
+            closed.iter().filter(|id| !protect(id)).chain(auto.iter()).cloned().collect()
         };
         let order = self.collapse_order();
         let roomy =
@@ -623,7 +734,7 @@ impl Live {
                 arranged.auto_hidden = order.iter().filter(|id| auto.contains(*id)).map(|id| self.label(id)).collect();
                 return arranged;
             }
-            let next = order.iter().find(|id| !auto.contains(*id) && !protect(id) && !self.hidden.contains(*id));
+            let next = order.iter().find(|id| !auto.contains(*id) && !protect(id) && !closed.contains(*id));
             match next {
                 Some(id) => {
                     auto.insert(id.clone());
@@ -736,19 +847,81 @@ impl Live {
     /// Removes a group the user split off; configured groups stay. A box
     /// left with one child gives its place back to that child.
     pub fn remove_split(&mut self, group: &str) -> bool {
-        if !group.starts_with("split-") || !self.is_group(group) {
+        if !group.starts_with("split-") || !self.is_group(group) || self.parent(group).is_none() {
             return false;
         }
-        let Some((parent, index)) = self.parent(group) else { return false };
+        self.detach(group);
+        self.def.destinations.retain(|_, target| target != group);
+        true
+    }
+
+    /// Joins a group into its neighbour, which is returned: the group
+    /// leaves the live layout, and its destinations, rules and the fallback
+    /// naming it name the neighbour. The neighbour is the nearest group
+    /// before it in its row or column (left or above), else after it; in a
+    /// row or column beside it, the group nearest the joined one; with
+    /// neither, the same one level up. The navigator's groups never join
+    /// and are never a neighbour. A box left with one child gives its place
+    /// back to that child, as after [`Live::remove_split`].
+    pub fn join(&mut self, group: &str) -> Option<String> {
+        if !self.is_group(group) || self.is_navigator(group) {
+            return None;
+        }
+        let neighbour = self.neighbour(group)?;
+        self.detach(group);
+        for target in self.def.destinations.values_mut().chain(self.def.rules.iter_mut().map(|rule| &mut rule.group)) {
+            if target == group {
+                target.clone_from(&neighbour);
+            }
+        }
+        if self.def.fallback_group == group {
+            self.def.fallback_group.clone_from(&neighbour);
+        }
+        Some(neighbour)
+    }
+
+    /// The group a group joins into; see [`Live::join`].
+    pub fn neighbour(&self, group: &str) -> Option<String> {
+        let mut id = group.to_string();
+        while let Some((parent, index)) = self.parent(&id) {
+            let children = &self.def.nodes[&parent].children;
+            let before = children[..index].iter().rev().find_map(|child| self.nearest(child, true));
+            let found = before.or_else(|| children[index + 1..].iter().find_map(|child| self.nearest(child, false)));
+            if found.is_some() {
+                return found;
+            }
+            id = parent;
+        }
+        None
+    }
+
+    /// The group in a node nearest a sibling it is beside: its last when
+    /// it comes before the sibling, its first when after; never the
+    /// navigator's.
+    fn nearest(&self, id: &str, last: bool) -> Option<String> {
+        let mut groups = Vec::new();
+        self.walk(id, &mut |id, node| {
+            if node.kind == Kind::Group && !self.is_navigator(id) {
+                groups.push(id.to_string());
+            }
+        });
+        if last { groups.pop() } else { groups.into_iter().next() }
+    }
+
+    /// Takes a node out of the tree: a row or column left empty goes too,
+    /// and a box left with one child gives its place back to that child.
+    fn detach(&mut self, id: &str) {
+        let Some((parent, index)) = self.parent(id) else { return };
         let node = self.def.nodes.get_mut(&parent).expect("the parent node");
         node.children.remove(index);
         if !node.weights.is_empty() {
             node.weights.remove(index);
         }
-        self.def.nodes.remove(group);
-        self.def.destinations.retain(|_, target| target != group);
+        self.def.nodes.remove(id);
         let node = &self.def.nodes[&parent];
-        if parent.ends_with("-box") && node.children.len() == 1 {
+        if node.children.is_empty() && self.parent(&parent).is_some() {
+            self.detach(&parent);
+        } else if parent.ends_with("-box") && node.children.len() == 1 {
             let only = node.children[0].clone();
             let boxed = self.def.nodes.remove(&parent).expect("the box");
             let child = self.def.nodes.get_mut(&only).expect("the box's child");
@@ -762,7 +935,6 @@ impl Live {
                 None => self.def.root = only,
             }
         }
-        true
     }
 
     /// The group for a new or reopened panel: an explicit destination, the
@@ -944,13 +1116,13 @@ mod tests {
     fn groups_fill_the_screen_with_preferred_sizes_and_weights() {
         let live = live("documents-centered");
         let mut auto = BTreeSet::new();
-        let arranged = live.arrange(screen(160, 40), "projects", &mut auto);
+        let arranged = live.arrange(screen(160, 40), "projects", None, false, &mut auto);
         assert!(auto.is_empty() && !arranged.maximized);
         assert_eq!(shown(&arranged), ["attention", "projects", "documents", "terminals", "agents"]);
-        assert_eq!(arranged.rect("projects").unwrap().width, 38);
+        assert_eq!(arranged.rect("projects").unwrap().width, 34);
         let documents = arranged.rect("documents").unwrap();
         let agents = arranged.rect("agents").unwrap();
-        assert_eq!(documents.width + agents.width, 120, "160 less projects and two dividers");
+        assert_eq!(documents.width + agents.width, 124, "160 less projects and two dividers");
         assert!(documents.width > agents.width);
         assert_eq!(arranged.dividers.len(), 4, "screen ×2, navigation, center");
         // Each divider is the one cell between its two children.
@@ -974,22 +1146,22 @@ mod tests {
         let live = live("documents-centered");
         let mut auto = BTreeSet::new();
         // Too narrow for navigation beside documents and agents.
-        let arranged = live.arrange(screen(80, 30), "documents", &mut auto);
+        let arranged = live.arrange(screen(80, 30), "documents", None, false, &mut auto);
         assert_eq!(shown(&arranged), ["documents", "terminals", "agents"]);
         assert_eq!(arranged.auto_hidden, ["navigation"]);
         // Narrower: agents go too, documents and terminals stay.
-        let arranged = live.arrange(screen(40, 30), "documents", &mut auto);
+        let arranged = live.arrange(screen(40, 30), "documents", None, false, &mut auto);
         assert_eq!(shown(&arranged), ["documents", "terminals"]);
         // The focused group is protected: focusing projects shows navigation.
-        let arranged = live.arrange(screen(40, 30), "projects", &mut auto);
+        let arranged = live.arrange(screen(40, 30), "projects", None, false, &mut auto);
         assert!(shown(&arranged).contains(&"projects"), "{arranged:?}");
         // Too small for anything else: the focused group alone.
-        let arranged = live.arrange(screen(20, 30), "agents", &mut auto);
+        let arranged = live.arrange(screen(20, 30), "agents", None, false, &mut auto);
         assert!(arranged.maximized);
         assert_eq!(shown(&arranged), ["agents"]);
         // Space returns: everything comes back, without the saved geometry changing.
         let before = live.def.clone();
-        let arranged = live.arrange(screen(160, 40), "agents", &mut auto);
+        let arranged = live.arrange(screen(160, 40), "agents", None, false, &mut auto);
         assert!(auto.is_empty() && arranged.auto_hidden.is_empty());
         assert_eq!(arranged.groups.len(), 5);
         assert_eq!(live.def, before);
@@ -1001,15 +1173,17 @@ mod tests {
         let mut auto = BTreeSet::new();
         // Find the narrowest width that shows navigation from scratch.
         let threshold = (60..200)
-            .find(|width| live.arrange(screen(*width, 30), "documents", &mut BTreeSet::new()).auto_hidden.is_empty())
+            .find(|width| {
+                live.arrange(screen(*width, 30), "documents", None, false, &mut BTreeSet::new()).auto_hidden.is_empty()
+            })
             .unwrap();
-        live.arrange(screen(threshold - 1, 30), "documents", &mut auto);
+        live.arrange(screen(threshold - 1, 30), "documents", None, false, &mut auto);
         assert_eq!(auto.len(), 1);
         // At the threshold, and one cell past, navigation stays hidden: no flicker.
-        live.arrange(screen(threshold, 30), "documents", &mut auto);
-        live.arrange(screen(threshold + 1, 30), "documents", &mut auto);
+        live.arrange(screen(threshold, 30), "documents", None, false, &mut auto);
+        live.arrange(screen(threshold + 1, 30), "documents", None, false, &mut auto);
         assert_eq!(auto.len(), 1);
-        live.arrange(screen(threshold + MARGIN, 30), "documents", &mut auto);
+        live.arrange(screen(threshold + MARGIN, 30), "documents", None, false, &mut auto);
         assert!(auto.is_empty());
     }
 
@@ -1018,7 +1192,7 @@ mod tests {
         let mut live = live("documents-centered");
         live.hidden.insert("terminals".into());
         let mut auto = BTreeSet::new();
-        let arranged = live.arrange(screen(200, 50), "documents", &mut auto);
+        let arranged = live.arrange(screen(200, 50), "documents", None, false, &mut auto);
         assert!(!shown(&arranged).contains(&"terminals"));
         assert!(arranged.auto_hidden.is_empty(), "a manual collapse is not automatic");
     }
@@ -1026,17 +1200,17 @@ mod tests {
     #[test]
     fn resizing_moves_one_boundary_and_respects_minimums() {
         let mut live = live("documents-centered");
-        let arranged = live.arrange(screen(160, 40), "documents", &mut BTreeSet::new());
+        let arranged = live.arrange(screen(160, 40), "documents", None, false, &mut BTreeSet::new());
         let navigation = arranged.dividers.iter().find(|d| d.node == "screen" && d.first == 0).unwrap().clone();
         live.resize(&navigation, 44);
         assert_eq!(live.def.nodes["navigation"].size, Some(44));
         live.resize(&navigation, 2);
         assert_eq!(live.def.nodes["navigation"].size, Some(28), "the projects minimum");
-        let arranged = live.arrange(screen(160, 40), "documents", &mut BTreeSet::new());
+        let arranged = live.arrange(screen(160, 40), "documents", None, false, &mut BTreeSet::new());
         let center = arranged.dividers.iter().find(|d| d.node == "screen" && d.first == 1).unwrap().clone();
         let before = arranged.rect("agents").unwrap().width;
         live.resize(&center, center.first_len + 10);
-        let after = live.arrange(screen(160, 40), "documents", &mut BTreeSet::new());
+        let after = live.arrange(screen(160, 40), "documents", None, false, &mut BTreeSet::new());
         assert_eq!(after.rect("agents").unwrap().width + 10, before);
         assert_eq!(after.rect("projects").unwrap().width, 28, "the other boundary did not move");
     }
@@ -1058,5 +1232,109 @@ mod tests {
         }
         assert!(!live.remove_split("documents"), "configured groups stay");
         assert_eq!(live.def.nodes, before.nodes);
+    }
+
+    #[test]
+    fn joining_a_split_a_layout_group_and_a_nested_box_keeps_a_valid_tree() {
+        // A split joins back into the group it came from, the box collapsing.
+        let mut live = live("documents-centered");
+        let before = live.def.clone();
+        let split = live.split("terminals", true);
+        assert_eq!(live.join(&split).as_deref(), Some("terminals"));
+        assert_eq!(live.def.nodes, before.nodes);
+
+        // A layout group leaves: what routed there routes to the neighbour.
+        live.def.rules = vec![Rule { project: Some("atlas".into()), group: "agents".into(), ..Rule::default() }];
+        assert_eq!(live.join("agents").as_deref(), Some("terminals"));
+        assert!(!live.def.nodes.contains_key("agents"));
+        assert_eq!(live.def.nodes["screen"].children, ["navigation", "center"]);
+        assert_eq!(live.def.nodes["screen"].weights, [2, 5]);
+        assert_eq!(live.def.destinations["agent"], "terminals");
+        assert_eq!(live.def.rules[0].group, "terminals");
+        assert_eq!(live.route(&request(Role::Agent), None, None).0, "terminals");
+        live.def.validate().unwrap();
+
+        // A nested box: the group before it is the box's last.
+        let split = live.split("documents", true);
+        assert_eq!(live.def.nodes["center"].children, [format!("{split}-box"), "terminals".into()]);
+        assert_eq!(live.join("terminals").as_deref(), Some(split.as_str()));
+        assert_eq!(live.def.destinations["terminal"], split);
+        live.def.validate().unwrap();
+        // The emptied column stays as the box's parent; joining the split
+        // gives the box's place and area back to documents.
+        assert_eq!(live.join(&split).as_deref(), Some("documents"));
+        assert_eq!(live.def.nodes["center"].children, ["documents"]);
+        assert_eq!(live.def.nodes["documents"].area.as_deref(), Some("documents"));
+        assert_eq!(live.def.fallback_group, "documents");
+        assert_eq!(live.groups(), ["attention", "projects", "documents"]);
+        live.def.validate().unwrap();
+        // Documents is the only group beside the navigator: nothing to join.
+        assert_eq!(live.join("documents"), None);
+    }
+
+    #[test]
+    fn the_neighbour_is_before_else_after_and_never_the_navigator() {
+        let live = live("documents-centered");
+        assert_eq!(live.neighbour("agents").as_deref(), Some("terminals"), "the center column's last");
+        assert_eq!(live.neighbour("documents").as_deref(), Some("terminals"), "none before: the one after");
+        assert_eq!(live.neighbour("terminals").as_deref(), Some("documents"));
+        let mut agents = super::tests::live("agents-centered");
+        assert_eq!(agents.neighbour("agents").as_deref(), Some("documents"), "the navigator is passed over");
+        let mut shared = super::tests::live("shared-work");
+        assert_eq!(shared.join("work").as_deref(), Some("agents"));
+        assert_eq!(shared.join("agents"), None, "no group is left to join into");
+        // The navigator's groups never join.
+        let before = agents.def.clone();
+        assert_eq!(agents.join("projects"), None);
+        assert_eq!(agents.join("attention"), None);
+        assert_eq!(agents.join("navigation"), None, "not a group");
+        assert_eq!(agents.def, before);
+        assert!(agents.is_navigator("projects") && !agents.is_navigator("agents"));
+    }
+
+    #[test]
+    fn a_maximized_group_fills_everything_but_the_navigator() {
+        let live = live("documents-centered");
+        let before = live.def.clone();
+        let mut auto = BTreeSet::new();
+        let arranged = live.arrange(screen(172, 48), "terminals", None, true, &mut auto);
+        assert_eq!(shown(&arranged), ["attention", "projects", "terminals"]);
+        assert!(!arranged.maximized, "the user's Maximize is not compact collapse");
+        assert_eq!(arranged.rect("projects").unwrap().width, 34);
+        assert_eq!(arranged.rect("terminals").unwrap(), Rect { x: 35, y: 0, width: 137, height: 48 });
+        assert_eq!(live.def, before, "the saved geometry is unchanged");
+        // At 100 columns the navigator still fits beside it.
+        let arranged = live.arrange(screen(100, 30), "agents", None, true, &mut auto);
+        assert_eq!(shown(&arranged), ["attention", "projects", "agents"]);
+        assert_eq!(arranged.rect("agents").unwrap(), Rect { x: 35, y: 0, width: 65, height: 30 });
+        // Too narrow for both: the navigator hides for space, as without.
+        let arranged = live.arrange(screen(50, 30), "agents", None, true, &mut auto);
+        assert_eq!(shown(&arranged), ["agents"]);
+        assert_eq!(arranged.rect("agents").unwrap().width, 50);
+        assert_eq!(arranged.auto_hidden, ["navigation"]);
+        // A closed navigator stays closed; the navigator itself is not maximized.
+        let mut closed = live.clone();
+        closed.hidden.insert("navigation".into());
+        let arranged = closed.arrange(screen(172, 48), "documents", None, true, &mut BTreeSet::new());
+        assert_eq!(shown(&arranged), ["documents"]);
+        let arranged = live.arrange(screen(172, 48), "projects", None, true, &mut BTreeSet::new());
+        assert_eq!(arranged.groups.len(), 5);
+    }
+
+    #[test]
+    fn closed_areas_are_kept_per_project() {
+        let mut live = live("documents-centered");
+        let atlas: ProjectKey = ("alpha".into(), "p1".into());
+        let notes: ProjectKey = ("alpha".into(), "p2".into());
+        live.hidden_in_mut(Some(&atlas)).insert("terminals".into());
+        live.hidden_in_mut(None).insert("agents".into());
+        let groups = |live: &Live, project: Option<&ProjectKey>| {
+            let arranged = live.arrange(screen(172, 48), "documents", project, false, &mut BTreeSet::new());
+            shown(&arranged).into_iter().map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(groups(&live, Some(&atlas)), ["attention", "projects", "documents", "agents"]);
+        assert_eq!(groups(&live, Some(&notes)).len(), 5, "another project closed nothing");
+        assert_eq!(groups(&live, None), ["attention", "projects", "documents", "terminals"], "the client-wide set");
+        assert!(live.hidden_in(Some(&notes)).is_empty() && live.hidden_in(Some(&atlas)).contains("terminals"));
     }
 }

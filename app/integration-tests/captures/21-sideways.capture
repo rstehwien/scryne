@@ -3,8 +3,9 @@
 # colours only. README's long lines in Source, the thumb held mid-drag,
 # then scrolled by it; the Routes table in docs/design.md's Preview, its
 # bar right under it while the prose around it wraps; a shell's screen
-# fitted to Documents, then moved into half of Terminals, clipped both
-# ways with a bar over the view's last column and last row.
+# fitted to Documents (Terminals, left with no tab, joins it), then moved
+# into the lower half of Agents, clipped both ways with a bar over the
+# view's last column and last row.
 size 160 40
 themes tokyo-night catppuccin-latte terminal
 click "atlas"
@@ -17,13 +18,13 @@ wait "Following file"
 key Ctrl+K e s
 wait " 1 # Atlas"
 capture source
-# Documents' text starts right of the three-cell gutter at column 42; its
+# Documents' text starts right of the three-cell gutter at column 38; its
 # last row, 22, holds the bar.
-drag 42,22 to 54,22
+drag 38,22 to 50,22
 wait "Scrolling: drag along the bar, release to stop"
 capture thumb-drag
 drop
-wait " 3 pository for the Scry TUI"
+wait " 3 repository for the Scry TUI"
 capture source-scrolled
 key Ctrl+P Backspace
 type "design.md"
@@ -38,10 +39,9 @@ key Ctrl+K a t
 wait "control free"
 drag "Shell · atlas" to "Routes" +20,0
 drop
-wait "Terminals is empty."
 key Ctrl+K a f
-wait "· 67×21 ·"
-drag "Shell · atlas" to "Terminals is empty." +60,4
+wait "· 69×37 ·"
+drag "Shell · atlas" to "Agents is empty." +4,30
 drop
-wait "67×21 clipped"
+wait "69×37 clipped"
 capture clipped-terminal

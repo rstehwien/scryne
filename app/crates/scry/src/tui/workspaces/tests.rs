@@ -82,7 +82,7 @@ fn the_empty_state_explains_a_workspace_and_offers_to_add_one() {
     let mut app = empty();
     let shown = screen(&mut app);
     assert!(shown.contains("No workspaces."), "{shown}");
-    assert!(shown.contains("A workspace is a scryned daemon on") && shown.contains("remote host."), "{shown}");
+    assert!(shown.contains("A workspace is a scryned daemon") && shown.contains("remote host."), "{shown}");
     assert!(shown.contains("+ Add workspace…"), "{shown}");
     assert!(!shown.contains("Connect to this machine"), "no daemon answers:\n{shown}");
     assert!(app.wants_local_daemon());

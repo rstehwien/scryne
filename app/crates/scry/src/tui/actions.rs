@@ -300,7 +300,7 @@ impl App {
             Cmd::DismissAttention if self.dismissal(&target.item).is_none() => {
                 Err("nothing to dismiss: it needs no attention".into())
             }
-            Cmd::ShowAreas if self.live().hidden.is_empty() => Err("no area is hidden".into()),
+            Cmd::ShowAreas if self.hidden_areas().is_empty() => Err("no area is hidden".into()),
             Cmd::KeepOpen if !target.tab.and_then(|tab| self.panels().tab(tab)).is_some_and(|tab| tab.temporary) => {
                 Err("it is not a Temporary tab".into())
             }
@@ -485,7 +485,7 @@ impl App {
                     .live()
                     .areas()
                     .into_iter()
-                    .filter(|(id, _)| !self.live().hidden.contains(id))
+                    .filter(|(id, _)| !self.hidden_areas().contains(id))
                     .map(|(id, label)| Choice::new(label, Pick::HideArea(id)))
                     .collect();
                 self.picker("Hide area", "Areas", choices, target);
@@ -967,7 +967,7 @@ impl App {
             let label = self.live().label(&group);
             let hidden = if self.arranged().rect(&group).is_some() {
                 ""
-            } else if self.live().hidden.iter().any(|area| self.live().contains(area, &group)) {
+            } else if self.hidden_areas().iter().any(|area| self.live().contains(area, &group)) {
                 "hidden area"
             } else {
                 "hidden for space"

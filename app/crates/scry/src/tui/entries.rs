@@ -31,7 +31,7 @@ use super::jobs::{Done, Job, News, Outcome, Work};
 use super::link::Command;
 use super::location::{Browser, Row, Step};
 use super::newfile::parts;
-use super::panels::Resource;
+use super::panels::{ProjectRef, Resource};
 use super::render::Cancel;
 use super::style::Role;
 
@@ -639,6 +639,7 @@ impl App {
                         (&destination.workspace, &destination.path),
                         subject.separator,
                     );
+                    self.rehome(&destination.workspace, &destination.path, &destination.root, subject.separator);
                 }
             }
             _ => {}
@@ -711,6 +712,38 @@ impl App {
             }
         }
         self.mark_dirty();
+    }
+
+    /// Tabs of documents at or under a moved entry's new place take the
+    /// project of that place: the one they had when it lists the root, else
+    /// the first project of the workspace listing it, else none. Focus mode
+    /// then shows them with that project.
+    fn rehome(&mut self, workspace: &str, path: &str, root: &Id, separator: char) {
+        let projects: Vec<String> = self
+            .workspace(workspace)
+            .map(|space| {
+                space
+                    .projects()
+                    .into_iter()
+                    .filter(|project| space.roots_of(&project.id).iter().any(|row| row.id == *root))
+                    .map(|project| project.id.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let under: Vec<String> =
+            self.documents_under(workspace, path, separator).into_iter().map(|(key, _)| key.1).collect();
+        for tab in &mut self.panels_mut().tabs {
+            let Resource::File { workspace: at, path } = &tab.view else { continue };
+            if at != workspace || !under.contains(path) {
+                continue;
+            }
+            let kept = tab.home.as_ref().filter(|home| home.workspace == workspace && projects.contains(&home.project));
+            tab.home = kept.cloned().or_else(|| {
+                projects
+                    .first()
+                    .map(|project| ProjectRef { workspace: workspace.to_string(), project: project.clone() })
+            });
+        }
     }
 
     /// Open documents at or under a deleted entry are marked Deleted on

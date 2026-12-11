@@ -638,12 +638,12 @@ fn name_searches(effects: &[Effect]) -> Vec<(u64, String, String)> {
 /// left of the divider, their right blanks trimmed.
 fn row_with(shown: &str, text: &str) -> String {
     let line = shown.lines().find(|line| line.contains(text)).unwrap_or_default();
-    line.chars().take(37).collect::<String>().trim_end().to_string()
+    line.chars().take(33).collect::<String>().trim_end().to_string()
 }
 
 /// The navigator's column of the screen `draw` shows.
 fn navigator_of(shown: &str) -> String {
-    shown.lines().map(|line| line.chars().take(37).collect::<String>()).collect::<Vec<_>>().join("\n")
+    shown.lines().map(|line| line.chars().take(33).collect::<String>()).collect::<Vec<_>>().join("\n")
 }
 
 /// Changes in atlas for the filter tests: a modified README, a deleted
@@ -765,7 +765,8 @@ fn the_name_filter_keeps_name_index_hits_whose_name_holds_the_text() {
     let [(third, _, query)] = &name_searches(&settle(&mut app))[..] else { panic!("asked again") };
     assert_eq!(query, "route");
     update(&mut app, Update::Names { request: *third, outcome: Ok(NameHits { items: Vec::new(), truncated: false }) });
-    assert!(draw(&mut app).contains("No file's name contains “route”"));
+    let shown = navigator_of(&draw(&mut app));
+    assert!(shown.contains("    No file's name contains") && shown.contains("\n    “route”"), "wrapped: {shown}");
 
     // With Changed the name narrows the changes, and searches nothing.
     app.select_row(bar.clone());
