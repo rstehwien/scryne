@@ -1,11 +1,12 @@
 //! Mouse handling: clicks and double clicks, right clicks, drags of tabs
 //! (onto a group, its edges or in among its tabs) and dividers, a tab's
 //! close button pressed and released, the strip's `‹` `›` caps,
-//! scrollbars (a track clicked pages, a thumb dragged scrolls), the wheel,
-//! and hover: the control or row under the
-//! pointer, which highlights and names itself in the status line. A move
-//! that keeps the hovered target changes nothing drawn, so the event loop
-//! skips that draw ([`App::take_quiet`]).
+//! scrollbars (a track clicked pages, a thumb dragged scrolls), the wheel
+//! (while a menu, the palette or a context menu is open, only that list
+//! scrolls, and a click outside it closes it), and hover: the control or
+//! row under the pointer, which highlights and names itself in the status
+//! line. A move that keeps the hovered target changes nothing drawn, so
+//! the event loop skips that draw ([`App::take_quiet`]).
 
 use std::time::{Duration, Instant};
 
@@ -655,10 +656,10 @@ impl App {
     }
 
     fn left_click(&mut self, hit: Option<Hit>, double: bool, (x, y): (u16, u16)) -> Vec<Effect> {
-        if let Some(menu) = self.menu {
-            self.menu = None;
+        if self.menu.is_some() {
             return match hit {
                 Some(Hit::Menu(Row::Palette)) => {
+                    self.menu = None;
                     let target = self.capture();
                     self.open_palette(target, None);
                     Vec::new()
@@ -668,11 +669,14 @@ impl App {
                         Some(Menu::Category { category: crate::tui::commands::Category::ALL[index], selected: 0 });
                     Vec::new()
                 }
-                Some(Hit::Menu(Row::Command(cmd))) => {
-                    let mut menu = menu;
-                    self.menu_key(&mut menu, plain(KeyCode::Char(cmd.meta().key)))
+                Some(Hit::Menu(Row::Command(cmd))) => self.menu_click(cmd),
+                // Inside the menu, on nothing that acts: it stays open.
+                Some(Hit::Overlay) => Vec::new(),
+                // A click outside closes it and acts on nothing else.
+                _ => {
+                    self.menu = None;
+                    Vec::new()
                 }
-                _ => Vec::new(),
             };
         }
         if let Some(overlay) = self.overlay.take() {
@@ -690,7 +694,8 @@ impl App {
                 }
                 (Overlay::Context(menu), Some(Hit::Context(cmd))) => {
                     if let Err(reason) = self.check(cmd, &menu.target) {
-                        // Refused: the menu stays, its reason beside the entry.
+                        // Refused: the menu stays, its reason in the status
+                        // line.
                         self.notice = Some(format!("{}: {reason}", cmd.meta().label));
                         self.overlay = Some(Overlay::Context(menu));
                         return Vec::new();
@@ -793,6 +798,19 @@ impl App {
         Vec::new()
     }
 
+    /// A click on a command's row in a Ctrl+K category: the command runs
+    /// on the menu's target, closing the menu; one that cannot run leaves
+    /// the menu open, its reason in the status line.
+    fn menu_click(&mut self, cmd: Cmd) -> Vec<Effect> {
+        let target = self.capture();
+        if let Err(reason) = self.check(cmd, &target) {
+            self.notice = Some(format!("{}: {reason}", cmd.meta().label));
+            return Vec::new();
+        }
+        self.menu = None;
+        self.invoke(cmd, target)
+    }
+
     /// Right-click: selects the row or block under the pointer, as a click
     /// would, then opens context actions for it, so they act on what was
     /// clicked. Elsewhere, context actions for the tab or group.
@@ -867,18 +885,20 @@ impl App {
             self.scroll_to(scrolls, bar, offset);
             return;
         }
-        match (&mut self.overlay, hit) {
-            (Some(Overlay::Picker(picker, _)), _) => picker.step(delta),
-            (Some(Overlay::Help { top }), _) => *top = top.saturating_add_signed(delta),
-            (None, Some(Hit::NavRow { .. })) => {
+        if self.overlay.is_some() || self.menu.is_some() {
+            self.scroll_list(hit.as_ref(), delta);
+            return;
+        }
+        match hit {
+            Some(Hit::NavRow { .. }) => {
                 let entries = self.nav.entries(&self.workspaces, self.look(), self.width);
                 self.nav.step(&entries, delta);
             }
-            (None, Some(Hit::AttentionRow { .. })) => {
+            Some(Hit::AttentionRow { .. }) => {
                 let items = attention::items(&self.workspaces);
                 self.panel.step(&items, delta.signum());
             }
-            (None, hit @ Some(Hit::View { .. } | Hit::Content { .. } | Hit::Doc { .. } | Hit::Presentation { .. })) => {
+            hit @ Some(Hit::View { .. } | Hit::Content { .. } | Hit::Doc { .. } | Hit::Presentation { .. }) => {
                 if let Some(key) = self.document_at(hit.clone()) {
                     self.scroll_document(&key, delta);
                 } else if let Some((key, rect)) = self.terminal_at(hit)
@@ -896,6 +916,33 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The wheel while a menu, the palette or a dialog is open: over the
+    /// Ctrl+K menu, a context menu or the palette it scrolls that list,
+    /// as its scrollbar does; Shortcut help scrolls wherever the pointer
+    /// is. Nothing behind them moves.
+    fn scroll_list(&mut self, hit: Option<&Hit>, delta: isize) {
+        if let Some(Overlay::Help { top }) = &mut self.overlay {
+            *top = top.saturating_add_signed(delta);
+            return;
+        }
+        let over = matches!(hit, Some(Hit::Overlay | Hit::Menu(_) | Hit::Context(_) | Hit::Picker(_)));
+        let scrolls = match (&self.menu, &self.overlay) {
+            (Some(_), _) => Scrolls::Menu,
+            (None, Some(Overlay::Context(_))) => Scrolls::Context,
+            (None, Some(Overlay::Picker(..))) => Scrolls::Picker,
+            _ => return,
+        };
+        // A list that fits draws no bar, and has nothing to scroll.
+        let bar = self.hits.iter().rev().find_map(|(_, hit)| match hit {
+            Hit::Scrollbar { scrolls: of, bar, .. } if *of == scrolls => Some(*bar),
+            _ => None,
+        });
+        if let Some(bar) = bar.filter(|_| over) {
+            let offset = bar.extent.offset.saturating_add_signed(delta).min(bar.extent.most());
+            self.scroll_to(&scrolls, &bar, offset);
         }
     }
 

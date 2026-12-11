@@ -3,7 +3,9 @@
 //! The Layout button and its menu, Join, Maximize and its exits, Close
 //! area with its return when something routes there, tab overflow, Go to
 //! tab, a middle click closing a tab, and Go to attention; menu and palette
-//! rows that show their label and key, the status line saying the rest.
+//! rows that show their label and key, the status line saying the rest;
+//! the mouse alone opening, wheeling and clicking the Ctrl+K menu, the
+//! palette and a context menu.
 
 use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
@@ -286,4 +288,76 @@ fn menu_and_palette_rows_show_label_and_key_and_the_status_line_says_the_rest() 
     let shot =
         tty.wait_until("the reason after the click", |shot| status(shot).contains(&format!("New scratch: {reason}")));
     assert!(shot.contains("› New scratch"), "the palette stays open:\n{}", shot.text());
+}
+
+/// Spec Menus 1 and 3, acceptance 3: with the mouse alone, on a terminal
+/// too short for the lists, the `Ctrl+K Commands` keycap opens the menu, a
+/// click opens a category, the wheel reaches its last command and a click
+/// runs it; the palette's list wheels and a click runs a row; a context
+/// menu wheels and a click runs an entry. The document behind never
+/// scrolls.
+#[test]
+fn the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(100, 14);
+    // Set up by keys: atlas active, README.md open in Documents.
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.wait_for("FILES");
+    tty.keys(&[Key::Ctrl('p'), Key::Backspace]);
+    tty.type_text("README.md");
+    tty.wait_for("› · README.md");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("A fixture repository");
+    let text = shot.locate("A fixture repository");
+
+    // The keycap opens the Ctrl+K root, too long for fourteen rows; the
+    // wheel over it, where the document is behind, scrolls the menu.
+    tty.click(shot.locate("Commands"));
+    let shot = tty.wait_for("Command palette");
+    assert!(!shot.contains("  Help "), "the root overflows:\n{}", shot.text());
+    tty.wheel(text, -2);
+    let shot = tty.wait_gone("Command palette");
+    assert!(shot.contains("  Help "), "{}", shot.text());
+
+    // A category, wheeled to its last command, which a click runs.
+    tty.click(shot.locate("Views and layout"));
+    let shot = tty.wait_for("Ctrl+K w Views and layout");
+    assert!(!shot.contains("Theme…"), "{}", shot.text());
+    tty.wheel(text, -10);
+    let shot = tty.wait_for("Theme…");
+    tty.click(shot.locate("Theme…"));
+    let shot = tty.wait_for("Input → Theme");
+    assert!(!shot.contains("Ctrl+K w Views and layout"), "the menu closed:\n{}", shot.text());
+    tty.key(Key::Esc);
+    let shot = tty.wait_for("A fixture repository");
+    assert_eq!(shot.locate("A fixture repository"), text, "the document never scrolled:\n{}", shot.text());
+
+    // The palette from its keycap: its list wheels, a click runs a row.
+    tty.click(shot.locate("Palette"));
+    let shot = tty.wait_for("Search: >");
+    let row = shot.locate("Search: >");
+    for _ in 0..40 {
+        if tty.shot().contains(" About ") {
+            break;
+        }
+        tty.wheel((row.0 + 4, row.1 + 3), -1);
+    }
+    let shot = tty.wait_for(" About ");
+    tty.click(shot.locate(" About "));
+    tty.wait_for("Input → About");
+    tty.key(Key::Esc);
+    let shot = tty.wait_gone("Input → About");
+    assert_eq!(shot.locate("A fixture repository"), text, "the document never scrolled:\n{}", shot.text());
+
+    // A context menu on README.md's tab, too long for its room: it wheels
+    // over the document, and a click runs an entry shown then.
+    tty.right_click(shot.locate("README.md ×"));
+    let shot = tty.wait_for("Review changes");
+    assert!(!shot.contains("Reset placement"), "the menu overflows:\n{}", shot.text());
+    tty.wheel(shot.locate("Review changes"), -10);
+    let shot = tty.wait_for("Reset placement");
+    tty.click(shot.locate("Split right"));
+    let shot = tty.wait_for("Documents is empty.");
+    assert!(shot.contains("A fixture repository"), "the document never scrolled:\n{}", shot.text());
 }

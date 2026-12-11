@@ -465,14 +465,14 @@ phase).
 Goal: a mouse user opens the Ctrl+K menu from its keycap, clicks and wheels every list, and nothing behind a list moves.
 
 ### Tasks
-- [ ] `Ctrl+K Commands` opens the root as a menu; a category click opens
+- [x] `Ctrl+K Commands` opens the root as a menu; a category click opens
       it; a command click runs it; a disabled click leaves the list open
       with its reason in the status line.
-- [ ] `app/mouse.rs` `scroll`: the wheel over the Ctrl+K menu, the palette
+- [x] `app/mouse.rs` `scroll`: the wheel over the Ctrl+K menu, the palette
       or a context menu scrolls that list (`Menu::scroll_to`,
       `ContextMenu::scroll_to`); while one is open no view behind scrolls.
-- [ ] A click outside any list closes it.
-- [ ] `tests/arrangement.rs`, at 100 × 14: mouse alone, keycap → category
+- [x] A click outside any list closes it.
+- [x] `tests/arrangement.rs`, at 100 × 14: mouse alone, keycap → category
       → wheel to its last command → click runs it; palette wheel and
       click; context menu wheel and click; the document behind unmoved.
 
@@ -487,6 +487,50 @@ Goal: a mouse user opens the Ctrl+K menu from its keycap, clicks and wheels ever
 
 ### Notes
 - The palette already steps on wheel; it scrolls the list instead.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 05 subagent). Drafts used:
+none (questions 03 has nothing for this phase).
+
+- Modules changed: `tui/app/mouse.rs` (`left_click`: with the Ctrl+K menu
+  open a click in it off its rows keeps it, one outside closes it acting
+  on nothing else; `menu_click` runs a category's command on the captured
+  target, a refused one leaving the menu open with its reason, in place of
+  replaying its key; `scroll`: while a menu, the palette or a dialog is
+  open nothing behind scrolls; `scroll_list`: the wheel over the Ctrl+K
+  menu, a context menu or the palette scrolls that list through its
+  recorded scrollbar and `scroll_to`, Shortcut help still scrolls wherever
+  the pointer is; the module doc).
+- Tests added: `app::tests::the_mouse_alone_opens_wheels_and_clicks_the_menu_the_palette_and_a_context_menu`
+  (red before: the navigator behind the open menu stepped on the wheel);
+  `tests/arrangement.rs`
+  `the_mouse_alone_wheels_and_clicks_the_menu_the_palette_and_a_context_menu`
+  (100 × 14: keycap → Views and layout → wheel to Theme… → click runs it;
+  the palette keycap, wheel to About, click runs it; README.md's tab menu
+  wheeled to its end, Split right clicked; README's text never moves).
+- Test count: 964 before, 966 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (966);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass; `cargo deny check licenses` pass.
+- Existing tests changed: none.
+- Deviations: the keycap, category click and command click existed from
+  017; this phase made the command click check and invoke directly. The
+  wheel scrolls a list only with the pointer over it (its rows, frame or
+  bar); elsewhere, while it is open, the wheel does nothing. The palette's
+  wheel scrolls its view, the selection kept in view, where before it
+  stepped the selection. A refused click keeps the list's selection where
+  it was (the status line names the clicked row while the pointer is on
+  it). The app test's context-menu part draws ten rows, where a session's
+  ten entries overflow.
+- Risk for Phase 06: the end-to-end test's context step right-clicks
+  README.md's tab and relies on its menu overflowing fourteen rows with
+  Review changes first and Reset placement and Split right after the
+  wheel; Phase 06's shorter tab menu changes those entries, so that step
+  needs its entries (and perhaps a shorter terminal) updated there.
+- Developer observations added to Phase 11: none (the wheel over menus in
+  real emulators is already listed).
 
 ## Phase 06 - Context menus
 
@@ -518,6 +562,10 @@ Goal: every right-click opens at most eight entries for its target, grouped by s
 ### Risks / blockers
 - Telling Source, Preview and Diff text apart needs the tab's
   presentation in `Target`.
+- `tests/arrangement.rs` `the_mouse_alone_wheels_and_clicks…` (Phase 05)
+  wheels README.md's tab menu by today's entries (Review changes, Reset
+  placement, Split right); update it to the new tab menu, still longer
+  than its room.
 
 ### Notes
 - None.

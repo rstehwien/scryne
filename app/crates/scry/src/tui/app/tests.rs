@@ -2364,6 +2364,164 @@ fn menu_and_palette_rows_hover_and_name_themselves_and_why_they_are_unavailable(
     keys(&mut app, "esc");
 }
 
+/// Draws `app` on a screen too short for the menus and the palette.
+fn short(app: &mut App) {
+    screen(app, 100, 14);
+}
+
+/// A left click two cells into `rect`.
+fn click_in(app: &mut App, rect: Rect) -> Vec<Effect> {
+    let mut effects = mouse(app, MouseEventKind::Down(MouseButton::Left), rect.x + 2, rect.y);
+    effects.extend(mouse(app, MouseEventKind::Up(MouseButton::Left), rect.x + 2, rect.y));
+    effects
+}
+
+/// A cell of a navigator row that nothing drawn over it covers.
+fn navigator_behind(app: &App) -> (u16, u16) {
+    app.hits
+        .iter()
+        .filter(|(_, hit)| matches!(hit, Hit::NavRow { .. }))
+        .flat_map(|(rect, _)| (rect.left()..rect.right()).map(move |x| (x, rect.y)))
+        .find(|&(x, y)| matches!(app.hit_at(x, y), Some(Hit::NavRow { .. })))
+        .expect("a navigator row beside the list")
+}
+
+/// Turns the wheel down `turns` notches over the cell, drawing after each
+/// `rows` high.
+fn wheel_down_at(app: &mut App, (x, y): (u16, u16), turns: usize, rows: u16) {
+    for _ in 0..turns {
+        mouse(app, MouseEventKind::ScrollDown, x, y);
+        screen(app, 100, rows);
+    }
+}
+
+fn wheel_down(app: &mut App, at: (u16, u16), turns: usize) {
+    wheel_down_at(app, at, turns, 14);
+}
+
+/// Spec 019 Menus 1 and 3, acceptance 3: with the mouse alone on a screen
+/// too short for the lists, the `Ctrl+K Commands` keycap opens the root as
+/// a menu, a click opens a category, the wheel over it scrolls to its last
+/// command and a click runs it; the wheel scrolls the palette's list and a
+/// context menu's, and a click runs a row. The navigator behind never
+/// moves. A click in a menu off its rows keeps it open; one outside closes
+/// it, acting on nothing.
+#[test]
+fn the_mouse_alone_opens_wheels_and_clicks_the_menu_the_palette_and_a_context_menu() {
+    use crate::tui::commands::Category;
+    let mut app = app();
+    app.focus_group("projects");
+    app.nav.activate("alpha", &id("p1"));
+    short(&mut app);
+    let selected = app.nav.selected.clone();
+    assert!(selected.is_some());
+
+    // The keycap opens the root, longer than the room it has.
+    let rect = hit_rect(&app, |hit| *hit == Hit::Commands);
+    click_in(&mut app, rect);
+    assert_eq!(app.menu, Some(Menu::Root { selected: 0 }));
+    short(&mut app);
+    let bar = bar_for(&app, &Scrolls::Menu).expect("the root overflows fourteen rows");
+    assert_eq!(bar.extent.offset, 0);
+    // The wheel beside the menu moves nothing behind it.
+    let behind = navigator_behind(&app);
+    wheel_down(&mut app, behind, 2);
+    assert_eq!(app.nav.selected, selected, "the navigator behind stays");
+    assert_eq!(bar_for(&app, &Scrolls::Menu).unwrap().extent.offset, 0, "nor the menu, from outside it");
+    // Over the menu, its list scrolls.
+    let palette = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Palette));
+    wheel_down(&mut app, (palette.x + 2, palette.y), 1);
+    assert!(bar_for(&app, &Scrolls::Menu).unwrap().extent.offset > 0, "{:?}", app.menu);
+    assert_eq!(app.nav.selected, selected);
+    // A click on the menu's frame keeps it.
+    let frame = hit_rect(&app, |hit| *hit == Hit::Overlay);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), frame.x + 1, frame.y);
+    assert!(app.menu.is_some(), "a click in the menu off its rows keeps it");
+
+    // A category, wheeled to its last command, which a click runs.
+    let views = Row::Category(Category::Views.index());
+    let rect = hit_rect(&app, |hit| *hit == Hit::Menu(views));
+    click_in(&mut app, rect);
+    assert_eq!(app.menu, Some(Menu::Category { category: Category::Views, selected: 0 }));
+    short(&mut app);
+    let row = hit_rect(&app, |hit| matches!(hit, Hit::Menu(_)));
+    wheel_down(&mut app, (row.x + 2, row.y), 20);
+    let last = *Cmd::in_category(Category::Views).last().unwrap();
+    assert_eq!(last, Cmd::Theme);
+    let bar = bar_for(&app, &Scrolls::Menu).unwrap();
+    assert_eq!(bar.extent.offset, bar.extent.most(), "wheeled to the end");
+    let rect = hit_rect(&app, |hit| *hit == Hit::Menu(Row::Command(last)));
+    click_in(&mut app, rect);
+    assert!(app.menu.is_none());
+    assert_eq!(picker_of(&app).0, "Theme", "Theme… ran");
+    assert_eq!(app.nav.selected, selected);
+    keys(&mut app, "esc");
+
+    // A click outside the menu closes it and acts on nothing behind.
+    short(&mut app);
+    let rect = hit_rect(&app, |hit| *hit == Hit::Commands);
+    click_in(&mut app, rect);
+    short(&mut app);
+    let (x, y) = navigator_behind(&app);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
+    assert!(app.menu.is_none(), "closed");
+    assert_eq!(app.nav.selected, selected, "the click went no further");
+
+    // The palette from its keycap: the wheel scrolls its list, keeping the
+    // selection in view; a click runs a row.
+    short(&mut app);
+    let rect = hit_rect(&app, |hit| *hit == Hit::Palette);
+    click_in(&mut app, rect);
+    short(&mut app);
+    let bar = bar_for(&app, &Scrolls::Picker).expect("the palette overflows fourteen rows");
+    let behind = navigator_behind(&app);
+    wheel_down(&mut app, behind, 1);
+    assert_eq!(bar_for(&app, &Scrolls::Picker).unwrap().extent.offset, bar.extent.offset, "not from outside");
+    let row = hit_rect(&app, |hit| matches!(hit, Hit::Picker(_)));
+    let mut turns = 0;
+    let about = loop {
+        let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("the palette closed") };
+        let at = picker.labels().iter().position(|label| *label == "About");
+        if let Some(rect) = at.and_then(|n| app.hits.iter().find(|(_, hit)| *hit == Hit::Picker(n))) {
+            break rect.0;
+        }
+        assert!(turns < 60, "About never scrolled into view");
+        wheel_down(&mut app, (row.x + 2, row.y), 1);
+        turns += 1;
+    };
+    let after = bar_for(&app, &Scrolls::Picker).unwrap().extent;
+    assert!(after.offset > bar.extent.offset, "the list scrolled: {after:?}");
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!() };
+    assert!((after.offset..after.offset + after.view).contains(&picker.selected), "the selection kept in view");
+    click_in(&mut app, about);
+    assert!(matches!(app.overlay, Some(Overlay::About)), "About ran");
+    assert_eq!(app.nav.selected, selected);
+    keys(&mut app, "esc");
+
+    // A context menu longer than its room, ten rows: the wheel scrolls it,
+    // a click runs an entry shown then.
+    screen(&mut app, 100, 10);
+    let session =
+        hit_rect(&app, |hit| matches!(hit, Hit::NavRow { key: Key::Session(_, _, s), .. } if s.as_str() == "s1"));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Right), session.x + 2, session.y);
+    let selected = app.nav.selected.clone();
+    screen(&mut app, 100, 10);
+    let bar = bar_for(&app, &Scrolls::Context).expect("the session's menu overflows ten rows");
+    assert_eq!(bar.extent.offset, 0);
+    let row = hit_rect(&app, |hit| matches!(hit, Hit::Context(_)));
+    wheel_down_at(&mut app, (row.x + 2, row.y), 5, 10);
+    let bar = bar_for(&app, &Scrolls::Context).unwrap();
+    assert_eq!(bar.extent.offset, bar.extent.most(), "wheeled to the end");
+    assert_eq!(app.nav.selected, selected, "the navigator behind stays");
+    let Some(Overlay::Context(menu)) = &app.overlay else { panic!("the menu closed") };
+    let last = *menu.commands.last().unwrap();
+    assert!(app.hits.iter().all(|(_, hit)| *hit != Hit::Context(Cmd::Open)), "Open scrolled out");
+    let rename = hit_rect(&app, |hit| *hit == Hit::Context(Cmd::RenameSession));
+    assert!(app.hits.iter().any(|(_, hit)| *hit == Hit::Context(last)));
+    click_in(&mut app, rename);
+    assert!(!matches!(app.overlay, Some(Overlay::Context(_)) | None), "Rename ran: {:?}", app.overlay.is_some());
+}
+
 /// A row cut to fit ends in `…`; the status line then says its whole
 /// label before what it does or why it cannot run.
 #[test]
