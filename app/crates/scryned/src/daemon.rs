@@ -55,6 +55,26 @@ pub(crate) fn mark_leaving(state: &Path, incarnation: &Id) -> io::Result<()> {
     platform::write_private(&state.join(LEAVING), incarnation.as_str().as_bytes())
 }
 
+/// The refusal of a daemon whose workspace another daemon serves, so that
+/// `scryned serve` can exit with its own status.
+#[derive(Debug)]
+pub struct AnotherServes;
+
+impl std::fmt::Display for AnotherServes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("another scryned already serves this workspace")
+    }
+}
+
+impl std::error::Error for AnotherServes {}
+
+impl AnotherServes {
+    /// Whether `error` is this refusal.
+    pub fn is(error: &io::Error) -> bool {
+        error.get_ref().is_some_and(|inner| inner.is::<Self>())
+    }
+}
+
 /// The lock only one daemon per workspace holds. A child this process is
 /// starting shares the lock's open file until its `exec` closes it, so a
 /// refusal is retried for a moment before it means another daemon. A
@@ -77,10 +97,7 @@ async fn writer_lock(state: &Path) -> io::Result<File> {
                 }
             }
             Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "another scryned already serves this workspace",
-                ));
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, AnotherServes));
             }
             Err(std::fs::TryLockError::Error(error)) => return Err(error),
         }

@@ -460,22 +460,22 @@ Goal: the first-start check shows a small image with the detected graphics proto
 Goal: `scryned service install`, `uninstall` and `status` manage a systemd user unit or a launchd agent that restarts the daemon on failure, and suggest `loginctl enable-linger` when linger is off.
 
 ### Tasks
-- [ ] New `scryned/src/service/` (`mod.rs`, `systemd.rs`, `launchd.rs`)
+- [x] New `scryned/src/service/` (`mod.rs`, `systemd.rs`, `launchd.rs`)
       with a `Runner` seam for the service programs and a home to write
       under. `cli.rs` gains `service install|uninstall|status`.
-- [ ] Linux: `scryned.service` in `$XDG_CONFIG_HOME/systemd/user`
+- [x] Linux: `scryned.service` in `$XDG_CONFIG_HOME/systemd/user`
       running `scryned serve`, `Restart=on-failure`; then `systemctl
       --user daemon-reload` and `enable`. The linger suggestion uses
       `launch::linger` and never runs `loginctl enable-linger`.
-- [ ] macOS: `~/Library/LaunchAgents/com.scryne.scryned.plist`,
+- [x] macOS: `~/Library/LaunchAgents/com.scryne.scryned.plist`,
       `KeepAlive` on failure; `launchctl bootstrap|bootout|print`.
-- [ ] Definitions carry the `SCRYNED_*` directory variables set at
+- [x] Definitions carry the `SCRYNED_*` directory variables set at
       install. `install` starts it now unless a daemon answers, and says
       so (questions 03, 6).
-- [ ] `SCRYNED_TEST_SERVICE` names a file the binary records service
+- [x] `SCRYNED_TEST_SERVICE` names a file the binary records service
       commands in instead of running them. `SCRYNED_TEST_SERVICE_NAME`
       names the unit or agent.
-- [ ] CI (`.github/workflows/ci.yml`): `SCRYNE_TEST_REAL_SERVICE: "1"`
+- [x] CI (`.github/workflows/ci.yml`): `SCRYNE_TEST_REAL_SERVICE: "1"`
       on all three runners.
 
 ### Acceptance criteria
@@ -499,6 +499,85 @@ Goal: `scryned service install`, `uninstall` and `status` manage a systemd user 
 
 ### Notes
 - `ExecStart` names `current_exe`, the installed path.
+
+### Evidence
+
+- Modules added: `scryned/src/service/mod.rs` (`Service` with
+  `from_env`, `definition`, `text`, `install`, `uninstall`, `status`,
+  `unit_name`; `Manager::{Systemd, Launchd}` with `native` and
+  `default_name`; the `Runner` seam with `Kind::{Query, Change}`, `Ran`,
+  `Native`, and `Recorder` for `SCRYNED_TEST_SERVICE`, which appends each
+  command line as a JSON array and answers queries as on a system where
+  nothing is loaded and linger is off; `recorder`; `current_uid`;
+  `SERVICE_VARIABLE`; `SCRYNED_TEST_SERVICE_NAME` read and checked in
+  `from_env`), `service/systemd.rs` (the unit, its quoting, `install`:
+  write, `daemon-reload`, `enable`, `start` unless a daemon answers, then
+  the linger suggestion; `uninstall`: `disable --now`, remove,
+  `daemon-reload`; `state` from `is-active`) and `service/launchd.rs`
+  (the plist with `RunAtLoad`, `KeepAlive` `SuccessfulExit` false and
+  `StandardErrorPath` on the daemon's log; `install`: `print`, `bootout`
+  when loaded, `bootstrap gui/<uid>` unless a daemon answers; `uninstall`:
+  `bootout` when loaded, remove; `state` from `print`).
+- Modules changed: `cli.rs` (`service install|uninstall|status`,
+  `Command::Service`, `ANOTHER_SERVES` = 3, usage); `main.rs` (runs
+  `service` on Unix through `Native` or the recorder; Windows says it is
+  not available yet, for Phase 06; `serve` exits 3 when another daemon
+  serves, 0 with `SCRYNED_SERVICE` set); `daemon.rs` (`AnotherServes`,
+  the writer lock's refusal); `launch.rs` (`linger_of(uid, loginctl)`,
+  which `linger` and the service's suggestion share); `lib.rs`;
+  `.github/workflows/ci.yml` (`SCRYNE_TEST_REAL_SERVICE: "1"` on the
+  three runners).
+- Tests added: `scryned/tests/service.rs`
+  `systemd_install_writes_the_unit_enables_and_starts_it`,
+  `the_linger_suggestion_appears_only_with_linger_off`,
+  `launchd_install_writes_the_agent_and_bootstraps_it`,
+  `install_starts_nothing_when_a_daemon_answers`,
+  `uninstall_stops_the_service_and_removes_its_definition`,
+  `status_reports_installed_running_and_neither`,
+  `definitions_carry_the_directories_set_at_install`,
+  `definitions_quote_and_escape_paths` (these eight on every platform,
+  both managers, a scripted runner, a temporary home);
+  `the_binary_records_its_service_commands_through_the_seam` and
+  `the_binary_runs_the_service_programs_on_its_path` (Unix: the built
+  `scryned` with a cleared environment, a temporary HOME and
+  `XDG_CONFIG_HOME`, and a `PATH` holding only fake `systemctl`,
+  `launchctl` and `loginctl` that record their arguments; with the seam
+  they never run); `serve_exits_with_its_own_status_when_another_daemon_serves`;
+  `the_real_service_serves_until_it_is_uninstalled` (Linux and macOS,
+  only with `SCRYNE_TEST_REAL_SERVICE=1`, under `scryned-test-<pid>` and
+  temporary daemon directories; never run locally); `service::systemd::tests::words_are_quoted_and_escaped_as_systemd_reads_them`.
+  `cli::tests::every_command_parses_and_anything_else_is_usage` extended.
+- Expected text changed in existing tests: none.
+- Test count: 1242 before, 1255 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (allowed warnings
+  only); `cargo deny check licenses` pass.
+- Drafts used: questions 03, 6 (the unit and agent run `scryned serve`
+  in the foreground with the `SCRYNED_*` directories set at install;
+  `install` starts the service now unless a daemon answers, and then says
+  it starts at the next login).
+- Deviations: the definitions also set `SCRYNED_SERVICE` to their name.
+  `scryned serve` exits 3 when another daemon serves; with
+  `SCRYNED_SERVICE` set it exits 0 instead, because launchd's `KeepAlive`
+  cannot exclude one exit status, so neither manager restarts it into the
+  same refusal (systemd needs no `RestartPreventExitStatus`). The unit
+  sets `WorkingDirectory=~` and the agent the home, as a detached daemon
+  uses. `uninstall` stops the service's daemon (`disable --now`,
+  `bootout`), ending its sessions; a daemon `scryned start` started is
+  not touched. On macOS, when a daemon already answers, the plist is
+  written but not loaded; launchd loads it at the next login.
+  `SCRYNED_TEST_SERVICE_NAME` replaces the whole name (`<name>.service`,
+  or the label). The linger query goes through the runner
+  (`launch::linger_of`) instead of `launch::linger`, so tests answer it.
+  The real test sets `XDG_RUNTIME_DIR=/run/user/<uid>` when a CI step
+  lacks it. Windows' real-service test is Phase 06's, though CI now sets
+  the variable there too.
+- Developer observations added to Phase 14: none (its row after a reboot
+  and login covers systemd with and without linger and launchd).
+- Risk: whether the GitHub Ubuntu runner has a reachable user manager
+  (`systemctl --user`) and the macOS runner a `gui/<uid>` domain is seen
+  only in CI; a failure there is to be reported, not skipped.
 
 ## Phase 06 - scryned service on Windows
 

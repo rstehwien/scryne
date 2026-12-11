@@ -8,13 +8,23 @@ use scryne_protocol::types::VERSION;
 /// What `scryned` prints for a command line it does not take.
 pub const USAGE: &str = "usage: scryned <command>
 
-  serve [--detached]            serve this workspace until stopped
+  serve [--detached]            serve this workspace until stopped; exits 3
+                                when another daemon serves it
   start                         start a detached daemon unless one answers
+  service install               start scryned at login, now too unless one
+                                answers: a systemd user unit or launchd agent
+  service uninstall             stop and remove that service
+  service status                whether it is installed and a daemon answers
   token new --label <text>      mint a token; prints its ID, then its secret
   token list                    list tokens, never their secrets
   token revoke <credentialId>   revoke one token
   token revoke --all            revoke every token
   version                       this binary's version and protocol";
+
+/// The status `scryned serve` exits with when another daemon already
+/// serves the workspace, unless a service manager runs it
+/// ([`crate::service::SERVICE_VARIABLE`]).
+pub const ANOTHER_SERVES: u8 = 3;
 
 /// A command `scryned` runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,8 +36,17 @@ pub enum Command {
     },
     /// Start a detached daemon unless one answers.
     Start,
+    Service(Service),
     Token(Token),
     Version,
+}
+
+/// The `service` commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    Install,
+    Uninstall,
+    Status,
 }
 
 /// The `token` commands.
@@ -62,6 +81,9 @@ pub fn parse(args: &[&str]) -> Result<Command, Usage> {
         ["serve"] => Ok(Command::Serve { detached: false }),
         ["serve", "--detached"] => Ok(Command::Serve { detached: true }),
         ["start"] => Ok(Command::Start),
+        ["service", "install"] => Ok(Command::Service(Service::Install)),
+        ["service", "uninstall"] => Ok(Command::Service(Service::Uninstall)),
+        ["service", "status"] => Ok(Command::Service(Service::Status)),
         ["token", "new", "--label", label] if (1..=128).contains(&label.len()) => {
             Ok(Command::Token(Token::New { label: (*label).to_string() }))
         }
@@ -99,6 +121,9 @@ mod tests {
         assert_eq!(parse(&["serve"]), Ok(Command::Serve { detached: false }));
         assert_eq!(parse(&["serve", "--detached"]), Ok(Command::Serve { detached: true }));
         assert_eq!(parse(&["start"]), Ok(Command::Start));
+        assert_eq!(parse(&["service", "install"]), Ok(Command::Service(Service::Install)));
+        assert_eq!(parse(&["service", "uninstall"]), Ok(Command::Service(Service::Uninstall)));
+        assert_eq!(parse(&["service", "status"]), Ok(Command::Service(Service::Status)));
         assert_eq!(
             parse(&["token", "new", "--label", "laptop"]),
             Ok(Command::Token(Token::New { label: "laptop".into() }))
@@ -106,7 +131,15 @@ mod tests {
         assert_eq!(parse(&["token", "list"]), Ok(Command::Token(Token::List)));
         assert_eq!(parse(&["token", "revoke", "--all"]), Ok(Command::Token(Token::RevokeAll)));
         assert_eq!(parse(&["token", "revoke", "cred1"]), Ok(Command::Token(Token::Revoke("cred1".into()))));
-        for wrong in [&[][..], &["serve", "--now"], &["token", "new", "--label", ""], &["token"], &["versions"]] {
+        for wrong in [
+            &[][..],
+            &["serve", "--now"],
+            &["token", "new", "--label", ""],
+            &["token"],
+            &["versions"],
+            &["service"],
+            &["service", "start"],
+        ] {
             assert_eq!(parse(wrong), Err(Usage), "{wrong:?}");
         }
         assert_eq!(parse(&["token", "new", "--label", &"x".repeat(129)]), Err(Usage));

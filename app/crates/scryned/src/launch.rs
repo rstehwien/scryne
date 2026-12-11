@@ -119,6 +119,13 @@ fn loginctl(args: &[&str]) -> Option<String> {
 pub fn linger() -> bool {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
+    linger_of(uid, &loginctl)
+}
+
+/// Whether logind keeps the processes of user `uid` after they log out,
+/// asking through `loginctl`, a runner of `loginctl` with these arguments
+/// that gives its output when it succeeds.
+pub fn linger_of(uid: u32, loginctl: &dyn Fn(&[&str]) -> Option<String>) -> bool {
     loginctl(&["show-user", &uid.to_string(), "-p", "Linger", "--value"]).as_deref() == Some("yes")
 }
 

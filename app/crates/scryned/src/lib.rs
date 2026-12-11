@@ -21,6 +21,7 @@ pub mod paths;
 pub mod platform;
 pub mod search;
 pub mod server;
+pub mod service;
 pub mod settings;
 pub mod state;
 pub mod term;

@@ -9,7 +9,7 @@ use scryned::launch::{self, Started};
 use scryned::paths::{self, Paths};
 use scryned::server::{new_id, random32};
 use scryned::settings::Settings;
-use scryned::{daemon, ops};
+use scryned::{daemon, ops, service};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,8 +22,12 @@ fn main() -> ExitCode {
         Command::Version => paths::program_version(&|name| std::env::var_os(name)).map(|version| {
             println!("{}", cli::version_line(&version));
         }),
-        Command::Serve { detached } => serve(detached),
+        Command::Serve { detached } => match serve(detached) {
+            Err(error) if daemon::AnotherServes::is(&error) => return another_serves(&error),
+            other => other,
+        },
         Command::Start => start(),
+        Command::Service(command) => service(command),
         Command::Token(command) => token(command),
     };
     match result {
@@ -41,6 +45,57 @@ fn serve(detached: bool) -> io::Result<()> {
         launch::detach(&paths.dirs())?;
     }
     tokio::runtime::Runtime::new()?.block_on(daemon::serve(&paths))
+}
+
+/// When another daemon serves the workspace: `scryned serve` exits with
+/// its own status, except that a daemon a service manager runs exits
+/// successfully, so the manager does not restart it into the same
+/// refusal. The manager's definition names the service in
+/// `SCRYNED_SERVICE` ([`service::SERVICE_VARIABLE`]).
+fn another_serves(error: &io::Error) -> ExitCode {
+    if let Some(name) = std::env::var_os(service::SERVICE_VARIABLE).filter(|name| !name.is_empty()) {
+        eprintln!("scryned: {error}; the service {} leaves it be", name.to_string_lossy());
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("scryned: {error}");
+        ExitCode::from(cli::ANOTHER_SERVES)
+    }
+}
+
+/// `scryned service`: the systemd user unit or launchd agent, its
+/// commands run, or recorded through the test seam `SCRYNED_TEST_SERVICE`.
+#[cfg(unix)]
+fn service(command: cli::Service) -> io::Result<()> {
+    use scryned::service::{Manager, Native, Runner, Service};
+
+    let Some(manager) = Manager::native() else {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "scryned service knows no service manager here"));
+    };
+    let env = |name: &str| std::env::var_os(name);
+    let paths = Paths::from_env()?;
+    let recorder = service::recorder(&env)?;
+    let runner: &dyn Runner = match &recorder {
+        Some(recorder) => recorder,
+        None => &Native,
+    };
+    let answering = || daemon::answering(&paths).map(|descriptor| descriptor.url);
+    let exe = std::env::current_exe()?;
+    let service = Service::from_env(manager, &env, &paths, exe, service::current_uid(), runner, &answering)?;
+    let lines = match command {
+        cli::Service::Install => service.install()?,
+        cli::Service::Uninstall => service.uninstall()?,
+        cli::Service::Status => service.status()?,
+    };
+    for line in lines {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Windows gets its logon task in spec 022's Phase 06.
+#[cfg(not(unix))]
+fn service(_: cli::Service) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "scryned service is not available on Windows yet"))
 }
 
 fn start() -> io::Result<()> {

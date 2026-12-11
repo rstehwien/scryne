@@ -50,6 +50,10 @@ jobs:
       # Likewise the test that copies to and pastes from this machine's
       # real clipboard; Linux runs the tests under Xvfb to give it one.
       SCRYNE_TEST_REAL_CLIPBOARD: "1"
+      # And the test that installs scryned's real login service, under a
+      # test name, sees its daemon answer and uninstalls it: the systemd
+      # user unit, the launchd agent, and on Windows the logon task.
+      SCRYNE_TEST_REAL_SERVICE: "1"
     steps:
       # The host and Windows debug builds of every test outgrow the Ubuntu
       # image's free space; the Android SDK, GHC and CodeQL go unused here.
