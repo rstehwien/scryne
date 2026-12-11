@@ -1,0 +1,47 @@
+# The Layout button and what it arranges (019 Phase 02): the status line
+# ending with ⊞ Layout and the Ctrl+K Commands and Ctrl+P Palette keycaps,
+# as the v3.1 mockup places them; the button hovered; the Layout menu
+# raised over it; Documents maximized, filling all but the navigator, its
+# strip's restore mark plain and hovered; with the navigator focused, the
+# Layout menu's Join disabled, its reason in the status line; and Close
+# area's picker.
+themes tokyo-night catppuccin-latte terminal
+size 172 36
+click "atlas"
+key Right
+wait "FILES"
+click "· README.md" +2,0
+key Enter
+wait "A fixture repository for the Scry TUI"
+key Ctrl+K f k
+wait "README.md ×"
+key Esc
+hover "A fixture repository" +4,0
+wait "Input → document README.md"
+capture buttons
+hover "⊞ Layout"
+wait "Click: the Layout menu"
+capture layout-hover
+click "⊞ Layout"
+wait "Reset layout"
+capture layout-menu
+click "Maximize"
+wait "Documents ⊟"
+hover "A fixture repository" +4,0
+capture maximized
+hover "⊟"
+wait "Click: restore the arrangement"
+capture restore-hover
+click "⊟"
+wait "Agents is empty."
+click "beacon"
+wait "Input → Projects navigator"
+click "⊞ Layout"
+wait "Reset layout"
+hover "Join"
+wait "the navigator stays"
+capture join-disabled
+key Esc
+key Ctrl+K w h
+wait "Areas"
+capture close-area

@@ -4,8 +4,9 @@
 # tabs (the Rust one shown in Source with the cursor's line current, one
 # modified), a shell in Terminals under it, and the fixture agent asking
 # its question in Agents at the right. One capture per built-in theme;
-# high-contrast has no mockup screen to compare with. The mockup's
-# navigator (018) and Layout button (019) are not 017's.
+# high-contrast has no mockup screen to compare with. The status line ends
+# as the mockup's does (019 Phase 08): ⊞ Layout, then the Ctrl+K Commands
+# and Ctrl+P Palette keycaps (spec 019's Ctrl+P where the mockup has F1).
 size 172 48
 themes tokyo-night catppuccin-latte high-contrast terminal
 glyphs nerd
@@ -50,4 +51,5 @@ capture notice
 key Esc
 hover "pub struct Routes" +8,0
 wait "Input → document routes.rs · atlas · alpha"
+wait "⊞ Layout    Ctrl+K  Commands   Ctrl+P  Palette"
 capture screen

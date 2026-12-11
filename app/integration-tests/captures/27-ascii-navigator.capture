@@ -11,3 +11,10 @@ click "> docs" +2,0
 key Right
 wait "- design.md"
 capture navigator
+# A context menu in `ascii` (019 Phase 04): More... and the status line's
+# Layout button, `#`, with no `…` anywhere.
+size 140 32
+right-click "atlas"
+wait "More..."
+wait "# Layout"
+capture context-menu

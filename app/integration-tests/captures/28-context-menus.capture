@@ -1,0 +1,47 @@
+# Context menus (019 Phase 06): a file's, a tab's, a document's text and
+# an empty panel area's, each at most eight entries in groups divided by
+# muted lines, then More…; the first entry selected with no pointer over
+# the menu, its description in the status line; a file's More…, the
+# palette listing that file's commands; an unchanged file's Show changes,
+# disabled, hovered (its reason in the status line) and clicked (the menu
+# staying open, the reason kept).
+themes tokyo-night catppuccin-latte terminal
+size 172 36
+click "atlas"
+key Right
+wait "FILES"
+right-click "· README.md" +2,0
+wait "Move to Trash"
+wait "Open or reveal the target's panel"
+capture file
+click "More…"
+wait "Commands › File"
+capture more
+key Esc
+right-click "· CHANGELOG.md" +2,0
+wait "Show changes"
+hover "Show changes"
+wait "no changes"
+capture disabled-hover
+click "Show changes"
+wait "Show changes: no changes"
+capture disabled-clicked
+key Esc
+key Esc
+click "· README.md" +2,0
+key Enter
+wait "A fixture repository for the Scry TUI"
+key Ctrl+K f k
+wait "README.md ×"
+key Esc
+right-click "README.md ×"
+wait "Close others"
+capture tab
+key Esc
+right-click "A fixture repository"
+wait "Add comment here"
+capture text
+key Esc
+right-click "Agents is empty."
+wait "Layout…"
+capture empty-area

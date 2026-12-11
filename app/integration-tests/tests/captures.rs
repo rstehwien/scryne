@@ -47,6 +47,9 @@ scripts! {
     workspace_and_project_dialogs => "25-workspace-dialogs",
     session_dialogs => "26-session-dialogs",
     ascii_navigator => "27-ascii-navigator",
+    context_menus => "28-context-menus",
+    layout_button_menu_and_maximize => "29-layout",
+    tab_overflow_and_tab_commands => "30-tab-overflow",
 }
 
 #[test]
@@ -61,8 +64,8 @@ const THEMES: [&str; 3] = ["tokyo-night", "catppuccin-latte", "terminal"];
 /// A widget state and the script and capture that show it.
 type Shown = (&'static str, &'static str, &'static str);
 
-/// Each widget of spec 017's Values table, then each row of spec 018's,
-/// by its name there, with each of its states and the script and capture
+/// Each widget of spec 017's Values table, then each row of spec 018's and
+/// spec 019's, by its name there, with each of its states and the script and capture
 /// that show it.
 const WIDGETS: &[(&str, &[Shown])] = &[
     (
@@ -230,6 +233,45 @@ const WIDGETS: &[(&str, &[Shown])] = &[
     ("Add folder", &[("normal", "23-files-filter", "all")]),
     ("Selected row", &[("selected", "22-navigator", "one-row-groups")]),
     ("Navigator area", &[("normal", "22-navigator", "workspaces")]),
+    (
+        "Context menu",
+        &[
+            ("groups divided by muted lines, then More…", "28-context-menus", "file"),
+            ("a tab's", "28-context-menus", "tab"),
+            ("a document's text", "28-context-menus", "text"),
+            ("an empty panel area's", "28-context-menus", "empty-area"),
+        ],
+    ),
+    (
+        "Menu and palette row",
+        &[
+            ("label and key, selected", "28-context-menus", "file"),
+            ("disabled, hovered", "28-context-menus", "disabled-hover"),
+            ("disabled, clicked", "28-context-menus", "disabled-clicked"),
+            ("palette rows", "28-context-menus", "more"),
+            ("Ctrl+K rows", "19-overlays", "menu-unavailable-hover"),
+        ],
+    ),
+    (
+        "Status line buttons",
+        &[
+            ("normal", "29-layout", "buttons"),
+            ("Layout hover", "29-layout", "layout-hover"),
+            ("keycap hover", "08-hover", "keycap-hover"),
+        ],
+    ),
+    (
+        "Tab overflow",
+        &[
+            ("caps, the active tab in view", "30-tab-overflow", "overflow"),
+            ("cap hover", "30-tab-overflow", "cap-hover"),
+            ("scrolled by a cap", "30-tab-overflow", "scrolled"),
+        ],
+    ),
+    (
+        "Maximized group",
+        &[("restore mark", "29-layout", "maximized"), ("restore mark hover", "29-layout", "restore-hover")],
+    ),
 ];
 
 /// What spec 018's acceptance 6 asks review captures to show, the navigator
@@ -291,6 +333,45 @@ const NAVIGATOR: &[(&str, &[Shown])] = &[
     ),
 ];
 
+/// What spec 019's acceptance 5 asks review captures to show, a context
+/// menu, the status line buttons, tab overflow and a maximized group, and
+/// the menus, pickers and dialogs 019 adds, each with the script and capture
+/// that show it.
+const ARRANGEMENT: &[(&str, &[Shown])] = &[
+    (
+        "Context menus",
+        &[
+            ("a file's", "28-context-menus", "file"),
+            ("a project's", "19-overlays", "context-hover"),
+            ("an agent or shell's", "26-session-dialogs", "session-menu"),
+            ("a tab's", "28-context-menus", "tab"),
+            ("Preview text's", "28-context-menus", "text"),
+            ("an empty panel area's", "28-context-menus", "empty-area"),
+            ("More…, the palette on the target's commands", "28-context-menus", "more"),
+            ("a disabled entry hovered", "28-context-menus", "disabled-hover"),
+        ],
+    ),
+    (
+        "Layout",
+        &[
+            ("the status line buttons", "29-layout", "buttons"),
+            ("the Layout menu", "29-layout", "layout-menu"),
+            ("Join disabled on the navigator", "29-layout", "join-disabled"),
+            ("a maximized group", "29-layout", "maximized"),
+            ("Close area", "29-layout", "close-area"),
+        ],
+    ),
+    (
+        "Tabs",
+        &[
+            ("overflow", "30-tab-overflow", "overflow"),
+            ("Go to tab", "30-tab-overflow", "go-to-tab"),
+            ("Close others asking about drafts", "30-tab-overflow", "close-drafts"),
+        ],
+    ),
+    ("New agent and New shell", &[("no profile: how to add one", "19-overlays", "add-a-profile")]),
+];
+
 /// States no screen draws today, so no capture can show them, with why;
 /// unit tests cover each.
 const NOT_DRAWN: &[(&str, &str, &str)] = &[
@@ -338,7 +419,8 @@ fn every_widget_state_has_review_captures_in_three_themes() {
     let widgets: Vec<&str> = WIDGETS.iter().map(|(widget, _)| *widget).collect();
     let mut tables = values_table("017-visual-design-spec.md", "| Element");
     tables.extend(values_table("018-navigator-spec.md", "| Row"));
-    assert_eq!(tables, widgets, "each widget of 017's Values table and each row of 018's is mapped to its captures");
+    tables.extend(values_table("019-arrangement-spec.md", "| Element"));
+    assert_eq!(tables, widgets, "each row of 017's, 018's and 019's Values tables is mapped to its captures");
     let missing = uncovered(WIDGETS);
     for (widget, state, _) in NOT_DRAWN {
         assert!(widgets.contains(widget), "{widget} is a Values-table widget");
@@ -357,6 +439,15 @@ fn the_navigators_workspaces_filters_empty_states_and_dialogs_have_review_captur
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
+/// Spec 019 acceptance 5: review captures show a context menu, the status
+/// line buttons, tab overflow and a maximized group, in three themes; so do
+/// 019's menus, pickers and dialogs.
+#[test]
+fn context_menus_the_layout_button_tab_overflow_and_a_maximized_group_have_review_captures() {
+    let missing = uncovered(ARRANGEMENT);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
 /// Each built-in theme has the 172 × 48 Documents-focused screen the v3.1
 /// mockup draws.
 #[test]
@@ -365,4 +456,8 @@ fn each_built_in_theme_has_the_documents_focused_screen() {
     assert_eq!(script.setup.size, (172, 48));
     assert_eq!(script.setup.themes, ["tokyo-night", "catppuccin-latte", "high-contrast", "terminal"]);
     assert!(script.captures().any(|taken| taken == "screen"));
+    assert!(
+        script.steps.iter().any(|step| matches!(step, capture::Step::Wait(text) if text.contains("⊞ Layout"))),
+        "16-documents-focused waits for the status line's Layout button before its screen"
+    );
 }

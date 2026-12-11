@@ -731,13 +731,13 @@ none (questions 03 has nothing for this phase).
 Goal: captures show a context menu, the status line buttons, tab overflow and a maximized group in three themes, and the coverage test lists 019's rows.
 
 ### Tasks
-- [ ] Scripts `28-context-menus` (file, tab, empty area, More…, a
+- [x] Scripts `28-context-menus` (file, tab, empty area, More…, a
       disabled row hovered), `29-layout` (status line buttons, the Layout
       menu, a maximized group), `30-tab-overflow`; each in
       `tests/captures.rs`.
-- [ ] `WIDGETS` gains 019's five Values rows; the coverage test reads 019's
+- [x] `WIDGETS` gains 019's five Values rows; the coverage test reads 019's
       table too.
-- [ ] `16-documents-focused` draws the Layout button; fix differences
+- [x] `16-documents-focused` draws the Layout button; fix differences
       from the mockup in 019's elements.
 
 ### Acceptance criteria
@@ -751,6 +751,63 @@ Goal: captures show a context menu, the status line buttons, tab overflow and a 
 
 ### Notes
 - `SCRYNE_CAPTURES` per `captures/README.md`.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 08 subagent). Drafts used:
+questions 03, 2 and 3 (the tab's and the text's menus as Phase 06 drew
+them).
+
+- Modules changed: `integration-tests/captures/28-context-menus.capture`
+  (new, 172 × 36: a file's menu, its first entry's description in the
+  status line; its More…; an unchanged file's Show changes, disabled,
+  hovered and clicked; a tab's, Preview text's and an empty area's
+  menus), `29-layout.capture` (new, 172 × 36: the status line buttons, ⊞
+  Layout hovered, the Layout menu, Documents maximized with its restore
+  mark plain and hovered, Join disabled on the navigator, Close area's
+  picker), `30-tab-overflow.capture` (new, 120 × 32: four kept tabs
+  overflowing with caps, a cap hovered, scrolled by `‹`, Go to tab,
+  Close others asking about two drafts); `16-documents-focused.capture`
+  (its comment; waits for `⊞ Layout    Ctrl+K  Commands   Ctrl+P
+  Palette` before `screen`); `27-ascii-navigator.capture` (a context menu
+  in `ascii` at 140 columns: `More...` and the `#` Layout button, Phase
+  04's ellipsis finding); `integration-tests/tests/captures.rs` (the three
+  scripts; `WIDGETS` gains Context menu, Menu and palette row, Status line
+  buttons, Tab overflow and Maximized group; `ARRANGEMENT`, 019's menus,
+  pickers and dialogs from Phases 02, 03, 06 and 07; the coverage test
+  reads 019's Values table).
+- Tests added: `captures::context_menus`,
+  `layout_button_menu_and_maximize`, `tab_overflow_and_tab_commands`,
+  `context_menus_the_layout_button_tab_overflow_and_a_maximized_group_have_review_captures`
+  (spec acceptance 5). `every_widget_state_has_review_captures_in_three_themes`
+  reads 019's table (red before the five rows were mapped);
+  `each_built_in_theme_has_the_documents_focused_screen` checks 16 waits
+  for the Layout button.
+- Test count: 976 before, 980 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (980);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass (warnings only); `cargo deny check licenses` pass.
+- Existing tests changed: none (16 and 27 gained steps; 27's
+  `navigator` capture is unchanged).
+- Mockup: 16's status line matches the v3.1 Documents-focused screens in
+  each theme (⊞ at the same offset from the keycaps, `button` on the
+  raised surface); the only difference is the spec's `Ctrl+P Palette`
+  where the mockup has `F1`. No other 019 element is in the mockup, so
+  nothing was fixed.
+- Deviations: the disabled row hovered is an unchanged file's Show
+  changes (a short target, so its reason fits the status line), not the
+  tab's Close others, whose target is long. The Status line buttons row
+  reuses `08-hover` `keycap-hover` for a keycap hovered.
+- Findings for Phase 09/10 (not fixed here, outside this phase's tasks):
+  a tab's, a document text's, the Layout menu's and Go to tab's target
+  name an open file by its absolute path (`alpha › /tmp/…/atlas/README.md`,
+  `actions.rs` `breadcrumb`, `Item::File`), where a file row's menu says
+  `alpha › atlas › README.md`, so the status line cuts the row's
+  description; in `ascii` the status line's `Input →` and breadcrumbs'
+  `›` are still East Asian ambiguous-width characters.
+- Developer observations added to Phase 11: none (the 019 captures
+  against the mockup are already listed).
 
 ## Phase 09 - Walkthrough and docs
 

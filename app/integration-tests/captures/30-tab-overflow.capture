@@ -1,0 +1,68 @@
+# Tab overflow and the tab commands (019 Phase 03): Documents holding more
+# tabs than its strip fits, `‹` and `›` at its ends with the active tab in
+# view; a cap hovered; the strip scrolled back a tab by `‹`; Go to tab
+# listing every tab with its group and project; and Close others on a tab
+# whose group holds two drafts, asking about both at once.
+themes tokyo-night catppuccin-latte terminal
+click "atlas"
+key Right
+wait "FILES"
+click "· README.md" +2,0
+key Enter
+wait "A fixture repository for the Scry TUI"
+key Ctrl+K f k
+wait "README.md ×"
+key Ctrl+P Backspace
+type "routes.rs"
+wait "src/routes.rs"
+key Enter
+wait "Rust"
+key Ctrl+K f k
+wait "routes.rs ×"
+key Ctrl+P Backspace
+type "design.md"
+wait "docs/design.md"
+key Enter
+wait "Input → document design.md"
+key Ctrl+K f k
+wait "design.md ×"
+key Ctrl+P Backspace
+type "tasks.py"
+wait "tools/tasks.py"
+key Enter
+wait "Input → document tasks.py"
+key Ctrl+K f k
+wait "tasks.py ×"
+wait "‹"
+key Esc
+hover "Agents is empty."
+capture overflow
+hover "‹"
+wait "Click: scroll the tabs left"
+capture cap-hover
+click "‹"
+hover "Agents is empty."
+capture scrolled
+key Ctrl+K w o
+wait "Go to tab"
+capture go-to-tab
+type "tasks"
+key Enter
+wait "Input → document tasks.py"
+type "#"
+wait "tasks.py ●"
+key Ctrl+K w o
+wait "Go to tab"
+type "routes"
+key Enter
+wait "Input → document routes.rs"
+type "#"
+wait "routes.rs ●"
+key Ctrl+K w o
+wait "Go to tab"
+type "README"
+key Enter
+wait "Input → document README.md"
+key Ctrl+K w k
+wait "Close unsaved drafts?"
+capture close-drafts
