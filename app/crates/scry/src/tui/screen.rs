@@ -33,6 +33,7 @@ use super::menus;
 use super::model::field;
 use super::navigator;
 use super::panels::{Resource, Tab};
+use super::probe::Keyboard;
 use super::scrollbar::{self, Bar, Extent};
 use super::style::{Role, Styles};
 use super::terminal::{self, Attach};
@@ -948,7 +949,8 @@ impl App {
         let set = self.glyphs().set();
         match &mut overlay {
             Overlay::About => {
-                let mut lines = about::lines(self.workspaces(), self.glyphs(), self.stats(), self.styles());
+                let start = about::Start { keyboard: self.keyboard(), notices: self.startup_notices() };
+                let mut lines = about::lines(self.workspaces(), self.glyphs(), start, self.stats(), self.styles());
                 let protocol = match self.graphics().protocol_type() {
                     ratatui_image::picker::ProtocolType::Halfblocks => "half blocks",
                     ratatui_image::picker::ProtocolType::Sixel => "Sixel",
@@ -970,7 +972,7 @@ impl App {
                 self.record([(rect, Hit::Overlay)]);
             }
             Overlay::Help { top } => {
-                let lines = help_lines(self.styles());
+                let lines = help_lines(self.styles(), self.keyboard());
                 let room = usize::from(area.height.saturating_sub(4));
                 *top = (*top).min(lines.len().saturating_sub(room));
                 let shown: Vec<Line<'static>> = lines.into_iter().skip(*top).collect();
@@ -1045,8 +1047,9 @@ impl App {
     }
 }
 
-/// Shortcut help, generated from the registry.
-pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
+/// Shortcut help, generated from the registry, with what `keyboard`, the
+/// startup query's answer, means for the keys (spec 022, Terminal checks 4).
+pub fn help_lines(styles: &Styles, keyboard: Keyboard) -> Vec<Line<'static>> {
     let (dim, bold) = (styles.of(Role::TextMuted), styles.of(Role::Title));
     let mut lines = vec![
         Line::styled("Ctrl+K opens commands everywhere, terminals included.", bold),
@@ -1066,7 +1069,10 @@ pub fn help_lines(styles: &Styles) -> Vec<Line<'static>> {
             "Mouse: click a tab or view to focus it; click Source, Preview or Diff in a document's header to switch; drag a tab onto a group to move it, onto a group's tabs to place it among them, onto a group's right or bottom edge to split it; click a tab's × or middle-click the tab to close it, and ‹ › to scroll tabs that do not fit; drag a divider to resize; click a scrollbar's track to page and drag its thumb to scroll; the horizontal wheel scrolls sideways what has a bar along its bottom; right-click selects the row or block under the pointer and opens its context actions.",
         ),
         Line::from("Every drag has a command: Move panel to group, Split right or down, Resize split."),
+        Line::from(""),
+        Line::styled("Keys and this terminal", bold),
     ];
+    lines.extend(super::keyboard::help(keyboard, cfg!(windows)).into_iter().map(Line::from));
     for category in Category::ALL {
         lines.push(Line::from(""));
         lines.push(Line::styled(format!("{}  {}", category.key(), category.label()), bold));
@@ -1154,4 +1160,59 @@ pub fn text(buf: &Buffer) -> Vec<String> {
             row.trim_end().to_string()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn help(keyboard: Keyboard) -> Vec<String> {
+        help_lines(&Styles::terminal(false), keyboard).iter().map(ToString::to_string).collect()
+    }
+
+    /// The part of Keyboard shortcuts on this terminal, from its heading to
+    /// the blank line after it.
+    fn on_this_terminal(keyboard: Keyboard) -> Vec<String> {
+        let lines = help(keyboard);
+        let at = lines.iter().position(|line| line == "Keys and this terminal").expect("the part is there");
+        lines[at + 1..].iter().take_while(|line| !line.is_empty()).cloned().collect()
+    }
+
+    /// Spec 022, Terminal checks 4: without the protocol, Ctrl+Shift+Z
+    /// undoes as Ctrl+Z does and Ctrl+Y redoes; whatever the terminal, the
+    /// keys one such as Ghostty keeps, each with its alternative; on
+    /// Windows, that these keys arrive (022 questions 03, 2).
+    #[test]
+    fn keyboard_shortcuts_say_what_the_terminal_sends() {
+        let keeps = "A terminal such as Ghostty keeps some keys for itself: Ctrl+Shift+P (Command palette: F1 or \
+                     Ctrl+P), Ctrl+Shift+F (Find in files: Ctrl+K s p), Shift+PageUp and PageDown (Scroll history: \
+                     Ctrl+K a h, or the wheel).";
+        let missing = on_this_terminal(Keyboard::Missing);
+        assert_eq!(
+            missing[0],
+            "This terminal has no kitty keyboard protocol: Ctrl+Shift+Z arrives as Ctrl+Z and undoes, as Ctrl+Z \
+             does; Ctrl+Y redoes."
+        );
+        assert!(missing[1].starts_with("Keys it cannot send: Ctrl+Shift+P (Command palette: F1 or Ctrl+P)"));
+        assert!(missing[1].ends_with("Ghostty, kitty, WezTerm and iTerm2 send them."), "{}", missing[1]);
+        assert_eq!(missing[2], keeps);
+        assert_eq!(missing.len(), 3);
+
+        assert_eq!(
+            on_this_terminal(Keyboard::Present),
+            [
+                "This terminal has the kitty keyboard protocol: Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F and \
+                 Shift+Enter arrive.",
+                keeps
+            ]
+        );
+        let windows = "On Windows Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F and Shift+Enter arrive.";
+        let not_asked = on_this_terminal(Keyboard::NotAsked);
+        if cfg!(windows) {
+            assert_eq!(not_asked, [windows, keeps]);
+        } else {
+            assert_eq!(not_asked, [keeps], "a snapshot asks nothing");
+        }
+        assert_eq!(super::super::keyboard::help(Keyboard::NotAsked, true), [windows, keeps]);
+    }
 }

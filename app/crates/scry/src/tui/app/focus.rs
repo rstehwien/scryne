@@ -129,7 +129,7 @@ impl App {
             if let Some(def) = state.definition.clone() {
                 match def.validate() {
                     Ok(_) => live.def = def,
-                    Err(error) => self.notice = Some(format!("the saved arrangement was reset: {error}")),
+                    Err(error) => self.startup_notice(format!("the saved arrangement was reset: {error}")),
                 }
             }
             live.hidden = state.hidden_areas.iter().filter(|id| live.node(id).is_some()).cloned().collect();
@@ -147,6 +147,7 @@ impl App {
             workspace.hidden = state.hidden_workspaces.contains(&workspace.name);
         }
         self.apply_disclosure(&state.navigator);
+        self.startup.told.clone_from(&state.told_terminals);
         self.documents.keep(
             state
                 .languages
@@ -288,6 +289,7 @@ impl App {
                 .filter(|(_, paths)| !paths.is_empty())
                 .map(|((workspace, project), paths)| (workspace.clone(), project.clone(), paths.clone()))
                 .collect(),
+            told_terminals: self.told_terminals().to_vec(),
         }
     }
 

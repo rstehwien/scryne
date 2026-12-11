@@ -18,15 +18,15 @@
 //! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents and their line numbers, the keyboard; saves change only their own key | 01, 017/05, 017/16, 020/06 |
 //! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, the Scratch group, drawing; a band's version, settings and `ssh` notes; a badge per need; unwatched folders | 01, 018/01, 018/05, 018/06, 018/09, 019/03, 020/05, 020/08, 021/01, 021/10–12 |
 //! | [`attention`] | The global attention panel; Go to attention's first item needing input | 01, 019/03, 021/12 |
-//! | [`about`] | About and the event loop's measurements; each daemon's protocol state and Git | 01, 021/01, 021/05 |
-//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes; selecting by drag, double and triple click and Shift+click in documents and terminal views; the copy route's outcome; a refused resize's note; asking before opening a program; Reconnect asking `ssh` | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10, 020/01–09, 021/06, 021/07, 021/11 |
+//! | [`about`] | About and the event loop's measurements; each daemon's protocol state and Git; the keyboard and the startup notices | 01, 021/01, 021/05, 022/03 |
+//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists; a list's own notice, cleared as it closes; selecting by drag, double and triple click and Shift+click in documents and terminal views; the copy route's outcome; a refused resize's note; asking before opening a program; Reconnect asking `ssh`; startup notices one after another | 01, 02, 019/01, 019/03, 019/05, 019/06, 019/10, 020/01–09, 021/06, 021/07, 021/11, 022/03 |
 //! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits; notices giving way to a list's row; the find bar's place, Find in files' results, scratch tabs, the terminal selection and history cursor | 02, 019/02, 019/04, 019/10, 020/04, 020/07–10 |
 //! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02, 020/07 |
 //! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More…; Edit's clipboard commands, Search, Save as… and Discard scratch…; Copy settings entry, Edit workspace settings… | 02, 019/02, 019/03, 019/06, 020/02–09, 021/09, 021/10 |
 //! | [`actions`] | Target capture and revalidation, breadcrumbs (an open file under its project), command handlers, pickers; context kinds, the Layout menu, More…, Go to tab; Find file's recent files first; profile pickers and Open and Show on every workspace | 02, 019/02, 019/03, 019/06, 019/07, 019/10, 020/02–09, 021/06, 021/09, 021/10 |
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06, 021/09 |
-//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project; files' languages and each project's recent files | 02, 018/04, 018/05, 018/06, 019/01, 020/06 |
+//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project; files' languages and each project's recent files; the terminal programs told about the keyboard | 02, 018/04, 018/05, 018/06, 019/01, 020/06, 022/03 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows, their selection and the history view's cursor; a worker's attachments, input and control; resize admission; `host.open`, settings reads and saves | 03, 020/04, 021/06, 021/07, 021/10, 021/11 |
 //! | [`host`], [`places`] | The clipboard boundary, the copy route by where `scry tui` runs, Paste, and `host.open` asked of a workspace's daemon; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07, 020/02, 021/06, 021/09 |
 //! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views; Preview's and Diff's cursor and selection through the text shown, the gutter; a workspace's daemon settings as a document | 04, 020/01, 020/03, 020/05–09, 021/10 |
@@ -52,6 +52,7 @@
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
 //! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke…, Edit workspace settings…; Show again's next generation, Reconnect asking | 018/02, 018/03, 018/04, 021/10, 021/11 |
 //! | [`probe`] | The startup query: graphics, then the kitty keyboard protocol, within one deadline | 022/02 |
+//! | [`keyboard`] | The keyboard notice once per terminal program, About's Keyboard line and Keyboard shortcuts' part on the protocol, with alternatives from the bindings | 022/03 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls; completing a path anywhere on the host | 018/07, 021/08 |
 //! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile; settings then detected profiles, Copy settings entry, the no-profile dialog's Edit workspace settings… | 018/08, 019/07, 020/02, 021/09, 021/10 |
@@ -90,6 +91,7 @@ pub mod host;
 pub mod icons;
 pub mod infiles;
 pub mod jobs;
+pub mod keyboard;
 pub mod layout;
 pub mod link;
 pub mod location;
@@ -366,8 +368,8 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         timings: documents.timings(),
         line_numbers: documents.line_numbers,
     });
-    if !notices.is_empty() {
-        app.notify(notices.join("; "));
+    for notice in notices {
+        app.startup_notice(notice);
     }
     // Drafts the last run kept open again, before anything connects; a
     // snapshot restores them too but writes nothing.
@@ -760,6 +762,7 @@ async fn interactive(
         app.set_graphics(graphics);
     }
     app.set_keyboard(probed.keyboard);
+    app.tell_keyboard(&keyboard::terminal_program(|name| std::env::var(name).ok()));
     if disambiguates(disambiguate, app.keyboard()) {
         // After Ratatui's hook is installed, so this one runs first.
         pop_keyboard_on_panic();

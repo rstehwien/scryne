@@ -13,7 +13,7 @@
 //! [`Effect`] for the event loop, so everything here is testable with a
 //! `TestBackend`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -133,6 +133,9 @@ pub struct App {
     /// click on it was refused, with the row named then: it shows while
     /// that row is named and clears when the list closes.
     list_notice: Option<(String, Option<Hit>)>,
+    /// Notices raised before the first frame, and the terminal programs
+    /// told about the keyboard.
+    startup: Startup,
     /// The navigator's content width at the last draw.
     width: usize,
     layouts: Layouts,
@@ -184,6 +187,21 @@ pub struct App {
     syncing: connection::Syncing,
 }
 
+/// Notices raised before the first frame, such as a glyph override's
+/// fallback, settings ignored or the keyboard notice: shown one after
+/// another, the next at the next key, rather than the last replacing the
+/// rest; About lists them (022, from 018 Phase 11).
+#[derive(Debug, Default)]
+struct Startup {
+    /// Every one raised, in order.
+    raised: Vec<String>,
+    /// Those not shown yet, each with the terminal program it tells about
+    /// the keyboard, recorded once it is shown.
+    waiting: VecDeque<(String, Option<String>)>,
+    /// The terminal programs told about the keyboard, from the client state.
+    told: Vec<String>,
+}
+
 /// A plain key, for tests and `--keys`.
 pub fn plain(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -215,8 +233,9 @@ impl App {
             styles: Styles::terminal(color),
             theming: Theming::default(),
             now: Instant::now(),
-            notice: (!warnings.is_empty()).then(|| warnings.join("; ")),
+            notice: None,
             list_notice: None,
+            startup: Startup::default(),
             width: 40,
             layouts,
             live,
@@ -247,6 +266,9 @@ impl App {
             syncing: connection::Syncing::default(),
         };
         app.fresh();
+        for warning in warnings {
+            app.startup_notice(warning);
+        }
         app
     }
 
@@ -699,6 +721,58 @@ impl App {
     /// The startup query's answer about the keyboard.
     pub(in crate::tui) fn set_keyboard(&mut self, keyboard: super::probe::Keyboard) {
         self.keyboard = keyboard;
+    }
+
+    /// Raises the keyboard notice when the startup query found no keyboard
+    /// protocol and `program`, the terminal program, has not been told
+    /// yet; it is recorded in the client state once shown (spec 022,
+    /// Terminal checks 2).
+    pub fn tell_keyboard(&mut self, program: &str) {
+        if self.keyboard == super::probe::Keyboard::Missing && !self.startup.told.iter().any(|told| told == program) {
+            self.raise(super::keyboard::notice(), Some(program.to_string()));
+        }
+    }
+
+    /// A notice raised before the first frame: shown now when no other is
+    /// waiting, else at a later key.
+    pub fn startup_notice(&mut self, text: impl Into<String>) {
+        self.raise(text.into(), None);
+    }
+
+    fn raise(&mut self, text: String, tells: Option<String>) {
+        self.startup.raised.push(text.clone());
+        if self.notice.is_none() && self.startup.waiting.is_empty() {
+            self.show_startup(text, tells);
+        } else {
+            self.startup.waiting.push_back((text, tells));
+        }
+    }
+
+    fn show_startup(&mut self, text: String, tells: Option<String>) {
+        self.notice = Some(text);
+        if let Some(program) = tells {
+            self.startup.told.push(program);
+            self.dirty = true;
+        }
+    }
+
+    /// At a key that said nothing of its own: the next startup notice
+    /// waiting, shown.
+    fn next_startup(&mut self) {
+        if let Some((text, tells)) = self.startup.waiting.pop_front() {
+            self.show_startup(text, tells);
+        }
+    }
+
+    /// The notices raised before the first frame, in order, for About.
+    pub(in crate::tui) fn startup_notices(&self) -> &[String] {
+        &self.startup.raised
+    }
+
+    /// The terminal programs told about the keyboard, as the client state
+    /// keeps them.
+    pub(in crate::tui) fn told_terminals(&self) -> &[String] {
+        &self.startup.told
     }
 
     /// Measurements for About, changed through their own methods.

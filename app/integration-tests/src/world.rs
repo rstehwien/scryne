@@ -33,6 +33,20 @@ pub const SETTINGS: &str = "profileDetection.enabled = false\n\n[profiles.shell]
 /// slowest a CI runner takes, so only a hang reaches it.
 pub const SCRY_LIMIT: Duration = Duration::from_secs(120);
 
+/// The client state file `scry tui` reads and writes.
+const CLIENT_STATE: &str = "tui-state.toml";
+
+/// Marks the terminal program of a daemon's terminal, `scryne`, as told
+/// that it lacks the kitty keyboard protocol (spec 022, Terminal checks 2).
+/// A daemon's terminal answers no keyboard query, so without the mark every
+/// `scry tui` a test runs would show the keyboard notice on its first
+/// screen. The client directory is made as `scry` makes it: this user's
+/// alone.
+fn mark_told(client: &std::path::Path) {
+    platform::private_dir(client).unwrap();
+    std::fs::write(client.join(CLIENT_STATE), "told_terminals = [\"scryne\"]\n").unwrap();
+}
+
 /// Separate daemon and client directories for one test, removed when
 /// dropped.
 pub struct World {
@@ -64,7 +78,15 @@ impl World {
             test_no_desktop: false,
         };
         std::fs::write(&paths.settings, SETTINGS).unwrap();
-        Self { client: root.join("client"), root, paths, work, env: Vec::new() }
+        let client = root.join("client");
+        mark_told(&client);
+        Self { client, root, paths, work, env: Vec::new() }
+    }
+
+    /// Clears the client state, as on a first start: `scry tui` in a
+    /// daemon's terminal shows the keyboard notice again.
+    pub fn fresh_client_state(&self) {
+        std::fs::remove_file(self.client.join(CLIENT_STATE)).unwrap();
     }
 
     /// The folder this world's daemons use as their Trash: never the

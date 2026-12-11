@@ -265,23 +265,23 @@ Goal: one deadline covers the graphics and keyboard protocol queries, and with t
 Goal: a terminal without the keyboard protocol gets one notice per terminal program, About keeps it, and Keyboard shortcuts gives each missing key's alternative.
 
 ### Tasks
-- [ ] Client state (`persist.rs`): the terminal programs already told,
+- [x] Client state (`persist.rs`): the terminal programs already told,
       keyed by `TERM_PROGRAM`, else `TERM`.
-- [ ] On `Missing`, for a program not yet told: a notice naming
+- [x] On `Missing`, for a program not yet told: a notice naming
       Ctrl+Shift+P, Ctrl+Shift+Z, Ctrl+Shift+F and Shift+Enter with their
       alternatives, and the recommended terminals. Record it once shown.
-- [ ] About (`about.rs`): a Keyboard line, with the notice's text on
+- [x] About (`about.rs`): a Keyboard line, with the notice's text on
       `Missing`.
-- [ ] Keyboard shortcuts (`screen.rs`): without the protocol,
+- [x] Keyboard shortcuts (`screen.rs`): without the protocol,
       Ctrl+Shift+Z undoes as Ctrl+Z does and Ctrl+Y redoes. It names the
       keys a terminal such as Ghostty keeps (Ctrl+Shift+P, Ctrl+Shift+F,
       Shift+PageUp and PageDown) with their alternatives, and on Windows
       says these keys arrive (questions 03, 2).
-- [ ] Finding (018 Phase 11): notices raised before the first frame (a
+- [x] Finding (018 Phase 11): notices raised before the first frame (a
       glyph override's fallback, settings ignored, the keyboard notice)
       show one after another, the next at the next key, instead of the
       last replacing the rest. About lists them.
-- [ ] Harness: `World` and `Sandbox` mark `scryne` as told.
+- [x] Harness: `World` and `Sandbox` mark `scryne` as told.
 
 ### Acceptance criteria
 - `tests/getting_started.rs` (spec Acceptance 3): `scry tui` in a `Tty`
@@ -303,6 +303,68 @@ Goal: a terminal without the keyboard protocol gets one notice per terminal prog
 ### Notes
 - Alternatives come from `commands.rs`'s bindings, so the text follows
   them.
+
+### Evidence
+
+- Module added: `scry/src/tui/keyboard.rs` (`terminal_program`:
+  `TERM_PROGRAM`, else `TERM`; `notice`; `about_lines`; `help`;
+  `RECOMMENDED`; each key's alternative read from `commands.rs`'s
+  bindings, else its Ctrl+K sequence).
+- Modules changed: `tui/persist.rs` (`State::told_terminals`, written
+  only when not empty); `tui/app.rs` (`Startup`: every notice raised
+  before the first frame, those waiting, the programs told;
+  `startup_notice`, `tell_keyboard`, `startup_notices`, `told_terminals`;
+  glyph override warnings each a startup notice); `tui/app/keys.rs` (after
+  a key that said nothing of its own, or cleared the notice with Esc, the
+  next startup notice shows); `tui/app/focus.rs` (`configure` loads the
+  told programs and raises "the saved arrangement was reset" as a startup
+  notice; `state` saves them); `tui/mod.rs` (`run` raises each settings,
+  layouts, client state and theme notice on its own instead of joining
+  them; `interactive` calls `tell_keyboard` after the probe; module table
+  rows); `tui/about.rs` (`Start`: the keyboard and the startup notices; a
+  Keyboard line, and an "At startup:" list without the keyboard notice);
+  `tui/screen.rs` (`help_lines` takes the keyboard: a "Keys and this
+  terminal" part); harness `integration-tests/src/world.rs` (`World::new`
+  writes `told_terminals = ["scryne"]` into a private client directory;
+  `World::fresh_client_state`).
+- Tests added: `scry` `tui::keyboard::tests::the_program_is_term_program_else_term`,
+  `the_notice_names_each_key_with_its_alternative_from_the_bindings`,
+  `about_says_what_the_startup_query_found`;
+  `tui::about::tests::the_keyboard_line_says_what_the_startup_query_found`,
+  `about_lists_the_startup_notices`;
+  `tui::screen::tests::keyboard_shortcuts_say_what_the_terminal_sends`
+  (`Missing`, `Present`, `NotAsked` on and off Windows);
+  `tui::app::tests::two_startup_notices_are_each_shown`,
+  `the_keyboard_notice_is_raised_once_per_terminal_program`;
+  `tui::editing::tests::without_the_protocol_ctrl_shift_z_undoes_as_ctrl_z_and_ctrl_y_redoes`;
+  `tests/getting_started.rs` `the_keyboard_notice_shows_once_per_terminal_program`
+  (fresh client state: shown, `scryne` recorded; next start: not shown;
+  `TERM_PROGRAM=another-terminal`: shown again; Windows: never).
+  `persist::tests::state_round_trips_through_a_file` extended.
+- Expected text changed in existing tests: none.
+  `the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  scrolls Keyboard shortcuts past the new part's lines (counted from
+  `keyboard::help`) before looking for Close; `no_visible_label_says_session`
+  passes `Missing` to `help_lines`.
+- Test count: 1224 before, 1234 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (allowed warnings
+  only); `cargo deny check licenses` pass.
+- Drafts used: questions 03, 2 (Windows: `NotAsked`, no notice; About
+  and Keyboard shortcuts say the keys arrive).
+- Deviations: the notice is recorded once shown, so one waiting behind
+  another startup notice when Scry quits is shown again next time. About
+  gives the notice's keys a line each under the Keyboard line rather
+  than its one long line: `dialog` sizes by lines, not wrapped rows, and
+  the wrapped line pushed `Graphics:` off About in `captures::about`.
+  Ctrl+Shift+F has no binding, so its alternative is Find in files'
+  Ctrl+K s p; Shift+Enter's is the find bar's back arrow (not a command).
+  `set_glyphs` (choosing a set later) still joins its warnings; it is not
+  a startup notice. Captures of the notice and the help are Phase 11's
+  (`41-first-start`, `43-help`).
+- Developer observations added to Phase 14: none (its keyboard row
+  already covers the notice once in a terminal without the protocol).
 
 ## Phase 04 - The image check
 

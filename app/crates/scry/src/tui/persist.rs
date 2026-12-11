@@ -3,7 +3,9 @@
 //! remembered placement, the open tabs (explicitly closed ones are simply
 //! absent), focus, navigator disclosure, recent commands, the workspaces
 //! removed from the navigator, the languages chosen for files and each
-//! project's recently opened files. The daemon never sees it; two clients keep their own.
+//! project's recently opened files, and the terminal programs told that
+//! they lack the kitty keyboard protocol. The daemon never sees it; two
+//! clients keep their own.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -94,6 +96,11 @@ pub struct State {
     /// name, project ID and paths on its host.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub recent_files: Vec<(String, String, Vec<String>)>,
+    /// The terminal programs already told that they lack the kitty
+    /// keyboard protocol, each by its `TERM_PROGRAM`, else its `TERM`
+    /// (spec 022, Terminal checks 2).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub told_terminals: Vec<String>,
 }
 
 pub fn path(state: &Path) -> PathBuf {
@@ -192,6 +199,7 @@ mod tests {
             hidden_workspaces: vec!["gamma".into()],
             languages: vec![("alpha".into(), "/s/notes.txt".into(), "Rust".into())],
             recent_files: vec![("alpha".into(), "p1".into(), vec!["/s/b.md".into(), "/s/a.md".into()])],
+            told_terminals: vec!["Apple_Terminal".into(), "xterm-256color".into()],
         };
         let dir = std::env::temp_dir().join(format!("scry-tui-persist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -206,6 +214,7 @@ mod tests {
         assert_eq!(loaded.navigator.collapsed_sections.len(), 1);
         assert!(!to_text(&loaded).unwrap().contains("collapsed_sections"));
         assert!(loaded.languages.is_empty() && loaded.recent_files.is_empty(), "older state has neither");
+        assert!(loaded.told_terminals.is_empty(), "nor a terminal told");
         std::fs::write(&file, "version = 1\nsurprise = true\n").unwrap();
         assert!(load(&file).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

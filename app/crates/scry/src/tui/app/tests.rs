@@ -906,9 +906,11 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     keys(&mut app, "ctrl+k,?,k");
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
-    // Past the Files commands, Export draft among them, and the Agents
-    // commands, Copy settings entry among them.
-    for _ in 0..58 {
+    // Past the part on this terminal's keys (its heading, its lines and a
+    // blank line), the Files commands, Export draft among them, and the
+    // Agents commands, Copy settings entry among them.
+    let terminal = crate::tui::keyboard::help(app.keyboard(), cfg!(windows)).len() + 2;
+    for _ in 0..58 + terminal {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -1815,10 +1817,13 @@ fn no_visible_label_says_session() {
     for glyph in Glyph::ALL {
         assert!(!says(glyph.meaning()), "{}", glyph.meaning());
     }
-    let help: Vec<String> = crate::tui::screen::help_lines(&crate::tui::style::Styles::terminal(false))
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let help: Vec<String> = crate::tui::screen::help_lines(
+        &crate::tui::style::Styles::terminal(false),
+        crate::tui::probe::Keyboard::Missing,
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect();
     assert!(help.iter().all(|line| !says(line)), "{help:#?}");
     // On screen: the navigator, a context menu on an agent, the menus and the notices.
     let mut app = app();
@@ -4372,4 +4377,78 @@ fn find_file_matches_the_active_projects_scratch_names_and_opens_a_hidden_one() 
     press(&mut app, KeyCode::Enter);
     assert!(scratch_tab(&app, &key).is_some(), "opened");
     assert_eq!(app.docs()[&key].text().map(|text| text.to_string()), Some("kept".into()));
+}
+
+/// 022, from 018 Phase 11: notices raised before the first frame (a glyph
+/// override's fallback, settings ignored, the keyboard notice) show one
+/// after another, the next at the next key, instead of the last replacing
+/// the rest; About lists them.
+#[test]
+fn two_startup_notices_are_each_shown() {
+    let overrides = BTreeMap::from([("nothing".to_string(), "x".to_string())]);
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, overrides, false, false);
+    app.configure(Layouts::built_in(), None);
+    app.startup_notice("settings ignored: bad");
+    app.startup_notice("client state ignored: bad");
+    let glyph = "glyph override \"nothing\" names no glyph";
+    assert_eq!(app.notice(), Some(glyph));
+    assert!(shown(&mut app).contains(glyph), "{}", shown(&mut app));
+    keys(&mut app, "down");
+    assert_eq!(app.notice(), Some("settings ignored: bad"), "the next at the next key");
+    keys(&mut app, "esc");
+    assert_eq!(app.notice(), Some("client state ignored: bad"), "Esc dismisses one, and the next shows");
+    keys(&mut app, "esc");
+    assert_eq!(app.notice(), None);
+    assert_eq!(app.startup_notices(), [glyph, "settings ignored: bad", "client state ignored: bad"]);
+    // A key with a notice of its own keeps the next one waiting.
+    app.startup_notice("one");
+    app.startup_notice("two");
+    app.focus_group("terminals");
+    app.open_item(&Item::Session { workspace: "alpha".into(), project: Some(id("p1")), session: id("s2") });
+    keys(&mut app, "x");
+    assert_eq!(app.notice(), Some("It is not running here, so keys are not sent to it"));
+    keys(&mut app, "down");
+    assert_eq!(app.notice(), Some("two"));
+}
+
+/// Spec 022, Terminal checks 2: without the keyboard protocol the notice
+/// is raised once per terminal program, which the client state keeps once
+/// it is shown; with the protocol, or not asked, never.
+#[test]
+fn the_keyboard_notice_is_raised_once_per_terminal_program() {
+    use crate::tui::probe::Keyboard;
+    let mut app = app();
+    for keyboard in [Keyboard::NotAsked, Keyboard::Present] {
+        app.set_keyboard(keyboard);
+        app.tell_keyboard("xterm-256color");
+        assert_eq!(app.notice(), None, "{keyboard:?}");
+    }
+    app.set_keyboard(Keyboard::Missing);
+    app.tell_keyboard("xterm-256color");
+    let notice = crate::tui::keyboard::notice();
+    assert_eq!(app.notice(), Some(notice.as_str()));
+    assert_eq!(app.state().told_terminals, ["xterm-256color"]);
+    assert!(keys(&mut app, "esc").contains(&Effect::Persist), "recorded in the client state");
+
+    let start = |state: &crate::tui::persist::State, program: &str| {
+        let mut again = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, false);
+        again.configure(Layouts::built_in(), Some(state.clone()));
+        again.set_keyboard(Keyboard::Missing);
+        again.tell_keyboard(program);
+        again
+    };
+    let state = app.state();
+    assert_eq!(start(&state, "xterm-256color").notice(), None, "told already");
+    let other = start(&state, "Apple_Terminal");
+    assert_eq!(other.notice(), Some(notice.as_str()), "another terminal program");
+    assert_eq!(other.state().told_terminals, ["xterm-256color", "Apple_Terminal"]);
+    // Raised behind another startup notice, it is recorded only once shown.
+    let mut waiting = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, false);
+    waiting.startup_notice("settings ignored: bad");
+    waiting.set_keyboard(Keyboard::Missing);
+    waiting.tell_keyboard("foot");
+    assert!(waiting.state().told_terminals.is_empty(), "not shown yet");
+    keys(&mut waiting, "esc");
+    assert_eq!(waiting.notice(), Some(notice.as_str()));
+    assert_eq!(waiting.state().told_terminals, ["foot"]);
 }

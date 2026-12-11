@@ -230,8 +230,13 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return Vec::new();
         }
+        let before = self.notice.clone();
         let mut effects = self.key_inner(key);
         self.settle_list_notice();
+        // The next startup notice, unless the key said something of its own.
+        if self.notice.is_none() || self.notice == before {
+            self.next_startup();
+        }
         self.preview_theme();
         if self.take_dirty() {
             effects.push(Effect::Persist);

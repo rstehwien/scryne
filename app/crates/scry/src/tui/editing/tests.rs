@@ -184,6 +184,25 @@ fn a_disambiguated_ctrl_shift_z_redoes_and_legacy_ctrl_z_undoes() {
     assert!(text_of(&app).ends_with("Last line.\nZed"), "CSI u Ctrl+Shift+Z redoes");
 }
 
+/// Spec 022, Terminal checks 4: a terminal without the kitty keyboard
+/// protocol sends Ctrl+Shift+Z as Ctrl+Z (0x1A), so it undoes as Ctrl+Z
+/// does, and Ctrl+Y redoes.
+#[test]
+fn without_the_protocol_ctrl_shift_z_undoes_as_ctrl_z_and_ctrl_y_redoes() {
+    let mut app = editing_app();
+    app.invoke(Cmd::ShowSource, target(&app, PATH));
+    settle(&mut app);
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    typed(&mut app, "Zed");
+    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    app.key(ctrl('z'));
+    assert_eq!(text_of(&app), TEXT, "Ctrl+Shift+Z, sent as Ctrl+Z, undoes");
+    app.key(ctrl('y'));
+    assert!(text_of(&app).ends_with("Last line.\nZed"), "Ctrl+Y redoes");
+    app.key(ctrl('z'));
+    assert_eq!(text_of(&app), TEXT, "and undoes again");
+}
+
 /// The screen cell showing `needle` first.
 fn cell_of(app: &mut App, needle: &str) -> (u16, u16) {
     let shown = draw(app);
