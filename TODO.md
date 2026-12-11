@@ -101,11 +101,21 @@ it), then `generate-plan` and `implement-spec`.
    `docs/getting-started.md`, version numbering, a Windows logon task for
    `scryned service`, bare `scry` opening the TUI. Questions 01 and
    [questions 02](specs/022-getting-started-questions-02.md) are folded;
-   nothing is open.
+   [questions 03](specs/022-getting-started-questions-03.md) (the startup
+   query's round trip, Windows, which attempts start the local daemon, the
+   running daemon's version, Connect to this machine on a new machine, what
+   the service runs, version numbers, replacing a running `.exe`, the
+   notice on a narrow status line) are open, their recommendations the
+   working draft. Phases 01–12 are done (Scenario 17 of the
+   [walkthrough](docs/tui-walkthrough.md)); Phase 13 takes the
+   walkthrough's findings; Phase 14, developer testing, waits.
 10. [ ] Hand testing, then daily use: the [By hand](docs/platform-testing.md#by-hand)
-    rows, 016 Phase 07 and the By hand rows 017–022 add, each naming the
-    terminal or platform only a person can check, on Linux, macOS and
-    Windows. Fixes found go to a short follow-up spec, not back into a
+    rows, 016 Phase 07 and the By hand rows 017–022 add (022's are H21–H26:
+    a real install and update, the login service after a reboot, the
+    keyboard notice and keys in each terminal, the image check, the 022
+    captures, and the getting-started guide on the owner's machines), each
+    naming the terminal or platform only a person can check, on Linux,
+    macOS and Windows. Fixes found go to a short follow-up spec, not back into a
     closed one.
 11. [ ] [023 previews](specs/023-previews-spec.md)
     ([questions](specs/023-previews-questions-01.md)): JSON, YAML, TOML,

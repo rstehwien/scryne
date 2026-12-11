@@ -1164,7 +1164,7 @@ Goal: captures show 022's visible states in the three themes.
 Goal: `docs/tui-walkthrough.md` covers 022 with scenarios that run against a scratch sandbox, and the docs describe 022 as shipped.
 
 ### Tasks
-- [ ] Walkthrough Scenario 17 covers:
+- [x] Walkthrough Scenario 17 covers:
   - `install.sh` into a scratch prefix, once with a real release build;
   - the versions, and an update over a running daemon;
   - `scryned service install` and `status` with `SCRYNED_TEST_SERVICE`,
@@ -1175,11 +1175,11 @@ Goal: `docs/tui-walkthrough.md` covers 022 with scenarios that run against a scr
   - Detect profiles;
   - following `docs/getting-started.md` from Projects on, in the
     sandbox.
-- [ ] Drop "prototype" from the walkthrough's opening, and update
+- [x] Drop "prototype" from the walkthrough's opening, and update
       `docs/handoff.md`, `docs/tui-design.md` (keyboard flags, the
       notice), `docs/platform-testing.md` (By hand rows for 022),
       `TODO.md` (022's state, item 10) and `tui/mod.rs`'s module table.
-- [ ] Run every scenario against a scratch sandbox and HOME through the
+- [x] Run every scenario against a scratch sandbox and HOME through the
       terminal driver, never the developer's own, and list findings.
 
 ### Acceptance criteria
@@ -1194,6 +1194,82 @@ Goal: `docs/tui-walkthrough.md` covers 022 with scenarios that run against a scr
 ### Notes
 - Run the scenarios the way 021 Phase 14 did.
 
+### Evidence
+
+Phase 12 subagent, 2026-12-11. Drafts used: questions 03, 1 and 2 (17.4,
+17.5: the keyboard notice, Windows named as showing none), 3 (17.5: a stop
+is not undone until Reconnect), 4 (17.2: the notes repeated from the
+installed `scry version`), 5 (17.7: Connect to this machine), 6 (17.3:
+`install` starts nothing while a daemon answers), 7 (the versions printed)
+and 9 (17.4 says Phase 13 shortens the notice). Question 8 (`*.exe.old`)
+was not run: Windows is out of the scenarios.
+
+- Walkthrough (`docs/tui-walkthrough.md`): the opening no longer calls
+  `scry tui` a prototype, points at the getting-started guide and names
+  Scenario 17; 2.1 points at 17.4 for the picture and the keyboard notice.
+  New Scenario 17: 17.1 installing with a real release build and the
+  versions; 17.2 updating over a running daemon, older and of another
+  protocol; 17.3 `scryned service` status, install and uninstall through
+  `SCRYNED_TEST_SERVICE` with a home of its own; 17.4 `scry` alone with
+  piped streams and on a terminal, starting alpha, the image check's Does
+  not show and About's Turn on images; 17.5 the next start, the notice for
+  another terminal program, `scry daemon stop` with the TUI open and
+  Reconnect; 17.6 Detect profiles in the TUI and `scry profiles --detect`;
+  17.7 the getting-started guide from Projects to Recovery in an `--empty`
+  sandbox (Connect to this machine, New project… and Add folder…, a shell
+  and a draft across a quit, `scry login --url` to beta, a lost and
+  regained connection, a stopped daemon, Reconnect and Resume, the client
+  directory).
+- Docs: `docs/handoff.md` (protocol 0.3, `scry` alone, the install scripts
+  and `scryned service`, the guide; 016–021 implemented and 022 but for
+  Phase 13); `docs/tui-design.md` (Keyboard flags: the startup query, both
+  flags, Windows, the Shift restored; a new paragraph on the keyboard
+  notice; the Glyph check's picture; the local daemon started at the first
+  attempt and Reconnect; Connect to this machine when `scryned` is
+  installed; the daily-use rows marked shipped; the collisions heading no
+  longer says prototype); `docs/platform-testing.md` (a
+  `tests/getting_started.rs` row naming `scryned/tests/service.rs`; By hand
+  rows H21–H26 for 022; H19's start-up delay and push and pop tests);
+  `TODO.md` (item 9: questions 03 open, Phases 01–12 done, Phase 13 next,
+  Phase 14 waits; item 10 names H21–H26); `tui/mod.rs` (its first line no
+  longer says prototype; module table rows for 022/02, 022/03, 022/04 and
+  022/09 on `mod`, `link`, `model`, `config`, `app`, `screen`, `actions`,
+  `terminal`, `docview`, `render`, `editing`, `style`, `workspaces` and
+  `suspend`; `scripted`'s row).
+- How run: a temporary ignored integration test drove `bash` through the
+  harness's `Tty` at 172 × 48 from a command file, with `HOME`,
+  `XDG_RUNTIME_DIR`, `TMPDIR` and every world under the scratchpad,
+  `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` empty,
+  `SSH_CONNECTION` set and the host world's `SCRYNED_TEST_OPENER` and
+  Trash; `scripts/tui-sandbox.sh --dir` a scratch directory with `--bin`
+  copies of the debug programs; `scripts/install.sh` only with `--prefix`
+  in the scratchpad (one real release build with a scratch `HOME`, then
+  `--bin app/target/release`); `scryned service` only with
+  `SCRYNED_TEST_SERVICE` and a scratch home. Two passes: an exploring one
+  (17.7 was first run with the installed programs and a fresh scratch
+  home, then in the `--empty` sandbox as written), then 17.1–17.6 as
+  written. Every daemon started was stopped by its own PID or `scry daemon
+  stop`; the developer's two default-sandbox daemons were left alone. The
+  test and the scratch directory are gone. Not run: Windows, the real
+  service and `systemctl --user status` (17.3's last check), and Add
+  workspace… (Scenario 13.5 covers it).
+- Expected lines corrected to what ran: 17.5 step 4 (the started line
+  waits behind the keyboard notice until a key); 17.7 step 4 (Ctrl+K /,
+  as the focused shell takes Ctrl+P).
+- Findings, 022's own (added to Phase 13): the started line lost behind
+  the image check's answer; Reconnect's started line replaced at once by a
+  lost session's tab; `tui-sandbox.sh` and a daemon `scry tui` started;
+  the notice cut at 172 columns too (added to Phase 11's task); `scry
+  daemon retire` named without `--rev`; the guide on `scry login` and a
+  running `scry`; "prototype" in the Scripted scenarios' text.
+- Tests added: none. Test count: 1287 before, 1287 after.
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass (1287 passed, 0 failed); wasm32 `scryne-protocol` and
+  `scryne-client` pass; Windows clippy and build pass; `cargo audit` pass
+  (8 allowed warnings); `cargo deny check licenses` pass.
+- Developer observations added to Phase 14: none (its rows already cover
+  H21–H26; `docs/platform-testing.md` lists them as By hand rows).
+
 ## Phase 13 - Findings from Phase 12
 
 Runs before Phase 14, which stays deferred. Takes the Phase 12 findings
@@ -1202,12 +1278,81 @@ that are 022's own; its tasks are filled in when Phase 12 reports.
 Goal: install, services, starting, the terminal checks and the guide behave as the walkthrough describes.
 
 ### Tasks
-- [ ] (Filled in from Phase 12's findings, one task and test each.)
 - [ ] Phase 11 finding: at 120 columns the status line cuts the keyboard
-      notice after Ctrl+Shift+P's alternative. Show the short form
+      notice after Ctrl+Shift+P's alternative (Phase 12: at 172 columns
+      too, after `Ctrl+Shift+F (F…`). Show the short form
       (draft answer to `022-getting-started-questions-03.md` question 9);
       About and Keyboard shortcuts keep the full text. Test at 120 columns;
-      update `41-first-start`.
+      update `41-first-start` and walkthrough 17.4's expected line.
+- [ ] The started line lost behind the image check (walkthrough 17.4 step
+      4). On a first start with the local daemon stopped and the image
+      question asked (`COLORTERM=truecolor`), answering Does not show
+      shows `Inline images off: About's Turn on brings them back`, and no
+      later key ever shows `Started scryned on this machine`. Without the
+      image question the line shows once the Glyph check closes. Test in
+      `tests/getting_started.rs`: a sandbox with alpha stopped,
+      `SCRYNED_BIN` the built `scryned`, `World::fresh_client_state`,
+      `COLORTERM=truecolor`; answer Does not show, press ↓, expect the
+      started line. Drop 17.4's note.
+- [ ] Reconnect's started line replaced at once (walkthrough 17.7 step 8;
+      the guide's Recovery). With a terminal tab of an alpha session open,
+      `scripts/tui-sandbox.sh --stop alpha`, then Reconnect: alpha starts,
+      and `Shell · atlas: No such session` (the tab's attachment to the
+      lost session) replaces `Started scryned on this machine` before it
+      is drawn. Phase 08 says the started line replaces other notices; a
+      lost session's attachment failure should not take its place. Test
+      in `tests/getting_started.rs`: a shell started and shown in atlas,
+      alpha stopped, Reconnect; the status line shows the started line.
+      Drop 17.7's note.
+- [ ] `scripts/tui-sandbox.sh` and a daemon `scry tui` started
+      (walkthrough 17.4 step 1 onwards, 17.5 step 5, 17.7 step 10). The
+      script knows a daemon only by its PID file, which a daemon `scry
+      tui` (or Reconnect) started has not got: `--stop alpha` prints
+      nothing and leaves it running; the next `--no-tui` (or a run without
+      `--reset`) deletes the running daemon's `endpoint.json`, fails with
+      `alpha did not start` (its log: `another scryned already serves this
+      workspace`) and leaves it running without a descriptor; `--reset`
+      removes its directory under it. Find a running sandbox daemon by its
+      descriptor or log (`scryned[PID]`) as well, stop it, and never delete
+      a live daemon's descriptor; the same in `tui-sandbox.ps1`. Test in
+      `tests/platform.rs`: build the sandbox `--no-tui`, `--stop alpha`,
+      start alpha with `scryned start` in alpha's environment, then
+      `--stop alpha` stops it and `--no-tui` starts alpha again. Then
+      17.4, 17.5 and 17.7 stop alpha with `--stop` instead of `scry daemon
+      stop`.
+- [ ] `scry daemon retire` named without `--rev` (walkthrough 17.2). The
+      notes of `install.sh`, `install.ps1` and `scry version` say
+      `` `scry daemon retire` lets the daemon exit… ``, but that command
+      line exits 2 (`--rev <REV>` is required); the other-protocol note
+      names `scry daemon stop` the same way. Name the commands as they run
+      (`scry daemon inspect`, then `scry daemon retire --rev …`), or point
+      at the guide's Install section. Test in `tests/cli.rs`: every
+      backquoted `scry` command in a `note` line parses with
+      `scry::cli::parses`, for the older and the other-protocol daemon.
+- [ ] The guide on `scry login` and a running `scry` (walkthrough 17.7
+      step 6). `docs/getting-started.md`'s Remote workspaces says only that
+      `scry use` makes a profile current, but `scry login NAME …` makes the
+      new profile current too (`run::keep`), so the next `scry daemon …`
+      goes to the remote daemon; and "Its workspace joins the navigator"
+      holds for Add workspace…, while a profile made on the command line
+      shows in a running `scry` only at its next start. Say both. Test in
+      `tests/docs.rs`: the Remote workspaces section names `scry use` after
+      `scry login` and says a running `scry` shows the profile at its next
+      start.
+- [ ] "Prototype" in the Scripted scenarios (spec Goal: nothing calls
+      `scry tui` a prototype). The scripted dialogs start `Scripted: this
+      protocol and prototype do not do this yet` (`tui/scripted.rs`), and
+      the Scripted scenarios command's description reads `Labeled dialogs
+      for what this prototype does not do` (`tui/commands.rs`); walkthrough
+      Scenario 7 quotes the first. Test: a `scry` unit test that no
+      command's label or description and no scripted dialog's text contains
+      "prototype"; update `editing/tests.rs`'s expected text and Scenario
+      7.
+
+- [ ] Walkthrough extras taken in here: `tui-sandbox.sh --no-tui` prints
+      its `--stop` hints with the `--dir` it was given; `docs/handoff.md`
+      no longer says client editing is unimplemented, and `TODO.md`'s
+      "Where things stand" rows for 016–022 match the plans' Status lines.
 
 ### Acceptance criteria
 - One test per task, red before the fix.

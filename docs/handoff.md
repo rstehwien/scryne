@@ -2,14 +2,19 @@
 
 ## Current implementation
 
-The Rust workspace is in `app/`. It builds `scryned`, which serves
-[protocol 0.2](scryned-protocol.md) over WSS, the I/O-free client core
-`scryne-client`, `scryne-protocol`, `scryne-status` and the command-line client
-`scry`. Build and run instructions are in [app/README](../app/README.md).
-[Spec 013](../specs/013-scryned-spec.md) and its [plan](../specs/013-scryned-plan.md)
-record what is implemented, its evidence and the platform runs still awaited.
-No desktop client is built on 0.2 yet; the desktop application that used
-protocol 0.1 is in the commit tagged `gpui-protocol-0.1-final`.
+The Rust workspace is in `app/`. It builds `scryned` 0.3, which serves
+[protocol 0.3](scryned-protocol.md) over WSS, the I/O-free client core
+`scryne-client`, `scryne-protocol`, `scryne-status` and `scry`, the client:
+`scry` alone is the terminal UI (`scry tui`), and with a command the
+command line. `scripts/install.sh` and `install.ps1` build and install both
+programs from a checkout, and `scryned service` starts the daemon at login;
+[getting started](getting-started.md) takes a developer from there to agents
+on their own projects. Build and run instructions are in
+[app/README](../app/README.md). [Spec 013](../specs/013-scryned-spec.md) and
+its [plan](../specs/013-scryned-plan.md) record the daemon's implementation,
+its evidence and the platform runs still awaited; specs 014–022 record
+`scry tui`'s. No desktop client is built on 0.3 yet; the desktop application
+that used protocol 0.1 is in the commit tagged `gpui-protocol-0.1-final`.
 
 ## Target design
 
@@ -39,12 +44,15 @@ marks each gap 013 closed, and those still waiting on developer evidence.
 
 ## Continue work
 
-The Scry TUI prototype, [spec 014](../specs/014-tui-prototype-spec.md), is closed:
-it runs the [TUI design](tui-design.md) against live sandbox daemons. Next, toward
-daily use of `scry tui`: [016 file operations](../specs/016-file-operations-spec.md) and
-draft recovery, then 017–022 (visual design, navigator, arrangement, editing,
-protocol 0.3, getting started), as listed in [TODO](../TODO.md). Client editing
-and previews follow [client editing](client-editing.md).
+`scry tui`, first built as the prototype of [spec 014](../specs/014-tui-prototype-spec.md),
+runs the [TUI design](tui-design.md) against live daemons. Specs 016–021
+(file operations and draft recovery, visual design, navigator, arrangement,
+editing, protocol 0.3) are implemented, each with its scenarios in the
+[walkthrough](tui-walkthrough.md), and so is 022 (getting started) but for
+its Phase 13, which takes Scenario 17's findings. Next is the developer's
+hand testing on their own machines, then daily use, as listed in
+[TODO](../TODO.md). Client editing and previews follow
+[client editing](client-editing.md).
 
 [TODO](../TODO.md) owns unfinished product work. Numbered specs and Git retain
 decision/implementation history. The developer owns review, commits and delivery.

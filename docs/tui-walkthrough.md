@@ -1,8 +1,10 @@
 # Scry TUI walkthrough
 
-A hands-on guide to the `scry tui` prototype of spec 014
+A hands-on guide to `scry tui`, first built in spec 014
 ([spec](../specs/014-tui-prototype-spec.md), [plan](../specs/014-tui-prototype-plan.md)).
-Each scenario below covers one spec area against two throwaway sandbox
+To install Scryne and start on your own projects, follow
+[getting started](getting-started.md) instead; this guide runs against a
+sandbox. Each scenario below covers one spec area against two throwaway sandbox
 workspaces. Phase 08 of the plan lists the observations to record and points
 back to these scenario numbers. Scenarios 9 and 10 cover spec 016's file and
 folder operations and draft recovery
@@ -19,7 +21,12 @@ files and scratches
 and Scenario 16 spec 021's protocol 0.3: daemon settings, detected launch
 profiles, the Git program, opening on the host, resize admission and folder
 completion
-([spec](../specs/021-protocol-next-spec.md), [plan](../specs/021-protocol-next-plan.md)).
+([spec](../specs/021-protocol-next-spec.md), [plan](../specs/021-protocol-next-plan.md)),
+and Scenario 17 spec 022's getting started: the install script, versions,
+`scryned service`, starting Scry and its daemon, the keyboard and image
+checks, Detect profiles, and the getting-started guide followed in the
+sandbox
+([spec](../specs/022-getting-started-spec.md), [plan](../specs/022-getting-started-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -195,6 +202,10 @@ Spec area: Layout and discovery 2 and 6.
   context menu's title separate with `>` (`alpha > atlas`).
 - The choice is saved in `app/target/tui-sandbox/client/tui.toml` and the check
   does not return on the next start without `--reset`.
+- With a graphics protocol, or half blocks under truecolor, the check also
+  draws a picture and asks whether it shows. In a terminal without the
+  kitty keyboard protocol, the status line names the keys it cannot send.
+  Scenario 17.4 covers both.
 
 ### 2.2 Overrides and narrow widths
 
@@ -2688,6 +2699,305 @@ covers it with the harness's `sshd`.
   answer it in this terminal`.
 - Step 2: `scry tui` hands the terminal to `ssh`, which asks; answered, it
   takes the terminal back, and the band reads `ssh ●`.
+
+## 17. Getting started: installing, the daemon, the first start and the guide
+
+Spec area: 022 Versions 1, Install 1–3, Starting the daemon 1, 3 and 4,
+Terminal checks 2–5, Documentation 2; plan Phase 09's Detect profiles
+([spec](../specs/022-getting-started-spec.md), [plan](../specs/022-getting-started-plan.md)).
+
+Run each in a window about 172 columns by 48 rows. "The sandbox's
+environment" means the `export` of Scenario 9.8 step 1, run from the
+repository root in that terminal, which puts the sandbox's `scry` and
+`scryned` first on `PATH`. Nothing here installs into `~/.local/bin` or sets
+up a login service: installs go to `app/target/install-try`, and
+`scryned service` runs with a home of its own under the sandbox. Test
+variables stand in for what a sandbox cannot be, as in the tests:
+
+- `SCRYNED_TEST_VERSION` makes a `scryned` claim another version of its
+  own, and `SCRYNED_TEST_PROTOCOL_VERSION` another protocol version.
+- `SCRYNED_TEST_SERVICE` names a file where `scryned service` writes each
+  `systemctl`, `launchctl` or `loginctl` command line it would run, and runs
+  none. On a system with no unit loaded and linger off, as it answers its
+  own queries.
+- `SCRY_TEST_KEYBOARD=missing` makes `scry tui` act as in a terminal
+  without the kitty keyboard protocol, whatever the terminal: the notice
+  shows even in Ghostty or kitty. On Windows it is ignored, and no notice
+  shows.
+
+On Windows, `install.ps1` and the logon task are not covered here: the
+[guide](getting-started.md#windows) and the platform tests cover them. Not
+run by the agent.
+
+### 17.1 Installing, and the versions
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`, and the sandbox's
+   environment.
+2. `scripts/install.sh --prefix app/target/install-try`. It takes a few
+   minutes: a release build of both programs.
+3. `ls app/target/install-try`, then `app/target/install-try/scry --version`
+   and `app/target/install-try/scryned version`.
+4. Run step 2 again, with `--bin app/target/release` this time, and `ls`
+   again.
+
+**Expected:**
+- Step 2: `install: building scry and scryned (release)`, cargo's output,
+  then `install: installed scry and scryned in …/app/target/install-try`,
+  `scry 0.1.0 (protocol 0.3, build dev)`, `scryned 0.3.0 (protocol 0.3,
+  build dev)`, and `install: …/app/target/install-try is not on PATH; add
+  it in your shell's profile, for example: export PATH="…:$PATH"`. Nothing
+  more: alpha's daemon is as new as the installed `scryned`.
+- Step 3: `scry` and `scryned` only, and the same two version lines.
+- Step 4: no build, the same lines, and still only the two programs. A
+  directory that is on `PATH` is not mentioned.
+
+### 17.2 Updating over a running daemon
+
+Continues from 17.1, in the same terminal.
+
+1. Install a `scryned` that claims to be newer than alpha's:
+   ```
+   SCRYNED_TEST_VERSION=0.3.9 scripts/install.sh --prefix app/target/install-try --bin app/target/release
+   SCRYNED_TEST_VERSION=0.3.9 app/target/install-try/scry version
+   ```
+2. Start alpha again, speaking protocol 0.2, and install again:
+   ```
+   scripts/tui-sandbox.sh --stop alpha
+   SCRYNED_TEST_PROTOCOL_VERSION=0.2 scripts/tui-sandbox.sh --no-tui
+   scripts/install.sh --prefix app/target/install-try --bin app/target/release
+   app/target/install-try/scry version
+   ```
+
+**Expected:**
+- Step 1: the script prints `scryned 0.3.9 (protocol 0.3, build dev)` and
+  ends with `install: scryned 0.3.9 is installed and the running daemon is
+  0.3.0: `scry daemon retire` lets the daemon exit once its sessions end,
+  and the next start runs 0.3.9`. Alpha keeps running. `scry version`
+  prints `scry 0.1.0  protocol 0.3`, the `scryned` and `git` lines for
+  alpha, and the same sentence after `note`.
+- Step 2: the script ends with `install: the running scryned speaks
+  protocol 0.2 and this scry 0.3, so this scry cannot reach it: with a scry
+  of protocol 0.2, `scry daemon retire` lets it exit once its sessions end,
+  or `scry daemon stop` ends them now`. `scry version` prints `scryned
+  unreachable: this scry speaks protocol 0.3 and the daemon protocol 0.2: …`
+  and the same `note`.
+- The next `--reset` starts alpha at protocol 0.3 again.
+
+### 17.3 `scryned service`, recorded
+
+Linux and macOS.
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`, and the sandbox's
+   environment. Then give `scryned service` a home of its own, and record
+   its commands:
+   ```
+   try="$PWD/app/target/tui-sandbox/home"; mkdir -p "$try"
+   export SCRYNED_TEST_SERVICE="$PWD/app/target/tui-sandbox/service.jsonl"
+   HOME="$try" XDG_CONFIG_HOME= scryned service status
+   HOME="$try" XDG_CONFIG_HOME= scryned service install
+   HOME="$try" XDG_CONFIG_HOME= scryned service status
+   ```
+2. `cat app/target/tui-sandbox/service.jsonl`, and the definition: on Linux
+   `cat "$try/.config/systemd/user/scryned.service"`, on macOS
+   `cat "$try/Library/LaunchAgents/com.scryne.scryned.plist"`.
+3. Stop alpha, and install again with no daemon answering; then uninstall:
+   ```
+   scripts/tui-sandbox.sh --stop alpha
+   : > "$SCRYNED_TEST_SERVICE"
+   HOME="$try" XDG_CONFIG_HOME= scryned service install
+   HOME="$try" XDG_CONFIG_HOME= scryned service uninstall
+   cat "$SCRYNED_TEST_SERVICE"; ls "$try/.config/systemd/user"
+   unset SCRYNED_TEST_SERVICE
+   ```
+
+**Expected:**
+- Step 1, on Linux: `status` says `scryned.service: not installed` and
+  `daemon: running at wss://127.0.0.1:…/rpc`. `install` says `wrote
+  …/home/.config/systemd/user/scryned.service`, `enabled scryned.service:
+  systemd starts scryned at login and restarts it when it fails`, that a
+  scryned already answers so it `starts at the next login instead of now`,
+  then `linger is off: …` and `to start it at boot and keep it running, run
+  `loginctl enable-linger` (scryned does not run it)`. The second `status`
+  says `installed at …`, `systemd: unknown` (the recorder loads nothing)
+  and the daemon's line. On macOS the same with the agent `com.scryne.scryned`
+  and `launchctl`, and no linger lines.
+- Step 2: the recorded commands, one JSON array per line: `systemctl --user
+  daemon-reload`, `enable scryned.service`, the `loginctl show-user …
+  Linger` query and `is-active`; no `start`, and never `enable-linger`. The
+  unit runs `ExecStart=…/scryned serve` (the `scryned` that ran `install`),
+  with `Environment=SCRYNED_SERVICE=scryned`, alpha's `SCRYNED_STATE_DIR`
+  and `SCRYNED_CONFIG`, and `Restart=on-failure`.
+- Step 3: `install` says `started scryned.service` (only recorded), and the
+  file holds `systemctl --user start scryned.service`. `uninstall` says
+  `stopped and disabled scryned.service` and `removed …`, recorded as
+  `disable --now` then `daemon-reload`; the folder is empty. Nothing ran:
+  `systemctl --user status scryned` knows no such unit.
+
+### 17.4 `scry` alone, starting alpha, and the first-start checks
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`, then
+   `scripts/tui-sandbox.sh --stop alpha`, and the sandbox's environment.
+2. `scry </dev/null; echo $?`, then `scry help | head -1; echo $?`.
+3. `COLORTERM=truecolor SCRY_TEST_KEYBOARD=missing scry`.
+4. Choose `unicode` (2), press → to Does not show, and Enter. Press ↓.
+5. About (Ctrl+K ? a). Turn on images (`t`, or click it). Quit (Ctrl+Q).
+6. `cat app/target/tui-sandbox/client/tui.toml`.
+
+**Expected:**
+- Step 2: with no terminal, `scry` prints its help and exits 2; `scry help`
+  starts `The scryned command-line client. With no command on a terminal,
+  `scry tui`.` and exits 0.
+- Step 3: `scry` alone is `scry tui`. It starts alpha's daemon, which was
+  stopped, and both bands connect. (It never starts a daemon for a remote
+  route such as beta's; `tests/getting_started.rs` checks that.)
+  The Glyph check draws a picture of colour bands below the glyph rows
+  (`Does a picture show at the left? Images use half blocks.`, `› Shows
+  Does not show`). The status line reads `Keys this terminal cannot send:
+  Ctrl+Shift+P (Command palette: F1 or Ctrl+P), Ctrl+Shift+Z (Redo:
+  Ctrl+Y), Ctrl+Shift+F (…`, cut at the window's width (Phase 13 shortens
+  it).
+- Step 4: `Inline images off: About's Turn on brings them back`. After ↓,
+  `Started scryned on this machine`. (Phase 13: today that line is lost
+  behind the image notice; without the image question, it shows once the
+  Glyph check closes.)
+- Step 5: About's `Keyboard: no kitty keyboard protocol. Keys this terminal
+  cannot send:`, a line per key with its alternative, `Ghostty, kitty,
+  WezTerm and iTerm2 send them.`, then `Images: off` and `[ Turn on images
+  ]  [ Close ]`. Turn on says `Inline images on; the next start detects the
+  terminal's graphics again`.
+- Step 6: `glyphs = "unicode"` and `[documents]` `inline-graphics = true`.
+
+### 17.5 The next start, another terminal, and Reconnect
+
+Continues from 17.4, with alpha's daemon the one `scry` started.
+
+1. `SCRY_TEST_KEYBOARD=missing scry`. Quit (Ctrl+Q).
+2. `TERM_PROGRAM=Apple_Terminal SCRY_TEST_KEYBOARD=missing scry`.
+3. From another terminal, with the sandbox's environment:
+   `scry daemon inspect`, then `scry daemon stop --rev` with the revision
+   it printed. Wait ten seconds.
+4. Reconnect workspace (Ctrl+K p r) on alpha's band, then press ↓. Quit
+   (Ctrl+Q), and `grep told app/target/tui-sandbox/client/tui-state.toml`.
+5. Stop both daemons: `scry daemon inspect` and `scry daemon stop --rev …`
+   for alpha, which `scry` started, then `scripts/tui-sandbox.sh --stop beta`.
+
+**Expected:**
+- Step 1: no Glyph check and no keyboard notice: both were answered for
+  this terminal program. The status line says only where input goes.
+- Step 2: the keyboard notice again: it is kept per terminal program,
+  `TERM_PROGRAM`, or `TERM` where that is unset.
+- Step 3: `stopped …`. Alpha's band reads `local ◌ stale ⊘`, `no local
+  daemon is running · retry in N s`, and stays so through every retry: only
+  the first attempt and Reconnect start the daemon, so a stop is not undone.
+- Step 4: the band connects. The keyboard notice stays until a key, then
+  `Started scryned on this machine`, which waited behind it. The file lists the terminal programs told, the one 17.4 ran in and
+  `Apple_Terminal`.
+- Step 5: `scripts/tui-sandbox.sh --stop` does not stop a daemon `scry`
+  started (Phase 13), hence `scry daemon stop`.
+
+### 17.6 Detect profiles
+
+1. `scripts/tui-sandbox.sh --reset --no-tui`, and the sandbox's
+   environment. Turn on profile detection on alpha with the sandbox's
+   `bin` on its `PATH`, and wait five seconds:
+   ```
+   mkdir -p app/target/tui-sandbox/bin
+   f=app/target/tui-sandbox/alpha/settings.toml
+   { printf 'profileDetection.enabled = true\nenv.PATH = "%s/app/target/tui-sandbox/bin:/usr/bin:/bin"\n' "$PWD"
+     grep -v '^profileDetection' "$f"; } > "$f.new" && mv "$f.new" "$f"
+   ```
+2. Make the stand-in for Claude Code of Scenario 16.2 step 1. Then `scry
+   tui --glyphs unicode`, select `atlas`, and New agent here (Ctrl+K a n).
+   Press Esc.
+3. Detect profiles (Ctrl+K a d). New agent here again; press Esc. Quit.
+4. ```
+   rm app/target/tui-sandbox/bin/claude
+   scry profiles --detect
+   scry profiles --detect
+   ```
+5. `scripts/tui-sandbox.sh --stop`.
+
+**Expected:**
+- Step 2: the picker lists Fixture agent and Add an agent only: the daemon
+  looked on its `PATH` when its settings changed, before `claude` was
+  there.
+- Step 3: `Detect profiles on alpha: Claude Code appeared`. The picker now
+  lists `Claude Code  detected · …/tui-sandbox/bin/claude` after Fixture
+  agent.
+- Step 4: the first prints `removed  claude`, then the profiles: `shell`,
+  `fixture-agent` and the shells detected, such as `bash  Bash  shell
+  detected  /usr/bin/bash`. The second prints the list alone. With nothing
+  changed, Detect profiles in the TUI says `Detect profiles on alpha:
+  nothing changed`.
+
+### 17.7 The getting-started guide, from Projects on
+
+Follows [getting started](getting-started.md) from Projects to Recovery on
+the sandbox's daemons: alpha as this machine's and beta as a remote one.
+
+1. `scripts/tui-sandbox.sh --reset --empty --no-tui`; note beta's URL,
+   workspace ID and pin it prints. The sandbox's environment.
+2. `scry`. Answer the Glyph check with Enter. Connect to this machine.
+3. New project… (Ctrl+K p p): name `atlas`, then ↓ and the repository's
+   full path followed by `/app/target/tui-sandbox/work/alpha/at`. Press
+   Tab, type `/`, and Enter. With `atlas` selected, Add folder… (Ctrl+K p
+   d): `…/work/alpha/notes`, Enter.
+4. New shell here (Ctrl+K a t), Enter, and run `echo before-quit`. Open
+   README.md (Ctrl+K /, as the shell has the keys, then Backspace, `README`,
+   Enter), click Source, and type
+   ` (draft)` at the end of its first line. Quit (Ctrl+Q).
+5. `scry` again.
+6. From another terminal with the sandbox's environment, make a profile
+   for beta as the guide's Remote workspaces does, with beta's values from
+   step 1:
+   ```
+   secret=$(SCRYNED_STATE_DIR="$PWD/app/target/tui-sandbox/beta/state" \
+     SCRYNED_CONFIG="$PWD/app/target/tui-sandbox/beta/settings.toml" scryned token new --label laptop | tail -1)
+   printf '%s\n' "$secret" | scry login desk --url URL --workspace ID --pin sha256:PIN
+   scry --connection desk ls
+   scry use local
+   ```
+   Quit `scry` (Ctrl+K f q) and start it again.
+7. From the other terminal: `scripts/tui-sandbox.sh --stop beta`. Then
+   `scripts/tui-sandbox.sh --empty --no-tui`.
+8. From the other terminal: `scripts/tui-sandbox.sh --stop alpha`. Reconnect
+   workspace (Ctrl+K p r) on `local`. Select the shell's row and Resume
+   agent or shell (Ctrl+K a u).
+9. Quit (Ctrl+K f q). `ls app/target/tui-sandbox/client`.
+10. Stop alpha, which Reconnect started: `scry daemon inspect`, `scry ls`,
+    and `scry daemon stop --rev REV --session ID` with the running shell's
+    ID. Then `scripts/tui-sandbox.sh --stop beta`.
+
+**Expected:**
+- Step 2: the navigator opens on `No workspaces.` with Add workspace… and
+  Connect to this machine. Connect makes the profile `local` (`Added
+  workspace local`) and connects at once: alpha's daemon was running.
+- Step 3: the Folder field completes to the common part of `atlas/` and
+  `atlas-remote.git/`; `/` then lists `atlas`'s folders. `Created project
+  atlas in local with …`, then `Added …/notes to atlas`; atlas's Files
+  lists both folders, `atlas` with its branch.
+- Step 4: the shell starts in atlas's folder; the tab turns to `Editing
+  draft` with `●`.
+- Step 5: the shell is still running, `before-quit` on its screen, and
+  README.md opens on its draft: `Editing draft · restored from the last
+  run`, and the status line `Restored a draft from the last run: README.md
+  · checked against the file once connected`.
+- Step 6: `desk` and beta's workspace ID; `ls` prints nothing (beta runs no
+  session). `scry login` makes the new profile current, so `scry use local`
+  goes back. The running `scry` shows no `desk` band until it starts again
+  (Phase 13 for the guide); then `desk` (`wss ●`) lists no project, beside
+  `local`.
+- Step 7: `desk` reads `wss ◌ stale ⊘`, `cannot reach wss://…: Connection
+  refused … · retry in N s`; once beta runs again, `●` by itself, at the
+  next retry. `local` is untouched.
+- Step 8: `local` reads `no local daemon is running · retry in N s`.
+  Reconnect starts alpha (`Started scryned on this machine`; Phase 13: an
+  open tab's `Shell · atlas: No such session` replaces it at once). The
+  shell reads `○ lost`, under a SHELLS group once Resume adds the new one:
+  `Resumed Shell`. The project, its folders and the draft are kept.
+- Step 9: `profiles.json`, `tui.toml`, `tui-state.toml`, `recovery`,
+  `secrets.json` and their locks: `SCRYNE_CLIENT_DIR` holds both of Scry's
+  directories, as the guide's Files says.
 
 ## Checking without an interactive terminal
 
