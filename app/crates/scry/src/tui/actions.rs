@@ -29,6 +29,11 @@ const ROLES: [Role; 4] = [Role::Agent, Role::Document, Role::Terminal, Role::Scr
 /// The command palette's title.
 pub const PALETTE: &str = "Command palette";
 
+/// Whether an item is a file, not a folder, project or session.
+fn is_file(item: &Item) -> bool {
+    matches!(item, Item::Change { .. } | Item::File { .. } | Item::Entry { folder: false, .. })
+}
+
 impl App {
     /// The target of a command opened from the focused panel: the selected
     /// navigator row or attention item, or the focused view.
@@ -285,7 +290,7 @@ impl App {
                 if needs == Needs::ResourceTab && fixed {
                     return Err("Projects and Attention are not views of a resource".into());
                 }
-                if fixed && matches!(cmd, Cmd::CloseView | Cmd::CloseTab) {
+                if fixed && cmd == Cmd::CloseView {
                     return Err("Projects and Attention stay open; hide their area instead".into());
                 }
             }
@@ -296,6 +301,17 @@ impl App {
             }
             Cmd::RenameSession | Cmd::MoveSession | Cmd::EndSession | Cmd::ResumeSession | Cmd::RemoveSession => {
                 self.check_session(cmd, target)
+            }
+            Cmd::OpenToSide if matches!(target.item, Item::Session { .. }) => {
+                Err("Open to the side opens a file; Open opens an agent or shell".into())
+            }
+            Cmd::ShowChanges if is_file(&target.item) => self.file_changed(&target.item),
+            Cmd::RevealInFiles if self.place(&target.item).is_some_and(|place| place.project.is_none()) => {
+                Err(format!("{} is in no project's Files", self.breadcrumb(target)))
+            }
+            Cmd::CloseOthers if target.tab.is_some_and(|tab| self.others(tab).is_empty()) => {
+                let group = target.tab.and_then(|tab| self.panels().tab(tab)).map(|tab| tab.group.clone());
+                Err(format!("{} has no other tab to close", self.live().label(&group.unwrap_or_default())))
             }
             Cmd::DismissAttention if self.dismissal(&target.item).is_none() => {
                 Err("nothing to dismiss: it needs no attention".into())
@@ -321,6 +337,41 @@ impl App {
             Cmd::NextInput if self.next_input().is_none() => Err("nothing needs input".into()),
             _ => Ok(()),
         }
+    }
+
+    /// Whether a file's Show changes has a diff to show: a changed file, or
+    /// a file Git reports changes for under its root.
+    fn file_changed(&self, item: &Item) -> Result<(), String> {
+        if matches!(item, Item::Change { .. }) {
+            return Ok(());
+        }
+        let place = self.place(item).ok_or("where it is on its host is not known yet")?;
+        let changed = self
+            .workspace(&place.workspace)
+            .and_then(|space| Some(space.changes_under(space.row("root", &place.root)?)))
+            .is_some_and(|changes| changes.contains_key(&place.segments));
+        if changed { Ok(()) } else { Err("no changes: Git reports none for it".into()) }
+    }
+
+    /// Show changes on a file: it opens, showing Diff.
+    fn show_file_changes(&mut self, item: &Item) {
+        let Some((resource, ..)) = self.openable(item) else { return };
+        self.open_item(item);
+        if let Some(tab) = self.panels().find(&resource) {
+            self.present(tab, Presentation::Diff);
+        }
+    }
+
+    /// Reveal in Files: selects a file or folder in its project's Files,
+    /// the project active and the folders above it expanded, and focuses
+    /// Projects.
+    fn reveal_in_files(&mut self, item: &Item) {
+        let Some(place) = self.place(item) else { return };
+        let Some(project) = place.project.clone() else { return };
+        self.activate_project(&place.workspace, &project);
+        self.nav_mut().reveal_entry(&place.workspace, &project, &place.root, &place.segments, place.folder);
+        self.reveal(&Resource::Projects);
+        self.mark_dirty();
     }
 
     /// The group an arrangement command acts on: the one it came from, or
@@ -365,6 +416,9 @@ impl App {
                 self.nav_mut().toggle_focus_mode();
                 self.notify(if self.nav().focus_mode { "Focus mode on" } else { "Focus mode off" });
             }
+            Cmd::ShowChanges if is_file(&target.item) => self.show_file_changes(&target.item),
+            Cmd::OpenToSide => self.open_to_side(&target.item),
+            Cmd::RevealInFiles => self.reveal_in_files(&target.item),
             Cmd::ActivateProject | Cmd::ShowChanges | Cmd::ShowAllFiles => match self.resolve_project(&target) {
                 Some((workspace, project)) => {
                     self.activate(&workspace, &project);
@@ -449,11 +503,12 @@ impl App {
                 }
             }
             Cmd::MovePanel => self.move_picker(tab, target),
-            Cmd::CloseView | Cmd::CloseTab => {
+            Cmd::CloseView => {
                 if !self.guard_close(tab) {
                     self.close_tab(tab);
                 }
             }
+            Cmd::CloseOthers => self.close_others(tab),
             Cmd::NextTab => self.cycle_tab(true),
             Cmd::PreviousTab => self.cycle_tab(false),
             Cmd::FocusPicker => self.focus_picker(target),
@@ -538,7 +593,11 @@ impl App {
                     self.open_attention(&item);
                 }
             }
-            Cmd::GoToAttention => self.reveal(&Resource::Attention),
+            Cmd::GoToAttention => {
+                self.reveal(&Resource::Attention);
+                let items = attention::items(self.workspaces());
+                self.panel_mut().select_first(&items);
+            }
             Cmd::Palette => self.open_palette(target, None),
             Cmd::ContextActions => self.open_context(target, None),
             Cmd::ShortcutHelp => self.open_overlay(Overlay::Help { top: 0 }),
@@ -847,6 +906,8 @@ impl App {
                     {
                         self.activate(&home.workspace, &project);
                     }
+                    // Chosen again, a tab the caps scrolled out comes back into view.
+                    self.strips_mut().reveal(&found.group);
                     self.set_focus(Point { group: found.group, tab: Some(tab) });
                 }
             }
@@ -1058,7 +1119,7 @@ impl App {
                 choice
             })
             .collect();
-        self.picker("Open panel", "Open panels", choices, target);
+        self.picker("Go to tab", "Open tabs", choices, target);
     }
 
     /// The active project's changed files and folders: label, detail, item.

@@ -72,6 +72,12 @@ impl Strips {
         Fitted { first, shown: fitting(widths, first, room), overflow: true }
     }
 
+    /// The next fit scrolls a group's strip to its selected tab even if
+    /// that tab was shown before: a tab chosen again, as Go to tab does.
+    pub fn reveal(&mut self, group: &str) {
+        self.revealed.remove(group);
+    }
+
     /// Scrolls a group's strip one tab toward its end or its start; the
     /// next fit keeps it in range.
     pub fn scroll(&mut self, group: &str, forward: bool) {
@@ -117,6 +123,12 @@ mod tests {
         assert_eq!(strips.fit("g", &widths, Some((0, 10)), 16), Fitted { first: 3, shown: 2, overflow: true });
         // Once everything fits again, the strip starts over.
         assert_eq!(strips.fit("g", &widths, Some((0, 10)), 40).first, 0);
+        assert_eq!(strips.fit("g", &widths, Some((4, 14)), 16).first, 3);
+        // The caps scrolled the selected tab out; chosen again, it is shown.
+        strips.scroll("g", false);
+        strips.scroll("g", false);
+        assert_eq!(strips.fit("g", &widths, Some((4, 14)), 16).first, 1);
+        strips.reveal("g");
         assert_eq!(strips.fit("g", &widths, Some((4, 14)), 16).first, 3);
     }
 

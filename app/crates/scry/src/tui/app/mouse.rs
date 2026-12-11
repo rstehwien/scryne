@@ -556,6 +556,15 @@ impl App {
                 self.right_click(hit, x, y);
                 Vec::new()
             }
+            // A middle press on a tab closes it, as Close does: a draft asks.
+            MouseEventKind::Down(MouseButton::Middle)
+                if self.overlay.is_none()
+                    && self.menu.is_none()
+                    && let Some(Hit::Tab { group, tab } | Hit::TabClose { group, tab }) = hit =>
+            {
+                let target = self.tab_target(tab, group);
+                self.invoke(Cmd::CloseView, target)
+            }
             MouseEventKind::Drag(MouseButton::Left) => {
                 match self.pointing.drag.clone() {
                     Some(Drag::Tab { tab, from, moved }) => {

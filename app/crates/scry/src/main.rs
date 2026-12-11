@@ -767,7 +767,8 @@ async fn dispatch(cli: Cli) -> run::Result<()> {
                     ),
                 },
             };
-            scry::tui::run(&context, options).await
+            // On the heap: the TUI's state makes its future large.
+            Box::pin(scry::tui::run(&context, options)).await
         }
     }
 }

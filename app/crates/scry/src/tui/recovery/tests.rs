@@ -310,7 +310,7 @@ fn discard_releases_the_record_and_nothing_else_does() {
     app.open_recovery(held(&dir, BUDGET), true);
     settle(&mut app);
     assert!(text_of(&app).ends_with('x'));
-    app.invoke(Cmd::CloseTab, target(&app, PATH));
+    app.invoke(Cmd::CloseView, target(&app, PATH));
     assert!(draw(&mut app).contains("Close an unsaved draft?"));
     app.key(plain(KeyCode::Char('d')));
     app.checkpoint(true);

@@ -590,6 +590,47 @@ fn closing_or_quitting_with_a_draft_asks_first() {
     assert_eq!(tab_of(&app, PATH), None);
 }
 
+/// Close others closes a tab's other tabs, those with no draft at once;
+/// one draft asks as Close does, several are asked about together.
+#[test]
+fn close_others_closes_clean_tabs_at_once_and_asks_about_drafts() {
+    const B: &str = "/s/atlas/docs/b.md";
+    const C: &str = "/s/atlas/docs/c.md";
+    const D: &str = "/s/atlas/docs/d.md";
+    let mut app = editing_app();
+    select(&mut app, "one");
+    press(&mut app, KeyCode::Char(' '));
+    opened(&mut app, B, "B\n");
+    app.keep(tab_of(&app, B).unwrap());
+    opened(&mut app, C, "C\n");
+    app.keep(tab_of(&app, C).unwrap());
+    opened(&mut app, D, "D\n");
+    app.invoke(Cmd::CloseOthers, target(&app, D));
+    assert_eq!((tab_of(&app, B), tab_of(&app, C)), (None, None), "closed at once");
+    assert!(draw(&mut app).contains("Close an unsaved draft?"), "README.md's draft asks");
+    press(&mut app, KeyCode::Char('c'));
+    assert!(tab_of(&app, PATH).is_some() && tab_of(&app, D).is_some(), "Cancel keeps it open");
+
+    // A second draft: both are asked about together.
+    app.invoke(Cmd::ShowSource, target(&app, D));
+    settle(&mut app);
+    typed(&mut app, "x");
+    assert_eq!(app.docs()[&("alpha".to_string(), D.to_string())].state, State::Editing);
+    opened(&mut app, B, "B\n");
+    app.invoke(Cmd::CloseOthers, target(&app, B));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Close unsaved drafts?") && shown.contains("README.md, d.md"), "{shown}");
+    let effects = press(&mut app, KeyCode::Char('s'));
+    assert_eq!(saves(&effects).len(), 2, "each saves: {effects:?}");
+    assert!(tab_of(&app, PATH).is_some(), "closed only once saved");
+    // Discard and close them.
+    app.invoke(Cmd::CloseOthers, target(&app, B));
+    let effects = press(&mut app, KeyCode::Char('d'));
+    assert_eq!(saves(&effects), Vec::new());
+    assert_eq!((tab_of(&app, PATH), tab_of(&app, D)), (None, None));
+    assert!(tab_of(&app, B).is_some());
+}
+
 #[test]
 fn scripted_dialogs_are_labeled_and_never_produce_an_effect() {
     let mut app = editing_app();

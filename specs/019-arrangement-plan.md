@@ -244,19 +244,19 @@ questions 03, 1 (Join on any group but the navigator's, its reason) and 4
 Goal: one Close, middle-click close, the new tab and file commands, Go to tab and Go to attention behave as the spec says.
 
 ### Tasks
-- [ ] One close command: `view.close` labelled Close (Ctrl+W, `×`);
+- [x] One close command: `view.close` labelled Close (Ctrl+W, `×`);
       `view.close-tab` removed, its ID read as `view.close` from recent.
       Closing a terminal's tab never ends it.
-- [ ] `app/mouse.rs`: a middle press on a tab closes it, drafts asking.
-- [ ] New commands: Close others (the group's other tabs, drafts asking),
+- [x] `app/mouse.rs`: a middle press on a tab closes it, drafts asking.
+- [x] New commands: Close others (the group's other tabs, drafts asking),
       Open to the side and a file's Show changes (questions 03, 5), Reveal
       in Files (selects the file in its project's Files, folders expanded).
-- [ ] Open panel picker becomes Go to tab: every tab with its group and
+- [x] Open panel picker becomes Go to tab: every tab with its group and
       project; choosing switches to it.
-- [ ] Go to attention selects the first item needing input, else the
+- [x] Go to attention selects the first item needing input, else the
       first (`attention.rs`).
-- [ ] Tests that Quit is Ctrl+K f q and Ctrl+Q reaches a focused shell.
-- [ ] `tests/arrangement.rs`: overflow caps scroll and the active tab
+- [x] Tests that Quit is Ctrl+K f q and Ctrl+Q reaches a focused shell.
+- [x] `tests/arrangement.rs`: overflow caps scroll and the active tab
       stays in view; Go to tab switches across groups; a middle click
       closes; Go to attention selects the input item.
 
@@ -272,6 +272,80 @@ Goal: one Close, middle-click close, the new tab and file commands, Go to tab an
 
 ### Notes
 - Overflow caps exist (017 Phase 09); this phase adds the end-to-end test.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 03 subagent). Drafts used:
+questions 03, 5 (Open to the side, a file's Show changes); questions 01, 4
+(middle click) and 8 (Go to attention).
+
+- Modules changed: `tui/commands.rs` (`CloseView` labelled Close;
+  `CloseTab` removed and `RETIRED` maps `view.close-tab` to `view.close`
+  in `Cmd::by_id`; new `CloseOthers` `view.close-others` w k,
+  `OpenToSide` `file.open-to-side` f b, `RevealInFiles` `file.reveal`
+  f g; Open panel picker labelled Go to tab, ID `view.open-panel` kept;
+  Show changes' description); `tui/actions.rs` (`check`: Open to the
+  side refused on a session, a file's Show changes disabled "no changes:
+  Git reports none for it", Reveal in Files refused outside every
+  project, Close others refused with no other tab; `run`; `file_changed`,
+  `show_file_changes`, `reveal_in_files`; Go to tab's title and
+  `Strips::reveal` on its choice; Go to attention selects);
+  `tui/app/focus.rs` (`route_new` shared with `open_resource`,
+  `open_to_side`, `others`, `close_others`; recent IDs deduplicated on
+  load); `tui/app/mouse.rs` (a middle press on a tab runs Close);
+  `tui/editing.rs` (`draft_in`, `close_tabs`, `discard_close`;
+  `Answer::DiscardAll`, `Answer::SaveCloseAll`, "Close unsaved drafts?");
+  `tui/layout.rs` (`Live::right_of`); `tui/navigator.rs`
+  (`reveal_entry`, a pending `revealing` row selected once listed);
+  `tui/attention.rs` (`Panel::select_first`); `tui/tabstrip.rs`
+  (`Strips::reveal`); `tui/screen.rs` (help's mouse line names the
+  middle click); `main.rs` (`Box::pin` on `tui::run`, whose future grew
+  past clippy's `large_futures` size with the navigator's new field).
+- Tests added: `commands::tests::one_close_command_whose_retired_id_reads_as_it_and_quit_is_under_files`;
+  `attention::tests::the_first_item_needing_input_is_selected_else_the_first`;
+  `layout::tests::the_group_to_the_right_is_in_the_nearest_row_after_it`;
+  `app::tests::close_is_one_command_and_an_old_close_tab_in_recent_reads_as_it`,
+  `a_middle_press_on_a_tab_closes_it_and_never_ends_its_session`,
+  `close_others_closes_the_groups_other_tabs_and_is_refused_on_a_lone_tab`,
+  `open_to_the_side_opens_right_of_where_it_would_open_or_splits_one_off`,
+  `go_to_tab_lists_every_tab_with_its_group_and_project_and_switches_to_it`,
+  `go_to_attention_selects_the_first_item_that_needs_input`;
+  `browse::tests::reveal_in_files_selects_a_file_once_listed_and_show_changes_opens_a_changed_one_in_diff`;
+  `editing::tests::close_others_closes_clean_tabs_at_once_and_asks_about_drafts`;
+  `tests/arrangement.rs` `tabs_that_overflow_scroll_by_their_caps_and_go_to_tab_switches_across_groups`,
+  `a_middle_click_closes_a_tab` (SGR button 1),
+  `go_to_attention_selects_the_item_that_needs_input`. Ctrl+Q reaching a
+  focused shell and Ctrl+K f q quitting from one stay covered by
+  `app::tests::a_running_terminal_takes_every_key_but_ctrl_k` and
+  `tests/tui.rs`'s Ctrl+Q test; the new registry test checks Quit's keys
+  and category. `tabstrip::tests::an_overflowing_strip_scrolls…` gained
+  the reveal case.
+- Test count: 943 before, 956 after.
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (956);
+  both wasm32 builds pass; Windows cross clippy and build pass; `cargo
+  audit` pass (warnings only); `cargo deny check licenses` pass.
+- Existing tests changed, each because the behaviour or a row changed:
+  `tests/tui.rs` `go_to_attention_focuses_the_panel_with_nothing_selected_until_down`
+  removed (spec Attention 1 replaces what it checked; its setup moved to
+  `tests/arrangement.rs` `go_to_attention_selects_the_item_that_needs_input`);
+  `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Close's help row; five more Downs past the two new Files commands);
+  `recovery::tests` invokes `CloseView` for the removed `CloseTab`.
+- Deviations: Close others closes the clean tabs at once and then asks
+  about drafts: one as Close asks, several in one "Close unsaved
+  drafts?" (Save and close them, Discard and close them, Cancel keeping
+  them open). It closes the tabs the group shows (Focus mode's filter),
+  never Projects or Attention. Open to the side moves an open tab there
+  (remembered, as a move is); it is refused on an agent or shell. Reveal
+  in Files sets a narrowing Files filter (Changed or a name) to All. Go to
+  tab keeps the `view.open-panel` ID, as Close area kept Hide area's.
+  Choosing a tab in Go to tab scrolls its strip to it even when the caps
+  had scrolled it out (spec Tabs 1). The tab's context menu loses Close
+  tab only; Phase 06 lists the new commands. The new commands' Ctrl+K
+  letters (f b, f g, w k) are not in the spec.
+- Developer observations added to Phase 11: none (middle click in real
+  emulators is already listed).
 
 ## Phase 04 - Menu and palette rows; the status line names them
 

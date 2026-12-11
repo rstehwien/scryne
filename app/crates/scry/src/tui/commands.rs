@@ -92,12 +92,14 @@ pub enum Cmd {
     MoveToTrash,
     FileOperations,
     Open,
+    OpenToSide,
     Save,
     NewScratch,
     CopyPath,
     CopyRelativePath,
     OpenDefaultApp,
     ShowInFileManager,
+    RevealInFiles,
     KeepOpen,
     RefreshNow,
     ReviewChanges,
@@ -145,7 +147,7 @@ pub enum Cmd {
     SplitDown,
     MovePanel,
     CloseView,
-    CloseTab,
+    CloseOthers,
     NextTab,
     PreviousTab,
     FocusPicker,
@@ -257,10 +259,13 @@ pub struct Meta {
     pub about: &'static str,
 }
 
+/// IDs no longer used, and the command that took each one's place.
+const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
+
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 94] = [
+    pub const ALL: [Self; 96] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -273,12 +278,14 @@ impl Cmd {
         Self::MoveToTrash,
         Self::FileOperations,
         Self::Open,
+        Self::OpenToSide,
         Self::Save,
         Self::NewScratch,
         Self::CopyPath,
         Self::CopyRelativePath,
         Self::OpenDefaultApp,
         Self::ShowInFileManager,
+        Self::RevealInFiles,
         Self::KeepOpen,
         Self::RefreshNow,
         Self::ReviewChanges,
@@ -326,7 +333,7 @@ impl Cmd {
         Self::SplitDown,
         Self::MovePanel,
         Self::CloseView,
-        Self::CloseTab,
+        Self::CloseOthers,
         Self::NextTab,
         Self::PreviousTab,
         Self::FocusPicker,
@@ -485,6 +492,17 @@ impl Cmd {
                 )
             },
             Self::Open => m("file.open", "Open", Files, 'r', Needs::Openable, "Open or reveal the target's panel"),
+            Self::OpenToSide => Meta {
+                aliases: "beside split right",
+                ..m(
+                    "file.open-to-side",
+                    "Open to the side",
+                    Files,
+                    'b',
+                    Needs::Openable,
+                    "In the group right of where it opens, or a new group split off there",
+                )
+            },
             Self::Save => Meta {
                 bindings: const { &[Binding::ctrl('s', "Ctrl+S")] },
                 ..m(
@@ -535,6 +553,17 @@ impl Cmd {
                     'm',
                     Needs::Path,
                     "This machine's file manager, with the item selected",
+                )
+            },
+            Self::RevealInFiles => Meta {
+                aliases: "locate show in projects navigator tree select",
+                ..m(
+                    "file.reveal",
+                    "Reveal in Files",
+                    Files,
+                    'g',
+                    Needs::Path,
+                    "Selects it in its project's Files, the folders above it expanded",
                 )
             },
             Self::KeepOpen => Meta {
@@ -925,7 +954,14 @@ impl Cmd {
             },
             Self::ShowChanges => Meta {
                 aliases: "git status diff review",
-                ..m("git.changes", "Show changes", Git, 'c', Needs::Project, "The project's changed files in Projects")
+                ..m(
+                    "git.changes",
+                    "Show changes",
+                    Git,
+                    'c',
+                    Needs::Project,
+                    "A file's Git diff, or the project's changed files in Projects",
+                )
             },
             Self::ShowDiff => Meta {
                 aliases: "compare changes patch",
@@ -964,12 +1000,21 @@ impl Cmd {
                 ..m("view.move", "Move panel to group", Views, 'm', Needs::Tab, "Remembered for this resource")
             },
             Self::CloseView => Meta {
+                aliases: "close tab close view",
                 bindings: const { &[Binding::ctrl('w', "Ctrl+W")] },
-                ..m("view.close", "Close view", Views, 'c', Needs::Tab, "Agents and shells keep running")
+                ..m("view.close", "Close", Views, 'c', Needs::Tab, "The tab; agents and shells keep running")
             },
-            Self::CloseTab => {
-                m("view.close-tab", "Close tab", Views, 'x', Needs::Tab, "Agents and shells keep running")
-            }
+            Self::CloseOthers => Meta {
+                aliases: "close other tabs",
+                ..m(
+                    "view.close-others",
+                    "Close others",
+                    Views,
+                    'k',
+                    Needs::Tab,
+                    "The group's other tabs; a draft asks first, agents and shells keep running",
+                )
+            },
             Self::NextTab => m("view.next-tab", "Next tab", Views, ']', Needs::Nothing, "In the focused group"),
             Self::PreviousTab => {
                 m("view.previous-tab", "Previous tab", Views, '[', Needs::Nothing, "In the focused group")
@@ -993,9 +1038,17 @@ impl Cmd {
                 aliases: "resize divider grow shrink",
                 ..m("view.resize", "Resize split", Views, 's', Needs::Nothing, "Move the focused group's boundaries")
             },
-            Self::OpenPanel => {
-                m("view.open-panel", "Open panel picker", Views, 'o', Needs::Nothing, "Every open panel")
-            }
+            Self::OpenPanel => Meta {
+                aliases: "switch tab open panel picker",
+                ..m(
+                    "view.open-panel",
+                    "Go to tab",
+                    Views,
+                    'o',
+                    Needs::Nothing,
+                    "Every open tab, with its group and project",
+                )
+            },
             Self::UseGroup => m(
                 "view.use-group",
                 "Use this group for new…",
@@ -1160,7 +1213,10 @@ impl Cmd {
         }
     }
 
+    /// The command with a stable ID, or with an ID it replaced, as recent
+    /// commands saved before the change name it.
     pub fn by_id(id: &str) -> Option<Self> {
+        let id = RETIRED.iter().find(|(old, _)| *old == id).map_or(id, |(_, now)| now);
         Self::ALL.into_iter().find(|cmd| cmd.meta().id == id)
     }
 
@@ -1391,7 +1447,6 @@ pub fn context(target: &Target) -> Vec<Cmd> {
             Cmd::AcrossProjects,
             Cmd::ResetPlacement,
             Cmd::CloseView,
-            Cmd::CloseTab,
         ]);
     }
     commands
@@ -1424,6 +1479,20 @@ mod tests {
         assert_eq!(ids, ["view.join", "view.maximize", "view.reset-layout", "view.layout"]);
         assert_eq!(Cmd::LayoutMenu.meta().label, "Layout…");
         assert_eq!(Cmd::by_id("view.hide-area").map(|cmd| cmd.meta().label), Some("Close area"));
+    }
+
+    #[test]
+    fn one_close_command_whose_retired_id_reads_as_it_and_quit_is_under_files() {
+        assert_eq!(Cmd::by_id("view.close-tab"), Some(Cmd::CloseView), "a recent Close tab");
+        assert_eq!(Cmd::CloseView.meta().label, "Close");
+        let closes: Vec<&str> =
+            Cmd::ALL.iter().map(|cmd| cmd.meta().label).filter(|label| label.starts_with("Close")).collect();
+        assert_eq!(closes, ["Close", "Close others", "Close area"], "one command closes a tab");
+        assert_eq!(Cmd::OpenPanel.meta().label, "Go to tab");
+        // Quit is Ctrl+K f q in the Files menu; Ctrl+Q is a focused terminal's
+        // (app::tests::a_running_terminal_takes_every_key_but_ctrl_k).
+        assert!(Cmd::in_category(Category::Files).contains(&Cmd::Quit));
+        assert_eq!(Cmd::Quit.keys(), "Ctrl+K f q · Ctrl+Q");
     }
 
     #[test]

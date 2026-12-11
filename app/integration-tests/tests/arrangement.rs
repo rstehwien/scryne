@@ -1,9 +1,10 @@
 //! Spec 019's arrangement end to end: the built `scry tui` in a terminal
 //! session of the sandbox's host daemon, against its temporary workspaces.
-//! The Layout button and its menu, Join, Maximize and its exits, and Close
-//! area with its return when something routes there.
+//! The Layout button and its menu, Join, Maximize and its exits, Close
+//! area with its return when something routes there, tab overflow, Go to
+//! tab, a middle click closing a tab, and Go to attention.
 
-use scryne_integration_tests::{Key, Sandbox, Shot, Tty};
+use scryne_integration_tests::{Button, Key, Pointer, Sandbox, Shot, Tty};
 
 /// Activates atlas until its files are listed, then opens README.md in
 /// Documents, focused.
@@ -112,4 +113,118 @@ fn a_closed_area_returns_when_a_file_routes_there() {
     tty.key(Key::Enter);
     let shot = tty.wait_for("A fixture repository for the Scry TUI");
     assert!(top(&shot).contains("Documents"), "Documents is back:\n{}", shot.text());
+}
+
+/// Opens `path` through Find file, typing its name, and keeps its tab
+/// once `shown` is drawn.
+fn open_kept(tty: &Tty, path: &str, shown: &str) {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    tty.keys(&[Key::Ctrl('p'), Key::Backspace]);
+    tty.type_text(name);
+    tty.wait_for(path);
+    tty.key(Key::Enter);
+    tty.wait_for(shown);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('k')]);
+    tty.wait_for(&format!("{name} ×"));
+}
+
+/// Go to tab: chooses the tab whose name holds `name`.
+fn go_to_tab(tty: &Tty, name: &str) {
+    tty.keys(&[Key::Ctrl('k'), Key::Char('w'), Key::Char('o')]);
+    tty.wait_for("Go to tab");
+    tty.type_text(name);
+    tty.key(Key::Enter);
+    tty.wait_gone("Go to tab");
+}
+
+/// Spec Tabs 1 and 2, acceptance 2: Documents' tabs overflow its strip,
+/// the active one in view; `‹` scrolls back a tab at a time; Go to tab
+/// brings a tab scrolled out back into view, and switches across groups.
+#[test]
+fn tabs_that_overflow_scroll_by_their_caps_and_go_to_tab_switches_across_groups() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('k')]);
+    tty.wait_for("README.md ×");
+    open_kept(&tty, "src/routes.rs", "Rust");
+    open_kept(&tty, "docs/design.md", "Input → document design.md");
+    open_kept(&tty, "tools/tasks.py", "Input → document tasks.py");
+    let shot = tty.wait_until("Documents' strip overflows", |shot| top(shot).contains('‹'));
+    assert!(
+        top(&shot).contains("tasks.py") && !top(&shot).contains("README.md"),
+        "the active tab in view:\n{}",
+        shot.text()
+    );
+
+    // `‹` scrolls back a tab at a time until README.md shows.
+    for _ in 0..4 {
+        if top(&tty.shot()).contains("README.md") {
+            break;
+        }
+        let before = top(&tty.shot());
+        tty.click(tty.shot().locate("‹"));
+        tty.wait_until("the strip scrolled", |shot| top(shot) != before);
+    }
+    let shot = tty.shot();
+    assert!(top(&shot).contains("README.md") && !top(&shot).contains("tasks.py"), "{}", shot.text());
+
+    // Go to tab: tasks.py back in view, then Projects in another group.
+    go_to_tab(&tty, "tasks");
+    tty.wait_until("tasks.py in view", |shot| top(shot).contains("tasks.py"));
+    tty.wait_for("Input → document tasks.py");
+    go_to_tab(&tty, "projects");
+    tty.wait_for("Input → Projects navigator");
+    go_to_tab(&tty, "routes");
+    tty.wait_for("Input → document routes.rs");
+}
+
+/// Spec Tabs 3, acceptance 2: a middle click on a tab closes it, as its `×`
+/// and Close do.
+#[test]
+fn a_middle_click_closes_a_tab() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started(120, 32);
+    open_readme(&tty);
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('k')]);
+    tty.wait_for("README.md ×");
+    open_kept(&tty, "src/routes.rs", "Rust");
+    let tab = tty.shot().locate("README.md ×");
+    // SGR button 1: the middle button.
+    tty.pointer(Pointer::Press(Button::Middle), tab);
+    tty.pointer(Pointer::Release(Button::Middle), tab);
+    let shot = tty.wait_until("README.md's tab closed", |shot| !top(shot).contains("README.md"));
+    assert!(top(&shot).contains("routes.rs"), "only the tab under the pointer:\n{}", shot.text());
+}
+
+/// Spec Attention 1, acceptance 2: Go to attention focuses the panel with
+/// the item that needs input selected, so Enter opens it at once.
+#[test]
+fn go_to_attention_selects_the_item_that_needs_input() {
+    let sandbox = Sandbox::new();
+    // A session of atlas that asks a question.
+    let program: &[&str] =
+        if cfg!(windows) { &["ping.exe", "-t", "127.0.0.1"] } else { &["/bin/sh", "-c", "exec cat"] };
+    let atlas = sandbox.alpha.work.join("atlas");
+    let atlas = atlas.to_str().unwrap().trim_start_matches(r"\\?\");
+    let projects =
+        scryne_integration_tests::out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "project", "list"], ""));
+    let project =
+        projects.lines().find(|line| line.contains("\tatlas")).unwrap().split('\t').next().unwrap().to_string();
+    let mut args =
+        vec!["--connection", "alpha", "new", "--project", &project, "--cwd", atlas, "--label", "asker", "--"];
+    args.extend_from_slice(program);
+    let created = scryne_integration_tests::out(&sandbox.alpha.scry_ok(&args, ""));
+    let session = created.split('\t').next().unwrap().trim().to_string();
+    let report = ["--connection", "alpha", "report", "blocked", "--kind", "question", "--session", &session];
+    sandbox.alpha.scry_ok(&[&report[..], &["--message", "Which way?"]].concat(), "");
+    let tty = sandbox.started(120, 32);
+    tty.wait_for("? alpha · atlas · asker");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('i'), Key::Char('a')]);
+    tty.wait_for("Input → Attention");
+    // Selected: Enter opens it.
+    tty.key(Key::Enter);
+    tty.wait_until("the asker's tab", |shot| shot.contains("Terminals") && !shot.contains("Terminals is empty."));
+    // A shell the daemon saw ask a question: still a shell.
+    tty.wait_for("Input → shell ask");
 }

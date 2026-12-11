@@ -895,6 +895,23 @@ impl Live {
         None
     }
 
+    /// The group to the right of a group, where Open to the side puts a
+    /// view: in the nearest row holding it, the first group after it, as
+    /// [`Live::neighbour`] finds one; never the navigator's.
+    pub fn right_of(&self, group: &str) -> Option<String> {
+        let mut id = group.to_string();
+        while let Some((parent, index)) = self.parent(&id) {
+            let node = &self.def.nodes[&parent];
+            if node.kind == Kind::Row
+                && let Some(found) = node.children[index + 1..].iter().find_map(|child| self.nearest(child, false))
+            {
+                return Some(found);
+            }
+            id = parent;
+        }
+        None
+    }
+
     /// The group in a node nearest a sibling it is beside: its last when
     /// it comes before the sibling, its first when after; never the
     /// navigator's.
@@ -1290,6 +1307,18 @@ mod tests {
         assert_eq!(agents.join("navigation"), None, "not a group");
         assert_eq!(agents.def, before);
         assert!(agents.is_navigator("projects") && !agents.is_navigator("agents"));
+    }
+
+    #[test]
+    fn the_group_to_the_right_is_in_the_nearest_row_after_it() {
+        let mut live = live("documents-centered");
+        assert_eq!(live.right_of("documents").as_deref(), Some("agents"), "up through the center column");
+        assert_eq!(live.right_of("terminals").as_deref(), Some("agents"));
+        assert_eq!(live.right_of("agents"), None, "nothing right of the last");
+        assert_eq!(live.right_of("projects").as_deref(), Some("documents"), "the center's first");
+        let split = live.split("documents", true);
+        assert_eq!(live.right_of("documents"), Some(split.clone()), "a split beside it");
+        assert_eq!(live.right_of(&split).as_deref(), Some("agents"));
     }
 
     #[test]

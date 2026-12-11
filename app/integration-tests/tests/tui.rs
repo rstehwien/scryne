@@ -2147,45 +2147,6 @@ fn undo_and_redo_keys_reach_source() {
     tty.wait_for("Typed here. ");
 }
 
-/// 014 Phase 06, Scenario 4.1: Go to attention focuses the panel with no
-/// item selected, so Enter opens nothing and Dismiss attention asks for an
-/// agent or shell; Down selects the item and Enter opens it.
-#[test]
-fn go_to_attention_focuses_the_panel_with_nothing_selected_until_down() {
-    let sandbox = Sandbox::new();
-    // A session of atlas that asks a question.
-    let program: &[&str] =
-        if cfg!(windows) { &["ping.exe", "-t", "127.0.0.1"] } else { &["/bin/sh", "-c", "exec cat"] };
-    let atlas = sandbox.alpha.work.join("atlas");
-    let atlas = atlas.to_str().unwrap().trim_start_matches(r"\\?\");
-    let projects =
-        scryne_integration_tests::out(&sandbox.alpha.scry_ok(&["--connection", "alpha", "project", "list"], ""));
-    let project =
-        projects.lines().find(|line| line.contains("\tatlas")).unwrap().split('\t').next().unwrap().to_string();
-    let mut args =
-        vec!["--connection", "alpha", "new", "--project", &project, "--cwd", atlas, "--label", "asker", "--"];
-    args.extend_from_slice(program);
-    let session = first_field(&sandbox.alpha.scry_ok(&args, ""));
-    let report = ["--connection", "alpha", "report", "blocked", "--kind", "question", "--session", &session];
-    sandbox.alpha.scry_ok(&[&report[..], &["--message", "Which way?"]].concat(), "");
-    let tty = sandbox.started(120, 32);
-    tty.wait_for("? alpha · atlas · asker");
-    tty.keys(&[Key::Ctrl('k'), Key::Char('i'), Key::Char('a')]);
-    tty.wait_for("Input → Attention");
-    tty.key(Key::Enter);
-    tty.keys(&[Key::Ctrl('k'), Key::Char('i'), Key::Char('d')]);
-    let shot = tty.wait_for("select an agent or shell first");
-    assert!(shot.contains("Terminals is empty."), "Enter opened nothing:\n{}", shot.text());
-    // The refusal keeps the Ctrl+K menu open for another choice.
-    tty.key(Key::Esc);
-    tty.wait_for("Input → Attention");
-    tty.keys(&[Key::Down, Key::Enter]);
-    tty.wait_for("asker");
-    // A shell the daemon saw ask a question: still a shell. The notice
-    // and the Layout button leave the destination cut short.
-    tty.wait_for("Input → shell ask");
-}
-
 /// 014 Phase 09, Scenarios 3.2 and 6.1: a right-click on a task in
 /// Preview selects that block and focuses Documents before the menu opens;
 /// Toggle checkbox acts on it, and the edit saves.

@@ -197,6 +197,13 @@ impl Panel {
         }
     }
 
+    /// Selects the first item that needs input, else the first item: what
+    /// Go to attention selects, so Enter acts at once.
+    pub fn select_first(&mut self, items: &[Item]) {
+        let first = items.iter().find(|item| item.need == Need::Input).or_else(|| items.first());
+        self.selected = first.map(|item| (item.workspace, item.session.clone()));
+    }
+
     /// Selects an item by its index in `items`.
     pub fn choose(&mut self, items: &[Item], index: usize) {
         if let Some(item) = items.get(index) {
@@ -260,5 +267,32 @@ mod tests {
         assert_eq!(panel.current(&items).map(|item| item.session.as_str()), Some("s9"));
         panel.step(&items, 1);
         assert_eq!(panel.current(&items).map(|item| item.session.as_str()), Some("s1"));
+    }
+
+    #[test]
+    fn the_first_item_needing_input_is_selected_else_the_first() {
+        let now = Instant::now();
+        let mut alpha = Workspace::new("alpha", id("w1"), true);
+        alpha.apply(
+            Update::Snapshot(vec![
+                project("p1", "atlas", &[]),
+                session("s1", Some("p1"), "exited", "build"),
+                attention("s1", "error", true, false),
+                session("s2", Some("p1"), "running", "asker"),
+                attention("s2", "needsInput", true, true),
+            ]),
+            now,
+        );
+        let mut panel = Panel::default();
+        panel.select_first(&items(std::slice::from_ref(&alpha)));
+        assert_eq!(panel.selected, Some((0, id("s2"))), "the item that needs input");
+        alpha.apply(
+            Update::Snapshot(vec![session("s1", None, "exited", "build"), attention("s1", "error", true, false)]),
+            now,
+        );
+        panel.select_first(&items(std::slice::from_ref(&alpha)));
+        assert_eq!(panel.selected, Some((0, id("s1"))), "with none, the first");
+        panel.select_first(&[]);
+        assert_eq!(panel.selected, None, "nothing listed, nothing selected");
     }
 }

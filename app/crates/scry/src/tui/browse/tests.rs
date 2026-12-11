@@ -856,3 +856,62 @@ fn find_file_asks_again_for_the_same_query_after_files_change_and_when_reopened(
     typed(&mut app, "spec");
     assert_eq!(name_searches(&settle(&mut app)).len(), 1);
 }
+
+/// Spec 019 questions 03, 5, and Reveal in Files: a file's Show changes
+/// opens it in Diff when Git reports changes and is disabled when not;
+/// Reveal in Files activates its project, clears a narrowing filter,
+/// expands the folders above it and selects it once it is listed.
+#[test]
+fn reveal_in_files_selects_a_file_once_listed_and_show_changes_opens_a_changed_one_in_diff() {
+    let mut app = app();
+    atlas_changes(&mut app);
+    settle(&mut app);
+    let doc_target = |path: &str| Target {
+        item: Item::File { workspace: "alpha".into(), path: path.into() },
+        tab: None,
+        group: None,
+    };
+
+    // Show changes: README.md is modified, design.md is not.
+    let readme = Item::Entry {
+        workspace: "alpha".into(),
+        project: id("p1"),
+        root: id("r1"),
+        segments: vec!["README.md".into()],
+        folder: false,
+    };
+    let readme = Target { item: readme, tab: None, group: None };
+    assert!(app.check(Cmd::ShowChanges, &readme).is_ok());
+    assert_eq!(
+        app.check(Cmd::ShowChanges, &doc_target("/s/atlas/docs/design.md")),
+        Err("no changes: Git reports none for it".into())
+    );
+    app.invoke(Cmd::ShowChanges, readme);
+    let shown = Resource::File { workspace: "alpha".into(), path: "/s/atlas/README.md".into() };
+    assert!(app.panels().find(&shown).is_some());
+    assert_eq!(app.presentation_of(&shown), Presentation::Diff);
+    assert_eq!(app.focus(), "documents");
+
+    // Reveal in Files, with Changed narrowing atlas's Files.
+    app.nav_mut().choose_filter("alpha", &id("p1"), crate::tui::navigator::FilterPart::Changed);
+    let design = doc_target("/s/atlas/docs/design.md");
+    assert!(app.check(Cmd::RevealInFiles, &design).is_ok());
+    app.invoke(Cmd::RevealInFiles, design);
+    assert_eq!(app.focus(), "projects");
+    assert_eq!(app.nav().active, Some(("alpha".into(), id("p1"))));
+    assert!(!app.nav().files_filter("alpha", &id("p1")).narrowed(), "the filter is cleared");
+    assert!(app.nav().folder_expanded("alpha", &id("p1"), &id("r1"), &[]));
+    assert!(app.nav().folder_expanded("alpha", &id("p1"), &id("r1"), &["docs".into()]));
+    let key = Key::File("alpha".into(), id("p1"), id("r1"), vec!["docs".into(), "design.md".into()]);
+    settle(&mut app);
+    assert_ne!(app.nav().selected.as_ref(), Some(&key), "not listed yet: a row above it meanwhile");
+    listed(&mut app, folder("r1", &[]), true, vec![dir("docs"), file("README.md")], None);
+    settle(&mut app);
+    listed(&mut app, folder("r1", &["docs"]), true, vec![file("design.md"), file("guide.md")], None);
+    let shown = draw(&mut app);
+    assert_eq!(app.nav().selected.as_ref(), Some(&key), "{shown}");
+    assert!(row_with(&shown, "· design.md").contains('›'), "{shown}");
+
+    // A file in no project's Files is refused.
+    assert!(app.check(Cmd::RevealInFiles, &doc_target("/elsewhere/x.md")).is_err());
+}

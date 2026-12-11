@@ -147,7 +147,13 @@ impl App {
             workspace.hidden = state.hidden_workspaces.contains(&workspace.name);
         }
         self.apply_disclosure(&state.navigator);
-        self.recent = state.recent.iter().filter_map(|id| Cmd::by_id(id)).collect();
+        // A retired ID reads as its successor, which is listed once.
+        self.recent.clear();
+        for cmd in state.recent.iter().filter_map(|id| Cmd::by_id(id)) {
+            if !self.recent.contains(&cmd) {
+                self.recent.push(cmd);
+            }
+        }
         self.panels =
             if restore { state.panels } else { Panels { placement: state.panels.placement, ..Panels::default() } };
         // Tabs in groups that no longer exist go where they would route now.
@@ -508,6 +514,23 @@ impl App {
         group
     }
 
+    /// The group a resource with no tab yet opens in: where it was placed,
+    /// or where routing puts it.
+    fn route_new(&mut self, resource: &Resource, role: Role, home: Option<&ProjectRef>) -> String {
+        let probe = Tab {
+            id: 0,
+            group: String::new(),
+            role,
+            home: home.cloned(),
+            across: false,
+            view: resource.clone(),
+            temporary: false,
+        };
+        let remembered =
+            if self.layouts.remember_placement { self.panels.placement.get(&resource.key()).cloned() } else { None };
+        self.route_tab(&probe, remembered.as_deref())
+    }
+
     /// Ordinary open: reveal the resource's panel where it is, or open one
     /// where routing puts it, and focus it.
     pub fn open_resource(&mut self, resource: Resource, role: Role, home: Option<ProjectRef>, explicit: Option<&str>) {
@@ -516,20 +539,9 @@ impl App {
             self.set_focus(Point { group, tab: Some(id) });
             return;
         }
-        let probe = Tab {
-            id: 0,
-            group: String::new(),
-            role,
-            home: home.clone(),
-            across: false,
-            view: resource.clone(),
-            temporary: false,
-        };
-        let remembered =
-            if self.layouts.remember_placement { self.panels.placement.get(&resource.key()).cloned() } else { None };
         let group = match explicit {
             Some(group) if self.live.is_group(group) => group.to_string(),
-            _ => self.route_tab(&probe, remembered.as_deref()),
+            _ => self.route_new(&resource, role, home.as_ref()),
         };
         let id = self.panels.open(&group, role, home, resource);
         if explicit.is_some() && self.layouts.remember_placement {
@@ -662,6 +674,56 @@ impl App {
         {
             self.rearrange();
         }
+    }
+
+    /// Open to the side: an item's view in the group to the right of where
+    /// it opens, kept there, or with no group there, in one split off to
+    /// the right, as Split right does with its tab.
+    pub fn open_to_side(&mut self, item: &Item) {
+        let Some((resource, role, home)) = self.openable(item) else { return };
+        let existing = self.panels.find(&resource);
+        let from = match existing.and_then(|id| self.panels.tab(id)) {
+            Some(tab) => tab.group.clone(),
+            None => self.route_new(&resource, role, home.as_ref()),
+        };
+        let side = self.live.right_of(&from);
+        let tab = match (existing, &side) {
+            (Some(tab), _) => tab,
+            (None, Some(group)) => {
+                self.open_resource(resource, role, home, Some(group));
+                return;
+            }
+            (None, None) => {
+                self.open_resource(resource.clone(), role, home, None);
+                let Some(tab) = self.panels.find(&resource) else { return };
+                tab
+            }
+        };
+        match side {
+            Some(group) if group != from => self.move_tab(tab, &group),
+            _ => self.split_into(tab, &from, true),
+        }
+    }
+
+    /// The tabs Close others closes: the other tabs a tab's group shows,
+    /// less Projects and Attention, which stay open.
+    pub(in crate::tui) fn others(&self, tab: u64) -> Vec<u64> {
+        let Some(group) = self.panels.tab(tab).map(|found| found.group.clone()) else { return Vec::new() };
+        let filter = self.filter();
+        self.panels
+            .shown(&group, &filter)
+            .filter(|other| other.id != tab && !other.view.is_fixed())
+            .map(|other| other.id)
+            .collect()
+    }
+
+    /// Close others: focuses a tab and closes its group's other tabs,
+    /// asking about unsaved drafts; sessions keep running.
+    pub fn close_others(&mut self, tab: u64) {
+        let others = self.others(tab);
+        let Some(group) = self.panels.tab(tab).map(|found| found.group.clone()) else { return };
+        self.set_focus(Point { group, tab: Some(tab) });
+        self.close_tabs(&others);
     }
 
     /// Closes a tab; sessions keep running.

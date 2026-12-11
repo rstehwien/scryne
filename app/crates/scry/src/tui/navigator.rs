@@ -329,6 +329,9 @@ pub struct Navigator {
     pub selected: Option<Key>,
     /// Where the selection was, for when its row goes away.
     selected_index: usize,
+    /// A row Reveal in Files selected that is not listed yet: selected
+    /// once it is, while the selection stays on it or a row above it.
+    revealing: Option<Key>,
     /// The row drawn at the top.
     top: Option<Key>,
     /// A daemon on this machine answers: the empty state offers Connect to
@@ -347,10 +350,23 @@ impl Default for Navigator {
             filters: BTreeMap::new(),
             selected: None,
             selected_index: 0,
+            revealing: None,
             top: None,
             local_daemon: false,
         }
     }
+}
+
+/// Whether `key` is `row` or a row above it.
+fn is_at_or_above(key: &Key, row: &Key) -> bool {
+    let mut at = Some(row.clone());
+    while let Some(here) = at {
+        if here == *key {
+            return true;
+        }
+        at = here.parent();
+    }
+    false
 }
 
 /// Words of `text` in rows of at most `width` cells; a longer word is cut.
@@ -977,6 +993,18 @@ impl Navigator {
         if entries.is_empty() {
             return 0;
         }
+        if let Some(revealing) = self.revealing.clone() {
+            if let Some(index) = entries.iter().position(|entry| entry.key == revealing) {
+                self.revealing = None;
+                self.selected = Some(revealing);
+                self.selected_index = index;
+                return index;
+            }
+            // Moved elsewhere meanwhile: the reveal is over.
+            if !self.selected.as_ref().is_some_and(|selected| is_at_or_above(selected, &revealing)) {
+                self.revealing = None;
+            }
+        }
         let found = self.selected.as_ref().and_then(|key| entries.iter().position(|entry| &entry.key == key));
         let index = found.unwrap_or_else(|| {
             // A row that went away gives way to its nearest ancestor still shown.
@@ -1000,12 +1028,14 @@ impl Navigator {
         let last = entries.len().saturating_sub(1);
         let next = index.saturating_add_signed(delta).min(last);
         if let Some(entry) = entries.get(next) {
+            self.revealing = None;
             self.selected = Some(entry.key.clone());
             self.selected_index = next;
         }
     }
 
     pub fn select(&mut self, key: Key) {
+        self.revealing = None;
         self.selected = Some(key);
     }
 
@@ -1070,6 +1100,33 @@ impl Navigator {
             }
             _ => self.expand(),
         }
+    }
+
+    /// Reveals a file or folder of a project's Files: the project active,
+    /// its root and every folder above the entry expanded, a filter that
+    /// narrows the tree cleared, and the entry's row selected, once it is
+    /// listed if it is not yet.
+    pub fn reveal_entry(&mut self, workspace: &str, project: &Id, root: &Id, segments: &[String], folder: bool) {
+        self.activate(workspace, project);
+        if self.narrowed(workspace, project) {
+            self.choose_filter(workspace, project, FilterPart::All);
+        }
+        for depth in 0..segments.len() {
+            self.expanded_folders.insert((
+                workspace.to_string(),
+                project.clone(),
+                root.clone(),
+                segments[..depth].to_vec(),
+            ));
+        }
+        let (workspace, project, root) = (workspace.to_string(), project.clone(), root.clone());
+        let key = match (segments.is_empty(), folder) {
+            (true, _) => Key::Root(workspace, project, root),
+            (false, true) => Key::Folder(workspace, project, root, segments.to_vec()),
+            (false, false) => Key::File(workspace, project, root, segments.to_vec()),
+        };
+        self.selected = Some(key.clone());
+        self.revealing = Some(key);
     }
 
     /// Reveals a session: activates its project and expands its workspace,

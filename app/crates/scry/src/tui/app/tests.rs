@@ -877,11 +877,11 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..45 {
+    for _ in 0..50 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
-    assert!(all.contains("Ctrl+K w c · Ctrl+W") && all.contains("Close view"), "{all}");
+    assert!(all.contains("Ctrl+K w c · Ctrl+W") && all.contains("Close  The tab; agents"), "{all}");
 }
 
 /// Glyph check shows each set's chrome icons under its status marks, the
@@ -2811,4 +2811,123 @@ fn join_from_the_layout_menu_joins_the_focused_group_into_its_neighbour() {
     }
     let reason = app.check(Cmd::Join, &target).unwrap_err();
     assert_eq!(reason, "Documents has no group beside it to join");
+}
+
+#[test]
+fn close_is_one_command_and_an_old_close_tab_in_recent_reads_as_it() {
+    let text = "version = 1\nrecent = [\"view.close-tab\", \"view.close\", \"view.split-right\"]\n";
+    let mut app = App::new(workspaces(), GlyphSet::Unicode, BTreeMap::new(), false, true);
+    app.configure(Layouts::built_in(), Some(toml::from_str(text).unwrap()));
+    assert_eq!(app.recent(), [Cmd::CloseView, Cmd::SplitRight], "listed once");
+    let saved = crate::tui::persist::to_text(&app.state()).unwrap();
+    assert!(saved.contains("\"view.close\"") && !saved.contains("close-tab"), "{saved}");
+    // Ctrl+W closes the tab; the shell keeps running.
+    let mut app = self::app();
+    select_session(&mut app, "s2");
+    press(&mut app, KeyCode::Enter);
+    let effects = keys(&mut app, "ctrl+w");
+    assert!(only_persist(&effects), "nothing is ended: {effects:?}");
+    assert_eq!(app.panels.find(&session_resource("s2")), None);
+    assert!(app.workspaces[0].row("session", &id("s2")).is_some());
+}
+
+#[test]
+fn a_middle_press_on_a_tab_closes_it_and_never_ends_its_session() {
+    let mut app = app();
+    select_session(&mut app, "s1");
+    press(&mut app, KeyCode::Enter);
+    app.focus_group("projects");
+    select_session(&mut app, "s2");
+    press(&mut app, KeyCode::Enter);
+    screen(&mut app, 160, 40);
+    let tab = tab_hit(&app, &session_resource("s1"));
+    let effects = mouse(&mut app, MouseEventKind::Down(MouseButton::Middle), tab.x + 1, tab.y);
+    assert!(only_persist(&effects), "nothing is ended: {effects:?}");
+    assert_eq!(app.panels.find(&session_resource("s1")), None);
+    assert!(app.panels.find(&session_resource("s2")).is_some(), "only the tab under the pointer");
+    assert!(app.workspaces[0].row("session", &id("s1")).is_some());
+    // Projects stays open, saying why.
+    screen(&mut app, 160, 40);
+    let projects = app.panels.find(&Resource::Projects).unwrap();
+    let rect = app.hits.iter().find(|(_, hit)| matches!(hit, Hit::Tab { tab, .. } if *tab == projects)).unwrap().0;
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Middle), rect.x + 1, rect.y);
+    assert!(app.panels.find(&Resource::Projects).is_some());
+    assert!(app.notice().is_some_and(|notice| notice.contains("stay open")), "{:?}", app.notice());
+}
+
+#[test]
+fn close_others_closes_the_groups_other_tabs_and_is_refused_on_a_lone_tab() {
+    let mut app = app();
+    let d1 = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/a.md"));
+    let d2 = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/b.md"));
+    let d3 = app.panels.open("documents", Role::Document, None, file_resource("/s/atlas/c.md"));
+    let t1 = app.panels.open("terminals", Role::Terminal, None, session_resource("s2"));
+    let target = app.tab_target(d2, "documents".into());
+    assert!(app.check(Cmd::CloseOthers, &target).is_ok());
+    let effects = app.invoke(Cmd::CloseOthers, target.clone());
+    assert!(effects.is_empty(), "{effects:?}");
+    let left: Vec<u64> = app.panels.tabs.iter().map(|tab| tab.id).collect();
+    assert!(left.contains(&d2) && left.contains(&t1), "{left:?}");
+    assert!(!left.contains(&d1) && !left.contains(&d3), "{left:?}");
+    assert_eq!(app.point(), Point { group: "documents".into(), tab: Some(d2) });
+    assert_eq!(app.check(Cmd::CloseOthers, &target), Err("Documents has no other tab to close".into()));
+    let projects = app.panels.find(&Resource::Projects).unwrap();
+    let target = app.tab_target(projects, "projects".into());
+    assert!(app.check(Cmd::CloseOthers, &target).is_err(), "Projects' group keeps Projects");
+}
+
+#[test]
+fn open_to_the_side_opens_right_of_where_it_would_open_or_splits_one_off() {
+    let mut app = app();
+    let readme = Item::File { workspace: "alpha".into(), path: "/s/atlas/README.md".into() };
+    let target = Target { item: readme.clone(), tab: None, group: None };
+    assert!(app.check(Cmd::OpenToSide, &target).is_ok());
+    app.invoke(Cmd::OpenToSide, target.clone());
+    let resource = file_resource("/s/atlas/README.md");
+    assert_eq!(group_of(&app, &resource).as_deref(), Some("agents"), "right of Documents");
+    assert_eq!(app.focus, "agents");
+    let tab = app.panels.find(&resource).unwrap();
+    assert!(!app.panels.tab(tab).unwrap().temporary, "kept");
+    // From Agents, nothing is to the right: a group splits off.
+    app.invoke(Cmd::OpenToSide, target);
+    let group = group_of(&app, &resource).unwrap();
+    assert!(group.starts_with("split-"), "{group}");
+    assert_eq!(app.live.right_of("agents"), Some(group.clone()));
+    assert_eq!(app.focus, group);
+    // An agent or shell opens with Open.
+    let session = Target {
+        item: Item::Session { workspace: "alpha".into(), project: Some(id("p1")), session: id("s2") },
+        tab: None,
+        group: None,
+    };
+    assert!(app.check(Cmd::OpenToSide, &session).is_err());
+}
+
+#[test]
+fn go_to_tab_lists_every_tab_with_its_group_and_project_and_switches_to_it() {
+    let mut app = app();
+    let home = crate::tui::panels::ProjectRef { workspace: "alpha".into(), project: "p1".into() };
+    let doc = app.panels.open("documents", Role::Document, Some(home), file_resource("/s/atlas/a.md"));
+    let shell = app.panels.open("terminals", Role::Terminal, None, session_resource("s2"));
+    app.set_focus(Point { group: "terminals".into(), tab: Some(shell) });
+    keys(&mut app, "ctrl+k,w,o");
+    let Some(Overlay::Picker(picker, _)) = &app.overlay else { panic!("a picker: {:?}", app.overlay) };
+    assert_eq!(picker.title, "Go to tab");
+    let choice = picker.choices.iter().find(|choice| choice.label.contains("a.md")).expect("the document's tab");
+    assert_eq!(choice.detail, "Documents · alpha › atlas");
+    assert!(picker.choices.iter().any(|choice| choice.detail.starts_with("Terminals")), "every group's tabs");
+    keys(&mut app, "a,.,m,d,enter");
+    assert_eq!(app.point(), Point { group: "documents".into(), tab: Some(doc) });
+    assert!(app.overlay.is_none());
+}
+
+#[test]
+fn go_to_attention_selects_the_first_item_that_needs_input() {
+    let mut app = app();
+    keys(&mut app, "ctrl+k,i,a");
+    assert_eq!(app.focus, "attention");
+    assert_eq!(app.panel.selected, Some((0, id("s1"))), "s1 needs input");
+    // Enter acts on it at once.
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(group_of(&app, &session_resource("s1")).as_deref(), Some("agents"));
 }

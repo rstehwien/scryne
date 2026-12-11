@@ -76,6 +76,10 @@ pub enum Answer {
         key: DocKey,
         tab: u64,
     },
+    /// Close tabs, dropping their drafts.
+    DiscardAll(Vec<u64>),
+    /// Save each draft, and close its tab once it is confirmed saved.
+    SaveCloseAll(Vec<(DocKey, u64)>),
     /// Remove a workspace from the navigator.
     RemoveWorkspace(String),
     /// Forget a workspace, revoking its token first when connected.
@@ -1117,19 +1121,21 @@ impl App {
             Answer::Cancel => Vec::new(),
             Answer::Quit => vec![Effect::Quit],
             Answer::Discard { tab } => {
-                let shown = self.panels().tab(tab).map(|found| found.view.clone());
                 self.notify("Closed; the draft was discarded");
-                self.close_tab(tab);
-                // The draft goes with its last view; another keeps it.
-                if let Some(Resource::File { workspace, path }) = shown {
-                    let key = (workspace, path);
-                    if self.panels().find(&key_resource(&key)).is_none() {
-                        self.discard_draft(&key);
-                    }
+                self.discard_close(tab);
+                Vec::new()
+            }
+            Answer::DiscardAll(tabs) => {
+                self.notify("Closed; the drafts were discarded");
+                for tab in tabs {
+                    self.discard_close(tab);
                 }
                 Vec::new()
             }
             Answer::SaveClose { key, tab } => self.save_document(&key, Some(tab)),
+            Answer::SaveCloseAll(drafts) => {
+                drafts.into_iter().flat_map(|(key, tab)| self.save_document(&key, Some(tab))).collect()
+            }
             Answer::RemoveWorkspace(workspace) => self.remove_workspace(&workspace),
             Answer::Forget { workspace, revoke } => self.forget(&workspace, revoke),
             Answer::RemoveProject { workspace, project, revision, sessions } => {
@@ -1186,16 +1192,19 @@ impl App {
         Vec::new()
     }
 
+    /// The document with an unsaved draft a tab shows, if any.
+    fn draft_in(&self, tab: u64) -> Option<DocKey> {
+        let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| &found.view) else {
+            return None;
+        };
+        let key = (workspace.clone(), path.clone());
+        self.unsettled().contains(&key).then_some(key)
+    }
+
     /// Before closing a tab: asks Save, Discard or Cancel when it shows a
     /// document with an unsaved draft. True when it asked.
     pub fn guard_close(&mut self, tab: u64) -> bool {
-        let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| &found.view) else {
-            return false;
-        };
-        let key = (workspace.clone(), path.clone());
-        if !self.unsettled().contains(&key) {
-            return false;
-        }
+        let Some(key) = self.draft_in(tab) else { return false };
         let choices = vec![
             ('s', "Save and close".into(), Answer::SaveClose { key: key.clone(), tab }),
             ('d', "Discard and close".into(), Answer::Discard { tab }),
@@ -1210,6 +1219,54 @@ impl App {
             choices,
         })));
         true
+    }
+
+    /// Closes tabs, such as Close others does: those with no unsaved draft
+    /// at once, then asks about the drafts, one as Close asks, several
+    /// together. Sessions keep running.
+    pub fn close_tabs(&mut self, tabs: &[u64]) {
+        let mut drafts = Vec::new();
+        for &tab in tabs {
+            match self.draft_in(tab) {
+                Some(key) => drafts.push((key, tab)),
+                None => self.close_tab(tab),
+            }
+        }
+        if let [(_, tab)] = drafts.as_slice() {
+            self.guard_close(*tab);
+            return;
+        }
+        if drafts.is_empty() {
+            return;
+        }
+        let names: Vec<&str> = drafts.iter().map(|(key, _)| name_of(&key.1)).collect();
+        let tabs = drafts.iter().map(|(_, tab)| *tab).collect();
+        let choices = vec![
+            ('s', "Save and close them".into(), Answer::SaveCloseAll(drafts.clone())),
+            ('d', "Discard and close them".into(), Answer::DiscardAll(tabs)),
+            ('c', "Cancel".into(), Answer::Cancel),
+        ];
+        self.open_overlay(Overlay::Ask(Box::new(Ask {
+            title: "Close unsaved drafts?".into(),
+            lines: vec![
+                format!("{} have changes in Editing draft.", names.join(", ")),
+                "Save closes each only once its save is confirmed; a conflict or failure keeps it open. Cancel keeps them open.".into(),
+            ],
+            choices,
+        })));
+    }
+
+    /// Closes a tab, dropping its draft unless another view keeps it.
+    fn discard_close(&mut self, tab: u64) {
+        let shown = self.panels().tab(tab).map(|found| found.view.clone());
+        self.close_tab(tab);
+        // The draft goes with its last view; another keeps it.
+        if let Some(Resource::File { workspace, path }) = shown {
+            let key = (workspace, path);
+            if self.panels().find(&key_resource(&key)).is_none() {
+                self.discard_draft(&key);
+            }
+        }
     }
 
     /// Why an editing command cannot run on a document now.
