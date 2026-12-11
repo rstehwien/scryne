@@ -1077,25 +1077,24 @@ fn unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once(
         assert!(app.notice().unwrap_or_default().contains("already exists"), "{:?}", app.notice());
         typed(&mut app, &commands, "Another draft.\n");
         press(&mut app, &commands, KeyCode::Char('s'), KeyModifiers::CONTROL);
-        drive(&mut app, &mut updates, &commands, "the conflict", |app| app.docs()[&spec_key].saving.is_none()).await;
+        // The name in use is looked at, then a dialog offers another name
+        // or Replace (020 Phase 09), in place of Review.
+        drive(&mut app, &mut updates, &commands, "the conflict dialog", |app| {
+            matches!(app.overlay(), Some(Overlay::SaveAs(_)))
+        })
+        .await;
         assert_eq!(std::fs::read_to_string(&spec).unwrap(), saved, "never overwritten");
         let doc = &app.docs()[&spec_key];
         assert_eq!(doc.state, State::Editing);
         assert_eq!(doc.text().unwrap().as_ref(), "Another draft.\n", "the draft is kept");
-        assert!(app.notice().unwrap_or_default().contains("already exists, so nothing was written"));
-        // Review shows the file that is there beside the draft.
-        drive(&mut app, &mut updates, &commands, "the existing file read", |app| {
-            app.docs()[&spec_key].server.is_some() || app.docs()[&spec_key].content.is_some()
-        })
-        .await;
-        let target = Target {
-            item: Item::File { workspace: "alpha".into(), path: spec_path.clone() },
-            tab: app.panels().find(&file),
-            group: None,
-        };
-        invoke(&mut app, &commands, Cmd::ReviewChanges, target);
-        let review = screen(&mut app);
-        assert!(review.contains("Questions below.") && review.contains("Another draft."), "{review}");
+        let dialog = screen(&mut app);
+        assert!(dialog.contains("spec.md already exists at") && dialog.contains("Another name…"), "{dialog}");
+        // Replace saves over the file at the revision it has now.
+        press(&mut app, &commands, KeyCode::Char('r'), KeyModifiers::NONE);
+        drive(&mut app, &mut updates, &commands, "the replace", |app| app.docs()[&spec_key].state == State::Following)
+            .await;
+        assert_eq!(std::fs::read_to_string(&spec).unwrap(), "Another draft.\n");
+        assert!(!app.docs()[&spec_key].new_file);
         drop(commands);
     });
 }
@@ -1608,9 +1607,10 @@ fn hovering_a_tab_changes_its_style_and_names_it() {
 /// waits for its Preview.
 /// From 014's observations, end to end: New file here refuses a `..`,
 /// makes the new folders in a name on its first save, and a second create
-/// of the name conflicts, writes nothing and opens Review.
+/// of the name conflicts, writes nothing and offers Replace or Another
+/// name… (020 Phase 09), whose name step saves the draft beside it.
 #[test]
-fn new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict() {
+fn new_file_here_makes_new_folders_refuses_dotdot_and_a_create_conflict_offers_another_name() {
     let sandbox = Sandbox::new();
     let tty = sandbox.started(120, 32);
     tty.click(tty.shot().locate("atlas"));
@@ -1644,11 +1644,19 @@ fn new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict(
     tty.wait_until("plan.md's tab", |shot| shot.line(0).contains("plan.md"));
     tty.type_text("Mine");
     tty.key(Key::Ctrl('s'));
-    tty.wait_for("so nothing was written");
+    let shot = tty.wait_for("Name in use");
+    assert!(shot.contains("plan.md already exists at") && shot.contains("Replace"), "{}", shot.text());
     assert_eq!(std::fs::read_to_string(&plan).unwrap(), "# Plan", "never overwritten");
-    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('v')]);
-    tty.wait_for("Review changes · plan.md");
-    tty.wait_until("the file there beside the draft", |shot| shot.contains("# Plan") && shot.contains("Mine"));
+    tty.click(shot.locate("Another name… ]"));
+    tty.wait_for("Name: plan.md▏");
+    for _ in 0.."plan.md".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.type_text("mine.md");
+    tty.key(Key::Enter);
+    tty.wait_for("Saved plan.md as");
+    assert_eq!(std::fs::read_to_string(plan.with_file_name("mine.md")).unwrap(), "Mine");
+    assert_eq!(std::fs::read_to_string(&plan).unwrap(), "# Plan", "the file in the way is kept");
 }
 
 /// Draft recovery end to end: a draft typed in Source is committed while

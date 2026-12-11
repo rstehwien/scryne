@@ -104,7 +104,7 @@ pub enum Effect {
 
 /// The model. Its fields are what more than one concern reads; each
 /// concern's own state is in its module's part (`focusing`, `pointing`,
-/// `syncing`, `documents`, `operations`, `probes`, `recovery`, `finder`,
+/// `syncing`, `documents`, `operations`, `probes`, `checks`, `recovery`, `finder`,
 /// `theming`, `strips`),
 /// whose fields only that module sees. Every field is private: other
 /// modules read through the accessors below and change the shared fields
@@ -162,6 +162,8 @@ pub struct App {
     operations: Operations,
     /// New files whose folder is being checked.
     probes: Probes,
+    /// Names in use that Save as or New file is looking at.
+    checks: super::saveas::Checks,
     /// The recovery store of drafts, and what was committed to it.
     recovery: Recovery,
     /// The file finder while it is open.
@@ -230,6 +232,7 @@ impl App {
             documents: Documents::default(),
             operations: Operations::default(),
             probes: Probes::default(),
+            checks: super::saveas::Checks::default(),
             recovery: Recovery::default(),
             finder: None,
             searches: super::infiles::Searches::default(),
@@ -512,6 +515,11 @@ impl App {
 
     pub(in crate::tui) fn probes_mut(&mut self) -> &mut Probes {
         &mut self.probes
+    }
+
+    /// Names in use being looked at, changed through `saveas`' methods.
+    pub(in crate::tui) fn checks_mut(&mut self) -> &mut super::saveas::Checks {
+        &mut self.checks
     }
 
     /// The recovery store, changed through its own methods.

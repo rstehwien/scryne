@@ -653,3 +653,92 @@ fn a_closed_scratch_stays_hidden_across_a_crash_reopens_from_its_group_and_disca
     let shot = third.wait_for("Scratch-1 ×");
     assert!(!shot.contains("Scratch-2"), "gone for good:\n{}", shot.text());
 }
+
+/// The status line, the screen's last row.
+fn status_line(shot: &Shot) -> String {
+    shot.line(shot.size().1 - 1)
+}
+
+/// The rightmost `label` on the screen: a context menu's entry opened over
+/// a document, past the navigator's rows saying the same.
+fn rightmost(shot: &Shot, label: &str) -> (u16, u16) {
+    let (cols, rows) = shot.size();
+    (0..rows)
+        .flat_map(|row| (0..cols).map(move |col| (col, row)))
+        .filter(|&(col, row)| shot.has_at(col, row, label))
+        .max_by_key(|&(col, _)| col)
+        .unwrap_or_else(|| panic!("{label:?} is not on the screen:\n{}", shot.text()))
+}
+
+/// New file and scratches 5 and 6 in the built `scry tui` (plan Phase 09):
+/// a scratch typed in atlas is saved with Save as, through the location
+/// browser, into a new folder of beacon in beta. The file is there with
+/// its text, the Scratch group is gone, New agent here from the file
+/// starts in that folder, and a shell started there `cat`s it.
+#[test]
+fn a_scratch_saved_as_into_a_new_folder_of_beacon_is_that_file_where_an_agent_and_a_shell_start() {
+    let sandbox = Sandbox::with_agent_in_beta();
+    let tty = sandbox.started(160, 40);
+    tty.click(tty.shot().locate("atlas"));
+    tty.key(Key::Right);
+    tty.wait_for("FILES");
+    tty.key(Key::Ctrl('n'));
+    tty.wait_for("Scratch-1 in atlas: no file");
+    tty.type_text("Saved from a scratch.\r");
+    sandbox.wait_for_draft("Saved from a scratch.");
+    tty.wait_for("SCRATCH");
+
+    // Save is Save as for a scratch: from atlas's folders up to the
+    // workspaces, then beta, beacon, its folder and the name.
+    tty.key(Key::Ctrl('s'));
+    tty.wait_for("To: alpha › atlas › choose a folder");
+    tty.key(Key::Left);
+    tty.wait_for("To: alpha › choose a project");
+    tty.key(Key::Left);
+    tty.wait_for("To: choose a workspace");
+    tty.key(Key::Down);
+    tty.key(Key::Enter);
+    tty.wait_for("To: beta › choose a project");
+    tty.key(Key::Enter);
+    tty.wait_for("To: beta › beacon › choose a folder");
+    tty.key(Key::Enter);
+    tty.wait_for("✓ Save here:");
+    tty.key(Key::Enter);
+    tty.wait_for("Name: Scratch-1▏");
+    for _ in 0.."Scratch-1".len() {
+        tty.key(Key::Backspace);
+    }
+    tty.type_text("drafts/plan.md");
+    tty.wait_for("Name: drafts/plan.md▏");
+    tty.key(Key::Enter);
+    let shot = tty.wait_for("Saved Scratch-1 as");
+    assert!(!shot.contains("SCRATCH"), "the Scratch group is gone:\n{}", shot.text());
+    let file = sandbox.beta.work.join("beacon").join("drafts").join("plan.md");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "Saved from a scratch.\n");
+    tty.wait_for("plan.md ×");
+
+    // New agent here, from the file's text, starts in its folder.
+    let drafts = format!("beacon{}drafts", std::path::MAIN_SEPARATOR);
+    tty.right_click(tty.shot().locate("Saved from a scratch."));
+    tty.click(rightmost(&tty.wait_for("New agent here"), "New agent here"));
+    let shot = tty.wait_for("Add an agent");
+    tty.click(shot.locate("Fixture agent"));
+    tty.wait_for("fixture agent: reading the fixtures");
+    tty.wait_until("the agent focused, running in beacon's drafts", |shot| {
+        status_line(shot).contains("Input → agent") && status_line(shot).contains(&drafts)
+    });
+
+    // A shell started there reads the file.
+    #[cfg(unix)]
+    {
+        tty.click(tty.shot().locate("plan.md ×"));
+        tty.right_click(tty.wait_for("Saved from a scratch.").locate("Saved from a scratch."));
+        tty.click(rightmost(&tty.wait_for("New shell here"), "New shell here"));
+        tty.wait_until("the shell focused in beacon's drafts", |shot| {
+            status_line(shot).contains("Input → shell") && status_line(shot).contains(&drafts)
+        });
+        tty.wait_for("control free");
+        tty.type_text("cat plan.md\r");
+        tty.wait_until("cat shows the file", |shot| rows_are(shot, "Saved from a scratch.") == 1);
+    }
+}

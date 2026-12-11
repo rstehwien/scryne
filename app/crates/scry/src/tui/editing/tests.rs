@@ -7,13 +7,13 @@
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use scryne_protocol::types::{Digest, FileVersion};
+use scryne_protocol::types::{Digest, FileVersion, Location};
 
 use super::*;
 use crate::tui::app::plain;
 use crate::tui::document::Row;
 use crate::tui::docview::tests::{
-    answer, app, bytes, draw, opened, reads, rows, settle, tab_of, target, temporary, version,
+    answer, app, bytes, draw, opened, reads, rows, segments, settle, tab_of, target, temporary, version,
 };
 use crate::tui::fetch::{Fetched, FileCommand, FileNews};
 use crate::tui::markdown::Piece;
@@ -1277,4 +1277,203 @@ fn enter_keeps_indentation_and_tab_indents_selected_lines_in_the_files_style() {
         press(&mut app, KeyCode::Tab);
         assert!(text_now(&app).starts_with('\t'), "{path}");
     }
+}
+
+/// The version a save to `segments` under `root` confirms.
+fn version_at(text: &str, revision: &str, root: &str, segments: &[&str]) -> FileVersion {
+    let mut version = version(text, revision);
+    version.file = Location {
+        workspace_id: Id::new("w1").unwrap(),
+        root_id: Id::new(root).unwrap(),
+        segments: segments.iter().map(|name| scryne_protocol::types::Name::utf8(*name)).collect(),
+    };
+    version
+}
+
+fn save_as_dialog(app: &App) -> &crate::tui::saveas::Dialog {
+    match app.overlay() {
+        Some(Overlay::SaveAs(dialog)) => dialog,
+        other => panic!("no Save as dialog: {other:?}"),
+    }
+}
+
+fn clear_name(app: &mut App) {
+    for _ in 0..30 {
+        press(app, KeyCode::Backspace);
+    }
+}
+
+/// New file and scratches 5 and 6 for a file (questions 04, 2): Save as…
+/// starts at the document's folder, steps to another project's folder and
+/// a name with a new folder in it, and creates the file only if absent.
+/// Until the save is confirmed nothing changes; then the tab, its text
+/// and undo, is the new file's, in that project, and the original's
+/// watch ends. A failure changes nothing.
+#[test]
+fn save_as_saves_a_file_into_another_projects_new_folder_and_the_tab_becomes_that_file() {
+    let mut app = editing_app();
+    let location = app.docs()[&key()].location.clone().unwrap();
+    assert!(app.change(&key(), |buffer| {
+        buffer.insert("Mine. ");
+        true
+    }));
+    app.invoke(Cmd::SaveAs, target(&app, PATH));
+    let shown = draw(&mut app);
+    for text in ["Save as…", "Save /s/atlas/README.md · alpha", "To: alpha › atlas › /s/atlas"] {
+        assert!(shown.contains(text), "{text}:\n{shown}");
+    }
+    assert!(shown.contains("✓ Save here: /s/atlas") && shown.contains("Name: README.md"), "{shown}");
+    typed(&mut app, "x");
+    assert_eq!(save_as_dialog(&app).browser.name.as_deref(), Some("README.md"), "typed at the name step only");
+
+    // Up to alpha's projects, into notes and its folder, on to the name.
+    press(&mut app, KeyCode::Left);
+    press(&mut app, KeyCode::Left);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    assert!(draw(&mut app).contains("To: alpha › notes › /s/notes"));
+    press(&mut app, KeyCode::Enter);
+    let shown = draw(&mut app);
+    assert!(shown.contains("Name: README.md▏") && shown.contains("‹ Choose another folder than /s/notes"), "{shown}");
+    clear_name(&mut app);
+    typed(&mut app, "../out.md");
+    assert!(saves(&press(&mut app, KeyCode::Enter)).is_empty(), "refused");
+    assert!(draw(&mut app).contains("Not saved: the name stays inside the folder"));
+    clear_name(&mut app);
+    typed(&mut app, "new/notes.md");
+    let [save] = &saves(&press(&mut app, KeyCode::Enter))[..] else { panic!("a save: {:?}", app.overlay()) };
+    assert_eq!((save.file.root_id.as_str(), segments(&save.file)), ("r2", vec!["new".into(), "notes.md".into()]));
+    assert_eq!(save.folder.as_ref().map(segments), Some(vec!["new".to_string()]), "its new folder made first");
+    assert_eq!((save.expected.clone(), save.bytes.as_slice()), (None, format!("Mine. {TEXT}").as_bytes()));
+    assert!(app.overlay().is_none());
+    assert_eq!(app.notice(), Some("Saving README.md as /s/notes/new/notes.md…"));
+
+    // Until it is confirmed nothing changes, and Save waits.
+    assert!(tab_of(&app, PATH).is_some() && doc(&app).state == State::Editing);
+    assert!(saves(&ctrl(&mut app, KeyCode::Char('s'))).is_empty(), "Save waits for Save as");
+    assert!(app.check(Cmd::SaveAs, &target(&app, PATH)).unwrap_err().contains("a save is under way"));
+    let notes = "/s/notes/new/notes.md";
+    let saved = SaveOutcome::Saved(Box::new(version_at(&format!("Mine. {TEXT}"), "rev4", "r2", &["new", "notes.md"])));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
+    assert_eq!(app.notice(), Some("Saved README.md as /s/notes/new/notes.md"));
+    let moved: DocKey = ("alpha".into(), notes.into());
+    assert!(!app.docs().contains_key(&key()) && tab_of(&app, PATH).is_none());
+    let tab = tab_of(&app, notes).and_then(|tab| app.panels().tab(tab)).expect("the tab shows the new file");
+    assert_eq!(tab.home.as_ref().map(|home| home.project.as_str()), Some("p2"), "in notes now");
+    let active = Some(("alpha".to_string(), Id::new("p2").unwrap()));
+    assert_eq!(app.nav().active, active, "notes is active, so Focus mode shows the tab");
+    let doc = &app.docs()[&moved];
+    assert_eq!((doc.state, doc.text().unwrap().as_ref()), (State::Following, format!("Mine. {TEXT}").as_str()));
+    assert!(doc.buffer.as_ref().unwrap().can_undo(), "its undo history kept");
+    let effects = settle(&mut app);
+    assert!(effects.contains(&Effect::Link(0, Command::Files(FileCommand::Unwatch(location)))), "{effects:?}");
+
+    // A failure leaves everything as it was.
+    app.invoke(Cmd::SaveAs, target(&app, notes));
+    press(&mut app, KeyCode::Enter);
+    clear_name(&mut app);
+    typed(&mut app, "other.md");
+    let [save] = &saves(&press(&mut app, KeyCode::Enter))[..] else { panic!("a save") };
+    let failed = SaveOutcome::Failed("The disk is full".into());
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: failed });
+    assert_eq!(app.notice(), Some("Not saved as /s/notes/new/other.md: The disk is full; nothing changed"));
+    assert!(tab_of(&app, notes).is_some() && app.docs()[&moved].saving.is_none());
+}
+
+/// A scratch's Save is Save as (New file and scratches 6): it starts at
+/// its project's folders; a name in use, once looked at, offers Replace,
+/// saved over the file at its revision, or Another name…, back to the
+/// name. Saved, the scratch is that file and leaves its Scratch group.
+#[test]
+fn a_scratchs_save_is_save_as_and_a_name_in_use_offers_replace_or_another_name() {
+    let mut app = editing_app();
+    app.nav_mut().activate("alpha", &Id::new("p1").unwrap());
+    app.invoke(Cmd::NewScratch, crate::tui::commands::Target::none());
+    let scratch: DocKey = ("alpha".into(), crate::tui::document::scratch_path("p1", "Scratch-1"));
+    assert!(app.change(&scratch, |buffer| {
+        buffer.insert("Plan.");
+        true
+    }));
+    assert!(app.check(Cmd::Save, &target(&app, &scratch.1)).is_ok(), "a scratch's Save is Save as");
+    assert!(saves(&app.invoke(Cmd::Save, target(&app, &scratch.1))).is_empty(), "it asks where first");
+    let shown = draw(&mut app);
+    assert!(shown.contains("Save Scratch-1 · alpha") && shown.contains("To: alpha › atlas › choose a folder"));
+    assert!(shown.contains("▸ /s/atlas"), "{shown}");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(save_as_dialog(&app).browser.name.as_deref(), Some("Scratch-1"));
+    clear_name(&mut app);
+    typed(&mut app, "taken.md");
+    let [save] = &saves(&press(&mut app, KeyCode::Enter))[..] else { panic!("a save") };
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Conflict(None) });
+    assert!(app.docs()[&scratch].scratch.is_some() && app.docs()[&scratch].saving.is_none());
+    let effects = settle(&mut app);
+    let checks: Vec<(u64, Location)> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Probe { request, file, .. })) => Some((*request, file.clone())),
+            _ => None,
+        })
+        .collect();
+    let [(check, file)] = &checks[..] else { panic!("{effects:?}") };
+    assert_eq!(segments(file), ["taken.md"]);
+    let taken = crate::tui::fetch::Probed::Taken(Some(Id::new("rev3").unwrap()));
+    update(&mut app, Update::Probed { request: *check, outcome: taken });
+    let shown = draw(&mut app);
+    assert!(
+        shown.contains("Name in use") && shown.contains("taken.md already exists at /s/atlas/taken.md."),
+        "{shown}"
+    );
+
+    // Replace: saved over the file at the revision looked at; it fails,
+    // and the scratch stays as it was.
+    let [save] = &saves(&press(&mut app, KeyCode::Char('r')))[..] else { panic!("Replace saves") };
+    assert_eq!(save.expected.as_ref().map(Id::as_str), Some("rev3"));
+    assert_eq!(app.notice(), Some("Saving Scratch-1 over /s/atlas/taken.md…"));
+    let failed = SaveOutcome::NotRun("the connection went".into());
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: failed });
+    assert!(app.docs()[&scratch].scratch.is_some() && !app.scratches().is_empty());
+
+    // Another name…: back to the name, saying why.
+    let [save] = &saves(&{
+        app.invoke(Cmd::SaveAs, target(&app, &scratch.1));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        clear_name(&mut app);
+        typed(&mut app, "taken.md");
+        press(&mut app, KeyCode::Enter)
+    })[..] else {
+        panic!("a save")
+    };
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Conflict(None) });
+    let [(check, _)] = &settle(&mut app)
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Probe { request, file, .. })) => Some((*request, file.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("checked")
+    };
+    let taken = crate::tui::fetch::Probed::Taken(Some(Id::new("rev3").unwrap()));
+    update(&mut app, Update::Probed { request: *check, outcome: taken });
+    press(&mut app, KeyCode::Char('n'));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Not saved: /s/atlas/taken.md is taken; type another name"), "{shown}");
+    assert!(shown.contains("Name: taken.md▏"), "{shown}");
+    clear_name(&mut app);
+    typed(&mut app, "plan.md");
+    let [save] = &saves(&press(&mut app, KeyCode::Enter))[..] else { panic!("a save") };
+    assert_eq!((save.expected.clone(), segments(&save.file)), (None, vec!["plan.md".to_string()]));
+    let saved = SaveOutcome::Saved(Box::new(version_at("Plan.", "rev1", "r1", &["plan.md"])));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
+    assert_eq!(app.notice(), Some("Saved Scratch-1 as /s/atlas/plan.md; the scratch is that file now"));
+    let plan: DocKey = ("alpha".into(), "/s/atlas/plan.md".into());
+    assert!(!app.docs().contains_key(&scratch) && app.docs()[&plan].scratch.is_none());
+    assert!(app.scratches().is_empty(), "it left the Scratch group");
+    let tab = tab_of(&app, "/s/atlas/plan.md").and_then(|tab| app.panels().tab(tab)).expect("its tab");
+    assert_eq!(tab.role, crate::tui::layout::Role::Document);
+    assert!(!crate::tui::scratch::is_scratch_view(&tab.view), "no longer italic");
 }

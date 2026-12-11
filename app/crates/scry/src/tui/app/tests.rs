@@ -902,7 +902,7 @@ fn the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_command
     let all = screen(&mut app, 160, 60).join("\n");
     assert!(all.contains("Ctrl+K Ctrl+K sends one literal Ctrl+K"), "{all}");
     // Past the Files commands, Export draft among them.
-    for _ in 0..56 {
+    for _ in 0..57 {
         press(&mut app, KeyCode::Down);
     }
     let all = screen(&mut app, 160, 60).join("\n");
@@ -1788,6 +1788,7 @@ fn app_and_each_concerns_state_keep_their_fields_private() {
         ("docview.rs", include_str!("../docview.rs"), "Documents"),
         ("entries.rs", include_str!("../entries.rs"), "Operations"),
         ("newfile.rs", include_str!("../newfile.rs"), "Probes"),
+        ("saveas.rs", include_str!("../saveas.rs"), "Checks"),
         ("recovery.rs", include_str!("../recovery.rs"), "Recovery"),
         ("browse.rs", include_str!("../browse.rs"), "Finder"),
         ("theming.rs", include_str!("../theming.rs"), "Theming"),

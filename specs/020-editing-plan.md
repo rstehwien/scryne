@@ -1017,23 +1017,23 @@ unchanged; the header gains only `hidden`.
 Goal: Save as saves any document through the location browser's name step, a scratch becoming the file, and New file's and Save as's conflicts offer another name or Replace.
 
 ### Tasks
-- [ ] `location.rs`: after the folder, a name step (`input`) taking new
+- [x] `location.rs`: after the folder, a name step (`input`) taking new
       folders (`newfile::parts`), with the path chosen so far above it;
       Move to… and Copy to… keep ending at the folder.
-- [ ] `Cmd::SaveAs` (palette, tab and document menus' More…): starts at the
+- [x] `Cmd::SaveAs` (palette, tab and document menus' More…): starts at the
       document's folder or a scratch's project; creates the file only if
       absent, making missing folders first, in any connected workspace.
-- [ ] Confirmed (questions 04, 2): the tab is the new file's; a scratch
+- [x] Confirmed (questions 04, 2): the tab is the new file's; a scratch
       leaves the Scratch group, its record now the file's; an edited
       original returns to Following file and its record is released.
-- [ ] Conflict, for New file and Save as: a dialog naming the file with
+- [x] Conflict, for New file and Save as: a dialog naming the file with
       Another name… (back to the name) and Replace (saved over the file's
       current revision), replacing today's Review path for new files.
-- [ ] Save on a scratch opens Save as; `editing.rs` `NO_FILE` and
+- [x] Save on a scratch opens Save as; `editing.rs` `NO_FILE` and
       `scripted.rs` `SaveAs` go.
-- [ ] Finding (016 Phase 06): a saved restored draft no longer says
+- [x] Finding (016 Phase 06): a saved restored draft no longer says
       "restored from the last run" when typed in again (`docview.rs:1052`).
-- [ ] Finding (016 Phase 06): New folder's status line drops "Making folder
+- [x] Finding (016 Phase 06): New folder's status line drops "Making folder
       …" when a conflict reopens its dialog (`entries.rs:477`), as Save
       as's reopened name step does.
 
@@ -1055,6 +1055,98 @@ Goal: Save as saves any document through the location browser's name step, a scr
 
 ### Notes
 - `tests/tui.rs`'s New file conflict test changes with the new dialog.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 09 subagent). Drafts used:
+questions 04, 2 (once Save as is confirmed the tab, with its text and
+undo, is the new file's; the original file is untouched and the draft's
+recovery record goes with the document; nothing changes until then).
+
+- Modules added: `tui/saveas.rs` (`Target`, `Dialog`, `Stage::Ask` /
+  `Conflict`, `Checks`; `check_save_as`, `save_as`, the dialog's keys,
+  clicks, rows and drawing; `send_save_as` (create only if absent, or
+  over a revision; the name's folders made first); `saved_as` and
+  `become_file` (re-keys the document, its tabs, presentation and
+  placement, ends the old watch, takes the target's project);
+  `check_taken`, `check_conflict`, `conflict_checked`).
+- Modules changed: `tui/location.rs` (`Level::Name`, `Browser::name`,
+  `naming`, `named`, `in_project`, `in_workspace`, `typing`, `entered`
+  through `newfile::parts`; the ✓ row of a naming browser goes on to the
+  name; the crumb and rows at the name step; module docs);
+  `tui/document.rs` (`Saving::to`, `Saving::workspace`; `saved` clears
+  `restored`); `tui/editing.rs` (`NO_FILE` gone; Save on a scratch opens
+  Save as; `save_done`, `earlier`, `reconcile_saves`, `saves_lost` find a
+  save by the workspace that sent it; a Save as outcome goes to
+  `saved_as`; a new file's create conflict checks the name instead of
+  Review; `Cmd::SaveAs` checked and run); `tui/recovery.rs` (a Save as in
+  flight neither wants nor records a pending save); `tui/fetch.rs`
+  (`Probed::Taken` carries a file's revision from `file.stat`);
+  `tui/newfile.rs` (a probe not its own goes to `conflict_checked`; the
+  taken notice reworded; module docs); `tui/entries.rs` (New folder's
+  notice on a name in the way; `Browser::in_workspace`);
+  `tui/commands.rs` (`Cmd::SaveAs`, `file.save-as`, Ctrl+K f S, in
+  `DOCUMENT` and a file's or scratch's tab More…); `tui/actions.rs`;
+  `tui/app.rs` (`checks`); `tui/app/keys.rs` (`Overlay::SaveAs`, its
+  keys and paste); `tui/app/mouse.rs` (rows and scrollbar);
+  `tui/screen.rs`; `tui/browse.rs` (the browser's folder listed for Save
+  as too); `tui/scripted.rs` (the Save as scenario gone); `tui/mod.rs`
+  (module table); `integration-tests/src/sandbox.rs`
+  (`Sandbox::with_agent_in_beta`).
+- Tests added: `location::tests::a_name_step_follows_the_folder_and_takes_new_folders`;
+  `saveas::tests::a_target_steps_back_to_its_name_in_its_folder`;
+  `commands::tests::save_as_is_in_a_documents_and_its_tabs_more`;
+  `editing::tests::save_as_saves_a_file_into_another_projects_new_folder_and_the_tab_becomes_that_file`,
+  `a_scratchs_save_is_save_as_and_a_name_in_use_offers_replace_or_another_name`;
+  `recovery::tests::save_as_releases_an_edited_originals_record_and_a_scratchs_record_becomes_the_files`,
+  `a_restored_draft_saved_then_typed_in_again_no_longer_says_it_was_restored`
+  (Finding, red before the fix);
+  `entries::tests::a_new_folder_in_the_way_reopens_its_dialog_and_stops_saying_making_folder`
+  (Finding, red before the fix); `tests/editing.rs` (PTY)
+  `a_scratch_saved_as_into_a_new_folder_of_beacon_is_that_file_where_an_agent_and_a_shell_start`.
+- Existing tests changed: `browse::tests::a_create_conflict_keeps_the_draft_and_review_shows_the_existing_file`
+  rewritten as `a_create_conflict_keeps_the_draft_and_offers_another_name_or_replace`
+  (Review replaced by the conflict dialog, as planned), and its
+  `Probed::Taken` given a revision; `tests/tui.rs`
+  `unchanged_files_open_from_files_and_find_file_and_new_file_here_creates_once`
+  (the second create's conflict opens the dialog and Replace writes, in
+  place of Review) and `new_file_here_makes_new_folders_refuses_dotdot_and_reviews_a_create_conflict`
+  renamed `..._a_create_conflict_offers_another_name` (Another name… saves
+  the draft beside the file in the way); `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Keyboard shortcuts has Save as…: 57 Downs); `tui::tests::scripted_dialogs_write_no_destination_or_configuration_file`
+  (the Save as scenario gone: 9 paths walked, so `> 8`).
+- Test count: 1058 before (Phase 08's), 1067 after (`cargo test
+  --workspace --no-fail-fast`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (11 allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: Save as opens at the folder step, the document's folder
+  with its ✓ row selected (a scratch at its project's folders); Enter on
+  ✓ goes on to the name, prefilled with the file's or scratch's name; ←
+  at the name step goes back to the folder, the name kept. Its menu key is
+  Ctrl+K f S, since every lowercase Files letter is taken; no direct key.
+  The original's document is not kept open beside the new file: every tab
+  showing it shows the new file, and reopening the original reads it in
+  Following file. Once confirmed, the new file's project becomes the
+  active one, so Focus mode keeps showing the tab (found by the PTY test).
+  A tab already showing the destination closes in favour of the saved
+  one; a destination open with a draft, or the document's own path, is
+  refused at the name step. A conflict is looked at with the existing
+  folder check (`file.stat`), whose `Probed::Taken` now carries the
+  file's revision for Replace (client only; no protocol change); with no
+  revision (not a file) Replace creates only if absent. Replace is the
+  same save for New file and Save as, so a New file draft's Replace
+  reports "Saved spec.md". Save as's pending save is kept by the
+  destination connection's pending store, not in the draft's record: a
+  crash during it leaves the draft or scratch, and the outcome is
+  reported at connect as any earlier save. The Findings' tests are in
+  `recovery/tests.rs` (a restore needs the store) and `entries/tests.rs`
+  (New folder), not `editing/tests.rs`. New folder's notice now reads
+  "New folder: a file is in the way at …; nothing changed". Review
+  captures of the dialog are Phase 10's `35-save-as`, as planned.
+- Developer observations added to Phase 13: none.
 
 ## Phase 10 - Review captures
 
@@ -1118,6 +1210,8 @@ that are 020's own; tasks are filled in when Phase 11 reports.
 Goal: editing, scratches and Find in files behave as the walkthrough describes.
 
 ### Tasks
+- [ ] Save as's pending save is written into the draft's recovery record
+      (016 Draft recovery 1: a record keeps any pending save).
 - [ ] Rename workspace does not count hidden scratches as open documents.
 - [ ] A scratch restored at launch is not named in the notice about
       drafts "checked against the file".

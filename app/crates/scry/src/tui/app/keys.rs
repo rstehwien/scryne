@@ -95,6 +95,8 @@ pub enum Overlay {
     RenameSession(Box<crate::tui::sessions::Renaming>),
     /// Find in files: the query, its toggles, globs and scope.
     FindInFiles(Box<crate::tui::infiles::Dialog>),
+    /// Save as…: the location browser and its name step, or a name in use.
+    SaveAs(Box<crate::tui::saveas::Dialog>),
 }
 
 impl Overlay {
@@ -121,6 +123,7 @@ impl Overlay {
             Self::Project(dialog) => dialog.title(),
             Self::RenameSession(_) => "Rename agent or shell",
             Self::FindInFiles(_) => "Find in files",
+            Self::SaveAs(dialog) => dialog.title(),
         }
     }
 }
@@ -509,6 +512,10 @@ impl App {
             dialog.paste(text);
             return Vec::new();
         }
+        if let Some(Overlay::SaveAs(dialog)) = &mut self.overlay {
+            dialog.paste(text);
+            return Vec::new();
+        }
         if let Some(Overlay::Workspace(dialog)) = &mut self.overlay {
             dialog.paste(text);
             return Vec::new();
@@ -713,6 +720,7 @@ impl App {
             Overlay::Project(dialog) => self.project_key(*dialog, key),
             Overlay::RenameSession(renaming) => self.rename_session_key(*renaming, key),
             Overlay::FindInFiles(dialog) => self.find_in_files_key(*dialog, key),
+            Overlay::SaveAs(dialog) => self.save_as_key(*dialog, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
             Overlay::Confirm { message, action } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],

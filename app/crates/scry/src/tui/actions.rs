@@ -784,6 +784,7 @@ impl App {
                 return self.copy_terminal(workspace, session.as_str());
             }
             Cmd::Save
+            | Cmd::SaveAs
             | Cmd::Undo
             | Cmd::Redo
             | Cmd::Cut

@@ -833,6 +833,7 @@ impl App {
                 (Overlay::Workspace(dialog), Some(Hit::Picker(n))) => self.workspace_click(*dialog, n),
                 (Overlay::Project(dialog), Some(Hit::Picker(n))) => self.project_click(*dialog, n),
                 (Overlay::FindInFiles(dialog), Some(Hit::Picker(n))) => self.find_in_files_click(*dialog, n),
+                (Overlay::SaveAs(dialog), Some(Hit::Picker(n))) => self.save_as_click(*dialog, n),
                 (Overlay::Progress { .. }, Some(Hit::Picker(n))) => {
                     self.overlay = Some(Overlay::Progress { selected: n });
                     Vec::new()
@@ -1264,12 +1265,17 @@ impl App {
             Scrolls::Browser => {
                 let count = match &self.overlay {
                     Some(Overlay::Entry(dialog)) => self.browser_rows(dialog).len(),
+                    Some(Overlay::SaveAs(dialog)) => self.save_as_rows(dialog).len(),
                     _ => 0,
                 };
-                if let Some(Overlay::Entry(dialog)) = &mut self.overlay
-                    && let Some(browser) = &mut dialog.browser
-                {
-                    browser.scroll_to(offset, view, count);
+                match &mut self.overlay {
+                    Some(Overlay::Entry(dialog)) => {
+                        if let Some(browser) = &mut dialog.browser {
+                            browser.scroll_to(offset, view, count);
+                        }
+                    }
+                    Some(Overlay::SaveAs(dialog)) => dialog.browser.scroll_to(offset, view, count),
+                    _ => {}
                 }
             }
             Scrolls::Review => {

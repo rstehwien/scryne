@@ -296,6 +296,7 @@ impl Record {
             unknown: Some("scry tui ended before its outcome was known; it is looked up on connecting".into()),
             looking: false,
             close: None,
+            to: None,
         });
         doc.recheck = !doc.new_file && !doc.deleted;
         if let Place::Unsaved { name, project } = self.place {
@@ -628,7 +629,13 @@ impl Recovery {
 /// Whether a document needs a record: a draft, or a save not known to
 /// have ended, that was not discarded.
 fn wanted(doc: &Document) -> bool {
-    !doc.discarded && doc.buffer.is_some() && (doc.state == State::Editing || doc.saving.is_some())
+    !doc.discarded && doc.buffer.is_some() && (doc.state == State::Editing || own_save(doc).is_some())
+}
+
+/// A save of the document's own file in flight: Save as's goes to another
+/// file, whose connection's pending store keeps it.
+fn own_save(doc: &Document) -> Option<&Saving> {
+    doc.saving.as_ref().filter(|saving| saving.to.is_none())
 }
 
 impl App {
@@ -769,7 +776,7 @@ impl App {
                 new_file: doc.new_file,
                 folder: doc.folder.clone(),
                 deleted: doc.deleted,
-                pending: doc.saving.as_ref().map(|saving| PendingSave {
+                pending: own_save(doc).map(|saving| PendingSave {
                     operation: saving.operation.clone(),
                     generation: saving.generation,
                     sent_ms: saving.sent_ms,

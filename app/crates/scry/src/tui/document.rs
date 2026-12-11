@@ -244,6 +244,17 @@ pub struct Saving {
     pub looking: bool,
     /// The tab to close once the current text is confirmed saved.
     pub close: Option<u64>,
+    /// Save as: the file it goes to, which the document becomes once the
+    /// save is confirmed. Its workspace's connection sends it.
+    pub to: Option<Box<super::saveas::Target>>,
+}
+
+impl Saving {
+    /// The workspace whose connection sent it: Save as's destination's, or
+    /// the document's own, `own`.
+    pub fn workspace<'a>(&'a self, own: &'a str) -> &'a str {
+        self.to.as_ref().map_or(own, |to| to.workspace.as_str())
+    }
 }
 
 /// A Save asked for while the base's revision came from an earlier
@@ -628,6 +639,8 @@ impl Document {
     /// and when no edits came after it the document follows the file again.
     pub fn saved(&mut self, version: FileVersion, bytes: &[u8], generation: u64) {
         self.content = Some(Content::new(version, bytes.to_vec()));
+        // Whatever was restored from the last run is saved now.
+        self.restored = false;
         self.new_file = false;
         self.folder = None;
         self.deleted = false;

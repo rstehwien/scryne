@@ -1,8 +1,9 @@
 //! Scripted scenarios: the dialogs for behavior the implemented protocol
-//! and this prototype do not provide (scratch Save as, configuration reset
-//! with an affected draft, backup failure, cancellation), walked through
-//! as the design describes them. A destination in the way and Move to
-//! Trash are real now: File commands ([`super::entries`]).
+//! and this prototype do not provide (configuration reset with an
+//! affected draft, backup failure, cancellation), walked through as the
+//! design describes them. A destination in the way and Move to Trash are
+//! real now: File commands ([`super::entries`]); so is a scratch's Save
+//! as ([`super::saveas`]).
 //!
 //! Every screen says it is scripted, and every ending says nothing was
 //! written: choosing here never produces an effect, so no destination,
@@ -19,7 +20,6 @@ use super::style::{Role, Styles};
 /// A scripted scenario.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scenario {
-    SaveAs,
     ConfigReset,
     BackupFailure,
 }
@@ -43,11 +43,10 @@ const NOTHING: &str = "Scripted: nothing was written.";
 const CANCELLED: Next = Next::End("Cancelled: everything stays as it was.");
 
 impl Scenario {
-    pub const ALL: [Self; 3] = [Self::SaveAs, Self::ConfigReset, Self::BackupFailure];
+    pub const ALL: [Self; 2] = [Self::ConfigReset, Self::BackupFailure];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::SaveAs => "Save as: a scratch to a new file",
             Self::ConfigReset => "Restore defaults with an affected draft",
             Self::BackupFailure => "Restore defaults when the backup fails",
         }
@@ -55,57 +54,11 @@ impl Scenario {
 
     pub fn steps(self) -> &'static [Step] {
         match self {
-            Self::SaveAs => SAVE_AS,
             Self::ConfigReset => CONFIG_RESET,
             Self::BackupFailure => BACKUP_FAILURE,
         }
     }
 }
-
-const SAVE_AS: &[Step] = &[
-    Step {
-        title: "Save as · scratch “Meeting notes”",
-        lines: &[
-            "Workspace: alpha · Path: atlas/docs/meeting-notes.md",
-            "Nothing is at that path, so Save as creates the file only if it is still absent; no replacement prompt.",
-        ],
-        choices: &[
-            ('s', "Save", Next::Step(1)),
-            ('t', "Keep typing while it saves", Next::Step(2)),
-            ('c', "Cancel", CANCELLED),
-        ],
-    },
-    Step {
-        title: "Save as · saving",
-        lines: &[
-            "The save is sent with its operation ID; the scratch and that record are kept until the daemon answers.",
-        ],
-        choices: &[
-            (
-                'o',
-                "It succeeds",
-                Next::End("The scratch is now the file, in Following file, with its view and undo kept."),
-            ),
-            ('f', "It fails", Next::End("The scratch is kept as it was; Save as can be tried again.")),
-            (
-                'u',
-                "The outcome is unknown",
-                Next::End(
-                    "The scratch and its pending save are kept, and the save is looked up before any retry; it is never sent again with a new ID.",
-                ),
-            ),
-        ],
-    },
-    Step {
-        title: "Save as · typed during the save",
-        lines: &["You typed more after the save was sent."],
-        choices: &[(
-            'o',
-            "It succeeds",
-            Next::End("The submitted text becomes the file's saved base; your newer typing stays in Editing draft."),
-        )],
-    },
-];
 
 const CONFIG_RESET: &[Step] = &[
     Step {

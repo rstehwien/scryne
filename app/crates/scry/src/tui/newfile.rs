@@ -7,7 +7,8 @@
 //! before the draft opens. Folders in the name that are not there yet are
 //! made by the first save, before it creates the file; a folder chosen
 //! that has gone is refused with the reason. A name already taken still
-//! opens the draft, saying its save would conflict.
+//! opens the draft, saying so; its save writes nothing and offers Replace
+//! or another name ([`super::saveas`]).
 
 use std::collections::BTreeMap;
 
@@ -190,7 +191,11 @@ impl App {
     /// are made by the first save; a folder chosen that has gone is refused
     /// with the reason. Otherwise the draft opens.
     pub(super) fn probed(&mut self, request: u64, outcome: Probed) {
-        let Some(draft) = self.probes_mut().waiting.remove(&request) else { return };
+        let Some(draft) = self.probes_mut().waiting.remove(&request) else {
+            // Or a name in use that Save as or a first save is looking at.
+            self.conflict_checked(request, outcome);
+            return;
+        };
         let (taken, missing) = match outcome {
             Probed::Missing(_) if draft.parts.len() > 1 => (false, true),
             Probed::Missing(reason) => {
@@ -202,7 +207,7 @@ impl App {
                 }
                 return;
             }
-            Probed::Taken => (true, false),
+            Probed::Taken(_) => (true, false),
             Probed::Free => (false, false),
         };
         self.open_draft(draft, taken, missing);
@@ -243,7 +248,7 @@ impl App {
         self.open_resource(resource, Role::Document, home, None);
         self.notify(if taken {
             format!(
-                "{name} already exists, so saving this draft conflicts and writes nothing; Files or Find file opens it"
+                "{name} already exists: Save writes nothing and offers Replace or another name; Files or Find file opens it"
             )
         } else if missing {
             let above = parts[..parts.len() - 1].join("/");

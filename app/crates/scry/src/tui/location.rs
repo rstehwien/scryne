@@ -1,8 +1,10 @@
 //! Scry's own location browser: it steps through a connected workspace,
 //! one of its projects, then a folder in that project's Files tree, and
-//! chooses that folder. Move to… and Copy to… use it, and it is the one
-//! component a later Save as reuses: it knows nothing of what the folder
-//! is chosen for beyond the verb its "here" row shows.
+//! chooses that folder. Move to… and Copy to… end there; Save as… goes on
+//! to a name step, whose name may hold new folders below the one chosen
+//! ([`super::newfile::parts`]), with the path chosen so far above it. It
+//! knows nothing of what the place is chosen for beyond the verb its
+//! "here" row shows.
 //!
 //! It holds only where it stands. Its rows come from the workspaces' rows
 //! and the folder listings the navigator's Files tree uses, which the
@@ -18,6 +20,7 @@ use super::chrome::{Pointer, fit_end_text};
 use super::glyphs::GlyphSet;
 use super::menus::mark_row;
 use super::model::{Workspace, field};
+use super::newfile::parts;
 use super::scrollbar::{Bar, Extent};
 use super::style::{Role, Styles};
 
@@ -34,6 +37,9 @@ pub enum Level {
         project: Id,
         at: Option<(Id, Vec<String>)>,
     },
+    /// Save as's name step, after its folder was chosen: the name typed is
+    /// the browser's [`Browser::name`].
+    Name(Chosen),
 }
 
 /// One row the browser shows.
@@ -79,17 +85,30 @@ pub enum Step {
     Refused(String),
 }
 
-/// The browser: its level and selected row.
+/// The browser: its level and selected row, and for Save as the name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Browser {
     pub level: Level,
     pub selected: usize,
+    /// Save as: the name typed at the name step, kept while the browser
+    /// steps through folders. None for a browser that ends at the folder.
+    pub name: Option<String>,
+}
+
+/// A folder's path on its host, or its names joined when its root is not
+/// known.
+fn folder_path(workspaces: &[Workspace], workspace: &str, root: &Id, segments: &[String]) -> String {
+    workspaces
+        .iter()
+        .find(|space| space.name == workspace)
+        .and_then(|s| host_path(s.row("root", root)?, segments))
+        .unwrap_or_else(|| segments.join("/"))
 }
 
 impl Browser {
     /// At the list of workspaces.
     pub fn new() -> Self {
-        Self { level: Level::Workspaces, selected: 0 }
+        Self { level: Level::Workspaces, selected: 0, name: None }
     }
 
     /// At a folder of a project's Files tree, its "here" row selected.
@@ -97,7 +116,49 @@ impl Browser {
         Self {
             level: Level::Files { workspace: workspace.to_string(), project, at: Some((root, segments)) },
             selected: 1,
+            name: None,
         }
+    }
+
+    /// At a project's folders, its first selected.
+    pub fn in_project(workspace: &str, project: Id) -> Self {
+        Self { level: Level::Files { workspace: workspace.to_string(), project, at: None }, selected: 1, name: None }
+    }
+
+    /// At a workspace's projects, its first selected.
+    pub fn in_workspace(workspace: &str) -> Self {
+        Self { level: Level::Projects { workspace: workspace.to_string() }, selected: 1, name: None }
+    }
+
+    /// The browser going on to a name step after its folder, `name` typed
+    /// there to start with.
+    #[must_use]
+    pub fn naming(mut self, name: &str) -> Self {
+        self.name = Some(name.to_string());
+        self
+    }
+
+    /// At the name step in `chosen`, `name` typed.
+    pub fn named(chosen: Chosen, name: &str) -> Self {
+        Self { level: Level::Name(chosen), selected: 0, name: Some(name.to_string()) }
+    }
+
+    /// The name being typed, at the name step only.
+    pub fn typing(&mut self) -> Option<&mut String> {
+        match self.level {
+            Level::Name(_) => self.name.as_mut(),
+            _ => None,
+        }
+    }
+
+    /// At the name step: the folder chosen and the name's parts below it,
+    /// or why the name is refused. `separator` is the host's.
+    pub fn entered(&self, separator: char) -> Result<(Chosen, Vec<String>), String> {
+        let Level::Name(chosen) = &self.level else {
+            return Err("choose a folder first: open a workspace, a project and a folder, then its ✓ row".into());
+        };
+        let names = parts(self.name.as_deref().unwrap_or_default(), separator)?;
+        Ok((chosen.clone(), names))
     }
 
     /// The folder shown, whose listing the rows need: workspace, root and
@@ -112,21 +173,27 @@ impl Browser {
     /// Where it stands, for display: workspace › project › folder path.
     pub fn crumb(&self, workspaces: &[Workspace]) -> String {
         let space = |name: &str| workspaces.iter().find(|space| space.name == name);
+        let project_name = |workspace: &str, project: &Id| {
+            space(workspace).map_or_else(|| project.as_str().to_string(), |s| s.project_name(project))
+        };
         match &self.level {
             Level::Workspaces => "choose a workspace".into(),
             Level::Projects { workspace } => format!("{workspace} › choose a project"),
             Level::Files { workspace, project, at } => {
-                let name = space(workspace).map_or_else(|| project.as_str().to_string(), |s| s.project_name(project));
+                let name = project_name(workspace, project);
                 match at {
                     None => format!("{workspace} › {name} › choose a folder"),
                     Some((root, segments)) => {
-                        let path = space(workspace)
-                            .and_then(|s| host_path(s.row("root", root)?, segments))
-                            .unwrap_or_else(|| segments.join("/"));
-                        format!("{workspace} › {name} › {path}")
+                        format!("{workspace} › {name} › {}", folder_path(workspaces, workspace, root, segments))
                     }
                 }
             }
+            Level::Name(chosen) => format!(
+                "{} › {} › {}",
+                chosen.workspace,
+                project_name(&chosen.workspace, &chosen.project),
+                folder_path(workspaces, &chosen.workspace, &chosen.root, &chosen.segments)
+            ),
         }
     }
 
@@ -197,6 +264,10 @@ impl Browser {
                 }
                 rows
             }
+            Level::Name(chosen) => {
+                let path = folder_path(workspaces, &chosen.workspace, &chosen.root, &chosen.segments);
+                vec![Row::Up(format!("‹ Choose another folder than {path}"))]
+            }
         }
     }
 
@@ -217,15 +288,24 @@ impl Browser {
                 segments.pop();
                 Level::Files { workspace, project, at: Some((root, segments)) }
             }
+            // Back to the folder, its "here" row selected.
+            Level::Name(Chosen { workspace, project, root, segments }) => {
+                Level::Files { workspace, project, at: Some((root, segments)) }
+            }
         };
         self.selected = usize::from(self.level != Level::Workspaces);
     }
 
     /// Enter on the selected row: steps into it, goes up, or chooses the
-    /// folder shown.
+    /// folder shown; a browser with a name step goes on to it instead.
     pub fn activate(&mut self, rows: &[Row]) -> Step {
-        match rows.get(self.selected) {
-            Some(Row::Here(_)) => self.chosen().map_or(Step::Stay, Step::Chosen),
+        match (rows.get(self.selected), self.chosen()) {
+            (Some(Row::Here(_)), Some(chosen)) if self.name.is_some() => {
+                self.level = Level::Name(chosen);
+                self.selected = 0;
+                Step::Stay
+            }
+            (Some(Row::Here(_)), chosen) => chosen.map_or(Step::Stay, Step::Chosen),
             _ => self.open(rows),
         }
     }
@@ -265,7 +345,7 @@ impl Browser {
         Step::Stay
     }
 
-    /// The folder shown, as a choice.
+    /// The folder shown, as a choice, or the one a name step is in.
     pub fn chosen(&self) -> Option<Chosen> {
         match &self.level {
             Level::Files { workspace, project, at: Some((root, segments)) } => Some(Chosen {
@@ -274,6 +354,7 @@ impl Browser {
                 root: root.clone(),
                 segments: segments.clone(),
             }),
+            Level::Name(chosen) => Some(chosen.clone()),
             _ => None,
         }
     }
@@ -428,6 +509,47 @@ mod tests {
         assert_eq!(browser.level, Level::Projects { workspace: "alpha".into() });
         browser.up();
         assert_eq!((browser.level.clone(), browser.selected), (Level::Workspaces, 0));
+    }
+
+    /// Save as's name step: after the folder's ✓ row, a name that may
+    /// hold new folders, the path chosen so far as its crumb; back to the
+    /// folder with the name kept. Move to… still ends at the folder.
+    #[test]
+    fn a_name_step_follows_the_folder_and_takes_new_folders() {
+        let spaces = workspaces();
+        let mut browser = Browser::at("alpha", id("p1"), id("r1"), vec!["docs".into()]).naming("notes.md");
+        assert_eq!(browser.typing(), None, "no typing before the name step");
+        let rows = browser.rows(&spaces, "Save");
+        assert_eq!(rows[1], Row::Here("Save here: /s/atlas/docs".into()));
+        assert!(browser.entered('/').unwrap_err().contains("choose a folder first"));
+        assert_eq!(browser.activate(&rows), Step::Stay, "on to the name, not chosen");
+        let docs =
+            Chosen { workspace: "alpha".into(), project: id("p1"), root: id("r1"), segments: vec!["docs".into()] };
+        assert_eq!(browser.level, Level::Name(docs.clone()));
+        assert_eq!(browser.crumb(&spaces), "alpha › atlas › /s/atlas/docs");
+        assert_eq!(browser.rows(&spaces, "Save"), [Row::Up("‹ Choose another folder than /s/atlas/docs".into())]);
+        assert_eq!(browser.listing(), None, "nothing to list at the name");
+        assert_eq!(browser.entered('/'), Ok((docs.clone(), vec!["notes.md".to_string()])));
+
+        // New folders in the name; a name leaving the folder is refused.
+        let name = browser.typing().expect("typing the name");
+        name.clear();
+        name.push_str("2026/12/plan.md");
+        let parts = vec!["2026".to_string(), "12".to_string(), "plan.md".to_string()];
+        assert_eq!(browser.entered('/'), Ok((docs.clone(), parts)));
+        browser.typing().unwrap().push_str("/../x");
+        assert!(browser.entered('/').unwrap_err().contains("no `.` or `..`"));
+
+        // Back to the folder, its ✓ row selected, the name kept.
+        browser.up();
+        assert_eq!((browser.listing(), browser.selected), (Some(("alpha", &id("r1"), &["docs".to_string()][..])), 1));
+        assert_eq!(browser.name.as_deref(), Some("2026/12/plan.md/../x"));
+        assert_eq!(Browser::named(docs.clone(), "a.md").chosen(), Some(docs));
+
+        // Without a name step, the ✓ row chooses the folder.
+        let mut moving = Browser::at("alpha", id("p1"), id("r1"), Vec::new());
+        let rows = moving.rows(&spaces, "Move");
+        assert!(matches!(moving.activate(&rows), Step::Chosen(chosen) if chosen.segments.is_empty()));
     }
 
     #[test]

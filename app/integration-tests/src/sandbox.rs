@@ -47,6 +47,12 @@ impl Sandbox {
         Self::build(Profiles::Twin)
     }
 
+    /// [`Sandbox::with_agent`] whose beta offers Fixture agent too, beside
+    /// its Shell: an agent started in beacon.
+    pub fn with_agent_in_beta() -> Self {
+        Self::build(Profiles::AgentInBeta)
+    }
+
     /// [`Sandbox::with_agent`] whose alpha offers Fixture agent alone: its
     /// settings list no shell launch profile, so New shell here has none.
     pub fn without_a_shell() -> Self {
@@ -103,6 +109,9 @@ impl Sandbox {
         }
         if profiles != Profiles::Shell {
             std::fs::write(&alpha.paths.settings, with_agent(&alpha, profiles)).unwrap();
+        }
+        if profiles == Profiles::AgentInBeta {
+            std::fs::write(&beta.paths.settings, with_agent(&beta, profiles)).unwrap();
         }
         let daemons = vec![ChildDaemon::serve(&alpha), ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
 
@@ -273,6 +282,8 @@ enum Profiles {
     Twin,
     /// Fixture agent alone.
     NoShell,
+    /// Shell and Fixture agent, in beta's settings too.
+    AgentInBeta,
 }
 
 /// Settings with the Shell profile and the fixture agent's, its script
@@ -306,7 +317,7 @@ fn with_agent(world: &World, profiles: Profiles) -> String {
         Profiles::NoShell => {
             listed.as_object_mut().expect("an object").remove("shell");
         }
-        Profiles::Shell | Profiles::Agent => {}
+        Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta => {}
     }
     serde_json::json!({"profiles": listed}).to_string()
 }

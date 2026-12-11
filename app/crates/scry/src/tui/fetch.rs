@@ -19,7 +19,7 @@ use scryne_protocol::events::{DaemonEvent, FileChangeKind, FileEvent};
 use scryne_protocol::frame::Frame;
 use scryne_protocol::methods::{DiffResult, FileEntry, NameHits, ReadResult, Stat, Watching};
 use scryne_protocol::rpc::RpcError;
-use scryne_protocol::types::{Digest, FileVersion, Id, Location, Page, StreamDescriptor, U64};
+use scryne_protocol::types::{Digest, FileVersion, Id, Location, Page, Revision, StreamDescriptor, U64};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -89,8 +89,10 @@ pub struct Listed {
 pub enum Probed {
     /// The folder could not be listed: it is missing, or not a folder.
     Missing(String),
-    /// Something already has the name: a save would conflict.
-    Taken,
+    /// Something already has the name: a save would conflict. A file's
+    /// revision, which a save replacing it names; none for another kind of
+    /// entry.
+    Taken(Option<Revision>),
     Free,
 }
 
@@ -358,7 +360,7 @@ impl Files {
                 let outcome = match listed {
                     Err(reason) => Probed::Missing(reason),
                     Ok(_) => match ask::<Stat>(session, "file.stat", json!({"file": file})).await? {
-                        Ok(_) => Probed::Taken,
+                        Ok(stat) => Probed::Taken(Some(stat.version.revision)),
                         Err(_) => Probed::Free,
                     },
                 };

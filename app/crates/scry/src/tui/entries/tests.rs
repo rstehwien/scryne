@@ -154,6 +154,23 @@ fn new_folder_asks_for_a_name_and_makes_missing_folders() {
     assert!(app.operations().is_empty());
 }
 
+/// Finding (016 Phase 06): a name in the way reopens New folder's dialog
+/// with the reason, and the status line no longer says it is making it.
+#[test]
+fn a_new_folder_in_the_way_reopens_its_dialog_and_stops_saying_making_folder() {
+    let mut app = app();
+    app.invoke(Cmd::NewFolder, entry(&["notes"], true));
+    typed(&mut app, "a.md");
+    let job = one_job(&press(&mut app, KeyCode::Enter));
+    assert!(app.notice().unwrap_or_default().starts_with("Making folder"), "{:?}", app.notice());
+    let Work::Mkdir { location, .. } = &job.work else { panic!("{job:?}") };
+    let exists = Outcome::Exists { location: location.clone(), kind: EntryKind::File };
+    news(&mut app, 0, job.id, News::Ended(exists));
+    assert!(dialog(&app).reason.as_deref().unwrap_or_default().contains("a file is in the way"));
+    let notice = app.notice().unwrap_or_default();
+    assert!(!notice.contains("Making folder") && notice.contains("in the way"), "{notice}");
+}
+
 /// Rename: a new name in the same folder; open documents follow it and
 /// are watched and read at the new path.
 #[test]

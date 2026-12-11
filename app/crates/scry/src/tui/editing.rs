@@ -41,9 +41,6 @@ use crate::run::wall_ms;
 /// How long the daemon may take over a save before it stops.
 pub const SAVE_DEADLINE_MS: u32 = 60_000;
 
-/// Why a scratch is not saved here, until Save as (020 Phase 09).
-const NO_FILE: &str = "a scratch has no file yet; it is kept until you discard it, and Save as is not here yet";
-
 /// The labels a comment can start with; Tab cycles them before typing.
 pub const LABELS: [&str; 5] = ["", "Note", "Question", "Decision", "Reply"];
 
@@ -716,8 +713,9 @@ impl App {
     /// Saves a document's text with the revision its draft started from.
     /// `close`: the tab to close once confirmed.
     pub fn save_document(&mut self, key: &DocKey, close: Option<u64>) -> Vec<Effect> {
+        // A scratch has no file yet: Save asks where it goes.
         if self.documents().get(key).is_some_and(|doc| doc.scratch.is_some()) {
-            self.notify(format!("Save: {NO_FILE}"));
+            self.save_as(key);
             return Vec::new();
         }
         let Some(index) = self.doc_index(key) else { return Vec::new() };
@@ -800,6 +798,7 @@ impl App {
             unknown: None,
             looking: false,
             close,
+            to: None,
         });
         let verb = if doc.new_file {
             "Creating"
@@ -814,17 +813,24 @@ impl App {
 
     /// A save's outcome, as sent or looked up.
     pub(super) fn save_done(&mut self, workspace: &str, operation: &Id, outcome: SaveOutcome) {
-        let found = self.documents_mut().iter_mut().find(|((name, _), doc)| {
-            name == workspace && doc.saving.as_ref().is_some_and(|saving| saving.operation == *operation)
+        let found = self.docs().iter().find(|((name, _), doc)| {
+            doc.saving
+                .as_ref()
+                .is_some_and(|saving| saving.operation == *operation && saving.workspace(name) == workspace)
         });
-        let Some((key, doc)) = found else { return };
-        let key = key.clone();
+        let Some(key) = found.map(|(key, _)| key.clone()) else { return };
+        let Some(doc) = self.documents_mut().get_mut(&key) else { return };
         let Some(mut saving) = doc.saving.take() else { return };
+        if let Some(to) = saving.to.take() {
+            self.saved_as(key, saving, *to, outcome);
+            return;
+        }
         let file = name_of(&key.1).to_string();
         let mut close = None;
         let created = doc.new_file;
         let restored = doc.deleted;
         let mut listed = None;
+        let mut taken = false;
         let text = match outcome {
             SaveOutcome::Saved(version) => {
                 let saved = if created {
@@ -863,13 +869,10 @@ impl App {
                 )
             }
             SaveOutcome::Conflict(_) if created => {
-                // Something has the name: nothing was written, and Review
-                // shows what is there beside the draft.
-                doc.changed = true;
-                doc.recheck = true;
-                format!(
-                    "{file} already exists, so nothing was written and it is unchanged; your draft is kept · Review changes"
-                )
+                // Something has the name: nothing was written, and once it
+                // is looked at, a dialog offers another name or Replace.
+                taken = true;
+                format!("{file} already exists, so nothing was written and it is unchanged; your draft is kept")
             }
             SaveOutcome::Unknown { lookup: false, message } if created => format!(
                 "{file}: whether it was created is unknown ({message}); your draft is kept, and Save creates it only if absent"
@@ -894,6 +897,9 @@ impl App {
             }
         };
         self.notify(text);
+        if taken {
+            self.check_taken(&key);
+        }
         if let Some((root, segments)) = listed {
             self.files_changed(workspace);
             for depth in 0..=segments.len() {
@@ -914,7 +920,9 @@ impl App {
         kept: Option<std::path::PathBuf>,
     ) {
         let ours = self.docs().iter().any(|((name, _), doc)| {
-            name == workspace && doc.saving.as_ref().is_some_and(|saving| saving.operation == *operation)
+            doc.saving
+                .as_ref()
+                .is_some_and(|saving| saving.operation == *operation && saving.workspace(name) == workspace)
         });
         if ours {
             self.save_done(workspace, operation, outcome);
@@ -952,14 +960,13 @@ impl App {
             effects.extend(self.save_document(&key, queued.close));
         }
         for ((workspace, _), doc) in self.documents_mut().iter_mut() {
-            let Some(index) = names.iter().position(|name| name == workspace) else { continue };
+            let Some(saving) = doc.saving.as_mut() else { continue };
+            // Save as's is looked up where it was sent.
+            let Some(index) = names.iter().position(|name| name == saving.workspace(workspace)) else { continue };
             if !live[index] {
                 continue;
             }
-            if let Some(saving) = doc.saving.as_mut()
-                && saving.unknown.is_some()
-                && !saving.looking
-            {
+            if saving.unknown.is_some() && !saving.looking {
                 saving.looking = true;
                 effects.push(Effect::Link(
                     index,
@@ -972,10 +979,9 @@ impl App {
     /// The connection went: a save sent on it has an unknown outcome.
     pub(super) fn saves_lost(&mut self, workspace: &str) {
         for ((name, _), doc) in self.documents_mut().iter_mut() {
-            if name != workspace {
-                continue;
-            }
-            if let Some(saving) = doc.saving.as_mut() {
+            if let Some(saving) = doc.saving.as_mut()
+                && saving.workspace(name) == workspace
+            {
                 saving.looking = false;
                 if saving.unknown.is_none() {
                     saving.unknown =
@@ -1373,11 +1379,10 @@ impl App {
         let presentation = self.presentation_of(&resource);
         let preview = presentation == Presentation::Preview && document::format_of(&key.1) == Format::Markdown;
         match cmd {
+            // A scratch's Save is Save as.
+            Cmd::Save | Cmd::SaveAs if cmd == Cmd::SaveAs || doc.scratch.is_some() => self.check_save_as(key)?,
             Cmd::Save => {
                 doc.editable()?;
-                if doc.scratch.is_some() {
-                    return Err(NO_FILE.into());
-                }
                 if !self.workspace(&key.0).is_some_and(super::model::Workspace::live) {
                     return Err(format!("{} is not connected; the draft is kept", key.0));
                 }
@@ -1457,6 +1462,7 @@ impl App {
         let key = (workspace.clone(), path.clone());
         match cmd {
             Cmd::Save => return self.save_document(&key, None),
+            Cmd::SaveAs => self.save_as(&key),
             Cmd::Undo => self.undo(&key, false),
             Cmd::Redo => self.undo(&key, true),
             Cmd::Copy => return self.copy_selection(&key, false),

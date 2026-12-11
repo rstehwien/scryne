@@ -94,6 +94,7 @@ pub enum Cmd {
     Open,
     OpenToSide,
     Save,
+    SaveAs,
     NewScratch,
     DiscardScratch,
     CopyPath,
@@ -277,7 +278,7 @@ pub struct Meta {
 const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 
 impl Cmd {
-    pub const ALL: [Self; 105] = [
+    pub const ALL: [Self; 106] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -292,6 +293,7 @@ impl Cmd {
         Self::Open,
         Self::OpenToSide,
         Self::Save,
+        Self::SaveAs,
         Self::NewScratch,
         Self::DiscardScratch,
         Self::CopyPath,
@@ -533,6 +535,17 @@ impl Cmd {
                     's',
                     Needs::Document,
                     "Write the draft, checked against the revision it started from",
+                )
+            },
+            Self::SaveAs => Meta {
+                aliases: "save as copy write new file location elsewhere",
+                ..m(
+                    "file.save-as",
+                    "Save as…",
+                    Files,
+                    'S',
+                    Needs::Document,
+                    "Choose a workspace, project, folder and name; created only if absent, the original kept",
                 )
             },
             Self::NewScratch => Meta {
@@ -1589,8 +1602,9 @@ const SESSION: [Cmd; 10] = [
 const CLIPBOARD: [Cmd; 3] = [Cmd::Cut, Cmd::Copy, Cmd::Paste];
 
 /// An open document's commands, however it is shown.
-const DOCUMENT: [Cmd; 10] = [
+const DOCUMENT: [Cmd; 11] = [
     Cmd::Save,
+    Cmd::SaveAs,
     Cmd::Undo,
     Cmd::Redo,
     Cmd::ShowSource,
@@ -1660,8 +1674,13 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
             }
             match item {
                 // A scratch has no path; it is discarded instead.
-                Item::File { path, .. } if super::document::is_scratch(path) => commands.push(Cmd::DiscardScratch),
-                Item::File { .. } => commands.extend(PATH),
+                Item::File { path, .. } if super::document::is_scratch(path) => {
+                    commands.extend([Cmd::SaveAs, Cmd::DiscardScratch]);
+                }
+                Item::File { .. } => {
+                    commands.push(Cmd::SaveAs);
+                    commands.extend(PATH);
+                }
                 Item::Session { .. } => commands.extend(&SESSION[1..]),
                 _ => {}
             }
@@ -1960,5 +1979,27 @@ mod tests {
         assert!(!context_more(Kind::Tab, &file).contains(&Cmd::DiscardScratch));
         assert_eq!(Cmd::NewScratch.keys(), "Ctrl+K f n · Ctrl+N");
         assert_eq!(Cmd::DiscardScratch.keys(), "Ctrl+K f z");
+    }
+
+    /// 020 New file and scratches 5: Save as… is in the palette and the
+    /// More… of a document's text and of its tab, a scratch's too.
+    #[test]
+    fn save_as_is_in_a_documents_and_its_tabs_more() {
+        let file = Item::File { workspace: "alpha".into(), path: "/s/a.md".into() };
+        let scratch =
+            Item::File { workspace: "alpha".into(), path: crate::tui::document::scratch_path("p1", "Scratch-1") };
+        for (kind, item) in [
+            (Kind::Source, &file),
+            (Kind::Preview, &file),
+            (Kind::Diff, &file),
+            (Kind::Tab, &file),
+            (Kind::Tab, &scratch),
+            (Kind::Source, &scratch),
+        ] {
+            assert!(context_more(kind, item).contains(&Cmd::SaveAs), "{kind:?} {item:?}");
+            assert!(!context(kind, item).concat().contains(&Cmd::SaveAs), "More… only: {kind:?}");
+        }
+        assert_eq!((Cmd::SaveAs.meta().label, Cmd::SaveAs.keys().as_str()), ("Save as…", "Ctrl+K f S"));
+        assert_eq!(Cmd::by_id("file.save-as"), Some(Cmd::SaveAs));
     }
 }

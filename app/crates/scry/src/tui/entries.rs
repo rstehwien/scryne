@@ -241,10 +241,7 @@ impl App {
             let parent = subject.segments[..subject.segments.len().saturating_sub(1)].to_vec();
             match &subject.project {
                 Some(project) => Browser::at(&subject.workspace, project.clone(), subject.root.clone(), parent),
-                None => Browser {
-                    level: super::location::Level::Projects { workspace: subject.workspace.clone() },
-                    selected: 1,
-                },
+                None => Browser::in_workspace(&subject.workspace),
             }
         });
         self.open_overlay(Overlay::Entry(Box::new(Dialog {
@@ -572,6 +569,12 @@ impl App {
                         self.notify(text);
                     }
                     (true, _) => {
+                        // The status line says it ended, not that it runs.
+                        self.notify(format!(
+                            "{}: a {} is in the way at {at}; nothing changed",
+                            dialog.op.title(),
+                            kind_name(kind)
+                        ));
                         dialog.stage = Stage::Ask;
                         dialog.reason = Some(format!("a {} is in the way at {at}; type another name", kind_name(kind)));
                         self.open_overlay(Overlay::Entry(Box::new(dialog)));

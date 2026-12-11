@@ -503,15 +503,30 @@ fn new_file_here_checks_the_name_and_folder_then_creates_on_the_first_save() {
     assert_eq!(app.focused_resource(), Some(&resource));
 }
 
+/// The folder checks among `effects`: request, folder and file.
+fn probes(effects: &[Effect]) -> Vec<(u64, Location, Location)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Link(0, Command::Files(FileCommand::Probe { request, folder, file })) => {
+                Some((*request, folder.clone(), file.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// A create that finds the name taken writes nothing and keeps the draft;
-/// Review shows what is there.
+/// once the file in the way is looked at, a dialog names it and offers
+/// Another name…, back to Save as's name step, or Replace, saved over the
+/// file at the revision it has now (020 Phase 09, replacing Review).
 #[test]
-fn a_create_conflict_keeps_the_draft_and_review_shows_the_existing_file() {
+fn a_create_conflict_keeps_the_draft_and_offers_another_name_or_replace() {
     let mut app = app();
     app.activate_project("alpha", &id("p1"));
     let (request, ..) = new_file(&mut app, "spec.md");
-    update(&mut app, Update::Probed { request, outcome: Probed::Taken });
-    assert!(app.notice().unwrap_or_default().contains("already exists"), "{:?}", app.notice());
+    update(&mut app, Update::Probed { request, outcome: Probed::Taken(Some(id("rev7"))) });
+    assert!(app.notice().unwrap_or_default().contains("offers Replace or another name"), "{:?}", app.notice());
     settle(&mut app);
     typed(&mut app, "Mine.\n");
     let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
@@ -522,40 +537,40 @@ fn a_create_conflict_keeps_the_draft_and_review_shows_the_existing_file() {
     assert_eq!(doc.text().unwrap().as_ref(), "Mine.\n");
     assert!(app.notice().unwrap_or_default().contains("already exists, so nothing was written"));
 
-    // The existing file is read to compare, never into the draft.
+    // The file in the way is looked at, never read into the draft.
     let effects = settle(&mut app);
-    let [(read, _, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
-    bytes(&mut app, *read, "Theirs.\n", "rev7");
-    settle(&mut app);
-    assert_eq!(app.docs()[&spec()].text().unwrap().as_ref(), "Mine.\n");
-    let target = Target {
-        item: Item::File { workspace: "alpha".into(), path: SPEC.into() },
-        tab: tab_of(&app, SPEC),
-        group: None,
-    };
-    app.invoke(Cmd::ReviewChanges, target);
-    assert!(app.nav().files_filter("alpha", &id("p1")).changed, "Review changes sets its project's Changed");
+    assert!(reads(&effects).is_empty(), "{effects:?}");
+    let [(check, folder, file)] = &probes(&effects)[..] else { panic!("{effects:?}") };
+    assert_eq!((segments(folder), segments(file)), (Vec::<String>::new(), vec!["spec.md".to_string()]));
+    update(&mut app, Update::Probed { request: *check, outcome: Probed::Taken(Some(id("rev7"))) });
     let shown = draw(&mut app);
-    assert!(shown.contains("already exists") && shown.contains("Base · none: a new file"), "{shown}");
-    assert!(shown.contains("Theirs.") && shown.contains("Mine."), "{shown}");
+    assert!(shown.contains("Name in use") && shown.contains("spec.md already exists at /s/atlas/spec.md."), "{shown}");
+    assert!(shown.contains("Replace") && shown.contains("Another name…"), "{shown}");
+    assert!(!shown.contains("Review changes"), "{shown}");
+
+    // Another name… goes back to the name, saying why.
+    press(&mut app, KeyCode::Char('n'));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Save as…") && shown.contains("To: alpha › atlas › /s/atlas"), "{shown}");
+    assert!(shown.contains("Name: spec.md▏") && shown.contains("/s/atlas/spec.md is taken"), "{shown}");
     press(&mut app, KeyCode::Esc);
-    // Saving again still only creates.
+    assert!(app.overlay().is_none() && app.docs()[&spec()].new_file, "Cancel keeps the draft as it was");
+
+    // Saving again conflicts again; Replace saves over the file at its
+    // revision, and the draft is that file's.
     let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
-    assert_eq!(save.expected, None);
     update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: SaveOutcome::Conflict(None) });
-    // Keep draft in Review: the next Save replaces the file reviewed, by its revision.
-    let effects = settle(&mut app);
-    let [(read, _, None)] = &reads(&effects)[..] else { panic!("{effects:?}") };
-    bytes(&mut app, *read, "Theirs.\n", "rev7");
-    let target = Target {
-        item: Item::File { workspace: "alpha".into(), path: SPEC.into() },
-        tab: tab_of(&app, SPEC),
-        group: None,
-    };
-    app.invoke(Cmd::ReviewChanges, target);
-    press(&mut app, KeyCode::Char('k'));
-    let [save] = &saves(&ctrl(&mut app, 's'))[..] else { panic!("a save") };
-    assert_eq!(save.expected, Some(id("rev7")));
+    let [(check, ..)] = &probes(&settle(&mut app))[..] else { panic!("checked again") };
+    update(&mut app, Update::Probed { request: *check, outcome: Probed::Taken(Some(id("rev7"))) });
+    let [save] = &saves(&press(&mut app, KeyCode::Char('r')))[..] else { panic!("Replace saves") };
+    assert_eq!((save.expected.clone(), segments(&save.file)), (Some(id("rev7")), vec!["spec.md".to_string()]));
+    assert_eq!(save.bytes.as_slice(), b"Mine.\n");
+    let replaced = SaveOutcome::Saved(Box::new(version("Mine.\n", "rev8")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: replaced });
+    let doc = &app.docs()[&spec()];
+    assert!(!doc.new_file && doc.state == State::Following && doc.saving.is_none());
+    assert_eq!(app.notice(), Some("Saved spec.md"));
+    assert_eq!(tab_of(&app, SPEC).map(|_| ()), Some(()), "its tab stays");
 }
 
 /// A create whose outcome goes unknown is looked up after reconnecting,

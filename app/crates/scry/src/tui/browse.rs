@@ -411,14 +411,14 @@ impl App {
         }
         self.reconcile_name_filters(effects);
         // The location browser's folder, listed as the navigator's are.
-        let browsing = match self.overlay() {
-            Some(Overlay::Entry(dialog)) => dialog
-                .browser
-                .as_ref()
-                .and_then(super::location::Browser::listing)
-                .map(|(name, root, segments)| (name.to_string(), root.clone(), segments.to_vec())),
+        let browser = match self.overlay() {
+            Some(Overlay::Entry(dialog)) => dialog.browser.as_ref(),
+            Some(Overlay::SaveAs(dialog)) => Some(&dialog.browser),
             _ => None,
         };
+        let browsing = browser
+            .and_then(super::location::Browser::listing)
+            .map(|(name, root, segments)| (name.to_string(), root.clone(), segments.to_vec()));
         if let Some((name, root, segments)) = browsing {
             self.list_folder(&name, root, segments, effects);
         }

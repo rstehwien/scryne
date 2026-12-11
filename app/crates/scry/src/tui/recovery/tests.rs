@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use scryne_protocol::types::Id;
 
 use super::*;
-use crate::tui::app::plain;
+use crate::tui::app::{Overlay, plain};
 use crate::tui::commands::{Cmd, Item, Target};
 use crate::tui::docview::tests::{app, bytes, draw, opened, reads, settle, tab_of, target, version};
 use crate::tui::link::Command;
@@ -536,4 +536,110 @@ fn records_from_before_hidden_load_as_shown() {
     assert_eq!(Record::decode(old.as_bytes()).unwrap(), scratch);
     let hidden = Record { hidden: true, ..scratch };
     assert_eq!(Record::decode(&hidden.encode()).unwrap(), hidden);
+}
+
+/// Finding (016 Phase 06): a restored draft, once saved, is no longer
+/// "restored from the last run" when typed in again.
+#[test]
+fn a_restored_draft_saved_then_typed_in_again_no_longer_says_it_was_restored() {
+    let dir = state("restored-saved");
+    let mut first = editing(&dir, BUDGET);
+    typed(&mut first, " mine");
+    first.checkpoint(true);
+    drop(first);
+
+    let mut app = app();
+    app.open_recovery(held(&dir, BUDGET), true);
+    let effects = settle(&mut app);
+    let [(request, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
+    bytes(&mut app, *request, TEXT, "rev1");
+    settle(&mut app);
+    assert!(draw(&mut app).contains("Editing draft · restored from the last run"));
+    let [save] = &saves(&app.invoke(Cmd::Save, target(&app, PATH)))[..] else { panic!("a save") };
+    let saved = SaveOutcome::Saved(Box::new(version(&format!("{TEXT} mine"), "rev2")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
+    assert_eq!(app.docs()[&key()].state, State::Following);
+    assert!(app.change(&key(), |buffer| {
+        buffer.insert("!");
+        true
+    }));
+    let shown = draw(&mut app);
+    assert!(shown.contains("Editing draft") && !shown.contains("restored from the last run"), "{shown}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Save as… on `target`, from its folder on to the name step, `name`
+/// typed in place of the one given; the save sent.
+fn save_as(app: &mut App, target: Target, name: &str) -> SaveRequest {
+    app.invoke(Cmd::SaveAs, target);
+    // A scratch starts at its project's folders: into the first.
+    if app
+        .overlay()
+        .is_some_and(|overlay| matches!(overlay, Overlay::SaveAs(dialog) if dialog.browser.listing().is_none()))
+    {
+        app.key(plain(KeyCode::Enter));
+    }
+    app.key(plain(KeyCode::Enter));
+    for _ in 0..30 {
+        app.key(plain(KeyCode::Backspace));
+    }
+    typed(app, name);
+    let effects = app.key(plain(KeyCode::Enter));
+    let [save] = &saves(&effects)[..] else { panic!("a save: {effects:?} {:?}", app.overlay()) };
+    save.clone()
+}
+
+/// Save as moves a document's record with it (questions 04, 2): an edited
+/// file saved as another releases its draft's record, the original left
+/// as it is; a scratch typed in while its Save as runs keeps one record,
+/// now the new file's, and leaves its Scratch group.
+#[test]
+fn save_as_releases_an_edited_originals_record_and_a_scratchs_record_becomes_the_files() {
+    let dir = state("save-as");
+    let mut app = editing(&dir, BUDGET);
+    typed(&mut app, " mine");
+    app.checkpoint(true);
+    assert_eq!(on_disk(&dir).len(), 1);
+    let original = target(&app, PATH);
+    let save = save_as(&mut app, original, "copy.md");
+    assert_eq!(save.expected, None, "created only if absent");
+    app.checkpoint(true);
+    assert!(on_disk(&dir)[0].pending.is_none(), "Save as's pending save is its connection's, not the draft's");
+    let saved = SaveOutcome::Saved(Box::new(version(&format!("{TEXT} mine"), "rev1")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
+    let copy: DocKey = ("alpha".into(), "/s/atlas/copy.md".into());
+    assert!(!app.docs().contains_key(&key()) && app.docs()[&copy].state == State::Following);
+    app.checkpoint(true);
+    assert!(on_disk(&dir).is_empty(), "the original's draft is in the new file; its record is released");
+
+    app.nav_mut().activate("alpha", &Id::new("p1").unwrap());
+    app.invoke(Cmd::NewScratch, Target::none());
+    let scratch: DocKey = ("alpha".into(), document::scratch_path("p1", "Scratch-1"));
+    assert!(app.change(&scratch, |buffer| {
+        buffer.insert("Plan.");
+        true
+    }));
+    app.checkpoint(true);
+    let scratch_target = Target {
+        item: Item::File { workspace: scratch.0.clone(), path: scratch.1.clone() },
+        tab: app.panels().find(&Resource::File { workspace: scratch.0.clone(), path: scratch.1.clone() }),
+        group: None,
+    };
+    let save = save_as(&mut app, scratch_target, "plan.md");
+    assert_eq!(save.bytes.as_slice(), b"Plan.");
+    assert!(app.change(&scratch, |buffer| {
+        buffer.insert(" More.");
+        true
+    }));
+    let saved = SaveOutcome::Saved(Box::new(version("Plan.", "rev2")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
+    let plan: DocKey = ("alpha".into(), "/s/atlas/plan.md".into());
+    assert!(!app.docs().contains_key(&scratch) && app.docs()[&plan].state == State::Editing);
+    assert!(app.scratches().is_empty(), "no Scratch group left");
+    app.checkpoint(true);
+    let kept = on_disk(&dir);
+    assert_eq!(kept.len(), 1, "one record");
+    assert!(matches!(&kept[0].place, Place::File { path, .. } if path == "/s/atlas/plan.md"), "{:?}", kept[0].place);
+    assert_eq!(&*kept[0].draft, "Plan. More.");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
