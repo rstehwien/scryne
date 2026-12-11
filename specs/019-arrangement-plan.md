@@ -814,14 +814,14 @@ them).
 Goal: `docs/tui-walkthrough.md` covers 019 with scenarios that run against a scratch sandbox, and the docs match what shipped.
 
 ### Tasks
-- [ ] Scenarios: context menus and More…; the status line's descriptions;
+- [x] Scenarios: context menus and More…; the status line's descriptions;
       the mouse alone through Ctrl+K and the palette; Layout button, Join,
       Maximize, Close area; tabs (overflow, Go to tab, middle click, one
       Close); New agent here from a document; Go to attention. Rewrite 3.2
       and 3.4.
-- [ ] Update `docs/tui-design.md` (context actions, Arrangement, menus) and
+- [x] Update `docs/tui-design.md` (context actions, Arrangement, menus) and
       `tui/mod.rs`'s module table.
-- [ ] Run every scenario against a scratch sandbox through the terminal
+- [x] Run every scenario against a scratch sandbox through the terminal
       driver, never the developer's own; list findings.
 
 ### Acceptance criteria
@@ -836,6 +836,59 @@ Goal: `docs/tui-walkthrough.md` covers 019 with scenarios that run against a scr
 ### Notes
 - Follow 018 Phase 11's way of running scenarios.
 
+### Evidence
+- Files changed: `docs/tui-walkthrough.md` (new Scenario 14, 14.1–14.7:
+  context menus and More…, the status line, the mouse alone at 100×14,
+  the Layout button, tabs, New file/agent/shell from any panel, Go to
+  attention and quitting; 3.2 and 3.4 rewritten; "How to find commands";
+  3.3, 3.5, 4.3, 4.4, 6.2, 6.4, 9 intro, 9.1, 9.3, 9.4, 9.6, 9.7, 10.2,
+  11.1, 11.2, 12.1, 13.1, 13.6, 13.7, 13.8 brought up to 019: Close,
+  More…, reasons and footers now in the status line, the `⊞ Layout`
+  button, the band and folder menus), `docs/tui-design.md` (Context
+  actions table, Join, Maximize, Close area per project, the Layout
+  button, menu rows and the status line, Go to tab, direct bindings,
+  tab strip, overflow and Arrangement rows), `tui/mod.rs`'s module table
+  (019 phase tags).
+- How the scenarios ran: a throwaway `#[ignore]` integration test drove a
+  `Tty` running `/bin/sh` from a fake repo root whose
+  `scripts/tui-sandbox.sh` wrapped the real one with a scratch `--dir`,
+  so each scenario's commands ran verbatim; keys, clicks, the wheel,
+  drags and resizes went through the terminal driver. The test was
+  deleted afterwards and no scratch daemon was left running. Scenarios
+  run: 3.2–3.5, 4.3, 4.4, 9.1, 9.3, 9.4, 9.7, 11.1, 11.2, 12.1, 13.1, 13.6,
+  13.7, 13.8 step 5, 14.1–14.7, and an `ascii` run; texts were corrected
+  to what the runs showed.
+- Findings for Phase 10 (019's own):
+  1. Confirmed: the targets of a tab, a document's text, the Layout menu,
+     the Ctrl+K menu, Find file and Go to tab name an open file by its
+     absolute path (`alpha › /tmp/…/atlas/README.md`); the tab and text
+     menus and the Ctrl+K menu stretch to that title, nearly full width,
+     and the status line cuts row descriptions.
+  2. Confirmed: in `ascii` the status line's `Input →` and a context
+     menu's title `alpha › atlas › README.md` still use `→` and `›`.
+  3. A notice from a refused click (`Save: select an open document
+     first`) stays after the list closes, until Esc with nothing open, and
+     leads the status line, so at about 100 columns the hovered row's
+     description or reason is cut away entirely (spec Menus 4).
+- Readings, not findings: the caps can scroll the active tab out of view
+  (Phase 03 reveals it only on selection; spec Tabs 1 says "always");
+  a hovered disabled row loses its `text.disabled` look in `terminal`;
+  Split right on a one-tab layout group leaves it empty (Phase 01).
+- Outside 019 (to 020–022): the atlas row reads `? 2` with one agent
+  needing input and one done; two agents' tabs both read `Fixture agent ·
+  atlas`; with the shell profile removed a lost shell row reads `❯ sh`;
+  Attention's `? input` stays for a lost session.
+- Tests: none added. Test count 980 before, 980 after.
+- Checks: fmt ok; clippy ok; `cargo test --workspace` 980 passed; wasm32
+  protocol and client builds ok; Windows clippy and build ok; `cargo
+  audit` ok (warnings only); `cargo deny check licenses` ok.
+- Deviations: Copy path, Copy example, Copy relative path, Open in
+  default app and Show in file manager were not run, since they touch the
+  developer's clipboard and desktop; their menus and reasons were. 6.2,
+  6.4, 9.6 and 10.2 changed only a command's name (Close) and were not
+  rerun. Drafts used: 019 questions 03, items 1–5.
+- Developer observations added to Phase 11: none.
+
 ## Phase 10 - Findings from Phase 09
 
 Runs before Phase 11, which stays deferred. Takes the Phase 09 findings
@@ -844,7 +897,17 @@ that are 019's own; tasks are filled in when Phase 09 reports.
 Goal: arrangement, menus and tabs behave as the walkthrough describes.
 
 ### Tasks
-- [ ] (filled in from Phase 09's findings)
+- [ ] An open file's target names it relative to its project
+      (`alpha › atlas › README.md`) in a tab's, a document text's, the
+      Layout menu's, the Ctrl+K menu's, Find file's and Go to tab's
+      breadcrumb, so those menus are no wider than their rows (Phase 09
+      finding 1; `actions.rs` `breadcrumb`, `Item::File`).
+- [ ] In `ascii`, the status line's `Input →` and breadcrumbs' `›` use
+      ascii (`->`, `>`) (Phase 09 finding 2).
+- [ ] While a list is open, the hovered or selected row's description or
+      reason is never cut away by an earlier notice: a notice from a
+      refused click clears when the list closes, or yields its place
+      (Phase 09 finding 3; spec Menus 4).
 
 ### Acceptance criteria
 - One test per task, red before the fix.

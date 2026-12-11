@@ -9,8 +9,10 @@ folder operations and draft recovery
 ([spec](../specs/016-file-operations-spec.md), [plan](../specs/016-file-operations-plan.md)),
 Scenarios 11 and 12 spec 017's themes and chrome
 ([spec](../specs/017-visual-design-spec.md), [plan](../specs/017-visual-design-plan.md)),
-and Scenario 13 spec 018's navigator
-([spec](../specs/018-navigator-spec.md), [plan](../specs/018-navigator-plan.md)).
+Scenario 13 spec 018's navigator
+([spec](../specs/018-navigator-spec.md), [plan](../specs/018-navigator-plan.md)),
+and Scenario 14 spec 019's context menus, Layout button and tabs
+([spec](../specs/019-arrangement-spec.md), [plan](../specs/019-arrangement-plan.md)).
 Terms follow [the TUI design](tui-design.md).
 
 Every scenario starts from `--reset`, so it begins with known fixtures. A part
@@ -19,28 +21,38 @@ runs on in the same sandbox.
 
 ## How to find commands
 
-You never need to memorize a key. Every command can be reached three ways:
+You never need to memorize a key. Every command can be reached these ways:
 
 - **Palette:** press Ctrl+P (or F1, or Ctrl+Shift+P), or click the
   **Ctrl+P Palette** keycap at the right end of the status line. It opens
   with `>` typed, listing commands. Type part of a name, such as `layout` or
-  `shell`, and press Enter. Commands that cannot run show the reason next to
-  their name. Backspace past the `>` and it becomes Find file; type `>`
-  there to return to commands.
+  `shell`, and press Enter. Backspace past the `>` and it becomes Find file;
+  type `>` there to return to commands.
 - **Menu:** press Ctrl+K, or click the **Ctrl+K Commands** keycap. Hints
-  appear after a moment. Press a category letter, then a command letter.
-  Ctrl+K then Enter opens the menu for browsing with the arrow keys; its
-  first row is **Command palette** (`/`).
-- **Context menu:** right-click a row, tab, view or Preview block, or press
-  Ctrl+K then `.` (or Shift+F10). Right-click selects the row or block under
-  the pointer first, so the menu acts on what you clicked.
+  appear after a moment. Press a category letter, then a command letter, or
+  click a category, then a command. Ctrl+K then Enter opens the menu for
+  browsing with the arrow keys; its first row is **Command palette** (`/`).
+- **Context menu:** right-click a row, tab, document or empty panel, or
+  press Ctrl+K then `.` (or Shift+F10). Right-click focuses the panel and
+  selects the row or block under the pointer first, so the menu acts on what
+  you clicked. It lists at most eight commands for that item; its last row,
+  **More…**, opens the palette on every command for it.
+- **Layout button:** `⊞ Layout`, left of the keycaps, opens the Layout menu:
+  Switch layout…, Split right, Split down, Join, Maximize and Reset layout.
+
+Rows in menus and the palette show a command's name and its keys. The status
+line says the rest: the description of the row under the pointer, or of the
+selected row, and for a command that cannot run now, greyed, why. While a
+menu or the palette is open, its key hints are in the status line too. The
+wheel scrolls the list under the pointer, and a click runs a row or opens a
+category; a click outside the list closes it.
 
 **Help › Keyboard shortcuts** (Ctrl+K ? k) lists every command and its keys.
 
 The steps below name the command and give its keys in parentheses. "Ctrl+K a n"
 means press Ctrl+K, then `a`, then `n`. The status line always shows where
 typing goes (`Input → …`). Palettes and menus show what a command will act on
-(`Target: …`).
+(`Target: …`, or a context menu's title).
 
 A focused terminal receives every key except Ctrl+K, including Ctrl+Q, Ctrl+C
 and F1. With a terminal focused, use Ctrl+K or the mouse.
@@ -219,25 +231,42 @@ Spec area: Layout and discovery 1–5.
 ### 3.2 Palette, menus, context menus and help
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Click **Ctrl+P Palette**, type `layout`, and look at the list. Press Esc.
-3. Click **Ctrl+K Commands**, browse with ↑↓ and Enter into a category, then
-   Esc. Press Ctrl+K and wait: the hints appear after about 300 ms. Press `w`.
-4. Expand `atlas` (→). Right-click `atlas`, then right-click `README.md` in
-   its Files.
-5. Open Help › Keyboard shortcuts (Ctrl+K ? k) and scroll it.
-6. Press Ctrl+K then `z` (a key with no command).
+2. Click **Ctrl+P Palette**, type `layout`, and look at the list. Point at
+   `Close others`, then click it. Press Esc.
+3. Click **Ctrl+K Commands**, then click `Views and layout`. Press Esc.
+   Press Ctrl+K and wait: the hints appear after about 300 ms. Press `w`,
+   then ↓.
+4. Press Esc. Select `atlas` and expand it (→). Right-click `atlas` and press Esc, then
+   right-click `README.md` in its Files and click **More…**.
+5. Press Esc. Open Help › Keyboard shortcuts (Ctrl+K ? k) and scroll it.
+6. Press Esc, then Ctrl+K then `z` (a key with no command).
 
 **Expected:**
-- The palette's filter reads `Search: >layout` and ranks `Switch layout` first.
-  Commands that cannot run say why, such as `Save  select an open document
-  first`. Only the selected row is marked `›`.
-- The menu shows **Command palette** (`/`), then categories `f e s p a g w i ?`. Ctrl+K w shows the Views and
-  layout commands with their letters.
-- Right-click selects the row first. Context menus offer the item's own
-  commands. For `README.md` these are Open, Rename, Move to…, Copy to…,
-  Duplicate, Move to Trash, Copy path, Copy relative path, Open in default
-  app, Show in file manager, New shell here and New agent here.
-- Step 6 reports `Ctrl+K z is not a command` and nothing else happens.
+- Step 2: the palette's filter reads `Search: >layout` and lists Layout…
+  first, then the other Views and layout commands. Each row is a command's
+  name with its keys at the right (`Layout…  Ctrl+K w y`); only the
+  selected row is marked `›`. The status line describes the selected row
+  (`The Layout button's menu: switch, split, join, maximize or reset`) and
+  then the palette's key hints. Close others is greyed; pointed at, the
+  status line says why (`Projects has no other tab to close`). The click
+  leaves the palette open, its reason in the status line (`Close others:
+  Projects has no other tab to close`).
+- Step 3: the menu shows **Command palette** (`/`), then the categories
+  with their letters at the right, `f e s p a g w i ?`. The click lists
+  Views and layout's commands with their letters, and pointing at one
+  describes it in the status line. While Ctrl+K waits, the status line
+  shows `Ctrl+K …`; `w` opens the same list, and ↓ moves its selection,
+  whose description the status line shows.
+- Step 4: right-click selects the row first. `atlas`'s menu, titled
+  `alpha › atlas`, lists New agent here, New shell here and New file here,
+  a line, New project…, Add folder…, Rename project… and Activate project,
+  a line, Remove project…, a line, and More…. `README.md`'s lists Open,
+  Open to the side, New file here, Rename, Copy path and Show changes, then
+  Move to… and Move to Trash, then More…. More… opens the palette scoped
+  `Commands › File` on README.md, listing every command on a file: Copy
+  to…, Duplicate, Copy relative path and Open in default app among them.
+- Step 6 reports `Ctrl+K z is not a command`, the menu closes, and nothing
+  else happens.
 
 ### 3.3 Named layouts and routing
 
@@ -245,7 +274,7 @@ Spec area: Layout and discovery 1–5.
 2. Expand `atlas` and open `README.md` from its Files, and start a shell:
    select `atlas`, Agents › New shell here (Ctrl+K a t). The sandbox has one
    shell profile, so the shell starts without a picker.
-3. Views › Switch layout (Ctrl+K w l): choose **Agents centered**, then
+3. Views › Switch layout… (Ctrl+K w l): choose **Agents centered**, then
    **Shared work tabs**, then **Documents centered**.
 
 **Expected:**
@@ -262,20 +291,32 @@ Spec area: Layout and discovery 1–5.
 ### 3.4 Moving, splitting and resizing by mouse and keyboard
 
 1. Continue from 3.3 (Documents centered).
-2. Drag the README tab onto the Agents group. Drag it back onto the right edge
-   of Documents.
-3. Drag the divider between Documents and Agents. Then use Views › Resize split
-   (Ctrl+K w s): arrows move the dividers, Enter keeps and Esc undoes.
-4. With the README focused, use Views › Move panel to group (Ctrl+K w m) and
-   Split group right (w r).
-5. Move focus: Ctrl+K then an arrow, Ctrl+K Tab or F6 to cycle groups, and
-   Views › Focus view (Ctrl+K w f) to pick by name.
-6. Views › Hide area (Ctrl+K w h), then Show hidden areas (w e).
+2. Drag the README tab onto the Agents group. Then click **⊞ Layout** at
+   the right of the status line, and Reset layout.
+3. Drag the shell's tab near the right edge of Documents and release.
+4. Drag the divider between Documents and Agents. Then use Views › Resize
+   split (Ctrl+K w s): arrows move the dividers, Enter keeps and Esc undoes.
+5. With the shell focused, use Views › Move panel to group (Ctrl+K w m) and
+   choose Move to Agents.
+6. Move focus: Ctrl+K then an arrow, Ctrl+K Tab (or F6 where Scry has the
+   keys) to cycle groups, and Views › Focus view (Ctrl+K w f) to pick by
+   name.
+7. Views › Close area (Ctrl+K w h) and choose `agents`, then Show hidden
+   areas (w e).
 
 **Expected:**
 - While dragging a tab, the status line says `Drop: move to …` or `Drop: split
   …`, and the zone it would land in is drawn over the group (Scenario 12.2).
-- Each drag has a command that does the same.
+- Step 2: README moves to Agents, and Documents, left empty, joins away:
+  Terminals takes its column. Reset layout says `Layout reset: Documents
+  centered`, brings Documents back and routes README there.
+- Step 3: Documents splits, and the shell opens in a new group, `Split 1`,
+  on its right; Terminals, left empty, joins away.
+- Step 5: the shell moves to Agents, and `Split 1` joins away.
+- Step 7: Agents closes in `atlas` (Scenario 14.4 shows it per project) and
+  comes back with Show hidden areas.
+- Each drag has a command that does the same: Move panel to group, Split
+  right or down, Resize split.
 - Moving or splitting a Temporary tab (its name in italic) makes it Kept.
 - A tab holds one view: there is no Split tab or Treat tab as. A state saved
   by an earlier version with a split tab restores each view as its own tab.
@@ -284,21 +325,27 @@ Spec area: Layout and discovery 1–5.
 
 ### 3.5 Compact collapse, too small, and restart
 
-1. Continue from 3.4. Narrow the window step by step to about 70 columns, then
+1. Continue from 3.4. Narrow the window step by step to about 60 columns, then
    to about 40, then widen it again.
 2. Shrink the window below 20×6.
-3. Move a tab, close another (Close view, Ctrl+W), switch to Agents centered,
-   then quit.
+3. Switch to Agents centered (Ctrl+K w l). Move the README tab to Agents
+   (Views › Move panel to group, Ctrl+K w m), close the shell's tab with
+   its `×`, then quit.
 4. Run `scripts/tui-sandbox.sh` (no reset).
 5. Press Ctrl+] in the Projects panel.
 
 **Expected:**
-- Step 1: areas hide in priority order and the status line says
-  `Compact: Agents hidden`. The focused group never hides, and hidden areas come
-  back as the window widens.
+- Step 1: areas hide in priority order and the status line names them:
+  the navigator first, at about 100 columns (`Compact: navigation
+  hidden`), then Agents (`Compact: navigation, Agents hidden`). The `⊞
+  Layout` button gives up its place first, then the keycaps. The focused
+  group never hides, and hidden areas come back as the window widens.
 - Step 2: `Terminal too small: W×H; Scry needs 20×6`.
-- Step 4: the TUI restores Agents centered, your manual placement and the
-  closed tab's absence (`client/tui-state.toml`).
+- Step 3: README moves to Agents, and the Documents group, left empty,
+  joins Terminals.
+- Step 4: the TUI restores Agents centered, README in Agents, the joined
+  group and the closed tab's absence (`client/tui-state.toml`); the shell's
+  row reads `lost`, since its daemon stopped.
 - Step 5: nothing happens. Ctrl+] never exits the TUI.
 
 ## 4. Terminals and file actions
@@ -362,8 +409,10 @@ Spec area: Terminals and file actions 1–4.
 ### 4.3 Resize only when you ask, and a second instance
 
 1. `scripts/tui-sandbox.sh --reset --keep`. Start a shell in `atlas`.
-2. Note the size in the shell's footer (`W×H`). Move focus around, hide and
-   show areas (Ctrl+K w h / w e) and collapse by narrowing.
+2. Note the size in the shell's footer (`W×H`). Move focus around, close
+   and show areas (Close area, Ctrl+K w h; Show hidden areas, w e), Maximize
+   the shell's group and restore it (Ctrl+K w a, twice), and collapse by
+   narrowing.
 3. Resize the window. Then drag a divider, finish Resize split (Ctrl+K w s,
    Enter), and, with the shell focused, run Agents › Fit terminal to panel
    (Ctrl+K a f).
@@ -386,11 +435,13 @@ Spec area: Terminals and file actions 1–4.
 ### 4.4 File and folder actions
 
 1. `scripts/tui-sandbox.sh --reset`.
-2. Expand `atlas`. Right-click `README.md` in its Files and run, in turn: Copy
-   path, Copy relative path, Open in default app, Show in file manager (the
-   label is Show in Finder on macOS, Show in Explorer on Windows).
+2. Expand `atlas`. Right-click `README.md` in its Files › Copy path. Then
+   right-click it › More…, and run, in turn: Copy relative path, Open in
+   default app, Show in file manager (the label is Show in Finder on macOS,
+   Show in Explorer on Windows).
 3. Right-click `FILES` under `atlas`, and New shell here.
-4. Expand `beacon` and right-click `README.md` in its Files.
+4. Expand `beacon`, right-click `README.md` in its Files › More…, and point
+   at Open in default app.
 5. Repeat Copy path in a session without a system clipboard, such as SSH, tmux
    without `set-clipboard on`, GNU screen or the Linux console.
 
@@ -400,9 +451,10 @@ Spec area: Terminals and file actions 1–4.
   A program file is asked about before it is opened.
 - Step 3: a shell starts in the atlas folder, in the `atlas` project, and opens
   in Terminals.
-- Step 4: Open in default app and Show in file manager are disabled with
-  `beta is not on this machine; opening on its host needs the daemon's host
-  open request, which the next protocol adds`. Copy still works.
+- Step 4: Open in default app and Show in file manager are greyed; pointed
+  at, the status line says why, `beta is not on this machine; opening on
+  its host needs the daemon's host open request, which the next protocol
+  adds`, cut with `…` where the window is narrower. Copy path still works.
 - Step 5: Copy uses OSC 52, or opens a copy dialog whose text you can select
   with the terminal's own mouse. Scry releases mouse capture while it is open.
 
@@ -544,7 +596,7 @@ Spec area: Editing and saving 1–3.
 3. Save (Ctrl+S).
 4. Files › Review changes (Ctrl+K f v). Try `k` Keep my draft, `t` Take server
    text (then Ctrl+Z), `c` Copy draft, and Esc.
-5. Close the tab with Close view (Ctrl+W) while it has a draft.
+5. Close the tab with Close (Ctrl+W) while it has a draft.
 
 **Expected:**
 - Step 2: the header shows `File changed on server · Review changes`.
@@ -605,10 +657,10 @@ draft-a-spec-then-hand-it-to-an-agent flow, with no outside editor.
 6. Expand `docs` in atlas's Files. Right-click `docs` › New agent here
    (Ctrl+K a n), press Enter in the picker, and answer `y` when it asks. Then
    right-click `docs` › New shell here (Ctrl+K a t) and run `pwd; ls`.
-7. Focus the `docs/spec.md` tab and Close view (Ctrl+W). Run New file here
+7. Focus the `docs/spec.md` tab and Close (Ctrl+W). Run New file here
    from `FILES` under `atlas` again with `docs/spec.md`, type a different
    line, and Save.
-8. Files › Review changes (Ctrl+K f v), then Esc. Close view (Ctrl+W) and
+8. Files › Review changes (Ctrl+K f v), then Esc. Close (Ctrl+W) and
    choose Discard and close. In a shell in `atlas`, run `cat docs/spec.md`.
 
 **Expected:**
@@ -691,9 +743,11 @@ Spec area: 016 TUI 1–6, Between workspaces, CLI.
 The commands are in Files: New folder (Ctrl+K f w), Rename (f e), Move to…
 (f x), Copy to… (f y), Duplicate (f d), Move to Trash (f t) and File
 operations in progress (f j). A file's or folder's context menu in Files, in
-either filter, offers the same; `FILES` and the filter bar offer New file here
-and New folder in the project's first folder. New file here with new folders
-in its name is Scenario 6.4, steps 4 and 5.
+either filter, offers Rename and Move to Trash, a file's also Move to…; its
+More… lists them all. The filter bar offers New file here and New folder in
+the project's first folder; `FILES` stands for the project, whose menu offers
+New file here and whose More… has New folder. New file here with new folders in its
+name is Scenario 6.4, steps 4 and 5.
 
 Dialogs and notices show whole host paths. Below, `…/atlas` stands for
 `app/target/tui-sandbox/work/alpha/atlas` and `…/beacon` for
@@ -704,8 +758,8 @@ long path.
 ### 9.1 New folder
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`.
-2. Right-click `FILES` under `atlas` › New folder (or select it and press
-   Ctrl+K f w). Type `drafts/june` and press Enter.
+2. Right-click `FILES` under `atlas` › More… › New folder (or select it
+   and press Ctrl+K f w). Type `drafts/june` and press Enter.
 3. Select `drafts` in atlas's Files and press → to expand it.
 4. New folder on `FILES` again with `drafts/june`. Then once more with
    `README.md`, and press Esc.
@@ -744,7 +798,7 @@ long path.
 ### 9.3 Copy to…, Move to… and Replace
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas` (select it and press →).
-2. Right-click `CHANGELOG.md` in its Files › Copy to… (Ctrl+K f y). The
+2. Right-click `CHANGELOG.md` in its Files › More… › Copy to… (Ctrl+K f y). The
    location browser opens at the file's folder with `✓ Copy here: …/atlas`
    selected. Press ↓ to `▸ docs` and → (or Enter) to open it. `✓ Copy here:
    …/atlas/docs` is selected: press Enter.
@@ -775,9 +829,10 @@ long path.
 ### 9.4 Duplicate
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`.
-2. Right-click `docs` in its Files › Duplicate (Ctrl+K f d), and press Enter.
-3. Right-click `README.md` in its Files › Duplicate, and press Enter. Do it
-   once more, then press Esc.
+2. Right-click `docs` in its Files › More… › Duplicate (Ctrl+K f d), and
+   press Enter.
+3. Right-click `README.md` in its Files › More… › Duplicate, and press
+   Enter. Do it once more, then press Esc.
 
 **Expected:**
 - Step 2: the dialog reads `Duplicate …/atlas/docs · alpha › atlas`, `Name:
@@ -821,7 +876,7 @@ long path.
    mkdir bulk && for i in $(seq 1 500); do head -c 1000000 /dev/urandom > bulk/f$i.bin; done
    ```
    (PowerShell: `mkdir bulk; 1..500 | % { [IO.File]::WriteAllBytes("$PWD\bulk\f$_.bin", [byte[]]::new(1000000)) }`.)
-2. Expand `atlas`. Right-click `bulk` in its Files › Copy to….
+2. Expand `atlas`. Right-click `bulk` in its Files › More… › Copy to….
    Press ← three times to `To: choose a workspace`, ↓ to `beta`, then Enter
    three times (beta, `beacon`, its folder), and Enter on `✓ Copy here:
    …/beacon`.
@@ -846,7 +901,7 @@ long path.
 
 1. `scripts/tui-sandbox.sh --reset`. Expand `atlas`, then `docs` in its
    Files, and open `design.md`.
-2. Right-click `docs` in atlas's Files › Move to…. Press ← three times, ↓ to
+2. Right-click `docs` in atlas's Files › More… › Move to…. Press ← three times, ↓ to
    `beta` and Enter, Enter on `beacon`, Enter on its folder, then Enter on
    `✓ Move here: …/beacon`.
 3. Press `n` (Another name). Erase `docs`, type `atlas-docs` and press Enter.
@@ -987,7 +1042,7 @@ Spec area: 016 Draft recovery 1–6; Acceptance 4.
    ```
 3. Save (Ctrl+S). Then Files › Review changes (Ctrl+K f v), press `k` (Keep my
    draft), and Save again.
-4. Type another line and wait two seconds. Close view (Ctrl+W) and press `d`
+4. Type another line and wait two seconds. Close (Ctrl+W) and press `d`
    (Discard and close). Quit (Ctrl+Q) and run `scripts/tui-sandbox.sh` again.
 
 **Expected:**
@@ -1026,8 +1081,8 @@ the screen. The built-in themes are `terminal`, `tokyo-night`,
 - Step 2: the **Theme** picker reads `Built-in and your themes` and lists
   `terminal`, `tokyo-night`, `catppuccin-latte` and `high-contrast`, each
   `built-in`, with `tokyo-night` selected and marked `built-in · current`.
-  Its footer says `the selection previews; Esc restores`. The screen behind
-  it is dimmed.
+  The status line says `the selection previews; Esc restores` before the
+  picker's other key hints. The screen behind it is dimmed.
 - Step 3: the whole screen redraws in each theme as the selection reaches
   it: `terminal` in your terminal's own colours, `catppuccin-latte` light,
   `high-contrast` black with orange for what is focused. No text or layout
@@ -1077,10 +1132,11 @@ the screen. The built-in themes are `terminal`, `tokyo-night`,
   themes/broken.toml line 3: "text.loud" is not a role` (ending in `…`
   if the line is short). Nothing else changes.
 - Step 3: after the built-in themes the picker lists `broken
-  themes/broken.toml line 3: "text.loud" is not a role`, greyed, and `dusk
-  themes/dusk.toml`. With `broken` selected the screen keeps the theme in
-  use. `dusk` draws as `tokyo-night` with orange focused edges and titles,
-  and is kept.
+  themes/broken.toml`, greyed, and `dusk  themes/dusk.toml`. With `broken`
+  selected, the status line names its problem (`themes/broken.toml line 3:
+  "text.loud" is not a role`, cut where it does not fit) and the screen
+  keeps the theme in use. `dusk` draws as `tokyo-night` with orange focused
+  edges and titles, and is kept.
 - Step 4: the active tab in the focused group is green; the rest is `dusk`.
 - Step 5: `[theme]` now reads `name = "tokyo-night"`; every other line,
   the override's included, is as you wrote it. The override applies to
@@ -1142,8 +1198,9 @@ rows for 12.2 and 12.3; any size does elsewhere.
   strips. Groups are one
   divider cell apart. The focused group, Projects, has heavy edges in the
   accent colour, joined to the light dividers with `┪` and `┠`. The
-  status line reads ` Input → Projects navigator`, with the keycaps
-  `Ctrl+K Commands` and `Ctrl+P Palette` at its right.
+  status line reads ` Input → Projects navigator`, with the `⊞ Layout`
+  button and the keycaps `Ctrl+K Commands` and `Ctrl+P Palette` at its
+  right.
 - Pointing lights what is under the pointer and names it in the status
   line: `atlas`'s row and its path, `Click: the commands menu, as Ctrl+K
   opens it`, and `Divider: drag left or right to resize` with the divider
@@ -1371,9 +1428,10 @@ fit.
   `+ New agent here` and `+ New shell here`. Then `FILES` with a `+` at its
   right, the filter bar `All │ Changed   ⌕ filter`, atlas's folder's
   entries (Scenario 13.2) and `+ Add folder…` last.
-- Step 3: the picker lists `Fixture agent` and, last, `Add an agent  add a
-  launch profile with "agent": true to scryned's settings file on alpha's
-  host` (cut at the picker's edge). Enter starts the fixture agent: its row,
+- Step 3: the picker lists `Fixture agent` and, last, `Add an agent`,
+  greyed; pointed at or selected, it says in the status line `add a launch
+  profile with "agent": true to scryned's settings file on alpha's host`
+  (cut where it does not fit). Enter starts the fixture agent: its row,
   `◆ Fixture agent  atlas  ↻`, stands where the `AGENTS` label would, one
   step under the project, with no label above it: it is the group's only
   row. The two offers are gone. Soon the row ends in `? input`, and `atlas`
@@ -1545,11 +1603,12 @@ fit.
 7. Quit and run `scripts/tui-sandbox.sh -- --glyphs unicode` (no reset).
 
 **Expected:**
-- Step 2: the band's menu, titled `beta`, lists Add workspace…, Rename
-  workspace…, Remove workspace…, Forget and revoke…, Reconnect workspace,
-  Reconnect all workspaces, Edit workspace settings… and New project….
-  Edit workspace settings… is greyed and says why: it `opens the daemon's
-  settings file once protocol 0.3 (021) serves it`.
+- Step 2: the band's menu, titled `beta`, lists Add workspace… and New
+  project…; Reconnect workspace, Rename workspace… and Edit workspace
+  settings…; Remove workspace… and Forget and revoke…; then More…, which
+  adds Reconnect all workspaces. Edit workspace settings… is greyed;
+  pointed at, the status line says why: it `opens the daemon's settings
+  file once protocol 0.3 (021) serves it`.
 - Step 3: the prompt reads `Name: beta` and says it renames the connection
   profile on this machine, which `scry --connection` takes; the daemon and
   other clients are unchanged. The band reads `▣ beta-2`.
@@ -1574,8 +1633,8 @@ fit.
 2. Select `atlas`, then Add folder… (Ctrl+K p d). Type `/` and press Tab,
    then type `n` and press Tab again. Press Enter. Expand `atlas` (→).
 3. Right-click the `notes` folder row under atlas's Files › Remove from
-   project. Then, with `atlas` selected, open the Projects menu (Ctrl+K p)
-   and read Remove from project.
+   project. Press Esc to clear the notice. Then, with `atlas` selected,
+   open the Projects menu (Ctrl+K p) and point at Remove from project.
 4. Press Esc twice. Rename project… (Ctrl+K p e): type `-2` and press Enter.
 5. Select `notes` and expand it (→). Click `+ New shell here`, then
    right-click `notes` › Remove project…. Press Enter (Keep running).
@@ -1593,10 +1652,12 @@ fit.
   (`…/work/alpha/notes/`). Enter says `Added …/notes to atlas`. atlas's
   sub-header loses its branch, and its Files lists a row per folder: `▸
   atlas` with `main ↑1` at its right, and `▸ notes`.
-- Step 3: Remove from project asks nothing, since it deletes nothing:
-  `Removed …/notes from atlas`, and atlas lists its one folder's entries
-  again. Remove from project is then greyed for atlas's last folder:
-  `…/atlas is atlas's last folder, …`.
+- Step 3: the folder row's menu lists New file here, New folder, New
+  agent here and New shell here; Copy path; Remove from project. Remove
+  from project asks nothing, since it deletes nothing: `Removed …/notes
+  from atlas`, and atlas lists its one folder's entries again. Remove from
+  project is then greyed for atlas's last folder; pointed at, the status
+  line says `…/atlas is atlas's last folder, …`.
 - Step 4: the dialog reads `Name  atlas` and `Enter renames it for every
   client`; the sub-header reads `◇ atlas-2  main ↑1`.
 - Step 5: `Remove project notes?` says notes leaves every client of alpha,
@@ -1637,8 +1698,251 @@ fit.
   `resumed`; it then reports done. With two rows, `AGENTS` draws its label.
 - Step 5: `Removed reviewer and its kept screen`: the ended row goes, and
   the resumed one takes the label's place again. While a session runs, the
-  Agents menu (Ctrl+K a) shows Resume and Remove greyed with `it is still
-  running; End agent or shell… first`.
+  Agents menu (Ctrl+K a) shows Resume and Remove greyed; pointed at, each
+  says in the status line `it is still running; End agent or shell…
+  first`.
+
+## 14. Arrangement: context menus, the Layout button and tabs
+
+Spec area: 019 Context menus 1–4, Menus and buttons 1–5, Tabs 1–3, Layout
+1–5, Attention and quitting 1–2; Acceptance 1–4
+([spec](../specs/019-arrangement-spec.md), [plan](../specs/019-arrangement-plan.md)).
+
+Each scenario starts past the Glyph check with `-- --glyphs unicode`, in a
+window about 172 columns by 48 rows unless a step says otherwise. Every key
+below has a mouse path too: the keycaps and the Layout button at the right of
+the status line, and right-click.
+
+### 14.1 Context menus and More…
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and expand it (→). Right-click `README.md` in its Files.
+   Press ↓, then click More….
+3. Press Esc. Right-click `CHANGELOG.md`, point at Show changes, and click
+   it. Press Esc.
+4. Right-click, in turn, `docs`, `atlas`, the `FILES` label under it, and
+   `alpha`'s band, pressing Esc after each.
+5. Open `README.md` (select it and press Enter), then click `alpha`'s band.
+   Right-click the README text in Documents. Press Esc.
+6. Right-click the `README.md` tab, and click More…. Press Esc.
+7. Right-click `Agents is empty.`, and click Layout…. Press Esc.
+
+**Expected:**
+- Step 2: the menu, titled `alpha › atlas › README.md`, lists Open, Open to
+  the side, New file here, Rename, Copy path and Show changes; a line; Move
+  to… and Move to Trash; a line; More…. Each row is a name with its keys at
+  the right (`Open  Ctrl+K f r`). The status line names the target and
+  describes the selected row (`Open or reveal the target's panel`), then
+  the menu's key hints (`↑↓ choose · Enter run · …`). ↓ moves the
+  selection, and the description follows it (`In the group right of where
+  it opens, …`). More… opens the palette scoped `Commands › File` with
+  README.md as its target, listing every command on a file, the menu's own
+  among them: New folder, New agent here, Copy to…, Duplicate, Copy
+  relative path, Open in default app and the rest.
+- Step 3: `CHANGELOG.md` has no change, so Show changes is greyed. Pointed
+  at, the status line says why (`no changes: Git reports none for it`); the
+  click leaves the menu open with `Show changes: no changes: …` in the
+  status line.
+- Step 4: `docs` (a folder): New file here, New folder, New agent here and
+  New shell here; Rename and Copy path; Move to Trash. `atlas`: as in
+  Scenario 3.2. `FILES` stands for its project, so it opens atlas's menu
+  too; a project with several folders lists each as a row, whose menu is
+  the project folder's (Scenario 13.7). `alpha`'s band: Add workspace… and
+  New project…; Reconnect workspace, Rename workspace… and Edit workspace
+  settings…, greyed; Remove workspace… and Forget and revoke…. Each ends in
+  More….
+- Step 5: the right-click focuses Documents first: its edges turn heavy and
+  the menu acts on the README, its title naming the file. Preview text
+  offers Toggle checkbox and Add comment here, then New file here, New
+  agent here and New shell here; Source and Diff text offer the last three.
+  Cut, Copy, Paste and Copy as Markdown wait for text selection (spec
+  020).
+- Step 6: Close, Close others and Keep open; Split right, Split down and
+  Move panel to group; Copy path and Reveal in Files. Its More… adds Switch
+  layout…, Join, Maximize, Reset layout, Rename and the rest of the file's
+  and the tab's commands.
+- Step 7: an empty area offers New file here, New agent here and New shell
+  here, acting in the active project, then Layout…, which opens the Layout
+  menu above the Layout button (Scenario 14.4).
+
+### 14.2 What the status line says
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Press Ctrl+K, then `f`. Press ↓ twice, then point at Save, and click it.
+3. Press Esc. Click **Ctrl+P Palette** and type `term`. Point at `Fit
+   terminal to panel`, then move the pointer off the palette.
+4. Press Esc twice. Make the window about 100 columns wide, press Ctrl+K,
+   then `p`, and point at `Edit workspace settings…`.
+
+**Expected:**
+- Step 2: no row holds more than its name and its letter. The status line
+  shows `Input → Ctrl+K menu`, the selected row's description (`Every file
+  under the active project's roots, by name, …` for Find file, then each
+  row ↓ reaches), and the menu's key hints, never a line at the menu's
+  foot. Save is greyed: pointed at, the status line gives its reason
+  (`select an open document first`), and the click leaves the menu open,
+  `Save: select an open document first` leading the status line.
+- Step 3: the palette's rows show names and keys (`Fit terminal to panel
+  Ctrl+K a f`), no category and no reason. Pointed at, Fit says why it
+  cannot run (`select a terminal first`); with the pointer off the list,
+  the status line names the selected row again: New shell here, and why it
+  cannot run here (`select a project, a folder or a file first`).
+- Step 4: the first Esc closes the palette, the second clears Save's
+  notice. The reason (`opens the daemon's settings …`) is cut with `…`
+  before the button and keycaps; nothing is drawn over them.
+
+### 14.3 The mouse alone
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode` in a window about
+   100 columns by 14 rows.
+2. Expand `atlas` (→), select `README.md` in its Files (↓) and press
+   Enter. From here on, use only the mouse.
+3. Click **Ctrl+K Commands**, then `Views and layout`. Turn the wheel down
+   over the list until `Theme…` shows, and click it. Click outside the
+   Theme picker.
+4. Click **Ctrl+P Palette**. Turn the wheel down over its list until
+   `About` shows, and click it. Click outside it.
+5. Right-click the `README.md` tab. Turn the wheel down over the menu
+   until More… shows, and click `Split right`.
+
+**Expected:**
+- Each list is longer than the window. The wheel scrolls the list under the
+  pointer and never what is behind it: the README text stays where it was
+  throughout. A click on a category opens it, a click on a row runs it, and
+  a click outside a list closes it.
+- Step 3: Theme… opens the Theme picker; the click outside closes it,
+  keeping the theme.
+- Step 4: About opens; the click outside closes it.
+- Step 5: README moves to a new group, `Split 1`, right of Documents,
+  which stays: a group the layout names stays when Split right takes its
+  last tab, unlike when a drag does (Scenario 14.4). At this width the
+  navigator then hides (`Compact: navigation hidden`).
+
+### 14.4 The Layout button: Join, Maximize, Close area and Reset layout
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Expand `atlas` and open `README.md` from its Files. Point at **⊞
+   Layout**, then click it.
+3. Click Join.
+4. Click **⊞ Layout**, then Reset layout. Click the README text, then
+   **⊞ Layout** › Maximize.
+5. Point at the `⊟` at the right end of the strip, and click it. Maximize
+   again (Ctrl+K w a), then click `atlas` in Projects.
+6. Click **⊞ Layout** and point at Join, then at Maximize. Press Esc.
+7. Close area (Ctrl+K w h): type `documents` and press Enter. Select
+   `beacon` and activate it (Ctrl+K p a). Then select `atlas` and activate
+   it.
+8. Open `README.md` from atlas's Files again.
+9. Drag the `README.md` tab onto Agents and release.
+
+**Expected:**
+- Step 2: the status line ends in `⊞ Layout`, then the keycaps `Ctrl+K
+  Commands` and `Ctrl+P Palette`. Pointed at, the button lights and says
+  `Click: the Layout menu: switch, split, join, maximize or reset the
+  layout`. The menu, raised above the button, lists Switch layout…, Split
+  right, Split down, Join, Maximize and Reset layout with their keys.
+- Step 3: Documents, focused, joins its neighbour: Terminals fills the
+  column, with the README tab after its own (none here).
+- Step 4: `Layout reset: Documents centered` brings Documents back with the
+  README. Maximize makes Documents fill everything but the navigator, and
+  its strip ends in the restore mark `⊟`, in the accent colour.
+- Step 5: pointed at, `⊟` says `Click: restore the arrangement; Documents is
+  maximized`; the click restores. Maximized again, focusing another group
+  restores it too. Neither changes a terminal's size.
+- Step 6: with Projects focused, Join and Maximize are greyed; pointed at,
+  each says why: the navigator stays (Close area hides it).
+- Step 7: Documents closes in `atlas`, and its README tab with it.
+  Activated, `beacon` shows Documents (empty); `atlas` hides it again.
+- Step 8: Documents returns, with README open in it.
+- Step 9: README moves to Agents, and Documents, left with no tab, joins
+  away.
+
+### 14.5 Tabs: overflow, Go to tab, middle click and one Close
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode` in a window about
+   120 columns by 32 rows.
+2. Select `atlas` and activate it (Ctrl+K p a). With Find file (Ctrl+P,
+   Backspace), open in turn `README.md`, `routes.rs`, `design.md` and
+   `tasks.py` (type the whole name, then Enter), and keep each open (Ctrl+K
+   f k) once it shows.
+3. Click the `‹` at the left end of Documents' strip until `README.md`
+   shows.
+4. Go to tab (Ctrl+K w o): look at the list, type `tasks` and press Enter.
+   Go to tab again and choose `Projects`.
+5. Middle-click the `design.md` tab. Right-click the `tasks.py` tab ›
+   Close others.
+6. Click `atlas` in Projects and start a shell (Ctrl+K a t). Middle-click
+   its tab.
+
+**Expected:**
+- Step 2: once the tabs no longer fit, `‹` and `›` caps take the strip's
+  ends, and the active tab is in view.
+- Step 3: each click scrolls the strip by one tab; the caps may scroll the
+  active tab out of view, until it is selected again.
+- Step 4: Go to tab lists every open tab with its group and project
+  (`design.md  Documents · alpha › atlas`), Attention and Projects
+  included. Choosing `tasks.py` scrolls the strip to it and focuses it;
+  choosing Projects focuses the navigator.
+- Step 5: the middle click closes `design.md` alone. Close others closes
+  `README.md` and `routes.rs`, leaving `tasks.py`; a tab with unsaved
+  changes would be asked about first. Close (Ctrl+W, or a tab's `×`) is
+  the one command that closes a tab.
+- Step 6: the tab closes, and the shell keeps running: its row under
+  `atlas` still shows `↻`. Closing a terminal's tab never ends it.
+
+### 14.6 New file, agent and shell from any panel
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas` and activate it (Ctrl+K p a). Find file (Ctrl+P,
+   Backspace) `tasks.py` and open it. Right-click its text › New agent
+   here, and press Enter.
+3. Right-click `Terminals is empty.` › New shell here, and run `pwd`.
+4. Quit with Files › Quit (Ctrl+K f q). Take the shell profile out of
+   alpha's settings, then start again:
+   ```
+   sed -i.bak '/"shell":/d' app/target/tui-sandbox/alpha/settings.jsonc
+   scripts/tui-sandbox.sh -- --glyphs unicode
+   ```
+5. Select `atlas` and New shell here (Ctrl+K a t). Read the dialog, then
+   press Esc. Then New agent here (Ctrl+K a n), and press Esc.
+
+**Expected:**
+- Step 2: the agent starts in the document's folder and project: its row
+  reads `◆ Fixture agent  tools` under `atlas`, and its tab `◆ Fixture
+  agent · tools`.
+- Step 3: an empty area acts in the active project: the shell's `pwd`
+  prints atlas's folder.
+- Step 4: the tabs of the agent and shell from steps 2 and 3 come back
+  `lost`: the sandbox stopped alpha's daemon when the TUI quit.
+- Step 5: with no shell profile, New shell here opens **Add a shell
+  profile**: `alpha has no shell launch profile, so New shell here has
+  nothing to start.` It names scryned's settings file on alpha's host,
+  `~/.config/scryned/settings.jsonc` on Linux and macOS (or the file
+  `SCRYNED_CONFIG` names there, as the sandbox's does), says to restart scryned after adding the
+  entry, and shows the entry to copy, `"shell": {"name": "Shell", "kind":
+  "shell"}`, with **Copy example** and **Close**. New agent here still
+  lists Fixture agent, then Add an agent.
+
+### 14.7 Go to attention and quitting from a terminal
+
+1. `scripts/tui-sandbox.sh --reset -- --glyphs unicode`.
+2. Select `atlas`; New agent here (Ctrl+K a n), Enter. When it asks, type
+   `y` and Enter in its panel.
+3. Click `atlas`'s row; New agent here (Ctrl+K a n), Enter, and wait for it
+   to ask.
+4. Click the `done` item in Attention. Go to attention (Ctrl+K i a), and
+   press Enter.
+5. Click the agent's text. Click **Ctrl+K Commands**, then `Files`, then
+   `Quit`.
+
+**Expected:**
+- Step 4: Attention lists the agent that asks (`? … input`) above the one
+  that finished (`● … done`). The click opens the agent that finished. Go
+  to attention focuses the panel with the item that needs input selected,
+  wherever the selection was, so Enter opens the agent that asks.
+- Step 5: Ctrl+Q would reach the agent, which takes every key but Ctrl+K;
+  the Files menu's Quit (Ctrl+K f q) quits the TUI, and the script prints
+  `stopped alpha` and `stopped beta`.
 
 ## Checking without an interactive terminal
 

@@ -124,7 +124,7 @@ Ordinary open first finds an existing panel for the resource and reveals it in i
 
 If no panel exists, use routing precedence above. User placement survives closing the tab and quitting the client. Reset placement clears that resource’s override; changing a type default does not silently relocate existing or previously moved resources.
 
-Dragging a tab or using Move panel to group updates placement state. A separate Use this group for new agents/documents/terminals action changes routing defaults. Resize outer and internal splits by dragging dividers or using Resize split commands that identify the boundary being adjusted. Resizing or renaming groups preserves their identities. Proposed sizing model: preferred cell sizes for navigation/utility regions and flexible weights for document/agent regions, with minimum sizes and optional maxima. Flexible siblings absorb available space according to weights; the flexible region is configurable rather than hard-coded to the physical center. Manual resizing updates preferred dimensions or relative weights in persistent runtime state; automatic window-size adaptation does not overwrite them. While compact, resizing affects only the explicitly adjusted visible boundary and preserves hidden split preferences.
+Dragging a tab or using Move panel to group updates placement state. A separate Use this group for new agents/documents/terminals action changes routing defaults. Join merges the focused group into its neighbour (the group before it in its row or column, else the one after), its tabs in order after the neighbour's, and dragging a group's last tab out of it joins the emptied group away; any group but the navigator's joins, a group the named layout defines included, its destinations and placements moving to the neighbour until Reset layout or Switch layout brings it back (019 questions 03, 1, draft). Maximize makes the focused group fill everything but the navigator until Maximize is chosen again, its strip's restore mark is clicked, or another group is focused; it is not saved and never resizes a terminal. Close area hides an area in the active project only, kept per project in client state; the area returns when something routes to it or with Show hidden areas (019 questions 03, 4, draft). The status line's Layout button opens Switch layout…, Split right, Split down, Join, Maximize and Reset layout. Resize outer and internal splits by dragging dividers or using Resize split commands that identify the boundary being adjusted. Resizing or renaming groups preserves their identities. Proposed sizing model: preferred cell sizes for navigation/utility regions and flexible weights for document/agent regions, with minimum sizes and optional maxima. Flexible siblings absorb available space according to weights; the flexible region is configurable rather than hard-coded to the physical center. Manual resizing updates preferred dimensions or relative weights in persistent runtime state; automatic window-size adaptation does not overwrite them. While compact, resizing affects only the explicitly adjusted visible boundary and preserves hidden split preferences.
 
 Deleted destinations resolve through the configured fallback, with an actionable notice. Invalid configuration retains the last usable layout. Configuration changes do not discard drafts or end sessions.
 
@@ -232,7 +232,7 @@ The global attention panel remains available across projects and workspaces. Arr
 
 Show across projects is distinct from Keep tab open. The former exempts a panel from project filtering; the latter prevents preview-tab replacement. Cross-project pinned panels retain visible workspace/project labels.
 
-Decision: outer layout geometry is shared across all projects in the same client window, including the active named layout, group splits and sizes, area visibility, and resizing. Switching projects changes panel visibility without changing that geometry or closing resources. Each project preserves its tabs and tab order, selected panels, document positions and view modes, session views, and tab-internal splits such as terminal grids and paired Source/Preview views. Resizing an outer group affects every project in the window; resizing a tab-internal split changes that composite panel only. Manual resource placement remains persistent within the active layout until an explicit layout switch resets placements. Project activation does not automatically select a different named layout.
+Decision: outer layout geometry is shared across all projects in the same client window, including the active named layout, group splits and sizes, and resizing. Areas closed with Close area are the exception: they are kept per project (019 questions 03, 4, draft). Switching projects changes panel visibility without changing that geometry or closing resources. Each project preserves its tabs and tab order, selected panels, document positions and view modes, session views, and tab-internal splits such as terminal grids and paired Source/Preview views. Resizing an outer group affects every project in the window; resizing a tab-internal split changes that composite panel only. Manual resource placement remains persistent within the active layout until an explicit layout switch resets placements. Project activation does not automatically select a different named layout.
 
 Reading an attention item is not resolving it. Viewing a permission request does not approve it; viewing a diff does not mark changes reviewed. Review markers bind the inspected content so subsequent changes become pending again.
 
@@ -254,7 +254,7 @@ The status line shows the input destination, for example: Input → agent implem
 
 5. If a command requires a workspace, repository, or resource that cannot be unambiguously resolved, open a target picker.
 
-The palette and progressive menu display a target breadcrumb, such as build-host › payments › agent implementation. Their command rows distinguish Open, Close view, End session, and Remove from project.
+The palette and progressive menu display a target breadcrumb, such as build-host › payments › agent implementation; a context menu's title is its target. Their command rows distinguish Open, Close, End agent or shell…, and Remove from project.
 
 Opening an overlay captures stable resource IDs. Background updates cannot retarget it. Execution revalidates existence, connection, permissions, session ownership, and relevant revision. If the target changes or vanishes, explain and require reselection rather than falling back to a different resource.
 
@@ -262,17 +262,25 @@ A pinned foreign-project panel targets its actual project, not the active projec
 
 ## Context actions
 
-| Selected item | Examples |
-| --- | --- |
-| Workspace band | Add workspace…, rename, remove, forget and revoke…, reconnect, reconnect all, edit workspace settings…, new project… |
-| Project, or its `FILES` label | Activate, show changes, new file/folder here, new agent/shell here, add folder…, rename, remove project… |
-| Project folder | New file/folder here, copy path, open in default app, show in file manager, new shell/agent here, remove from project |
-| Filter bar | Show all files, show changes, show hidden files, new file/folder here |
-| Agent, shell | Open, take control, fit terminal to panel, scroll history, dismiss attention, rename, move to project…, end, resume, remove, then its panel's placement commands |
-| File, folder | Open (files), new file/folder here (folders), rename, move to…, copy to…, duplicate, move to Trash, copy path, copy relative path, open in default app, show in file manager, new shell here, new agent here |
-| Repository/change | Open review, compare, stage/unstage selected content |
+A right-click selects its target and focuses its panel, as a click does, then opens a short menu: at most eight commands for that target, in groups divided by separator lines, then More…, which opens the palette scoped to every command on that target (spec 019). Commands that do not apply are left out; one that applies but cannot run now is greyed, its reason in the status line.
 
-Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close view, or End session have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close other tabs and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
+| Selected item | Menu (groups divided by `·`) |
+| --- | --- |
+| File | Open, Open to the side, New file here, Rename, Copy path, Show changes · Move to…, Move to Trash |
+| Folder | New file here, New folder, New agent here, New shell here · Rename, Copy path · Move to Trash |
+| Project folder (a project of several folders) | New file here, New folder, New agent here, New shell here · Copy path · Remove from project |
+| Project, or its `FILES` label | New agent here, New shell here, New file here · New project…, Add folder…, Rename project…, Activate project · Remove project… |
+| Workspace band | Add workspace…, New project… · Reconnect workspace, Rename workspace…, Edit workspace settings… · Remove workspace…, Forget and revoke… |
+| Agent, shell, including under `No project` | Open, Rename agent or shell…, Move to project…, Scroll history · End agent or shell…, Resume agent or shell, Remove agent or shell |
+| Tab | Close, Close others, Keep open · Split right, Split down, Move panel to group · Copy path, Reveal in Files |
+| Source or Diff text | New file here, New agent here, New shell here |
+| Preview text | Toggle checkbox, Add comment here · New file here, New agent here, New shell here |
+| Empty panel area | New file here, New agent here, New shell here · Layout… |
+| Filter bar | Show all files, Show changes, Show hidden files · New file here, New folder |
+
+Each menu ends in More…. A tab's More… adds Switch layout…, Join, Maximize and Reset layout and its resource's commands, Rename among them (019 questions 03, 2, draft); a file's adds Copy to…, Duplicate, Copy relative path, Open in default app and Show in file manager. Cut, Copy, Paste and Copy as Markdown join the text and session menus with text selection in spec 020 (019 questions 03, 3, draft). New file here, New agent here and New shell here from a document, agent, shell or text act in that item's project and folder, and from an empty area in the active project's first folder; with no launch profile of the kind, New agent here or New shell here opens a dialog naming the settings file on the workspace's host and an example entry to copy.
+
+Right-click and keyboard Context actions open the same menu. Right-click captures a target without destroying editor selection; the menu explicitly identifies it. Never use a generic Delete label where Remove membership, Delete file, Close, or End have different consequences. Decision: defer general multi-selection in the Projects navigator; initial context commands target one resource. Allow explicit aggregate commands such as Close others and repository-scoped Git actions, with their scope clearly stated. They retain normal draft protection, process-lifetime rules, and per-target failure reporting. Future general batch actions must name counts and targets, expose only applicable operations, avoid silently skipping incompatible resources, and report partial failures.
 
 ## File and folder host actions
 
@@ -311,7 +319,7 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 | Browse commands | Ctrl+K then Enter | Prefix category letter opens a category; arrows browse after explicit entry |
 | Save document | Ctrl+S | Prefix f s |
 | New scratch | Ctrl+N | Prefix f n |
-| Close panel | Ctrl+W | Prefix w c |
+| Close (a tab; never ends a session) | Ctrl+W; a tab's `×` or a middle click | Prefix w c |
 | Find in document | Ctrl+F | Prefix s f |
 | Project text search | — (terminals take Ctrl+Shift+F) | Prefix s p |
 | Copy/cut/paste | Ctrl+C / Ctrl+X / Ctrl+V | Edit group |
@@ -320,7 +328,8 @@ These are proposed defaults for Scryne-owned widgets, subject to terminal compat
 | Extend selection | Shift+movement, where delivered | Edit group; mouse drag |
 | Next/previous group | Optional F6 / Shift+F6 in Scry-owned views | Prefix Tab / Prefix Shift+Tab; Prefix arrow focuses directionally; Prefix w f chooses a target; Prefix w b returns to previous view |
 | Context actions | Shift+F10, where delivered | Prefix . |
-| Open panel picker | — | Prefix w o |
+| Go to tab | — | Prefix w o |
+| Layout menu | `⊞ Layout` in the status line | Prefix w y |
 | Toggle Focus mode | — | Prefix p f |
 | Next item needing input | — | Prefix i n |
 
@@ -397,11 +406,13 @@ These notes feed the 014 by-hand checks for key delivery in each terminal used. 
 
 Proposed categories: f Files, e Edit, s Search, p Projects and workspaces, a Agents and sessions, g Git and review, w Views and layout, i Attention, ? Help. Dot opens target-specific actions; slash enters command search.
 
-Examples: Prefix w r splits the outer group right; Prefix w d splits down; Prefix w m moves the panel; Prefix w v opens tab-internal split choices. Prefix a n launches a session through an explicit profile picker. Prefix g c shows changes. Prefix p w opens the workspace picker.
+Examples: Prefix w r splits the outer group right; Prefix w d splits down; Prefix w m moves the panel; Prefix w j joins the focused group into its neighbour; Prefix w a maximizes it. Prefix a n launches a session through an explicit profile picker. Prefix g c shows changes. Prefix p w opens the workspace picker.
 
 Pressing the prefix shows a pending indicator immediately and shortcut hints after approximately 300 ms. Fast sequences execute without waiting. There is no choice timeout. At the pending root, Ctrl+K followed by an arrow always moves focus, regardless of whether the popup has appeared. Enter explicitly enters root-menu browsing, where arrows select items and Enter activates the selection. Entering a category by its shortcut also enables arrow navigation within that category. Items are clickable; clicking Browse commands explicitly enters root-menu browsing. The root's hints, in the status line, read: “Arrows: move focus · Enter: browse commands.” Popup timing never changes key meaning. Ctrl+K / opens command search and Ctrl+K Escape cancels.
 
-Backspace goes up one category; Escape cancels the sequence; slash enters search within the displayed category. Invalid continuations produce feedback and remain in the menu, never leaking into a document or shell. Keep category order stable and show unavailable actions dimmed, with the reason in the status line when hovered or selected. Clicking Browse commands opens the menu immediately.
+Backspace goes up one category; Escape cancels the sequence; slash enters search within the displayed category. Invalid continuations never leak into a document or shell: a key that means nothing to the pending Ctrl+K closes it with a notice, and one in a browsed menu leaves it open. Keep category order stable and show unavailable actions dimmed, with the reason in the status line when hovered or selected. Clicking the `Ctrl+K Commands` keycap opens the root as a menu; clicking a category opens its commands and clicking a command runs it, so a mouse user reaches every command a key reaches.
+
+Rows in the Ctrl+K menus, context menus and the palette show a command's label and its key only; a menu is as wide as its longest row. The hovered row, or with no pointer over the list the selected row, puts its description in the status line, or for a disabled row its reason, after its whole label when the row was cut. Clicking a disabled row leaves the list open with its reason in the status line. While a list is open its key hints are in the status line, not at its foot. The wheel over a list scrolls that list, never what is behind it, and a click outside a list closes it.
 
 # Embedded terminal input and mouse interaction
 
@@ -581,7 +592,7 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Widget | Where | States | Reference and notes |
 | --- | --- | --- | --- |
 | Panel title row | navigator and Attention; a tab group's tab strip is its title | normal, focused, stale | no box; the focused group's dividers are heavy and in the accent |
-| Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover and pressed; overflow arrows | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `‹` `›` scroll caps, shortest unique names |
+| Tab strip | groups | tab normal, hover, active (focused / unfocused group), temporary (italic), modified, dragging; close button hover and pressed; overflow arrows; a maximized group's restore mark | Fresh `view/shell/tabs.rs`: active tab on its own background, `×` with a hover pill, `‹` `›` scroll caps, shortest unique names; a middle click closes a tab; a maximized group's strip ends in `⊟` in `text.accent` |
 | Presentation switch | documents: Source, Preview, Diff | normal, hover, active, unavailable | a one-row segmented control (button group) with icons: clearly a control, unlike text, and unlike a tab, which can close and drag. Its row also holds the document's state and, at the right, the language chip, the encoding and line ending when not UTF-8 and LF, and Source's `line:column`; a narrow group drops those (the position first), then the icons, before the state |
 | Divider | between groups and composite views | normal, hover, dragging | Fresh: one cell, accent on hover, live resize |
 | Drop zone | tab drag | edge (split), centre (move), tab strip (insert) | Fresh `app/tab_drag.rs`: bordered box and background wash; edge bands 25%; 3-cell drag threshold |
@@ -591,12 +602,12 @@ Every interactive or stateful element, the states it draws, and the reference to
 | Text view | Source, Diff, terminal history | cursor, selection, search match, gutter, current line | selection by drag, double and triple click, Shift+click |
 | Diff view | Diff | added, removed, changed-word, hunk header | background tints, not only foreground colour |
 | Preview | Markdown, images, diagrams; later media (below) | loading, fallback reason | |
-| Menu | Ctrl+K, context menus | item normal, hover, selected, disabled (reason in the status line) | a visible "Command palette  /" row at the Ctrl+K root |
-| Palette and pickers | palette, Find file, panel picker, Theme | input, scope chips, results with match highlight | Fresh's one palette: `>` for commands, no prefix for files |
+| Menu | Ctrl+K, context menus, the Layout menu | item normal, hover, selected, disabled (reason in the status line); separator; More… | label and key only, the key in `text.muted`; a visible "Command palette  /" row at the Ctrl+K root; a context menu holds at most eight entries in groups divided by `text.muted` lines, then More… |
+| Palette and pickers | palette, Find file, Go to tab, Theme | input, scope chips, results with match highlight | Fresh's one palette: `>` for commands, no prefix for files; command rows are label and key only |
 | Dialog and prompt | confirm, New file, Review | buttons normal, hover, default, focused | buttons drawn as buttons |
 | Button and checkbox | dialogs, empty states, task lists | normal, hover, pressed, disabled | |
 | Badge | summaries, counts, connection | per attention role | from the glyph table |
-| Status line | bottom | input destination, notice, hover name, a menu row's description or disabled reason, key hints while a menu or the palette is open, attention, modes (history view, drag) | text that does not fit ends in `…`, a cell clear of the indicators at its right |
+| Status line | bottom | input destination, notice, hover name, a menu row's description or disabled reason, key hints while a menu or the palette is open, attention, modes (history view, drag); at its right the `⊞ Layout` button, then the `Ctrl+K Commands` and `Ctrl+P Palette` keycaps | text that does not fit ends in `…`, a cell clear of the indicators at its right; when space is short the Layout button goes first, then the keycaps, before the compact indicators |
 | Empty state | any empty panel or section | | says what goes here and offers the action (below) |
 
 ## Style roles
@@ -684,8 +695,8 @@ Every empty panel says what goes there and offers its action as a button. `scrip
 | Agents and shells | A session is an agent when launched from a profile marked as an agent; a shell never becomes one. End terminates (confirmed while running), and the row then reads `ended`, never an error, Remove clears an exited one, Rename sets the name shown in tabs, Move to project… moves one between projects, `No project` included |
 | New file | Asks for the name first, starting in the folder where New file ran, then opens the empty draft that its first Save creates; the file then shows in the tree. A document with no name is a scratch (Ctrl+N) |
 | Context menus | At most eight entries for the target, grouped by separator lines, then More… opening the palette filtered to the target; commands that do not apply are left out. Menus and the palette take clicks and the wheel |
-| Tab overflow | `‹` `›` caps at the strip's ends scroll it a tab at a time and may scroll the active tab out of view; a newly selected tab scrolls into view; Go to tab lists all (draft, 017 questions 03, question 8) |
-| Arrangement | A Layout button in the status line and the tab's right-click offer Switch layout, Split right, Split down, Join and Maximize; Join merges a group into its neighbour, and dragging out a group's last tab joins it away. Maximize fills everything but the navigator, as Fresh and the GPUI client do |
+| Tab overflow | `‹` `›` caps at the strip's ends scroll it a tab at a time and may scroll the active tab out of view; a newly selected tab scrolls into view, Go to tab's choice too; Go to tab lists every tab with its group and project (draft, 017 questions 03, question 8) |
+| Arrangement | A Layout button in the status line offers Switch layout…, Split right, Split down, Join, Maximize and Reset layout, and a tab's More… lists them; Join merges a group into its neighbour, and dragging out a group's last tab joins it away. Maximize fills everything but the navigator, as Fresh and the GPUI client do, until chosen again or another group is focused. Close area closes an area in the active project only; Reset layout brings back the named layout and that project's closed areas |
 | Git | Status in the tree and the Changed filter; Git operations run in a shell. Fuller Git work, worktrees included, is a later spec |
 
 # Client state and implementation boundaries

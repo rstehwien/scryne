@@ -14,41 +14,41 @@
 //! | [`link`] | One connection worker per profile: connect, sync, follow, reconnect | 01 |
 //! | [`model`] | Per-workspace state: link, daemon, last rows, changed files, projects' folders and sessions | 01, 018/01, 018/05, 018/07 |
 //! | [`summary`] | Counts and adaptive summary layout | 01 |
-//! | [`glyphs`] | The glyph table (status marks and chrome icons), sets, overrides, widths | 01, 017/06 |
+//! | [`glyphs`] | The glyph table (status marks and chrome icons, the Layout button's and restore marks), sets, overrides, widths | 01, 017/06, 019/02 |
 //! | [`config`] | `tui.toml`: the glyph set and overrides, the theme and role overrides, documents, the keyboard; saves change only their own key | 01, 017/05, 017/16 |
-//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, drawing | 01, 018/01, 018/05, 018/06, 018/09 |
-//! | [`attention`] | The global attention panel | 01 |
+//! | [`navigator`] | The Projects navigator: bands, project rows, the Agents and Shells groups, Files with its filter bar, empty states; disclosure, Focus mode, selection, Reveal in Files, drawing | 01, 018/01, 018/05, 018/06, 018/09, 019/03 |
+//! | [`attention`] | The global attention panel; Go to attention's first item needing input | 01, 019/03 |
 //! | [`about`] | About and the event loop's measurements | 01 |
-//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels | 01, 02 |
-//! | [`screen`] | Drawing groups, tabs, views, the status line, overlays; mouse hits | 02 |
-//! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing | 02 |
+//! | [`app`] | The model: focus, keys, mouse, opening, moving and splitting panels; Join, Maximize, closed areas, Close others, middle-click close, right-click focusing first, clicks and the wheel in lists | 01, 02, 019/01, 019/03, 019/05, 019/06 |
+//! | [`screen`] | Drawing groups, tabs, views, the status line with the Layout button and a list's row text and hints, the restore mark, overlays; mouse hits | 02, 019/02, 019/04 |
+//! | [`layout`] | Named TOML layouts: validation, geometry, compact collapse, resizing, routing; Join, Maximize, closed areas per project | 02, 019/01 |
 //! | [`panels`] | Tabs of one view each, remembered placement, Focus-mode visibility | 02 |
-//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets | 02 |
-//! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers | 02 |
-//! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus | 02 |
-//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters and Show hidden files | 02, 018/04, 018/05, 018/06 |
+//! | [`commands`] | The command registry: IDs, labels, keys, bindings, targets; the Layout menu; context menus by target kind and their More… | 02, 019/02, 019/03, 019/06 |
+//! | [`actions`] | Target capture and revalidation, breadcrumbs, command handlers, pickers; context kinds, the Layout menu, More…, Go to tab | 02, 019/02, 019/03, 019/06, 019/07 |
+//! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06 |
+//! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project | 02, 018/04, 018/05, 018/06, 019/01 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows; a worker's attachments, input and control | 03 |
-//! | [`host`], [`places`] | The opener and clipboard boundary; files and folders, relative paths, profiles | 03 |
+//! | [`host`], [`places`] | The opener and clipboard boundary; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07 |
 //! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views | 04 |
 //! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04 |
 //! | [`fetch`] | A worker's file reads, watches and Git diffs | 04 |
-//! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards | 05 |
+//! | [`buffer`], [`editing`] | The shared edit buffer and undo; Source and Preview edits, comments, Review, close guards, closing several tabs | 05, 019/03 |
 //! | [`save`] | A worker's light saves, the pending-operation store, lookups after reconnecting | 05 |
 //! | [`scripted`] | Labeled scripted dialogs for what the prototype does not do; never any effect | 05 |
 //! | [`browse`] | Folder listings for the navigator's Files, Git status and the more-entries row; the Changed and name filters; Find file's name matches | 07, 018/05, 018/06 |
 //! | [`newfile`] | New file here: the name prompt, the folder check, the new file's draft | 07 |
-//! | [`jobs`], [`location`], [`entries`] | File operations off the connection workers; the location browser; the file commands' dialogs and news | 016/04 |
+//! | [`jobs`], [`location`], [`entries`] | File operations off the connection workers; the location browser; the file commands' dialogs and news, a moved document taking its new project | 016/04, 019/01 |
 //! | [`recovery`] | The recovery store of drafts: records, checkpoints, restore, the lock | 016/05 |
 //! | [`style`] | Style roles; built-in and user themes, role overrides, session colours; `NO_COLOR`; the only module that names a colour | 017/02, 017/04, 017/05 |
 //! | [`theming`] | Theme…: previewing, restoring and keeping a theme | 017/05 |
 //! | [`icons`] | File-type icons by name and extension, adapted from Fresh | 017/06 |
-//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks | 017/07 |
-//! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps | 017/09 |
+//! | [`chrome`] | Title rows, dividers with the focused group's heavy edges, keycaps, session footers, drop zones and insert marks; fitting text, `...` in `ascii` | 017/07, 019/04 |
+//! | [`tabstrip`] | Which tabs fit a strip, its scrolling and `‹` `›` caps, revealing a chosen tab | 017/09, 019/03 |
 //! | [`scrollbar`] | Scrollbars: thumb size and place, track paging, thumb dragging, drawing | 017/11, 017/12 |
 //! | [`workspaces`] | Add workspace… and Connect to this machine: the dialog, the login job and its news; Rename, Remove, Forget and revoke… | 018/02, 018/03, 018/04 |
 //! | [`suspend`] | Handing the terminal to `ssh`: the input thread's gate, leaving and taking back the terminal's modes | 018/03 |
 //! | [`projects`] | New project…, Add folder…, Rename, Remove and Remove from project: the dialog, its path field's completion, the question; the worker's calls | 018/07 |
-//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls | 018/08 |
+//! | [`sessions`] | An agent's or shell's Rename, Move to project…, End, Resume and Remove: what each state offers, the prompt, the question; the worker's calls; how to add a missing launch profile | 018/08, 019/07 |
 //!
 //! Connection workers run as tasks and send [`model::Update`]s over a
 //! channel; key input arrives from its own thread. The loop applies what
