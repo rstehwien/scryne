@@ -793,10 +793,10 @@ openssl req -newkey rsa:2048 -nodes -subj /CN=ubuntu.local -keyout node.key -out
 printf 'subjectAltName=DNS:ubuntu.local\nextendedKeyUsage=serverAuth\n' > node.ext
 openssl x509 -req -in node.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 7 -extfile node.ext -out node.pem
 chmod 600 node.key ca.key
-export PATH=~/scryne-bin:$PATH SCRYNED_STATE_DIR=~/scryne-wss/state SCRYNED_CONFIG=~/scryne-wss/settings.jsonc \
+export PATH=~/scryne-bin:$PATH SCRYNED_STATE_DIR=~/scryne-wss/state SCRYNED_CONFIG=~/scryne-wss/settings.toml \
   SCRYNE_CLIENT_DIR=~/scryne-wss/client SCRYNE_CREDENTIAL_STORE=file
-printf '{"listeners": [{"address": "127.0.0.1:0"}, {"address": "0.0.0.0:7443", "certificateFile": "%s", "keyFile": "%s"}]}\n' \
-  ~/scryne-wss/tls/node.pem ~/scryne-wss/tls/node.key > ~/scryne-wss/settings.jsonc
+printf '[[listeners]]\naddress = "127.0.0.1:0"\n\n[[listeners]]\naddress = "0.0.0.0:7443"\ncertificateFile = '"'%s'"'\nkeyFile = '"'%s'"'\n' \
+  ~/scryne-wss/tls/node.pem ~/scryne-wss/tls/node.key > ~/scryne-wss/settings.toml
 scryned start
 scryned token new --label host | tail -1 | scry login host   # prints host and the workspace ID
 scryned token new --label windows                            # an ID, then the secret for Windows

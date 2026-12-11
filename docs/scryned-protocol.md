@@ -160,9 +160,9 @@ the daemon's service contract; every client uses it.
 
 | Platform | Daemon settings file | Daemon state directory |
 | --- | --- | --- |
-| Linux | `$XDG_CONFIG_HOME/scryned/settings.jsonc`, default `~/.config/scryned/settings.jsonc` | `$XDG_STATE_HOME/scryned`, default `~/.local/state/scryned` |
-| macOS | `$XDG_CONFIG_HOME/scryned/settings.jsonc`, default `~/.config/scryned/settings.jsonc` | `~/Library/Application Support/scryned` |
-| Windows | `%APPDATA%\scryned\settings.jsonc` | `%LOCALAPPDATA%\scryned` |
+| Linux | `$XDG_CONFIG_HOME/scryned/settings.toml`, default `~/.config/scryned/settings.toml` | `$XDG_STATE_HOME/scryned`, default `~/.local/state/scryned` |
+| macOS | `$XDG_CONFIG_HOME/scryned/settings.toml`, default `~/.config/scryned/settings.toml` | `~/Library/Application Support/scryned` |
+| Windows | `%APPDATA%\scryned\settings.toml` | `%LOCALAPPDATA%\scryned` |
 
 The descriptor is `<daemon-state>/run/endpoint.json` on every platform. The
 runtime directory remains within protected daemon state so discovery can outlive
@@ -183,17 +183,66 @@ do not redirect daemon storage.
 
 Daemon settings cover listeners, allowed origins, resource limits, repository
 discovery, launch profiles and host launch environment. The settings file is
-JSON with comments and trailing commas; every key is optional:
+TOML, and the daemon reads no other settings format. Every key is optional; a
+field the table allows to be null is left out instead. Each value below is the
+JSON shape `daemon.settings` reports; in the file an object is a table and a
+list of objects an array of tables, so each launch profile is a
+`[profiles.ID]` table:
 
 | Key | Value |
 | --- | --- |
 | `listeners` | `[{address: string, certificateFile?: string, keyFile?: string}]`; `address` is `host:port`, port 0 picks a free one; default one loopback listener `127.0.0.1:0`. The first loopback listener is the descriptor's `url` |
 | `allowedOrigins` | `[string]`, exact `scheme://host[:port]` browser origins; default none |
-| `limits` | Object of limit-table keys to values; absent keys keep their defaults |
+| `limits` | Table of limit-table keys to values; absent keys keep their defaults |
 | `discovery` | `{depth?: Count, directories?: Count, ms?: Count, excludes?: [string]}` |
-| `profiles` | Object of profile ID to the `profile` row value without presentation defaults; order is the object's; default `{"shell": {"name": "Shell", "kind": "shell"}}` |
-| `env` | Object of variable name to value, applied to the captured login environment |
+| `profiles` | Table of profile ID to the `profile` row value without presentation defaults; order is the file's; default one profile, `shell`, named `Shell` of kind `shell` |
+| `env` | Table of variable name to value, applied to the captured login environment, in the file's order |
 | `scrubEnv` | `[string]`, variables removed from it; default `["CLAUDECODE"]` |
+
+```toml
+# One loopback listener and one for the tailnet, with its own certificate.
+allowedOrigins = ["https://desk.example.ts.net:8443"]
+scrubEnv = ["CLAUDECODE"]
+
+[[listeners]]
+address = "127.0.0.1:0"
+
+[[listeners]]
+address = "100.64.0.7:7701"
+certificateFile = "/home/me/tls/desk.crt"
+keyFile = "/home/me/tls/desk.key"
+
+[limits]
+sessions = 64
+
+[discovery]
+depth = 3
+excludes = ["node_modules"]
+
+[profiles.shell]
+name = "Shell"
+kind = "shell"
+
+[profiles.claude]
+name = "Claude"
+kind = "agent"
+command = "claude"
+agent = true
+restore = "resume"
+resumeLatest = "claude --continue"
+
+[[profiles.claude.watch]]
+pattern = "Do you want to proceed\\?"
+status = "needsInput"
+
+[env]
+EDITOR = "vi"
+```
+
+A file the daemon refuses at start stops the start, and the error names the
+file, then the line and column (one-based, the column counted in characters)
+of the key the refusal concerns, or of the point where the TOML stopped
+parsing.
 
 A listener that names `certificateFile` and `keyFile` serves that PEM
 certificate chain and private key, as `tailscale cert` writes them, instead of

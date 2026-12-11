@@ -1057,6 +1057,22 @@ pub struct Settings {
     pub revision: Revision,
 }
 
+/// Why a daemon settings file is refused, and where: a one-based line, and
+/// a one-based column counted in characters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsError {
+    pub message: String,
+    pub line: Count,
+    pub column: Count,
+}
+
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "line {}, column {}: {}", self.line, self.column, self.message)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Variables {
     pub variables: Vec<String>,

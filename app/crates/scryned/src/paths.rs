@@ -94,7 +94,7 @@ fn default_settings(env: &dyn Fn(&str) -> Option<OsString>) -> io::Result<PathBu
         Some(config) => config,
         None => home(env)?.join(".config"),
     };
-    Ok(config.join("scryned").join("settings.jsonc"))
+    Ok(config.join("scryned").join("settings.toml"))
 }
 
 #[cfg(target_os = "macos")]
@@ -118,7 +118,7 @@ fn known(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> io::Result<PathB
 
 #[cfg(windows)]
 fn default_settings(env: &dyn Fn(&str) -> Option<OsString>) -> io::Result<PathBuf> {
-    Ok(known(env, "APPDATA")?.join("scryned").join("settings.jsonc"))
+    Ok(known(env, "APPDATA")?.join("scryned").join("settings.toml"))
 }
 
 #[cfg(windows)]
@@ -144,7 +144,7 @@ mod tests {
                 .unwrap();
         assert_eq!(p.state, PathBuf::from("/s"));
         assert_eq!(p.runtime, PathBuf::from("/s/run"));
-        assert_eq!(p.settings, PathBuf::from("/h/.config/scryned/settings.jsonc"));
+        assert_eq!(p.settings, PathBuf::from("/h/.config/scryned/settings.toml"));
         assert_eq!(p.descriptor(), PathBuf::from("/s/run/endpoint.json"));
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_RUNTIME_DIR", "run")]).is_err());
         assert_eq!(paths(&[("HOME", "/h"), ("SCRYNED_RUNTIME_DIR", "/r")]).unwrap().runtime, PathBuf::from("/r"));

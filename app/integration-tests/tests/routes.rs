@@ -28,7 +28,7 @@ use scryned::credentials::Store;
 #[cfg(target_os = "linux")]
 use scryned::daemon;
 use scryned::platform;
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 
 /// Over profile `name`: a token issued and listed, a session created in
 /// `dir`, listed and attached to, the route cut under the attachment by
@@ -142,13 +142,10 @@ fn private_wss_trusts_a_local_ca_or_a_provisioned_pin() {
     let world = World::new();
     let issued = authority(&world.root.join("tls"));
     let other = authority(&world.root.join("other"));
-    let settings = Settings::parse(
-        &serde_json::json!({"listeners": [
-            {"address": "127.0.0.1:0"},
-            {"address": "127.0.0.1:0", "certificateFile": issued.chain, "keyFile": issued.key},
-        ]})
-        .to_string(),
-    )
+    let settings = Settings::parse(&to_toml(&serde_json::json!({"listeners": [
+        {"address": "127.0.0.1:0"},
+        {"address": "127.0.0.1:0", "certificateFile": issued.chain, "keyFile": issued.key},
+    ]})))
     .unwrap();
     let daemon = serve(&world, settings);
     let private = daemon.addresses[1];

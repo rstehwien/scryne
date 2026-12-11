@@ -17,7 +17,7 @@ use scry::tui::model::Workspace;
 use scry::tui::panels::{ProjectRef, Resource};
 use scryne_integration_tests::inprocess::{Driver, config, project, screen, until};
 use scryne_integration_tests::{Key, Sandbox, Shot, World, serve};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 
 /// A key pressed, and what it asks carried out.
 fn press(app: &mut App, driver: &mut Driver<'_>, code: KeyCode, modifiers: KeyModifiers) {
@@ -236,7 +236,7 @@ fn fixture_agent(world: &World) -> Settings {
     let mut program: Vec<String> = program.iter().map(|word| (*word).to_string()).collect();
     program.push(path.to_str().unwrap().trim_start_matches(r"\\?\").to_string());
     let agent = serde_json::json!({"name": "Fixture agent", "kind": "program", "program": program, "agent": true});
-    Settings::parse(&serde_json::json!({"profiles": {"fixture-agent": agent}}).to_string()).unwrap()
+    Settings::parse(&to_toml(&serde_json::json!({"profiles": {"fixture-agent": agent}}))).unwrap()
 }
 
 /// A terminal row's text, its cells' characters, trailing blanks dropped.

@@ -437,19 +437,19 @@ impl App {
 /// would find it.
 pub fn settings_file(platform: &str) -> &'static str {
     if platform.eq_ignore_ascii_case("windows") {
-        r"%APPDATA%\scryned\settings.jsonc"
+        r"%APPDATA%\scryned\settings.toml"
     } else {
-        "~/.config/scryned/settings.jsonc"
+        "~/.config/scryned/settings.toml"
     }
 }
 
 /// The launch profile New shell here or New agent here suggests adding:
-/// an entry of the settings file's `profiles` object.
+/// a `[profiles.ID]` table of the settings file.
 pub fn example_profile(agent: bool) -> &'static str {
     if agent {
-        r#""claude": {"name": "Claude", "kind": "agent", "command": "claude", "agent": true}"#
+        "[profiles.claude]\nname = \"Claude\"\nkind = \"agent\"\ncommand = \"claude\"\nagent = true"
     } else {
-        r#""shell": {"name": "Shell", "kind": "shell"}"#
+        "[profiles.shell]\nname = \"Shell\"\nkind = \"shell\""
     }
 }
 
@@ -463,18 +463,19 @@ fn how_to_lines(workspace: &str, platform: Option<&str>, agent: bool) -> (Vec<St
     let before = vec![
         format!("{workspace} has no {kind} launch profile, so {command} has nothing to start."),
         format!(
-            "Add an entry like this one to \"profiles\" in scryned's settings file on {workspace}'s host, \
+            "Add a table like this one to scryned's settings file on {workspace}'s host, \
              {file} (or the file SCRYNED_CONFIG names there), then restart scryned there:"
         ),
         String::new(),
     ];
     let mut after = vec![String::new()];
     if agent {
-        after.push(format!(
-            "A file with no \"profiles\" yet starts with only the default Shell; list it beside the new entry \
-             to keep it: {}",
-            example_profile(false)
-        ));
+        after.push(
+            "A file with no profiles yet starts with only the default Shell; add it beside the new table to \
+             keep it:"
+                .to_string(),
+        );
+        after.extend(example_profile(false).lines().map(String::from));
     }
     (before, after)
 }
@@ -488,7 +489,7 @@ impl App {
         let platform = space.daemon.as_ref().map(|daemon| daemon.platform.as_str());
         let (before, after) = how_to_lines(workspace, platform, agent);
         let example = example_profile(agent);
-        let lines = [before, vec![example.to_string()], after].concat();
+        let lines = [before, example.lines().map(String::from).collect(), after].concat();
         let copy = Answer::Copy { text: example.to_string(), what: "the example entry".into() };
         self.open_overlay(Overlay::Ask(Box::new(Ask {
             title: if agent { "Add an agent profile" } else { "Add a shell profile" }.into(),
@@ -501,10 +502,10 @@ impl App {
 /// New agent here's last row: how to add an agent profile on `workspace`'s
 /// host, whose daemon runs on `platform` when known.
 pub fn add_agent_choice(workspace: &str, platform: Option<&str>) -> Choice<Pick> {
-    let file = platform.map_or("its settings.jsonc", settings_file);
+    let file = platform.map_or("its settings.toml", settings_file);
     let mut choice = Choice::new("Add an agent", Pick::Command(Cmd::WorkspaceSettings));
     choice.disabled = Some(format!(
-        "add a launch profile with \"agent\": true to scryned's settings file on {workspace}'s host ({file})"
+        "add a launch profile with agent = true to scryned's settings file on {workspace}'s host ({file})"
     ));
     choice
 }

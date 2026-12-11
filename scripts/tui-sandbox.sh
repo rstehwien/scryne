@@ -98,7 +98,7 @@ bin=$(cd "$bin" && pwd -P)
 unset SCRYNED_RUNTIME_DIR SCRYNE_SESSION_ID
 export SCRYNE_CLIENT_DIR="$dir/client" SCRYNE_CREDENTIAL_STORE=file SCRYNED_BIN="$bin/scryned"
 daemon_env() {
-    export SCRYNED_STATE_DIR="$dir/$1/state" SCRYNED_CONFIG="$dir/$1/settings.jsonc" \
+    export SCRYNED_STATE_DIR="$dir/$1/state" SCRYNED_CONFIG="$dir/$1/settings.toml" \
         SCRYNED_TEST_TRASH_DIR="$dir/$1/trash"
 }
 
@@ -125,23 +125,24 @@ start_daemon() {
 # port its first start chose, so its WSS profile stays valid.
 write_settings() {
     local address=$2
-    cat >"$dir/$1/settings.jsonc" <<EOF
-// Written by scripts/tui-sandbox.sh for the $1 sandbox workspace.
-{
-  "listeners": [{"address": "$address"}],
-  "profiles": {
-    "shell": {"name": "Shell", "kind": "shell", "icon": "shell"},
-    "fixture-agent": {
-      "name": "Fixture agent",
-      "kind": "program",
-      "program": ["/bin/sh", "$dir/fixtures/fixture-agent.sh"],
-      "agent": true,
-      "restore": "resume",
-      "resumeFallback": "resumed",
-      "icon": "agent"
-    }
-  }
-}
+    cat >"$dir/$1/settings.toml" <<EOF
+# Written by scripts/tui-sandbox.sh for the $1 sandbox workspace.
+[[listeners]]
+address = "$address"
+
+[profiles.shell]
+name = "Shell"
+kind = "shell"
+icon = "shell"
+
+[profiles.fixture-agent]
+name = "Fixture agent"
+kind = "program"
+program = ["/bin/sh", '$dir/fixtures/fixture-agent.sh']
+agent = true
+restore = "resume"
+resumeFallback = "resumed"
+icon = "agent"
 EOF
 }
 
@@ -258,7 +259,7 @@ if [ "$tui" = 0 ]; then
 tui-sandbox: ready. Run the TUI against it with:
 
   SCRYNE_CLIENT_DIR='$dir/client' SCRYNE_CREDENTIAL_STORE=file \\
-  SCRYNED_STATE_DIR='$dir/alpha/state' SCRYNED_CONFIG='$dir/alpha/settings.jsonc' \\
+  SCRYNED_STATE_DIR='$dir/alpha/state' SCRYNED_CONFIG='$dir/alpha/settings.toml' \\
   SCRYNED_TEST_TRASH_DIR='$dir/alpha/trash' SCRYNED_BIN='$bin/scryned' '$bin/scry' tui
 
 Stop one daemon with \`$0 --stop beta\`, both with \`$0 --stop\`.
@@ -270,7 +271,7 @@ Beta, for the WSS URL route of Add workspace: URL $(descriptor beta url),
 workspace ID $(descriptor beta workspaceId), pin sha256:$(descriptor beta spkiSha256).
 Mint its token secret with:
 
-  SCRYNED_STATE_DIR='$dir/beta/state' SCRYNED_CONFIG='$dir/beta/settings.jsonc' \\
+  SCRYNED_STATE_DIR='$dir/beta/state' SCRYNED_CONFIG='$dir/beta/settings.toml' \\
   '$bin/scryned' token new --label tui-sandbox
 EOF
     fi

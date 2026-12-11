@@ -35,6 +35,9 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
+# The settings file, `settings.toml`: parsed with every key's and value's
+# position, so a refusal names its line and column.
+toml = { version = "1", default-features = false, features = ["std", "parse"] }
 # `file.delete` and `replace` move entries to the platform's Trash: the
 # freedesktop Trash with per-volume `.Trash-$uid` folders, the macOS Trash
 # through NSFileManager, and the Windows Recycle Bin.

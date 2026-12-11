@@ -128,7 +128,7 @@ impl TuiSandbox {
         command
             .env("SCRYNE_CLIENT_DIR", self.dir.join("client"))
             .env("SCRYNED_STATE_DIR", self.dir.join("alpha").join("state"))
-            .env("SCRYNED_CONFIG", self.dir.join("alpha").join("settings.jsonc"))
+            .env("SCRYNED_CONFIG", self.dir.join("alpha").join("settings.toml"))
             .env("SCRYNED_BIN", scryne_integration_tests::scryned())
             .args(args)
             .output()
@@ -144,7 +144,7 @@ impl TuiSandbox {
         let daemon = self.dir.join(daemon);
         command
             .env("SCRYNED_STATE_DIR", daemon.join("state"))
-            .env("SCRYNED_CONFIG", daemon.join("settings.jsonc"))
+            .env("SCRYNED_CONFIG", daemon.join("settings.toml"))
             .env("SCRYNED_TEST_TRASH_DIR", daemon.join("trash"))
             .args(args);
         let mut child = command.spawn().unwrap();

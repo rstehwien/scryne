@@ -483,7 +483,7 @@ function Write-HostInfo {
 function Set-RunEnvironment {
     if ($Local) {
         $env:SCRYNED_STATE_DIR = Join-Path $W 'state'
-        $env:SCRYNED_CONFIG = Join-Path $W 'settings.jsonc'
+        $env:SCRYNED_CONFIG = Join-Path $W 'settings.toml'
     } else {
         Remove-Item Env:SCRYNED_STATE_DIR, Env:SCRYNED_CONFIG -ErrorAction SilentlyContinue
     }

@@ -344,8 +344,8 @@ fn new_agent_lists_every_agent_profile_and_last_how_to_add_one() {
     let how = picker.choices[1].disabled.clone().unwrap();
     assert_eq!(
         how,
-        "add a launch profile with \"agent\": true to scryned's settings file on alpha's host \
-         (~/.config/scryned/settings.jsonc)"
+        "add a launch profile with agent = true to scryned's settings file on alpha's host \
+         (~/.config/scryned/settings.toml)"
     );
     app.key(plain(KeyCode::Down));
     assert!(no_change(&app.key(plain(KeyCode::Enter))), "the last row starts nothing");
@@ -357,9 +357,9 @@ fn new_agent_lists_every_agent_profile_and_last_how_to_add_one() {
     let effects = app.invoke(Cmd::NewShellHere, project.clone());
     assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(0, Command::Create(_)))), "{effects:?}");
 
-    assert_eq!(settings_file("windows"), r"%APPDATA%\scryned\settings.jsonc");
+    assert_eq!(settings_file("windows"), r"%APPDATA%\scryned\settings.toml");
     let unknown = add_agent_choice("beta", None).disabled.unwrap();
-    assert!(unknown.ends_with("on beta's host (its settings.jsonc)"), "{unknown}");
+    assert!(unknown.ends_with("on beta's host (its settings.toml)"), "{unknown}");
 }
 
 /// Spec Context menus 3: with no launch profile of a kind, New shell here
@@ -378,8 +378,8 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     assert_eq!(ask.title, "Add a shell profile");
     let shown = screen(&mut app);
     assert!(shown.contains("alpha has no shell launch profile"), "{shown}");
-    assert!(shown.contains("~/.config/scryned/settings.jsonc"), "the file on alpha's Linux host:\n{shown}");
-    assert!(shown.contains(r#""shell": {"name": "Shell", "kind": "shell"}"#), "the example:\n{shown}");
+    assert!(shown.contains("~/.config/scryned/settings.toml"), "the file on alpha's Linux host:\n{shown}");
+    assert!(shown.contains("[profiles.shell]") && shown.contains(r#"kind = "shell""#), "the example:\n{shown}");
     assert!(shown.contains("Copy example") && shown.contains("Close"), "{shown}");
     let copied = app.key(plain(KeyCode::Enter));
     let example = example_profile(false).to_string();
@@ -390,16 +390,21 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     app.invoke(Cmd::NewAgentHere, project);
     let Some(Overlay::Ask(ask)) = app.overlay() else { panic!("no dialog: {:?}", app.overlay()) };
     assert_eq!(ask.title, "Add an agent profile");
-    assert!(ask.lines.iter().any(|line| line == example_profile(true)), "{:?}", ask.lines);
+    let table: Vec<&str> = example_profile(true).lines().collect();
+    assert!(ask.lines.windows(table.len()).any(|lines| lines == table.as_slice()), "{:?}", ask.lines);
     assert!(no_change(&app.key(plain(KeyCode::Esc))), "Esc closes, copying nothing");
     assert!(app.overlay().is_none());
 
     // The host's platform names its file; unknown, both are named.
     let (before, after) = how_to_lines("beta", Some("windows"), true);
-    assert!(before[1].contains(r"%APPDATA%\scryned\settings.jsonc"), "{before:?}");
-    assert!(after.iter().any(|line| line.contains(example_profile(false))), "an agent keeps the Shell: {after:?}");
+    assert!(before[1].contains(r"%APPDATA%\scryned\settings.toml"), "{before:?}");
+    let shell: Vec<&str> = example_profile(false).lines().collect();
+    assert!(
+        after.ends_with(&shell.iter().map(|line| (*line).to_string()).collect::<Vec<_>>()),
+        "keeps the Shell: {after:?}"
+    );
     let (before, _) = how_to_lines("beta", None, false);
-    assert!(before[1].contains("~/.config/scryned/settings.jsonc on Linux and macOS"), "{before:?}");
+    assert!(before[1].contains("~/.config/scryned/settings.toml on Linux and macOS"), "{before:?}");
 }
 
 /// Spec Context menus 2: New file, New agent and New shell from an agent

@@ -103,7 +103,7 @@ $env:SCRYNE_CREDENTIAL_STORE = 'file'
 $env:SCRYNED_BIN = $scryned
 function Use-Daemon([string]$Name) {
     $env:SCRYNED_STATE_DIR = Join-Path $Dir "$Name\state"
-    $env:SCRYNED_CONFIG = Join-Path $Dir "$Name\settings.jsonc"
+    $env:SCRYNED_CONFIG = Join-Path $Dir "$Name\settings.toml"
     $env:SCRYNED_TEST_TRASH_DIR = Join-Path $Dir "$Name\trash"
 }
 function Get-Descriptor([string]$Name) {
@@ -134,26 +134,28 @@ function Start-Daemon([string]$Name) {
 # Settings with a shell and the fixture agent; beta's listener keeps the
 # port its first start chose, so its WSS profile stays valid.
 function Write-Settings([string]$Name, [string]$Address) {
-    $agent = Join-Path $Dir 'fixtures\fixture-agent.ps1' | ConvertTo-Json
+    # A TOML literal string: the path's backslashes stay as they are.
+    $agent = "'" + (Join-Path $Dir 'fixtures\fixture-agent.ps1') + "'"
     $text = @"
-// Written by scripts/tui-sandbox.ps1 for the $Name sandbox workspace.
-{
-  "listeners": [{"address": "$Address"}],
-  "profiles": {
-    "shell": {"name": "Shell", "kind": "shell", "icon": "shell"},
-    "fixture-agent": {
-      "name": "Fixture agent",
-      "kind": "program",
-      "program": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $agent],
-      "agent": true,
-      "restore": "resume",
-      "resumeFallback": "resumed",
-      "icon": "agent"
-    }
-  }
-}
+# Written by scripts/tui-sandbox.ps1 for the $Name sandbox workspace.
+[[listeners]]
+address = "$Address"
+
+[profiles.shell]
+name = "Shell"
+kind = "shell"
+icon = "shell"
+
+[profiles.fixture-agent]
+name = "Fixture agent"
+kind = "program"
+program = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $agent]
+agent = true
+restore = "resume"
+resumeFallback = "resumed"
+icon = "agent"
 "@
-    [IO.File]::WriteAllText((Join-Path $Dir "$Name\settings.jsonc"), $text)
+    [IO.File]::WriteAllText((Join-Path $Dir "$Name\settings.toml"), $text)
 }
 
 function Invoke-FixtureGit([string]$Path, [string[]]$GitArgs) {
@@ -289,7 +291,7 @@ if ($NoTui) {
         Write-Host "workspace ID $($beta.workspaceId), pin sha256:$($beta.spkiSha256)."
         Write-Host 'Mint its token secret with:'
         Write-Host ''
-        Write-Host "  `$env:SCRYNED_STATE_DIR = '$(Join-Path $Dir 'beta\state')'; `$env:SCRYNED_CONFIG = '$(Join-Path $Dir 'beta\settings.jsonc')'"
+        Write-Host "  `$env:SCRYNED_STATE_DIR = '$(Join-Path $Dir 'beta\state')'; `$env:SCRYNED_CONFIG = '$(Join-Path $Dir 'beta\settings.toml')'"
         Write-Host "  & '$scryned' token new --label tui-sandbox"
     }
     exit 0

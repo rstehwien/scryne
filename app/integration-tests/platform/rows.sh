@@ -245,7 +245,7 @@ if [ -n "$restart" ]; then
     W=$(cd "$W" && pwd -P)
     D=$W
     exec > >(tee -a "$LOG") 2>&1
-    export SCRYNED_STATE_DIR="$W/state" SCRYNED_CONFIG="$W/settings.jsonc" SCRYNE_CLIENT_DIR="$W/client" SCRYNE_CREDENTIAL_STORE=file
+    export SCRYNED_STATE_DIR="$W/state" SCRYNED_CONFIG="$W/settings.toml" SCRYNE_CLIENT_DIR="$W/client" SCRYNE_CREDENTIAL_STORE=file
     unset SCRYNED_RUNTIME_DIR SCRYNED_BIN SCRYNE_SESSION_ID
     descriptor="$W/state/run/endpoint.json"
     trap 'exit 130' INT TERM
@@ -369,7 +369,7 @@ export SCRYNE_CLIENT_DIR="$W/client"
 unset SCRYNED_RUNTIME_DIR SCRYNED_BIN SCRYNE_SESSION_ID
 if [ "$route" = local ]; then
     # The platform's credential store: the Keychain on macOS.
-    export SCRYNED_STATE_DIR="$W/state" SCRYNED_CONFIG="$W/settings.jsonc"
+    export SCRYNED_STATE_DIR="$W/state" SCRYNED_CONFIG="$W/settings.toml"
     unset SCRYNE_CREDENTIAL_STORE
 else
     # The token in a file in the client's scratch, never the Keychain.

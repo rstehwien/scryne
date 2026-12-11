@@ -89,7 +89,7 @@ impl Nodes {
             {"address": "127.0.0.1:0"},
             {"address": format!("127.0.0.1:{port}"), "certificateFile": chain, "keyFile": key},
         ]});
-        std::fs::write(&world.paths.settings, settings.to_string()).unwrap();
+        std::fs::write(&world.paths.settings, scryned::settings::to_toml(&settings)).unwrap();
         let daemon = ChildDaemon::serve(&world);
         let url = format!("wss://127.0.0.1:{port}/rpc");
         let workspace = world.descriptor().workspace_id.as_str().to_string();

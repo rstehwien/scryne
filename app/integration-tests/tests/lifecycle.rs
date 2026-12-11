@@ -463,10 +463,10 @@ fn a_started_daemon_that_refuses_to_stop_ends_with_its_guard() {
 #[test]
 fn a_child_daemon_that_cannot_start_shows_its_stderr() {
     let world = World::new();
-    std::fs::write(&world.paths.settings, "{ not json").unwrap();
+    std::fs::write(&world.paths.settings, "[limits]\nsessions = 0\n").unwrap();
     let failed = std::panic::catch_unwind(|| ChildDaemon::serve(&world)).map(drop).unwrap_err();
     let message = failed.downcast_ref::<String>().cloned().unwrap_or_default();
-    assert!(message.contains("exited") && message.contains("invalid JSON"), "{message}");
+    assert!(message.contains("exited") && message.contains("settings.toml:2:1: limit sessions"), "{message}");
 }
 
 /// A client ended at once (SIGKILL; on Windows as Task Manager ends it)

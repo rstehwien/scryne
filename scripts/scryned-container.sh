@@ -46,20 +46,20 @@ if [ ! -x "$bin/scryned" ] || [ ! -x "$bin/scry" ]; then
 fi
 bin=$(cd "$bin" && pwd)
 
-listeners='{"address": "127.0.0.1:0"}'
+listeners='{ address = "127.0.0.1:0" }'
 set -- run --detach --init --name "$name" \
     --volume "$bin:/opt/scryne:ro" \
     --volume "$name-state:/var/lib/scryned" \
     --env SCRYNED_STATE_DIR=/var/lib/scryned/state \
-    --env SCRYNED_CONFIG=/etc/scryned/settings.jsonc
+    --env SCRYNED_CONFIG=/etc/scryned/settings.toml
 if [ -n "$publish" ]; then
     set -- "$@" --publish "$publish:7701"
-    listeners="$listeners, {\"address\": \"0.0.0.0:7701\"}"
+    listeners="$listeners, { address = \"0.0.0.0:7701\" }"
 fi
 
 # The settings are this script's, written at each start; the state volume
 # keeps everything the daemon owns.
 exec "$engine" "$@" "$image" /bin/sh -c "
     mkdir -p /etc/scryned &&
-    printf '%s\n' '{\"listeners\": [$listeners]}' > /etc/scryned/settings.jsonc &&
+    printf '%s\n' 'listeners = [$listeners]' > /etc/scryned/settings.toml &&
     exec /opt/scryne/scryned serve"

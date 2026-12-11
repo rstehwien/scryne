@@ -208,24 +208,24 @@ Developer observations added to Phase 16: none.
 Goal: `scryned` reads `settings.toml`, places every refusal at a line and column, and every test, script and document writes TOML.
 
 ### Tasks
-- [ ] `scryned` gains `toml`. `settings.rs` parses TOML into today's
+- [x] `scryned` gains `toml`. `settings.rs` parses TOML into today's
       keys, with `[profiles.ID]` tables, in the file's order, and an
       absent field where JSON had `null`. `strip_jsonc` goes.
-- [ ] `SettingsError {message, line, column}` (one-based) in
+- [x] `SettingsError {message, line, column}` (one-based) in
       `scryne-protocol` `methods.rs`. A parse error takes the parser's
       span, and a validation error takes its key's span.
-- [ ] `paths.rs`: `settings.toml` on every platform, with
+- [x] `paths.rs`: `settings.toml` on every platform, with
       `SCRYNED_CONFIG` unchanged. A `settings.jsonc` is never read
       (questions 01, 9).
-- [ ] One test helper turns a `serde_json` value into TOML text. Settings
+- [x] One test helper turns a `serde_json` value into TOML text. Settings
       writers use it: `integration-tests` `world.rs` and `sandbox.rs`
       (`SETTINGS`, `with_agent`); `tests/platform.rs`, `tui.rs` and
       `editing.rs`; and `scryned/tests/*`.
-- [ ] `scry tui` `sessions.rs` `settings_file` and `example_profile`:
+- [x] `scry tui` `sessions.rs` `settings_file` and `example_profile`:
       the TOML path and a `[profiles.ID]` example.
-- [ ] `scripts/tui-sandbox.sh`, `tui-sandbox.ps1` and
+- [x] `scripts/tui-sandbox.sh`, `tui-sandbox.ps1` and
       `scryned-container.sh` write TOML.
-- [ ] Docs: `docs/scryned-protocol.md` has the paths table and shows
+- [x] Docs: `docs/scryned-protocol.md` has the paths table and shows
       every settings example in TOML (spec Settings file 2), and
       `docs/platform-testing.md` gives the TOML path.
 
@@ -249,6 +249,84 @@ Goal: `scryned` reads `settings.toml`, places every refusal at a line and column
 
 ### Notes
 - Keys and values stay the same; only the format changes.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol` `methods.rs`: `SettingsError {message, line, column}`
+  (one-based, the column in characters) with `Display`.
+- `scryned`: `Cargo.toml` (`toml` 1, `std` and `parse` only; no new crate in
+  the lock, one dependency line); `settings.rs` (TOML through
+  `toml::de::DeTable`, which keeps every key's and value's span; tables
+  converted to the same JSON object in the file's order, taken from the key
+  spans rather than `preserve_order`; validation errors carry the path to
+  their key, placed at that key's span; a serde error from a profile at the
+  profile's key; a `limits` or `discovery` error at the first key that fails
+  alone; absent watch-rule `label`/`until` filled as null; `strip_jsonc`
+  gone; new `to_toml`, the one helper that writes a JSON settings value as
+  TOML); `paths.rs` (`settings.toml`); `daemon.rs` (`start_from_file`, which
+  `serve` uses).
+- `scry` `tui/sessions.rs`: `settings_file` gives the `.toml` path,
+  `example_profile` a `[profiles.ID]` table shown line by line, the
+  disabled Add an agent row says `agent = true`.
+- Settings writers use `to_toml`: `integration-tests` `sandbox.rs`
+  (`settings()`, `with_agent`), `world.rs` (path); `tests/tui.rs`,
+  `editing.rs`, `routes.rs`, `conformance.rs`, `platform.rs` (path);
+  `scryned/tests/` `attention`, `availability`, `daemon`, `files`, `git`,
+  `shared_state`, `terminals` (helpers take a `serde_json::Value`).
+- Scripts: `tui-sandbox.sh`, `tui-sandbox.ps1` (paths as TOML literal
+  strings), `scryned-container.sh`, `integration-tests/platform/rows.sh`
+  and `rows.ps1` (path).
+- Docs: `scryned-protocol.md` (paths table, the settings file is TOML,
+  key table wording, a TOML example, start refusals with line and column);
+  `platform-testing.md` (TOML path and file); `tui-walkthrough.md` step 5
+  (the example table); `scryned-protocol-next.md` loses the Daemon settings
+  file paragraph this phase implements (the rest stays for Phase 03).
+
+Tests added:
+- `scryned` `settings::tests::every_refusal_names_its_keys_line_and_column`,
+  `a_parse_error_is_placed_where_the_parser_stopped`,
+  `a_file_refused_at_start_names_its_path_line_and_column`,
+  `every_settings_example_in_the_protocol_document_parses`,
+  `settings_written_as_toml_read_back_the_same`.
+- `scryned/tests/daemon.rs`
+  `a_daemon_starts_from_settings_toml_and_an_invalid_one_stops_the_start`.
+
+Test count: 1092 before, 1098 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the format or path changed:
+- `settings.rs` tests rewritten in TOML;
+  `comments_trailing_commas_and_strings_that_look_like_them` became
+  `comments_listeners_origins_and_limits`; `defaults_and_refusals` keeps
+  its cases, its refusals moved to the line-and-column test.
+- `paths.rs` `overrides_win_empty_ones_are_ignored_and_relative_ones_fail`:
+  `settings.toml`.
+- `tests/lifecycle.rs` `a_child_daemon_that_cannot_start_shows_its_stderr`:
+  writes an invalid TOML limit and expects `settings.toml:2:1: limit
+  sessions` in place of `invalid JSON`.
+- `scry` `sessions/tests.rs` (two tests), `tests/tui.rs`
+  (`settings.toml`) and `tests/arrangement.rs`
+  `new_shell_with_no_shell_profile_says_how_to_add_one`: the TOML path and
+  the `[profiles.shell]` example.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1098); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (11 allowed warnings); `cargo deny check licenses` pass.
+`shellcheck` passes on the changed shell scripts; `tui-sandbox.ps1` was not
+parsed locally (no PowerShell here; CI's Windows runner runs it).
+
+Drafts used: none.
+
+Deviations:
+- `SettingsError` is defined in `scryne-protocol` now; no method returns it
+  until Phase 03, so `scryned-protocol.md` does not list it yet.
+- The default `shell` profile stays until Phase 04; the how-to dialog's
+  note about it stays with it.
+- Left for Phase 14: `docs/scryned-design.html` still names
+  `settings.jsonc` in its paths table.
+
+Developer observations added to Phase 16: none.
 
 ## Phase 03 - Reload, the settings file and saving it
 

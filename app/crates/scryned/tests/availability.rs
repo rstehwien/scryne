@@ -23,7 +23,7 @@ use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::platform::{Disk, Ender, ExitStatus, Launch, Process, Spawned, Terminal, Terminals};
 use scryned::server::{self, Adapters, Shared, new_id};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use scryned::term::Size;
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
@@ -219,9 +219,9 @@ fn bounds(limits: &scryne_protocol::Limits) -> Bounds {
     }
 }
 
-fn daemon_with(settings: &str) -> Daemon {
+fn daemon_with(settings: &Value) -> Daemon {
     let dir = fresh_dir();
-    let settings = Settings::parse(settings).unwrap();
+    let settings = Settings::parse(&to_toml(settings)).unwrap();
     let limits = settings.limits.clone();
     let mut store = Store::open(&dir, 64).unwrap();
     let now = Time::from_unix_millis(T0);
@@ -243,7 +243,7 @@ fn daemon_with(settings: &str) -> Daemon {
 }
 
 fn daemon() -> Daemon {
-    daemon_with("{}")
+    daemon_with(&json!({}))
 }
 
 type Ws = WebSocketStream<DuplexStream>;
@@ -782,7 +782,7 @@ async fn an_idle_daemon_never_exits() {
     let dir = fresh_dir();
     let state = dir.join("state");
     let paths = scryned::paths::Paths {
-        settings: dir.join("settings.jsonc"),
+        settings: dir.join("settings.toml"),
         runtime: state.join("run"),
         state,
         test_trash: None,
@@ -792,7 +792,7 @@ async fn an_idle_daemon_never_exits() {
     let mut store = Store::open(&paths.state, 64).unwrap();
     let secret = store.issue(new_id(), "test", CredentialSource::Cli, Time::from_unix_millis(T0), server::random32());
     let secret = secret.unwrap();
-    let settings = Settings::parse(r#"{"listeners": [{"address": "127.0.0.1:0"}]}"#).unwrap();
+    let settings = Settings::parse(&to_toml(&json!({"listeners": [{"address": "127.0.0.1:0"}]}))).unwrap();
     let running = scryned::daemon::start(&paths, settings, scryned::ops::system_clock()).await.unwrap();
     // Eleven minutes with no client and no session, its periodic work and
     // all: it is still serving.
@@ -829,10 +829,8 @@ async fn daemon_memory_refuses_new_sessions_and_attaches_and_frees_with_a_sessio
     // New work may use seven full sessions' worth; an eighth is reserved
     // for running traffic.
     let budget = 8 * full;
-    let settings = format!(
-        r#"{{"limits": {{"daemonMemoryBytes": {budget}, "terminalScrollbackRows": {HISTORY},
-            "terminalHistoryBytes": 4096}}}}"#
-    );
+    let settings = json!({"limits": {"daemonMemoryBytes": budget, "terminalScrollbackRows": HISTORY,
+        "terminalHistoryBytes": 4096}});
     let daemon = daemon_with(&settings);
     let mut client = connect(&daemon).await;
     let cwd = client.location(&daemon).await;
@@ -886,7 +884,7 @@ async fn daemon_memory_refuses_new_sessions_and_attaches_and_frees_with_a_sessio
 
 #[tokio::test]
 async fn reads_and_checkpoints_are_charged_before_they_are_made() {
-    let daemon = daemon_with(r#"{"limits": {"daemonMemoryBytes": 400000, "checkpointBytesGlobal": 1}}"#);
+    let daemon = daemon_with(&json!({"limits": {"daemonMemoryBytes": 400000, "checkpointBytesGlobal": 1}}));
     let mut client = connect(&daemon).await;
     let cwd = client.location(&daemon).await;
     std::fs::write(daemon.root.join("big"), vec![b'x'; 300_000]).unwrap();
@@ -921,12 +919,12 @@ async fn reads_and_checkpoints_are_charged_before_they_are_made() {
 
 #[tokio::test]
 async fn every_bound_at_once_keeps_healthy_clients_working_and_leaks_nothing() {
-    let settings = r#"{"limits": {"connections": 4, "unauthenticatedConnections": 2, "sessions": 3,
+    let settings = &json!({"limits": {"connections": 4, "unauthenticatedConnections": 2, "sessions": 3,
         "requestsPerConnection": 4, "requestsGlobal": 6, "streamsPerConnection": 8, "streamsGlobal": 16,
         "subscriptionsPerConnection": 3, "subscriptionsGlobal": 6, "checkpointsPerSession": 1,
         "connectionQueueBytes": 65536, "controlReserveBytes": 16384, "streamWindowBytes": 65536,
         "batchItems": 4, "jsonDepth": 8, "textMessageBytes": 65536, "daemonMemoryBytes": 4194304,
-        "terminalScrollbackRows": 100}}"#;
+        "terminalScrollbackRows": 100}});
     let daemon = daemon_with(settings);
     let mut healthy = connect(&daemon).await;
     let cwd = healthy.location(&daemon).await;
@@ -1110,7 +1108,7 @@ async fn every_limit_key_is_advertised_as_configured() {
         let lower = matches!(*key, "textMessageBytes" | "binaryPayloadBytes" | "jsonDepth" | "batchItems");
         configured.insert((*key).to_string(), json!(if lower { value - 1 } else { value + 1 }));
     }
-    let settings = json!({"limits": configured}).to_string();
+    let settings = json!({"limits": configured});
     let daemon = daemon_with(&settings);
     let (_client, init) = connect_initialized(&daemon).await;
     assert_eq!(init["limits"], Value::Object(configured), "every key, exactly as configured");

@@ -23,7 +23,7 @@ use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::platform::{Ender, ExitStatus, Launch, Process, Spawned, Terminal, Terminals};
 use scryned::server::{self, Adapters, Shared, new_id};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use scryned::term::Size;
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
@@ -223,8 +223,8 @@ fn fresh_dir() -> PathBuf {
 }
 
 /// A daemon over `dir` with `spawner`: the fake one unless `native`.
-fn daemon_at(dir: PathBuf, settings: &str, native: bool) -> Daemon {
-    let settings = Settings::parse(settings).unwrap();
+fn daemon_at(dir: PathBuf, settings: &Value, native: bool) -> Daemon {
+    let settings = Settings::parse(&to_toml(settings)).unwrap();
     let limits = settings.limits.clone();
     let mut store = Store::open(&dir, 64).unwrap();
     let now = Time::from_unix_millis(T0);
@@ -249,7 +249,7 @@ fn daemon_at(dir: PathBuf, settings: &str, native: bool) -> Daemon {
 }
 
 fn daemon() -> Daemon {
-    daemon_at(fresh_dir(), "{}", false)
+    daemon_at(fresh_dir(), &json!({}), false)
 }
 
 type Ws = WebSocketStream<DuplexStream>;
@@ -585,9 +585,9 @@ async fn until_row(client: &mut Client, session: &str, done: impl Fn(&Value) -> 
 /// takes no `agent` flag, and `terminal.startAgent` is gone.
 #[tokio::test]
 async fn a_session_is_an_agent_only_by_its_profile() {
-    let settings = r#"{"profiles": {"helper": {"name": "Helper", "kind": "program", "program": ["fake-agent"],
-        "agent": true}}}"#;
-    let daemon = daemon_at(fresh_dir(), settings, false);
+    let settings = json!({"profiles": {"helper": {"name": "Helper", "kind": "program", "program": ["fake-agent"],
+        "agent": true}}});
+    let daemon = daemon_at(fresh_dir(), &settings, false);
     let mut client = connect(&daemon).await;
     let cwd = client.location(&daemon).await;
     let params = |launch: Value| {
@@ -930,7 +930,7 @@ async fn creation_deduplicates_by_operation_and_refuses_changed_arguments() {
 async fn exits_are_kept_evicted_oldest_first_and_survive_restart() {
     let dir = fresh_dir();
     // Room for one 40x6 final screen (about 3.3 kB) but not two.
-    let settings = r#"{"limits": {"exitHistoryBytes": 5000}}"#;
+    let settings = &json!({"limits": {"exitHistoryBytes": 5000}});
     let daemon = daemon_at(dir.clone(), settings, false);
     let mut client = connect(&daemon).await;
     let cwd = client.location(&daemon).await;
@@ -1012,7 +1012,7 @@ mod native {
 
     #[tokio::test]
     async fn a_real_shell_runs_and_answers_queries_from_the_daemon() {
-        let daemon = daemon_at(fresh_dir(), "{}", true);
+        let daemon = daemon_at(fresh_dir(), &json!({}), true);
         let mut client = connect(&daemon).await;
         let cwd = client.location(&daemon).await;
         // The OSC 11 reply is ESC ] 11;rgb:RRRR/GGGG/BBBB ESC \\, 25 bytes;
@@ -1038,7 +1038,7 @@ mod native {
 
     #[tokio::test]
     async fn a_shell_echoes_typed_input() {
-        let daemon = daemon_at(fresh_dir(), "{}", true);
+        let daemon = daemon_at(fresh_dir(), &json!({}), true);
         let mut client = connect(&daemon).await;
         let cwd = client.location(&daemon).await;
         let session = client.create(&cwd, &["/bin/sh"]).await;
@@ -1114,7 +1114,7 @@ async fn simultaneous_first_input_has_one_winner_and_a_holder_disconnect_frees_c
 
 #[tokio::test]
 async fn session_and_stream_limits_are_enforced() {
-    let daemon = daemon_at(fresh_dir(), r#"{"limits": {"sessions": 2, "streamsPerConnection": 4}}"#, false);
+    let daemon = daemon_at(fresh_dir(), &json!({"limits": {"sessions": 2, "streamsPerConnection": 4}}), false);
     let mut client = connect(&daemon).await;
     let cwd = client.location(&daemon).await;
     let first = client.create(&cwd, &["fake-shell"]).await;
@@ -1183,7 +1183,7 @@ async fn removing_a_project_ends_exactly_its_confirmed_sessions() {
 
 #[tokio::test]
 async fn older_scrollback_pages_by_absolute_index_and_evicted_rows_are_lost() {
-    let settings = r#"{"limits": {"terminalScrollbackRows": 100, "checkpointScrollbackRows": 5}}"#;
+    let settings = &json!({"limits": {"terminalScrollbackRows": 100, "checkpointScrollbackRows": 5}});
     let daemon = daemon_at(fresh_dir(), settings, false);
     daemon.fakes.quiet.store(true, Ordering::SeqCst);
     let mut client = connect(&daemon).await;
@@ -1226,7 +1226,7 @@ async fn the_state_budget_trims_history_and_refuses_sizes_that_cannot_fit() {
     let row = 40 * scryned::term::CELL_BYTES;
     // A 40x6 screen with its slack, and ten rows of history.
     let budget = 13 * row + 10 * row;
-    let settings = format!(r#"{{"limits": {{"terminalStateBytes": {budget}}}}}"#);
+    let settings = json!({"limits": {"terminalStateBytes": budget}});
     let daemon = daemon_at(fresh_dir(), &settings, false);
     daemon.fakes.quiet.store(true, Ordering::SeqCst);
     let mut client = connect(&daemon).await;

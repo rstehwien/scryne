@@ -9,6 +9,8 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use scryned::settings::to_toml;
+
 use crate::terminal::{Launch, Tty};
 use crate::{ChildDaemon, World, fixtures, git, programs};
 
@@ -26,7 +28,9 @@ pub struct Sandbox {
 }
 
 /// A daemon's settings: a loopback listener and one Shell launch profile.
-const SETTINGS: &str = r#"{"profiles": {"shell": {"name": "Shell", "kind": "shell", "icon": "shell"}}}"#;
+fn settings() -> String {
+    to_toml(&serde_json::json!({"profiles": {"shell": {"name": "Shell", "kind": "shell", "icon": "shell"}}}))
+}
 
 impl Sandbox {
     pub fn new() -> Self {
@@ -90,7 +94,7 @@ impl Sandbox {
             }
         }
         for world in [&alpha, &beta] {
-            std::fs::write(&world.paths.settings, SETTINGS).unwrap();
+            std::fs::write(&world.paths.settings, settings()).unwrap();
         }
         let daemons = vec![ChildDaemon::serve(&beta), ChildDaemon::serve(&host)];
         Self { daemons, alpha, beta, host }
@@ -123,7 +127,7 @@ impl Sandbox {
             }
         }
         for world in [&alpha, &beta] {
-            std::fs::write(&world.paths.settings, SETTINGS).unwrap();
+            std::fs::write(&world.paths.settings, settings()).unwrap();
         }
         if profiles != Profiles::Shell {
             std::fs::write(&alpha.paths.settings, with_agent(&alpha, profiles)).unwrap();
@@ -357,7 +361,7 @@ fn with_agent(world: &World, profiles: Profiles) -> String {
         }
         Profiles::Shell | Profiles::Agent | Profiles::AgentInBeta => {}
     }
-    serde_json::json!({"profiles": listed}).to_string()
+    to_toml(&serde_json::json!({"profiles": listed}))
 }
 
 /// Registers `dir` as a root on the profile's daemon and makes a project of

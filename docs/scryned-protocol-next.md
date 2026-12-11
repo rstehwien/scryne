@@ -56,10 +56,6 @@ the canonical dimensions, background padding and viewport scrolling.
 
 ## Daemon settings file
 
-The daemon settings file is `settings.toml` in the daemon configuration
-directory, in place of `settings.jsonc`; `SCRYNED_CONFIG` still overrides it.
-Keys and values are unchanged, and profiles are `[profiles.ID]` tables.
-
 The daemon watches its settings file and reloads it within five seconds of a
 change, as it does for its credential store. A reload parses and validates the
 whole file before applying any of it. A valid file is applied: profiles,

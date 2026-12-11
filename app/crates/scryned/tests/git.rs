@@ -18,7 +18,7 @@ use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::server::{self, Shared, new_id};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
@@ -96,13 +96,13 @@ impl Drop for Daemon {
     }
 }
 
-fn daemon(settings: &str) -> Daemon {
+fn daemon(settings: &Value) -> Daemon {
     let n = DIRS.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("scryned-git-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     scryned::platform::private_dir(&dir).unwrap();
     std::fs::create_dir_all(dir.join("work")).unwrap();
-    let settings = Settings::parse(settings).unwrap();
+    let settings = Settings::parse(&to_toml(settings)).unwrap();
     let limits = settings.limits.clone();
     let mut store = Store::open(&dir, 64).unwrap();
     let now = Time::from_unix_millis(T0);
@@ -399,7 +399,7 @@ fn names(location: &Value) -> String {
 
 #[tokio::test]
 async fn discovery_walks_a_root_within_its_bounds_and_roots_know_their_repository() {
-    let daemon = daemon(r#"{"discovery": {"depth": 3, "excludes": ["skip*"]}}"#);
+    let daemon = daemon(&json!({"discovery": {"depth": 3, "excludes": ["skip*"]}}));
     let work = daemon.work.clone();
     repository(&work.join("a"), &[("README", "a\n")]);
     repository(&work.join("b/c"), &[("x", "x\n")]);
@@ -439,7 +439,7 @@ async fn discovery_walks_a_root_within_its_bounds_and_roots_know_their_repositor
 
     // A budget of two directories stops in the next one.
     drop(client);
-    let small = self::daemon(r#"{"discovery": {"directories": 2}}"#);
+    let small = self::daemon(&json!({"discovery": {"directories": 2}}));
     repository(&small.work.join("a"), &[("f", "f\n")]);
     std::fs::create_dir_all(small.work.join("b")).unwrap();
     std::fs::create_dir_all(small.work.join("c")).unwrap();
@@ -461,7 +461,7 @@ async fn discovery_walks_a_root_within_its_bounds_and_roots_know_their_repositor
 
 #[tokio::test]
 async fn an_observation_running_across_root_removal_does_not_bring_its_row_back() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     repository(&daemon.work.join("a"), &[("f", "f\n")]);
     let mut client = connect(&daemon).await;
     let root = client.root(&daemon.work).await;
@@ -489,7 +489,7 @@ async fn an_observation_running_across_root_removal_does_not_bring_its_row_back(
 
 #[tokio::test]
 async fn status_pages_filters_and_rows_follow_the_work_tree() {
-    let daemon = daemon(r#"{"limits": {"gitStatusEntries": 5}}"#);
+    let daemon = daemon(&json!({"limits": {"gitStatusEntries": 5}}));
     let repo = daemon.work.join("r");
     repository(&repo, &[("keep", "1\n"), ("edit", "1\n"), ("gone", "1\n"), ("old name", "same\n")]);
     let mut client = connect(&daemon).await;
@@ -575,7 +575,7 @@ async fn status_pages_filters_and_rows_follow_the_work_tree() {
 
 #[tokio::test]
 async fn diffs_against_head_index_worktree_and_a_range_with_large_patches_in_credit() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     let repo = daemon.work.join("r");
     let big: String = (0..60_000).map(|n| ["line ", &n.to_string(), " of a long file\n"].concat()).collect();
     repository(
@@ -647,7 +647,7 @@ async fn diffs_against_head_index_worktree_and_a_range_with_large_patches_in_cre
 
 #[tokio::test]
 async fn log_pages_ranges_paths_and_worktrees() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     let repo = daemon.work.join("r");
     repository(&repo, &[("a", "1\n"), ("b", "1\n")]);
     for n in 2..=4 {
@@ -700,7 +700,7 @@ async fn log_pages_ranges_paths_and_worktrees() {
 
 #[tokio::test]
 async fn name_search_ranks_follows_ignore_rules_and_refuses_an_unindexed_root() {
-    let daemon = daemon(r#"{"limits": {"searchNamesIndexEntries": 6}}"#);
+    let daemon = daemon(&json!({"limits": {"searchNamesIndexEntries": 6}}));
     let work = daemon.work.clone();
     repository(&work, &[(".gitignore", "target/\n"), ("src/main.rs", ""), ("src/lib.rs", ""), ("docs/domain.md", "")]);
     write(&work.join("target/main.rs"), "");
@@ -737,7 +737,7 @@ async fn name_search_ranks_follows_ignore_rules_and_refuses_an_unindexed_root() 
 /// `INDEX_AGE`.
 #[tokio::test]
 async fn name_search_sees_the_daemons_own_file_changes_at_once() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     let work = daemon.work.clone();
     repository(&work, &[("src/main.rs", ""), ("src/lib.rs", "")]);
     let mut client = connect(&daemon).await;
@@ -763,7 +763,7 @@ async fn name_search_sees_the_daemons_own_file_changes_at_once() {
 /// the folder holds.
 #[tokio::test]
 async fn file_list_says_which_entries_are_ignored_and_how_many_a_folder_holds() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     let work = daemon.work.clone();
     repository(&work, &[(".gitignore", "target/\n*.log\n"), ("src/main.rs", ""), ("README.md", "")]);
     write(&work.join("target/debug/app"), "");
@@ -806,7 +806,7 @@ async fn file_list_says_which_entries_are_ignored_and_how_many_a_folder_holds() 
 
 #[tokio::test]
 async fn text_search_streams_hits_with_globs_and_ends_partial_at_its_cap() {
-    let daemon = daemon(r#"{"limits": {"searchResults": 50}}"#);
+    let daemon = daemon(&json!({"limits": {"searchResults": 50}}));
     let work = daemon.work.clone();
     repository(&work, &[(".gitignore", "*.log\n")]);
     write(&work.join("src/a.rs"), "fn main() {\n    let Needle = 1;\n}\n");
@@ -894,7 +894,7 @@ fn haystack(work: &Path, files: usize, lines: usize) {
 
 #[tokio::test]
 async fn text_search_output_waits_for_credit_and_arrives_whole() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     haystack(&daemon.work, 90, 100);
     let mut client = connect(&daemon).await;
     client.root(&daemon.work).await;
@@ -926,7 +926,7 @@ async fn text_search_output_waits_for_credit_and_arrives_whole() {
 
 #[tokio::test]
 async fn text_search_stops_on_cancel_stream_cancel_and_disconnect() {
-    let daemon = daemon("{}");
+    let daemon = daemon(&json!({}));
     haystack(&daemon.work, 90, 100);
     let mut client = connect(&daemon).await;
     client.root(&daemon.work).await;

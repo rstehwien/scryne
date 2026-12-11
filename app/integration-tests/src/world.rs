@@ -47,7 +47,7 @@ impl World {
         let work = std::fs::canonicalize(root.join("work")).unwrap();
         let state = root.join("daemon");
         let paths = Paths {
-            settings: root.join("settings.jsonc"),
+            settings: root.join("settings.toml"),
             runtime: state.join("run"),
             state,
             test_trash: Some(root.join("trash")),

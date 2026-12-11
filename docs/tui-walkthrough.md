@@ -1946,10 +1946,10 @@ the status line, and right-click.
 - Step 5: with no shell profile, New shell here opens **Add a shell
   profile**: `alpha has no shell launch profile, so New shell here has
   nothing to start.` It names scryned's settings file on alpha's host,
-  `~/.config/scryned/settings.jsonc` on Linux and macOS (or the file
+  `~/.config/scryned/settings.toml` on Linux and macOS (or the file
   `SCRYNED_CONFIG` names there, as the sandbox's does), says to restart scryned after adding the
-  entry, and shows the entry to copy, `"shell": {"name": "Shell", "kind":
-  "shell"}`, with **Copy example** and **Close**. New agent here still
+  table, and shows the table to copy, `[profiles.shell]` with `name = "Shell"`
+  and `kind = "shell"`, with **Copy example** and **Close**. New agent here still
   lists Fixture agent, then Add an agent.
 
 ### 14.7 Go to attention and quitting from a terminal

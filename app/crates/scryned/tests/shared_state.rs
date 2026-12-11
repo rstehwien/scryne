@@ -15,7 +15,7 @@ use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::server::{self, Shared, new_id};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use scryned::state::put;
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
@@ -48,8 +48,8 @@ fn fresh_dir() -> PathBuf {
 }
 
 /// A daemon over `dir`, as a restart would open it.
-fn daemon_at(dir: PathBuf, workspace: &str, settings: &str) -> Daemon {
-    let settings = Settings::parse(settings).unwrap();
+fn daemon_at(dir: PathBuf, workspace: &str, settings: &Value) -> Daemon {
+    let settings = Settings::parse(&to_toml(settings)).unwrap();
     let limits = settings.limits.clone();
     let mut store = Store::open(&dir, 64).unwrap();
     let now = Time::from_unix_millis(T0);
@@ -68,7 +68,7 @@ fn daemon_at(dir: PathBuf, workspace: &str, settings: &str) -> Daemon {
 }
 
 fn daemon() -> Daemon {
-    daemon_at(fresh_dir(), "w1", "{}")
+    daemon_at(fresh_dir(), "w1", &json!({}))
 }
 
 type Ws = WebSocketStream<DuplexStream>;
@@ -270,7 +270,7 @@ async fn shared_mutations_need_sync_and_publish_events_in_order() {
 #[tokio::test]
 async fn concurrent_clients_conflict_on_stale_revisions_and_state_survives_restart() {
     let dir = fresh_dir();
-    let daemon = daemon_at(dir.clone(), "w1", "{}");
+    let daemon = daemon_at(dir.clone(), "w1", &json!({}));
     let mut a = connect(&daemon).await;
     let mut b = connect(&daemon).await;
     a.sync(CORE).await;
@@ -296,7 +296,7 @@ async fn concurrent_clients_conflict_on_stale_revisions_and_state_survives_resta
     let incarnation = daemon.shared.incarnation.clone();
     let sequence = daemon.shared.state.sequence();
     drop((a, b));
-    let restarted = daemon_at(dir, "w1", "{}");
+    let restarted = daemon_at(dir, "w1", &json!({}));
     assert_ne!(restarted.shared.incarnation, incarnation);
     let mut c = connect(&restarted).await;
     let resumed = c
@@ -393,10 +393,10 @@ async fn projects_refuse_or_orphan_their_sessions_and_sessions_move() {
 
 #[tokio::test]
 async fn profiles_settings_environment_and_inspect() {
-    let settings = r#"{"profiles": {"zsh": {"name": "Zsh", "kind": "shell", "shell": "/bin/zsh"},
+    let settings = json!({"profiles": {"zsh": {"name": "Zsh", "kind": "shell", "shell": "/bin/zsh"},
         "claude": {"name": "Claude", "kind": "agent", "command": "claude", "agent": true}},
-        "env": {"SCRYNE_SECRET_SETTING": "do-not-show"}}"#;
-    let daemon = daemon_at(fresh_dir(), "w1", settings);
+        "env": {"SCRYNE_SECRET_SETTING": "do-not-show"}});
+    let daemon = daemon_at(fresh_dir(), "w1", &settings);
     let mut a = connect(&daemon).await;
     let profiles = a.result("profile.list", json!({"limit": 1})).await;
     assert_eq!(profiles["items"][0]["id"], "zsh", "the file's order");
@@ -430,8 +430,8 @@ async fn profiles_settings_environment_and_inspect() {
 
 #[tokio::test]
 async fn two_daemons_with_equal_names_stay_separate() {
-    let one = daemon_at(fresh_dir(), "wOne", "{}");
-    let two = daemon_at(fresh_dir(), "wTwo", "{}");
+    let one = daemon_at(fresh_dir(), "wOne", &json!({}));
+    let two = daemon_at(fresh_dir(), "wTwo", &json!({}));
     let mut a = connect(&one).await;
     let mut b = connect(&two).await;
     a.sync(CORE).await;

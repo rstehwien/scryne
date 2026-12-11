@@ -21,7 +21,7 @@ use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::platform::{Ender, ExitStatus, Launch, Process, Spawned, Terminal, Terminals};
 use scryned::server::{self, Shared, new_id};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use scryned::term::Size;
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
@@ -184,8 +184,8 @@ fn fresh_dir() -> PathBuf {
     dir
 }
 
-fn daemon_at(dir: PathBuf, settings: &str) -> Daemon {
-    let settings = Settings::parse(settings).unwrap();
+fn daemon_at(dir: PathBuf, settings: &Value) -> Daemon {
+    let settings = Settings::parse(&to_toml(settings)).unwrap();
     let limits = settings.limits.clone();
     let mut store = Store::open(&dir, 64).unwrap();
     let now = Time::from_unix_millis(T0);
@@ -207,7 +207,7 @@ fn daemon_at(dir: PathBuf, settings: &str) -> Daemon {
 }
 
 fn daemon() -> Daemon {
-    daemon_at(fresh_dir(), "{}")
+    daemon_at(fresh_dir(), &json!({}))
 }
 
 /// Stops a daemon's sessions and keeps its directory for the next one.
@@ -719,7 +719,7 @@ async fn dismiss_all_is_bound_to_the_observed_sequence() {
 #[tokio::test]
 async fn exit_attention_survives_reconnect_and_restart_and_goes_with_remove() {
     let dir = fresh_dir();
-    let daemon = daemon_at(dir.clone(), "{}");
+    let daemon = daemon_at(dir.clone(), &json!({}));
     let mut client = connect(&daemon).await;
     let ok = client.create(&daemon, json!({})).await;
     let ok_fake = daemon.fakes.last();
@@ -746,7 +746,7 @@ async fn exit_attention_survives_reconnect_and_restart_and_goes_with_remove() {
     drop(client);
 
     stop_keeping_state(daemon);
-    let restarted = daemon_at(dir, "{}");
+    let restarted = daemon_at(dir, &json!({}));
     let mut client = connect(&restarted).await;
     assert_ne!(client.incarnation, incarnation);
     assert_eq!(client.attention(&ok).await, dismissed, "the acknowledgment is kept");

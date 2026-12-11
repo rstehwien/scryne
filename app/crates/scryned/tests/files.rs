@@ -22,7 +22,7 @@ use scryned::journal::{Bounds, Journal};
 use scryned::ops::Operations;
 use scryned::platform::{Disk, NativeTerminals};
 use scryned::server::{self, Adapters, Shared, new_id};
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use scryned::workspace::Workspace;
 use serde_json::{Value, json};
 use tokio::io::DuplexStream;
@@ -245,8 +245,8 @@ fn fresh_dir() -> PathBuf {
     dir
 }
 
-fn daemon_at(dir: PathBuf, settings: &str) -> Daemon {
-    let settings = Settings::parse(settings).unwrap();
+fn daemon_at(dir: PathBuf, settings: &Value) -> Daemon {
+    let settings = Settings::parse(&to_toml(settings)).unwrap();
     let limits = settings.limits.clone();
     let mut store = Store::open(&dir, 64).unwrap();
     let now = Time::from_unix_millis(T0);
@@ -271,7 +271,7 @@ fn daemon_at(dir: PathBuf, settings: &str) -> Daemon {
 }
 
 fn daemon() -> Daemon {
-    daemon_at(fresh_dir(), "{}")
+    daemon_at(fresh_dir(), &json!({}))
 }
 
 type Ws = WebSocketStream<DuplexStream>;
@@ -1176,7 +1176,7 @@ async fn a30_failures_at_each_stage_keep_the_file_and_the_recovery() {
 
 #[tokio::test]
 async fn a30_recovery_capacity_is_reserved_before_admission() {
-    let daemon = daemon_at(fresh_dir(), r#"{"limits": {"operationRecoveryBytes": 20}}"#);
+    let daemon = daemon_at(fresh_dir(), &json!({"limits": {"operationRecoveryBytes": 20}}));
     let mut client = connect(&daemon).await;
     let root = client.root(&daemon.work).await;
     std::fs::write(daemon.work.join("a.txt"), b"0123456789").unwrap();
@@ -2229,7 +2229,7 @@ async fn a37_scopes_resolve_references_and_confine_reads_on_the_handle() {
 
 #[tokio::test]
 async fn a37_a_project_scope_covers_its_roots_and_scopes_are_bounded() {
-    let daemon = daemon_at(fresh_dir(), r#"{"limits": {"scopesPerConnection": 2}}"#);
+    let daemon = daemon_at(fresh_dir(), &json!({"limits": {"scopesPerConnection": 2}}));
     let mut client = connect(&daemon).await;
     std::fs::create_dir_all(daemon.work.join("a")).unwrap();
     std::fs::create_dir_all(daemon.work.join("b")).unwrap();
@@ -2256,7 +2256,7 @@ async fn a37_a_project_scope_covers_its_roots_and_scopes_are_bounded() {
 #[tokio::test]
 async fn a29_outcomes_and_recovery_survive_a_restart() {
     let dir = fresh_dir();
-    let daemon = daemon_at(dir.clone(), "{}");
+    let daemon = daemon_at(dir.clone(), &json!({}));
     let mut client = connect(&daemon).await;
     let root = client.root(&daemon.work).await;
     let path = daemon.work.join("lost.txt");
@@ -2275,7 +2275,7 @@ async fn a29_outcomes_and_recovery_survive_a_restart() {
     drop(client);
     let work = daemon.work.clone();
     std::mem::forget(daemon);
-    let restarted = daemon_at(dir, "{}");
+    let restarted = daemon_at(dir, &json!({}));
     let mut client = connect(&restarted).await;
     for (operation, state) in [(&saved, "succeeded"), (&unknown, "unknown")] {
         let found = client.result("operation.get", json!({"operationId": operation["operationId"]})).await;

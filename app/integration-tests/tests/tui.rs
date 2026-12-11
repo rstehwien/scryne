@@ -22,7 +22,7 @@ use scryne_integration_tests::inprocess::{
 use scryne_integration_tests::{Key, Sandbox, Shot, World, git, serve};
 use scryne_protocol::screen::{Color, Mouse, MouseEncoding, ScreenName, flags};
 use scryne_protocol::types::Id;
-use scryned::settings::Settings;
+use scryned::settings::{Settings, to_toml};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// The navigator's text on the row of `shown` holding `needle`: left of
@@ -61,7 +61,7 @@ fn two_workspaces_connect_and_a_stopped_daemon_goes_stale_alone_then_reconnects(
     let descriptor = beta.descriptor();
     let address = descriptor.url.trim_start_matches("wss://").trim_end_matches("/rpc").to_string();
     drop(first_beta);
-    let fixed = Settings::parse(&format!(r#"{{"listeners": [{{"address": "{address}"}}]}}"#)).unwrap();
+    let fixed = Settings::parse(&to_toml(&serde_json::json!({"listeners": [{"address": address}]}))).unwrap();
     let beta_daemon = serve(&beta, fixed.clone());
 
     let alpha_workspace = alpha.descriptor().workspace_id;
@@ -360,11 +360,8 @@ mod terminals {
         let work = std::fs::canonicalize(&work).unwrap();
         let agent = alpha.root.join("fixture-agent.sh");
         std::fs::write(&agent, include_str!("../fixtures/fixture-agent.sh")).unwrap();
-        let settings = Settings::parse(&format!(
-            r#"{{"profiles": {{"fixture-agent": {{"name": "Fixture agent", "kind": "program",
-                "program": ["/bin/sh", "{}"], "agent": true}}}}}}"#,
-            agent.display()
-        ))
+        let settings = Settings::parse(&to_toml(&serde_json::json!({"profiles": {"fixture-agent": {
+            "name": "Fixture agent", "kind": "program", "program": ["/bin/sh", agent], "agent": true}}})))
         .unwrap();
         let _daemon = serve(&alpha, settings);
         let secret = alpha.mint();
@@ -406,7 +403,7 @@ mod terminals {
             assert_eq!(app.check(Cmd::NewShellHere, &target), Ok(()));
             let _ = app.invoke(Cmd::NewShellHere, target.clone());
             let shown = screen(&mut app);
-            assert!(shown.contains("Add a shell profile") && shown.contains("settings.jsonc"), "{shown}");
+            assert!(shown.contains("Add a shell profile") && shown.contains("settings.toml"), "{shown}");
             let _ = app.key(plain(KeyCode::Esc));
             assert!(app.overlay().is_none(), "Esc closes it");
             // New agent here lists the one agent profile, then how to add
@@ -1782,9 +1779,8 @@ fn a_stopped_workspace_goes_stale_alone_and_ctrl_k_p_r_reconnects_it() {
     assert!(nav_row(&shot, "▸ ◇ atlas").ends_with("± 3"), "alpha stays live:\n{}", shot.text());
 
     // Beta again, on the port its profile names.
-    let settings = format!(
-        r#"{{"listeners": [{{"address": "{address}"}}], "profiles": {{"shell": {{"name": "Shell", "kind": "shell"}}}}}}"#
-    );
+    let settings = to_toml(&serde_json::json!({"listeners": [{"address": address}],
+        "profiles": {"shell": {"name": "Shell", "kind": "shell"}}}));
     std::fs::write(&sandbox.beta.paths.settings, settings).unwrap();
     sandbox.daemons.push(scryne_integration_tests::ChildDaemon::serve(&sandbox.beta));
     tty.click(tty.shot().locate("▣ beta"));

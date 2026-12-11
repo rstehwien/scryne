@@ -457,9 +457,10 @@ fn new_shell_with_no_shell_profile_says_how_to_add_one() {
     let shot = tty.wait_for("New shell here");
     tty.click(menu_entry(&shot, "New shell here"));
     let shot = tty.wait_for("Add a shell profile");
-    let file = if cfg!(windows) { r"%APPDATA%\scryned\settings.jsonc" } else { "~/.config/scryned/settings.jsonc" };
+    let file = if cfg!(windows) { r"%APPDATA%\scryned\settings.toml" } else { "~/.config/scryned/settings.toml" };
     assert!(shot.contains(file), "the settings file on alpha's host:\n{}", shot.text());
-    assert!(shot.contains(r#""shell": {"name": "Shell", "kind": "shell"}"#), "an example entry:\n{}", shot.text());
+    let example = shot.contains("[profiles.shell]") && shot.contains(r#"kind = "shell""#);
+    assert!(example, "an example table:\n{}", shot.text());
     assert!(shot.contains("Copy example") && shot.contains("Close"), "{}", shot.text());
     tty.key(Key::Esc);
     tty.wait_gone("Add a shell profile");

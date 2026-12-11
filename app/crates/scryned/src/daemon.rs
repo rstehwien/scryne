@@ -129,6 +129,14 @@ fn host(address: &str) -> String {
     host.trim_start_matches('[').trim_end_matches(']').to_string()
 }
 
+/// Starts serving with the settings in `paths.settings`, or the defaults
+/// when there is no file. A file that is refused stops the start, its error
+/// naming the file, line and column.
+pub async fn start_from_file(paths: &Paths, clock: Clock) -> io::Result<Running> {
+    let settings = Settings::load(&paths.settings)?;
+    start(paths, settings, clock).await
+}
+
 /// Starts serving: everything a daemon needs before it answers.
 pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Result<Running> {
     platform::private_dir(&paths.state)?;
@@ -233,8 +241,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
 /// retirement that drained; then removes the descriptor. A stop or a
 /// retirement first lets connections take their last replies.
 pub async fn serve(paths: &Paths) -> io::Result<()> {
-    let settings = Settings::load(&paths.settings)?;
-    let running = start(paths, settings, crate::ops::system_clock()).await?;
+    let running = start_from_file(paths, crate::ops::system_clock()).await?;
     for address in &running.addresses {
         crate::log!("serving {}", url(*address));
     }
