@@ -312,10 +312,13 @@ impl App {
                         let line = text.get(..offset).map_or(0, |before| before.matches('\n').count());
                         doc.set_scroll(Presentation::Source, line);
                     }
-                    // Open source here: the cursor goes to the selected block,
-                    // or to the top when the selection was scrolled above it.
+                    // Open source here: the cursor goes where Preview's was,
+                    // or to the top when it was scrolled above it.
                     let top = doc.scroll(Presentation::Preview);
-                    let offset = if doc.selected >= top { preview_selected(doc) } else { preview_top(doc) };
+                    let offset = match preview_cursor(doc) {
+                        Some((row, offset)) if row >= top => Some(offset),
+                        _ => preview_top(doc),
+                    };
                     if let Some(offset) = offset
                         && let Some(buffer) = doc.buffer.as_mut()
                     {
@@ -1170,15 +1173,32 @@ impl App {
         }
         let mut hits = Vec::new();
         let scrolled: Scrolled = match (presentation, format) {
-            (Presentation::Diff, _) => draw_diff(doc, area, buf, &styles),
+            (Presentation::Diff, _) => {
+                let (scrolled, shown) = draw_diff(doc, area, buf, &styles, focused);
+                if let Some((rows, top)) = shown {
+                    let left = doc.diff_hscroll;
+                    hits = (0..rows.height)
+                        .map(|y| {
+                            let rect = Rect { y: rows.y + y, height: 1, ..rows };
+                            (rect, Hit::Doc { tab, row: top + usize::from(y), source: Some((rows.x, left)) })
+                        })
+                        .collect();
+                }
+                scrolled
+            }
             (Presentation::Preview, Format::Markdown) => {
-                let scrolled = draw_preview(doc, area, buf, &styles);
-                hits = (0..area.height)
-                    .map(|y| {
-                        let row = doc.scroll(Presentation::Preview) + usize::from(y);
-                        (Rect { y: area.y + y, height: 1, ..area }, Hit::Doc { tab, row, source: None })
-                    })
-                    .collect();
+                let scrolled = draw_preview(doc, area, buf, &styles, focused);
+                if let Some(rendered) = doc.rendered() {
+                    let rows = doc.rows(rendered);
+                    let top = doc.scroll(Presentation::Preview);
+                    hits = (0..area.height)
+                        .map(|y| {
+                            let row = top + usize::from(y);
+                            let source = Some((area.x, left_of(doc, rendered, &rows, row)));
+                            (Rect { y: area.y + y, height: 1, ..area }, Hit::Doc { tab, row, source })
+                        })
+                        .collect();
+                }
                 scrolled
             }
             (Presentation::Preview, Format::Image { .. }) => draw_picture(doc, area, buf, &styles),
@@ -1224,17 +1244,19 @@ fn preview_top(doc: &Document) -> Option<usize> {
     Document::row_offset(rendered, &rows, doc.scroll(Presentation::Preview))
 }
 
-/// The source offset of Preview's selected row.
-fn preview_selected(doc: &Document) -> Option<usize> {
+/// The view row of Preview's cursor and the source byte it is on.
+fn preview_cursor(doc: &Document) -> Option<(usize, usize)> {
     let rendered = doc.rendered()?;
+    let buffer = text::current(doc, Presentation::Preview)?;
     let rows = doc.rows(rendered);
-    Document::row_offset(rendered, &rows, doc.selected)
+    let row = text::row_of(&rows, buffer.position(buffer.cursor()).0)?;
+    Some((row, text::source_at(rendered, buffer, buffer.cursor())?))
 }
 
-/// Puts Preview back at a source position, and its selection on one,
-/// once its layout is current.
+/// Puts Preview back at a source position, and its cursor, and the
+/// selection it was making, at theirs, once its layout is current.
 fn settle(doc: &mut Document) {
-    if doc.anchor.is_none() && doc.pick.is_none() {
+    if doc.anchor.is_none() && doc.pick.is_none() && doc.recaret.is_none() {
         return;
     }
     let current = format!("{} ", doc.generation);
@@ -1245,15 +1267,43 @@ fn settle(doc: &mut Document) {
     };
     let rows = doc.rows(rendered);
     let top = doc.anchor.map(|anchor| Document::row_at(rendered, &rows, anchor));
-    let selected = doc.pick.map(|pick| Document::row_at(rendered, &rows, pick));
+    let pick = doc.pick.map(|pick| text::spot(rendered, pick));
+    let kept = doc
+        .recaret
+        .map(|(cursor, anchor)| (text::spot(rendered, cursor), anchor.map(|anchor| text::spot(rendered, anchor))));
     if let Some(row) = top {
         doc.set_scroll(Presentation::Preview, row);
         doc.anchor = None;
     }
-    if let Some(row) = selected {
-        doc.selected = row;
-        doc.reveal = true;
-        doc.pick = None;
+    let reveal = pick.is_some();
+    if let Some(buffer) = text::preview(doc) {
+        if let Some((line, column)) = pick {
+            buffer.set_cursor(buffer.offset_at(line, column));
+        } else if let Some(((line, column), anchor)) = kept {
+            let cursor = buffer.offset_at(line, column);
+            match anchor {
+                Some((line, column)) => {
+                    buffer.set_cursor(buffer.offset_at(line, column));
+                    buffer.select_to(cursor);
+                }
+                None => buffer.set_cursor(cursor),
+            }
+        }
+    }
+    doc.reveal |= reveal;
+    doc.pick = None;
+    doc.recaret = None;
+}
+
+/// Puts the cells `from` to `to` of a line, in text columns, on `style`
+/// where they are shown: `left` columns scrolled off, in `area`'s row `y`.
+fn paint(buf: &mut Buffer, area: Rect, y: u16, (from, to): (usize, usize), left: usize, style: Style) {
+    let room = usize::from(area.width);
+    let (from, to) = (from.max(left) - left, to.min(left + room).saturating_sub(left));
+    if from < to {
+        let x = area.x + u16::try_from(from).unwrap_or(u16::MAX);
+        let width = u16::try_from(to - from).unwrap_or(u16::MAX);
+        buf.set_style(Rect { x, y, width, height: 1 }.intersection(area), style);
     }
 }
 
@@ -1476,7 +1526,16 @@ fn diff_stamp(patch: &str, styles: &Styles) -> String {
     format!("{patch} {}", styles.stamp())
 }
 
-fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) -> Scrolled {
+/// Draws Diff: a header line, then the patch's lines, its selection on
+/// `selection` and, `focused`, its cursor on `cursor`. Returns where it
+/// scrolled, and the rows its lines take with the first line shown.
+fn draw_diff(
+    doc: &mut Document,
+    area: Rect,
+    buf: &mut Buffer,
+    styles: &Styles,
+    focused: bool,
+) -> (Scrolled, Option<(Rect, usize)>) {
     let target = doc.diff_target.label();
     let patch = match &doc.patch {
         None => {
@@ -1486,12 +1545,12 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) 
                 "Not in a Git repository the daemon found, so there is no diff.".to_string()
             };
             Paragraph::new(Line::styled(text, muted(styles))).render(area, buf);
-            return Scrolled::default();
+            return (Scrolled::default(), None);
         }
         Some(Made { value: Err(reason), .. }) => {
             let text = format!("The diff could not be read: {reason}");
             Paragraph::new(Line::styled(text, muted(styles))).wrap(Wrap { trim: false }).render(area, buf);
-            return Scrolled::default();
+            return (Scrolled::default(), None);
         }
         Some(Made { value: Ok(patch), stamp }) => (patch.clone(), stamp.clone()),
     };
@@ -1519,21 +1578,63 @@ fn draw_diff(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) 
     let widest = lines.iter().map(line_width).max().unwrap_or(0);
     let wide = widest > usize::from(body.width) && body.height > 1;
     let rows = Rect { height: body.height - u16::from(wide), ..body };
+    let cursor = text::diff(doc).map(|buffer| buffer.position(buffer.cursor()));
+    if doc.reveal
+        && let Some((line, column)) = cursor
+    {
+        let (height, room) = (usize::from(rows.height).max(1), usize::from(rows.width).max(1));
+        let top = doc.scroll(Presentation::Diff);
+        if line < top {
+            doc.set_scroll(Presentation::Diff, line);
+        } else if line >= top + height {
+            doc.set_scroll(Presentation::Diff, line + 1 - height);
+        }
+        if column < doc.diff_hscroll {
+            doc.diff_hscroll = column;
+        } else if column >= doc.diff_hscroll + room {
+            doc.diff_hscroll = column + 1 - room;
+        }
+    }
+    doc.reveal = false;
     let (total, top) = (lines.len(), clamp(doc, Presentation::Diff, lines.len(), rows.height));
-    doc.diff_hscroll = doc.diff_hscroll.min(widest.saturating_sub(usize::from(body.width)));
+    doc.diff_hscroll = doc
+        .diff_hscroll
+        .min(widest.max(cursor.map_or(0, |(_, column)| column + 1)).saturating_sub(usize::from(body.width)));
+    let left = doc.diff_hscroll;
+    let caret = text::current(doc, Presentation::Diff);
     for (row, line) in lines.into_iter().skip(top).take(usize::from(rows.height)).enumerate() {
         let y = rows.y + u16::try_from(row).unwrap_or(0);
-        draw_line(shift(&line, doc.diff_hscroll), rows.x, y, rows.width, buf);
+        draw_line(shift(&line, left), rows.x, y, rows.width, buf);
+        let Some(caret) = caret else { continue };
+        if let Some(cells) = selected_cells(caret, top + row) {
+            paint(buf, rows, y, cells, left, styles.of(style::Role::Selection));
+        }
+        if focused
+            && let Some((line, column)) = cursor
+            && line == top + row
+        {
+            paint(buf, rows, y, (column, column + 1), left, styles.of(style::Role::Cursor));
+        }
     }
     let mut bars = Scrolled::rows(body, Extent::new(total, usize::from(rows.height), top));
-    let across = Extent::new(widest, usize::from(body.width), doc.diff_hscroll);
+    let across = Extent::new(widest, usize::from(body.width), left);
     if let Some(bar) = Bar::horizontal(body, across).filter(|_| wide) {
         bars.sideways.push((bar, None));
     }
-    bars
+    (bars, Some((rows, top)))
 }
 
-fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles) -> Scrolled {
+/// The cells a Preview line is scrolled sideways by: its block's, when
+/// that block is wider than the view.
+fn left_of(doc: &Document, rendered: &super::markdown::Rendered, rows: &[Row], row: usize) -> usize {
+    let block = rows.get(row).and_then(|shown| rendered.pieces.get(shown.piece())).and_then(Piece::block);
+    block.and_then(|block| doc.block_hscroll.get(&block)).copied().unwrap_or(0)
+}
+
+/// Draws Preview's rows, its selection on `selection` and, `focused`,
+/// its cursor on `cursor`: a visual's selection and cursor in the column
+/// left of its picture, or over its text.
+fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Styles, focused: bool) -> Scrolled {
     let rows = match doc.preview.as_ref().map(|made| &made.value) {
         Some(Ok(rendered)) => doc.rows(rendered),
         Some(Err(reason)) => {
@@ -1549,37 +1650,57 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
     // Code blocks and tables wider than the view scroll sideways, each on
     // its own, kept within its widest line.
     let wide = doc.rendered().map(super::markdown::Rendered::wide).unwrap_or_default();
+    let cursor = text::preview(doc).map(|buffer| buffer.position(buffer.cursor()));
+    let cursor_row = cursor.and_then(|(line, _)| text::row_of(&rows, line));
+    if doc.reveal {
+        let height = usize::from(area.height).max(1);
+        let top = doc.scroll(Presentation::Preview);
+        if let Some(row) = cursor_row {
+            if row < top {
+                doc.set_scroll(Presentation::Preview, row);
+            } else if row >= top + height {
+                doc.set_scroll(Presentation::Preview, row + 1 - height);
+            }
+        }
+        // The cursor's column, in a block that scrolls sideways.
+        let block = cursor
+            .and_then(|(line, _)| doc.rendered()?.pieces.get(line)?.block())
+            .filter(|block| wide.contains_key(block));
+        if let (Some(block), Some((_, column))) = (block, cursor) {
+            let room = usize::from(area.width).max(1);
+            let left = doc.block_hscroll.entry(block).or_insert(0);
+            if column < *left {
+                *left = column;
+            } else if column >= *left + room {
+                *left = column + 1 - room;
+            }
+        }
+        doc.reveal = false;
+    }
     let most = |block: &usize| wide.get(block).map_or(0, |widest| widest.saturating_sub(usize::from(area.width)));
     doc.block_hscroll.retain(|block, left| {
         *left = (*left).min(most(block));
         *left > 0
     });
     let lefts = doc.block_hscroll.clone();
-    doc.selected = doc.selected.min(rows.len().saturating_sub(1));
-    if doc.reveal {
-        let height = usize::from(area.height).max(1);
-        let top = doc.scroll(Presentation::Preview);
-        if doc.selected < top {
-            doc.set_scroll(Presentation::Preview, doc.selected);
-        } else if doc.selected >= top + height {
-            doc.set_scroll(Presentation::Preview, doc.selected + 1 - height);
-        }
-        doc.reveal = false;
-    }
     let top = clamp(doc, Presentation::Preview, rows.len(), area.height);
     let mut scrolled = Scrolled::rows(area, Extent::new(rows.len(), usize::from(area.height), top));
-    let selected = doc.selected;
     let Some(Ok(rendered)) = doc.preview.as_ref().map(|made| &made.value) else { return scrolled };
+    let caret = text::current(doc, Presentation::Preview);
     let note = styles.of(style::Role::AttentionInput).add_modifier(Modifier::ITALIC);
+    let selection = styles.of(style::Role::Selection);
     let mut pictured = BTreeSet::new();
     for (row, shown) in rows.iter().enumerate().skip(top).take(usize::from(area.height)) {
         let y = area.y + u16::try_from(row - top).unwrap_or(0);
         let piece = rendered.pieces.get(shown.piece());
+        // The cells the row's text takes, for a visual's selection.
+        let mut drawn = 1;
+        let mut left = 0;
         match (shown, piece) {
             (Row::Line(_), Some(Piece::Line(line))) => {
                 let spans: Vec<Span<'static>> =
                     line.spans.iter().map(|span| Span::styled(span.text.clone(), styles.content(span.style))).collect();
-                let left = line.block.and_then(|block| lefts.get(&block)).copied().unwrap_or(0);
+                left = line.block.and_then(|block| lefts.get(&block)).copied().unwrap_or(0);
                 draw_line(shift(&Line::from(spans), left), area.x, y, area.width, buf);
             }
             (Row::Bar { block, .. }, _) => {
@@ -1590,10 +1711,9 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
                 }
             }
             (Row::Picture { piece, row: offset }, Some(Piece::Visual(visual))) => {
-                if !pictured.insert(*piece) {
-                    continue;
-                }
-                if let Some((_, Slot::Ready(picture))) = doc.pictures.get(&visual_key(&visual.embed)) {
+                if pictured.insert(*piece)
+                    && let Some((_, Slot::Ready(picture))) = doc.pictures.get(&visual_key(&visual.embed))
+                {
                     // Where the picture's first row is, above the area when scrolled.
                     let first = signed(row) - signed(top) - i64::from(*offset);
                     let position = SignedPosition { x: 1, y: i16::try_from(first).unwrap_or(i16::MIN) };
@@ -1601,7 +1721,9 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
                 }
             }
             (Row::Note { text, .. }, _) => {
-                draw_line(Line::from(Span::styled(format!("  ↳ {text}"), note)), area.x, y, area.width, buf);
+                let line = Line::from(Span::styled(format!("  ↳ {text}"), note));
+                drawn = line.width();
+                draw_line(line, area.x, y, area.width, buf);
             }
             (Row::Fallback { line, .. }, Some(Piece::Visual(visual))) => {
                 if let Some(fallback) = visual.fallback.get(*line) {
@@ -1610,13 +1732,34 @@ fn draw_preview(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
                         .iter()
                         .map(|span| Span::styled(span.text.clone(), styles.content(span.style)))
                         .collect();
-                    draw_line(Line::from(spans), area.x, y, area.width, buf);
+                    let line = Line::from(spans);
+                    drawn = line.width();
+                    draw_line(line, area.x, y, area.width, buf);
                 }
             }
             _ => {}
         }
-        if row == selected && !matches!(shown, Row::Picture { .. } | Row::Bar { .. }) {
-            buf.set_style(Rect { y, height: 1, ..area }, styles.of(style::Role::SurfaceSelected));
+        let Some(caret) = caret else { continue };
+        match shown {
+            Row::Line(piece) => {
+                if let Some(cells) = text::selected_columns(rendered, caret, *piece) {
+                    paint(buf, area, y, cells, left, selection);
+                }
+            }
+            Row::Picture { piece, .. } | Row::Note { piece, .. } | Row::Fallback { piece, .. } => {
+                if text::visual_selected(caret, *piece) {
+                    let width = if matches!(shown, Row::Picture { .. }) { 1 } else { drawn.max(1) };
+                    paint(buf, area, y, (0, width), 0, selection);
+                }
+            }
+            Row::Bar { .. } => {}
+        }
+        if focused
+            && cursor_row == Some(row)
+            && let Some((_, column)) = cursor
+        {
+            let column = if matches!(shown, Row::Line(_)) { column } else { 0 };
+            paint(buf, area, y, (column, column + 1), left, styles.of(style::Role::Cursor));
         }
     }
     scrolled
@@ -1645,6 +1788,8 @@ fn draw_picture(doc: &mut Document, area: Rect, buf: &mut Buffer, styles: &Style
         }
     }
 }
+
+pub(super) mod text;
 
 #[cfg(test)]
 pub(crate) mod tests;

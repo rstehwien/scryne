@@ -49,21 +49,23 @@ fn doc(app: &App) -> &Document {
     &app.docs()[&key()]
 }
 
-/// Selects the first Preview row whose text holds `needle`.
+/// Puts Preview's cursor at the start of the first row whose text holds
+/// `needle`.
 fn select(app: &mut App, needle: &str) {
     let doc = app.documents_mut().get_mut(&key()).unwrap();
     let rendered = doc.rendered().expect("laid out");
     let rows = doc.rows(rendered);
-    let row = rows
+    let piece = rows
         .iter()
-        .position(|row| match row {
-            Row::Line(piece) => {
-                matches!(&rendered.pieces[*piece], Piece::Line(line) if line.text().contains(needle))
+        .find_map(|row| match row {
+            Row::Line(piece) if matches!(&rendered.pieces[*piece], Piece::Line(line) if line.text().contains(needle)) => {
+                Some(*piece)
             }
-            _ => false,
+            _ => None,
         })
         .unwrap_or_else(|| panic!("no row shows {needle}"));
-    doc.selected = row;
+    let buffer = crate::tui::docview::text::preview(doc).unwrap();
+    buffer.set_cursor(buffer.line_start(piece));
 }
 
 fn update(app: &mut App, update: Update) {
@@ -904,7 +906,7 @@ fn hosted(effects: Vec<Effect>) -> Vec<Effect> {
 /// for the clipboard, whose text replaces the selection, or says to use the
 /// terminal's own paste. Without a selection Cut and Copy say why; a
 /// read-only document copies but is not cut; Preview leaves Cut and Paste
-/// to Source.
+/// to Source and copies only a selection of its own.
 #[test]
 fn cut_copy_and_paste_act_on_the_source_selection_through_the_host() {
     use crate::tui::host::{Outcome, paste_hint};
@@ -955,5 +957,5 @@ fn cut_copy_and_paste_act_on_the_source_selection_through_the_host() {
     for cmd in [Cmd::Cut, Cmd::Paste] {
         assert!(app.check(cmd, &preview).unwrap_err().contains("use Source"), "{cmd:?}");
     }
-    assert_eq!(app.check(Cmd::Copy, &preview), Err("select text in Source first".into()));
+    assert_eq!(app.check(Cmd::Copy, &preview), Err("select text first".into()), "Preview copies its own selection");
 }

@@ -469,10 +469,18 @@ pub struct Document {
     pub scroll: [usize; 3],
     /// A source position for Preview to return to once it is laid out again.
     pub anchor: Option<usize>,
-    /// Preview's selected row, which rendered edits act on.
-    pub selected: usize,
-    /// A source position for the selection to return to once laid out again.
+    /// Preview's cursor and selection through the text it shows, as
+    /// made from the layout of that stamp; rendered edits act on the
+    /// cursor's block.
+    pub preview_caret: Option<(String, Buffer)>,
+    /// Diff's cursor and selection through the patch of that stamp.
+    pub diff_caret: Option<(String, Buffer)>,
+    /// A source position for Preview's cursor to go to once laid out
+    /// again, scrolled into view.
     pub pick: Option<usize>,
+    /// Source positions for Preview's cursor and selection anchor to stay
+    /// at once laid out again, as when the layout changes under them.
+    pub recaret: Option<(usize, Option<usize>)>,
     /// Source's first column shown, in cells.
     pub hscroll: usize,
     /// Diff's first column shown, in cells.
@@ -700,6 +708,16 @@ impl Document {
         let stamp = done.stamp;
         match (done.what, done.outcome) {
             (For::Preview, Ok(Output::Preview(rendered))) => {
+                // The cursor stays at the source bytes it was on.
+                if self.pick.is_none()
+                    && let Some(Made { stamp: old, value: Ok(before) }) = &self.preview
+                    && let Some((made, caret)) = &self.preview_caret
+                    && made == old
+                {
+                    let at = |offset| super::docview::text::source_at(before, caret, offset);
+                    let anchor = caret.selection().and_then(|_| caret.anchor()).and_then(at);
+                    self.recaret = at(caret.cursor()).map(|cursor| (cursor, anchor));
+                }
                 self.preview = Some(Made { stamp, value: Ok(rendered) });
                 self.block_hscroll.clear();
                 return true;

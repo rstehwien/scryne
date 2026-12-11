@@ -105,6 +105,11 @@ impl Buffer {
         self.cursor
     }
 
+    /// Where the selection started, if one is being made.
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
     /// The selected bytes, on character boundaries; none when nothing is
     /// selected or the anchor is at the cursor.
     pub fn selection(&self) -> Option<Range<usize>> {

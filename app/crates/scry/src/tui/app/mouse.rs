@@ -125,8 +125,9 @@ pub enum Hit {
     },
     /// A dialog's choice button, by its key; `\n` is Enter, `\u{1b}` Escape.
     Choice(char),
-    /// A row of a document: a Preview row, or a Source line with the
-    /// screen column its first shown cell is at and the cells scrolled off.
+    /// A row of a document's text, a Source or Diff line or a Preview row,
+    /// with the screen column its first shown cell is at and the cells
+    /// it is scrolled off sideways.
     Doc {
         tab: u64,
         row: usize,
@@ -351,8 +352,8 @@ pub enum Drag {
         bar: Bar,
         grab: usize,
     },
-    /// A selection being dragged out in a tab's Source, whose text takes
-    /// `area`.
+    /// A selection being dragged out in a tab's Source, Preview or Diff,
+    /// whose text takes `area`.
     Select {
         tab: u64,
         area: Rect,
@@ -600,7 +601,7 @@ impl App {
                     && let Some(Hit::Doc { tab, row, source }) = hit.clone()
                 {
                     match source {
-                        // Source: a drag from here selects, and never moves the tab.
+                        // Text: a drag from here selects, and never moves the tab.
                         Some((start, scrolled)) => {
                             let column = usize::from(x.saturating_sub(start)) + scrolled;
                             let shift = event.modifiers.contains(KeyModifiers::SHIFT);

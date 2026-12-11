@@ -109,6 +109,7 @@ pub enum Cmd {
     Redo,
     Cut,
     Copy,
+    CopyAsMarkdown,
     Paste,
     ToggleCheckbox,
     AddComment,
@@ -268,7 +269,7 @@ const RETIRED: [(&str, &str); 1] = [("view.close-tab", "view.close")];
 const SCRATCH: &str = "scratches are not in this prototype; Ctrl+K ? s walks through them as a scripted scenario";
 
 impl Cmd {
-    pub const ALL: [Self; 99] = [
+    pub const ALL: [Self; 100] = [
         Self::FindFile,
         Self::ShowAllFiles,
         Self::ShowHiddenFiles,
@@ -298,6 +299,7 @@ impl Cmd {
         Self::Redo,
         Self::Cut,
         Self::Copy,
+        Self::CopyAsMarkdown,
         Self::Paste,
         Self::ToggleCheckbox,
         Self::AddComment,
@@ -655,6 +657,17 @@ impl Cmd {
                     "The selection to this machine's clipboard, or through the terminal (OSC 52)",
                 )
             },
+            Self::CopyAsMarkdown => Meta {
+                aliases: "clipboard selection source markdown",
+                ..m(
+                    "edit.copy-markdown",
+                    "Copy as Markdown",
+                    Edit,
+                    'm',
+                    Needs::Document,
+                    "The Markdown source lines behind Preview's selection",
+                )
+            },
             Self::Paste => Meta {
                 aliases: "clipboard insert",
                 bindings: const { &[Binding::ctrl('v', "Ctrl+V")] },
@@ -675,7 +688,7 @@ impl Cmd {
                     Edit,
                     'x',
                     Needs::Document,
-                    "The selected task in Preview; also Space",
+                    "The task at the cursor in Preview; also Space",
                 )
             },
             Self::AddComment => Meta {
@@ -686,7 +699,7 @@ impl Cmd {
                     Edit,
                     'c',
                     Needs::Document,
-                    "A quoted comment after the selected Preview block; also Enter",
+                    "A quoted comment after the block at Preview's cursor; also Enter",
                 )
             },
             Self::Reply => Meta {
@@ -697,7 +710,7 @@ impl Cmd {
                     Edit,
                     'a',
                     Needs::Document,
-                    "A reply inside the selected quoted comment; also Enter on it",
+                    "A reply inside the quoted comment at Preview's cursor; also Enter on it",
                 )
             },
             Self::ShowSource => Meta {
@@ -1565,8 +1578,11 @@ pub fn context_more(kind: Kind, item: &Item) -> Vec<Cmd> {
             commands
         }
         Kind::Source => [&CLIPBOARD[..], &text, &DOCUMENT].concat(),
-        Kind::Diff => [&text[..], &DOCUMENT].concat(),
-        Kind::Preview => [&[Cmd::ToggleCheckbox, Cmd::AddComment, Cmd::Reply][..], &text, &DOCUMENT].concat(),
+        Kind::Diff => [&[Cmd::Copy][..], &text, &DOCUMENT].concat(),
+        Kind::Preview => {
+            [&[Cmd::Copy, Cmd::CopyAsMarkdown, Cmd::ToggleCheckbox, Cmd::AddComment, Cmd::Reply][..], &text, &DOCUMENT]
+                .concat()
+        }
         Kind::Empty => [&text[..], &[NewFolder, LayoutMenu], &TAB[6..], &[HideArea, ShowAreas, UseGroup]].concat(),
         Kind::Filter => vec![ShowAllFiles, ShowChanges, ShowHiddenFiles, NewFileHere, NewFolder],
     }
@@ -1581,15 +1597,16 @@ pub fn applies(cmd: Cmd, kind: Kind, item: &Item) -> bool {
 /// A context menu's entries for a target, in groups a separator line
 /// divides, in the order of spec 019's Context menus table: at most
 /// [`CONTEXT_MOST`], then More…. Source text starts with Cut, Copy and
-/// Paste (019 questions 03, 3); commands that do not apply to the item are
-/// left out.
+/// Paste (019 questions 03, 3), Preview text with Copy and Copy as
+/// Markdown, Diff text with Copy (020 Phase 03); commands that do not apply
+/// to the item are left out.
 pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
     use Cmd::{
-        ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, CopyPath, EndSession,
-        ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash, NewAgentHere, NewFileHere,
-        NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject, RemoveProject,
-        RemoveSession, RemoveWorkspace, Rename, RenameProject, RenameSession, RenameWorkspace, ResumeSession,
-        RevealInFiles, ScrollHistory, ShowAllFiles, ShowChanges, ShowHiddenFiles, SplitDown, SplitRight,
+        ActivateProject, AddComment, AddFolder, AddWorkspace, CloseOthers, CloseView, Copy, CopyAsMarkdown, CopyPath,
+        EndSession, ForgetWorkspace, KeepOpen, LayoutMenu, MovePanel, MoveSession, MoveTo, MoveToTrash, NewAgentHere,
+        NewFileHere, NewFolder, NewProject, NewShellHere, Open, OpenToSide, Reconnect, RemoveFromProject,
+        RemoveProject, RemoveSession, RemoveWorkspace, Rename, RenameProject, RenameSession, RenameWorkspace,
+        ResumeSession, RevealInFiles, ScrollHistory, ShowAllFiles, ShowChanges, ShowHiddenFiles, SplitDown, SplitRight,
         ToggleCheckbox, WorkspaceSettings,
     };
     let text = vec![NewFileHere, NewAgentHere, NewShellHere];
@@ -1622,8 +1639,8 @@ pub fn context(kind: Kind, item: &Item) -> Vec<Vec<Cmd>> {
             vec![CopyPath, RevealInFiles],
         ],
         Kind::Source => vec![CLIPBOARD.to_vec(), text],
-        Kind::Diff => vec![text],
-        Kind::Preview => vec![vec![ToggleCheckbox, AddComment], text],
+        Kind::Diff => vec![vec![Copy], text],
+        Kind::Preview => vec![vec![Copy, CopyAsMarkdown], vec![ToggleCheckbox, AddComment], text],
         Kind::Empty => vec![text, vec![LayoutMenu]],
         Kind::Filter => vec![vec![ShowAllFiles, ShowChanges, ShowHiddenFiles], vec![NewFileHere, NewFolder]],
     };
@@ -1796,7 +1813,11 @@ mod tests {
             labels(Kind::Source, &file),
             [vec!["Cut", "Copy", "Paste"], vec!["New file here", "New agent here", "New shell here"]]
         );
-        assert_eq!(labels(Kind::Preview, &file)[0], ["Toggle checkbox", "Add comment here"]);
+        assert_eq!(
+            labels(Kind::Preview, &file)[..2],
+            [vec!["Copy", "Copy as Markdown"], vec!["Toggle checkbox", "Add comment here"]]
+        );
+        assert_eq!(labels(Kind::Diff, &file)[0], ["Copy"]);
         assert_eq!(
             labels(Kind::Empty, &Item::None),
             [vec!["New file here", "New agent here", "New shell here"], vec!["Layout…"]]

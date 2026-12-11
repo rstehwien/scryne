@@ -263,23 +263,23 @@ sandbox runs `scry tui` as over SSH with no display).
 Goal: Preview and Diff move a character cursor through the text they show, select as Source does, and copy rendered text or the Markdown behind it.
 
 ### Tasks
-- [ ] `docview.rs`: one model of the text a view shows (Preview's pieces
+- [x] `docview.rs`: one model of the text a view shows (Preview's pieces
       and spans with their source ranges; Diff's lines) mapping row and
       cell to a position and back.
-- [ ] Preview's selected row becomes that cursor (`Document::selected`,
+- [x] Preview's selected row becomes that cursor (`Document::selected`,
       `pick`); the keys of Selection 1 and 4 and the mouse of Selection 2
       move and extend it; Space toggles the checkbox and Enter comments at
       the cursor's block.
-- [ ] A Preview table selects cell by cell in reading order; an image or
+- [x] A Preview table selects cell by cell in reading order; an image or
       diagram whole. Diff gets the same cursor, its text read only.
-- [ ] Copy (Ctrl+C, menus): Preview's rendered text without Markdown
+- [x] Copy (Ctrl+C, menus): Preview's rendered text without Markdown
       markers, table cells separated by tabs, an image as its alt text;
       Diff's lines as shown. Copy as Markdown (Preview's menu) copies the
       source lines behind the selection. Cut and Paste are disabled there
       with a reason.
-- [ ] Draw the cursor on `cursor` and the selection on `selection` over
+- [x] Draw the cursor on `cursor` and the selection on `selection` over
       wrapped lines, sideways-scrolled blocks and visuals.
-- [ ] Context menus: Preview text starts Copy, Copy as Markdown; Diff text
+- [x] Context menus: Preview text starts Copy, Copy as Markdown; Diff text
       starts Copy.
 
 ### Acceptance criteria
@@ -300,6 +300,92 @@ Goal: Preview and Diff move a character cursor through the text they show, selec
 
 ### Notes
 - Preview's existing tests on the selected row show what must keep working.
+
+### Evidence
+
+Implemented 2026-12-10 (implement-spec, Phase 03 subagent). Drafts used:
+none (questions 04 concerns Phases 02, 04, 07 and 09; copies take Phase
+02's route).
+
+- Modules added: `tui/docview/text.rs` (Preview's text, one line per
+  layout piece, an image or diagram one character `U+FFFC` so it is
+  passed over and selected whole; Diff's, the patch's lines; each a
+  read-only `Buffer` made again when its layout or patch stamp changes,
+  so Preview and Diff use Source's own motions, word motion, double- and
+  triple-click; `spot`/`source_at` between source bytes and the text;
+  `cells` and `selected_columns` widen a table's selection to whole
+  cells; `preview_copy`, `markdown_copy`, `diff_copy`).
+- Modules changed: `tui/document.rs` (`selected` gives way to
+  `preview_caret`, `diff_caret`; `recaret` keeps the cursor and the
+  selection's anchor at their source bytes when a new layout lands);
+  `tui/buffer.rs` (`anchor()`); `tui/docview.rs` (`present` opens Source
+  at Preview's cursor; `settle` places `pick` and `recaret`;
+  `draw_preview` and `draw_diff` draw the selection on `selection` and,
+  focused, the cursor on `cursor`, a visual's in the column left of its
+  picture or over its note and stand-in text, and scroll to reveal the
+  cursor, sideways too in a wide block or Diff; Preview and Diff rows
+  record `Hit::Doc` with their first column and sideways scroll);
+  `tui/editing.rs` (`motion_of` and `caret_key` shared by Source, Preview
+  and Diff; `preview_key`: Space and Enter act on the cursor's block;
+  Diff's keys move its cursor; `selected_target` from the cursor;
+  `source_press`, `source_drag` and `document_click` act on whichever
+  text the view shows; `copy_selection` copies Preview's rendered text,
+  Diff's lines or, for Copy as Markdown, the source lines; `check_editing`
+  for Copy and Copy as Markdown in Preview and Diff); `tui/commands.rs`
+  (`Cmd::CopyAsMarkdown`, `edit.copy-markdown`, Ctrl+K e m; Preview text
+  menu starts Copy, Copy as Markdown; Diff text menu starts Copy;
+  Toggle checkbox, Add comment and Reply describe the cursor);
+  `tui/actions.rs` (Copy as Markdown runs as an editing command; a
+  Preview of a file it does not render gets the Source text menu);
+  `tui/app/mouse.rs` (comments: `Hit::Doc` and `Drag::Select` for every
+  text view).
+- Tests added: `docview::text::tests::preview_text_has_a_line_per_piece_and_a_visual_is_one_character`,
+  `a_copy_drops_markers_and_a_table_copies_cell_by_cell`,
+  `a_source_byte_and_a_preview_spot_map_to_each_other`;
+  `docview::tests::preview_keys_move_a_cursor_through_the_text_and_select_as_source_does`,
+  `copy_as_markdown_gives_the_source_lines_and_the_menus_start_with_copy`,
+  `preview_mouse_drags_double_triple_and_shift_clicks_select`,
+  `diff_keys_and_mouse_select_and_copy_its_lines`,
+  `preview_and_diff_draw_the_cursor_and_the_selection_on_their_roles`;
+  `tests/editing.rs`
+  `preview_copies_rendered_text_and_copy_as_markdown_the_source_lines_through_osc_52`
+  (in-process, OSC 52 decoded).
+- Existing tests changed: `editing::tests` `select` helper puts Preview's
+  cursor on the row (was `doc.selected`); the Preview Copy expectation in
+  `cut_copy_and_paste_act_on_the_source_selection_through_the_host` (now
+  "select text first": Preview copies its own selection);
+  `commands::tests::the_menus_follow_the_specs_table` (Preview's and Diff's
+  first groups); `app::tests::the_first_start_glyph_check_is_recorded_even_when_kept_and_help_lists_commands`
+  (Keyboard shortcuts has one more row, so 51 Downs, not 50);
+  `tests/arrangement.rs` `new_agent_here_from_a_documents_right_click_starts_in_its_folder`
+  and `new_shell_with_no_shell_profile_says_how_to_add_one` click the
+  menu's entry with a new `menu_entry` (the rightmost on screen): the
+  Preview menu's new Copy group moved New agent here and New shell here
+  below the navigator's rows of the same words; the `21-sideways` capture
+  script pages Preview down instead of pressing End, which now keeps to
+  the cursor's line (the harness has no Ctrl+End). The existing Preview edit
+  tests (checkbox, comments, replies, the stale-target refusal) pass
+  unchanged with the cursor in place of the row.
+- Test count: 1000 before, 1009 after (`cargo test --workspace`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass; wasm32
+  builds of `scryne-protocol` and `scryne-client` pass; Windows clippy and
+  Windows build pass; `cargo audit` pass (allowed warnings only);
+  `cargo deny check licenses` pass.
+- Deviations: copied Preview text joins a wrapped paragraph's (heading's,
+  item's, quote's) rows with a space and other rows with a line break, so
+  a hard line break inside a paragraph copies as a space; a link copies
+  as rendered, `text (url)`. Leading drawn decoration (bullets, a task's
+  `[ ]`, quote bars, a code block's indent) is left out of a copy; a
+  table's rule row is skipped. A selection's anchor survives a new
+  layout through its source byte, so a resize keeps it; a theme change
+  does too. Preview and Diff draw their cursor only while focused. Diff's
+  Up and Down move its cursor rather than scroll (the wheel still
+  scrolls). PageUp and PageDown in Preview move by layout pieces, so a
+  picture counts as one.
+- Developer observations added to Phase 13: none (Phase 13's Shift-,
+  Ctrl+Shift-arrow and double/triple-click observations cover Preview and
+  Diff as they do Source).
 
 ## Phase 04 - Terminal views: select and copy
 

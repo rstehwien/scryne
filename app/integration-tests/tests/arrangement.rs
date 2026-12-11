@@ -414,6 +414,17 @@ fn open_design(tty: &Tty) {
     tty.wait_for("Input → document design.md");
 }
 
+/// Where a context menu's entry opened over a document starts: the
+/// rightmost `label` on the screen, since the navigator's rows say the same.
+fn menu_entry(shot: &Shot, label: &str) -> (u16, u16) {
+    let (cols, rows) = shot.size();
+    (0..rows)
+        .flat_map(|row| (0..cols).map(move |col| (col, row)))
+        .filter(|&(col, row)| shot.has_at(col, row, label))
+        .max_by_key(|&(col, _)| col)
+        .unwrap_or_else(|| panic!("{label:?} is not on the screen:\n{}", shot.text()))
+}
+
 /// Spec Context menus 2, acceptance 2: New agent here from a right-click
 /// on a document's text starts the agent in the document's folder, atlas's
 /// docs: the status line, naming where the focused agent runs, says so.
@@ -424,7 +435,7 @@ fn new_agent_here_from_a_documents_right_click_starts_in_its_folder() {
     open_design(&tty);
     tty.right_click(tty.wait_for("Sequence").locate("Sequence"));
     let shot = tty.wait_for("New agent here");
-    tty.click(shot.locate("New agent here"));
+    tty.click(menu_entry(&shot, "New agent here"));
     let shot = tty.wait_for("Add an agent");
     assert!(shot.contains("› atlas › "), "the picker names the document's project:\n{}", shot.text());
     tty.click(shot.locate("Fixture agent"));
@@ -446,7 +457,7 @@ fn new_shell_with_no_shell_profile_says_how_to_add_one() {
     open_design(&tty);
     tty.right_click(tty.wait_for("Sequence").locate("Sequence"));
     let shot = tty.wait_for("New shell here");
-    tty.click(shot.locate("New shell here"));
+    tty.click(menu_entry(&shot, "New shell here"));
     let shot = tty.wait_for("Add a shell profile");
     let file = if cfg!(windows) { r"%APPDATA%\scryned\settings.jsonc" } else { "~/.config/scryned/settings.jsonc" };
     assert!(shot.contains(file), "the settings file on alpha's host:\n{}", shot.text());

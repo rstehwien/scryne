@@ -130,6 +130,34 @@ pub fn shows_source(presentation: Presentation, path: &str) -> bool {
         || (presentation == Presentation::Preview && document::format_of(path) == Format::Text)
 }
 
+/// What a presentation of a file shows: Source for Preview of a file it
+/// does not render.
+pub fn shown_as(presentation: Presentation, path: &str) -> Presentation {
+    if shows_source(presentation, path) { Presentation::Source } else { presentation }
+}
+
+/// The cursor motion a key makes in Source, Preview and Diff: by
+/// character, by word with Ctrl, by line, by `page` lines, to the line's
+/// start or end, or to the text's with Ctrl.
+fn motion_of(event: &KeyEvent, page: usize) -> Option<Motion> {
+    let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+    Some(match event.code {
+        KeyCode::Left if ctrl => Motion::WordLeft,
+        KeyCode::Right if ctrl => Motion::WordRight,
+        KeyCode::Left => Motion::Left,
+        KeyCode::Right => Motion::Right,
+        KeyCode::Up => Motion::Up(1),
+        KeyCode::Down => Motion::Down(1),
+        KeyCode::PageUp => Motion::Up(page),
+        KeyCode::PageDown => Motion::Down(page),
+        KeyCode::Home if ctrl => Motion::Start,
+        KeyCode::End if ctrl => Motion::Finish,
+        KeyCode::Home => Motion::Home,
+        KeyCode::End => Motion::End,
+        _ => return None,
+    })
+}
+
 /// The block's nearest enclosing block of a kind, itself included.
 fn enclosing(rendered: &Rendered, block: usize, wanted: impl Fn(&Kind) -> bool) -> Option<usize> {
     let mut at = Some(block);
@@ -282,7 +310,8 @@ impl App {
     }
 
     /// Keys for a focused document: typing and cursor keys in Source,
-    /// selection and rendered edits in Preview, scrolling elsewhere.
+    /// the cursor, selection and rendered edits in Preview, the cursor and
+    /// selection in Diff, scrolling elsewhere.
     pub(super) fn document_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
         let resource = key_resource(key);
         let presentation = self.presentation_of(&resource);
@@ -293,10 +322,35 @@ impl App {
             && self.documents().get(key).is_some_and(|doc| doc.rendered().is_some())
         {
             return self.preview_key(key, event);
+        } else if presentation == Presentation::Diff
+            && self.documents().get(key).is_some_and(|doc| doc.patch.as_ref().is_some_and(|made| made.value.is_ok()))
+        {
+            self.caret_key(key, Presentation::Diff, &event);
         } else {
             self.scroll_key_document(key, event.code);
         }
         Vec::new()
+    }
+
+    /// A cursor key in Preview or Diff, as Source takes it: a motion, with
+    /// Shift extending the selection, or Ctrl+A selecting all. False when
+    /// the key is none of them.
+    fn caret_key(&mut self, key: &DocKey, presentation: Presentation, event: &KeyEvent) -> bool {
+        let page = self.view_height(key).saturating_sub(1).max(1);
+        let motion = motion_of(event, page);
+        let all = event.modifiers.contains(KeyModifiers::CONTROL) && matches!(event.code, KeyCode::Char('a' | 'A'));
+        if motion.is_none() && !all {
+            return false;
+        }
+        let Some(doc) = self.documents_mut().get_mut(key) else { return true };
+        let Some(buffer) = super::docview::text::caret(doc, presentation) else { return true };
+        match motion {
+            Some(motion) if event.modifiers.contains(KeyModifiers::SHIFT) => buffer.extend(motion),
+            Some(motion) => buffer.step(motion),
+            None => buffer.select_all(),
+        }
+        doc.reveal = true;
+        true
     }
 
     fn view_height(&self, key: &DocKey) -> usize {
@@ -324,44 +378,7 @@ impl App {
     /// the cursor keys move it, by word with Ctrl, and with Shift extend
     /// the selection; Ctrl+A selects all.
     fn source_key(&mut self, key: &DocKey, event: KeyEvent) {
-        let page = self.view_height(key).saturating_sub(1).max(1);
-        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
-        let shift = event.modifiers.contains(KeyModifiers::SHIFT);
-        let motion = match event.code {
-            KeyCode::Left if ctrl => Some(Motion::WordLeft),
-            KeyCode::Right if ctrl => Some(Motion::WordRight),
-            KeyCode::Left => Some(Motion::Left),
-            KeyCode::Right => Some(Motion::Right),
-            KeyCode::Up => Some(Motion::Up(1)),
-            KeyCode::Down => Some(Motion::Down(1)),
-            KeyCode::PageUp => Some(Motion::Up(page)),
-            KeyCode::PageDown => Some(Motion::Down(page)),
-            KeyCode::Home if ctrl => Some(Motion::Start),
-            KeyCode::End if ctrl => Some(Motion::Finish),
-            KeyCode::Home => Some(Motion::Home),
-            KeyCode::End => Some(Motion::End),
-            _ => None,
-        };
-        if let Some(motion) = motion {
-            if let Some(doc) = self.documents_mut().get_mut(key)
-                && let Some(buffer) = doc.buffer.as_mut()
-            {
-                if shift {
-                    buffer.extend(motion);
-                } else {
-                    buffer.step(motion);
-                }
-                doc.reveal = true;
-            }
-            return;
-        }
-        if ctrl && matches!(event.code, KeyCode::Char('a' | 'A')) {
-            if let Some(doc) = self.documents_mut().get_mut(key)
-                && let Some(buffer) = doc.buffer.as_mut()
-            {
-                buffer.select_all();
-                doc.reveal = true;
-            }
+        if self.caret_key(key, Presentation::Source, &event) {
             return;
         }
         if event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
@@ -398,26 +415,13 @@ impl App {
         }
     }
 
-    /// Preview: the arrows move the selected row; Space toggles its
-    /// checkbox; Enter comments on its block, or replies to its quote.
+    /// Preview: the cursor keys move the cursor through the text shown and
+    /// with Shift select; Space toggles the checkbox of the cursor's block;
+    /// Enter comments on it, or replies to its quote.
     fn preview_key(&mut self, key: &DocKey, event: KeyEvent) -> Vec<Effect> {
-        let page = self.view_height(key).saturating_sub(1).max(1);
-        let Some(doc) = self.documents_mut().get_mut(key) else { return Vec::new() };
-        let total = doc.rendered().map_or(0, |rendered| doc.rows(rendered).len());
-        let last = total.saturating_sub(1);
-        let selected = doc.selected.min(last);
-        let moved = match event.code {
-            KeyCode::Up => Some(selected.saturating_sub(1)),
-            KeyCode::Down => Some((selected + 1).min(last)),
-            KeyCode::PageUp => Some(selected.saturating_sub(page)),
-            KeyCode::PageDown => Some((selected + page).min(last)),
-            KeyCode::Home => Some(0),
-            KeyCode::End => Some(last),
-            _ => None,
-        };
-        if let Some(row) = moved {
-            doc.selected = row;
-            doc.reveal = true;
+        if self.caret_key(key, Presentation::Preview, &event)
+            || event.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
             return Vec::new();
         }
         match event.code {
@@ -431,17 +435,19 @@ impl App {
         Vec::new()
     }
 
-    /// The selected Preview block, as a target of the layout on screen.
-    fn selected_target(&self, key: &DocKey) -> Result<(Target, Rendered), String> {
-        let doc = self.documents().get(key).ok_or("the document is not open")?;
+    /// The block at Preview's cursor, as a target of the layout on screen.
+    fn selected_target(&mut self, key: &DocKey) -> Result<(Target, Rendered), String> {
+        let doc = self.documents_mut().get_mut(key).ok_or("the document is not open")?;
+        let line = super::docview::text::preview(doc).map_or(0, |buffer| buffer.position(buffer.cursor()).0);
         let rendered = doc.rendered().ok_or("Preview is still laying it out")?;
         let rows = doc.rows(rendered);
-        let target = doc.target_at(rendered, &rows, doc.selected).ok_or("the selected row is not part of a block")?;
+        let row = super::docview::text::row_of(&rows, line).unwrap_or(0);
+        let target = doc.target_at(rendered, &rows, row).ok_or("the cursor is not in a block")?;
         Ok((target, rendered.clone()))
     }
 
-    /// The quote the selected row is in, if any.
-    fn selected_quote(&self, key: &DocKey) -> Option<usize> {
+    /// The quote the cursor is in, if any.
+    fn selected_quote(&mut self, key: &DocKey) -> Option<usize> {
         let (target, rendered) = self.selected_target(key).ok()?;
         enclosing(&rendered, target.block, |kind| *kind == Kind::Quote)
     }
@@ -451,7 +457,7 @@ impl App {
     pub fn toggle_checkbox(&mut self, key: &DocKey) {
         let found = self.selected_target(key).and_then(|(target, rendered)| {
             let task = enclosing(&rendered, target.block, |kind| matches!(kind, Kind::Task { .. }))
-                .ok_or("the selected row is not a task with a checkbox")?;
+                .ok_or("the cursor is not on a task with a checkbox")?;
             document::target_of(&rendered, task, target.generation).ok_or_else(|| "the task is gone".to_string())
         });
         let target = match found {
@@ -655,12 +661,25 @@ impl App {
         true
     }
 
-    /// Copy: Source's selected text, out through the host.
-    fn copy_selection(&self, key: &DocKey) -> Vec<Effect> {
-        let Some(buffer) = self.documents().get(key).and_then(|doc| doc.buffer.as_ref()) else { return Vec::new() };
-        let Some(range) = buffer.selection() else { return Vec::new() };
-        let text = buffer.text()[range].to_string();
-        vec![Effect::Host(Action::Copy { text, what: "the selection".into() })]
+    /// Copy: the selected text out through the host: Source's as it is,
+    /// Preview's as rendered without Markdown markers, Diff's lines as
+    /// shown; or with `markdown`, the source lines behind Preview's.
+    fn copy_selection(&self, key: &DocKey, markdown: bool) -> Vec<Effect> {
+        use super::docview::text;
+        let Some(doc) = self.documents().get(key) else { return Vec::new() };
+        let presentation = shown_as(self.presentation_of(&key_resource(key)), &key.1);
+        let Some(buffer) = text::current(doc, presentation) else { return Vec::new() };
+        let copied = match (presentation, doc.rendered()) {
+            (Presentation::Source, _) => buffer.selection().map(|range| buffer.text()[range].to_string()),
+            (Presentation::Preview, Some(rendered)) if markdown => {
+                text::markdown_copy(rendered, buffer, doc.text().map_or("", |text| text))
+            }
+            (Presentation::Preview, Some(rendered)) => text::preview_copy(rendered, buffer),
+            (Presentation::Diff, _) => text::diff_copy(buffer),
+            (Presentation::Preview, None) => None,
+        };
+        let what = if markdown { "the selection as Markdown" } else { "the selection" };
+        copied.map(|text| Effect::Host(Action::Copy { text, what: what.into() })).into_iter().collect()
     }
 
     pub fn undo(&mut self, key: &DocKey, redo: bool) {
@@ -1350,14 +1369,27 @@ impl App {
             Cmd::Redo if !doc.buffer.as_ref().is_some_and(super::buffer::Buffer::can_redo) => {
                 return Err("nothing to redo".into());
             }
-            Cmd::Cut | Cmd::Copy | Cmd::Paste => {
-                if !shows_source(presentation, &key.1) {
-                    return Err(if cmd == Cmd::Copy {
-                        "select text in Source first".into()
-                    } else {
-                        "Preview and Diff are not edited as text; use Source".into()
-                    });
+            Cmd::CopyAsMarkdown => {
+                if !preview {
+                    return Err("Copy as Markdown copies from Preview of a Markdown file; Copy copies the text".into());
                 }
+                if doc.layout_generation() != Some(doc.generation) {
+                    return Err("Preview is still laying out the latest text".into());
+                }
+                let buffer = super::docview::text::current(doc, Presentation::Preview).ok_or("select text first")?;
+                buffer.selection().ok_or("select text first")?;
+            }
+            Cmd::Cut | Cmd::Copy | Cmd::Paste if !shows_source(presentation, &key.1) => {
+                if cmd != Cmd::Copy {
+                    return Err("Preview and Diff are not edited as text; use Source".into());
+                }
+                if presentation == Presentation::Preview && !preview {
+                    return Err("an image has no text to copy; Copy path copies where it is".into());
+                }
+                let buffer = super::docview::text::current(doc, presentation).ok_or("select text first")?;
+                buffer.selection().ok_or("select text first")?;
+            }
+            Cmd::Cut | Cmd::Copy | Cmd::Paste => {
                 let buffer = doc.buffer.as_ref().ok_or("the document has no text yet")?;
                 if cmd != Cmd::Paste && buffer.selection().is_none() {
                     return Err("select text first".into());
@@ -1391,9 +1423,10 @@ impl App {
             Cmd::Save => return self.save_document(&key, None),
             Cmd::Undo => self.undo(&key, false),
             Cmd::Redo => self.undo(&key, true),
-            Cmd::Copy => return self.copy_selection(&key),
+            Cmd::Copy => return self.copy_selection(&key, false),
+            Cmd::CopyAsMarkdown => return self.copy_selection(&key, true),
             Cmd::Cut => {
-                let copied = self.copy_selection(&key);
+                let copied = self.copy_selection(&key, false);
                 // Taken out as one step of its own.
                 self.change(&key, |buffer| {
                     buffer.seal();
@@ -1417,40 +1450,40 @@ impl App {
         Vec::new()
     }
 
-    /// A click in a document, as a right-click makes it: Source puts the
-    /// cursor there, keeping a selection the click is inside so its menu
-    /// acts on it; Preview selects the row.
+    /// A click in a document at a row and a column of its text, as a
+    /// right-click makes it: the cursor goes there, a selection the click
+    /// is inside kept so the menu acts on it.
     pub(super) fn document_click(&mut self, tab: u64, row: usize, column: Option<usize>) {
-        let Some(doc) = self.clicked_document(tab) else { return };
-        match column {
-            Some(column) => {
-                if let Some(buffer) = doc.buffer.as_mut() {
-                    let offset = buffer.offset_at(row, column);
-                    if !buffer.selection().is_some_and(|range| range.contains(&offset) || range.end == offset) {
-                        buffer.set_cursor(offset);
-                    }
-                }
+        let Some((doc, presentation)) = self.clicked_document(tab) else { return };
+        let Some(column) = column else { return };
+        let line = caret_line(doc, presentation, row);
+        if let Some(buffer) = super::docview::text::caret(doc, presentation) {
+            let offset = buffer.offset_at(line, column);
+            if !buffer.selection().is_some_and(|range| range.contains(&offset) || range.end == offset) {
+                buffer.set_cursor(offset);
             }
-            None => doc.selected = row,
         }
     }
 
-    /// Focuses a document's tab; its document.
-    fn clicked_document(&mut self, tab: u64) -> Option<&mut Document> {
+    /// Focuses a document's tab; its document and what its view shows.
+    fn clicked_document(&mut self, tab: u64) -> Option<(&mut Document, Presentation)> {
         let found = self.panels().tab(tab).cloned()?;
         self.set_focus(super::app::Point { group: found.group, tab: Some(tab) });
         let Resource::File { workspace, path } = found.view else { return None };
-        self.documents_mut().get_mut(&(workspace, path))
+        let presentation = shown_as(self.presentation_of(&key_resource(&(workspace.clone(), path.clone()))), &path);
+        Some((self.documents_mut().get_mut(&(workspace, path))?, presentation))
     }
 
-    /// A left press in Source at a line and column: the `clicks`-th in a
-    /// row puts the cursor there, selects the word, or selects the line,
-    /// and the next after a line starts again; with Shift it extends the
-    /// selection to there.
+    /// A left press in a document's text at a row and column: the
+    /// `clicks`-th in a row puts the cursor there, selects the word, or
+    /// selects the line, and the next after a line starts again; with
+    /// Shift it extends the selection to there. Source, Preview and Diff
+    /// alike (Selection 2 and 5).
     pub(super) fn source_press(&mut self, tab: u64, (row, column): (usize, usize), clicks: u8, shift: bool) {
-        let Some(doc) = self.clicked_document(tab) else { return };
-        let Some(buffer) = doc.buffer.as_mut() else { return };
-        let offset = buffer.offset_at(row, column);
+        let Some((doc, presentation)) = self.clicked_document(tab) else { return };
+        let line = caret_line(doc, presentation, row);
+        let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
+        let offset = buffer.offset_at(line, column);
         if shift {
             buffer.select_to(offset);
             return;
@@ -1458,25 +1491,37 @@ impl App {
         match clicks.saturating_sub(1) % 3 {
             0 => buffer.set_cursor(offset),
             1 => buffer.select(buffer.word_at(offset)),
-            _ => buffer.select(buffer.line_range(row)),
+            _ => buffer.select(buffer.line_range(line)),
         }
     }
 
-    /// A drag in Source to a cell, its text area being `area`: the
-    /// selection extends to the line and column there; past an edge of the
-    /// area, to the line or column beyond it, which scrolls into view.
+    /// A drag in a document's text to a cell, its text area being `area`:
+    /// the selection extends to the row and column there; past an edge of
+    /// the area, to the row or column beyond it, which scrolls into view.
     pub(super) fn source_drag(&mut self, tab: u64, area: Rect, (x, y): (u16, u16)) {
         let Some(Resource::File { workspace, path }) = self.panels().tab(tab).map(|found| found.view.clone()) else {
             return;
         };
+        let presentation = shown_as(self.presentation_of(&key_resource(&(workspace.clone(), path.clone()))), &path);
         let Some(doc) = self.documents_mut().get_mut(&(workspace, path)) else { return };
-        let (top, left) = (doc.scroll(Presentation::Source), doc.hscroll);
-        let line = if y < area.y {
+        let top = doc.scroll(presentation);
+        let row = if y < area.y {
             top.saturating_sub(1)
         } else if y >= area.bottom() {
             top + usize::from(area.height)
         } else {
             top + usize::from(y - area.y)
+        };
+        let left = match (presentation, doc.rendered()) {
+            (Presentation::Source, _) => doc.hscroll,
+            (Presentation::Diff, _) => doc.diff_hscroll,
+            (Presentation::Preview, Some(rendered)) => {
+                let rows = doc.rows(rendered);
+                let block =
+                    rows.get(row).and_then(|shown| rendered.pieces.get(shown.piece())).and_then(|piece| piece.block());
+                block.and_then(|block| doc.block_hscroll.get(&block)).copied().unwrap_or(0)
+            }
+            (Presentation::Preview, None) => 0,
         };
         let column = if x < area.x {
             left.saturating_sub(1)
@@ -1485,10 +1530,20 @@ impl App {
         } else {
             left + usize::from(x - area.x)
         };
-        let Some(buffer) = doc.buffer.as_mut() else { return };
+        let line = caret_line(doc, presentation, row);
+        let Some(buffer) = super::docview::text::caret(doc, presentation) else { return };
         let offset = buffer.offset_at(line, column);
         buffer.select_to(offset);
         doc.reveal = true;
+    }
+}
+
+/// The line of a presentation's text a view row shows: Source's and
+/// Diff's rows are their lines; Preview's show its pieces.
+fn caret_line(doc: &Document, presentation: Presentation, row: usize) -> usize {
+    match (presentation, doc.rendered()) {
+        (Presentation::Preview, Some(rendered)) => super::docview::text::line_of(&doc.rows(rendered), row),
+        _ => row,
     }
 }
 

@@ -31,7 +31,8 @@ type "design.md"
 wait "› · docs/design.md"
 key Enter
 wait "Design notes"
-key End
+# Preview's cursor paged down to the last line (End keeps to its line).
+key PageDown PageDown PageDown PageDown PageDown PageDown
 wait "wss   │"
 capture preview-table
 click "atlas"

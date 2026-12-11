@@ -749,6 +749,7 @@ impl App {
             | Cmd::Redo
             | Cmd::Cut
             | Cmd::Copy
+            | Cmd::CopyAsMarkdown
             | Cmd::Paste
             | Cmd::ToggleCheckbox
             | Cmd::AddComment
@@ -1049,7 +1050,7 @@ impl App {
         match &target.item {
             Item::File { workspace, path } => {
                 let resource = Resource::File { workspace: workspace.clone(), path: path.clone() };
-                match self.presentation_of(&resource) {
+                match super::editing::shown_as(self.presentation_of(&resource), path) {
                     Presentation::Source => Kind::Source,
                     Presentation::Preview => Kind::Preview,
                     Presentation::Diff => Kind::Diff,
