@@ -2680,9 +2680,12 @@ covers it with the harness's `sshd`.
 2. Reconnect workspace (Ctrl+K p r) on its band, and answer `ssh`.
 
 **Expected:**
-- Step 1: nothing is drawn over the screen: the band reads `ssh ✗`, `ssh
-  needs an answer: …` with what `ssh` said, and `Reconnect to answer it in
-  this terminal`.
+- Step 1: answered, `scry tui` takes the terminal back and checks the new
+  token with `ssh` in BatchMode, so `ssh` asks nothing a second time over
+  the screen: the workspace is added, and its band reads `ssh ✗` at once.
+  After the restart too, nothing is drawn over the screen: the band reads
+  `ssh ✗`, `ssh needs an answer: …` with what `ssh` said, and `Reconnect to
+  answer it in this terminal`.
 - Step 2: `scry tui` hands the terminal to `ssh`, which asks; answered, it
   takes the terminal back, and the band reads `ssh ●`.
 

@@ -92,8 +92,8 @@ it), then `generate-plan` and `implement-spec`.
    of another shape, limits on reload, `host.listFolders`'s shape, a
    leftover `settings.jsonc`, a project row's counts, a lost session's
    attention) are open, their recommendations the working draft. Phases
-   01–14 are done (Scenario 16 of the [walkthrough](docs/tui-walkthrough.md));
-   Phase 15 takes the walkthrough's findings.
+   01–15 are done (Scenario 16 of the [walkthrough](docs/tui-walkthrough.md),
+   and its findings fixed); Phase 16, developer testing, waits.
 9. [ ] [022 getting started](specs/022-getting-started-spec.md)
    ([questions](specs/022-getting-started-questions-01.md)): install
    scripts, `scryned service`, `scry tui` starting the local daemon, the

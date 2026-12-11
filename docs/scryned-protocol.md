@@ -943,7 +943,9 @@ discovery, the launch environment (captured again when `env` or `scrubEnv`
 changed), the [Git program](#git), resolved again, and listener certificate
 files. A change to `listeners`, `allowedOrigins` or `limits` takes effect at
 the next start; until then the effective settings keep the running values
-and `pendingRestart` names the key. An invalid file leaves every running
+and `pendingRestart` names the key. A listener started on port 0 whose
+address in the file names, on the same host, the port it bound is
+unchanged. An invalid file leaves every running
 setting in place and is reported as `error`. Either way
 `event.settingsChanged` follows, so clients read the new state. A missing file is the defaults; a `settings.jsonc` left beside a
 missing `settings.toml` is never read, and `error` names it at line 1,

@@ -457,6 +457,34 @@ fn add_workspace_over_ssh_suspends_while_ssh_asks() {
     assert!(sandbox.alpha.profiles().contains("\"route-test\""), "{}", sandbox.alpha.profiles());
 }
 
+/// Finding (021 Phase 11): Add workspace…'s check of the new token runs
+/// `ssh` in `BatchMode` too. A host whose login took a key but whose next
+/// connection asks for a password draws no prompt over the screen: the
+/// workspace is added with the token the login minted, and its band says
+/// `ssh` needs an answer.
+#[cfg(unix)]
+#[test]
+fn add_workspace_over_ssh_checks_the_new_token_in_batch_mode() {
+    let test = "add_workspace_over_ssh_checks_the_new_token_in_batch_mode";
+    let Some((sandbox, server)) = ssh_server(test) else {
+        return;
+    };
+    let tty = add_over_ssh(&sandbox, &server.password_after_login);
+    let shot = tty.wait_for("ssh needs an answer");
+    assert!(shot.contains("Reconnect to answer it"), "{}", shot.text());
+    assert!(!shot.text().to_lowercase().contains("password:"), "a prompt over the screen:\n{}", shot.text());
+    assert_eq!(logins(&server), [true], "{:?}", server.calls());
+    let calls = server.calls();
+    let bridged: Vec<&String> = calls.iter().filter(|call| call.contains("remote bridge")).collect();
+    assert!(bridged.len() >= 2, "the check, then the workspace's connection: {calls:?}");
+    assert!(bridged.iter().all(|call| call.contains("BatchMode=yes")), "{calls:?}");
+    let profiles = sandbox.alpha.profiles();
+    assert!(profiles.contains("\"route-test\""), "{profiles}");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let shot = tty.shot();
+    assert!(!shot.text().to_lowercase().contains("password:"), "a prompt over the screen:\n{}", shot.text());
+}
+
 /// Ctrl+C at `ssh`'s question ends `ssh`, not `scry tui`: the TUI comes
 /// back with the dialog saying why, its values kept.
 #[cfg(unix)]

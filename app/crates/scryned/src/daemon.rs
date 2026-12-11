@@ -213,7 +213,9 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     let mut addresses = Vec::new();
     let mut descriptor = None;
     let mut certified = Vec::new();
+    let mut bound_at = Vec::new();
     for listener in &settings.listeners {
+        bound_at.push(None);
         let identity = match &listener.certificate {
             None => None,
             Some((certificate, key)) => match tls::from_files(certificate, key) {
@@ -243,6 +245,9 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             });
         }
         addresses.push(address);
+        if let Some(last) = bound_at.last_mut() {
+            *last = Some(address);
+        }
         let acceptor = Arc::new(Mutex::new(TlsAcceptor::from(identity.server_config()?)));
         if let Some((certificate, key)) = &listener.certificate {
             certified.push(server::reload::Certified {
@@ -257,6 +262,8 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
     if addresses.is_empty() {
         return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "no listener started"));
     }
+    // A file that pins a listener to the port it bound is not a change.
+    shared.workspace.set_bound(bound_at);
     // A change to the file from here on is a reload.
     let _ = shared.settings_file.set(server::reload::SettingsFile::new(paths.settings.clone(), certified));
     if let Some(descriptor) = &descriptor {

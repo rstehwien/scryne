@@ -309,6 +309,23 @@ async fn listeners_origins_and_limits_wait_for_the_next_start() {
 }
 
 #[tokio::test]
+async fn a_listener_pinned_to_the_port_it_was_bound_to_is_unchanged() {
+    let daemon = start(Some("[[listeners]]\naddress = \"127.0.0.1:0\"\n")).await;
+    let mut client = connect(&daemon).await;
+    let port = daemon.running.addresses[0].port();
+    put(&daemon.paths.settings, &format!("[[listeners]]\naddress = \"127.0.0.1:{port}\"\n"));
+    client.until_settings_changed().await;
+    let view = client.result("daemon.settings", json!({})).await;
+    assert_eq!(view["pendingRestart"], json!([]), "the file names the port already bound: {view}");
+
+    let other = if port == 1 { 2 } else { 1 };
+    put(&daemon.paths.settings, &format!("[[listeners]]\naddress = \"127.0.0.1:{other}\"\n"));
+    client.until_settings_changed().await;
+    let view = client.result("daemon.settings", json!({})).await;
+    assert_eq!(view["pendingRestart"], json!(["listeners"]), "another port waits for the next start: {view}");
+}
+
+#[tokio::test]
 async fn a_missing_file_reads_as_the_commented_example() {
     let daemon = start(None).await;
     let mut client = connect(&daemon).await;

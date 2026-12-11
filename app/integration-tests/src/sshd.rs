@@ -13,8 +13,8 @@ pub const SSHD_PLACES: &[&str] = &["/usr/sbin/sshd", "/usr/local/sbin/sshd", "/o
 
 /// An unprivileged `sshd` with its own host key, an authorized user key, and
 /// `ssh` wrappers that verify the host against a known key or another one,
-/// or know no key and ask, or offer no key where `sshd` takes a password.
-/// Each wrapper notes its arguments ([`Sshd::calls`]).
+/// or know no key and ask, or offer no key where `sshd` takes a password,
+/// or take a key for the login and ask after. Each wrapper notes its arguments ([`Sshd::calls`]).
 /// Sessions get the world's directories and HOME ([`session_env`]), as the
 /// daemon's host would have them, and run no `~/.ssh/rc`. Killed when
 /// dropped.
@@ -34,6 +34,10 @@ pub struct Sshd {
     /// password on the terminal, which no test answers, as `sshd` can check
     /// none.
     pub password_only: PathBuf,
+    /// `scry remote login` through [`Self::trusting`] and every other run
+    /// through [`Self::password_only`]: a host whose login took a key, or a
+    /// password once answered, and whose next connection asks again.
+    pub password_after_login: PathBuf,
     /// Where the wrappers note their arguments, a line a run.
     calls: PathBuf,
 }
@@ -116,7 +120,18 @@ impl Sshd {
             "StrictHostKeyChecking yes\n  NumberOfPasswordPrompts 1",
             &format!("Port {password_port}\n  PubkeyAuthentication no"),
         );
-        let mut sshd = Self { child, trusting, mistrusting, asking, password_only, calls };
+        let password_after_login = dir.join("ssh-password-after-login");
+        std::fs::write(
+            &password_after_login,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  *'remote login'*) exec '{trusting}' \"$@\" ;;\n  *) exec '{password_only}' \"$@\" ;;\nesac\n",
+                trusting = trusting.display(),
+                password_only = password_only.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&password_after_login, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut sshd = Self { child, trusting, mistrusting, asking, password_only, password_after_login, calls };
         for _ in 0..200 {
             let listening = |port: u16| TcpStream::connect(("127.0.0.1", port)).is_ok();
             if listening(port) && listening(password_port) {

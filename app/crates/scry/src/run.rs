@@ -551,7 +551,8 @@ pub struct Attempt {
     pub secret: Secret,
     /// Inside `scry tui`: the administration channel asks nothing (`ssh`
     /// runs in `BatchMode`) and its standard error goes into a failure's
-    /// message instead of the terminal.
+    /// message instead of the terminal. The session that checks the new
+    /// token runs `ssh` in `BatchMode` too.
     pub quiet: bool,
 }
 
@@ -588,7 +589,8 @@ pub(crate) fn mint(label: &str) -> Result<(Id, String)> {
 /// secret, and opens a session with it. It stores nothing and prints
 /// nothing; only [`Secret::Read`] asks for anything. The local route starts
 /// the daemon when none answers. `fetched` is an SSH or container route's
-/// bootstrap already run, as `scry tui` runs one that asks.
+/// bootstrap already run, as `scry tui` runs one that asks. Quiet, an SSH
+/// session that needs an answer keeps the token its bootstrap minted.
 pub async fn sign_in(
     daemon: &Paths,
     installation: &Id,
@@ -629,7 +631,9 @@ pub async fn sign_in(
                 route::bootstrap(&route, &label, start, asking).await?
             };
             let trust = Some(Trust::Pin { spki_sha256: bootstrap.descriptor.spki_sha256 });
-            let endpoint = route::endpoint(&route, trust.as_ref(), start, false)?;
+            // `scry tui`'s check runs `ssh` in `BatchMode`, as its
+            // workspaces' connections do: nothing asks over the screen.
+            let endpoint = route::endpoint(&route, trust.as_ref(), start, quiet)?;
             let profile = Profile { route, workspace_id: bootstrap.descriptor.workspace_id, trust };
             (profile, endpoint, bootstrap.secret, Some(bootstrap.credential_id))
         }
@@ -645,6 +649,11 @@ pub async fn sign_in(
     let config = config(&mut scratch, profile.workspace_id.clone(), secret.clone());
     match Session::open(&endpoint, config).await {
         Ok(session) => session.close().await,
+        // The login's own `ssh` minted the token moments ago; that the
+        // next one needs an answer says nothing about it. It is kept, and
+        // the workspace's band says `ssh` needs an answer.
+        Err(native::OpenError::Helper { code, said, .. })
+            if quiet && matches!(profile.route, Route::Ssh { .. }) && route::asks(code, &said) => {}
         Err(error) => {
             let message = match &minted {
                 Some(minted) => format!(

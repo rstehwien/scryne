@@ -1,7 +1,7 @@
 # Plan 021-protocol-next
 
 Spec: [021-protocol-next-spec.md](021-protocol-next-spec.md).
-Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–15 complete (2026-12-11); Phase 16 deferred by the developer until the daily driver is ready.
 Open drafts: [021-protocol-next-questions-04.md](021-protocol-next-questions-04.md).
 
 Findings from earlier specs taken in: Phases 09, 11 and 12 (each marked "Finding").
@@ -1950,7 +1950,7 @@ that are 021's own; its tasks are filled in when Phase 14 reports.
 Goal: protocol 0.3, settings, profiles, host open and resize behave as the walkthrough describes.
 
 ### Tasks
-- [ ] Phase 14 finding: right after `scripts/tui-sandbox.sh --reset`,
+- [x] Phase 14 finding: right after `scripts/tui-sandbox.sh --reset`,
       beta's band once read `Waiting for scryned's next start: listeners`.
       The script pins beta's bound port in `settings.toml` after the first
       start (`127.0.0.1:0` becomes `127.0.0.1:PORT`), and when the
@@ -1962,13 +1962,13 @@ Goal: protocol 0.3, settings, profiles, host open and resize behave as the walkt
       started on `127.0.0.1:0`, its file rewritten with the bound port,
       reloads and reports no `pendingRestart`; a different port is still
       named.
-- [ ] Phase 14 finding: `integration-tests/platform/rows.sh` (line 561)
+- [x] Phase 14 finding: `integration-tests/platform/rows.sh` (line 561)
       and `rows.ps1` (line 668) check `version: protocol 0.2`, but `scry
       version` prints `protocol 0.3`, so section 2 fails against a 021
       build. Check the protocol `scryne_protocol::types::VERSION` names.
       Test in `tests/platform.rs`: each script's expected protocol is
       that version.
-- [ ] Phase 11 finding: Add workspace…'s check of the new token after the
+- [x] Phase 11 finding: Add workspace…'s check of the new token after the
       bootstrap (`run::sign_in`) dials without BatchMode, so a password-only
       host asks a second time over the screen; dial it in BatchMode.
 
@@ -1983,6 +1983,76 @@ Goal: protocol 0.3, settings, profiles, host open and resize behave as the walkt
 
 ### Notes
 - A finding that needs a protocol change stays within 0.3.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 15 subagent). Drafts used:
+none of questions 04.
+
+Modules changed:
+- `scryned` `workspace.rs`: `Workspace::set_bound` records the address
+  each started listener bound; `waiting` compares listeners through
+  `same_listeners`, where a listener started on port 0 whose file address
+  names, on the same host, the port it bound (`pinned`) is unchanged.
+- `scryned` `daemon.rs`: `start` hands the bound addresses, in the
+  listeners' order (`None` for one that did not start), to the workspace
+  before the settings watcher starts.
+- `scry` `run.rs`: `sign_in`'s check of the new token dials with
+  `BatchMode` when `quiet` (`scry tui`); a `Helper` failure that
+  `route::asks` accepts on an SSH route keeps the token the bootstrap
+  minted, and the workspace's band then says `ssh` needs an answer.
+  `scry login` dials as before.
+- `integration-tests/platform/rows.sh` (line 561), `rows.ps1` (line 668):
+  `protocol 0.3`.
+- `integration-tests/src/sshd.rs`: the `password_after_login` wrapper,
+  `scry remote login` through `trusting` and every other run through
+  `password_only`.
+- Docs: `scryned-protocol.md` (settings reload: a listener pinned to its
+  bound port is unchanged); `tui-design.md` (Add workspace…'s check in
+  batch mode); `tui-walkthrough.md` 16.8 step 1's expected text; `TODO.md`
+  (Phases 01–15 done).
+
+Tests added (each red before its fix):
+- `scryned/tests/settings.rs`
+  `a_listener_pinned_to_the_port_it_was_bound_to_is_unchanged`
+  (red: `pendingRestart` was `["listeners"]`); another port is still
+  named.
+- `tests/platform.rs`
+  `the_rows_scripts_expect_the_protocol_version_scry_prints` (red:
+  `rows.sh expects protocol 0.3`).
+- `tests/navigator.rs` (Unix; skips without `sshd`, `ssh` or
+  `ssh-keygen`) `add_workspace_over_ssh_checks_the_new_token_in_batch_mode`
+  (red: the check's `ssh` asked on the terminal and the dialog said `Not
+  added: Connect timed out; token … was minted but not stored`).
+
+Test count: 1199 before, 1202 after (`cargo test --workspace`, Linux).
+
+Expected text changed: none.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1202); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy pass;
+Windows build pass; `cargo audit` pass (8 allowed warnings); `cargo deny
+check licenses` pass.
+
+Deviations:
+- The finding said only "dial it in BatchMode". In `BatchMode` a host
+  that asks again fails the check, which would have refused the login
+  ("minted but not stored") and left a password-only host impossible to
+  add from `scry tui`. Such a failure keeps the token instead, as the
+  bootstrap's own authenticated `ssh` minted it, and the workspace's
+  connection says `ssh` needs an answer (Phase 11's band and Reconnect).
+- The password scenario uses a new harness wrapper, since the harness's
+  `sshd` checks no password and so no login over `password_only` can
+  finish.
+- No walkthrough rerun and no capture: the band's states are unchanged,
+  and 16.8 needs an SSH host of the developer's.
+
+Developer observations added to Phase 16: none; Phase 16 was left
+untouched as instructed. Its SSH row covers Reconnect with a password or
+passphrase; Add workspace… to a real password host (the check asking
+nothing over the screen) is not in it, and is reported for the developer
+to add.
 
 ## Phase 16 - Developer testing
 
@@ -2019,6 +2089,10 @@ Goal: the developer records the observations no test can make.
       Linux or macOS and on Windows' OpenSSH. Not automated: the
       harness's `sshd` is Unix-only and checks no password, and a real
       passphrase or password is a secret no test holds.
+- [ ] Add workspace… to a real password-only SSH host asks for the
+      password once, during the login; the workspace is added and its
+      band says `ssh` needs an answer until Reconnect. Not automated: a
+      real password is a secret no test holds.
 - [ ] Chosen fixes go to the next daily-use spec not yet planned.
 
 ### Acceptance criteria

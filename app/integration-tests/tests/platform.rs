@@ -86,6 +86,36 @@ fn the_bundle_runner_parses_in_powershell() {
     parses_in_powershell("the_bundle_runner_parses_in_powershell", &bundle("run-suite.ps1"));
 }
 
+/// Every protocol version `line` names after `protocol `, a backslash
+/// before the dot (a PowerShell pattern's) and a pattern's `.*` after it
+/// removed.
+fn protocols_named(line: &str) -> Vec<String> {
+    let line = line.replace("\\.", ".");
+    line.match_indices("protocol ")
+        .map(|(at, word)| {
+            let version: String =
+                line[at + word.len()..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            version.trim_end_matches('.').to_string()
+        })
+        .filter(|version| !version.is_empty())
+        .collect()
+}
+
+#[test]
+fn the_rows_scripts_expect_the_protocol_version_scry_prints() {
+    let expected = scryne_protocol::types::VERSION.to_string();
+    for name in ["rows.sh", "rows.ps1"] {
+        let text = std::fs::read_to_string(script(name)).unwrap();
+        let checks: Vec<&str> = text.lines().filter(|line| line.contains("version: protocol")).collect();
+        assert!(!checks.is_empty(), "{name} checks scry version's protocol");
+        for line in checks {
+            let named = protocols_named(line);
+            assert!(named.len() >= 2, "{name}: the check's label and pattern name a version: {line}");
+            assert!(named.iter().all(|version| *version == expected), "{name} expects protocol {expected}: {line}");
+        }
+    }
+}
+
 /// The TUI sandbox script in `dir`, run as a developer runs it, in a world
 /// whose home is temporary: `bash` on macOS and Linux, Windows PowerShell on
 /// Windows.

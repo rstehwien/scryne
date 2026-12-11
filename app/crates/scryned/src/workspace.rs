@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -27,7 +28,7 @@ use crate::attention::{self, Action};
 use crate::environment::{self, Variables};
 use crate::git::Discovery;
 use crate::server::new_id;
-use crate::settings::{Detection, Settings};
+use crate::settings::{Detection, Listener, Settings};
 use crate::state::{Hub, put, remove};
 use crate::{names, platform};
 
@@ -77,6 +78,9 @@ pub struct Workspace {
     /// The settings the daemon started with: listeners, allowed origins
     /// and limits keep these until the next start.
     started: Settings,
+    /// The address each started listener bound, in their order; `None` for
+    /// one that did not start. Set once the listeners are bound.
+    bound: OnceLock<Vec<Option<SocketAddr>>>,
     /// Each root's canonical native path.
     paths: Mutex<HashMap<Id, PathBuf>>,
     initial: Vec<Row>,
@@ -115,6 +119,17 @@ struct Capture {
 impl Capture {
     fn new(settings: &Settings) -> Arc<Self> {
         Arc::new(Self { env: settings.env.clone(), scrub_env: settings.scrub_env.clone(), variables: OnceLock::new() })
+    }
+}
+
+/// Whether `file` names, on `running`'s host, the port `running` bound
+/// at `address` when it asked for port 0.
+fn pinned(running: &Listener, file: &Listener, address: SocketAddr) -> bool {
+    match (running.address.rsplit_once(':'), file.address.rsplit_once(':')) {
+        (Some((host, "0")), Some((file_host, port))) => {
+            host == file_host && port.parse::<u16>().is_ok_and(|port| port == address.port())
+        }
+        _ => false,
     }
 }
 
@@ -276,6 +291,7 @@ impl Workspace {
             file,
             limits: settings.limits.clone(),
             started: settings.clone(),
+            bound: OnceLock::new(),
             paths: Mutex::new(paths),
             initial,
             live: Mutex::new(live),
@@ -438,11 +454,29 @@ impl Workspace {
         })
     }
 
+    /// Records the address each started listener bound, in their order.
+    pub fn set_bound(&self, addresses: Vec<Option<SocketAddr>>) {
+        let _ = self.bound.set(addresses);
+    }
+
+    /// Whether `file`'s listeners are the running ones. A listener started
+    /// on port 0 whose file address names the port it bound, on the same
+    /// host, is unchanged.
+    fn same_listeners(&self, file: &[Listener]) -> bool {
+        let bound = self.bound.get().map_or(&[][..], Vec::as_slice);
+        file.len() == self.started.listeners.len()
+            && file.iter().zip(&self.started.listeners).enumerate().all(|(n, (file, running))| {
+                file == running
+                    || (file.certificate == running.certificate
+                        && bound.get(n).copied().flatten().is_some_and(|address| pinned(running, file, address)))
+            })
+    }
+
     /// The keys whose value in `file` differs from the running one and
     /// waits for the next start.
     fn waiting(&self, file: &Settings) -> Vec<String> {
         let mut keys = Vec::new();
-        if file.listeners != self.started.listeners {
+        if !self.same_listeners(&file.listeners) {
             keys.push("listeners".to_string());
         }
         if file.allowed_origins != self.started.allowed_origins {
