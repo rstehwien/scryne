@@ -75,7 +75,7 @@ pub enum Effect {
     Persist,
     /// Ask a workspace's connection worker for something.
     Link(usize, Command),
-    /// Copy, open or reveal on this machine.
+    /// Copy or paste on this machine.
     Host(Action),
     /// Render off the input path.
     Render(Box<Job>),

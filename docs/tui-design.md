@@ -299,7 +299,7 @@ Files and folders in the navigator, document tabs and Diff carry these actions. 
 
 Where `scry tui` runs decides the route, not the workspace (020 questions 04, 1, draft). It has a clipboard of its own unless it runs over SSH (`SSH_CONNECTION` or `SSH_TTY` set) or the clipboard will not open (no display on Linux). A copy, from text, a terminal view or Copy path alike, goes to that clipboard, else through the terminal's OSC 52 clipboard sequence. When the terminal would drop OSC 52, as tmux does without `set-clipboard on`, GNU screen and the Linux console, Scry shows the text selected in a copy dialog instead. Paste reads Scry's own clipboard; without one it says to use the terminal's own paste, which arrives as a bracketed paste.
 
-Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry sends both to the workspace's daemon as a [host open request](scryned-protocol-next.md#host-open), for a workspace on this machine too, and the daemon carries it out on its host with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable; Open in default app uses `open`, `ShellExecute` or `xdg-open`.
+Show in file manager is labeled Show in Finder on macOS, Show in Explorer on Windows and Show in file manager elsewhere; the palette matches all three plus reveal and folder. Scry sends both to the workspace's daemon as a [host open request](scryned-protocol.md#opening-on-the-host), for a workspace on this machine too, and the daemon carries it out on its host with `open -R`, `explorer /select,` or the freedesktop `FileManager1.ShowItems` call, opening the parent folder when that call is unavailable; Open in default app uses `open`, `ShellExecute` or `xdg-open`.
 
 For a remote workspace the labels name the host, such as Open on build-host. The daemon refuses when its host has no desktop session, and the action shows that reason. Opening a file whose type the host would execute asks for confirmation first, naming the program it would run. Opening a separate terminal-emulator window at a location is outside the initial release.
 
@@ -670,7 +670,7 @@ Git status stays as letters (A M D R ? !) coloured by role (V5).
 
 Today Preview shows Markdown, images and Mermaid. yazi shows that a file browser can preview much more; candidates, each with a fallback naming the reason:
 
-- Video: a frame thumbnail plus duration, resolution and codec. Playing video is out of scope; Open with the default app (`host.open`, protocol-next) plays it.
+- Video: a frame thumbnail plus duration, resolution and codec. Playing video is out of scope; Open with the default app (`host.open`) plays it.
 - PDF first page; archives as a listing; fonts as a sample; audio as metadata; JSON and YAML pretty-printed; CSV as a table.
 
 Video, PDF and audio need tools (`ffmpeg`/`ffprobe`, `pdftoppm`) where the file is, which for a remote workspace is the daemon's host: thumbnails are a daemon or protocol question (V8).

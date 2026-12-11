@@ -54,23 +54,6 @@ The current operation deadline and deduplication rules apply to resize. Resize
 responses return the newly observed control alongside size. Passive viewers use
 the canonical dimensions, background padding and viewport scrolling.
 
-## Host open
-
-| Method | Parameters | Result and semantics |
-| --- | --- | --- |
-| `host.open` | Mutation fields; `location: Location, mode: "default"\|"show", allowExecutable: boolean` | `{}` once the host's opener accepted the request; `default` opens the file or folder with the host's default application; `show` opens the host's file manager with the item selected; deduplicates by operation ID |
-
-The daemon runs `open`/`open -R` on macOS, `ShellExecute` or
-`explorer /select,` on Windows, and `xdg-open` or the freedesktop
-`FileManager1.ShowItems` call elsewhere, with its captured login environment plus
-the desktop session's display variables. Without a desktop session for the daemon
-user it returns `unsupported` with reason `no-desktop`. In `default` mode, when
-`allowExecutable` is false and the item is of a type the host executes (a Unix
-file with an execute bit, a macOS `.app` or `.command`, a Linux `.desktop` entry,
-a Windows `PATHEXT` extension, shortcut or installer), the daemon opens nothing
-and returns `conflict` with reason `executable`; the client confirms and repeats
-the request with `allowExecutable: true`. `show` never executes the item.
-
 ## Integration acceptance
 
 - A deliberate resize acquires free control after idle expiry and updates both
@@ -78,7 +61,5 @@ the request with `allowExecutable: true`. `show` never executes the item.
 - Old-generation requests after takeover cannot resize the terminal.
 - A duplicate resize operation returns its stored outcome without renewing a lease.
 - An idle client receiving a server-size update never resizes it back.
-- `host.open` on an executable without `allowExecutable` opens nothing; without
-  a desktop session it returns `no-desktop`.
 - The production implementation updates types, descriptors, daemon handlers,
   clients, golden examples, HTML walkthrough and platform tests together.

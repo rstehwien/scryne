@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use scryne_protocol::types::Id;
 
-use super::{App, Effect};
+use super::{App, Effect, Overlay};
+use crate::tui::host::{Open, Opened};
 use crate::tui::layout::Role;
 use crate::tui::link::Command;
 use crate::tui::model::{Link, Message, Term as TermEvent, Update, Workspace};
@@ -48,6 +49,7 @@ impl App {
             Update::Names { request, outcome } => self.names_done(request, outcome),
             Update::Probed { request, outcome } => self.probed(request, outcome),
             Update::Job { id, news } => self.job_news(id, news),
+            Update::Opened { open, outcome } => self.opened(message.workspace, *open, outcome),
             update => {
                 let link = matches!(update, Update::Link(_));
                 self.workspaces[message.workspace].apply(update, self.now);
@@ -55,6 +57,29 @@ impl App {
                     self.connection_lost(&name);
                 }
             }
+        }
+    }
+
+    /// How an Open in default app or Show in file manager ended on the
+    /// workspace at `index`: a notice; for an executable item, a question
+    /// whose Enter asks again with `allowExecutable`; with no desktop on
+    /// the host, both disabled with the reason until the connection changes.
+    fn opened(&mut self, index: usize, open: Open, outcome: Opened) {
+        let name = self.workspaces[index].name.clone();
+        match outcome {
+            Opened::Done => self.notify(open.done()),
+            Opened::Executable(why) => {
+                let again = Open { allow_executable: true, ..open };
+                let effect = Box::new(Effect::Link(index, Command::Open(Box::new(again))));
+                self.open_overlay(Overlay::Confirm {
+                    message: format!("{why}. Enter opens it · Esc cancels"), effect
+                });
+            }
+            Opened::NoDesktop(why) => {
+                self.notify(format!("{name}: {}", open.failed(&why)));
+                self.workspaces[index].no_desktop = Some(why);
+            }
+            Opened::Failed(why) => self.notify(format!("{name}: {}", open.failed(&why))),
         }
     }
 

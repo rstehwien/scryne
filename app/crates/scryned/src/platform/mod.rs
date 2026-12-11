@@ -73,6 +73,27 @@ pub struct Spawned {
     pub ender: Arc<dyn Ender>,
 }
 
+/// Whether the daemon's user has a desktop session `host.open` can reach,
+/// where the platform says so directly: on macOS the user owns the console,
+/// on Windows the daemon runs on a visible window station. Elsewhere the
+/// display variables decide ([`crate::opener`]), and this is `true`.
+pub fn desktop_session() -> bool {
+    native::desktop_session()
+}
+
+/// Opens `path` with its default application through the Windows shell
+/// (`ShellExecuteW`); other platforms run a program instead.
+#[cfg(windows)]
+pub fn shell_open(path: &Path) -> io::Result<()> {
+    native::desktop::shell_open(path)
+}
+
+/// Only Windows opens through the shell.
+#[cfg(not(windows))]
+pub fn shell_open(_: &Path) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
 /// Starts terminals.
 pub trait Terminals: Send + Sync {
     fn spawn(&self, launch: &Launch) -> io::Result<Spawned>;

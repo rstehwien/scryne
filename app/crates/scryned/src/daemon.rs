@@ -161,6 +161,14 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         }
         None => Arc::new(platform::NativeDisk),
     };
+    // A test's daemon records what it would open and opens nothing.
+    let opener: Arc<dyn crate::opener::Opener> = match &paths.test_opener {
+        Some(file) => {
+            crate::log!("host.open is recorded in {} and opens nothing (SCRYNED_TEST_OPENER)", file.display());
+            Arc::new(crate::opener::Recorder { file: file.clone(), desktop: true })
+        }
+        None => Arc::new(crate::opener::NativeOpener),
+    };
     // A test's daemon may claim another protocol version.
     let version = match paths.test_version {
         Some(version) => {
@@ -181,6 +189,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             disk,
             version,
             own_path: std::env::var_os("PATH"),
+            opener,
         },
     );
     // A settings.jsonc left beside a missing settings.toml is named.

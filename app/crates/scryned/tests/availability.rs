@@ -20,6 +20,7 @@ use scryne_protocol::methods::CredentialSource;
 use scryne_protocol::types::{Digest, Id, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
+use scryned::opener::Recorder;
 use scryned::ops::Operations;
 use scryned::platform::{Disk, Ender, ExitStatus, Launch, Process, Spawned, Terminal, Terminals};
 use scryned::server::{self, Adapters, Shared, new_id};
@@ -237,6 +238,7 @@ fn daemon_with(settings: &Value) -> Daemon {
         disk: Arc::new(GatedDisk(Arc::clone(&gate))),
         version: VERSION,
         own_path: std::env::var_os("PATH"),
+        opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, opened, adapters);
     let root = std::fs::canonicalize(dir.join("work")).unwrap();
@@ -788,6 +790,7 @@ async fn an_idle_daemon_never_exits() {
         state,
         test_trash: None,
         test_version: None,
+        test_opener: None,
     };
     scryned::platform::private_dir(&paths.state).unwrap();
     let mut store = Store::open(&paths.state, 64).unwrap();

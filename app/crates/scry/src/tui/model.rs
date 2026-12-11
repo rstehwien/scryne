@@ -189,6 +189,12 @@ pub enum Update {
     /// How revoking the connection's own token ended: on success the
     /// worker has stopped, as the daemon closes the connection.
     Revoked(Result<(), String>),
+    /// How an Open in default app or Show in file manager the daemon was
+    /// asked for (`host.open`) ended.
+    Opened {
+        open: Box<super::host::Open>,
+        outcome: super::host::Opened,
+    },
 }
 
 /// An update for the workspace at `workspace` in the TUI's list.
@@ -274,6 +280,10 @@ pub struct Workspace {
     /// own file changes and new Git status. A name search answered before
     /// the count moved is asked again.
     pub files_seen: u64,
+    /// Why its host opens nothing: the daemon answered `host.open` with
+    /// `no-desktop`. Open in default app and Show in file manager stay
+    /// disabled with this reason until the connection changes.
+    pub no_desktop: Option<String>,
 }
 
 fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
@@ -315,6 +325,7 @@ impl Workspace {
             listings: BTreeMap::new(),
             names: BTreeMap::new(),
             files_seen: 0,
+            no_desktop: None,
         }
     }
 
@@ -348,6 +359,8 @@ impl Workspace {
     pub fn apply(&mut self, update: Update, now: Instant) {
         match update {
             Update::Link(link) => {
+                // A new connection asks the host again.
+                self.no_desktop = None;
                 if link != Link::Connected {
                     self.synced = false;
                     // Listings in flight went with the connection; all are listed again.
@@ -409,6 +422,7 @@ impl Workspace {
             | Update::Names { .. }
             | Update::Probed { .. }
             | Update::Job { .. }
+            | Update::Opened { .. }
             | Update::Revoked(_) => {}
         }
     }

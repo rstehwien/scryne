@@ -15,7 +15,7 @@ use std::time::Duration;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use scry::tui::app::{App, Effect, text};
-use scry::tui::host::{self, Action, Host};
+use scry::tui::host::{self, Host};
 use scry::tui::jobs::Jobs;
 use scry::tui::link::Command as LinkCommand;
 use scry::tui::model::Message;
@@ -115,11 +115,10 @@ impl<'a> Driver<'a> {
                     let outcome = run(job.work, &job.cancel, &Limits::default());
                     app.rendered(Done { doc: job.doc, what: job.what, stamp: job.stamp, outcome });
                 }
-                Effect::Host(action @ (Action::Copy { .. } | Action::Paste)) => {
+                Effect::Host(action) => {
                     let outcome = self.host.perform(&action, &mut self.written);
                     app.hosted(outcome);
                 }
-                Effect::Host(action) => panic!("a test never performs {action:?}"),
                 _ => {}
             }
         }

@@ -946,11 +946,12 @@ fn reconnect_targets_the_selected_workspace() {
 
 // Live terminals and file actions.
 
-use crate::tui::host::Action as HostAction;
+use crate::tui::host::{Action as HostAction, Open, Opened};
 use crate::tui::link::Command;
 use crate::tui::model::{DaemonInfo, Message, Term as TermEvent};
 use crate::tui::terminal::{Attach, CTRL_K};
-use scryne_protocol::types::{Size, Version};
+use scryne_protocol::methods::OpenMode;
+use scryne_protocol::types::{Location, Name, Size, Version};
 
 fn put(row: scryne_protocol::types::Row) -> RowChange {
     RowChange { action: Action::Put, kind: row.kind.clone(), id: row.id.clone(), row: Some(row) }
@@ -1415,8 +1416,21 @@ fn change_target() -> Target {
     }
 }
 
+/// `host.open` of `path` under root `r1`, as Open in default app or Show
+/// in file manager asks workspace `index` for it.
+fn host_open(index: usize, workspace: &str, root: &str, path: &str, mode: OpenMode) -> Effect {
+    let segments: Vec<&str> = path.rsplit_once(root).map_or("", |(_, rest)| rest).split('/').collect();
+    let location = Location {
+        workspace_id: id(workspace),
+        root_id: id("r1"),
+        segments: segments.iter().filter(|name| !name.is_empty()).map(|name| Name::utf8(*name)).collect(),
+    };
+    let open = Open { location, path: path.into(), mode, allow_executable: false };
+    Effect::Link(index, Command::Open(Box::new(open)))
+}
+
 #[test]
-fn file_actions_copy_open_and_reveal_through_the_host_boundary() {
+fn file_actions_copy_through_the_host_boundary_and_open_and_show_through_the_daemon() {
     let mut app = app();
     let copy = app.invoke(Cmd::CopyPath, change_target());
     assert_eq!(copy, [Effect::Host(HostAction::Copy { text: "/s/atlas/README.md".into(), what: "the path".into() })]);
@@ -1426,9 +1440,9 @@ fn file_actions_copy_open_and_reveal_through_the_host_boundary() {
         "{relative:?}"
     );
     let open = app.invoke(Cmd::OpenDefaultApp, change_target());
-    assert_eq!(open, [Effect::Host(HostAction::Open("/s/atlas/README.md".into()))]);
+    assert_eq!(open, [host_open(0, "w1", "/s/atlas", "/s/atlas/README.md", OpenMode::Default)]);
     let reveal = app.invoke(Cmd::ShowInFileManager, change_target());
-    assert_eq!(reveal, [Effect::Host(HostAction::Reveal("/s/atlas/README.md".into()))]);
+    assert_eq!(reveal, [host_open(0, "w1", "/s/atlas", "/s/atlas/README.md", OpenMode::Show)]);
     let root =
         Target { item: Item::Root { workspace: "alpha".into(), project: id("p1"), root: id("r1") }, ..Target::none() };
     assert_eq!(app.invoke(Cmd::CopyPath, root.clone()).len(), 1);
@@ -1437,33 +1451,83 @@ fn file_actions_copy_open_and_reveal_through_the_host_boundary() {
     assert!(shown(&mut app).contains("No clipboard took the copy: tmux"));
     keys(&mut app, "esc");
     assert!(app.overlay.is_none());
+    // The daemon's answer is the notice.
+    let Effect::Link(_, Command::Open(asked)) = reveal[0].clone() else { unreachable!() };
+    app.apply(Message { workspace: 0, update: Update::Opened { open: asked, outcome: Opened::Done } });
+    assert!(shown(&mut app).contains("Showed README.md in the file manager"));
 }
 
+/// The daemon decides what is a program: an `executable` conflict asks,
+/// and Enter asks again with `allowExecutable`.
 #[test]
 fn opening_a_program_asks_first() {
     let mut app = app();
     let file =
         Target { item: Item::File { workspace: "alpha".into(), path: "/s/atlas/run.sh".into() }, ..Target::none() };
-    assert_eq!(app.invoke(Cmd::OpenDefaultApp, file), Vec::new());
-    assert!(shown(&mut app).contains("opening it may run it"));
-    assert_eq!(io(press(&mut app, KeyCode::Enter)), [Effect::Host(HostAction::Open("/s/atlas/run.sh".into()))]);
+    let asked = app.invoke(Cmd::OpenDefaultApp, file);
+    assert_eq!(asked, [host_open(0, "w1", "/s/atlas", "/s/atlas/run.sh", OpenMode::Default)]);
+    let Effect::Link(_, Command::Open(open)) = asked[0].clone() else { unreachable!() };
+    let why = "run.sh: it is marked executable, so opening it may run it".to_string();
+    app.apply(Message {
+        workspace: 0,
+        update: Update::Opened { open: open.clone(), outcome: Opened::Executable(why) },
+    });
+    assert!(shown(&mut app).contains("opening it may run it. Enter opens it"));
+    let again = Open { allow_executable: true, ..*open.clone() };
+    assert_eq!(io(press(&mut app, KeyCode::Enter)), [Effect::Link(0, Command::Open(Box::new(again)))]);
+    // Esc asks nothing again.
+    app.apply(Message {
+        workspace: 0,
+        update: Update::Opened { open, outcome: Opened::Executable("run.sh: a program".into()) },
+    });
+    assert_eq!(io(press(&mut app, KeyCode::Esc)), Vec::new());
+    assert!(app.overlay.is_none());
 }
 
+/// A remote workspace opens on its own host through its own connection;
+/// one not connected cannot.
 #[test]
-fn a_remote_workspace_disables_open_and_show_with_the_reason() {
+fn a_remote_workspace_opens_and_shows_on_its_own_host() {
     let now = Instant::now();
     let mut spaces = workspaces();
-    spaces[1].apply(Update::Snapshot(vec![project("q1", "remote", &["r9"]), root("r9", "/home/me/remote", None)]), now);
-    spaces[1].apply(Update::Link(Link::Connected), now);
+    spaces[1].apply(Update::Snapshot(vec![project("q1", "remote", &["r1"]), root("r1", "/home/me/remote", None)]), now);
     let mut app = App::new(spaces, GlyphSet::Unicode, BTreeMap::new(), false, true);
-    let root =
-        Target { item: Item::Root { workspace: "beta".into(), project: id("q1"), root: id("r9") }, ..Target::none() };
+    let target =
+        Target { item: Item::Root { workspace: "beta".into(), project: id("q1"), root: id("r1") }, ..Target::none() };
     for cmd in [Cmd::OpenDefaultApp, Cmd::ShowInFileManager] {
-        let reason = app.check(cmd, &root).unwrap_err();
-        assert!(reason.contains("not on this machine") && reason.contains("next protocol"), "{reason}");
+        assert_eq!(app.check(cmd, &target).unwrap_err(), "beta is not connected");
     }
-    let copy = app.invoke(Cmd::CopyPath, root);
+    app.apply(Message { workspace: 1, update: Update::Link(Link::Connected) });
+    app.workspaces[1]
+        .apply(Update::Snapshot(vec![project("q1", "remote", &["r1"]), root("r1", "/home/me/remote", None)]), now);
+    assert_eq!(
+        app.invoke(Cmd::ShowInFileManager, target.clone()),
+        [host_open(1, "w2", "/home/me/remote", "/home/me/remote", OpenMode::Show)]
+    );
+    let copy = app.invoke(Cmd::CopyPath, target);
     assert_eq!(copy, [Effect::Host(HostAction::Copy { text: "/home/me/remote".into(), what: "the path".into() })]);
+}
+
+/// A `no-desktop` answer disables Open in default app and Show in file
+/// manager for that workspace, with the daemon's reason, until its
+/// connection changes; other workspaces are not affected.
+#[test]
+fn a_host_with_no_desktop_disables_open_and_show_until_it_reconnects() {
+    let mut app = app();
+    let asked = app.invoke(Cmd::ShowInFileManager, change_target());
+    let Effect::Link(_, Command::Open(open)) = asked[0].clone() else { unreachable!() };
+    let why = "the daemon's user has no desktop session on this host".to_string();
+    app.apply(Message { workspace: 0, update: Update::Opened { open, outcome: Opened::NoDesktop(why.clone()) } });
+    assert!(shown(&mut app).contains("Showing README.md failed: the daemon's user has no desktop session"));
+    for cmd in [Cmd::OpenDefaultApp, Cmd::ShowInFileManager] {
+        assert_eq!(app.check(cmd, &change_target()).unwrap_err(), format!("alpha opens nothing on its host: {why}"));
+    }
+    assert!(app.check(Cmd::CopyPath, &change_target()).is_ok(), "copying still works");
+    let now = app.now;
+    app.workspaces[0].apply(Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }), now);
+    app.workspaces[0].apply(Update::Link(Link::Connected), now);
+    app.workspaces[0].apply(Update::Snapshot(Vec::new()), now);
+    assert_eq!(app.workspaces[0].no_desktop, None, "asked again after reconnecting");
 }
 
 #[test]

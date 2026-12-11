@@ -77,6 +77,7 @@ async fn start_beside(text: Option<&str>, old: Option<&str>) -> Daemon {
         state,
         test_trash: None,
         test_version: None,
+        test_opener: None,
     };
     std::fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
     if let Some(text) = text {

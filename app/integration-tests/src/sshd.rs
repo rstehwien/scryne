@@ -125,7 +125,8 @@ impl Sshd {
 
 /// The variables an SSH session gets on top of `sshd`'s own, overriding
 /// them: the world's HOME, so the login shell reads no startup file of the
-/// user's, and the world's daemon and client directories and Trash.
+/// user's, and the world's daemon and client directories, Trash and opener
+/// record.
 pub fn session_env(world: &World) -> Vec<(&'static str, &Path)> {
     vec![
         ("HOME", &world.root),
@@ -133,6 +134,7 @@ pub fn session_env(world: &World) -> Vec<(&'static str, &Path)> {
         ("SCRYNED_CONFIG", &world.paths.settings),
         ("SCRYNED_RUNTIME_DIR", &world.paths.runtime),
         ("SCRYNED_TEST_TRASH_DIR", world.trash()),
+        ("SCRYNED_TEST_OPENER", world.opener_record()),
         ("SCRYNE_CLIENT_DIR", &world.client),
     ]
 }
@@ -159,6 +161,7 @@ mod tests {
             "SCRYNED_CONFIG",
             "SCRYNED_RUNTIME_DIR",
             "SCRYNED_TEST_TRASH_DIR",
+            "SCRYNED_TEST_OPENER",
             "SCRYNE_CLIENT_DIR",
         ];
         for name in expected {

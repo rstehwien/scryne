@@ -1586,6 +1586,33 @@ pub struct Deleted {
     pub effect: DeleteEffect,
 }
 
+/// How `host.open` opens an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenMode {
+    /// With the host's default application.
+    Default,
+    /// In the host's file manager, selected.
+    Show,
+}
+
+/// `host.open`: a file or folder opened on the daemon's host, or shown in
+/// its file manager. An executable item opens in `default` mode only with
+/// `allowExecutable`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostOpen {
+    pub operation_id: Id,
+    pub deadline_ms: Count,
+    pub location: Location,
+    pub mode: OpenMode,
+    pub allow_executable: bool,
+}
+
+/// `host.open`'s result: the host's opener accepted the request.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopeOpen {
@@ -1703,6 +1730,7 @@ mutation!(
     TerminalEnd,
     FileMkdir,
     FileDelete,
+    HostOpen,
 );
 
 /// A result whose schema the reference leaves open.
@@ -1892,6 +1920,7 @@ methods! {
     "file.rename" => FileRename(FileRename) -> Renamed, Job;
     "file.copy" => FileCopy(FileCopy) -> Copied, Job;
     "file.delete" => FileDelete(FileDelete) -> Deleted, Mutation;
+    "host.open" => HostOpen(HostOpen) -> Opened, Mutation;
     "scope.open" => ScopeOpen(ScopeOpen) -> ScopeOpened, Query;
     "scope.resolve" => ScopeResolve(ScopeResolve) -> Resolved, Query;
     "scope.close" => ScopeClose(ScopeRef) -> Closed, Query;
@@ -2019,9 +2048,27 @@ mod tests {
         assert!(round_trip_result("file.mkdir", made).is_ok());
     }
 
+    /// `host.open` is a mutation whose mode and `allowExecutable` are
+    /// required, and whose result is an empty object.
+    #[test]
+    fn host_open_takes_a_location_a_mode_and_the_executable_flag() {
+        let at = json!({"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"a.txt"}]});
+        let open = json!({"operationId":"o","deadlineMs":5,"location":at,"mode":"show","allowExecutable":false});
+        let call = Call::decode("host.open", object(open)).unwrap();
+        assert_eq!(call.class(), Class::Mutation);
+        assert!(matches!(&call, Call::HostOpen(HostOpen { mode: OpenMode::Show, allow_executable: false, .. })));
+        let missing = json!({"operationId":"o","deadlineMs":5,"location":at,"mode":"default"});
+        assert_eq!(Call::decode("host.open", object(missing)).unwrap_err().code, -32602);
+        let stray = json!({"operationId":"o","deadlineMs":5,"location":at,"mode":"run","allowExecutable":true});
+        assert_eq!(Call::decode("host.open", object(stray)).unwrap_err().code, -32602);
+        let opened = json!({"operation":{"operationId":"o","method":"host.open","state":"succeeded",
+            "disposition":"committed","acceptedAt":"2026-12-09T00:00:00.000Z","retainUntil":null,"value":{}}});
+        assert!(round_trip_result("host.open", opened).is_ok());
+    }
+
     #[test]
     fn every_method_has_a_class() {
-        assert_eq!(METHODS.len(), 74);
+        assert_eq!(METHODS.len(), 75);
         assert!(METHODS.iter().all(|method| class(method).is_some()));
     }
 }

@@ -1,8 +1,10 @@
-//! The host boundary: this machine's clipboard, OSC 52 copies through the
-//! terminal, Open in default app and Show in file manager. The model asks
-//! with an [`Action`]; only [`Host::perform`] touches the clipboard, the
-//! terminal's output or a desktop opener. Tests check what would be sent:
-//! [`command`] for each platform and [`osc52`] for the bytes.
+//! The host boundary: this machine's clipboard and OSC 52 copies through
+//! the terminal, and Open in default app and Show in file manager, which
+//! the workspace's daemon carries out on its own host (`host.open`). The
+//! model asks for a copy or paste with an [`Action`]; only
+//! [`Host::perform`] touches the clipboard or the terminal's output. Tests
+//! check what would be sent: [`osc52`] for the bytes, and [`Open::params`]
+//! and [`opened`] for `host.open`. `scry tui` opens nothing itself.
 //!
 //! Where `scry tui` runs decides the clipboard, not the workspace a text
 //! comes from (020 questions 04, 1): it has a clipboard of its own unless
@@ -11,12 +13,14 @@
 //! dialog; Paste reads it, else says to use the terminal's own paste.
 
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::io::Write;
-use std::path::{Path, PathBuf};
 
 use crossterm::Command as _;
 use crossterm::clipboard::CopyToClipboard;
+use scryne_protocol::methods::{Accepted, OpenMode};
+use scryne_protocol::rpc::{ErrorKind, RpcError};
+use scryne_protocol::types::{Location, OperationState};
+use serde_json::{Value, json};
 
 /// What the model asks of the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,14 +31,9 @@ pub enum Action {
     Copy { text: String, what: String },
     /// Read this machine's clipboard, to paste where the model asked.
     Paste,
-    /// Open a file of a workspace on this machine in its default application.
-    Open(PathBuf),
-    /// Show a file or folder of a workspace on this machine in the file
-    /// manager, selected.
-    Reveal(PathBuf),
 }
 
-/// A desktop family, by how it opens and reveals.
+/// A desktop family, by how it names its file manager.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     MacOs,
@@ -60,57 +59,6 @@ impl Platform {
             Self::MacOs => "Show in Finder",
             Self::Windows => "Show in Explorer",
             Self::Freedesktop => "Show in file manager",
-        }
-    }
-}
-
-/// A `file://` URI for an absolute path, as the freedesktop interface takes it.
-fn file_uri(path: &str) -> String {
-    let mut uri = String::from("file://");
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
-            uri.push(char::from(byte));
-        } else {
-            let _ = write!(uri, "%{byte:02X}");
-        }
-    }
-    uri
-}
-
-/// The program and arguments that open or reveal `path` on a platform, as
-/// the `opener` crate carries them out: `open`, `start` or `xdg-open` to
-/// open; `open -R`, `explorer /select,` or the freedesktop `ShowItems` call
-/// to reveal, which falls back to opening the parent folder when no file
-/// manager answers. On Windows `opener` calls the shell functions these
-/// commands stand for. `None` for a copy.
-pub fn command(platform: Platform, action: &Action) -> Option<Vec<String>> {
-    let words = |words: &[&str]| words.iter().map(|word| (*word).to_string()).collect();
-    match action {
-        Action::Copy { .. } | Action::Paste => None,
-        Action::Open(path) => {
-            let path = path.to_string_lossy();
-            Some(match platform {
-                Platform::MacOs => words(&["open", &path]),
-                Platform::Windows => words(&["cmd", "/c", "start", "", &path]),
-                Platform::Freedesktop => words(&["xdg-open", &path]),
-            })
-        }
-        Action::Reveal(path) => {
-            let path = path.to_string_lossy();
-            Some(match platform {
-                Platform::MacOs => words(&["open", "-R", &path]),
-                Platform::Windows => words(&["explorer", &format!("/select,{path}")]),
-                Platform::Freedesktop => words(&[
-                    "dbus-send",
-                    "--session",
-                    "--dest=org.freedesktop.FileManager1",
-                    "--type=method_call",
-                    "/org/freedesktop/FileManager1",
-                    "org.freedesktop.FileManager1.ShowItems",
-                    &format!("array:string:{}", file_uri(&path)),
-                    "string:",
-                ]),
-            })
         }
     }
 }
@@ -195,18 +143,6 @@ pub fn route(clipboard: bool, terminal: &Terminal) -> Route {
         Some(reason) => Route::Dialog(reason),
         None => Route::Osc52,
     }
-}
-
-/// File types the host would run rather than open: Open asks first.
-pub fn runs_program(path: &str) -> Option<String> {
-    const PROGRAMS: [&str; 17] = [
-        "sh", "bash", "zsh", "fish", "command", "tool", "app", "exe", "bat", "cmd", "com", "ps1", "msi", "jar",
-        "desktop", "appimage", "run",
-    ];
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let (_, extension) = name.rsplit_once('.')?;
-    let extension = extension.to_ascii_lowercase();
-    PROGRAMS.contains(&extension.as_str()).then(|| format!(".{extension} files are programs"))
 }
 
 /// Whether `scry tui` runs over SSH, by the variables `sshd` sets; there
@@ -325,20 +261,88 @@ impl Host {
                 },
                 Err(why) => Outcome::Failed(paste_hint(&why)),
             },
-            Action::Open(path) => match opener::open(path) {
-                Ok(()) => Outcome::Done(format!("Opened {}", name(path))),
-                Err(error) => Outcome::Failed(format!("Opening {} failed: {error}", name(path))),
-            },
-            Action::Reveal(path) => match opener::reveal(path) {
-                Ok(()) => Outcome::Done(format!("Showed {} in the file manager", name(path))),
-                Err(error) => Outcome::Failed(format!("Showing {} failed: {error}", name(path))),
-            },
         }
     }
 }
 
-fn name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+/// Open in default app or Show in file manager, asked of the workspace's
+/// daemon as `host.open`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    /// The item, as the daemon locates it.
+    pub location: Location,
+    /// The item's path on the daemon's host, for what the notice says.
+    pub path: String,
+    pub mode: OpenMode,
+    /// Set once the user confirmed opening an executable item.
+    pub allow_executable: bool,
+}
+
+impl Open {
+    /// `host.open`'s parameters, without the mutation fields.
+    pub fn params(&self) -> Value {
+        json!({"location": self.location, "mode": self.mode, "allowExecutable": self.allow_executable})
+    }
+
+    /// The item's name: the path's last component.
+    pub fn name(&self) -> &str {
+        self.path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(&self.path)
+    }
+
+    /// What the notice says once the host's opener took it.
+    pub fn done(&self) -> String {
+        match self.mode {
+            OpenMode::Default => format!("Opened {}", self.name()),
+            OpenMode::Show => format!("Showed {} in the file manager", self.name()),
+        }
+    }
+
+    /// What the notice says when it failed.
+    pub fn failed(&self, why: &str) -> String {
+        match self.mode {
+            OpenMode::Default => format!("Opening {} failed: {why}", self.name()),
+            OpenMode::Show => format!("Showing {} failed: {why}", self.name()),
+        }
+    }
+}
+
+/// How a `host.open` ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opened {
+    Done,
+    /// The item is a program: the daemon asks for confirmation first.
+    Executable(String),
+    /// The daemon's host has no desktop session for its user.
+    NoDesktop(String),
+    Failed(String),
+}
+
+/// A `host.open` reply read: `conflict` with reason `executable` asks,
+/// `unsupported` with reason `no-desktop` disables opening.
+pub fn opened(reply: Result<Value, RpcError>) -> Opened {
+    let error = match reply {
+        Err(error) => error,
+        Ok(value) => match serde_json::from_value::<Accepted>(value) {
+            Err(error) => return Opened::Failed(format!("an unreadable reply: {error}")),
+            Ok(Accepted { operation }) => match operation.state {
+                OperationState::Succeeded => return Opened::Done,
+                OperationState::Failed | OperationState::Cancelled => match operation.error {
+                    Some(error) => error,
+                    None => return Opened::Failed("it failed".into()),
+                },
+                OperationState::Accepted | OperationState::Running | OperationState::Unknown => {
+                    return Opened::Failed("the outcome is unknown".into());
+                }
+            },
+        },
+    };
+    let data = error.data.as_deref();
+    let reason = data.and_then(|data| data.details.as_ref()).and_then(|details| details.get("reason"));
+    match (data.map(|data| data.kind), reason.and_then(Value::as_str)) {
+        (Some(ErrorKind::Conflict), Some("executable")) => Opened::Executable(error.message),
+        (Some(ErrorKind::Unsupported), Some("no-desktop")) => Opened::NoDesktop(error.message),
+        _ => Opened::Failed(error.message),
+    }
 }
 
 /// What an action would do, for `--snapshot`, which never performs one.
@@ -348,7 +352,6 @@ pub fn describe(action: &Action) -> String {
             format!("copy {what} {text:?} to this machine's clipboard, or OSC 52 {:?}", osc52(text))
         }
         Action::Paste => "paste from this machine's clipboard".into(),
-        other => command(Platform::THIS, other).map(|words| format!("run {words:?}")).unwrap_or_default(),
     }
 }
 
@@ -357,32 +360,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_platform_opens_and_reveals_with_its_own_command() {
-        let open = Action::Open(PathBuf::from("/w/atlas/README.md"));
-        let reveal = Action::Reveal(PathBuf::from("/w/atlas/my notes.md"));
-        assert_eq!(command(Platform::MacOs, &open).unwrap(), ["open", "/w/atlas/README.md"]);
-        assert_eq!(command(Platform::MacOs, &reveal).unwrap(), ["open", "-R", "/w/atlas/my notes.md"]);
-        assert_eq!(command(Platform::Freedesktop, &open).unwrap(), ["xdg-open", "/w/atlas/README.md"]);
-        assert_eq!(
-            command(Platform::Freedesktop, &reveal).unwrap(),
-            [
-                "dbus-send",
-                "--session",
-                "--dest=org.freedesktop.FileManager1",
-                "--type=method_call",
-                "/org/freedesktop/FileManager1",
-                "org.freedesktop.FileManager1.ShowItems",
-                "array:string:file:///w/atlas/my%20notes.md",
-                "string:"
-            ]
-        );
-        let windows = Action::Reveal(PathBuf::from(r"C:\w\atlas\README.md"));
-        assert_eq!(command(Platform::Windows, &windows).unwrap(), ["explorer", r"/select,C:\w\atlas\README.md"]);
-        let windows = Action::Open(PathBuf::from(r"C:\w\atlas\README.md"));
-        assert_eq!(command(Platform::Windows, &windows).unwrap(), ["cmd", "/c", "start", "", r"C:\w\atlas\README.md"]);
+    fn each_platform_names_its_file_manager() {
         assert_eq!(Platform::MacOs.reveal_label(), "Show in Finder");
         assert_eq!(Platform::Windows.reveal_label(), "Show in Explorer");
         assert_eq!(Platform::Freedesktop.reveal_label(), "Show in file manager");
+    }
+
+    fn open(mode: OpenMode, path: &str) -> Open {
+        let location = serde_json::from_value(json!({"workspaceId": "w1", "rootId": "r1",
+            "segments": [{"encoding": "utf8", "value": "run.sh"}]}))
+        .unwrap();
+        Open { location, path: path.into(), mode, allow_executable: false }
+    }
+
+    /// `host.open`'s parameters, and its replies: done, an executable to
+    /// confirm, no desktop, another failure.
+    #[test]
+    fn host_open_is_asked_of_the_daemon_and_its_replies_read() {
+        let show = open(OpenMode::Show, "/w/atlas/run.sh");
+        assert_eq!(
+            show.params(),
+            json!({"location": {"workspaceId": "w1", "rootId": "r1",
+                "segments": [{"encoding": "utf8", "value": "run.sh"}]}, "mode": "show", "allowExecutable": false})
+        );
+        assert_eq!(show.done(), "Showed run.sh in the file manager");
+        assert_eq!(open(OpenMode::Default, r"C:\w\run.bat").done(), "Opened run.bat");
+        let operation = |state: &str, error: Value| {
+            let mut operation = json!({"operationId": "o", "method": "host.open", "state": state,
+                "disposition": "none", "acceptedAt": "2026-12-09T00:00:00.000Z", "retainUntil": null});
+            if state == "succeeded" {
+                operation["value"] = json!({});
+            } else {
+                operation["error"] = error;
+            }
+            Ok(json!({"operation": operation}))
+        };
+        assert_eq!(opened(operation("succeeded", Value::Null)), Opened::Done);
+        let executable = json!({"code": -32005, "message": "run.sh: it is marked executable, so opening it may run it",
+            "data": {"kind": "conflict", "retry": "never", "details": {"reason": "executable"}}});
+        assert_eq!(
+            opened(operation("failed", executable)),
+            Opened::Executable("run.sh: it is marked executable, so opening it may run it".into())
+        );
+        let no_desktop = json!({"code": -32012, "message": "no desktop session",
+            "data": {"kind": "unsupported", "retry": "never", "details": {"reason": "no-desktop"}}});
+        assert_eq!(opened(operation("failed", no_desktop)), Opened::NoDesktop("no desktop session".into()));
+        let io = json!({"code": -32014, "message": "xdg-open: no handler",
+            "data": {"kind": "io", "retry": "never", "details": {"reason": "io"}}});
+        assert_eq!(opened(operation("failed", io)), Opened::Failed("xdg-open: no handler".into()));
+        assert_eq!(opened(Err(RpcError::method_not_found())), Opened::Failed(RpcError::method_not_found().message));
     }
 
     #[test]
@@ -467,14 +493,6 @@ mod tests {
         assert_eq!(host.perform(&copy, &mut out), Outcome::Done("Copied the test text to the clipboard".into()));
         assert!(out.is_empty(), "no OSC 52 with a clipboard");
         assert_eq!(host.perform(&Action::Paste, &mut Vec::new()), Outcome::Pasted(text));
-    }
-
-    #[test]
-    fn programs_are_told_apart_by_their_extension() {
-        assert!(runs_program("/w/build.sh").is_some());
-        assert!(runs_program(r"C:\w\setup.EXE").is_some());
-        assert_eq!(runs_program("/w/README.md"), None);
-        assert_eq!(runs_program("/w/Makefile"), None);
     }
 
     #[test]

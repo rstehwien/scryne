@@ -22,6 +22,11 @@ pub struct Paths {
     /// from `SCRYNED_TEST_PROTOCOL_VERSION` (`MAJOR.MINOR`), so a test sees
     /// a mismatch without another build.
     pub test_version: Option<Version>,
+    /// For tests only: a file where the daemon records each `host.open`
+    /// request as a JSON line instead of opening anything, from
+    /// `SCRYNED_TEST_OPENER`. A daemon a test starts never opens a window
+    /// on the developer's desktop.
+    pub test_opener: Option<PathBuf>,
 }
 
 impl Paths {
@@ -43,7 +48,8 @@ impl Paths {
         let runtime = overridden(env, "SCRYNED_RUNTIME_DIR")?.unwrap_or_else(|| state.join("run"));
         let test_trash = overridden(env, "SCRYNED_TEST_TRASH_DIR")?;
         let test_version = claimed(env, "SCRYNED_TEST_PROTOCOL_VERSION")?;
-        Ok(Self { settings, state, runtime, test_trash, test_version })
+        let test_opener = overridden(env, "SCRYNED_TEST_OPENER")?;
+        Ok(Self { settings, state, runtime, test_trash, test_version, test_opener })
     }
 
     pub fn descriptor(&self) -> PathBuf {
@@ -156,6 +162,10 @@ mod tests {
         let claimed = paths(&[("HOME", "/h"), ("SCRYNED_TEST_PROTOCOL_VERSION", "0.4")]).unwrap().test_version;
         assert_eq!(claimed, Some(Version { major: 0, minor: 4 }));
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_PROTOCOL_VERSION", "4")]).is_err());
+        assert_eq!(p.test_opener, None, "the host's own opener unless a test names a record file");
+        let opener = paths(&[("HOME", "/h"), ("SCRYNED_TEST_OPENER", "/o.jsonl")]).unwrap().test_opener;
+        assert_eq!(opener, Some(PathBuf::from("/o.jsonl")));
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_OPENER", "o.jsonl")]).is_err());
     }
 
     #[cfg(target_os = "linux")]

@@ -1,8 +1,10 @@
 //! Spec 021's protocol 0.3 end to end: a daemon that claims another
 //! protocol version (`SCRYNED_TEST_PROTOCOL_VERSION`) is refused with both
 //! versions by `scry` and on its workspace's band in `scry tui`, while every
-//! other workspace, the local configuration and drafts stay usable. Every
-//! daemon here is a test's own.
+//! other workspace, the local configuration and drafts stay usable; and
+//! Show in file manager and Open in default app asked of a workspace's own
+//! daemon (`host.open`), whose opener seam (`SCRYNED_TEST_OPENER`) records
+//! them and opens nothing. Every daemon here is a test's own.
 
 use scryne_integration_tests::{ChildDaemon, Key, Sandbox, World, err};
 use scryne_protocol::types::VERSION;
@@ -72,4 +74,44 @@ fn a_mismatched_workspace_shows_both_versions_on_its_band_while_another_works() 
     tty.wait_for("Edited beside a mismatch. ");
     sandbox.wait_for_draft("Edited beside a mismatch. ");
     tty.wait_for("the daemon protocol 0.4");
+}
+
+/// `path` as a daemon's opener seam records it: without Windows' `\\?\`.
+fn native(path: &std::path::Path) -> String {
+    scryned::names::display(path)
+}
+
+/// Host open (spec 021): Show in file manager on beta's README.md reaches
+/// beta's daemon, whose opener seam records it, and alpha's opens nothing;
+/// Open in default app on a program asks first, and Enter opens it on beta.
+#[test]
+fn show_in_file_manager_on_beta_reaches_betas_opener_and_open_on_a_program_asks_first() {
+    let sandbox = Sandbox::new();
+    let beacon = sandbox.beta.work.join("beacon");
+    let program = if cfg!(windows) { "build.bat" } else { "build.sh" };
+    std::fs::write(beacon.join(program), "echo built\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(beacon.join(program), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tty = sandbox.started(120, 32);
+    tty.click(tty.shot().locate("beacon"));
+    tty.key(Key::Right);
+    tty.wait_for("FILES");
+    tty.click(tty.wait_for("· README.md").locate("README.md"));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('m')]);
+    tty.wait_for("Showed README.md in the file manager");
+    let shown = serde_json::json!({"mode": "show", "path": native(&beacon.join("README.md"))});
+    assert_eq!(sandbox.beta.opened(), std::slice::from_ref(&shown));
+    assert_eq!(sandbox.alpha.opened(), Vec::<serde_json::Value>::new(), "alpha's daemon opened nothing");
+
+    tty.click(tty.wait_for(program).locate(program));
+    tty.keys(&[Key::Ctrl('k'), Key::Char('f'), Key::Char('a')]);
+    tty.wait_for("opening it may run it. Enter opens it");
+    assert_eq!(sandbox.beta.opened(), std::slice::from_ref(&shown), "nothing opened before the answer");
+    tty.key(Key::Enter);
+    tty.wait_for(&format!("Opened {program}"));
+    let opened = serde_json::json!({"mode": "default", "path": native(&beacon.join(program))});
+    assert_eq!(sandbox.beta.opened(), [shown, opened]);
 }

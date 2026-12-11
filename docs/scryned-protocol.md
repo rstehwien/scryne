@@ -1269,6 +1269,59 @@ native identity plus the final name compared under that volume's case rules, so
 saves through nested roots, two roots or case aliases of one file take the same
 lock.
 
+### Opening on the host
+
+| Method | Parameters | Result and semantics |
+| --- | --- | --- |
+| `host.open` | Mutation fields; `location: Location, mode: "default"\|"show", allowExecutable: boolean` | `{}` once the host's opener accepted the request; `default` opens the file or folder with the host's default application; `show` opens the host's file manager with the item selected; deduplicates by operation ID |
+
+A client opens a workspace's files on that workspace's host, its own machine
+included, only through `host.open`. The location resolves inside a registered
+root as other file requests do: another workspace's location or an unknown root
+is `notFound`, and an item whose resolved path lies outside every root, through
+a link, is `unsupported`. A repeated operation ID returns the stored outcome
+and opens nothing again.
+
+The daemon runs `open`/`open -R` on macOS, `ShellExecute` or
+`explorer /select,` on Windows, and `xdg-open` or the freedesktop
+`FileManager1.ShowItems` call elsewhere (the item's folder opens with
+`xdg-open` when no file manager answers), with its captured login environment
+plus the desktop session's display variables. The item's path reaches each
+program as one argument, never through a shell. The request is accepted when
+the program exits successfully or is still running after five seconds; one that
+fails sooner fails `io` with its error output (Explorer's exit status, which says nothing, is not read).
+
+Without a desktop session for the daemon user it returns `unsupported` with
+`details.reason: "no-desktop"` and opens nothing. A macOS daemon has one when
+its user owns the console (`/dev/console`), a Windows daemon when it runs on a
+visible window station (an interactive logon, not a service or an SSH
+session), and any other daemon when `WAYLAND_DISPLAY` or `DISPLAY` is set in
+its own environment, its captured login environment or the systemd user
+manager's (`systemctl --user show-environment`, read again for each request,
+so a daemon started before the user logged in finds the later session); the
+display variables (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`,
+`DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, `XDG_CURRENT_DESKTOP`,
+`XDG_SESSION_TYPE`, `XDG_SESSION_DESKTOP`, `DESKTOP_SESSION`) come from the
+first of those that names a display.
+
+In `default` mode, when `allowExecutable` is false and the item is of a type
+the host executes (a Unix file with an execute bit, a macOS `.app` or
+`.command`, a Linux `.desktop` entry, a Windows `PATHEXT` extension, shortcut
+(`.lnk`, `.url`) or installer (`.msi`, `.msp`, `.msix`, `.msixbundle`,
+`.appx`, `.appxbundle`)), the daemon opens nothing and returns `conflict` with
+`details.reason: "executable"`; the client confirms and repeats the request
+with `allowExecutable: true`. A link counts by its own name and its target's.
+`show` never executes the item.
+
+```json
+{"jsonrpc":"2.0","id":"h1","method":"host.open","params":{"operationId":"opH1","deadlineMs":10000,"location":{"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"README.md"}]},"mode":"show","allowExecutable":false}}
+{"jsonrpc":"2.0","id":"h1","result":{"operation":{"operationId":"opH1","method":"host.open","state":"succeeded","disposition":"committed","acceptedAt":"2026-12-11T10:00:00.000Z","retainUntil":"2026-12-12T10:00:00.000Z","value":{}}}}
+{"jsonrpc":"2.0","id":"h2","method":"host.open","params":{"operationId":"opH2","deadlineMs":10000,"location":{"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"build.sh"}]},"mode":"default","allowExecutable":false}}
+{"jsonrpc":"2.0","id":"h2","result":{"operation":{"operationId":"opH2","method":"host.open","state":"failed","disposition":"none","acceptedAt":"2026-12-11T10:00:01.000Z","retainUntil":"2026-12-12T10:00:01.000Z","error":{"code":-32005,"message":"build.sh: it is marked executable, so opening it may run it","data":{"kind":"conflict","retry":"resync","operationId":"opH2","details":{"reason":"executable"}}}}}}
+{"jsonrpc":"2.0","id":"h3","method":"host.open","params":{"operationId":"opH3","deadlineMs":10000,"location":{"workspaceId":"w1","rootId":"r1","segments":[{"encoding":"utf8","value":"build.sh"}]},"mode":"default","allowExecutable":true}}
+{"jsonrpc":"2.0","id":"h3","result":{"operation":{"operationId":"opH3","method":"host.open","state":"succeeded","disposition":"committed","acceptedAt":"2026-12-11T10:00:04.000Z","retainUntil":"2026-12-12T10:00:04.000Z","value":{}}}}
+```
+
 ### Save state machine
 
 `file.save` has Mutation fields plus:

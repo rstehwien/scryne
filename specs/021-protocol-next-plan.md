@@ -773,8 +773,8 @@ already covers Homebrew's Git and the tools dialog).
 Goal: Open in default app and Show in file manager go through `host.open` on every workspace, this machine's included.
 
 ### Tasks
-- [ ] `scryne-protocol`: `host.open` (mutation; `location`, `mode`, `allowExecutable`).
-- [ ] `scryned`: an `Opener` adapter in `server::Adapters`, beside
+- [x] `scryne-protocol`: `host.open` (mutation; `location`, `mode`, `allowExecutable`).
+- [x] `scryned`: an `Opener` adapter in `server::Adapters`, beside
       `spawner` and `disk`.
   - macOS runs `open` and `open -R`.
   - Windows calls `ShellExecuteW` and `explorer /select,`.
@@ -783,22 +783,22 @@ Goal: Open in default app and Show in file manager go through `host.open` on eve
   - It runs with the captured login environment plus the desktop
     session's display variables. With no desktop session it returns
     `unsupported`, reason `no-desktop`.
-- [ ] In `default` mode an executable item (an execute bit, `.app`,
+- [x] In `default` mode an executable item (an execute bit, `.app`,
       `.command`, `.desktop`, a `PATHEXT` extension, a shortcut or an
       installer) gets `conflict`, reason `executable`, unless
       `allowExecutable` is set. `show` never executes. Locations resolve
       inside roots, as other file requests do, and requests deduplicate by
       operation ID.
-- [ ] `SCRYNED_TEST_OPENER=<file>` records each request as a JSON line
+- [x] `SCRYNED_TEST_OPENER=<file>` records each request as a JSON line
       and opens nothing. `World` sets it for every test daemon.
-- [ ] `scry tui` `tui/host.rs`: `Open` and `Reveal` become `host.open`
+- [x] `scry tui` `tui/host.rs`: `Open` and `Reveal` become `host.open`
       calls on the workspace's connection. An `executable` conflict asks,
       then repeats with `allowExecutable`. A `no-desktop` reply disables
       both for that workspace, with its reason, until it reconnects.
       `opener` and `runs_program` leave `scry`.
-- [ ] `.github/workflows/ci.yml`: `SCRYNE_TEST_REAL_OPENER: "1"` on the
+- [x] `.github/workflows/ci.yml`: `SCRYNE_TEST_REAL_OPENER: "1"` on the
       macOS and Windows runners.
-- [ ] Docs: Files gains `host.open`; `scryned-protocol-next.md` loses
+- [x] Docs: Files gains `host.open`; `scryned-protocol-next.md` loses
       Host open.
 
 ### Acceptance criteria
@@ -827,6 +827,113 @@ Goal: Open in default app and Show in file manager go through `host.open` on eve
 ### Notes
 - Item paths reach `xdg-open` and `explorer` as single arguments, never
   through a shell.
+
+### Evidence
+
+Modules changed:
+- `scryne-protocol` `methods.rs`: `host.open` (`HostOpen`, `OpenMode`,
+  `Opened`), a mutation; 75 methods.
+- `scryned`: new `opener.rs` (the `Opener` trait; `NativeOpener`;
+  `Recorder`, the seam; pure `invocation`, `executable`,
+  `display_variables`, `file_uri`; the `host.open` handler: the location
+  resolved inside a root, then no desktop, then the executable rule, then
+  the opener, on a blocking thread through the operation store); new
+  `platform/windows/desktop.rs` (visible window station, `ShellExecuteW`);
+  `platform/mod.rs` and `platform/unix/mod.rs` (`desktop_session`, macOS's
+  console owner; `shell_open`); `paths.rs` (`test_opener` from
+  `SCRYNED_TEST_OPENER`); `daemon.rs` (the recorder when it is set);
+  `server/mod.rs` (`Adapters.opener`, `Shared.opener`; `Shared::new` and
+  `with_spawner` take a no-desktop recorder in the state directory);
+  `server/dispatch.rs`; `Cargo.toml` (`windows-sys` features).
+- `scry`: `tui/host.rs` (`Action::Open`/`Reveal`, `command`,
+  `runs_program` and `opener` gone; `Open`, `Opened`, `opened`);
+  `tui/attachments.rs` (`Command::Open` sends `host.open`);
+  `tui/model.rs` (`Update::Opened`, `Workspace.no_desktop`, cleared by any
+  link change); `tui/app/connection.rs` (the notice, the confirmation, the
+  disabling); `tui/actions.rs` (`host_open` for every workspace; Open and
+  Show need a live workspace with a desktop); `tui/app/keys.rs`
+  (`Overlay::Confirm` carries an `Effect`); `tui/commands.rs` (details
+  say "Its host's"); `Cargo.toml` (`opener` removed).
+- Tests' harness: `integration-tests` `world.rs` (`SCRYNED_TEST_OPENER`
+  for every world daemon, `opener_record`, `opened`), `sshd.rs`,
+  `inprocess.rs`; `.github/workflows/ci.yml` (`SCRYNE_TEST_REAL_OPENER`
+  on macOS and Windows).
+- Docs: `scryned-protocol.md` gains Opening on the host (method, rules,
+  desktop rule, executable rule, an exchange the golden test decodes);
+  `scryned-protocol-next.md` loses Host open and its acceptance bullet;
+  `tui-design.md` links the new section; `platform-testing.md` H2 points
+  at the new tests.
+
+Desktop session rule chosen (Risks): macOS, the daemon's user owns
+`/dev/console`; Windows, the daemon's window station is visible
+(`WSF_VISIBLE`), so a service or an SSH session has none; elsewhere
+`WAYLAND_DISPLAY` or `DISPLAY` in the daemon's own environment, then the
+captured login environment, then `systemctl --user show-environment`, read
+per request so a daemon started before login finds the later session.
+
+Tests added:
+- `scryne-protocol` `host_open_takes_a_location_a_mode_and_the_executable_flag`.
+- `scryned` `opener::tests::each_platform_opens_and_shows_with_its_own_command`,
+  `a_file_uri_encodes_every_byte_but_unreserved_ones_and_slashes`,
+  `unix_hosts_count_an_execute_bit_and_their_launchers`,
+  `windows_counts_pathext_shortcuts_and_installers`,
+  `display_variables_come_from_the_first_source_naming_a_display`,
+  `the_user_managers_environment_is_read_line_by_line`,
+  `the_recorder_writes_a_json_line_per_request_and_can_have_no_desktop`;
+  `paths::tests` extended for `SCRYNED_TEST_OPENER`.
+- `scryned/tests/host.rs`: `default_and_show_reach_the_opener_with_the_native_path`,
+  `an_executable_opens_only_when_allowed_and_show_never_asks`,
+  `without_a_desktop_session_nothing_opens_and_no_desktop_is_the_reason`,
+  `a_repeated_operation_opens_once_and_a_location_outside_the_roots_is_refused`,
+  `the_real_opener_shows_and_opens_a_text_file` (only with
+  `SCRYNE_TEST_REAL_OPENER=1`).
+- `scry` `host::tests::host_open_is_asked_of_the_daemon_and_its_replies_read`,
+  `each_platform_names_its_file_manager`;
+  `app::tests::a_host_with_no_desktop_disables_open_and_show_until_it_reconnects`.
+- `tests/protocol.rs`
+  `show_in_file_manager_on_beta_reaches_betas_opener_and_open_on_a_program_asks_first`.
+
+Test count: 1136 before, 1151 after (`cargo test --workspace`, Linux).
+
+Expected text changed, each because the behaviour changed:
+- `app::tests::file_actions_copy_open_and_reveal_through_the_host_boundary`
+  renamed `file_actions_copy_through_the_host_boundary_and_open_and_show_through_the_daemon`:
+  Open and Show are `host.open` link commands.
+- `app::tests::opening_a_program_asks_first`: the daemon's `executable`
+  conflict asks, and Enter sends `allowExecutable`.
+- `app::tests::a_remote_workspace_disables_open_and_show_with_the_reason`
+  replaced by `a_remote_workspace_opens_and_shows_on_its_own_host`.
+- `host::tests::each_platform_opens_and_reveals_with_its_own_command` and
+  `programs_are_told_apart_by_their_extension` moved to `scryned`'s
+  `opener` tests; `sshd::tests` lists `SCRYNED_TEST_OPENER`; test
+  `Adapters` and `Paths` gain `opener` and `test_opener`.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D warnings`)
+pass; `cargo test --workspace` pass (1151); wasm32 `scryne-protocol` pass;
+wasm32 `scryne-client` pass; Windows clippy pass; Windows build pass;
+`cargo audit` pass (8 allowed warnings, 11 before: `opener`'s tree left);
+`cargo deny check licenses` pass.
+
+Drafts used: none.
+
+Deviations:
+- `windows-sys` also gains `Win32_UI_WindowsAndMessaging` (`ShellExecuteW`
+  is gated on it in 0.61) and `Win32_System_StationsAndDesktops` (the
+  window station check); no new crate.
+- The `ShowItems` call adds `--print-reply`, so a missing file manager is
+  seen and the item's folder opens with `xdg-open` instead.
+- A program still running after five seconds counts as accepted; Explorer's
+  exit status is not read.
+- With no desktop and an executable item, `no-desktop` answers first.
+- `no-desktop` clears on any link change of the workspace, not only on
+  reconnect.
+- The Show label stays this machine's (`Show in Finder` and so on), as
+  before.
+- The real-opener test runs in-process with `NativeOpener` in
+  `scryned/tests/host.rs`.
+
+Developer observations added to Phase 16: none (its rows already cover the
+Linux desktop, the file manager's selection and a daemon started at login).
 
 ## Phase 07 - Resize admission
 

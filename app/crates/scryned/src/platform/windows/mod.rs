@@ -1,10 +1,13 @@
 //! Windows adapters: pseudoconsole terminals in job objects, DACL-protected
 //! storage, handle-based file identity and detached launch.
 
+pub mod desktop;
 pub mod fs;
 pub mod launch;
 pub mod pty;
 pub mod storage;
+
+pub use desktop::desktop_session;
 
 use std::ffi::OsStr;
 use std::io;

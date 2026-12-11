@@ -594,7 +594,7 @@ impl Cmd {
                     Files,
                     'a',
                     Needs::Path,
-                    "This machine's default application",
+                    "Its host's default application",
                 )
             },
             Self::ShowInFileManager => Meta {
@@ -605,7 +605,7 @@ impl Cmd {
                     Files,
                     'm',
                     Needs::Path,
-                    "This machine's file manager, with the item selected",
+                    "Its host's file manager, with the item selected",
                 )
             },
             Self::RevealInFiles => Meta {

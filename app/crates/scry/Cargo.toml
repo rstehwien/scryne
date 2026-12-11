@@ -24,8 +24,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # `scry tui`'s Preview diagrams: Mermaid to SVG, rasterized by `resvg`. No CLI
 # and no PNG writer of its own.
 mermaid-rs-renderer = { version = "0.3", default-features = false }
-# `scry tui`'s Open in default app and Show in file manager, on this machine.
-opener = { version = "0.9", features = ["reveal"] }
 # `scry tui`'s Markdown parsing with source byte ranges; Scry renders it.
 pulldown-cmark = { version = "0.13", default-features = false }
 # `scry tui`'s rendering, on the crossterm 0.29 backend. No calendar widget

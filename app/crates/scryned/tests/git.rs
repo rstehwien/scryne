@@ -16,6 +16,7 @@ use scryne_protocol::methods::CredentialSource;
 use scryne_protocol::types::{Digest, Id, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::journal::{Bounds, Journal};
+use scryned::opener::Recorder;
 use scryned::ops::Operations;
 use scryned::platform::{NativeDisk, NativeTerminals};
 use scryned::server::{self, Adapters, Shared, new_id};
@@ -122,8 +123,13 @@ fn daemon_with(settings: &Value, own_path: Option<std::ffi::OsString>) -> Daemon
     let ops = Operations::new(journal, Arc::new(|| T0));
     let id = Id::new("w1").unwrap();
     let workspace = Workspace::open(id.clone(), &dir, &settings).unwrap();
-    let adapters =
-        Adapters { spawner: Arc::new(NativeTerminals), disk: Arc::new(NativeDisk), version: VERSION, own_path };
+    let adapters = Adapters {
+        spawner: Arc::new(NativeTerminals),
+        disk: Arc::new(NativeDisk),
+        version: VERSION,
+        own_path,
+        opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
+    };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let task = scryned::git::start(&shared);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();

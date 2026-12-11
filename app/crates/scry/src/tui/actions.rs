@@ -3,9 +3,8 @@
 //! each command's handler and pickers. A target that changed or vanished is
 //! explained and never replaced by another.
 
-use std::path::PathBuf;
-
-use scryne_protocol::types::{Id, Size};
+use scryne_protocol::methods::OpenMode;
+use scryne_protocol::types::{Id, Location, Name, Size};
 use serde_json::json;
 
 use super::app::{App, Creation, Effect, Hit, Overlay, Pick, Point, nav_item};
@@ -13,7 +12,7 @@ use super::attention;
 use super::commands::{Category, Cmd, Item, Kind, LAYOUT, Needs, Target, context, context_more};
 use super::document::{DiffTarget, Presentation};
 use super::glyphs::{Glyph, GlyphSet};
-use super::host::{self, Action};
+use super::host::{Action, Open};
 use super::layout::{Request, Role};
 use super::link::{Command, Create};
 use super::menus::ContextMenu;
@@ -35,6 +34,23 @@ fn is_file(item: &Item) -> bool {
 }
 
 impl App {
+    /// Open in default app (`Default`) or Show in file manager (`Show`) of
+    /// the target's file or folder, asked of its workspace's daemon, which
+    /// opens it on its own host.
+    fn host_open(&self, target: &Target, mode: OpenMode) -> Vec<Effect> {
+        let Some(place) = self.place(&target.item) else { return Vec::new() };
+        let Some(index) = self.workspaces().iter().position(|space| space.name == place.workspace) else {
+            return Vec::new();
+        };
+        let location = Location {
+            workspace_id: self.workspaces()[index].workspace_id.clone(),
+            root_id: place.root.clone(),
+            segments: place.segments.iter().map(Name::utf8).collect(),
+        };
+        let open = Open { location, path: place.path, mode, allow_executable: false };
+        vec![Effect::Link(index, Command::Open(Box::new(open)))]
+    }
+
     /// The target of a command opened from the focused panel: the selected
     /// navigator row or attention item, or the focused view.
     pub fn capture(&self) -> Target {
@@ -226,12 +242,14 @@ impl App {
                         self.breadcrumb(target)
                     )
                 })?;
-                let local = self.workspace(&place.workspace).is_some_and(|space| space.local);
-                if matches!(cmd, Cmd::OpenDefaultApp | Cmd::ShowInFileManager) && !local {
-                    return Err(format!(
-                        "{} is not on this machine; opening on its host needs the daemon's host open request, which the next protocol adds",
-                        place.workspace
-                    ));
+                if matches!(cmd, Cmd::OpenDefaultApp | Cmd::ShowInFileManager) {
+                    let space = self.workspace(&place.workspace);
+                    if !space.is_some_and(super::model::Workspace::live) {
+                        return Err(format!("{} is not connected", place.workspace));
+                    }
+                    if let Some(why) = space.and_then(|space| space.no_desktop.as_ref()) {
+                        return Err(format!("{} opens nothing on its host: {why}", place.workspace));
+                    }
                 }
                 if cmd == Cmd::CopyRelativePath && self.relative_paths(&place).is_empty() {
                     return Err("a project root has no path relative to itself".into());
@@ -682,27 +700,8 @@ impl App {
                     self.picker("Copy relative path", "Roots holding it", choices, target);
                 }
             }
-            Cmd::OpenDefaultApp => {
-                if let Some(place) = self.place(&target.item) {
-                    let action = Action::Open(PathBuf::from(&place.path));
-                    if let Some(reason) = host::runs_program(&place.path) {
-                        self.open_overlay(Overlay::Confirm {
-                            message: format!(
-                                "{}: {reason}, so opening it may run it. Enter opens it · Esc cancels",
-                                place.path
-                            ),
-                            action,
-                        });
-                    } else {
-                        return vec![Effect::Host(action)];
-                    }
-                }
-            }
-            Cmd::ShowInFileManager => {
-                if let Some(place) = self.place(&target.item) {
-                    return vec![Effect::Host(Action::Reveal(PathBuf::from(&place.path)))];
-                }
-            }
+            Cmd::OpenDefaultApp => return self.host_open(&target, OpenMode::Default),
+            Cmd::ShowInFileManager => return self.host_open(&target, OpenMode::Show),
             Cmd::NewAgentHere | Cmd::NewShellHere => return self.profile_picker(cmd == Cmd::NewAgentHere, target),
             Cmd::TakeControl => {
                 if let Item::Session { workspace, session, .. } = &target.item

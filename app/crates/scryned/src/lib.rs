@@ -14,6 +14,7 @@ pub mod launch;
 pub mod log;
 pub mod memory;
 pub mod names;
+pub mod opener;
 pub mod ops;
 pub mod paths;
 pub mod platform;

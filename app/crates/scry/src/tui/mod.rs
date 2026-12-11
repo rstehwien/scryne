@@ -28,7 +28,7 @@
 //! | [`palette`], [`menus`] | Fuzzy pickers; the Ctrl+K menu and context menus: label-and-key rows, separators, More… | 02, 019/04, 019/06 |
 //! | [`persist`] | Client state in `tui-state.toml`, with removed workspaces, expansion, filters, Show hidden files and closed areas per project; files' languages and each project's recent files | 02, 018/04, 018/05, 018/06, 019/01, 020/06 |
 //! | [`terminal`], [`attachments`] | Terminal panels from screen rows, their selection and the history view's cursor; a worker's attachments, input and control | 03, 020/04 |
-//! | [`host`], [`places`] | The opener and clipboard boundary, the copy route by where `scry tui` runs, Paste; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07, 020/02 |
+//! | [`host`], [`places`] | The clipboard boundary, the copy route by where `scry tui` runs, Paste, and `host.open` asked of a workspace's daemon; files and folders, relative paths, profiles, where an agent or shell runs | 03, 019/07, 020/02, 021/06 |
 //! | [`document`], [`docview`] | Documents: identity, refresh timing, source mapping; opening, Temporary tabs, views; Preview's and Diff's cursor and selection through the text shown, the gutter | 04, 020/01, 020/03, 020/05–09 |
 //! | [`markdown`], [`highlight`], [`render`], [`pixels`] | Markdown with source ranges; highlighting; bounded render jobs; pixel sizes | 04, 020/06 |
 //! | [`fetch`] | A worker's file reads, watches and Git diffs | 04, 020/09 |

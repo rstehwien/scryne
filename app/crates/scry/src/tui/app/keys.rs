@@ -58,10 +58,11 @@ pub enum Overlay {
         text: String,
         reason: String,
     },
-    /// A host action that asks first, such as opening a program.
+    /// An action that asks first, such as opening a program: Enter
+    /// carries out `effect`.
     Confirm {
         message: String,
-        action: Action,
+        effect: Box<Effect>,
     },
     /// Review changes: base, draft and server texts, scrolled to `top`
     /// and, together, `left` cells sideways.
@@ -722,11 +723,11 @@ impl App {
             Overlay::FindInFiles(dialog) => self.find_in_files_key(*dialog, key),
             Overlay::SaveAs(dialog) => self.save_as_key(*dialog, key),
             Overlay::Progress { selected } => self.progress_key(selected, key.code),
-            Overlay::Confirm { message, action } => match key.code {
-                KeyCode::Enter | KeyCode::Char('y') => vec![Effect::Host(action)],
+            Overlay::Confirm { message, effect } => match key.code {
+                KeyCode::Enter | KeyCode::Char('y') => vec![*effect],
                 KeyCode::Esc | KeyCode::Char('n') => Vec::new(),
                 _ => {
-                    self.overlay = Some(Overlay::Confirm { message, action });
+                    self.overlay = Some(Overlay::Confirm { message, effect });
                     Vec::new()
                 }
             },

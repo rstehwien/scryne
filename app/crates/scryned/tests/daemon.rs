@@ -24,6 +24,7 @@ fn paths(name: &str) -> Paths {
         state,
         test_trash: None,
         test_version: None,
+        test_opener: None,
     }
 }
 

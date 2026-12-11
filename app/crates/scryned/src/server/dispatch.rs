@@ -579,6 +579,7 @@ async fn mutate(shared: &Arc<Shared>, context: &Context, call: Call, received: I
         Call::FileCopy(params) => Ok(accepted(files::copy(shared, operation, params).await)),
         Call::FileDelete(params) => Ok(accepted(files::delete(shared, operation, params).await)),
         Call::DaemonSaveSettings(params) => Ok(accepted(super::reload::save(shared, operation, &params))),
+        Call::HostOpen(params) => Ok(accepted(crate::opener::open(shared, operation, params).await)),
         other => {
             let error = unsupported(other.method());
             Ok(accepted(shared.ops.run_now(operation, |_| Err(Failure::Error(error)))))

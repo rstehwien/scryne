@@ -17,3 +17,19 @@ pub fn host_name() -> String {
     let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
     String::from_utf8_lossy(&buffer[..end]).into_owned()
 }
+
+/// Whether the daemon's user is logged in at this Mac's screen: it owns
+/// `/dev/console`, as the user of the GUI session on the console does.
+#[cfg(target_os = "macos")]
+pub fn desktop_session() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    std::fs::metadata("/dev/console").is_ok_and(|meta| meta.uid() == uid)
+}
+
+/// Elsewhere on Unix the display variables decide, not this.
+#[cfg(not(target_os = "macos"))]
+pub fn desktop_session() -> bool {
+    true
+}

@@ -56,9 +56,14 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_JobObjects",
   "Win32_System_Memory",
   "Win32_System_Pipes",
+  # host.open: whether the window station is visible (an interactive
+  # desktop), and ShellExecuteW with its show command.
+  "Win32_System_StationsAndDesktops",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

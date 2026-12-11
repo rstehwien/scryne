@@ -30,13 +30,20 @@ jobs:
         include:
           - os: ubuntu-latest
             require: node sshd podman docker bash shellcheck pwsh
+            real_opener: ""
           - os: macos-latest
             require: node sshd bash shellcheck pwsh
+            real_opener: "1"
           - os: windows-latest
             require: node
+            real_opener: "1"
     runs-on: ${{ matrix.os }}
     env:
       SCRYNE_TEST_REQUIRE: ${{ matrix.require }}
+      # The test of scryned's real opener (Show in file manager, then Open
+      # of a .txt file) runs on the macOS and Windows runners, whose windows
+      # nobody keeps; the Linux desktop check stays a By hand row.
+      SCRYNE_TEST_REAL_OPENER: ${{ matrix.real_opener }}
       # The runners are disposable, so the tests that move files to the
       # platform's real Trash run here; a developer's machine skips them.
       SCRYNE_TEST_REAL_TRASH: "1"

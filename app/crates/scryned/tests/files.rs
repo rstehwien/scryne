@@ -19,6 +19,7 @@ use scryne_protocol::types::{Digest, Id, Location, Name, Time, VERSION};
 use scryned::credentials::Store;
 use scryned::files::read_whole;
 use scryned::journal::{Bounds, Journal};
+use scryned::opener::Recorder;
 use scryned::ops::Operations;
 use scryned::platform::{Disk, NativeTerminals};
 use scryned::server::{self, Adapters, Shared, new_id};
@@ -268,6 +269,7 @@ fn daemon_at(dir: PathBuf, settings: &Value) -> Daemon {
         disk: Arc::new(TestDisk(Arc::clone(&hooks))),
         version: VERSION,
         own_path: std::env::var_os("PATH"),
+        opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
     };
     let shared = Shared::with_adapters(id, limits, Vec::new(), store, ops, workspace, adapters);
     let work = std::fs::canonicalize(dir.join("work")).unwrap();

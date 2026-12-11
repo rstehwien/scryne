@@ -51,6 +51,9 @@ pub struct Adapters {
     /// The daemon's own `PATH`, where Git is looked for last: this
     /// process's, or another a test gives.
     pub own_path: Option<std::ffi::OsString>,
+    /// Carries out `host.open`: the host's own opener, or a test's
+    /// recorder (`SCRYNED_TEST_OPENER`).
+    pub opener: Arc<dyn crate::opener::Opener>,
 }
 
 /// What a connection task is told from outside.
@@ -90,6 +93,7 @@ pub struct Shared {
     pub files: Files,
     pub git: crate::git::Git,
     pub search: crate::search::Search,
+    pub opener: Arc<dyn crate::opener::Opener>,
     /// Streams open across every connection, for `streamsGlobal`.
     pub streams: Arc<AtomicUsize>,
     /// The `daemonMemoryBytes` account.
@@ -177,7 +181,9 @@ impl Shared {
 
     /// As [`Self::new`], starting terminals with `spawner`: tests use a fake
     /// terminal. Exited sessions with a kept final screen are attachable
-    /// again; this must run inside the runtime.
+    /// again; this must run inside the runtime. `host.open` reaches no
+    /// desktop: its opener records into the state directory and reports no
+    /// desktop session.
     pub fn with_spawner(
         workspace_id: Id,
         limits: Limits,
@@ -187,8 +193,16 @@ impl Shared {
         workspace: Workspace,
         spawner: Arc<dyn Spawner>,
     ) -> Arc<Self> {
-        let adapters =
-            Adapters { spawner, disk: Arc::new(NativeDisk), version: VERSION, own_path: std::env::var_os("PATH") };
+        let adapters = Adapters {
+            spawner,
+            disk: Arc::new(NativeDisk),
+            version: VERSION,
+            own_path: std::env::var_os("PATH"),
+            opener: Arc::new(crate::opener::Recorder {
+                file: workspace.state_dir().join("opener.jsonl"),
+                desktop: false,
+            }),
+        };
         Self::with_adapters(workspace_id, limits, allowed_origins, credentials, ops, workspace, adapters)
     }
 
@@ -203,7 +217,7 @@ impl Shared {
         workspace: Workspace,
         adapters: Adapters,
     ) -> Arc<Self> {
-        let Adapters { spawner, disk, version, own_path } = adapters;
+        let Adapters { spawner, disk, version, own_path, opener } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let memory = Memory::daemon(&limits);
@@ -220,6 +234,7 @@ impl Shared {
             files,
             git,
             search: crate::search::Search::default(),
+            opener,
             streams: Arc::new(AtomicUsize::new(0)),
             checkpoints: Memory::checkpoints(&limits),
             memory,

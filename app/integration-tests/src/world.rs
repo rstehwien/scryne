@@ -59,6 +59,7 @@ impl World {
             state,
             test_trash: Some(root.join("trash")),
             test_version: None,
+            test_opener: Some(root.join("opener.jsonl")),
         };
         std::fs::write(&paths.settings, SETTINGS).unwrap();
         Self { client: root.join("client"), root, paths, work, env: Vec::new() }
@@ -68,6 +69,22 @@ impl World {
     /// user's.
     pub fn trash(&self) -> &std::path::Path {
         self.paths.test_trash.as_deref().expect("a world's daemons have a test Trash")
+    }
+
+    /// The file where this world's daemons record each `host.open`
+    /// request, as JSON lines, in place of opening anything on the
+    /// developer's desktop.
+    pub fn opener_record(&self) -> &std::path::Path {
+        self.paths.test_opener.as_deref().expect("a world's daemons have a test opener")
+    }
+
+    /// The `host.open` requests this world's daemons recorded, in order.
+    pub fn opened(&self) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(self.opener_record())
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a recorded request is JSON"))
+            .collect()
     }
 
     /// A token secret issued straight into the daemon's credential store.
@@ -95,14 +112,15 @@ impl World {
     }
 
     /// The variables this world sets for a program, before its own `env`:
-    /// its directories, its Trash, the file credential store, and a
-    /// `SCRYNED_BIN` that names no program.
+    /// its directories, its Trash, its opener's record file, the file
+    /// credential store, and a `SCRYNED_BIN` that names no program.
     pub fn variables(&self) -> Vec<(&'static str, OsString)> {
         vec![
             ("HOME", self.root.clone().into()),
             ("SCRYNED_STATE_DIR", self.paths.state.clone().into()),
             ("SCRYNED_CONFIG", self.paths.settings.clone().into()),
             ("SCRYNED_TEST_TRASH_DIR", self.trash().into()),
+            ("SCRYNED_TEST_OPENER", self.opener_record().into()),
             ("SCRYNE_CLIENT_DIR", self.client.clone().into()),
             ("SCRYNE_CREDENTIAL_STORE", "file".into()),
             ("SCRYNED_BIN", self.root.join("no-such-scryned").into()),

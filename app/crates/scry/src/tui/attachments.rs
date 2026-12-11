@@ -107,6 +107,8 @@ pub enum Command {
     /// An agent's or shell's change: Rename, Move to project…, End, Resume,
     /// Remove.
     Session(super::sessions::Call),
+    /// Open in default app or Show in file manager, on the daemon's host.
+    Open(Box<super::host::Open>),
 }
 
 /// Where a worker's reports go.
@@ -324,6 +326,13 @@ impl Terminals {
                 if let Err(why) = mutate(session, &method, params).await? {
                     out.send(Update::Notice(format!("{method}: {why}")))?;
                 }
+            }
+            Command::Open(open) => {
+                let mut params = open.params();
+                params["operationId"] = json!(scryned::server::new_id());
+                params["deadlineMs"] = json!(10_000);
+                let outcome = super::host::opened(call(session, "host.open", params).await?);
+                out.send(Update::Opened { open, outcome })?;
             }
             Command::Session(call) => match super::sessions::carry(session, &call.work).await {
                 Ok(outcome) => {
