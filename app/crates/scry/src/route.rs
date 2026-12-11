@@ -151,8 +151,11 @@ fn tls(trust: Option<&Trust>) -> Result<std::sync::Arc<rustls::ClientConfig>> {
 
 /// How to reach a remote profile's daemon. `start` lets the SSH bridge
 /// start a daemon that is not running, as the local route does; a
-/// container's daemon is the container's own.
-pub fn endpoint(route: &Route, trust: Option<&Trust>, start: bool) -> Result<Endpoint> {
+/// container's daemon is the container's own. `batch` runs the SSH
+/// bridge's `ssh` in `BatchMode`, as `scry tui` does except while it has
+/// handed `ssh` the terminal: `ssh` asks nothing and fails instead, and
+/// [`asks`] tells whether an answer would have avoided the failure.
+pub fn endpoint(route: &Route, trust: Option<&Trust>, start: bool, batch: bool) -> Result<Endpoint> {
     let tls = tls(trust)?;
     Ok(match route {
         Route::Local => unreachable!("the local route reads its descriptor"),
@@ -161,7 +164,7 @@ pub fn endpoint(route: &Route, trust: Option<&Trust>, start: bool) -> Result<End
             if start {
                 command.push("--start");
             }
-            let dial = Dial::Helper { program: ssh_program(), args: ssh_args(destination, &command, false) };
+            let dial = Dial::Helper { program: ssh_program(), args: ssh_args(destination, &command, batch) };
             Endpoint { url: BRIDGED.into(), dial, tls }
         }
         Route::Container { published: Some(address), .. } => {
@@ -360,6 +363,24 @@ mod tests {
         for said in other {
             assert!(!asks(Some(255), said), "{said}");
         }
+    }
+
+    /// `scry tui`'s connection runs the bridge's `ssh` in `BatchMode`, so
+    /// it never asks over the screen; `scry` commands' asks in the terminal.
+    #[test]
+    fn the_bridge_runs_ssh_in_batch_mode_when_asked_to() {
+        let route = Route::Ssh { destination: "box".into(), scry: "scry".into() };
+        let trust = Trust::Pin { spki_sha256: scryne_protocol::types::Digest([7; 32]) };
+        let args = |batch: bool| match endpoint(&route, Some(&trust), false, batch).unwrap().dial {
+            Dial::Helper { args, .. } => args,
+            Dial::Tcp => panic!("the SSH route dials through ssh"),
+        };
+        let batch = args(true);
+        let at = batch.iter().position(|arg| arg == "BatchMode=yes").expect("BatchMode");
+        assert_eq!(batch[at - 1], "-o");
+        assert!(at < batch.iter().position(|arg| arg == "box").unwrap(), "an option, before the destination");
+        assert_eq!(batch.last().unwrap(), "scry remote bridge");
+        assert!(!args(false).contains(&OsString::from("BatchMode=yes")));
     }
 
     #[test]

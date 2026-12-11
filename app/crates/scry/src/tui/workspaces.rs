@@ -469,6 +469,19 @@ pub fn handing_over(login: &Login) -> String {
     )
 }
 
+/// What `scry tui` prints on the terminal it hands to `ssh` when Reconnect
+/// of workspace `name`, over `route`, needs an answer.
+pub fn reconnecting(name: &str, route: &Route) -> String {
+    let destination = match route {
+        Route::Ssh { destination, .. } => destination.as_str(),
+        _ => "the host",
+    };
+    format!(
+        "scry tui: ssh to {destination} asks before workspace {name} reconnects; answer it here.\n\
+         scry tui returns when ssh has connected or ended.\n"
+    )
+}
+
 /// Runs an SSH route's bootstrap again with the terminal as `ssh`'s, for
 /// the event loop to call while `scry tui` is suspended: the login with
 /// its bootstrap fetched, for [`log_in`] to finish, or why it failed.

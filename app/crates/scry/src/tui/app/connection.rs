@@ -33,9 +33,10 @@ impl App {
         let Some(name) = self.workspaces.get(message.workspace).map(|workspace| workspace.name.clone()) else {
             return;
         };
-        // A removed workspace's worker has stopped; what it said last is
-        // dropped.
-        if self.workspaces[message.workspace].hidden {
+        // A removed workspace's worker has stopped, and one shown again has
+        // a new worker: what an older one said last is dropped.
+        let workspace = &self.workspaces[message.workspace];
+        if workspace.hidden || message.generation != workspace.generation {
             return;
         }
         match message.update {

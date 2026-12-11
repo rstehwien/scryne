@@ -76,7 +76,7 @@ fn saves(effects: &[Effect]) -> Vec<SaveRequest> {
 }
 
 fn update(app: &mut App, update: Update) {
-    app.apply(Message { workspace: 0, update });
+    app.apply(Message { workspace: 0, generation: 0, update });
 }
 
 /// The fixture open in Source with the store of `dir`, the cursor at its end.
@@ -289,7 +289,7 @@ fn a_draft_is_restored_offline_and_its_pending_save_is_looked_up_once_connected(
     for update in
         [Update::Snapshot(crate::tui::docview::tests::rows()), Update::Link(crate::tui::model::Link::Connected)]
     {
-        app.apply(Message { workspace: 0, update });
+        app.apply(Message { workspace: 0, generation: 0, update });
     }
     app.set_now(now);
     let effects = settle(&mut app);

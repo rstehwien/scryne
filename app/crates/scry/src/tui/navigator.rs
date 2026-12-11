@@ -778,6 +778,7 @@ impl Navigator {
             Link::Connected | Link::Connecting => settings_notes(&workspace.settings),
             Link::Refused(reason) => vec![format!("Refused: {reason}")],
             Link::Incompatible { client, server } => vec![incompatible(*client, *server)],
+            Link::Asks(said) => asks(said),
             Link::Disconnected { reason, .. } => {
                 let retry = workspace.retry_at.map(|at| at.saturating_duration_since(look.now).as_secs());
                 vec![match retry {
@@ -1322,6 +1323,15 @@ pub fn settings_notes(settings: &DaemonSettings) -> Vec<String> {
     notes
 }
 
+/// What a workspace's band says when its `ssh` in `BatchMode` failed for
+/// want of an answer: that it needs one, what `ssh` said, and that
+/// Reconnect asks in this terminal.
+pub fn asks(said: &str) -> Vec<String> {
+    let said = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+    let said = if said.is_empty() { String::new() } else { format!(": {said}") };
+    vec![format!("ssh needs an answer{said}"), "Reconnect to answer it in this terminal".into()]
+}
+
 /// A note row at `lead` cells, in `text.muted`.
 fn note_entry(key: Key, text: &str, lead: usize, look: Look<'_>) -> Entry {
     Entry::new(key, vec![Line::styled(format!("{}{text}", spaces(lead)), look.styles.of(Role::TextMuted))])
@@ -1713,13 +1723,13 @@ fn connection(workspace: &Workspace, glyphs: &Glyphs, styles: &Styles) -> Vec<Sp
             spans.push(Span::styled(connected, styles.of(Role::WorkspaceConnected)));
         }
         Link::Connecting => spans.push(stale("")),
-        Link::Refused(_) | Link::Incompatible { .. } | Link::Disconnected { .. } => {
+        Link::Refused(_) | Link::Incompatible { .. } | Link::Asks(_) | Link::Disconnected { .. } => {
             if workspace.known() {
                 spans.push(stale("stale"));
                 spans.push(Span::raw(" "));
             }
             let (glyph, role) = match workspace.link {
-                Link::Refused(_) | Link::Incompatible { .. } => (Glyph::Error, Role::AttentionError),
+                Link::Refused(_) | Link::Incompatible { .. } | Link::Asks(_) => (Glyph::Error, Role::AttentionError),
                 _ => (Glyph::Disconnected, Role::WorkspaceDisconnected),
             };
             spans.push(Span::styled(glyphs.get(glyph).to_string(), styles.of(role)));

@@ -54,7 +54,7 @@ fn one_job(effects: &[Effect]) -> Job {
 }
 
 fn news(app: &mut App, workspace: usize, id: u64, news: News) {
-    app.apply(Message { workspace, update: Update::Job { id, news } });
+    app.apply(Message { workspace, generation: 0, update: Update::Job { id, news } });
 }
 
 fn entry(segments: &[&str], folder: bool) -> Target {
@@ -89,7 +89,7 @@ fn listed(app: &mut App, workspace: usize, folder: Location, entries: &[(&str, b
         })
         .collect();
     let outcome = Ok(Listed { entries, next: None, total: None });
-    app.apply(Message { workspace, update: Update::Listed { folder, first: true, outcome } });
+    app.apply(Message { workspace, generation: 0, update: Update::Listed { folder, first: true, outcome } });
 }
 
 fn atlas(names: &[&str]) -> Location {
@@ -354,7 +354,11 @@ fn trash_confirms_and_no_trash_asks_twice_before_deleting_permanently() {
     assert_eq!((save.expected.clone(), save.bytes.as_slice()), (None, &b"# A\n"[..]), "created only if absent");
     assert_eq!(save.folder.as_ref().map(names), Some(vec!["notes".to_string()]), "its folder made again");
     let restored = SaveOutcome::Saved(Box::new(version("# A\n", "rev2")));
-    app.apply(Message { workspace: 0, update: Update::Saved { operation: save.operation.clone(), outcome: restored } });
+    app.apply(Message {
+        workspace: 0,
+        generation: 0,
+        update: Update::Saved { operation: save.operation.clone(), outcome: restored },
+    });
     assert!(!app.docs()[&key].deleted);
     assert_eq!(app.notice(), Some("Restored a.md"));
 }
@@ -366,13 +370,17 @@ fn watch_news_of_a_rename_or_delete_follows_or_marks_the_document() {
     let mut app = app();
     let location = opened(&mut app, NOTE, "# A\n");
     let to = atlas(&["notes", "c.md"]);
-    app.apply(Message { workspace: 0, update: Update::File { file: location, news: FileNews::Renamed(to.clone()) } });
+    app.apply(Message {
+        workspace: 0,
+        generation: 0,
+        update: Update::File { file: location, news: FileNews::Renamed(to.clone()) },
+    });
     assert!(tab_of(&app, "/s/atlas/notes/c.md").is_some() && tab_of(&app, NOTE).is_none());
     let effects = settle(&mut app);
     let [(request, ..)] = &reads(&effects)[..] else { panic!("{effects:?}") };
     crate::tui::docview::tests::bytes(&mut app, *request, "# A\n", "rev1");
     settle(&mut app);
-    app.apply(Message { workspace: 0, update: Update::File { file: to, news: FileNews::Deleted } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::File { file: to, news: FileNews::Deleted } });
     assert!(app.docs()[&("alpha".to_string(), "/s/atlas/notes/c.md".to_string())].deleted);
     assert!(app.notice().unwrap_or_default().contains("was deleted on its host"));
 }

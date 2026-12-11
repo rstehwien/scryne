@@ -1476,11 +1476,11 @@ Developer observations added to Phase 16: none.
 Goal: a workspace's SSH connection never prompts over the screen, and a workspace shown again takes no late messages from its old worker.
 
 ### Tasks
-- [ ] Finding (018 Phase 03): the worker's `scry remote bridge` over SSH
+- [x] Finding (018 Phase 03): the worker's `scry remote bridge` over SSH
       runs `ssh` in BatchMode (`route.rs`). When it fails for want of an
       answer, the band says so, and Reconnect hands the terminal to `ssh`,
       suspending `scry tui` as Add workspace… does.
-- [ ] Finding (018 Phase 04): each worker's messages carry its
+- [x] Finding (018 Phase 04): each worker's messages carry its
       generation, and `model.rs` drops those from a worker already
       replaced, so a workspace shown again moments after Remove applies
       none of the old worker's.
@@ -1503,6 +1503,94 @@ Goal: a workspace's SSH connection never prompts over the screen, and a workspac
 
 ### Notes
 - Add workspace… itself already runs in BatchMode first (018 Phase 03).
+
+### Evidence
+
+Modules changed:
+- `scry` `route.rs`: `endpoint` takes `batch`; the SSH bridge's `ssh`
+  gets `-o BatchMode=yes` with it. `scry` commands pass `false` and ask
+  in their terminal as before (`run.rs`).
+- `native.rs`: `OpenError::Helper` (the account, the helper's exit code
+  and its standard error) when TLS over a route helper fails;
+  `Session::open_within` for a longer connect bound.
+- `tui/link.rs`: `link::open` opens a session for the worker and for
+  file jobs: `ssh` in `BatchMode` unless asking, and a failure `asks`
+  (`route.rs`'s rule, reused) accepts becomes `Ended::Asks` with what
+  `ssh` said. Not retried by itself; `Command::ReconnectAsking` retries
+  with `ssh` free to ask, bounded by five minutes. `spawn` takes the
+  worker's generation, which every `Message` carries.
+- `tui/attachments.rs`: `Ended::Asks`, `Command::ReconnectAsking`,
+  `Reporter.generation`.
+- `tui/jobs.rs`: jobs open through `link::open` (`BatchMode`), say that
+  `ssh` needs an answer, and report with their workspace's generation
+  (`Jobs::shown`).
+- `tui/model.rs`: `Link::Asks`, `Message.generation`,
+  `Workspace.generation` (kept by `reset`).
+- `tui/app/connection.rs`: a message of another generation is dropped.
+- `tui/workspaces/manage.rs`: Show again takes the next generation.
+- `tui/app.rs`, `tui/actions.rs`: `Effect::ReconnectAsking`, which
+  Reconnect of a workspace in `Link::Asks` gives; Reconnect all only
+  tries again.
+- `tui/mod.rs`: `reconnect_asking` suspends `scry tui` as Add
+  workspace… does, prints what asks, sends `ReconnectAsking`, applies
+  updates until the worker has connected or failed, then takes the
+  terminal back and redraws; `resume` spawns the next generation.
+- `tui/navigator.rs` (`asks`: the band's two notes and `✗`),
+  `tui/about.rs`, `tui/workspaces.rs` (`reconnecting`).
+- `integration-tests/src/sshd.rs`: a second port where `sshd` also takes
+  passwords (`Match LocalPort`), and the `password_only` wrapper, which
+  trusts the host key and offers no user key.
+
+Tests added:
+- `route.rs` `the_bridge_runs_ssh_in_batch_mode_when_asked_to`.
+- `workspaces/tests.rs`
+  `after_show_again_an_update_from_the_removed_worker_is_dropped` (red
+  without the generation),
+  `a_workspace_whose_ssh_needs_an_answer_says_so_and_reconnect_hands_ssh_the_terminal`.
+- `tests/routes.rs` (Unix; skip without `sshd`, `ssh` or `ssh-keygen`):
+  `a_password_only_hosts_band_says_it_needs_an_answer_and_nothing_is_drawn_over_the_screen`
+  (red without `BatchMode`: `ssh`'s prompt sat over the screen),
+  `reconnect_hands_ssh_the_terminal_when_the_connection_needs_an_answer`
+  (an unknown host key: `BatchMode`, then the terminal, answered `yes`,
+  `ssh ●`),
+  `ctrl_c_at_a_reconnects_password_prompt_returns_to_scry_tui`.
+
+Test count: 1181 before, 1187 after (`cargo test --workspace`, Linux).
+
+Expected text changed: none. Every `Message` literal in the model tests
+gains `generation: 0`, a constructor change.
+
+Checks: `cargo fmt --check` pass; `cargo clippy` (pedantic, `-D
+warnings`) pass; `cargo test --workspace` pass (1187); wasm32
+`scryne-protocol` pass; wasm32 `scryne-client` pass; Windows clippy
+pass; Windows build pass; `cargo audit` pass (8 allowed warnings);
+`cargo deny check licenses` pass.
+
+Drafts used: none of questions 04.
+
+Deviations:
+- The model test sits in `workspaces/tests.rs` as planned, calling
+  `remove_workspace` and `show_workspace` directly.
+- During Reconnect's run in the terminal, `ssh`'s standard error stays
+  captured, not passed through as Add workspace…'s is: the bridge's
+  `ssh` lives on after `scry tui` takes the terminal back, and anything
+  it said later would draw over the screen. Its prompts reach the
+  terminal (`/dev/tty`), and a failure's message reaches the band.
+- Reconnect suspends `scry tui` only for a workspace whose band says
+  `ssh` needs an answer; Reconnect all tries each again in `BatchMode`.
+- File jobs over SSH run `BatchMode` too and fail with "ssh needs an
+  answer … Reconnect the workspace to answer it".
+- Not changed: Add workspace…'s own check of the new token
+  (`run::sign_in`'s session after the bootstrap) still dials without
+  `BatchMode`, so a password-only host asks a second time over the
+  screen while a login finishes. Only the bootstrap was in scope (018
+  Phase 03); left for routing to a later phase or spec.
+- No review capture of the band: it needs the harness's `sshd`, which
+  `tests/captures.rs` does not start; Phase 13's list does not name it.
+
+Developer observations added to Phase 16: Reconnect over SSH with a
+passphrase-protected key and no agent, and to a password host, on a
+real host and on Windows' OpenSSH.
 
 ## Phase 12 - Attention and the Files tree
 
@@ -1625,6 +1713,9 @@ Goal: protocol 0.3, settings, profiles, host open and resize behave as the walkt
 
 ### Tasks
 - [ ] (filled in from Phase 14's findings)
+- [ ] Phase 11 finding: Add workspace…'s check of the new token after the
+      bootstrap (`run::sign_in`) dials without BatchMode, so a password-only
+      host asks a second time over the screen; dial it in BatchMode.
 
 ### Acceptance criteria
 - One test per task, red before the fix.
@@ -1667,6 +1758,12 @@ Goal: the developer records the observations no test can make.
       short one.
 - [ ] Compare the 021 captures with the mockup in each theme. Not
       automated: visual judgment.
+- [ ] Reconnect of an SSH workspace whose band says `ssh` needs an
+      answer, with a passphrase-protected key and no agent and to a
+      password host, asks in the terminal and returns to `scry tui`, on
+      Linux or macOS and on Windows' OpenSSH. Not automated: the
+      harness's `sshd` is Unix-only and checks no password, and a real
+      passphrase or password is a secret no test holds.
 - [ ] Chosen fixes go to the next daily-use spec not yet planned.
 
 ### Acceptance criteria

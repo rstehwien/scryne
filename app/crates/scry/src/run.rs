@@ -220,7 +220,7 @@ pub async fn connect_to(context: &Context) -> Result<Connected> {
 /// sent; remote routes check theirs at initialize, after TLS.
 fn endpoint(context: &Context, name: &str, profile: &Profile, start: bool) -> Result<Endpoint> {
     if profile.route != Route::Local {
-        return route::endpoint(&profile.route, profile.trust.as_ref(), start);
+        return route::endpoint(&profile.route, profile.trust.as_ref(), start, false);
     }
     let descriptor = local(&context.daemon, start)?;
     if descriptor.workspace_id != profile.workspace_id {
@@ -629,7 +629,7 @@ pub async fn sign_in(
                 route::bootstrap(&route, &label, start, asking).await?
             };
             let trust = Some(Trust::Pin { spki_sha256: bootstrap.descriptor.spki_sha256 });
-            let endpoint = route::endpoint(&route, trust.as_ref(), start)?;
+            let endpoint = route::endpoint(&route, trust.as_ref(), start, false)?;
             let profile = Profile { route, workspace_id: bootstrap.descriptor.workspace_id, trust };
             (profile, endpoint, bootstrap.secret, Some(bootstrap.credential_id))
         }
@@ -637,7 +637,7 @@ pub async fn sign_in(
             let workspace = workspace.ok_or_else(|| {
                 Error::Usage("a private WSS profile names the workspace it expects with --workspace".into())
             })?;
-            let endpoint = route::endpoint(&route, trust.as_ref(), false)?;
+            let endpoint = route::endpoint(&route, trust.as_ref(), false, false)?;
             (Profile { route, workspace_id: workspace, trust }, endpoint, given(secret)?, None)
         }
     };

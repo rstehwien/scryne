@@ -69,7 +69,7 @@ fn select(app: &mut App, needle: &str) {
 }
 
 fn update(app: &mut App, update: Update) {
-    app.apply(Message { workspace: 0, update });
+    app.apply(Message { workspace: 0, generation: 0, update });
 }
 
 fn saves(effects: &[Effect]) -> Vec<SaveRequest> {

@@ -9,9 +9,10 @@ use ratatui::backend::TestBackend;
 
 use super::*;
 use crate::tui::app::{Overlay, plain, text};
+use crate::tui::commands::Item;
 use crate::tui::commands::{Cmd, Target};
 use crate::tui::glyphs::GlyphSet;
-use crate::tui::model::RouteKind;
+use crate::tui::model::{Link, Message, RouteKind, Update};
 
 fn empty() -> App {
     let mut app = App::new(Vec::new(), GlyphSet::Unicode, BTreeMap::new(), false, false);
@@ -395,4 +396,63 @@ fn connect_to_this_machine_asks_nothing() {
     app.add_workspace(Workspace::new("here", Id::new("w1").unwrap(), true));
     assert!(no_login(&app.run(Cmd::ConnectThisMachine, Target::none())));
     assert_eq!(app.notice(), Some("This machine is already the workspace here"));
+}
+
+/// A workspace over SSH, connected, in an app with no other.
+fn over_ssh() -> App {
+    let mut app = empty();
+    app.add_workspace(Workspace::new("box", Id::new("w1").unwrap(), false).with_route(RouteKind::Ssh));
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Link(Link::Connected) });
+    assert_eq!(app.workspaces()[0].link, Link::Connected);
+    app
+}
+
+/// A workspace shown again moments after Remove applies nothing its old
+/// worker still says: that worker's messages carry the generation before,
+/// and the new worker's apply.
+#[test]
+fn after_show_again_an_update_from_the_removed_worker_is_dropped() {
+    let mut app = over_ssh();
+    assert_eq!(app.remove_workspace("box"), [Effect::HideWorkspace(0)]);
+    assert_eq!(app.show_workspace(0), [Effect::ShowWorkspace(0)]);
+    assert_eq!(app.workspaces()[0].link, Link::Connecting, "it connects as at a start");
+    let generation = app.workspaces()[0].generation;
+    assert_eq!(generation, 1, "a new worker's");
+
+    // The old worker's last words, on their way when it was replaced.
+    let stale = Update::Link(Link::Disconnected { reason: "the old connection closed".into(), retry: None });
+    app.apply(Message { workspace: 0, generation: 0, update: stale });
+    assert_eq!(app.workspaces()[0].link, Link::Connecting, "the old worker's update is dropped");
+    assert!(!screen(&mut app).contains("the old connection closed"), "{}", screen(&mut app));
+
+    app.apply(Message { workspace: 0, generation, update: Update::Link(Link::Connected) });
+    assert_eq!(app.workspaces()[0].link, Link::Connected, "the new worker's applies");
+    assert_eq!(app.remove_workspace("box"), [Effect::HideWorkspace(0)]);
+    app.show_workspace(0);
+    assert_eq!(app.workspaces()[0].generation, 2, "each Show again, the next");
+}
+
+/// `ssh` in `BatchMode` failed for want of an answer: the band says it
+/// needs one, with what `ssh` said, and Reconnect of that workspace hands
+/// `ssh` the terminal; Reconnect all only tries again.
+#[test]
+fn a_workspace_whose_ssh_needs_an_answer_says_so_and_reconnect_hands_ssh_the_terminal() {
+    let mut app = over_ssh();
+    let said = "dev@box.lan: Permission denied (publickey,password).";
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Link(Link::Asks(said.into())) });
+    let shown = screen(&mut app);
+    for words in
+        ["›▣ box                     ssh ✗", "ssh needs an answer:", "Permission denied", "Reconnect to answer it"]
+    {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    let on = Target { item: Item::Workspace("box".into()), tab: None, group: None };
+    assert_eq!(app.invoke(Cmd::Reconnect, on.clone()), [Effect::ReconnectAsking(0)]);
+    assert_eq!(app.invoke(Cmd::ReconnectAll, on.clone()), [Effect::Reconnect(None)]);
+
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Link(Link::Connected) });
+    assert!(!screen(&mut app).contains("needs an answer"));
+    assert_eq!(app.invoke(Cmd::Reconnect, on), [Effect::Reconnect(Some(0))], "a connected one asks nothing");
+    let handed = reconnecting("box", &Route::Ssh { destination: "dev@box.lan".into(), scry: "scry".into() });
+    assert!(handed.contains("ssh to dev@box.lan asks before workspace box reconnects"), "{handed}");
 }

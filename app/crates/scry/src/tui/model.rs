@@ -35,6 +35,10 @@ pub enum Link {
         client: Version,
         server: Version,
     },
+    /// `ssh` in `BatchMode` failed for want of an answer (a password, a
+    /// key's passphrase or a host key), with what it said. Reconnect hands
+    /// `ssh` the terminal to ask; nothing else retries it.
+    Asks(String),
     /// Unreachable or lost; retried after `retry`.
     Disconnected {
         reason: String,
@@ -231,6 +235,10 @@ pub enum Update {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub workspace: usize,
+    /// The generation of the worker that sent it: a workspace shown again
+    /// gets a new worker of the next generation, and what an older one
+    /// still says is dropped ([`Workspace::generation`]).
+    pub generation: u64,
     pub update: Update,
 }
 
@@ -294,6 +302,9 @@ pub struct Workspace {
     /// gone, while its profile and token stay on this machine. It keeps its
     /// place in the list, which its worker's index names.
     pub hidden: bool,
+    /// The generation of the worker whose messages apply: 0 at first, one
+    /// more each time the workspace is shown again.
+    pub generation: u64,
     pub link: Link,
     /// When the next automatic attempt is due.
     pub retry_at: Option<Instant>,
@@ -351,6 +362,7 @@ impl Workspace {
             route: if local { RouteKind::Local } else { RouteKind::Ssh },
             address: None,
             hidden: false,
+            generation: 0,
             link: Link::Connecting,
             retry_at: None,
             daemon: None,
@@ -389,6 +401,7 @@ impl Workspace {
         fresh.route = self.route;
         fresh.address.clone_from(&self.address);
         fresh.hidden = self.hidden;
+        fresh.generation = self.generation;
         fresh
     }
 

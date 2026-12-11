@@ -176,17 +176,29 @@ pub struct Done {
 #[derive(Clone)]
 pub struct Jobs {
     dialers: Vec<Dialer>,
+    /// Each workspace's generation, which a job's news carries
+    /// ([`Message::generation`]).
+    generations: Vec<u64>,
     updates: UnboundedSender<Message>,
 }
 
 impl Jobs {
     pub fn new(dialers: &[Dialer], updates: UnboundedSender<Message>) -> Self {
-        Self { dialers: dialers.to_vec(), updates }
+        Self { dialers: dialers.to_vec(), generations: vec![0; dialers.len()], updates }
     }
 
     /// A workspace added while running, at the next index.
     pub fn add(&mut self, dialer: Dialer) {
         self.dialers.push(dialer);
+        self.generations.push(0);
+    }
+
+    /// The workspace at `index` was shown again with a worker of
+    /// `generation`: jobs started from now on report as that one.
+    pub fn shown(&mut self, index: usize, generation: u64) {
+        if let Some(slot) = self.generations.get_mut(index) {
+            *slot = generation;
+        }
     }
 
     /// The workspace at `index` is called `name` now.
@@ -204,7 +216,9 @@ impl Jobs {
 
     /// Runs a job to its end, reporting as it goes.
     pub async fn run(&self, job: Job) {
-        let tell = Tell { workspace: job.work.workspace(), id: job.id, updates: &self.updates };
+        let workspace = job.work.workspace();
+        let generation = self.generations.get(workspace).copied().unwrap_or_default();
+        let tell = Tell { workspace, generation, id: job.id, updates: &self.updates };
         if let Work::Search { workspace, search } = &job.work {
             let searched = match self.open(*workspace).await {
                 Ok(mut one) => {
@@ -287,16 +301,17 @@ impl Jobs {
         let dialer = self.dialers.get(index).ok_or("that workspace is gone")?;
         let mut config = dialer.config.clone()?;
         config.client.instance_id = scryned::server::new_id();
-        let endpoint = link::endpoint(dialer).await.map_err(|ended| match ended {
+        let session = link::open(dialer, config, false).await.map_err(|ended| match ended {
             Ended::Refused(reason) | Ended::Lost(reason) => format!("{} could not be reached: {reason}", dialer.name),
             Ended::Incompatible { client, server } => {
                 format!("{} could not be reached: {}", dialer.name, incompatible(client, server))
             }
+            Ended::Asks(said) => format!(
+                "{} could not be reached: ssh needs an answer ({said}); Reconnect the workspace to answer it",
+                dialer.name
+            ),
             Ended::Quit => "the TUI is quitting".into(),
         })?;
-        let session = Session::open(&endpoint, config)
-            .await
-            .map_err(|error| format!("{} could not be reached: {error}", dialer.name))?;
         let workspace_id = session.initialized().workspace_id.clone();
         Ok(Opened {
             session,
@@ -325,13 +340,15 @@ impl Opened {
 /// Where a job's news goes.
 struct Tell<'a> {
     workspace: usize,
+    generation: u64,
     id: u64,
     updates: &'a UnboundedSender<Message>,
 }
 
 impl Tell<'_> {
     fn send(&self, news: News) {
-        let _ = self.updates.send(Message { workspace: self.workspace, update: Update::Job { id: self.id, news } });
+        let update = Update::Job { id: self.id, news };
+        let _ = self.updates.send(Message { workspace: self.workspace, generation: self.generation, update });
     }
 }
 

@@ -166,7 +166,11 @@ fn answer(app: &mut App, workspace: usize, request: u64, first: bool, names: &[&
     let folders =
         names.iter().map(|name| Subfolder { name: Name::utf8(*name), hidden: name.starts_with('.') }).collect();
     let outcome = Ok(Folders { folders, next: next.map(id) });
-    app.apply(crate::tui::model::Message { workspace, update: Update::Folders { request, first, outcome } });
+    app.apply(crate::tui::model::Message {
+        workspace,
+        generation: 0,
+        update: Update::Folders { request, first, outcome },
+    });
 }
 
 fn texts(found: &[Candidate]) -> Vec<&str> {
@@ -305,6 +309,7 @@ fn an_answer_for_an_older_typed_path_is_dropped() {
     let lost = asks(&mut app, 0, "/srv/data/n/");
     app.apply(crate::tui::model::Message {
         workspace: 0,
+        generation: 0,
         update: Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }),
     });
     assert_eq!(folders_asked(&app.reconcile()), [], "nothing is asked of a lost connection");
@@ -392,6 +397,7 @@ fn new_project_needs_a_connected_workspace() {
     assert!(shown.contains("In workspace alpha, for every client"), "{shown}");
     app.apply(crate::tui::model::Message {
         workspace: 1,
+        generation: 0,
         update: Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }),
     });
     let beta = Target { item: Item::Workspace("beta".into()), tab: None, group: None };
@@ -557,7 +563,7 @@ fn a_project_without_sessions_offers_an_agent_and_a_shell_in_its_first_folder() 
         id: shell.id.clone(),
         row: Some(shell),
     };
-    app.apply(crate::tui::model::Message { workspace: 0, update: Update::Changes(vec![change]) });
+    app.apply(crate::tui::model::Message { workspace: 0, generation: 0, update: Update::Changes(vec![change]) });
     app.activate_project("alpha", &id("p2"));
     let shown = screen(&mut app);
     let rows: Vec<u16> =

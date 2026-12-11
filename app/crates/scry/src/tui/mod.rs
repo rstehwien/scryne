@@ -142,7 +142,7 @@ use self::glyphs::GlyphSet;
 use self::host::Host;
 use self::layout::Layouts;
 use self::link::{Command, Dialer};
-use self::model::{Link, Message, Workspace};
+use self::model::{Link, Message, Update, Workspace};
 use self::render::{Done, Runner};
 use crate::profiles::{Profile, Profiles, Route};
 use crate::run::{self, Context, failed};
@@ -312,7 +312,7 @@ fn launch(
             if hidden.get(index).copied().unwrap_or(false) {
                 closed()
             } else {
-                link::spawn(index, dialer, updates.clone())
+                link::spawn(index, 0, dialer, updates.clone())
             }
         })
         .collect();
@@ -378,7 +378,7 @@ pub async fn run(context: &Context, options: Options) -> run::Result<()> {
         news,
         probing: Arc::new(AtomicBool::new(false)),
     };
-    let mut loops = Loops { commands, dialers, runner: &runner, jobs: Some(jobs), adding: Some(adding) };
+    let mut loops = Loops { commands, dialers, runner: &runner, jobs: Some(jobs), adding: Some(adding), asking: None };
     if let Some((width, height)) = options.snapshot {
         if app.wants_local_daemon() {
             let paths = context.daemon.clone();
@@ -477,6 +477,9 @@ struct Loops<'a> {
     jobs: Option<jobs::Jobs>,
     /// Logins and the workers they add; a test's loops have none.
     adding: Option<Adding>,
+    /// A workspace whose Reconnect hands `ssh` the terminal, for the event
+    /// loop to carry out once the effects are performed.
+    asking: Option<usize>,
 }
 
 /// What adds a workspace while `scry tui` runs: the directories a login
@@ -528,12 +531,17 @@ impl Loops<'_> {
         }
     }
 
-    /// Starts a stopped workspace's worker again at its index.
-    fn resume(&mut self, index: usize) {
+    /// Starts a stopped workspace's worker again at its index, of the
+    /// workspace's new `generation`: the old worker's last messages, still
+    /// on their way, carry the one before and are dropped.
+    fn resume(&mut self, index: usize, generation: u64) {
         let (Some(adding), Some(dialer)) = (&self.adding, self.dialers.get(index)) else { return };
-        let sender = link::spawn(index, dialer.clone(), adding.updates.clone());
+        let sender = link::spawn(index, generation, dialer.clone(), adding.updates.clone());
         if let Some(slot) = self.commands.get_mut(index) {
             *slot = sender;
+        }
+        if let Some(jobs) = &mut self.jobs {
+            jobs.shown(index, generation);
         }
     }
 
@@ -580,7 +588,7 @@ impl Loops<'_> {
                 let mut profiles = Profiles::load(&adding.context.client.config).unwrap_or_default();
                 let (workspace, dialer) = dial(&adding.context, &mut profiles, name, profile, Ok(secret));
                 let index = self.commands.len();
-                self.commands.push(link::spawn(index, dialer.clone(), adding.updates.clone()));
+                self.commands.push(link::spawn(index, 0, dialer.clone(), adding.updates.clone()));
                 self.dialers.push(dialer.clone());
                 if let Some(jobs) = &mut self.jobs {
                     jobs.add(dialer);
@@ -614,7 +622,7 @@ fn settled(app: &App) -> bool {
     app.workspaces().iter().filter(|workspace| !workspace.hidden).all(|workspace| match workspace.link {
         Link::Connecting => false,
         Link::Connected => workspace.live(),
-        Link::Refused(_) | Link::Incompatible { .. } | Link::Disconnected { .. } => true,
+        Link::Refused(_) | Link::Incompatible { .. } | Link::Asks(_) | Link::Disconnected { .. } => true,
     })
 }
 
@@ -782,7 +790,10 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &mut Loops<'_>, paths: &P
                 save_state(app, paths);
             }
             Effect::HideWorkspace(index) => loops.stop(index),
-            Effect::ShowWorkspace(index) => loops.resume(index),
+            Effect::ShowWorkspace(index) => {
+                let generation = app.workspaces().get(index).map_or(0, |workspace| workspace.generation);
+                loops.resume(index, generation);
+            }
             Effect::ForgetWorkspace { index, name } => loops.forget(app, index, &name),
             Effect::Render(job) => loops.runner.submit(*job),
             Effect::File(job) => {
@@ -811,6 +822,8 @@ fn perform(app: &mut App, effects: Vec<Effect>, loops: &mut Loops<'_>, paths: &P
                     let _ = sender.send(Command::Reconnect);
                 }
             }
+            // The event loop suspends `scry tui` for it ([`reconnect_asking`]).
+            Effect::ReconnectAsking(index) => loops.asking = Some(index),
             Effect::SaveGlyphs(set) => {
                 if let Err(error) = config::save_glyphs(&paths.settings, set) {
                     app.notify(format!("the glyph set was not saved: {error}"));
@@ -875,6 +888,53 @@ async fn suspended(
     Ok(())
 }
 
+/// Reconnect of a workspace whose `ssh` in `BatchMode` needs an answer,
+/// run in the terminal as [`suspended`] runs a login's: input stops, the
+/// terminal leaves `scry tui`'s modes, and the worker connects with `ssh`
+/// free to ask there. `ssh` asks only while it connects, so `scry tui`
+/// takes the terminal back as soon as the worker has connected or failed,
+/// applying its updates meanwhile, and draws the whole screen again.
+async fn reconnect_asking(
+    app: &mut App,
+    terminal: &mut ratatui::DefaultTerminal,
+    inputs: (&suspend::Gate, &mut UnboundedReceiver<Message>),
+    mouse: bool,
+    loops: &Loops<'_>,
+    index: usize,
+) -> run::Result<()> {
+    let (gate, updates) = inputs;
+    let (Some(sender), Some(dialer), Some(workspace)) =
+        (loops.commands.get(index), loops.dialers.get(index), app.workspaces().get(index))
+    else {
+        return Ok(());
+    };
+    let generation = workspace.generation;
+    let handing = workspaces::reconnecting(&dialer.name, &dialer.profile.route);
+    let mut out = stdout();
+    let left = suspend::leave(gate, &KEYBOARD, mouse, &mut out);
+    let _ = out.write_all(handing.as_bytes()).and_then(|()| out.flush());
+    let interrupts = interrupts();
+    if sender.send(Command::ReconnectAsking).is_ok() {
+        while let Some(message) = updates.recv().await {
+            let ours = message.workspace == index && message.generation == generation;
+            let done = ours
+                && match &message.update {
+                    Update::Daemon(_) => true,
+                    Update::Link(link) => *link != Link::Connecting,
+                    _ => false,
+                };
+            app.apply(message);
+            if done {
+                break;
+            }
+        }
+    }
+    drop(interrupts);
+    suspend::enter(gate, &KEYBOARD, &left, &mut out);
+    terminal.clear().map_err(failed)?;
+    Ok(())
+}
+
 /// Takes Ctrl+C's signal from its default, ending the process, while it
 /// lives. On Unix the handler stays installed after, which an interactive
 /// `scry tui`, reading Ctrl+C as a key in raw mode, does not notice.
@@ -921,6 +981,10 @@ async fn event_loop(
         if perform(&mut app, effects, loops, paths, &mut host) {
             return Ok(());
         }
+        if let Some(index) = loops.asking.take() {
+            Box::pin(reconnect_asking(&mut app, &mut terminal, (&gate, &mut updates), mouse, loops, index)).await?;
+            continue;
+        }
         // The copy dialog's text is selected with the terminal's own mouse.
         let wanted = !matches!(app.overlay(), Some(app::Overlay::Copy { .. }));
         if wanted != mouse {
@@ -955,6 +1019,10 @@ async fn event_loop(
                 };
                 if perform(&mut app, effects, loops, paths, &mut host) {
                     return Ok(());
+                }
+                if let Some(index) = loops.asking.take() {
+                    Box::pin(reconnect_asking(&mut app, &mut terminal, (&gate, &mut updates), mouse, loops, index))
+                        .await?;
                 }
             }
             Some(done) = rendered.recv() => {
@@ -1052,7 +1120,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let paths = Paths { settings: dir.join("settings.toml"), state: dir.join("state.json") };
         let (runner, _done) = Runner::new(render::Limits::default());
-        let mut loops = Loops { commands: Vec::new(), dialers: Vec::new(), runner: &runner, jobs: None, adding: None };
+        let mut loops = Loops {
+            commands: Vec::new(),
+            dialers: Vec::new(),
+            runner: &runner,
+            jobs: None,
+            adding: None,
+            asking: None,
+        };
         let mut host = Host::without_clipboard(host::Terminal::default());
         let mut app = docview::tests::app();
         let mut walked = 0;

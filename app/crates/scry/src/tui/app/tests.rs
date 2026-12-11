@@ -428,6 +428,7 @@ fn a_target_that_vanishes_is_explained_never_replaced() {
     // Background updates do not retarget the open palette...
     app.apply(Message {
         workspace: 0,
+        generation: 0,
         update: Update::Changes(vec![RowChange {
             action: Action::Remove,
             kind: "session".into(),
@@ -963,7 +964,7 @@ fn put(row: scryne_protocol::types::Row) -> RowChange {
 }
 
 fn terminal_event(app: &mut App, session: &str, event: TermEvent) {
-    app.apply(Message { workspace: 0, update: Update::Terminal { session: id(session), event } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Terminal { session: id(session), event } });
 }
 
 /// Opens a session's view and attaches it with a `cols`×`rows` screen.
@@ -1388,7 +1389,7 @@ fn an_ended_sessions_screen_still_selects_and_copies() {
 fn a_session_not_running_or_a_lost_connection_sends_no_keys() {
     let mut app = app();
     attached(&mut app, "s2", 20, 5);
-    app.apply(Message { workspace: 0, update: Update::Link(Link::Connecting) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Link(Link::Connecting) });
     let term = &app.terms[&("alpha".to_string(), "s2".to_string())];
     assert_eq!(term.attach, Attach::None);
     assert!(term.stale.is_some() && term.replica.is_some(), "the last screen stays, marked stale");
@@ -1464,7 +1465,7 @@ fn file_actions_copy_through_the_host_boundary_and_open_and_show_through_the_dae
     assert!(app.overlay.is_none());
     // The daemon's answer is the notice.
     let Effect::Link(_, Command::Open(asked)) = reveal[0].clone() else { unreachable!() };
-    app.apply(Message { workspace: 0, update: Update::Opened { open: asked, outcome: Opened::Done } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Opened { open: asked, outcome: Opened::Done } });
     assert!(shown(&mut app).contains("Showed README.md in the file manager"));
 }
 
@@ -1481,6 +1482,7 @@ fn opening_a_program_asks_first() {
     let why = "run.sh: it is marked executable, so opening it may run it".to_string();
     app.apply(Message {
         workspace: 0,
+        generation: 0,
         update: Update::Opened { open: open.clone(), outcome: Opened::Executable(why) },
     });
     assert!(shown(&mut app).contains("opening it may run it. Enter opens it"));
@@ -1489,6 +1491,7 @@ fn opening_a_program_asks_first() {
     // Esc asks nothing again.
     app.apply(Message {
         workspace: 0,
+        generation: 0,
         update: Update::Opened { open, outcome: Opened::Executable("run.sh: a program".into()) },
     });
     assert_eq!(io(press(&mut app, KeyCode::Esc)), Vec::new());
@@ -1508,7 +1511,7 @@ fn a_remote_workspace_opens_and_shows_on_its_own_host() {
     for cmd in [Cmd::OpenDefaultApp, Cmd::ShowInFileManager] {
         assert_eq!(app.check(cmd, &target).unwrap_err(), "beta is not connected");
     }
-    app.apply(Message { workspace: 1, update: Update::Link(Link::Connected) });
+    app.apply(Message { workspace: 1, generation: 0, update: Update::Link(Link::Connected) });
     app.workspaces[1]
         .apply(Update::Snapshot(vec![project("q1", "remote", &["r1"]), root("r1", "/home/me/remote", None)]), now);
     assert_eq!(
@@ -1528,7 +1531,11 @@ fn a_host_with_no_desktop_disables_open_and_show_until_it_reconnects() {
     let asked = app.invoke(Cmd::ShowInFileManager, change_target());
     let Effect::Link(_, Command::Open(open)) = asked[0].clone() else { unreachable!() };
     let why = "the daemon's user has no desktop session on this host".to_string();
-    app.apply(Message { workspace: 0, update: Update::Opened { open, outcome: Opened::NoDesktop(why.clone()) } });
+    app.apply(Message {
+        workspace: 0,
+        generation: 0,
+        update: Update::Opened { open, outcome: Opened::NoDesktop(why.clone()) },
+    });
     assert!(shown(&mut app).contains("Showing README.md failed: the daemon's user has no desktop session"));
     for cmd in [Cmd::OpenDefaultApp, Cmd::ShowInFileManager] {
         assert_eq!(app.check(cmd, &change_target()).unwrap_err(), format!("alpha opens nothing on its host: {why}"));
@@ -1575,7 +1582,11 @@ fn new_shell_here_picks_a_profile_and_opens_the_started_shell() {
         "the size its view will have"
     );
     app.workspaces[0].apply(Update::Changes(vec![put(session("s9", Some("p1"), "running", "bash"))]), now);
-    app.apply(Message { workspace: 0, update: Update::Created { request: create.request, outcome: Ok(id("s9")) } });
+    app.apply(Message {
+        workspace: 0,
+        generation: 0,
+        update: Update::Created { request: create.request, outcome: Ok(id("s9")) },
+    });
     assert_eq!(group_of(&app, &session_resource("s9")).as_deref(), Some("terminals"));
     assert_eq!(app.reconcile().first(), Some(&Effect::Link(0, Command::Attach(id("s9")))));
 }
@@ -1629,7 +1640,7 @@ fn the_daemon_connection_names_who_holds_control() {
         credential_id: id("k1"),
         git: None,
     };
-    app.apply(Message { workspace: 0, update: Update::Daemon(info) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Daemon(info) });
     attached(&mut app, "s2", 20, 5);
     let held = |holder: &str| {
         let mut row = session("s2", Some("p1"), "running", "build shell");
@@ -1829,7 +1840,7 @@ fn no_visible_label_says_session() {
     let effects = io(app.invoke(Cmd::NewShellHere, change_target()));
     let [Effect::Link(0, Command::Create(create))] = &effects[..] else { panic!("{effects:?}") };
     let outcome = Err("no such program".into());
-    app.apply(Message { workspace: 0, update: Update::Created { request: create.request, outcome } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Created { request: create.request, outcome } });
     assert_eq!(app.notice.as_deref(), Some("Starting the shell failed: no such program"));
 }
 
@@ -2038,7 +2049,7 @@ fn a_session_footer_sits_under_its_screen_in_each_control_state_and_fit_leaves_i
         credential_id: id("k1"),
         git: None,
     };
-    app.apply(Message { workspace: 0, update: Update::Daemon(info) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Daemon(info) });
     attached(&mut app, "s2", 20, 5);
     let group = app.arranged().rect(&group_of(&app, &session_resource("s2")).unwrap()).unwrap();
     let pane = app.pane(&session_resource("s2")).unwrap();
@@ -3984,7 +3995,7 @@ fn search_job(effects: &[Effect]) -> crate::tui::jobs::Job {
 }
 
 fn search_news(app: &mut App, job: u64, news: crate::tui::jobs::News) {
-    app.apply(crate::tui::model::Message { workspace: 0, update: Update::Job { id: job, news } });
+    app.apply(crate::tui::model::Message { workspace: 0, generation: 0, update: Update::Job { id: job, news } });
 }
 
 /// Find in files 1 to 4 (plan Phase 07; questions 04, 3): the dialog's

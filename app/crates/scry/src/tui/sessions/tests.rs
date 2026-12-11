@@ -224,7 +224,7 @@ fn a_renamed_session_shows_its_name_in_its_row_and_tab() {
         id: renamed.id.clone(),
         row: Some(renamed),
     }]);
-    app.apply(Message { workspace: 0, update: change });
+    app.apply(Message { workspace: 0, generation: 0, update: change });
     let shown = screen(&mut app);
     assert!(!shown.contains("build shell"), "{shown}");
     let tab = app.panels().find(&Resource::Session { workspace: "alpha".into(), session: "s2".into() }).unwrap();
@@ -274,6 +274,7 @@ fn end_asks_while_it_runs_then_ends_it_at_the_revision_seen() {
     assert_eq!(ending.call(), ("terminal.end", json!({"sessionId": "s2", "expectedRevision": "r1", "force": false})));
     app.apply(Message {
         workspace: 0,
+        generation: 0,
         update: Update::Session { request: request(&effects), work: Box::new(ending), outcome: Ok(None) },
     });
     assert!(screen(&mut app).contains("Ended build shell"));
@@ -286,7 +287,7 @@ fn resume_opens_the_new_session_where_its_kind_opens_and_remove_closes_its_views
     let resuming = work(&effects);
     assert_eq!(resuming.call(), ("terminal.resume", json!({"sessionId": "s4", "mode": "auto"})));
     let update = Update::Session { request: request(&effects), work: Box::new(resuming), outcome: Ok(Some(id("s7"))) };
-    app.apply(Message { workspace: 0, update });
+    app.apply(Message { workspace: 0, generation: 0, update });
     let resumed = Resource::Session { workspace: "alpha".into(), session: "s7".into() };
     let tab = app.panels().find(&resumed).expect("the new session's view opens");
     assert_eq!(app.panels().tab(tab).unwrap().group, "agents", "where a new agent opens");
@@ -298,7 +299,7 @@ fn resume_opens_the_new_session_where_its_kind_opens_and_remove_closes_its_views
         work: Box::new(work(&failed)),
         outcome: Err("The session's profile has no resume command".into()),
     };
-    app.apply(Message { workspace: 0, update });
+    app.apply(Message { workspace: 0, generation: 0, update });
     assert!(screen(&mut app).contains("Resume agent or shell: The session's profile has no resume command"));
 
     let exited = Resource::Session { workspace: "alpha".into(), session: "s3".into() };
@@ -309,7 +310,7 @@ fn resume_opens_the_new_session_where_its_kind_opens_and_remove_closes_its_views
     assert_eq!(removing.call(), ("terminal.remove", json!({"sessionId": "s3", "expectedRevision": "r1"})));
     assert!(app.panels().find(&exited).is_some(), "its view stays until the daemon removes it");
     let update = Update::Session { request: request(&effects), work: Box::new(removing), outcome: Ok(None) };
-    app.apply(Message { workspace: 0, update });
+    app.apply(Message { workspace: 0, generation: 0, update });
     assert!(app.panels().find(&exited).is_none(), "its view closed");
     assert!(screen(&mut app).contains("Removed old shell and its kept screen"));
 }
@@ -399,7 +400,7 @@ fn with_no_profile_of_a_kind_new_shell_or_new_agent_says_how_to_add_one() {
     // Read at connect, the file's own path is named; Enter edits it.
     let file = "/home/a/.config/scryned/settings.toml".to_string();
     let read = crate::tui::model::DaemonSettings { file: Some(file.clone()), ..Default::default() };
-    app.apply(Message { workspace: 0, update: Update::Settings(Box::new(read)) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Settings(Box::new(read)) });
     app.invoke(Cmd::NewShellHere, project.clone());
     let shown = screen(&mut app);
     assert!(shown.contains(&file), "the path daemon.settingsFile gave:\n{shown}");
@@ -677,7 +678,7 @@ fn changed_profile_rows_update_an_open_picker_keeping_the_selected_profile() {
         RowChange { action: Action::Put, kind: "profile".into(), id: id("amp"), row: Some(added) },
         removed(&listed("aider", "Aider", true, Some("/usr/bin/aider"))),
     ];
-    app.apply(Message { workspace: 0, update: Update::Changes(changes) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Changes(changes) });
     let (labels, current) = selected(&app);
     assert_eq!(labels, ["Amp", "Fixture agent", "Claude Code", "Add an agent"]);
     assert_eq!(current, "Claude Code", "the same profile stays selected");
@@ -692,7 +693,11 @@ fn changed_profile_rows_update_an_open_picker_keeping_the_selected_profile() {
     // Typed text stays the query.
     app.invoke(Cmd::NewAgentHere, alpha_atlas());
     type_text(&mut app, "cla");
-    app.apply(Message { workspace: 0, update: Update::Changes(vec![removed(&listed("amp", "Amp", true, None))]) });
+    app.apply(Message {
+        workspace: 0,
+        generation: 0,
+        update: Update::Changes(vec![removed(&listed("amp", "Amp", true, None))]),
+    });
     let Some(Overlay::Picker(picker, _)) = app.overlay() else { panic!("the picker closed") };
     assert_eq!(picker.query, "cla");
     assert_eq!(picker.labels().first(), Some(&"Claude Code"));

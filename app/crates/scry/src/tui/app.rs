@@ -67,6 +67,10 @@ pub enum Effect {
     Quit,
     /// Retry one workspace now, or every one.
     Reconnect(Option<usize>),
+    /// Retry the workspace at this index with `ssh` asking in the terminal,
+    /// `scry tui` suspended meanwhile: its `ssh` in `BatchMode` failed for
+    /// want of an answer ([`Link::Asks`](super::model::Link::Asks)).
+    ReconnectAsking(usize),
     /// Record the chosen glyph set in the client settings.
     SaveGlyphs(GlyphSet),
     /// Record the chosen theme in the client settings.

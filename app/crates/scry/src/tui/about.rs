@@ -71,6 +71,7 @@ pub fn lines(workspaces: &[Workspace], glyphs: &Glyphs, stats: &Stats, styles: &
             Link::Connecting => "connecting",
             Link::Refused(_) => "refused",
             Link::Incompatible { .. } => "incompatible",
+            Link::Asks(_) => "ssh needs an answer",
             Link::Disconnected { .. } => "disconnected",
         };
         let daemon = match &workspace.daemon {

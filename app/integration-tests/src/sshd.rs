@@ -13,7 +13,8 @@ pub const SSHD_PLACES: &[&str] = &["/usr/sbin/sshd", "/usr/local/sbin/sshd", "/o
 
 /// An unprivileged `sshd` with its own host key, an authorized user key, and
 /// `ssh` wrappers that verify the host against a known key or another one,
-/// or know no key and ask. Each wrapper notes its arguments ([`Sshd::calls`]).
+/// or know no key and ask, or offer no key where `sshd` takes a password.
+/// Each wrapper notes its arguments ([`Sshd::calls`]).
 /// Sessions get the world's directories and HOME ([`session_env`]), as the
 /// daemon's host would have them, and run no `~/.ssh/rc`. Killed when
 /// dropped.
@@ -27,6 +28,12 @@ pub struct Sshd {
     /// own: without `BatchMode` it asks whether to trust the key, on the
     /// terminal, and once answered `yes` knows it.
     pub asking: PathBuf,
+    /// An `ssh` that trusts the host key and offers no user key, to a
+    /// second port where `sshd` also takes passwords: a password-only host.
+    /// Not in `BatchMode` of its own: without `BatchMode` it asks for a
+    /// password on the terminal, which no test answers, as `sshd` can check
+    /// none.
+    pub password_only: PathBuf,
     /// Where the wrappers note their arguments, a line a run.
     calls: PathBuf,
 }
@@ -46,13 +53,15 @@ impl Sshd {
         }
         std::fs::copy(dir.join("user.pub"), dir.join("authorized_keys")).unwrap();
         let port = free_port();
+        let password_port = std::iter::repeat_with(free_port).find(|other| *other != port).unwrap();
         let config = dir.join("sshd_config");
         std::fs::write(
             &config,
             format!(
-                "ListenAddress 127.0.0.1\nPort {port}\nHostKey {host}\nAuthorizedKeysFile {keys}\nPidFile none\n\
-                 StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-                 PermitUserRC no\nSetEnv {env}\n",
+                "ListenAddress 127.0.0.1\nPort {port}\nPort {password_port}\nHostKey {host}\n\
+                 AuthorizedKeysFile {keys}\nPidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
+                 KbdInteractiveAuthentication no\nPermitUserRC no\nSetEnv {env}\n\
+                 Match LocalPort {password_port}\n  PasswordAuthentication yes\n",
                 host = dir.join("host").display(),
                 keys = dir.join("authorized_keys").display(),
                 env = session_env(world)
@@ -65,21 +74,21 @@ impl Sshd {
         .unwrap();
         let log = std::fs::File::create(dir.join("sshd.log")).unwrap();
         let child = Command::new(sshd).arg("-D").arg("-e").arg("-f").arg(&config).stderr(log).spawn().unwrap();
-        let known = |name: &str, key: &str| {
+        let known = |name: &str, key: &str, port: u16| {
             let public = std::fs::read_to_string(dir.join(format!("{key}.pub"))).unwrap();
             let path = dir.join(name);
             std::fs::write(&path, format!("[127.0.0.1]:{port} {public}")).unwrap();
             path
         };
         let calls = dir.join("calls");
-        let wrapper = |name: &str, known_hosts: &Path, checking: &str| {
+        let user = format!("Port {port}\n  IdentityFile {}\n  IdentitiesOnly yes", dir.join("user").display());
+        let wrapper = |name: &str, known_hosts: &Path, checking: &str, identity: &str| {
             let client = dir.join(format!("{name}.config"));
             std::fs::write(
                 &client,
                 format!(
-                    "Host route-test\n  HostName 127.0.0.1\n  Port {port}\n  IdentityFile {key}\n  IdentitiesOnly yes\n  \
-                     UserKnownHostsFile {known}\n  GlobalKnownHostsFile /dev/null\n  {checking}\n  LogLevel ERROR\n",
-                    key = dir.join("user").display(),
+                    "Host route-test\n  HostName 127.0.0.1\n  {identity}\n  UserKnownHostsFile {known}\n  \
+                     GlobalKnownHostsFile /dev/null\n  {checking}\n  LogLevel ERROR\n",
                     known = known_hosts.display(),
                 ),
             )
@@ -98,12 +107,19 @@ impl Sshd {
             script
         };
         let strict = "StrictHostKeyChecking yes\n  BatchMode yes";
-        let trusting = wrapper("ssh-trusting", &known("known_hosts", "host"), strict);
-        let mistrusting = wrapper("ssh-mistrusting", &known("known_hosts_wrong", "stranger"), strict);
-        let asking = wrapper("ssh-asking", &dir.join("known_hosts_asked"), "StrictHostKeyChecking ask");
-        let mut sshd = Self { child, trusting, mistrusting, asking, calls };
+        let trusting = wrapper("ssh-trusting", &known("known_hosts", "host", port), strict, &user);
+        let mistrusting = wrapper("ssh-mistrusting", &known("known_hosts_wrong", "stranger", port), strict, &user);
+        let asking = wrapper("ssh-asking", &dir.join("known_hosts_asked"), "StrictHostKeyChecking ask", &user);
+        let password_only = wrapper(
+            "ssh-password-only",
+            &known("known_hosts_password", "host", password_port),
+            "StrictHostKeyChecking yes\n  NumberOfPasswordPrompts 1",
+            &format!("Port {password_port}\n  PubkeyAuthentication no"),
+        );
+        let mut sshd = Self { child, trusting, mistrusting, asking, password_only, calls };
         for _ in 0..200 {
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            let listening = |port: u16| TcpStream::connect(("127.0.0.1", port)).is_ok();
+            if listening(port) && listening(password_port) {
                 return sshd;
             }
             if let Some(status) = sshd.child.try_wait().unwrap() {

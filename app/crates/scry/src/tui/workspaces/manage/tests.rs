@@ -172,7 +172,7 @@ fn remove_hides_a_workspace_whose_sessions_run_on_and_its_route_shows_it_again()
     assert!(!shown.contains("▣ alpha") && shown.contains(" beta "), "{shown}");
     assert_eq!(app.state().hidden_workspaces, ["alpha"]);
     // Its stopped worker's last words are dropped.
-    app.apply(Message { workspace: 0, update: Update::Link(Link::Connected) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Link(Link::Connected) });
     assert_eq!(app.workspaces()[0].link, Link::Connecting);
     assert!(app.check(Cmd::RenameWorkspace, &on("alpha")).is_err(), "a removed workspace takes no command");
 
@@ -280,13 +280,13 @@ fn forget_and_revoke_revokes_when_connected_and_deletes_here_when_not() {
     effects.retain(|effect| *effect != Effect::Persist);
     assert_eq!(effects, [Effect::Link(0, Command::Revoke(id("k1")))]);
     assert!(band(&app, "alpha"), "nothing is deleted before the daemon answers");
-    app.apply(Message { workspace: 0, update: Update::Revoked(Err("denied".into())) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Revoked(Err("denied".into())) });
     assert!(band(&app, "alpha") && app.notice().is_some_and(|notice| notice.contains("not revoked (denied)")));
     assert!(!app.reconcile().iter().any(|effect| matches!(effect, Effect::ForgetWorkspace { .. })));
 
     app.invoke(Cmd::ForgetWorkspace, on("alpha"));
     press(&mut app, 'f');
-    app.apply(Message { workspace: 0, update: Update::Revoked(Ok(())) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Revoked(Ok(())) });
     let effects = app.reconcile();
     assert!(effects.contains(&Effect::ForgetWorkspace { index: 0, name: "alpha".into() }), "{effects:?}");
     assert!(effects.contains(&Effect::Persist), "{effects:?}");

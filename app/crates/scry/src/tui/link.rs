@@ -7,6 +7,15 @@
 //! A worker never starts a daemon. A refusal (a token the daemon does not
 //! accept, another workspace, a protocol mismatch) is retried only when the
 //! user asks; an unreachable or lost daemon is retried after the backoff.
+//!
+//! An SSH route's bridge runs `ssh` in `BatchMode`, so nothing asks over
+//! the screen. When `ssh` fails for want of an answer, the workspace says
+//! so and waits; Reconnect then hands `ssh` the terminal
+//! ([`Command::ReconnectAsking`]) while `scry tui` is suspended.
+//!
+//! Each worker's messages carry its generation: a workspace shown again
+//! gets a new worker with the next one, and the model drops what the old
+//! worker still says.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -54,18 +63,28 @@ pub struct Dialer {
 pub const CHANGED_FILES: usize = 1000;
 /// How long a worker waits for the daemon between checks of its channel.
 const IDLE: Duration = Duration::from_secs(5);
+/// How long a connection may take while `ssh` asks in the terminal: as
+/// long as someone may take to type a password.
+const ASKING: Duration = Duration::from_secs(300);
 
-/// Starts the worker for the workspace at `index`; dropping the returned
-/// sender ends it.
-pub fn spawn(index: usize, dialer: Dialer, updates: UnboundedSender<Message>) -> UnboundedSender<Command> {
+/// Starts the worker of `generation` for the workspace at `index`;
+/// dropping the returned sender ends it.
+pub fn spawn(
+    index: usize,
+    generation: u64,
+    dialer: Dialer,
+    updates: UnboundedSender<Message>,
+) -> UnboundedSender<Command> {
     let (commands, received) = unbounded_channel();
     let saves = Saves::new(dialer.pending.as_deref());
-    tokio::spawn(work(Worker { index, dialer, updates, commands: received, saves }));
+    tokio::spawn(work(Worker { index, generation, dialer, updates, commands: received, saves }));
     commands
 }
 
 struct Worker {
     index: usize,
+    /// Which of the workspace's workers this is ([`Message::generation`]).
+    generation: u64,
     dialer: Dialer,
     updates: UnboundedSender<Message>,
     commands: UnboundedReceiver<Command>,
@@ -75,7 +94,7 @@ struct Worker {
 impl Worker {
     /// Reports an update; `false` once the TUI has gone.
     fn send(&self, update: Update) -> bool {
-        self.updates.send(Message { workspace: self.index, update }).is_ok()
+        self.updates.send(Message { workspace: self.index, generation: self.generation, update }).is_ok()
     }
 }
 
@@ -89,14 +108,19 @@ async fn work(mut worker: Worker) {
     let elapsed = || u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut backoff = Backoff::default();
     let mut view = View::new(KINDS);
+    let mut asking = false;
     loop {
         if !worker.send(Update::Link(Link::Connecting)) {
             return;
         }
-        let wait = match attempt(&mut worker, &mut view, &mut backoff, &elapsed).await {
+        let wait = match attempt(&mut worker, &mut view, &mut backoff, &elapsed, asking).await {
             Ended::Quit => return,
             Ended::Refused(reason) => {
                 worker.send(Update::Link(Link::Refused(reason)));
+                None
+            }
+            Ended::Asks(said) => {
+                worker.send(Update::Link(Link::Asks(said)));
                 None
             }
             Ended::Incompatible { client, server } => {
@@ -114,6 +138,7 @@ async fn work(mut worker: Worker) {
             Some(delay) => tokio::time::timeout(delay, worker.commands.recv()).await,
             None => Ok(worker.commands.recv().await),
         };
+        asking = matches!(woke, Ok(Some(Command::ReconnectAsking)));
         match woke {
             Ok(None) => return,
             // Nothing is connected to revoke on; the TUI says so.
@@ -130,14 +155,15 @@ async fn work(mut worker: Worker) {
 
 /// Where the profile's daemon is. The local route reads the descriptor of
 /// the daemon directories it was given each time and checks its workspace
-/// before anything is sent; nothing starts a daemon.
-pub(super) async fn endpoint(dialer: &Dialer) -> Result<Endpoint, Ended> {
+/// before anything is sent; nothing starts a daemon. An SSH route's `ssh`
+/// runs in `BatchMode` unless `asking`.
+async fn endpoint(dialer: &Dialer, asking: bool) -> Result<Endpoint, Ended> {
     let reason = |error: run::Error| match error {
         run::Error::Failed(message) | run::Error::Usage(message) | run::Error::Unknown { message, .. } => message,
     };
     let profile = &dialer.profile;
     if profile.route != Route::Local {
-        return route::endpoint(&profile.route, profile.trust.as_ref(), false)
+        return route::endpoint(&profile.route, profile.trust.as_ref(), false, !asking)
             .map_err(|error| Ended::Refused(reason(error)));
     }
     let paths = dialer.daemon.clone();
@@ -156,23 +182,43 @@ pub(super) async fn endpoint(dialer: &Dialer) -> Result<Endpoint, Ended> {
     Ok(Endpoint::pinned(&descriptor.url, descriptor.spki_sha256))
 }
 
-async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, elapsed: &impl Fn() -> u64) -> Ended {
+/// A session to the dialer's daemon with `config`, or how the attempt
+/// ended. An SSH route's `ssh` runs in `BatchMode` unless `asking`, when
+/// `scry tui` has handed it the terminal; a `BatchMode` failure that an
+/// answer would avoid is [`Ended::Asks`] with what `ssh` said.
+pub(super) async fn open(dialer: &Dialer, config: Config, asking: bool) -> Result<Session, Ended> {
+    let endpoint = endpoint(dialer, asking).await?;
+    let opened = if asking {
+        Session::open_within(&endpoint, config, ASKING).await
+    } else {
+        Session::open(&endpoint, config).await
+    };
+    let ssh = matches!(dialer.profile.route, Route::Ssh { .. });
+    opened.map_err(|error| match error {
+        OpenError::Lost(Lost::Incompatible { client, server }) => Ended::Incompatible { client, server },
+        OpenError::Lost(lost @ (Lost::Refused(_) | Lost::WrongWorkspace(_) | Lost::Protocol(_))) => {
+            Ended::Refused(describe(&lost))
+        }
+        error @ OpenError::Url(_) => Ended::Refused(error.to_string()),
+        OpenError::Helper { code, said, .. } if ssh && !asking && route::asks(code, &said) => Ended::Asks(said),
+        error => Ended::Lost(error.to_string()),
+    })
+}
+
+async fn attempt(
+    worker: &mut Worker,
+    view: &mut View,
+    backoff: &mut Backoff,
+    elapsed: &impl Fn() -> u64,
+    asking: bool,
+) -> Ended {
     let config = match &worker.dialer.config {
         Ok(config) => config.clone(),
         Err(why) => return Ended::Refused(why.clone()),
     };
-    let endpoint = match endpoint(&worker.dialer).await {
-        Ok(endpoint) => endpoint,
-        Err(ended) => return ended,
-    };
-    let mut session = match Session::open(&endpoint, config).await {
+    let mut session = match open(&worker.dialer, config, asking).await {
         Ok(session) => session,
-        Err(OpenError::Lost(Lost::Incompatible { client, server })) => return Ended::Incompatible { client, server },
-        Err(OpenError::Lost(lost @ (Lost::Refused(_) | Lost::WrongWorkspace(_) | Lost::Protocol(_)))) => {
-            return Ended::Refused(describe(&lost));
-        }
-        Err(error @ OpenError::Url(_)) => return Ended::Refused(error.to_string()),
-        Err(error) => return Ended::Lost(error.to_string()),
+        Err(ended) => return ended,
     };
     let settings = match settings_of(&mut session, true).await {
         Ok(settings) => settings,
@@ -193,7 +239,7 @@ async fn attempt(worker: &mut Worker, view: &mut View, backoff: &mut Backoff, el
         return Ended::Quit;
     }
     // Earlier saves are looked up before anything else; none is replayed.
-    let out = Reporter { index: worker.index, updates: &worker.updates };
+    let out = Reporter { index: worker.index, generation: worker.generation, updates: &worker.updates };
     if let Err(ended) = worker.saves.settle(&out, &mut session).await {
         return ended;
     }
@@ -423,7 +469,7 @@ async fn follow_terminals(
         refresh(worker, session, view, &mut read).await?;
         loop {
             let woke = session.wait(&mut worker.commands, IDLE).await.map_err(|lost| Ended::Lost(describe(&lost)))?;
-            let out = Reporter { index: worker.index, updates: &worker.updates };
+            let out = Reporter { index: worker.index, generation: worker.generation, updates: &worker.updates };
             match woke {
                 Woke::Other(None) => return Err(Ended::Quit),
                 Woke::Other(Some(Command::Files(command))) => files.command(&out, session, command).await?,

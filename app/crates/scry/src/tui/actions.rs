@@ -16,7 +16,7 @@ use super::host::{Action, Open};
 use super::layout::{Request, Role};
 use super::link::{Command, Create};
 use super::menus::ContextMenu;
-use super::model::field;
+use super::model::{Link, field};
 use super::navigator::{FilterPart, Key};
 use super::palette::{Choice, Picker};
 use super::panels::{ProjectRef, Resource};
@@ -565,6 +565,10 @@ impl App {
             Cmd::Reconnect => {
                 let index =
                     target.item.workspace().and_then(|name| self.workspaces().iter().position(|w| w.name == name));
+                // Only an answer gets past `ssh` now: it asks in the terminal.
+                if let Some(index) = index.filter(|index| matches!(self.workspaces()[*index].link, Link::Asks(_))) {
+                    return vec![Effect::ReconnectAsking(index)];
+                }
                 return vec![Effect::Reconnect(index)];
             }
             Cmd::ReconnectAll => return vec![Effect::Reconnect(None)],

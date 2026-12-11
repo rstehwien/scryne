@@ -288,11 +288,13 @@ impl App {
     }
 
     /// A removed workspace shown again, with its stored token: it connects
-    /// as at a start, selected.
+    /// as at a start, selected, through a worker of the next generation, so
+    /// nothing the old worker still says applies.
     pub(super) fn show_workspace(&mut self, index: usize) -> Vec<Effect> {
         let Some(workspace) = self.workspace_at_mut(index) else { return Vec::new() };
         *workspace = workspace.reset();
         workspace.hidden = false;
+        workspace.generation += 1;
         let name = workspace.name.clone();
         self.nav_mut().collapsed_workspaces.remove(&name);
         self.select_row(Key::Workspace(name.clone()));

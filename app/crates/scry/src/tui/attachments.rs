@@ -37,6 +37,9 @@ pub enum Ended {
         server: Version,
     },
     Lost(String),
+    /// `ssh` in `BatchMode` failed where it would have asked: for a
+    /// password, a key's passphrase or a host key. Retried only when asked.
+    Asks(String),
 }
 
 /// A session to start through `terminal.create` by profile.
@@ -58,6 +61,9 @@ pub struct Create {
 pub enum Command {
     /// Try now, instead of waiting out the backoff or a refusal.
     Reconnect,
+    /// Try now with `ssh` free to ask, while `scry tui` has handed it the
+    /// terminal: after `ssh` in `BatchMode` failed for want of an answer.
+    ReconnectAsking,
     /// Show a session: attach, or attach again over a broken screen.
     Attach(Id),
     Detach(Id),
@@ -126,12 +132,15 @@ pub enum Command {
 /// Where a worker's reports go.
 pub struct Reporter<'a> {
     pub index: usize,
+    /// The worker's generation ([`Message::generation`]).
+    pub generation: u64,
     pub updates: &'a UnboundedSender<Message>,
 }
 
 impl Reporter<'_> {
     pub fn send(&self, update: Update) -> Result<(), Ended> {
-        self.updates.send(Message { workspace: self.index, update }).map_err(|_| Ended::Quit)
+        let message = Message { workspace: self.index, generation: self.generation, update };
+        self.updates.send(message).map_err(|_| Ended::Quit)
     }
 
     fn term(&self, session: &Id, event: Term) -> Result<(), Ended> {
@@ -315,6 +324,7 @@ impl Terminals {
         match command {
             // The worker gives file commands to its files and saves to its saves.
             Command::Reconnect
+            | Command::ReconnectAsking
             | Command::Files(_)
             | Command::Save(_)
             | Command::Lookup { .. }

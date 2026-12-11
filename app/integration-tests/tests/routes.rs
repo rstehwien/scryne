@@ -16,7 +16,7 @@ use scryne_integration_tests::require::skip;
 #[cfg(unix)]
 use scryne_integration_tests::sshd::{SSHD_PLACES, Sshd, session_env};
 #[cfg(unix)]
-use scryne_integration_tests::{ChildDaemon, Watched, exit_within, fields, find, kill_helper, scry};
+use scryne_integration_tests::{ChildDaemon, Key, Watched, exit_within, fields, find, kill_helper, scry};
 use scryne_integration_tests::{Forwarder, World, code, err, out, serve};
 #[cfg(target_os = "linux")]
 use scryne_integration_tests::{container, free_port};
@@ -360,4 +360,106 @@ fn profiles_from_before_remote_routes_still_load() {
     platform::write_private(&world.client.join("profiles.json"), old.as_bytes()).unwrap();
     let used = world.scry(&["use", "local"], "");
     assert_eq!(code(&used), 0, "{}", err(&used));
+}
+
+/// The harness's `sshd` on beta's world of an empty sandbox, and alpha's
+/// connection profile `box` for it, logged in over `ssh` that trusts the
+/// host; or why `test` skips.
+#[cfg(unix)]
+fn ssh_workspace(test: &str) -> Option<(scryne_integration_tests::Sandbox, Sshd)> {
+    let Some(sshd) = find("sshd", SSHD_PLACES) else {
+        skip(test, "sshd", "no sshd on this host");
+        return None;
+    };
+    for program in ["ssh", "ssh-keygen"] {
+        if find(program, &[]).is_none() {
+            skip(test, "sshd", &format!("no {program} on this host"));
+            return None;
+        }
+    }
+    let sandbox = scryne_integration_tests::Sandbox::empty();
+    let server = Sshd::start(&sandbox.beta, &sshd);
+    let scry = scry();
+    let args = ["login", "box", "--ssh", "route-test", "--remote-scry", scry.to_str().unwrap()];
+    let login = sandbox.alpha.scry_with(&args, "", &[("SCRY_SSH", server.trusting.as_os_str())]);
+    assert_eq!(code(&login), 0, "{}", err(&login));
+    Some((sandbox, server))
+}
+
+/// `scry tui` on alpha's profiles with `ssh` as `wrapper`.
+#[cfg(unix)]
+fn tui_over(sandbox: &scryne_integration_tests::Sandbox, wrapper: &Path) -> scryne_integration_tests::Tty {
+    sandbox.tui_with(140, 32, &["--glyphs", "unicode"], &[("SCRY_SSH", wrapper.to_str().unwrap())])
+}
+
+/// The runs of `wrapper` that carried a connection (`scry remote bridge`),
+/// each true when it ran in `BatchMode`; the login's own are another
+/// wrapper's.
+#[cfg(unix)]
+fn bridges(server: &Sshd, wrapper: &Path) -> Vec<bool> {
+    let name = format!("{} ", wrapper.file_name().unwrap().to_str().unwrap());
+    let calls = server.calls();
+    let bridged = calls.iter().filter(|call| call.starts_with(&name) && call.contains("remote bridge"));
+    bridged.map(|call| call.contains("BatchMode=yes")).collect()
+}
+
+/// A workspace's connection over SSH runs `ssh` in `BatchMode`: to a host
+/// that would ask for a password, its band says `ssh` needs an answer, and
+/// no prompt is drawn over the screen, then or a moment later.
+#[cfg(unix)]
+#[test]
+fn a_password_only_hosts_band_says_it_needs_an_answer_and_nothing_is_drawn_over_the_screen() {
+    let test = "a_password_only_hosts_band_says_it_needs_an_answer_and_nothing_is_drawn_over_the_screen";
+    let Some((sandbox, server)) = ssh_workspace(test) else { return };
+    let tty = tui_over(&sandbox, &server.password_only);
+    let shot = tty.wait_for("ssh needs an answer");
+    for words in ["(publickey,password)", "Reconnect to answer it", "ssh ✗"] {
+        assert!(shot.contains(words), "{words}:\n{}", shot.text());
+    }
+    assert_eq!(bridges(&server, &server.password_only), [true], "one run, in BatchMode: {:?}", server.calls());
+    std::thread::sleep(Duration::from_secs(2));
+    let shot = tty.shot();
+    assert!(!shot.text().to_lowercase().contains("password:"), "a prompt over the screen:\n{}", shot.text());
+    assert!(shot.contains("ssh needs an answer"), "not retried by itself:\n{}", shot.text());
+    assert_eq!(bridges(&server, &server.password_only), [true], "{:?}", server.calls());
+}
+
+/// Reconnect of a workspace whose `ssh` needs an answer hands `ssh` the
+/// terminal, suspending `scry tui` as Add workspace… does: a host key `ssh`
+/// does not know fails in `BatchMode`; Reconnect asks in the terminal,
+/// answered `yes` the workspace connects, and `scry tui` is back.
+#[cfg(unix)]
+#[test]
+fn reconnect_hands_ssh_the_terminal_when_the_connection_needs_an_answer() {
+    let test = "reconnect_hands_ssh_the_terminal_when_the_connection_needs_an_answer";
+    let Some((sandbox, server)) = ssh_workspace(test) else { return };
+    let tty = tui_over(&sandbox, &server.asking);
+    let shot = tty.wait_for("ssh needs an answer");
+    assert!(shot.contains("Host key") && shot.contains("verification failed"), "{}", shot.text());
+    assert!(!shot.contains("continue connecting"), "nothing asks over the screen:\n{}", shot.text());
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('r')]);
+    let shot = tty.wait_for("continue connecting");
+    assert!(shot.contains("asks before workspace box reconnects"), "{}", shot.text());
+    tty.type_text("yes");
+    tty.key(Key::Enter);
+    tty.wait_until("box connected over ssh", |shot| shot.lines().iter().any(|line| line.contains("ssh ●")));
+    assert_eq!(bridges(&server, &server.asking), [true, false], "BatchMode, then the terminal: {:?}", server.calls());
+}
+
+/// Ctrl+C at `ssh`'s password prompt after Reconnect ends `ssh`, not
+/// `scry tui`: it comes back, and the band says `ssh` needs an answer again.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_at_a_reconnects_password_prompt_returns_to_scry_tui() {
+    let test = "ctrl_c_at_a_reconnects_password_prompt_returns_to_scry_tui";
+    let Some((sandbox, server)) = ssh_workspace(test) else { return };
+    let tty = tui_over(&sandbox, &server.password_only);
+    tty.wait_for("ssh needs an answer");
+    tty.keys(&[Key::Ctrl('k'), Key::Char('p'), Key::Char('r')]);
+    let shot = tty.wait_until("ssh's password prompt", |shot| shot.text().to_lowercase().contains("password:"));
+    assert!(shot.contains("asks before workspace box reconnects"), "{}", shot.text());
+    tty.key(Key::Ctrl('c'));
+    tty.wait_for("Projects");
+    tty.wait_for("ssh needs an answer");
+    assert_eq!(&bridges(&server, &server.password_only)[..2], [true, false], "{:?}", server.calls());
 }

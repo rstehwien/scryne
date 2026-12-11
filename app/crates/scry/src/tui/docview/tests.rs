@@ -123,7 +123,7 @@ pub(crate) fn segments(location: &Location) -> Vec<String> {
 }
 
 pub(crate) fn answer(app: &mut App, request: u64, outcome: Result<Fetched, String>) {
-    app.apply(Message { workspace: 0, update: Update::Read { request, outcome } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Read { request, outcome } });
 }
 
 pub(crate) fn bytes(app: &mut App, request: u64, text: &str, revision: &str) {
@@ -197,7 +197,7 @@ fn following_file_refreshes_by_the_timings_without_taking_focus() {
     let at = |ms: u64| start + Duration::from_millis(ms);
     let changed = |app: &mut App| {
         let update = Update::File { file: location.clone(), news: FileNews::Changed };
-        app.apply(Message { workspace: 0, update });
+        app.apply(Message { workspace: 0, generation: 0, update });
     };
     changed(&mut app);
     assert_eq!(app.wake_at(), Some(at(2000)), "the 2 s quiet period");
@@ -350,7 +350,7 @@ fn source_preview_and_diff_present_one_document() {
     let [(request, "head")] = diffs[..] else { panic!("{effects:?}") };
     let patch = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Old\n+# Notes\n";
     let outcome = Ok(DiffText { text: patch.into(), binary: false, untracked: false });
-    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Diff { request, outcome } });
     settle(&mut app);
     let shown = draw(&mut app);
     assert!(shown.contains("+# Notes") && shown.contains("-# Old"), "{shown}");
@@ -375,14 +375,15 @@ fn a_lost_connection_marks_documents_stale_and_reconnecting_rechecks() {
     opened(&mut app, "/s/atlas/README.md", "# Title\n");
     app.apply(Message {
         workspace: 0,
+        generation: 0,
         update: Update::Link(Link::Disconnected { reason: "gone".into(), retry: None }),
     });
     let shown = draw(&mut app);
     assert!(shown.contains("Title") && shown.contains("◌ the workspace is not connected"), "{shown}");
     assert_eq!(reads(&settle(&mut app)).len(), 0);
-    app.apply(Message { workspace: 0, update: Update::Link(Link::Connected) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Link(Link::Connected) });
     assert_eq!(reads(&settle(&mut app)).len(), 0, "not until the rows are synchronized");
-    app.apply(Message { workspace: 0, update: Update::Snapshot(rows()) });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Snapshot(rows()) });
     let effects = settle(&mut app);
     assert_eq!(reads(&effects).len(), 1, "{effects:?}");
     assert!(effects.iter().any(|effect| matches!(effect, Effect::Link(0, Command::Files(FileCommand::Watch(_))))));
@@ -665,7 +666,7 @@ fn source_preview_and_diff_show_a_bar_in_their_last_column_only_when_they_overfl
     let patch =
         format!("diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -0,0 +1,80 @@\n{lines}");
     let outcome = Ok(DiffText { text: patch, binary: false, untracked: false });
-    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Diff { request, outcome } });
     settle(&mut app);
     buffer(&mut app);
     let diff = bar_of(&app, &Scrolls::Document(readme)).expect("a long patch overflows");
@@ -760,7 +761,7 @@ fn source_and_diff_lines_wider_than_the_view_scroll_sideways_by_their_bar_and_th
         "y".repeat(240)
     );
     let outcome = Ok(DiffText { text: patch, binary: false, untracked: false });
-    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Diff { request, outcome } });
     settle(&mut app);
     buffer(&mut app);
     let bar = across_of(&app, &Scrolls::Document(readme)).expect("a patch line wider than the view");
@@ -1054,7 +1055,7 @@ fn diff_keys_and_mouse_select_and_copy_its_lines() {
         .unwrap();
     let patch = "@@ -1 +1 @@\n-# Old title\n+# Notes\n";
     let outcome = Ok(DiffText { text: patch.into(), binary: false, untracked: false });
-    app.apply(Message { workspace: 0, update: Update::Diff { request, outcome } });
+    app.apply(Message { workspace: 0, generation: 0, update: Update::Diff { request, outcome } });
     settle(&mut app);
     press_with(&mut app, KeyCode::Down, KeyModifiers::NONE);
     press_with(&mut app, KeyCode::Right, KeyModifiers::CONTROL);

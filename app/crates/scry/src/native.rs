@@ -167,6 +167,10 @@ pub enum OpenError {
     Url(String),
     /// TCP, TLS (a pin mismatch included) or the upgrade failed.
     Transport(String),
+    /// TLS over a route helper failed: the account, the helper's exit code
+    /// if it exited with one, and what it said on standard error, from
+    /// which a route tells why ([`crate::route::asks`]).
+    Helper { message: String, code: Option<i32>, said: String },
     /// The daemon asked this peer to wait before authenticating again.
     Busy(u64),
     /// Initialize failed or was refused.
@@ -177,7 +181,7 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Url(url) => write!(f, "not a daemon URL: {url}"),
-            Self::Transport(error) => write!(f, "{error}"),
+            Self::Transport(error) | Self::Helper { message: error, .. } => write!(f, "{error}"),
             Self::Busy(seconds) => write!(f, "too many authentication attempts; retry in {seconds} s"),
             Self::Lost(lost) => write!(f, "{}", describe(lost)),
         }
@@ -262,11 +266,14 @@ impl Helper {
     }
 
     /// What the helper said on standard error, once it has exited or a
-    /// moment has passed.
-    async fn said(&mut self) -> String {
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
-        let Some(stderr) = self.stderr.take() else { return String::new() };
-        tokio::time::timeout(Duration::from_secs(1), stderr).await.ok().and_then(Result::ok).unwrap_or_default()
+    /// moment has passed, and its exit code if it exited with one.
+    async fn said(&mut self) -> (Option<i32>, String) {
+        let status = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await.ok().and_then(Result::ok);
+        let code = status.and_then(|status| status.code());
+        let Some(stderr) = self.stderr.take() else { return (code, String::new()) };
+        let said =
+            tokio::time::timeout(Duration::from_secs(1), stderr).await.ok().and_then(Result::ok).unwrap_or_default();
+        (code, said)
     }
 
     /// Waits a moment for the helper to finish by itself.
@@ -335,16 +342,16 @@ async fn transport(endpoint: &Endpoint, helper: &mut Option<Helper>) -> Result<W
     let tls = match TlsConnector::from(Arc::clone(&endpoint.tls)).connect(name, io).await {
         Ok(tls) => tls,
         Err(error) => {
-            let said = match helper.as_mut() {
-                Some(helper) => helper.said().await,
-                None => String::new(),
+            let Some(helper) = helper.as_mut() else {
+                return Err(OpenError::Transport(format!("TLS with {url} failed: {error}")));
             };
+            let (code, said) = helper.said().await;
             let message = if said.is_empty() {
                 format!("TLS with {url} failed: {error}")
             } else {
                 format!("TLS with {url} failed: {error}; the route helper said: {said}")
             };
-            return Err(OpenError::Transport(message));
+            return Err(OpenError::Helper { message, code, said });
         }
     };
     let mut request = url.into_client_request().map_err(|_| OpenError::Url(url.to_string()))?;
@@ -368,12 +375,18 @@ async fn transport(endpoint: &Endpoint, helper: &mut Option<Helper>) -> Result<W
 impl Session {
     /// Connects, verifies the certificate, upgrades and initializes.
     pub async fn open(endpoint: &Endpoint, config: Config) -> Result<Self, OpenError> {
+        Self::open_within(endpoint, config, CONNECT).await
+    }
+
+    /// [`Session::open`] bounded by `bound`, which a route helper asking
+    /// the user in the terminal needs longer than the usual ten seconds.
+    pub async fn open_within(endpoint: &Endpoint, config: Config, bound: Duration) -> Result<Self, OpenError> {
         let base = Instant::now();
         let mut core = Connection::new(config);
         core.connect(0);
         // A 429 comes before any secret is sent, so waiting and trying again
         // is safe, within the connect bound.
-        let deadline = base + CONNECT;
+        let deadline = base + bound;
         let mut helper = None;
         let ws = loop {
             match tokio::time::timeout_at(deadline, transport(endpoint, &mut helper)).await {
