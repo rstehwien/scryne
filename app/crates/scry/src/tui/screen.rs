@@ -664,23 +664,35 @@ impl App {
                 let doc = self.documents().get(&(workspace.clone(), path.clone()));
                 let editable = doc.is_some_and(|doc| doc.editable().is_ok());
                 let finding = doc.and_then(|doc| doc.find.as_ref()).is_some_and(|find| find.active);
+                // Source, Preview and Diff each move a cursor through their
+                // text; an image's Preview only scrolls.
+                let pictured = presentation == super::document::Presentation::Preview
+                    && matches!(super::document::format_of(path), super::document::Format::Image { .. });
                 let keys = if finding {
                     "find bar: Enter next · Shift+Enter previous · Tab next field · Esc closes"
-                } else if !editable {
+                } else if pictured {
                     "↑↓ PgUp PgDn scroll"
+                } else if !editable {
+                    "↑↓ move the cursor · Shift selects · Ctrl+C copies"
                 } else if super::editing::shows_source(presentation, path) {
                     "type to edit · Ctrl+S saves · Ctrl+Z undoes"
                 } else if presentation == super::document::Presentation::Preview {
-                    "↑↓ select · Space checkbox · Enter comment or reply · Ctrl+Z undoes"
+                    "↑↓ move the cursor · Space checkbox · Enter comment or reply · Ctrl+Z undoes"
                 } else {
-                    "↑↓ PgUp PgDn scroll"
+                    "↑↓ move the cursor · Shift selects · Ctrl+C copies"
                 };
                 let item = super::commands::Item::File { workspace: workspace.clone(), path: path.clone() };
-                let project = self
-                    .place(&item)
-                    .and_then(|place| place.project)
-                    .and_then(|project| Some(self.workspace(workspace)?.project_name(&project)))
-                    .unwrap_or_else(|| "no project".into());
+                // A scratch is in its project, having no folder.
+                let project = match super::document::scratch_of(path) {
+                    Some((project, _)) => {
+                        Id::new(project).map_or_else(|_| project.to_string(), |id| self.project_label(workspace, &id))
+                    }
+                    None => self
+                        .place(&item)
+                        .and_then(|place| place.project)
+                        .and_then(|project| Some(self.workspace(workspace)?.project_name(&project)))
+                        .unwrap_or_else(|| "no project".into()),
+                };
                 format!(
                     "document {} · {project} · {workspace} ({keys})",
                     path.rsplit(['/', '\\']).next().unwrap_or(path)

@@ -53,6 +53,7 @@ use super::editing::name_of;
 use super::host::Action;
 use super::layout::Role;
 use super::panels::{ProjectRef, Resource};
+use super::saveas::Target;
 use crate::run::wall_ms;
 
 /// The most the records may take on disk, with a write's temporary copy.
@@ -93,6 +94,9 @@ pub struct PendingSave {
     pub generation: u64,
     pub sent_ms: u64,
     pub bytes: Arc<Vec<u8>>,
+    /// Save as's: the file it goes to, which the document becomes once it
+    /// is confirmed.
+    pub to: Option<Target>,
 }
 
 /// One document's record, as committed or restored.
@@ -127,6 +131,9 @@ struct PendingHeader {
     generation: u64,
     sent_ms: u64,
     length: u64,
+    /// Absent in records from before Save as kept its pending save here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<Target>,
 }
 
 /// A record file's first line after [`MAGIC`]; the bytes follow it: the
@@ -186,6 +193,7 @@ impl Record {
                 generation: pending.generation,
                 sent_ms: pending.sent_ms,
                 length: length(&pending.bytes),
+                to: pending.to.clone(),
             }),
             hidden: self.hidden,
             checkpoint_ms: self.checkpoint_ms,
@@ -245,6 +253,7 @@ impl Record {
                 generation: pending.generation,
                 sent_ms: pending.sent_ms,
                 bytes: Arc::new(take(pending.length)?),
+                to: pending.to,
             }),
             None => None,
         };
@@ -296,7 +305,7 @@ impl Record {
             unknown: Some("scry tui ended before its outcome was known; it is looked up on connecting".into()),
             looking: false,
             close: None,
-            to: None,
+            to: pending.to.map(Box::new),
         });
         doc.recheck = !doc.new_file && !doc.deleted;
         if let Place::Unsaved { name, project } = self.place {
@@ -632,8 +641,9 @@ fn wanted(doc: &Document) -> bool {
     !doc.discarded && doc.buffer.is_some() && (doc.state == State::Editing || own_save(doc).is_some())
 }
 
-/// A save of the document's own file in flight: Save as's goes to another
-/// file, whose connection's pending store keeps it.
+/// A save of the document's own file in flight. Save as's goes to another
+/// file: it is kept in the record of a document that has one (its draft's),
+/// and alone it needs none, its connection's pending store keeping it.
 fn own_save(doc: &Document) -> Option<&Saving> {
     doc.saving.as_ref().filter(|saving| saving.to.is_none())
 }
@@ -684,7 +694,10 @@ impl App {
                 let home = home.map(|project| ProjectRef { workspace: key.0.clone(), project });
                 self.open_resource(resource, role, home, None);
             }
-            restored.push(name_of(&key.1).to_string());
+            // A scratch comes back as it was: it has no file to check.
+            if role == Role::Document {
+                restored.push(name_of(&key.1).to_string());
+            }
         }
         // A scratch's tab kept in client state without its record (a run
         // that kept no drafts) has nothing to show.
@@ -776,11 +789,14 @@ impl App {
                 new_file: doc.new_file,
                 folder: doc.folder.clone(),
                 deleted: doc.deleted,
-                pending: own_save(doc).map(|saving| PendingSave {
+                // Save as's too, with the file it goes to (016 Draft
+                // recovery 1: a record keeps any pending save).
+                pending: doc.saving.as_ref().map(|saving| PendingSave {
                     operation: saving.operation.clone(),
                     generation: saving.generation,
                     sent_ms: saving.sent_ms,
                     bytes: saving.bytes.clone(),
+                    to: saving.to.as_deref().cloned(),
                 }),
                 // A scratch with no tab is hidden: closing it asked nothing.
                 hidden: doc.scratch.is_some() && !shown,

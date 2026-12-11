@@ -17,7 +17,7 @@
 use std::ops::Range;
 
 use super::super::buffer::{Buffer, columns};
-use super::super::document::{Document, Presentation, Row};
+use super::super::document::{Document, Presentation, Row, Slot, visual_key};
 use super::super::markdown::{Embed, Kind, Line, Piece, Rendered};
 
 /// What an image or diagram is in Preview's text: one character.
@@ -36,6 +36,32 @@ fn piece_text(piece: &Piece) -> String {
 /// Preview's text: each piece's on a line of its own.
 pub fn preview_text(rendered: &Rendered) -> String {
     rendered.pieces.iter().map(piece_text).collect::<Vec<_>>().join("\n")
+}
+
+/// The text drawn in place of each image or diagram not shown as a
+/// picture (graphics off, none in the terminal, or not drawn yet): the
+/// range of its one [`VISUAL`] character in Preview's text, and its
+/// stand-in lines, which Find matches as the visual (020 Phase 12).
+pub fn stand_ins(doc: &Document) -> Vec<(Range<usize>, String)> {
+    let Some(rendered) = doc.rendered() else { return Vec::new() };
+    let mut offset = 0;
+    let mut found = Vec::new();
+    for piece in &rendered.pieces {
+        match piece {
+            Piece::Line(line) => offset += line.spans.iter().map(|span| span.text.len()).sum::<usize>(),
+            Piece::Visual(visual) => {
+                let pictured = matches!(doc.pictures.get(&visual_key(&visual.embed)), Some((_, Slot::Ready(_))));
+                if !pictured && !visual.fallback.is_empty() {
+                    let text = visual.fallback.iter().map(Line::text).collect::<Vec<_>>().join("\n");
+                    found.push((offset..offset + VISUAL.len_utf8(), text));
+                }
+                offset += VISUAL.len_utf8();
+            }
+        }
+        // The line break after each piece's line.
+        offset += 1;
+    }
+    found
 }
 
 /// Diff's text: the patch's lines, as drawn.

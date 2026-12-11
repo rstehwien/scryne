@@ -405,13 +405,18 @@ impl App {
     }
 
     /// Reveal in Files: selects a file or folder in its project's Files,
-    /// the project active and the folders above it expanded, and focuses
-    /// Projects.
+    /// the project active and the folders above it expanded and listed
+    /// again, and focuses Projects.
     fn reveal_in_files(&mut self, item: &Item) {
         let Some(place) = self.place(item) else { return };
         let Some(project) = place.project.clone() else { return };
         self.activate_project(&place.workspace, &project);
         self.nav_mut().reveal_entry(&place.workspace, &project, &place.root, &place.segments, place.folder);
+        // The folders above it are listed again, as expanding one does, so
+        // a folder made on the host since shows.
+        for depth in 0..place.segments.len() {
+            self.relist(&place.workspace, &place.root, &place.segments[..depth]);
+        }
         self.reveal(&Resource::Projects);
         self.mark_dirty();
     }

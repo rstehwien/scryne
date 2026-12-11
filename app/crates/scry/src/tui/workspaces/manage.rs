@@ -91,11 +91,23 @@ impl App {
             .collect()
     }
 
+    /// Whether a document is a scratch whose tab was closed.
+    fn hidden_scratch(&self, workspace: &str, path: &str) -> bool {
+        let resource =
+            super::super::panels::Resource::File { workspace: workspace.to_string(), path: path.to_string() };
+        super::super::document::is_scratch(path) && self.panels().find(&resource).is_none()
+    }
+
     /// Why a workspace command cannot run on `name` now.
     pub(in crate::tui) fn check_workspace(&self, cmd: Cmd, name: &str) -> Result<(), String> {
         match cmd {
             Cmd::RenameWorkspace => {
-                let open = self.docs().keys().filter(|(workspace, _)| workspace == name).count();
+                // A hidden scratch is in no tab to close: it follows the name.
+                let open = self
+                    .docs()
+                    .keys()
+                    .filter(|(workspace, path)| workspace == name && !self.hidden_scratch(workspace, path))
+                    .count();
                 if open > 0 {
                     return Err(format!(
                         "close {name}'s {open} open document{} first: open documents and their drafts are kept \
@@ -180,6 +192,19 @@ impl App {
         self.nav_mut().rename_workspace(from, to);
         self.panels_mut().rename_workspace(from, to);
         self.rename_keys(from, to);
+        // Hidden scratches, the only documents a rename leaves open, go
+        // with it; their records follow at the next checkpoint.
+        let scratches: Vec<_> = self
+            .docs()
+            .keys()
+            .filter(|(workspace, path)| workspace == from && super::super::document::is_scratch(path))
+            .cloned()
+            .collect();
+        for key in scratches {
+            if let Some(doc) = self.documents_mut().remove(&key) {
+                self.documents_mut().insert((to.to_string(), key.1), doc);
+            }
+        }
         self.mark_dirty();
         self.notify(format!("Renamed workspace {from} to {to}"));
     }

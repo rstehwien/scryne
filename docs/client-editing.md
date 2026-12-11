@@ -216,7 +216,9 @@ still has the base's bytes the draft saves against the current revision;
 when it changed, the document shows `File changed on server · Review
 changes`, and Review offers Keep my draft, Take server text and Copy
 draft. The TUI computes no merge. A pending save is looked up once
-connected and never sent again by itself. A draft with no location is
+connected and never sent again by itself; a Save as's is kept with the
+file it goes to, looked up where it was sent, and once confirmed the
+draft or scratch becomes that file. A draft with no location is
 restored as it was, with nothing to read and no Review; a hidden scratch is
 restored with no tab, listed in its project's Scratch group. When two records
 name one document, the newest is restored and the other stays kept until

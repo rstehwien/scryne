@@ -1306,7 +1306,8 @@ fn the_history_view_selects_with_shift_escape_clears_then_leaves_and_the_menu_co
     };
     let selection = styles.of(crate::tui::style::Role::Selection);
     let cursor = styles.of(crate::tui::style::Role::Cursor);
-    assert!(on(&buffer[(area.x + 5, y(start + 2))], selection), "the row before the last, whole");
+    assert!(on(&buffer[(area.x + 2, y(start + 2))], selection), "the row before the last, to its line break");
+    assert!(!on(&buffer[(area.x + 5, y(start + 2))], selection), "not its blanks after (Phase 12)");
     assert!(on(&buffer[(area.x + 1, y(start + 3))], selection));
     assert!(on(&buffer[(area.x + 2, y(start + 3))], cursor), "the cursor after the selection");
     assert!(!on(&buffer[(area.x + 3, y(start + 3))], selection));
@@ -4199,6 +4200,20 @@ fn a_scratch_tab_is_italic_and_its_row_shows_its_name_then_its_first_line_muted(
     let row = nav_row(&app, &Key::Scratch("alpha".into(), id("p1"), "Scratch-1".into()));
     assert_eq!(buf[cell_of(&buf, row, "Scratch-1")].fg, styles.of(Paint::Text).fg.unwrap());
     assert_eq!(buf[cell_of(&buf, row, "First line")].fg, styles.of(Paint::TextMuted).fg.unwrap());
+}
+
+/// A scratch's input destination on the status line names its project, as
+/// its breadcrumb does, not `no project` (020 Phase 12, from the
+/// walkthrough).
+#[test]
+fn a_scratchs_input_destination_names_its_project() {
+    let mut app = app();
+    app.nav.activate("alpha", &id("p1"));
+    keys(&mut app, "ctrl+n");
+    let project = app.project_label("alpha", &id("p1"));
+    let rows = screen(&mut app, 200, 40).join("\n");
+    assert!(rows.contains(&format!("document Scratch-1 · {project} · alpha (type to edit")), "{rows}");
+    assert!(!rows.contains("no project"), "{rows}");
 }
 
 /// New file and scratches 4: Discard scratch… from its tab's menu or its

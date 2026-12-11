@@ -412,6 +412,19 @@ impl Term {
         self.selection.filter(|selection| !selection.is_empty())
     }
 
+    /// The columns of row `index` drawn selected, as they copy: a row not
+    /// wrapped up to its last character, and one cell more for its line
+    /// break when the selection goes on to the next row; never the blanks
+    /// after it to the view's edge.
+    fn marked(&self, index: u64) -> Option<(u32, u32)> {
+        let selection = self.selected()?;
+        let (from, to) = selection.columns(index, self.cols())?;
+        let Some(row) = self.row(index).filter(|row| !row.wrapped) else { return Some((from, to)) };
+        let on = index < selection.ends().1.row;
+        let to = to.min(content_end(row).max(from) + u32::from(on));
+        (from < to).then_some((from, to))
+    }
+
     /// The selected text: each row's cells up to its last character, a
     /// wrapped row joined to the next, other rows ended by a line break.
     /// `Err` when a selected history row has not arrived from the daemon.
@@ -644,7 +657,6 @@ pub fn draw_marks(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles, fo
     let top = term.view_top(area.height);
     let left = term.left.min(term.most_left(area.width));
     let right = u64::from(left) + u64::from(area.width);
-    let cols = term.cols();
     let cells = |from: u32, to: u32| {
         let from = u64::from(from).clamp(u64::from(left), right);
         let to = u64::from(to).clamp(u64::from(left), right);
@@ -654,7 +666,7 @@ pub fn draw_marks(term: &Term, area: Rect, buf: &mut Buffer, styles: &Styles, fo
     };
     for y in 0..area.height {
         let index = top + u64::from(y);
-        if let Some((from, to)) = term.selected().and_then(|selection| selection.columns(index, cols)) {
+        if let Some((from, to)) = term.marked(index) {
             let (x, width) = cells(from, to);
             let rect = Rect { x: area.x + x, y: area.y + y, width, height: 1 }.intersection(area);
             buf.set_style(rect, styles.of(Role::Selection));
@@ -1203,18 +1215,52 @@ pub(crate) mod tests {
             draw_marks(term, area, &mut buf, &styles, focused);
             buf
         };
-        // Rows s0 and s1 shown: the selection from s0's second cell to the
-        // view's edge, then s1's first; the cursor after it.
+        // Rows s0 and s1 shown: the selection from s0's second cell to its
+        // line break, then s1's first; the cursor after it.
         let buf = marked(&term, true);
         assert!(
-            !on_cell(&buf[(0, 0)], selection) && on_cell(&buf[(1, 0)], selection) && on_cell(&buf[(3, 0)], selection)
+            !on_cell(&buf[(0, 0)], selection) && on_cell(&buf[(1, 0)], selection) && on_cell(&buf[(2, 0)], selection)
         );
+        assert!(!on_cell(&buf[(3, 0)], selection), "not the blanks to the view's edge");
         assert!(on_cell(&buf[(0, 1)], selection) && on_cell(&buf[(1, 1)], cursor) && !on_cell(&buf[(2, 1)], selection));
         assert!(!on_cell(&marked(&term, false)[(1, 1)], cursor), "the cursor only while focused");
         // Scrolled a row into history: h1 and s0.
         term.scroll(-1, 2);
         let buf = marked(&term, true);
         assert!(!on_cell(&buf[(1, 0)], selection) && on_cell(&buf[(1, 1)], selection));
+    }
+
+    /// A selection that runs on to the next row draws as it copies (020
+    /// Phase 12): a row not wrapped is selected up to its last character
+    /// and one cell for its line break, not to the view's edge; a wrapped
+    /// row is selected to its end; the last row up to where it reaches.
+    #[test]
+    fn a_selection_over_a_row_break_stops_at_the_rows_text() {
+        let mut term = term(8, 3, 0);
+        let replica = term.replica.as_mut().unwrap();
+        replica.screen.primary[0] = line("ab", 8);
+        replica.screen.primary[1] =
+            RowData { wrapped: true, runs: vec![Run { n: 8, text: Some("wrapping".into()), ..Run::default() }] };
+        replica.screen.primary[2] = line("cd", 8);
+        term.selection = Some(Selection { anchor: Spot::new(0, 1), head: Spot::new(2, 6) });
+        let styles = Styles::terminal(true);
+        let selection = styles.of(Role::Selection);
+        let area = Rect::new(0, 0, 8, 3);
+        let mut buf = Buffer::empty(area);
+        draw(&term, area, &mut buf, &styles);
+        draw_marks(&term, area, &mut buf, &styles, false);
+        let marked = |y: u16| (0..8).filter(|&x| on_cell(&buf[(x, y)], selection)).collect::<Vec<u16>>();
+        assert_eq!(marked(0), vec![1, 2], "`b` and the line break, not the blanks after");
+        assert_eq!(marked(1), (0..8).collect::<Vec<u16>>(), "a wrapped row to its end");
+        assert_eq!(marked(2), vec![0, 1], "the last row up to its text");
+        // A selection starting past a row's text still shows its line break.
+        term.selection = Some(Selection { anchor: Spot::new(0, 5), head: Spot::new(2, 1) });
+        let mut buf = Buffer::empty(area);
+        draw(&term, area, &mut buf, &styles);
+        draw_marks(&term, area, &mut buf, &styles, false);
+        let first = (0..8).filter(|&x| on_cell(&buf[(x, 0)], selection)).collect::<Vec<u16>>();
+        assert_eq!(first, vec![5]);
+        assert_eq!(term.selected_text(), Ok(Some("\nwrappingc".into())));
     }
 
     fn on_cell(cell: &ratatui::buffer::Cell, role: ratatui::style::Style) -> bool {

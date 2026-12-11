@@ -566,6 +566,10 @@ fn transferred(result: Result<Report, Stop>, request: &Request) -> Outcome {
 /// How often a search looks at its stop flag while it waits for hits.
 const POLL: Duration = Duration::from_millis(100);
 
+/// Tests set it to `1` so a search reads nothing the daemon sends until it
+/// is stopped, and so is caught running whatever the machine's speed.
+pub const HOLD_SEARCH: &str = "SCRYNE_TEST_HOLD_SEARCH";
+
 /// Runs a search to its end: hits sent as they arrive, a stop asking the
 /// daemon to cancel the operation, and the end as the operation's record
 /// says.
@@ -607,7 +611,15 @@ async fn searching(session: &mut Session, search: &Search, tell: &Tell<'_>, canc
     let (_held, mut never) = mpsc::unbounded_channel::<()>();
     let (mut received, mut credited, mut done, mut cancelled) = (0_u64, 0_u64, false, false);
     let mut pending = Vec::new();
+    let held = std::env::var_os(HOLD_SEARCH).is_some_and(|value| value == "1");
     while !done {
+        // Held for a test: what arrives waits for the stop.
+        if held && !cancel.cancelled() {
+            if let Err(lost) = session.wait(&mut never, POLL).await {
+                return Searched::Failed(format!("the connection was lost: {}", describe(&lost)));
+            }
+            continue;
+        }
         while let Some(raw) = session.frames.pop_front() {
             let Ok(frame) = Frame::decode(&raw, most) else {
                 return Searched::Failed("the daemon sent a frame that could not be read".into());

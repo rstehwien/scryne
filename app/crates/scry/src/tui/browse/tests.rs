@@ -874,6 +874,47 @@ fn find_file_asks_again_for_the_same_query_after_files_change_and_when_reopened(
 
 /// Spec 019 questions 03, 5, and Reveal in Files: a file's Show changes
 /// opens it in Diff when Git reports changes and is disabled when not;
+/// Reveal in Files lists again the folders above what it reveals, as
+/// expanding one does (018's tree refresh; found in 020 Phase 11): a folder
+/// a shell made after the root was listed shows, and the file in it is
+/// selected once listed.
+#[test]
+fn reveal_in_files_lists_the_folders_above_again_so_a_folder_made_since_shows() {
+    let mut app = app();
+    atlas_changes(&mut app);
+    settle(&mut app);
+    app.invoke(
+        Cmd::RevealInFiles,
+        Target {
+            item: Item::File { workspace: "alpha".into(), path: "/s/atlas/README.md".into() },
+            tab: None,
+            group: None,
+        },
+    );
+    let effects = settle(&mut app);
+    assert_eq!(lists(&effects), [(Vec::<String>::new(), None)], "the root, listed once expanded");
+    listed(&mut app, folder("r1", &[]), true, vec![file("README.md")], None);
+    settle(&mut app);
+
+    // `gen` is made on the host since; a file in it is revealed.
+    let made = Target {
+        item: Item::File { workspace: "alpha".into(), path: "/s/atlas/gen/x.txt".into() },
+        tab: None,
+        group: None,
+    };
+    app.invoke(Cmd::RevealInFiles, made);
+    let effects = settle(&mut app);
+    let asked = lists(&effects);
+    assert!(asked.contains(&(Vec::new(), None)), "the root is listed again: {effects:?}");
+    assert!(asked.contains(&(vec!["gen".to_string()], None)), "and gen, expanded: {effects:?}");
+    listed(&mut app, folder("r1", &[]), true, vec![dir("gen"), file("README.md")], None);
+    listed(&mut app, folder("r1", &["gen"]), true, vec![file("x.txt")], None);
+    settle(&mut app);
+    let shown = draw(&mut app);
+    let key = Key::File("alpha".into(), id("p1"), id("r1"), vec!["gen".into(), "x.txt".into()]);
+    assert_eq!(app.nav().selected.as_ref(), Some(&key), "{shown}");
+}
+
 /// Reveal in Files activates its project, clears a narrowing filter,
 /// expands the folders above it and selects it once it is listed.
 #[test]

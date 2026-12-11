@@ -2074,7 +2074,9 @@ selection.
   rendered text, without Markdown markers. The menu, titled `alpha › atlas ›
   README.md`, starts with Copy and Copy as Markdown, then Toggle checkbox and
   Add comment here; Copy as Markdown says `Copied the selection as Markdown`
-  and copies the whole source line behind the selection.
+  and copies the whole source line behind the selection. The status line's
+  keys read `↑↓ move the cursor · Space checkbox · Enter comment or reply ·
+  Ctrl+Z undoes`.
 - Step 4: neither changes the text: `Cut: Preview and Diff are not edited
   as text; use Source`, and the same for Paste.
 - Step 5: the click puts the cursor in that task, and Space toggles the
@@ -2086,7 +2088,9 @@ selection.
   whole of `local`'s row from it on, then `wss` and the whole `Reaches` cell
   of its row. The copy holds the cells separated by tabs, a row on each
   line.
-- Step 7: Diff's cursor goes to the patch's last line. The triple-click
+- Step 7: Diff's cursor goes to the patch's last line, and the status
+  line's keys read `↑↓ move the cursor · Shift selects · Ctrl+C copies`, as
+  for a read-only document. The triple-click
   selects the line; Copy copies it as shown, `+` included. Diff's menu
   starts with Copy alone, then New file here, New agent here and New shell
   here.
@@ -2107,8 +2111,10 @@ selection.
 
 **Expected:**
 - Step 3: the drag selects from `17` to `19` on the selection's background,
-  up to the cell under the pointer, not including it; releasing the mouse
-  copies nothing. The footer adds `selected: Ctrl+C copies`. Ctrl+C copies
+  up to the cell under the pointer, not including it; each row it runs on
+  from is highlighted up to its last character and one cell for its line
+  break, never its blanks to the view's edge. Releasing the mouse copies
+  nothing. The footer adds `selected: Ctrl+C copies`. Ctrl+C copies
   and clears the selection (`Copied the selection through the terminal (OSC
   52)`, or to the clipboard), and the shell gets nothing. The second Ctrl+C,
   with nothing selected, reaches the shell: `^C` and a new prompt.
@@ -2144,6 +2150,9 @@ selection.
    Then Replace all (Alt+A, or click it). Undo (Ctrl+Z).
 7. Press Esc. Open `README.md` with Find file. Ctrl+F, type `fixture`, and
    press Enter. Click the `▸` at the bar's left.
+8. Press Esc. Toggle inline graphics (`graphics` in the palette) until the
+   flowchart shows as text, then Ctrl+F and type `navigator`. Toggle
+   graphics back on.
 
 **Expected:**
 - Step 3: a find bar opens at the top of the document: `▸ Find`, the
@@ -2157,7 +2166,9 @@ selection.
   finds 6 ignoring case; with `Aa` on, 4.
 - Step 5: `tasks?\(` is an expression: `2 of 2`. With `(` added it is
   invalid: the count gives way to `Invalid: unclosed group`, and nothing is
-  highlighted. Backspace makes it valid again.
+  highlighted. The query field keeps its width, so the bar's two rows stay
+  lined up; an error too long for its room is cut short with `…`, and Enter
+  says it whole. Backspace makes it valid again.
 - Step 6: a `Replace` row opens under the query, with `[ Replace ]` and `[
   Replace all ]`, and `▸` turns to `▾`. Enter in the replacement replaces
   the current match, on line 16, and moves to the next: `2 of 6`. Replace
@@ -2167,6 +2178,9 @@ selection.
   scrolls to the code block holding the second. `▸` is greyed; clicked, it
   says `Replace: Preview and Diff are not edited as text; Replace works in
   Source`.
+- Step 8: with graphics off the flowchart is drawn as its text, which the
+  bar finds: `1 of 1`, the diagram selected whole and scrolled to. Drawn as
+  a picture it has no text to find: `No results`.
 
 ### 15.5 Indentation, Go to line, Set language and line numbers
 
@@ -2270,8 +2284,9 @@ selection.
 - Step 8: the filter shows only `tools/tasks.py`, so `design.md` is hidden.
   The hit's menu, titled `alpha › atlas › docs/design.md`, lists Open, Open
   to the side, Copy path and Reveal in Files. Reveal in Files clears the
-  name filter, expands `atlas` and `docs`, and selects `design.md` in the
-  navigator, scrolled into view and focused.
+  name filter, expands `atlas` and `docs`, lists them again, and selects
+  `design.md` in the navigator, scrolled into view and focused. Listed
+  again, atlas's Files now shows `gen`, which the shell made in step 7.
 - Step 9: the tab's menu has Reveal in Files too, which does the same from
   the tab.
 
@@ -2304,12 +2319,15 @@ selection.
   discard it, closed or not`. Under `atlas`, after its agents and shells
   and before `FILES`, a `SCRATCH` group appears with a `+` at its right and
   the row `Scratch-1  Meeting notes`: its name, then its first line, muted.
-- Step 3: `Scratch-2` opens beside it, and its row joins the group.
+- Step 3: `Scratch-2` opens beside it, and its row joins the group. The
+  status line's input destination reads `document Scratch-2 · atlas ·
+  alpha (type to edit…`.
 - Step 4: the tab closes without asking; the group keeps both rows. Each
   scratch has a record in the folder from the moment it opened.
 - Step 5: quitting asks nothing about the scratches. At launch `Scratch-2`
-  opens again with `restored from the last run`; `Scratch-1`, closed,
-  stays hidden and is still listed in the group.
+  opens again with `restored from the last run`, and the status line names
+  no scratch among drafts `checked against the file`: a scratch has none.
+  `Scratch-1`, closed, stays hidden and is still listed in the group.
 - Step 6: Enter reopens `Scratch-1` with its two lines. Find file lists
   `Scratch-1  scratch` and `Scratch-2  scratch`, the active project's
   scratches, by name.

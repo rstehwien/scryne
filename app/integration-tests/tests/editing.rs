@@ -433,10 +433,10 @@ fn add_folder_to_atlas(sandbox: &Sandbox, folder: &std::path::Path) {
 /// both, under each file, leaving out an excluded folder; Enter opens a
 /// hit at its line and column, keeping the tab; the workspace scope finds
 /// it in notes too; a file with more matching lines than the limit shows
-/// the note and the count; a long search, through a large generated tree,
-/// cancelled.
+/// the note and the count. Cancelling is
+/// `find_in_files_cancels_a_search_held_running`.
 #[test]
-fn find_in_files_searches_two_folders_or_the_workspace_opens_hits_stops_at_its_limit_and_cancels() {
+fn find_in_files_searches_two_folders_or_the_workspace_opens_hits_and_stops_at_its_limit() {
     let sandbox = Sandbox::new();
     let extra = sandbox.alpha.work.join("extra");
     std::fs::create_dir_all(&extra).unwrap();
@@ -444,15 +444,9 @@ fn find_in_files_searches_two_folders_or_the_workspace_opens_hits_stops_at_its_l
     std::fs::write(extra.join("many.txt"), "manymark\n".repeat(1200)).unwrap();
     std::fs::write(sandbox.alpha.work.join("atlas").join("quokka.txt"), "the quokka-mark here\n").unwrap();
     std::fs::write(sandbox.alpha.work.join("notes").join("quokka-notes.md"), "Notes: quokka-mark\n").unwrap();
-    // A tree large enough that a search through it is caught running.
-    let line = "an ordinary line of text that the search reads past\n".repeat(600);
-    for folder in 0..50 {
-        let dir = extra.join("bulk").join(format!("f{folder}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        for file in 0..50 {
-            std::fs::write(dir.join(format!("{file}.txt")), &line).unwrap();
-        }
-    }
+    let bulk = extra.join("bulk");
+    std::fs::create_dir_all(&bulk).unwrap();
+    std::fs::write(bulk.join("left-out.txt"), "quokka-mark, excluded\n").unwrap();
     add_folder_to_atlas(&sandbox, &extra);
 
     let tty = sandbox.started(200, 36);
@@ -499,20 +493,24 @@ fn find_in_files_searches_two_folders_or_the_workspace_opens_hits_stops_at_its_l
     tty.key(Key::Enter);
     let shot = tty.wait_for("Stopped at the result limit: 1000 results in 1 file; refine the search to see the rest");
     assert!(shot.contains("many.txt  extra"), "{}", shot.text());
+}
 
-    // A long search, through the generated tree, cancelled.
+/// Find in files 3 in the built `scry tui` (plan Phases 07 and 12): a
+/// search is caught running and cancelled with Esc, whatever the
+/// machine's speed: `SCRYNE_TEST_HOLD_SEARCH=1` has the search read
+/// nothing the daemon sends until it is stopped, so it is never over
+/// before Esc arrives, and the stop still asks the daemon to cancel.
+#[test]
+fn find_in_files_cancels_a_search_held_running() {
+    let sandbox = Sandbox::new();
+    let tty = sandbox.started_with(200, 36, "unicode", &[("SCRYNE_TEST_HOLD_SEARCH", "1")]);
+    tty.click(tty.shot().locate("atlas"));
     tty.keys(&[Key::Ctrl('k'), Key::Char('s'), Key::Char('p')]);
-    tty.wait_for("Project atlas's folders");
-    for _ in 0.."manymark".len() {
-        tty.key(Key::Backspace);
-    }
+    tty.wait_for("Project atlas's folders, in workspace alpha");
     tty.type_text("never-found-here");
-    tty.keys(&[Key::Tab, Key::Tab]);
-    for _ in 0.."bulk/**".len() {
-        tty.key(Key::Backspace);
-    }
     tty.key(Key::Enter);
-    tty.wait_for("Searching atlas for “never-found-here”…");
+    let shot = tty.wait_for("Searching atlas for “never-found-here”…");
+    assert!(shot.contains("Esc cancels"), "{}", shot.text());
     tty.key(Key::Esc);
     tty.wait_for("Cancelled after 0 results in 0 files");
 }

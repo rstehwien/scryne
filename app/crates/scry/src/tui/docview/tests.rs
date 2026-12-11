@@ -1115,6 +1115,48 @@ fn preview_and_diff_draw_the_cursor_and_the_selection_on_their_roles() {
     assert!(on(&drawn[(fx, fy - 1)], selection), "its note");
 }
 
+/// Find in Preview matches a diagram's stand-in text where it is drawn as
+/// text (020 Phase 12, from the walkthrough: README's flowchart): the
+/// diagram is a match, selected whole and highlighted, beside the
+/// paragraph's; drawn as a picture, it is not.
+#[test]
+fn find_in_preview_matches_a_diagrams_stand_in_text_where_it_is_drawn() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let path = "/s/atlas/README.md";
+    let markdown =
+        "# Flow\n\nThe Navigator lists.\n\n```mermaid\nflowchart LR\n  A[Navigator] --> B\n```\n\nThe end.\n";
+    let mut app = coloured();
+    opened(&mut app, path, markdown);
+    let key: DocKey = ("alpha".into(), path.into());
+    app.invoke(Cmd::ToggleGraphics, target(&app, path));
+    settle(&mut app);
+    assert!(draw(&mut app).contains("A[Navigator] --> B"), "graphics off: the diagram's text");
+    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    for c in "navigator".chars() {
+        press_with(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    assert!(draw(&mut app).contains("1 of 2"), "the paragraph's and the diagram's");
+    press_with(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(draw(&mut app).contains("2 of 2"));
+    let doc = app.documents_mut().get_mut(&key).unwrap();
+    let caret = text::preview(doc).unwrap();
+    let selected = caret.selection().map(|range| caret.text()[range].to_string());
+    assert_eq!(selected, Some(text::VISUAL.to_string()), "the diagram, selected whole");
+    let (x, y) = cell_at(&mut app, "A[Navigator]");
+    let drawn = buffer(&mut app);
+    let selection = app.styles().of(style::Role::Selection);
+    assert!(selection.bg.is_none_or(|bg| drawn[(x, y)].bg == bg), "its stand-in text is selected");
+
+    // Drawn as a picture, the diagram has no text to match.
+    press_with(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    app.invoke(Cmd::ToggleGraphics, target(&app, path));
+    settle(&mut app);
+    let shown = draw(&mut app);
+    assert!(!shown.contains("A[Navigator]"), "{shown}");
+    press_with(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    assert!(draw(&mut app).contains("1 of 1"));
+}
+
 /// 020 Find and replace 4: find in Preview matches the rendered text and
 /// scrolls to the block holding the match.
 #[test]

@@ -1222,8 +1222,8 @@ fn the_find_bars_controls_answer_the_mouse() {
 }
 
 /// Find and replace 3 in a narrow Documents group (020 Phase 10, from the
-/// `32-find` captures): the replacement field gives way so Replace and
-/// Replace all both fit its row.
+/// `32-find` captures): the fields give way so Replace and Replace all
+/// both fit its row, the query's as much as the replacement's (Phase 12).
 #[test]
 fn a_narrow_find_bar_keeps_replace_all_beside_a_shorter_replacement() {
     use ratatui::Terminal;
@@ -1250,8 +1250,74 @@ fn a_narrow_find_bar_keeps_replace_all_beside_a_shorter_replacement() {
     assert!(shown.contains("[ Replace ]") && shown.contains("[ Replace all ]"), "{shown}");
     let (field, _) = at(&mut app, crate::tui::find::Part::Replacement);
     let (all, field) = (all.unwrap(), field.unwrap());
-    assert!(field.width >= 8 && field.width < query.width, "{field:?} gave way beside {query:?}");
+    assert!(field.width >= 8 && field.width == query.width, "{field:?} gave way with {query:?}");
     assert!(all.x > field.right(), "Replace all after the field: {all:?}");
+}
+
+/// A long "Invalid: …" label keeps the find bar's two rows aligned (020
+/// Phase 12, from the `32-find` captures): the query and the replacement
+/// fields keep one width, which the label does not change, and a label too
+/// long for its room is cut short, keeping the arrows and the close button.
+#[test]
+fn a_long_invalid_label_keeps_the_find_bars_rows_aligned() {
+    use crate::tui::find::Part;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
+    let mut app = find_app();
+    ctrl(&mut app, KeyCode::Char('h'));
+    typed(&mut app, "beta");
+    let at = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(140, 36)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let drawn = crate::tui::app::text(terminal.backend().buffer()).join("\n");
+        let rect = |part: Part| {
+            app.hits()
+                .iter()
+                .rev()
+                .find_map(|(rect, hit)| matches!(hit, Hit::Find { part: of, .. } if *of == part).then_some(*rect))
+        };
+        let parts = [Part::Query, Part::Replacement, Part::Next, Part::Close].map(rect);
+        (parts, drawn)
+    };
+    let ([query, replacement, ..], _) = at(&mut app);
+    let (query, replacement) = (query.unwrap(), replacement.unwrap());
+    assert_eq!((query.x, query.width), (replacement.x, replacement.width), "the rows' fields line up");
+    alt(&mut app, 'r');
+    typed(&mut app, "(");
+    let ([invalid, with, next, close], shown) = at(&mut app);
+    assert!(shown.contains("Invalid: "), "{shown}");
+    assert_eq!(invalid, Some(Rect { width: query.width, ..invalid.unwrap() }), "the label leaves the field as it was");
+    assert_eq!(with.map(|with| (with.x, with.width)), Some((query.x, query.width)), "and Replace's row with it");
+    let (next, close) = (next.expect("› kept"), close.expect("× kept"));
+    assert!(next.x < close.x && close.x > query.right(), "{shown}");
+}
+
+/// The status line's key hints say what the arrows do since Preview and
+/// Diff have a cursor (020 Phase 12, from the walkthrough): they move it,
+/// in Preview, Diff and a read-only document alike, and never `select` a
+/// row or `scroll`.
+#[test]
+fn the_status_line_says_the_arrows_move_the_cursor_in_preview_diff_and_read_only_text() {
+    let mut app = crate::tui::docview::tests::app();
+    opened(&mut app, "/s/atlas/notes.md", "# Notes\n\n- [ ] one\n");
+    let key: DocKey = ("alpha".into(), "/s/atlas/notes.md".into());
+    let resource = key_resource(&key);
+    assert_eq!(app.presentation_of(&resource), Presentation::Preview);
+    let shown = draw(&mut app);
+    assert!(
+        shown.contains("(↑↓ move the cursor · Space checkbox · Enter comment or reply · Ctrl+Z undoes)"),
+        "{shown}"
+    );
+    let tab = app.panels().find(&resource).unwrap();
+    app.present(tab, Presentation::Diff);
+    let shown = draw(&mut app);
+    assert!(shown.contains("(↑↓ move the cursor · Shift selects · Ctrl+C copies)"), "{shown}");
+    app.present(tab, Presentation::Source);
+    app.documents_mut().get_mut(&key).unwrap().read_only = Some("another client edits it".into());
+    let shown = draw(&mut app);
+    assert!(shown.contains("(↑↓ move the cursor · Shift selects · Ctrl+C copies)"), "{shown}");
+    assert!(!shown.contains("↑↓ select") && !shown.contains("scroll)"), "{shown}");
 }
 
 /// The status line's input destination says typing goes to the find bar

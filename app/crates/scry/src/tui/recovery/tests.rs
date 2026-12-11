@@ -117,9 +117,24 @@ fn records_round_trip_through_their_file_and_a_damaged_one_is_refused() {
         generation: 2,
         sent_ms: 7,
         bytes: Arc::new(b"submitted".to_vec()),
+        // Save as's destination round-trips with it (020 Phase 12).
+        to: Some(crate::tui::saveas::Target {
+            workspace: "beta".into(),
+            project: Some(Id::new("p9").unwrap()),
+            root: Id::new("r9").unwrap(),
+            segments: vec!["new".into(), "copy.md".into()],
+            folders: true,
+            path: "/b/new/copy.md".into(),
+            separator: '/',
+        }),
     });
     let encoded = file.encode();
     assert_eq!(Record::decode(&encoded).unwrap(), file);
+    // A pending save of its own file writes no `to`, as records did before.
+    let mut own = file.clone();
+    own.pending.as_mut().unwrap().to = None;
+    assert!(!String::from_utf8_lossy(&own.encode()).contains(r#""to":"#));
+    assert_eq!(Record::decode(&own.encode()).unwrap(), own);
     let scratch = record(Place::Unsaved { name: "Meeting notes".into(), project: "p1".into() }, "Agenda");
     assert_eq!(Record::decode(&scratch.encode()).unwrap(), scratch);
     assert_eq!(scratch.key(), ("alpha".to_string(), "scratch:p1/Meeting notes".to_string()));
@@ -408,6 +423,69 @@ fn one_instance_holds_the_store_and_another_opens_documents_read_only() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A scratch restored shown at launch is not named in the notice about
+/// drafts "checked against the file": it has no file (020 Phase 12). A
+/// file's draft restored beside it still is.
+#[test]
+fn a_restored_scratch_is_not_named_among_drafts_checked_against_their_file() {
+    let dir = state("scratch-notice");
+    let Opened::Held { mut store, .. } = held(&dir, BUDGET) else { unreachable!() };
+    let scratch = record(Place::Unsaved { name: "Scratch-1".into(), project: "p1".into() }, "Agenda");
+    store.write("scratch1", &scratch).unwrap();
+    drop(store);
+    let mut alone = app();
+    alone.open_recovery(held(&dir, BUDGET), true);
+    assert!(alone.docs().contains_key(&("alpha".into(), document::scratch_path("p1", "Scratch-1"))));
+    assert!(!alone.notice().unwrap_or_default().contains("Scratch-1"), "{:?}", alone.notice());
+    drop(alone);
+
+    let Opened::Held { mut store, .. } = held(&dir, BUDGET) else { unreachable!() };
+    let mut file = record(Place::File { path: PATH.into(), location: None, home: Some("p1".into()) }, "draft");
+    file.base = Some((version(TEXT, "rev1"), Arc::new(TEXT.as_bytes().to_vec())));
+    store.write("file1", &file).unwrap();
+    drop(store);
+    let mut both = app();
+    both.open_recovery(held(&dir, BUDGET), true);
+    let notice = both.notice().unwrap_or_default().to_string();
+    assert!(notice.starts_with("Restored a draft from the last run: README.md · checked against the file"), "{notice}");
+    assert!(!notice.contains("Scratch-1"), "{notice}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Rename workspace does not count a hidden scratch as an open document
+/// to close first (020 Phase 12): the scratch follows the new name, and
+/// so does its record. A shown scratch is an open document, as before.
+#[test]
+fn rename_workspace_takes_hidden_scratches_along_and_their_records_follow() {
+    let dir = state("rename-scratch");
+    let key: DocKey = ("alpha".into(), document::scratch_path("p1", "Scratch-1"));
+    let resource = Resource::File { workspace: key.0.clone(), path: key.1.clone() };
+    let mut app = app();
+    app.open_recovery(held(&dir, BUDGET), true);
+    app.nav_mut().activate("alpha", &Id::new("p1").unwrap());
+    app.invoke(Cmd::NewScratch, Target::none());
+    let why = app
+        .check(Cmd::RenameWorkspace, &Target { item: Item::Workspace("alpha".into()), tab: None, group: None })
+        .unwrap_err();
+    assert!(why.contains("close alpha's 1 open document first"), "a shown scratch is open: {why}");
+    let tab = app.panels().find(&resource).unwrap();
+    app.close_tab(tab);
+    settle(&mut app);
+    app.checkpoint(true);
+    assert!(on_disk(&dir)[0].hidden);
+    assert_eq!(
+        app.check(Cmd::RenameWorkspace, &Target { item: Item::Workspace("alpha".into()), tab: None, group: None }),
+        Ok(())
+    );
+    app.workspace_renamed("alpha", "home");
+    let moved: DocKey = ("home".into(), key.1.clone());
+    assert!(app.docs().contains_key(&moved) && !app.docs().contains_key(&key), "the scratch follows the name");
+    app.checkpoint(false);
+    let kept = on_disk(&dir);
+    assert_eq!((kept.len(), kept[0].workspace.as_str(), kept[0].hidden), (1, "home", true), "its record too");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A record with no location (a scratch's) is restored as a draft in its
 /// project with no read and no Review, kept by every checkpoint, and
 /// restored again on the next launch.
@@ -589,6 +667,54 @@ fn save_as(app: &mut App, target: Target, name: &str) -> SaveRequest {
     save.clone()
 }
 
+/// Save as's pending save is written into the draft's record (020 Phase
+/// 12; 016 Draft recovery 1): a scratch whose Save as was in flight when
+/// `scry tui` ended is restored with it, its outcome looked up where it
+/// was sent, and once confirmed the scratch becomes that file.
+#[test]
+fn a_save_as_in_flight_is_kept_in_the_drafts_record_and_settled_after_a_restart() {
+    let dir = state("save-as-crash");
+    let mut first = app();
+    first.open_recovery(held(&dir, BUDGET), true);
+    first.nav_mut().activate("alpha", &Id::new("p1").unwrap());
+    first.invoke(Cmd::NewScratch, Target::none());
+    let scratch: DocKey = ("alpha".into(), document::scratch_path("p1", "Scratch-1"));
+    assert!(first.change(&scratch, |buffer| {
+        buffer.insert("Plan.");
+        true
+    }));
+    let target = Target {
+        item: Item::File { workspace: scratch.0.clone(), path: scratch.1.clone() },
+        tab: first.panels().find(&Resource::File { workspace: scratch.0.clone(), path: scratch.1.clone() }),
+        group: None,
+    };
+    let save = save_as(&mut first, target, "plan.md");
+    first.checkpoint(false);
+    let kept = on_disk(&dir);
+    let pending = kept[0].pending.as_ref().expect("Save as's pending save, in the scratch's record");
+    assert_eq!((&pending.operation, pending.bytes.as_slice()), (&save.operation, b"Plan.".as_slice()));
+    assert!(matches!(kept[0].place, Place::Unsaved { .. }), "still the scratch's until confirmed");
+    drop(first);
+
+    let mut app = app();
+    app.open_recovery(held(&dir, BUDGET), true);
+    let saving = app.docs()[&scratch].saving.clone().expect("restored with its save");
+    assert_eq!(saving.to.as_ref().map(|to| to.path.as_str()), Some("/s/atlas/plan.md"));
+    let effects = settle(&mut app);
+    let looked = effects.iter().any(
+        |effect| matches!(effect, Effect::Link(0, Command::Lookup { operation, .. }) if *operation == save.operation),
+    );
+    assert!(looked && saves(&effects).is_empty(), "looked up, never sent again: {effects:?}");
+    let saved = SaveOutcome::Saved(Box::new(version("Plan.", "rev2")));
+    update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
+    let plan: DocKey = ("alpha".into(), "/s/atlas/plan.md".into());
+    assert!(!app.docs().contains_key(&scratch) && app.docs().contains_key(&plan), "the scratch became the file");
+    assert!(app.scratches().is_empty());
+    app.checkpoint(true);
+    assert!(on_disk(&dir).is_empty(), "its text is saved: the record is released");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Save as moves a document's record with it (questions 04, 2): an edited
 /// file saved as another releases its draft's record, the original left
 /// as it is; a scratch typed in while its Save as runs keeps one record,
@@ -604,7 +730,8 @@ fn save_as_releases_an_edited_originals_record_and_a_scratchs_record_becomes_the
     let save = save_as(&mut app, original, "copy.md");
     assert_eq!(save.expected, None, "created only if absent");
     app.checkpoint(true);
-    assert!(on_disk(&dir)[0].pending.is_none(), "Save as's pending save is its connection's, not the draft's");
+    let pending = on_disk(&dir)[0].pending.clone().expect("the draft's record keeps Save as's pending save");
+    assert_eq!(pending.operation, save.operation);
     let saved = SaveOutcome::Saved(Box::new(version(&format!("{TEXT} mine"), "rev1")));
     update(&mut app, Update::Saved { operation: save.operation.clone(), outcome: saved });
     let copy: DocKey = ("alpha".into(), "/s/atlas/copy.md".into());

@@ -4,13 +4,14 @@
 //!
 //! Matching runs over the text a presentation's cursor moves through:
 //! Source's buffer, Diff's lines as shown, or Preview's rendered text, one
-//! line per laid-out line ([`super::docview::text`]). The pattern is the
-//! `regex` crate's, built as `search.text` builds it: the query escaped
-//! unless `.*` is on, case-insensitive unless `Aa` is on, with `^` and `$`
-//! at line ends. An invalid expression's error shows in the bar and
-//! matches nothing. Matches are kept with the text they were found in and
-//! found again when that text changes, as every generation does; the bar
-//! keeps its query.
+//! line per laid-out line ([`super::docview::text`]), where an image or
+//! diagram drawn as text matches by that text, selected whole. The
+//! pattern is the `regex` crate's, built as `search.text` builds it: the
+//! query escaped unless `.*` is on, case-insensitive unless `Aa` is on,
+//! with `^` and `$` at line ends. An invalid expression's error shows in
+//! the bar and matches nothing. Matches are kept with the text they were
+//! found in and found again when that text changes, as every generation
+//! does; the bar keeps its query.
 //!
 //! The current match is the one the cursor's selection covers: Enter and
 //! Shift+Enter select the next and previous from there, wrapping around,
@@ -39,6 +40,11 @@ use super::style::Role;
 
 /// The most bytes a compiled pattern takes, as `search.text` allows.
 const SIZE_LIMIT: usize = 1 << 20;
+
+/// The cells the fields leave for the count or the error: enough for a
+/// short error such as `Invalid: unclosed group`; a longer one is cut
+/// short, and Enter says it whole.
+const LABEL_ROOM: u16 = 24;
 
 /// Which field of the bar typing goes into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +91,7 @@ impl Part {
 #[derive(Debug)]
 struct Found {
     text: Arc<str>,
+    stand_ins: Vec<(Range<usize>, String)>,
     pattern: (String, bool, bool),
     matches: Arc<[Range<usize>]>,
     error: Option<String>,
@@ -140,22 +147,34 @@ impl Find {
             .map_err(|error| short(&error))
     }
 
-    /// The matches in `text`, found again only when the text or the
-    /// pattern changed since the last time.
-    pub fn refresh(&mut self, text: &Arc<str>) -> Arc<[Range<usize>]> {
+    /// The matches in `text`, found again only when the text, its stand-ins
+    /// or the pattern changed since the last time. A stand-in (Preview's
+    /// text drawn for a visual with no picture) that matches makes its
+    /// range in `text` a match, the visual selected whole.
+    pub fn refresh(&mut self, text: &Arc<str>, stand_ins: &[(Range<usize>, String)]) -> Arc<[Range<usize>]> {
         let pattern = (self.query.clone(), self.case, self.regex);
-        if let Some(found) =
-            self.found.as_ref().filter(|found| Arc::ptr_eq(&found.text, text) && found.pattern == pattern)
+        if let Some(found) = self
+            .found
+            .as_ref()
+            .filter(|found| Arc::ptr_eq(&found.text, text) && found.pattern == pattern && found.stand_ins == stand_ins)
         {
             return found.matches.clone();
         }
         let (matches, error) = match self.pattern() {
-            Ok(Some(regex)) => (find_all(&regex, text), None),
+            Ok(Some(regex)) => {
+                let mut matches = find_all(&regex, text);
+                let visuals = stand_ins.iter().filter(|(_, shown)| regex.is_match(shown));
+                matches.extend(visuals.map(|(range, _)| range.clone()));
+                matches.sort_by_key(|found| (found.start, found.end));
+                matches.dedup();
+                (matches, None)
+            }
             Ok(None) => (Vec::new(), None),
             Err(error) => (Vec::new(), Some(error)),
         };
         let matches: Arc<[Range<usize>]> = matches.into();
-        self.found = Some(Found { text: text.clone(), pattern, matches: matches.clone(), error });
+        let stand_ins = stand_ins.to_vec();
+        self.found = Some(Found { text: text.clone(), stand_ins, pattern, matches: matches.clone(), error });
         matches
     }
 
@@ -306,9 +325,16 @@ pub fn line_cells(buffer: &Buffer, matches: &[Range<usize>], line: usize) -> Vec
 /// text changed; none without a find bar.
 pub fn shown(doc: &mut Document, presentation: Presentation) -> Arc<[Range<usize>]> {
     let Some(mut find) = doc.find.take() else { return Arc::from([]) };
-    let matches = text::caret(doc, presentation).map_or_else(|| Arc::from([]), |buffer| find.refresh(buffer.text()));
+    let stand_ins = stand_ins(doc, presentation);
+    let matches =
+        text::caret(doc, presentation).map_or_else(|| Arc::from([]), |buffer| find.refresh(buffer.text(), &stand_ins));
     doc.find = Some(find);
     matches
+}
+
+/// What a view draws in place of its visuals: Preview's stand-ins.
+fn stand_ins(doc: &Document, presentation: Presentation) -> Vec<(Range<usize>, String)> {
+    if presentation == Presentation::Preview { text::stand_ins(doc) } else { Vec::new() }
 }
 
 /// Typing goes to the document again, as when its text is clicked.
@@ -354,8 +380,9 @@ impl App {
         let presentation = self.find_presentation(key);
         let doc = self.documents_mut().get_mut(key)?;
         let mut find = doc.find.take()?;
+        let stand_ins = stand_ins(doc, presentation);
         let result = text::caret(doc, presentation).map(|buffer| {
-            find.refresh(&buffer.text().clone());
+            find.refresh(&buffer.text().clone(), &stand_ins);
             act(&mut find, buffer)
         });
         doc.find = Some(find);
@@ -370,6 +397,7 @@ impl App {
         let presentation = self.find_presentation(key);
         let Some(doc) = self.documents_mut().get_mut(key) else { return };
         let mut find = doc.find.take();
+        let stand_ins = stand_ins(doc, presentation);
         let Some(buffer) = text::caret(doc, presentation) else {
             doc.find = find;
             return;
@@ -379,7 +407,7 @@ impl App {
         // A selection of the current match leaves the query as it is, so
         // Ctrl+F after Enter never turns an expression into its match.
         let on_match = find.as_mut().is_some_and(|find| {
-            let matches = find.refresh(&buffer.text().clone());
+            let matches = find.refresh(&buffer.text().clone(), &stand_ins);
             current(&matches, selection.as_ref()).is_some()
         });
         let seed = selection
@@ -684,9 +712,12 @@ impl App {
         let plain = |role: Role, hover: bool| {
             if hover { styles.of(Role::SurfaceHover).patch(styles.of(role)) } else { styles.of(role) }
         };
-        // The fields' width: what is left after the controls, within bounds.
-        let controls = 22 + u16::try_from(super::glyphs::width(&label)).unwrap_or(0);
-        let room = rect.width.saturating_sub(10 + controls).clamp(8, 40);
+        // The fields' width, one for both rows so they line up whatever the
+        // label says: what is left after the controls and a label's room,
+        // and on Replace's row after its buttons, within bounds.
+        let controls = 22 + LABEL_ROOM;
+        let buttons = 4 + chrome::button_width("Replace") + chrome::button_width("Replace all");
+        let room = rect.width.saturating_sub(10 + controls).min(rect.width.saturating_sub(11 + buttons)).clamp(8, 40);
         let toggle = format!(" {marker}");
         let style =
             if replace_ok { plain(Role::Text, self.hovering(bar.at(&toggle))) } else { styles.of(Role::TextDisabled) };
@@ -706,6 +737,11 @@ impl App {
         }
         bar.put(buf, "  ", styles.of(Role::Text), None);
         let said = if error { styles.of(Role::AttentionError) } else { styles.of(Role::TextMuted) };
+        // A label longer than what is left before `‹ › ×` is cut short;
+        // Enter says it whole.
+        let tail = 7 + u16::try_from(super::glyphs::width(&close)).unwrap_or(1);
+        let room_left = usize::from(bar.end.saturating_sub(bar.x.saturating_add(tail)));
+        let label = chrome::fit_end_text(&label, room_left, self.glyphs().set());
         bar.put(buf, &label, said, None);
         bar.put(buf, "  ", styles.of(Role::Text), None);
         let (back, on) = if ascii { ("<", ">") } else { ("‹", "›") };
@@ -724,11 +760,7 @@ impl App {
             bar.put(buf, label, styles.of(Role::TextMuted), None);
             let with = replacement.unwrap_or_default();
             let typed = typing && field == Field::Replacement;
-            // The field gives way, down to 8 cells, so both buttons fit.
-            let buttons = 4 + chrome::button_width("Replace") + chrome::button_width("Replace all");
-            let label = u16::try_from(super::glyphs::width(label)).unwrap_or(u16::MAX);
-            let fits = rect.width.saturating_sub(label.saturating_add(buttons)).max(8);
-            bar.field(buf, &with, room.min(fits), typed, (styles.of(Role::Input), Part::Replacement));
+            bar.field(buf, &with, room, typed, (styles.of(Role::Input), Part::Replacement));
             for (part, name) in [(Part::Replace, "Replace"), (Part::ReplaceAll, "Replace all")] {
                 bar.put(buf, "  ", styles.of(Role::Text), None);
                 let width = chrome::button_width(name);
@@ -804,7 +836,7 @@ mod tests {
         let mut find = Find::new(query.into(), 0);
         find.case = case;
         find.regex = regex;
-        let matches = find.refresh(&Arc::from(text)).iter().map(|found| (found.start, found.end)).collect();
+        let matches = find.refresh(&Arc::from(text), &[]).iter().map(|found| (found.start, found.end)).collect();
         (find, matches)
     }
 
@@ -873,14 +905,14 @@ mod tests {
     fn matches_are_kept_until_the_text_or_the_pattern_changes() {
         let mut find = Find::new("a".into(), 0);
         let text: Arc<str> = Arc::from("a b a");
-        let first = find.refresh(&text);
-        assert!(Arc::ptr_eq(&first, &find.refresh(&text)), "the same text: the same matches");
+        let first = find.refresh(&text, &[]);
+        assert!(Arc::ptr_eq(&first, &find.refresh(&text, &[])), "the same text: the same matches");
         let same_words: Arc<str> = Arc::from("a b a");
-        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words)), "another text: found again");
+        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words, &[])), "another text: found again");
         find.case = true;
-        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words)));
+        assert!(!Arc::ptr_eq(&first, &find.refresh(&same_words, &[])));
         find.query.push('x');
-        assert!(find.refresh(&same_words).is_empty());
+        assert!(find.refresh(&same_words, &[]).is_empty());
     }
 
     /// Typing and pasting go into the field typing goes to, one line.

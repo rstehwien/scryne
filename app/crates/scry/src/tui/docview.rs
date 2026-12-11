@@ -1907,6 +1907,11 @@ fn draw_preview(
                 }
             }
             Row::Picture { piece, .. } | Row::Note { piece, .. } | Row::Fallback { piece, .. } => {
+                // A visual whose stand-in text matched is a match whole.
+                let start = caret.line_start(*piece);
+                if matches!(shown, Row::Fallback { .. }) && matches.iter().any(|found| found.start == start) {
+                    paint(buf, area, y, (0, drawn.max(1)), 0, styles.of(style::Role::SearchMatch));
+                }
                 if text::visual_selected(caret, *piece) {
                     let width = if matches!(shown, Row::Picture { .. }) { 1 } else { drawn.max(1) };
                     paint(buf, area, y, (0, width), 0, selection);

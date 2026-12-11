@@ -25,6 +25,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use scryne_protocol::types::{FileVersion, Id, Location, Name, Revision};
+use serde::{Deserialize, Serialize};
 
 use super::app::{App, Effect, Hit, Overlay, Scrolls};
 use super::browse::host_path;
@@ -41,8 +42,10 @@ use super::save::{SaveOutcome, SaveRequest};
 use super::style::Role;
 use crate::run::wall_ms;
 
-/// Where Save as writes: a file under a root of a workspace.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Where Save as writes: a file under a root of a workspace. A draft's
+/// recovery record keeps it with a Save as in flight.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
     pub workspace: String,
     /// The project whose folder was chosen, which the tab then belongs to.

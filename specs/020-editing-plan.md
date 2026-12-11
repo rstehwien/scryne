@@ -1,10 +1,10 @@
 # Plan 020-editing
 
 Spec: [020-editing-spec.md](020-editing-spec.md).
-Status: approved for implementation by the developer's run-through instruction (2026-12-10).
+Status: Phases 01–12 complete (2026-12-11); Phase 13 deferred by the developer until the daily driver is ready. Open drafts: `020-editing-questions-04.md`.
 Open drafts: [020-editing-questions-04.md](020-editing-questions-04.md).
 
-Findings from earlier specs taken in: Phase 09 (each marked "Finding").
+Findings from earlier specs taken in: Phase 09 (each marked "Finding"); Phase 12 also fixes 018's Reveal in Files listing (see its Evidence).
 Not this spec (to 021–022): SSH BatchMode for the bridge, late messages after Remove, Review changes setting the Changed filter, the glyph override notice overwritten, Attention's `done` for a read exit, ratatui's `unstable-rendered-line-info`, atlas's `? 2` count, two agents' tabs named alike, a lost shell's `❯ sh` row, Attention's `? input` for a lost session, and the palette's target line at 100 columns.
 
 ## Run rules
@@ -1358,22 +1358,22 @@ that are 020's own; tasks are filled in when Phase 11 reports.
 Goal: editing, scratches and Find in files behave as the walkthrough describes.
 
 ### Tasks
-- [ ] A long "Invalid: …" label keeps the find bar's two rows aligned.
-- [ ] A terminal selection that continues onto the next row does not
+- [x] A long "Invalid: …" label keeps the find bar's two rows aligned.
+- [x] A terminal selection that continues onto the next row does not
       highlight the first row's blank cells to the view's edge.
-- [ ] Save as's pending save is written into the draft's recovery record
+- [x] Save as's pending save is written into the draft's recovery record
       (016 Draft recovery 1: a record keeps any pending save).
-- [ ] Rename workspace does not count hidden scratches as open documents.
-- [ ] A scratch restored at launch is not named in the notice about
+- [x] Rename workspace does not count hidden scratches as open documents.
+- [x] A scratch restored at launch is not named in the notice about
       drafts "checked against the file".
-- [ ] Phase 07's PTY cancel test does not depend on search timing (a
+- [x] Phase 07's PTY cancel test does not depend on search timing (a
       seam that holds the search until cancelled, or an equivalent).
-- [ ] The status line's key hints for Preview, Diff and read-only
+- [x] The status line's key hints for Preview, Diff and read-only
       documents say what ↑↓ do now (move the cursor), not `select` or
       `scroll`.
-- [ ] A scratch's input destination in the status line names its project,
+- [x] A scratch's input destination in the status line names its project,
       not `no project`.
-- [ ] Find in Preview matches a diagram's stand-in text where the terminal
+- [x] Find in Preview matches a diagram's stand-in text where the terminal
       draws it as text (no graphics).
 
 ### Acceptance criteria
@@ -1387,6 +1387,100 @@ Goal: editing, scratches and Find in files behave as the walkthrough describes.
 
 ### Notes
 - None.
+
+### Evidence
+
+Implemented 2026-12-11 (implement-spec, Phase 12 subagent). Drafts used:
+none new (questions 04, 2 as Phase 09 built it: a Save as confirmed after
+a restart still moves the draft or scratch to the new file).
+
+- Modules changed: `tui/find.rs` (one field width for both rows, from the
+  controls, a 24-cell `LABEL_ROOM` and Replace's buttons, so the label
+  never changes it; a longer label is cut with `…` before `‹ › ×`, Enter
+  saying it whole; `Find::refresh` takes Preview's stand-ins, and one that
+  matches makes its visual's character a match; module docs);
+  `tui/docview/text.rs` (`stand_ins`: each visual with no picture, its
+  character's range and its fallback lines); `tui/docview.rs` (a matched
+  visual's stand-in rows on `search.match`); `tui/terminal.rs`
+  (`Term::marked`: a row not wrapped is drawn selected up to its last
+  character, plus one cell for its line break when the selection goes on,
+  as it copies); `tui/recovery.rs` (`PendingSave::to` and the header's
+  optional `to`, absent in older records; a record keeps any pending save,
+  Save as's with its target, restored into `Saving::to`; a scratch
+  restored shown is not named in the "Restored … checked against the
+  file" notice); `tui/saveas.rs` (`Target` serializes); `tui/screen.rs`
+  (key hints `↑↓ move the cursor · Space checkbox · Enter comment or reply
+  · Ctrl+Z undoes` in an editable Preview, `↑↓ move the cursor · Shift
+  selects · Ctrl+C copies` in Diff and read-only text, `scroll` only for an
+  image's Preview; a scratch's input destination names its project);
+  `tui/workspaces/manage.rs` (Rename workspace counts no hidden scratch;
+  `workspace_renamed` re-keys a workspace's scratches, their records
+  following at the next checkpoint); `tui/jobs.rs` (`HOLD_SEARCH`,
+  `SCRYNE_TEST_HOLD_SEARCH=1`: a search reads nothing the daemon sends
+  until stopped); `tui/actions.rs` (outside 020, below);
+  `docs/tui-walkthrough.md` (15.2 the key hints, 15.3 a selection over a
+  row break, 15.4 step 5 the bar's width and a new step 8 for the
+  flowchart's text, 15.6 step 8 Reveal lists again and `gen` shows, 15.7
+  steps 3 and 5); `docs/client-editing.md` (Save as's pending save in the
+  record).
+- Tests added, each red before its fix:
+  `editing::tests::a_long_invalid_label_keeps_the_find_bars_rows_aligned`,
+  `terminal::tests::a_selection_over_a_row_break_stops_at_the_rows_text`,
+  `recovery::tests::a_save_as_in_flight_is_kept_in_the_drafts_record_and_settled_after_a_restart`,
+  `recovery::tests::rename_workspace_takes_hidden_scratches_along_and_their_records_follow`,
+  `recovery::tests::a_restored_scratch_is_not_named_among_drafts_checked_against_their_file`,
+  `editing::tests::the_status_line_says_the_arrows_move_the_cursor_in_preview_diff_and_read_only_text`,
+  `app::tests::a_scratchs_input_destination_names_its_project`,
+  `docview::tests::find_in_preview_matches_a_diagrams_stand_in_text_where_it_is_drawn`,
+  `browse::tests::reveal_in_files_lists_the_folders_above_again_so_a_folder_made_since_shows`;
+  and `tests/editing.rs` (PTY) `find_in_files_cancels_a_search_held_running`,
+  the cancel taken out of Phase 07's test into its own sandbox with the
+  hold (a timing fix, so not red first).
+- Existing tests changed: `tests/editing.rs`
+  `find_in_files_searches_two_folders_or_the_workspace_opens_hits_stops_at_its_limit_and_cancels`
+  renamed `..._opens_hits_and_stops_at_its_limit`, its cancel and its
+  2500-file tree gone (`bulk` keeps one excluded matching file, so the
+  exclude glob is still checked);
+  `editing::tests::a_narrow_find_bar_keeps_replace_all_beside_a_shorter_replacement`
+  (the replacement field is now as wide as the query's, not narrower);
+  `terminal::tests::the_selection_and_the_history_cursor_draw_on_their_roles`
+  and `app::tests::the_history_view_selects_with_shift_escape_clears_then_leaves_and_the_menu_copies`
+  (a row the selection runs on from is drawn to its line break, not to the
+  view's edge); `recovery::tests::save_as_releases_an_edited_originals_record_and_a_scratchs_record_becomes_the_files`
+  (the draft's record now holds Save as's pending save, the reverse of
+  Phase 09's assertion, as this phase's task asks);
+  `records_round_trip_through_their_file_and_a_damaged_one_is_refused`
+  (a pending save with a Save as target round-trips; one without writes no
+  `to`).
+- Outside 020, investigated as asked ("a folder a shell made in atlas
+  after launch never showed in its Files tree, even after Reveal re-expanded
+  it"): real, and not about the 50,000 files. The tree watches no folders.
+  A listing is asked for again only when it is stale, and expanding a
+  folder marks it so (`folder_opened`). Reveal in Files only added folders
+  to the expanded set (`Navigator::reveal_entry`), so an already-listed
+  root kept its old listing and the reveal waited for a row that never
+  came. Fixed in `App::reveal_in_files`: the folders above the entry are
+  marked stale (`relist`), as expanding does; test above (`browse`). Not
+  fixed (a spec decision): an expanded tree still does not notice outside
+  changes by itself; that needs a folder watch or a Refresh command.
+- Test count: 1076 before, 1086 after (`cargo test --workspace
+  --no-fail-fast`, all pass).
+- Checks: `cargo fmt --check` pass; `cargo clippy --workspace
+  --all-targets -D warnings` pass; `cargo test --workspace` pass (the scry
+  crate's 510 run again after the last test edit); wasm32 builds of
+  `scryne-protocol` and `scryne-client` pass; Windows clippy and Windows
+  build pass; `cargo audit` pass (11 allowed warnings only); `cargo deny
+  check licenses` pass.
+- Deviations: the find bar's fields are one width on both rows at every
+  width (Phase 10 made the replacement narrower; now both give way
+  together), and the query field is narrower at middling widths to leave
+  the label 24 cells. A matched diagram or image counts as one match
+  however often its text matches, and is selected whole (Selection 6).
+  The hold is a client test seam read from the environment, in place of a
+  daemon change, which the run rules forbid. A Save as from a document
+  with no draft (Following file) still writes no record, as before: its
+  connection's pending store reports it at connect.
+- Developer observations added to Phase 13: none.
 
 ## Phase 13 - Developer testing
 
