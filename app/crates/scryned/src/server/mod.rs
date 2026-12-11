@@ -48,6 +48,10 @@ pub struct Adapters {
     /// The protocol version the daemon speaks: [`VERSION`], or another a
     /// test daemon claims (`SCRYNED_TEST_PROTOCOL_VERSION`).
     pub version: Version,
+    /// The program version `connection.initialize` gives as
+    /// `daemonVersion`: this build's, or another a test daemon claims
+    /// (`SCRYNED_TEST_VERSION`).
+    pub daemon_version: String,
     /// The daemon's own `PATH`, where Git is looked for last: this
     /// process's, or another a test gives.
     pub own_path: Option<std::ffi::OsString>,
@@ -85,6 +89,8 @@ pub struct Shared {
     pub workspace_id: Id,
     /// The one protocol version this daemon speaks.
     pub version: Version,
+    /// This program's version, as `daemonVersion`.
+    pub daemon_version: String,
     pub incarnation: Id,
     pub limits: Limits,
     pub allowed_origins: Vec<String>,
@@ -202,6 +208,7 @@ impl Shared {
             spawner,
             disk: Arc::new(NativeDisk),
             version: VERSION,
+            daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             own_path: std::env::var_os("PATH"),
             opener: Arc::new(crate::opener::Recorder {
                 file: workspace.state_dir().join("opener.jsonl"),
@@ -223,7 +230,7 @@ impl Shared {
         workspace: Workspace,
         adapters: Adapters,
     ) -> Arc<Self> {
-        let Adapters { spawner, disk, version, own_path, opener, home } = adapters;
+        let Adapters { spawner, disk, version, daemon_version, own_path, opener, home } = adapters;
         let incarnation = new_id();
         let files = Files::new(disk, incarnation.clone(), limits.clone(), &workspace.state_dir(), &ops);
         let memory = Memory::daemon(&limits);
@@ -233,6 +240,7 @@ impl Shared {
         let shared = Arc::new(Self {
             workspace_id,
             version,
+            daemon_version,
             incarnation,
             state,
             workspace,

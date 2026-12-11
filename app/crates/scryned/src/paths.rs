@@ -22,6 +22,12 @@ pub struct Paths {
     /// from `SCRYNED_TEST_PROTOCOL_VERSION` (`MAJOR.MINOR`), so a test sees
     /// a mismatch without another build.
     pub test_version: Option<Version>,
+    /// For tests only: another version of this program the daemon gives as
+    /// `daemonVersion`, from `SCRYNED_TEST_VERSION` (`MAJOR.MINOR.PATCH`),
+    /// as `scryned version` prints it ([`program_version`]), so a test sees
+    /// a newer `scryned` installed beside an older running one without
+    /// another build.
+    pub test_program_version: Option<String>,
     /// For tests only: a file where the daemon records each `host.open`
     /// request as a JSON line instead of opening anything, from
     /// `SCRYNED_TEST_OPENER`. A daemon a test starts never opens a window
@@ -53,9 +59,19 @@ impl Paths {
         let runtime = overridden(env, "SCRYNED_RUNTIME_DIR")?.unwrap_or_else(|| state.join("run"));
         let test_trash = overridden(env, "SCRYNED_TEST_TRASH_DIR")?;
         let test_version = claimed(env, "SCRYNED_TEST_PROTOCOL_VERSION")?;
+        let test_program_version = claimed_release(env)?;
         let test_opener = overridden(env, "SCRYNED_TEST_OPENER")?;
         let test_no_desktop = env("SCRYNED_TEST_NO_DESKTOP").is_some_and(|value| !value.is_empty());
-        Ok(Self { settings, state, runtime, test_trash, test_version, test_opener, test_no_desktop })
+        Ok(Self {
+            settings,
+            state,
+            runtime,
+            test_trash,
+            test_version,
+            test_program_version,
+            test_opener,
+            test_no_desktop,
+        })
     }
 
     pub fn descriptor(&self) -> PathBuf {
@@ -64,6 +80,33 @@ impl Paths {
 
     pub fn dirs(&self) -> Dirs {
         Dirs { runtime_dir: self.runtime.clone(), state_dir: self.state.clone() }
+    }
+
+    /// The version the daemon gives as `daemonVersion`: this build's, or
+    /// the one a test names ([`Self::test_program_version`]).
+    pub fn program_version(&self) -> &str {
+        self.test_program_version.as_deref().unwrap_or(env!("CARGO_PKG_VERSION"))
+    }
+}
+
+/// The version `scryned version` prints, given an environment lookup: this
+/// build's, or the one `SCRYNED_TEST_VERSION` names. It reads no other
+/// variable, so it needs no home directory.
+pub fn program_version(env: &dyn Fn(&str) -> Option<OsString>) -> io::Result<String> {
+    Ok(claimed_release(env)?.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()))
+}
+
+/// The program version a test names in `SCRYNED_TEST_VERSION`,
+/// `MAJOR.MINOR.PATCH`: unset or empty is none.
+fn claimed_release(env: &dyn Fn(&str) -> Option<OsString>) -> io::Result<Option<String>> {
+    const NAME: &str = "SCRYNED_TEST_VERSION";
+    let Some(value) = env(NAME).filter(|value| !value.is_empty()) else { return Ok(None) };
+    let text = value.to_string_lossy().into_owned();
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())) {
+        Ok(Some(text))
+    } else {
+        Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{NAME} must be MAJOR.MINOR.PATCH, not {text}")))
     }
 }
 
@@ -168,6 +211,12 @@ mod tests {
         let claimed = paths(&[("HOME", "/h"), ("SCRYNED_TEST_PROTOCOL_VERSION", "0.4")]).unwrap().test_version;
         assert_eq!(claimed, Some(Version { major: 0, minor: 4 }));
         assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_PROTOCOL_VERSION", "4")]).is_err());
+        assert_eq!(p.test_program_version, None, "this build's version unless a test names another");
+        assert_eq!(p.program_version(), env!("CARGO_PKG_VERSION"));
+        let newer = paths(&[("HOME", "/h"), ("SCRYNED_TEST_VERSION", "0.3.9")]).unwrap();
+        assert_eq!(newer.program_version(), "0.3.9");
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_VERSION", "0.3")]).is_err());
+        assert!(paths(&[("HOME", "/h"), ("SCRYNED_TEST_VERSION", "0.3.x")]).is_err());
         assert_eq!(p.test_opener, None, "the host's own opener unless a test names a record file");
         let opener = paths(&[("HOME", "/h"), ("SCRYNED_TEST_OPENER", "/o.jsonl")]).unwrap().test_opener;
         assert_eq!(opener, Some(PathBuf::from("/o.jsonl")));

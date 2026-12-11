@@ -800,18 +800,29 @@ pub fn use_profile(context: &Context, name: &str) -> Result<()> {
 
 /// `scry version`: this program, then the daemon when one answers, and
 /// the Git program it runs. It never starts a daemon.
+/// `scry version`: this program's version and protocol, then the
+/// daemon's, its Git, and `note` lines. Through the local route, or with
+/// no profile yet, a note names `scry daemon retire` when the `scryned`
+/// beside this program is newer than the running daemon and speaks its
+/// protocol, and names `retire` and `scry daemon stop` when the running
+/// daemon speaks another protocol. A remote route compares nothing.
 pub async fn version(context: &Context) -> Result<()> {
-    println!("scry\t{}", env!("CARGO_PKG_VERSION"));
+    println!("scry\t{}\tprotocol {VERSION}", env!("CARGO_PKG_VERSION"));
+    let mut notes = Vec::new();
     match connect(context, false).await {
         Ok(mut connected) => {
             let result = connected.session.initialized();
             println!(
-                "scryned\t{}\tprotocol {}.{}\tworkspace {}",
+                "scryned\t{}\tprotocol {}\tworkspace {}",
                 result.daemon_version,
-                result.version.major,
-                result.version.minor,
+                result.version,
                 result.workspace_id.as_str()
             );
+            if connected.local {
+                notes.extend(installed_scryned().and_then(|(installed, protocol)| {
+                    newer_installed(&installed, protocol, &result.daemon_version, result.version)
+                }));
+            }
             match connected.query::<Settings>("daemon.settings", json!({})).await {
                 Ok(Settings { git: Some(git), .. }) => println!("git\t{}\t{}", git.path, git.version),
                 Ok(Settings { git: None, .. }) => println!("git\tnone found"),
@@ -821,10 +832,85 @@ pub async fn version(context: &Context) -> Result<()> {
             }
             connected.session.close().await;
         }
-        Err(Error::Failed(why) | Error::Usage(why)) => println!("scryned\tunreachable: {why}"),
+        Err(Error::Failed(why) | Error::Usage(why)) => {
+            println!("scryned\tunreachable: {why}");
+            if !remote_route(context)
+                && let Ok(Err(server)) = local_daemon(&context.daemon, false)
+            {
+                notes.push(other_protocol(server));
+            }
+        }
         Err(other) => return Err(other),
     }
+    for note in notes {
+        println!("note\t{note}");
+    }
     Ok(())
+}
+
+/// Whether the profile a command uses has a remote route. No profile, or
+/// none readable, is not one: only this machine's descriptor is read then.
+fn remote_route(context: &Context) -> bool {
+    let Ok(profiles) = context.profiles() else { return false };
+    let Ok(name) = context.profile_name(&profiles) else { return false };
+    profiles.profiles.get(&name).is_some_and(|profile| profile.route != Route::Local)
+}
+
+/// The version and protocol of the `scryned` beside this program
+/// ([`scryned_exe`]), as its `scryned version` prints them; none when it
+/// does not run.
+fn installed_scryned() -> Option<(String, Version)> {
+    let output = std::process::Command::new(scryned_exe().ok()?)
+        .arg("version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_scryned_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// `scryned 0.3.0 (protocol 0.3, build dev)`: the version and protocol.
+fn parse_scryned_version(text: &str) -> Option<(String, Version)> {
+    let rest = text.lines().next()?.strip_prefix("scryned ")?;
+    let (version, rest) = rest.split_once(" (protocol ")?;
+    let protocol = rest.split([',', ')']).next()?;
+    let (major, minor) = protocol.split_once('.')?;
+    Some((version.to_string(), Version { major: major.parse().ok()?, minor: minor.parse().ok()? }))
+}
+
+/// A `MAJOR.MINOR.PATCH` version as numbers, compared in that order; none
+/// for anything else.
+fn release(text: &str) -> Option<[u64; 3]> {
+    let mut parts = text.split('.').map(|part| {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) { None } else { part.parse().ok() }
+    });
+    let numbers = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(numbers)
+}
+
+/// The note when the installed `scryned` is newer than the running daemon
+/// and speaks its protocol.
+fn newer_installed(installed: &str, protocol: Version, running: &str, speaks: Version) -> Option<String> {
+    let newer = protocol == speaks && release(installed)? > release(running)?;
+    newer.then(|| {
+        format!(
+            "scryned {installed} is installed and the running daemon is {running}: `scry daemon retire` lets the \
+             daemon exit once its sessions end, and the next start runs {installed}"
+        )
+    })
+}
+
+/// The note when the running daemon speaks another protocol than this
+/// program.
+fn other_protocol(server: Version) -> String {
+    format!(
+        "the running scryned speaks protocol {server} and this scry {VERSION}, so this scry cannot reach it: with a \
+         scry of protocol {server}, `scry daemon retire` lets it exit once its sessions end, or `scry daemon stop` \
+         ends them now"
+    )
 }
 
 pub async fn token_issue(context: &Context, label: &str) -> Result<()> {
@@ -973,6 +1059,39 @@ mod tests {
         assert_eq!((profiles.current, secrets.get("home").unwrap()), (None, None));
         assert_eq!(secrets.get("beta").unwrap().as_deref(), Some("s2"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn releases_compare_by_number() {
+        assert_eq!(release("0.3.10"), Some([0, 3, 10]));
+        assert!(release("0.3.10") > release("0.3.9"), "numbers, not text");
+        assert!(release("1.0.0") > release("0.9.9"));
+        for wrong in ["0.3", "0.3.0.1", "0.3.x", "0..1", "", "0.3.0-rc1", "+1.2.3"] {
+            assert_eq!(release(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_newer_scryned_of_the_same_protocol_names_retire() {
+        let v03 = Version { major: 0, minor: 3 };
+        let note = newer_installed("0.3.9", v03, "0.3.0", v03).expect("newer");
+        assert!(note.contains("scryned 0.3.9 is installed") && note.contains("`scry daemon retire`"), "{note}");
+        assert_eq!(newer_installed("0.3.0", v03, "0.3.0", v03), None, "the same");
+        assert_eq!(newer_installed("0.3.0", v03, "0.3.9", v03), None, "older");
+        assert_eq!(newer_installed("0.4.0", Version { major: 0, minor: 4 }, "0.3.0", v03), None, "another protocol");
+        assert_eq!(newer_installed("0.3.9", v03, "dev", v03), None, "not a release");
+        let other = other_protocol(Version { major: 0, minor: 2 });
+        assert!(other.contains("protocol 0.2") && other.contains("`scry daemon retire`"), "{other}");
+        assert!(other.contains("`scry daemon stop`"), "{other}");
+    }
+
+    #[test]
+    fn scryned_version_lines_parse() {
+        let v03 = Version { major: 0, minor: 3 };
+        assert_eq!(parse_scryned_version("scryned 0.3.9 (protocol 0.3, build dev)\n"), Some(("0.3.9".into(), v03)));
+        assert_eq!(parse_scryned_version(&scryned::cli::version_line("0.3.1")), Some(("0.3.1".into(), VERSION)));
+        assert_eq!(parse_scryned_version("scryned 0.0.0 (build dev)"), None, "an older scryned names no protocol");
+        assert_eq!(parse_scryned_version("scry 0.1.0"), None);
     }
 
     #[test]

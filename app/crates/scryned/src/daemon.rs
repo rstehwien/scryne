@@ -180,6 +180,9 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
         }
         None => VERSION,
     };
+    if let Some(version) = &paths.test_program_version {
+        crate::log!("giving daemonVersion {version} (SCRYNED_TEST_VERSION)");
+    }
     let shared = Shared::with_adapters(
         workspace_id.clone(),
         limits,
@@ -191,6 +194,7 @@ pub async fn start(paths: &Paths, settings: Settings, clock: Clock) -> io::Resul
             spawner: Arc::new(platform::NativeTerminals),
             disk,
             version,
+            daemon_version: paths.program_version().to_string(),
             own_path: std::env::var_os("PATH"),
             opener,
             home: crate::names::home(),

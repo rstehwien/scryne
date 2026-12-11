@@ -59,6 +59,7 @@ impl World {
             state,
             test_trash: Some(root.join("trash")),
             test_version: None,
+            test_program_version: None,
             test_opener: Some(root.join("opener.jsonl")),
             test_no_desktop: false,
         };

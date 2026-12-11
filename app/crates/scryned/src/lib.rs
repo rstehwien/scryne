@@ -3,6 +3,7 @@
 
 pub mod attention;
 pub mod catalog;
+pub mod cli;
 pub mod credentials;
 pub mod daemon;
 pub mod detect;

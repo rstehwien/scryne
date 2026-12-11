@@ -127,6 +127,7 @@ fn daemon_with(settings: &Value, own_path: Option<std::ffi::OsString>) -> Daemon
         spawner: Arc::new(NativeTerminals),
         disk: Arc::new(NativeDisk),
         version: VERSION,
+        daemon_version: env!("CARGO_PKG_VERSION").to_string(),
         own_path,
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
         home: None,

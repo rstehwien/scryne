@@ -96,6 +96,88 @@ fn version_prints_the_daemons_git_path_and_version() {
     assert!(fields[2].starts_with("git version"), "{line}");
 }
 
+/// Each version command prints the protocol it speaks: `scry --version`,
+/// `scryned version` and `scry version`, whose daemon line gives the
+/// daemon's version and protocol.
+#[test]
+fn the_version_commands_print_the_protocol() {
+    let world = World::new();
+    let _daemon = serve(&world, settings());
+    assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
+    let flag = world.scry(&["--version"], "");
+    assert_eq!(code(&flag), 0, "{}", err(&flag));
+    assert!(out(&flag).starts_with(&format!("scry 0.1.0 (protocol {VERSION}, build ")), "{}", out(&flag));
+    let mut command = std::process::Command::new(scryned());
+    world.env(&mut command);
+    let daemon = command.arg("version").output().unwrap();
+    assert_eq!(code(&daemon), 0, "{}", err(&daemon));
+    assert!(out(&daemon).starts_with(&format!("scryned 0.3.0 (protocol {VERSION}, build ")), "{}", out(&daemon));
+    let version = world.scry_ok(&["version"], "");
+    let lines: Vec<String> = out(&version).lines().map(str::to_string).collect();
+    assert_eq!(lines[0], format!("scry\t0.1.0\tprotocol {VERSION}"), "{lines:?}");
+    let workspace = world.descriptor().workspace_id;
+    assert_eq!(lines[1], format!("scryned\t0.3.0\tprotocol {VERSION}\tworkspace {}", workspace.as_str()), "{lines:?}");
+    assert!(!out(&version).contains("note\t"), "SCRYNED_BIN names no program: {lines:?}");
+}
+
+/// Install 2 for `scry version`: through the local route, a `scryned`
+/// beside `scry` newer than the running daemon, of its protocol, names
+/// `scry daemon retire`; the same version names nothing. Through a remote
+/// route it compares nothing. `SCRYNED_TEST_VERSION` reaches only the
+/// `scryned version` that `scry` runs; the daemon stays 0.3.0.
+#[test]
+fn version_names_retire_when_a_newer_scryned_is_installed() {
+    let world = World::new();
+    let _daemon = serve(&world, settings());
+    assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
+    let built = scryned();
+    let newer = [("SCRYNED_BIN", built.as_os_str()), ("SCRYNED_TEST_VERSION", std::ffi::OsStr::new("0.3.9"))];
+    let version = world.scry_with(&["version"], "", &newer);
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    let said = out(&version);
+    let notes: Vec<&str> = said.lines().filter(|line| line.starts_with("note\t")).collect();
+    assert_eq!(notes.len(), 1, "{}", out(&version));
+    assert!(notes[0].contains("scryned 0.3.9 is installed and the running daemon is 0.3.0"), "{}", notes[0]);
+    assert!(notes[0].contains("`scry daemon retire`") && !notes[0].contains("stop"), "{}", notes[0]);
+
+    let same = world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
+    assert_eq!(code(&same), 0, "{}", err(&same));
+    assert!(!out(&same).contains("note\t"), "{}", out(&same));
+
+    let descriptor = world.descriptor();
+    let pin = serde_json::to_value(descriptor.spki_sha256).unwrap();
+    let pin = format!("sha256:{}", pin.as_str().unwrap());
+    let workspace = descriptor.workspace_id.as_str().to_string();
+    let login = ["login", "remote", "--url", &descriptor.url, "--workspace", &workspace, "--pin", &pin];
+    let remote = world.scry(&login, &format!("{}\n", world.mint()));
+    assert_eq!(code(&remote), 0, "{}", err(&remote));
+    let version = world.scry_with(&["--connection", "remote", "version"], "", &newer);
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    assert!(out(&version).contains(&format!("protocol {VERSION}\tworkspace {workspace}")), "{}", out(&version));
+    assert!(!out(&version).contains("note\t"), "a remote route compares nothing: {}", out(&version));
+}
+
+/// Install 3 for `scry version`: a running daemon of another protocol is
+/// unreachable, and a note names `scry daemon retire` and
+/// `scry daemon stop`.
+#[test]
+fn version_names_retire_and_stop_when_the_daemon_speaks_another_protocol() {
+    let mut world = World::new();
+    let daemon = serve(&world, settings());
+    assert_eq!(code(&world.scry(&["login"], &format!("{}\n", world.mint()))), 0);
+    drop(daemon);
+    world.paths.test_version = Some(scryne_protocol::types::Version { major: 0, minor: 2 });
+    let _older = serve(&world, settings());
+    let built = scryned();
+    let version = world.scry_with(&["version"], "", &[("SCRYNED_BIN", built.as_os_str())]);
+    assert_eq!(code(&version), 0, "{}", err(&version));
+    let said = out(&version);
+    assert!(said.contains("scryned\tunreachable: this scry speaks protocol 0.3 and the daemon protocol 0.2"), "{said}");
+    let note = said.lines().find(|line| line.starts_with("note\t")).unwrap_or_else(|| panic!("no note: {said}"));
+    assert!(note.contains("the running scryned speaks protocol 0.2 and this scry 0.3"), "{note}");
+    assert!(note.contains("`scry daemon retire`") && note.contains("`scry daemon stop`"), "{note}");
+}
+
 #[test]
 fn roots_projects_and_inspect() {
     let world = World::new();

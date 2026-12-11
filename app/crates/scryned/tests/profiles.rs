@@ -92,6 +92,7 @@ async fn start(programs: &[&str], settings: &Value) -> Daemon {
         state,
         test_trash: None,
         test_version: None,
+        test_program_version: None,
         test_opener: None,
         test_no_desktop: false,
     };

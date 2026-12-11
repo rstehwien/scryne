@@ -237,6 +237,7 @@ fn daemon_with(settings: &Value) -> Daemon {
         spawner: Arc::clone(&fakes) as Arc<dyn Terminals>,
         disk: Arc::new(GatedDisk(Arc::clone(&gate))),
         version: VERSION,
+        daemon_version: env!("CARGO_PKG_VERSION").to_string(),
         own_path: std::env::var_os("PATH"),
         opener: Arc::new(Recorder { file: std::env::temp_dir().join("scryned-unused-opener.jsonl"), desktop: false }),
         home: None,
@@ -791,6 +792,7 @@ async fn an_idle_daemon_never_exits() {
         state,
         test_trash: None,
         test_version: None,
+        test_program_version: None,
         test_opener: None,
         test_no_desktop: false,
     };

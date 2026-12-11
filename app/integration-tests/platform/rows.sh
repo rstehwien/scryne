@@ -558,7 +558,8 @@ if [ "$route" = local ] && [ "$(uname)" = Darwin ]; then
     check "the token is in the Keychain" security find-generic-password -s scryne -a "$PROFILE"
 fi
 run "$B/scry" version
-check "version: protocol 0.3, the same workspace" has "protocol 0.3.*workspace $WORKSPACE"
+check "version: protocol 0.3 from scry" [ "$(field scry 3)" = "protocol 0.3" ]
+check "version: protocol 0.3 from the daemon, the same workspace" [ "$(field scryned 3) $(field scryned 4)" = "protocol 0.3 workspace $WORKSPACE" ]
 
 if [ "$route" != local ]; then
     section "3. The descriptor on the daemon's host (A05)"

@@ -101,7 +101,7 @@ pub fn initialize(
         incarnation: shared.incarnation.clone(),
         connection_id: connection_id.clone(),
         credential_id: credential_id.clone(),
-        daemon_version: env!("CARGO_PKG_VERSION").to_string(),
+        daemon_version: shared.daemon_version.clone(),
         platform: platform(),
         state: if shared.draining.load(Ordering::SeqCst) { DaemonState::Draining } else { DaemonState::Running },
         limits: shared.limits.clone(),

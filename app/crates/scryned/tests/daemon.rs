@@ -24,6 +24,7 @@ fn paths(name: &str) -> Paths {
         state,
         test_trash: None,
         test_version: None,
+        test_program_version: None,
         test_opener: None,
         test_no_desktop: false,
     }
@@ -90,4 +91,64 @@ async fn a_daemon_starts_from_settings_toml_and_an_invalid_one_stops_the_start()
     let at = format!("{}:5:1: ", paths.settings.display());
     assert!(message.starts_with(&at) && message.contains("sessions"), "{message}");
     std::fs::remove_dir_all(paths.state.parent().unwrap()).unwrap();
+}
+
+/// `daemonVersion` in `connection.initialize`'s result, for a daemon
+/// started with `paths`.
+async fn daemon_version(paths: &Paths) -> String {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    scryned::platform::private_dir(&paths.state).unwrap();
+    let mut store = scryned::credentials::Store::open(&paths.state, 64).unwrap();
+    let now = scryne_protocol::types::Time::from_unix_millis(ops::system_clock()());
+    let secret = store
+        .issue(
+            scryned::server::new_id(),
+            "test",
+            scryne_protocol::methods::CredentialSource::Cli,
+            now,
+            scryned::server::random32(),
+        )
+        .unwrap();
+    drop(store);
+    let running = daemon::start(paths, settings(&json!({})), ops::system_clock()).await.unwrap();
+    let (client, server_side) = tokio::io::duplex(1 << 20);
+    let shared = std::sync::Arc::clone(&running.shared);
+    tokio::spawn(scryned::server::upgrade(shared, server_side, Some("127.0.0.1:40000".parse().unwrap())));
+    let mut request = "ws://localhost/rpc".into_client_request().unwrap();
+    request.headers_mut().insert("sec-websocket-protocol", "scryne.rpc".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::client_async(request, client).await.unwrap();
+    let initialize = json!({"jsonrpc":"2.0","id":"q1","method":"connection.initialize","params":{
+        "version":{"major":0,"minor":3},"workspaceId":running.shared.workspace_id,
+        "client":{"installationId":"i1","instanceId":"r1","name":"test","version":"0","kind":"cli","profile":"light"},
+        "auth":{"kind":"token","secret":secret}}});
+    ws.send(Message::Text(initialize.to_string().into())).await.unwrap();
+    loop {
+        match ws.next().await {
+            Some(Ok(Message::Text(text))) => {
+                let reply: Value = serde_json::from_str(text.as_str()).unwrap();
+                if reply["id"] == "q1" {
+                    drop(running);
+                    return reply["result"]["daemonVersion"].as_str().unwrap_or_else(|| panic!("{reply}")).to_string();
+                }
+            }
+            Some(Ok(_)) => {}
+            other => panic!("transport ended: {other:?}"),
+        }
+    }
+}
+
+/// `daemonVersion` is this build's version, or the one
+/// `SCRYNED_TEST_VERSION` names, so a test sees an older daemon beside a
+/// newer `scryned` without another build.
+#[tokio::test]
+async fn daemon_version_is_this_builds_unless_the_seam_names_another() {
+    let own = paths("version");
+    assert_eq!(daemon_version(&own).await, env!("CARGO_PKG_VERSION"));
+    let claimed = Paths { test_program_version: Some("0.3.9".into()), ..paths("claimed") };
+    assert_eq!(daemon_version(&claimed).await, "0.3.9");
+    std::fs::remove_dir_all(own.state.parent().unwrap()).unwrap();
+    std::fs::remove_dir_all(claimed.state.parent().unwrap()).unwrap();
 }

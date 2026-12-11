@@ -479,8 +479,10 @@ exec cat
 
     fn scry_a04(world: &World, work: &Path) -> ScryObservations {
         let version = out(&world.scry_ok(&["version"], ""));
+        // The daemon's line: `scry`'s own names the protocol too.
+        let daemon = version.lines().find(|line| line.starts_with("scryned\t")).unwrap_or_default();
         let word_after = |name: &str| {
-            let mut words = version.split_whitespace();
+            let mut words = daemon.split_whitespace();
             words.find(|word| *word == name).and_then(|_| words.next()).unwrap_or_default().to_string()
         };
         let roots = out(&world.scry_ok(&["root", "list"], ""));

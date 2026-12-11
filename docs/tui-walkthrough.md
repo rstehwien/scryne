@@ -2449,15 +2449,15 @@ each open request in a file instead of opening anything.
 **Expected:**
 - Step 2: `ls` exits 1 with `scry: this scry speaks protocol 0.3 and the
   daemon protocol 0.4: install a scry and scryned that speak the same
-  protocol version`. `version` prints `scry 0.0.0` and then `scryned
-  unreachable:` with the same sentence. `scry version`, against alpha,
-  prints `scryned 0.0.0  protocol 0.3  workspace …`, then `git`, the Git
+  protocol version`. `version` prints `scry 0.1.0  protocol 0.3` and then
+  `scryned  unreachable:` with the same sentence. `scry version`, against
+  alpha, prints `scryned 0.3.0  protocol 0.3  workspace …`, then `git`, the Git
   program alpha's daemon found and its version (`/usr/bin/git  git version
   …` on most Linux hosts).
 - Step 3: beta's band reads `▣ beta  wss ✗`, with the same sentence under
   it and `Projects not yet known`. Alpha is untouched: atlas expands and
   `README.md` opens.
-- Step 4: About lists alpha with `scryned 0.0.0 · protocol 0.3`, its route,
+- Step 4: About lists alpha with `scryned 0.3.0 · protocol 0.3`, its route,
   `live`, and the line `Git /usr/bin/git · git version …`; beta with
   `scryned version unavailable` and `remote route · incompatible`.
 - The next `--reset` starts beta at protocol 0.3 again.

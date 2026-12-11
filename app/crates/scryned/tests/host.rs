@@ -73,6 +73,7 @@ fn daemon_with(opener: impl FnOnce(PathBuf) -> Arc<dyn Opener>) -> Daemon {
         spawner: Arc::new(NativeTerminals),
         disk: Arc::new(NativeDisk),
         version: VERSION,
+        daemon_version: env!("CARGO_PKG_VERSION").to_string(),
         own_path: std::env::var_os("PATH"),
         opener: opener(record.clone()),
         home: None,

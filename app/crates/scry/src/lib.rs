@@ -1,6 +1,7 @@
 //! `scry`: the native host adapter for the client core, and the commands.
 
 pub mod attention;
+pub mod cli;
 pub mod dirs;
 pub mod entries;
 pub mod files;

@@ -61,24 +61,24 @@ each phase's end; Phase 14 is the developer's.
 Goal: `scry`, `scryned` and the protocol carry their own numbers, each version command prints the protocol, and `scry version` names `scry daemon retire` when a newer `scryned` is installed.
 
 ### Tasks
-- [ ] `scryned/Cargo.toml` 0.3.0 and `scry/Cargo.toml` 0.1.0 (questions
+- [x] `scryned/Cargo.toml` 0.3.0 and `scry/Cargo.toml` 0.1.0 (questions
       03, 7); library crates stay 0.0.0.
-- [ ] `scryned`: the argument parser leaves `main.rs` for a library
+- [x] `scryned`: the argument parser leaves `main.rs` for a library
       module `cli.rs` (`parse(&[&str]) -> Result<Command, Usage>`), so
       Phase 10's test can parse command lines. `scryned version` prints
       its version, protocol and build.
-- [ ] `scry`: `Cli` moves from `main.rs` to a library module `cli.rs`
+- [x] `scry`: `Cli` moves from `main.rs` to a library module `cli.rs`
       for the same reason. `scry --version` adds the protocol.
-- [ ] Seam `SCRYNED_TEST_VERSION` (`paths.rs`, beside
+- [x] Seam `SCRYNED_TEST_VERSION` (`paths.rs`, beside
       `SCRYNED_TEST_PROTOCOL_VERSION`): the version `scryned version`
       prints and `daemonVersion` (`server/dispatch.rs:104`) gives.
-- [ ] `run::version`: through a local-route profile, run the `scryned`
+- [x] `run::version`: through a local-route profile, run the `scryned`
       beside `scry` (`scryned_exe`). When it is newer than the daemon and
       speaks the same protocol, a `note` line names `scry daemon retire`.
       A protocol mismatch names `retire` and `scry daemon stop`
       (questions 03, 4). Compare `MAJOR.MINOR.PATCH` with a small parser
       in `scry`.
-- [ ] Update readers of the changed output: `platform/rows.sh:561`,
+- [x] Update readers of the changed output: `platform/rows.sh:561`,
       `rows.ps1`, `tests/cli.rs`, `tests/conformance.rs:481`.
 
 ### Acceptance criteria
@@ -101,6 +101,64 @@ Goal: `scry`, `scryned` and the protocol carry their own numbers, each version c
 
 ### Notes
 - 023 bumps `scryned` to 0.4.0 with the protocol.
+
+### Evidence
+
+- Modules added: `scryned/src/cli.rs` (`parse`, `Command`, `Token`,
+  `Usage`, `USAGE`, `version_line`) and `scry/src/cli.rs` (`Cli` with its
+  subcommands and `run`, moved from `main.rs`; `--version` adds the
+  protocol and build). Both `main.rs` files now only parse and run.
+- Modules changed: `scryned/Cargo.toml` 0.3.0, `scry/Cargo.toml` 0.1.0;
+  `scryned/src/paths.rs` (`test_program_version`, `program_version`,
+  seam `SCRYNED_TEST_VERSION`, `MAJOR.MINOR.PATCH`); `server/mod.rs`
+  (`Adapters::daemon_version`, `Shared::daemon_version`);
+  `server/dispatch.rs` (`daemonVersion` from it); `daemon.rs` (passes and
+  logs the seam); `scry/src/run.rs` (`version`: `scry` line with its
+  protocol, `note` lines; `remote_route`, `installed_scryned`,
+  `parse_scryned_version`, `release`, `newer_installed`,
+  `other_protocol`). Readers: `platform/rows.sh` and `rows.ps1` check
+  `scry`'s and the daemon's lines by field; `tests/conformance.rs` reads
+  the protocol from the `scryned` line; `docs/tui-walkthrough.md`
+  Scenario 16's versions. `Paths` and `Adapters` literals in
+  `scryned/tests/*` and `integration-tests/src/world.rs` gained the new
+  fields.
+- Output now: `scry --version` is `scry 0.1.0 (protocol 0.3, build dev)`;
+  `scryned version` is `scryned 0.3.0 (protocol 0.3, build dev)`;
+  `scry version` starts `scry 0.1.0 protocol 0.3` (tab-separated), then
+  the daemon and `git` lines as before, then any `note` lines.
+- Tests added: `scryned` `cli::tests::the_programs_major_and_minor_are_the_protocol_version`,
+  `cli::tests::every_command_parses_and_anything_else_is_usage`,
+  `cli::tests::the_version_line_names_the_protocol`;
+  `scryned/tests/daemon.rs` `daemon_version_is_this_builds_unless_the_seam_names_another`;
+  `scry` `cli::tests::the_arguments_are_consistent`,
+  `cli::tests::version_names_the_protocol`,
+  `cli::tests::command_lines_parse_and_unknown_ones_do_not`,
+  `run::tests::releases_compare_by_number`,
+  `run::tests::a_newer_scryned_of_the_same_protocol_names_retire`,
+  `run::tests::scryned_version_lines_parse`; `tests/cli.rs`
+  `the_version_commands_print_the_protocol`,
+  `version_names_retire_when_a_newer_scryned_is_installed` (local note,
+  same version none, remote route none),
+  `version_names_retire_and_stop_when_the_daemon_speaks_another_protocol`.
+  `paths::tests::overrides_win_empty_ones_are_ignored_and_relative_ones_fail`
+  extended for the seam.
+- Expected text changed in existing tests: none; `conformance.rs`'s
+  reader and the rows scripts' check labels and matches changed (the
+  `version: protocol` labels kept for `the_rows_scripts_expect_the_protocol_version_scry_prints`).
+- Test count: 1202 before, 1215 after (`cargo test --workspace`, Linux).
+- Checks: `cargo fmt --check` pass; clippy (Linux) pass; `cargo test
+  --workspace` pass; wasm32 `scryne-protocol` and `scryne-client` pass;
+  Windows clippy and build pass; `cargo audit` pass (allowed warnings
+  only); `cargo deny check licenses` pass.
+- Drafts used: questions 03, 4 (`scry version` compares the `scryned`
+  beside it only through the local route; with no profile only the
+  descriptor is read, so only a protocol mismatch is named) and 7
+  (`scryned` 0.3.0, `scry` 0.1.0).
+- Deviations: `scryned token` with wrong arguments (such as an empty or
+  over-long label) now exits 2 with the usage, as other unknown command
+  lines did, instead of 1; the parser decides it. An older `scryned`
+  whose `version` names no protocol is not compared.
+- Developer observations added to Phase 14: none.
 
 ## Phase 02 - The startup query and keyboard flags
 

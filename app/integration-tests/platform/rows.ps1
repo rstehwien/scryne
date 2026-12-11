@@ -665,7 +665,8 @@ try {
     foreach ($line in $listed) { if ($line.Trim()) { Say "  $($line.Trim())" } }
     Check 'the token is in Credential Manager' (($listed -join ' ') -match [regex]::Escape("$ProfileName.scryne"))
     Scry version
-    Check 'version: protocol 0.3, the same workspace' (Has "protocol 0\.3.*workspace $Workspace")
+    Check 'version: protocol 0.3 from scry' ((Field 'scry' 3) -eq 'protocol 0.3')
+    Check 'version: protocol 0.3 from the daemon, the same workspace' ("$(Field 'scryned' 3) $(Field 'scryned' 4)" -eq "protocol 0.3 workspace $Workspace")
 
     Section '3. A session on the daemon''s host (W06, W07, W19)'
     if ($Local) {
